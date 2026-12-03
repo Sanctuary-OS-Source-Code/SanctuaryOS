@@ -13,6 +13,7 @@ import { getLuminance } from "./chameleon-components/ChameleonShared";
 import { useStore } from "./store";
 import {
   authenticateFidoPasskey,
+  capturePendingPairCodeFromUrl,
   clearDevSessionOnVite,
   clearPasskeySessionVerified,
   deriveBlindedEmailAlias,
@@ -24,6 +25,7 @@ import {
   isLocalhostBrowser,
   markPasskeySessionVerified,
   maskEmailAddress,
+  peekPendingPairCode,
   registerFidoPasskey,
   resetPasswordFromVerifiedSession,
   restoreDevSessionFromVite,
@@ -111,7 +113,15 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
   const [selectedPasskeyId, setSelectedPasskeyId] = useState<string>("");
   const [mfaMode, setMfaMode] = useState<"passkey" | "totp">("passkey");
   const [mfaCode, setMfaCode] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => {
+    try {
+      return typeof localStorage !== "undefined"
+        ? localStorage.getItem("sanctuary_last_login_handle") || ""
+        : "";
+    } catch {
+      return "";
+    }
+  });
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [generatedKeyPreview, setGeneratedKeyPreview] = useState("");
@@ -416,6 +426,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     initDevPasskeyBridge();
+    capturePendingPairCodeFromUrl();
 
     const handleSessionUpdate = async (newSession: any, isInitialBoot = false) => {
       if (newSession) {
@@ -423,6 +434,14 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           markPasskeySessionVerified(newSession.user?.id);
         }
         syncDevSessionToVite(newSession).catch(() => { });
+        const sessionHandle = String(
+          newSession?.user?.user_metadata?.username || ""
+        ).trim();
+        if (sessionHandle && !sessionHandle.includes("@")) {
+          try {
+            localStorage.setItem("sanctuary_last_login_handle", sessionHandle);
+          } catch {}
+        }
         // Keep the account signed in across restarts; FIDO2 Passkey verification
         // is enforced per-session when entering Elevated Hubs (ElevatedPasskeyGate)
         // or modifying security credentials (CoreTab).
@@ -432,7 +451,9 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
       } else if (isInitialBoot) {
         const isOffline =
           !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true";
-        const forceLogin = localStorage.getItem("sanctuary_show_login") === "true";
+        const forceLogin =
+          localStorage.getItem("sanctuary_show_login") === "true" ||
+          Boolean(peekPendingPairCode());
         const isBypassed = localStorage.getItem("sanctuary_login_bypassed") === "true";
         if (!isOffline && (forceLogin || !isBypassed)) {
           useStore.getState().setView("landing");
@@ -733,6 +754,14 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     localStorage.removeItem("sanctuary_mfa_pending");
     localStorage.removeItem("sanctuary_show_login");
     localStorage.removeItem("sanctuary_login_bypassed");
+    const sessionHandle = String(
+      newSession?.user?.user_metadata?.username || ""
+    ).trim();
+    if (sessionHandle && !sessionHandle.includes("@")) {
+      try {
+        localStorage.setItem("sanctuary_last_login_handle", sessionHandle);
+      } catch {}
+    }
     setShowMfaChallenge(false);
     setShowLoginUI(false);
     setStatus("");
@@ -1360,7 +1389,31 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           ) : isResetPassword ? (
             <AuthPasswordResetView t={t} setIsLogin={setIsLogin} isLogin={isLogin} setIsResetPassword={setIsResetPassword} email={email} setEmail={setEmail} password={password} setPassword={setPassword} recoveryMode={recoveryMode} setRecoveryMode={setRecoveryMode} sovereignRecoveryInput={sovereignRecoveryInput} setSovereignRecoveryInput={setSovereignRecoveryInput} setStatus={setStatus} isProcessing={isProcessing} handlePasskeyPasswordRecovery={handlePasskeyPasswordRecovery} handlePasskeyMfaAuth={handlePasskeyMfaAuth} handleAuth={handleAuth} />
           ) : isLogin ? (
-            <AuthLoginFormView t={t} setIsLogin={setIsLogin} isLogin={isLogin} setIsResetPassword={setIsResetPassword} email={email} setEmail={setEmail} password={password} setPassword={setPassword} recoveryMode={recoveryMode} setRecoveryMode={setRecoveryMode} sovereignRecoveryInput={sovereignRecoveryInput} setSovereignRecoveryInput={setSovereignRecoveryInput} setStatus={setStatus} isProcessing={isProcessing} handlePasskeyPasswordRecovery={handlePasskeyPasswordRecovery} handlePasskeyMfaAuth={handlePasskeyMfaAuth} handleAuth={handleAuth} />
+            <AuthLoginFormView
+              t={t}
+              setIsLogin={setIsLogin}
+              isLogin={isLogin}
+              setIsResetPassword={setIsResetPassword}
+              email={email}
+              setEmail={setEmail}
+              password={password}
+              setPassword={setPassword}
+              recoveryMode={recoveryMode}
+              setRecoveryMode={setRecoveryMode}
+              sovereignRecoveryInput={sovereignRecoveryInput}
+              setSovereignRecoveryInput={setSovereignRecoveryInput}
+              setStatus={setStatus}
+              isProcessing={isProcessing}
+              handlePasskeyPasswordRecovery={handlePasskeyPasswordRecovery}
+              handlePasskeyMfaAuth={handlePasskeyMfaAuth}
+              handleAuth={handleAuth}
+              onDeviceHandshakeSignedIn={async (newSess: any) => {
+                if (newSess?.user) {
+                  await finalizeLogin(newSess.user);
+                }
+                completeAuthenticatedTransition(newSess);
+              }}
+            />
           ) : signupStep === "personalize" ? (
             <AuthOnboardingPersonalizeView t={t} activeLang={activeLang} setActiveLang={setActiveLang} useGlobalLexicon={useGlobalLexicon} setUseGlobalLexicon={setUseGlobalLexicon} setGlobalLexiconId={setGlobalLexiconId} currentTheme={currentTheme} activeThemeId={activeThemeId} setActiveThemeId={setActiveThemeId} useGlobalTheme={useGlobalTheme} setUseGlobalTheme={setUseGlobalTheme} setGlobalThemeId={setGlobalThemeId} setSignupStep={setSignupStep} setSignupStyleConfirmed={setSignupStyleConfirmed} setStatus={setStatus} onboardingLexiconOptions={onboardingLexiconOptions} onboardingThemeOptions={onboardingThemeOptions} currentThemeIsDark={currentThemeIsDark} />
           ) : signupStep === "welcome" ? (
@@ -1471,11 +1524,11 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         </span>
                         <input
                           type="text"
+                          name="username"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          autoComplete="off"
+                          autoComplete="username"
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t("placeholder_username", "Username")}
                           className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -1492,12 +1545,12 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         </span>
                         <input
                           type="text"
+                          name="email"
                           inputMode="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          autoComplete="off"
+                          autoComplete="email"
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t("auth_label_email", "Email Address")}
                           className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -1516,6 +1569,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         </span>
                         <input
                           type="password"
+                          name="new-password"
                           value={password}
                           onChange={(e) => {
                             setPassword(e.target.value);
@@ -1528,7 +1582,6 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                           }}
                           autoComplete="new-password"
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t("auth_label_password", "Password")}
                           className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -1545,11 +1598,11 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         </span>
                         <input
                           type="password"
+                          name="confirm-password"
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           autoComplete="new-password"
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t(
                             "auth_confirm_new_password_ph",
                             "Re-enter new password..."

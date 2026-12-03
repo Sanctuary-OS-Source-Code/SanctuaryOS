@@ -325,34 +325,42 @@ export async function authenticateFidoPasskey(
     }
 
     // 3. Verify authentication with Supabase Auth and hydrate session.
-    //    On Web in Hub & Spoke mode, route through game-gateway so both https://sanctuaryos.net
-    //    and https://www.sanctuaryos.net origins are verified without losing the challenge row.
+    //    In Hub & Spoke mode (on BOTH Desktop and Web), route through game-gateway so
+    //    `app_metadata.last_passkey_verified_at` is authoritatively stamped on the server
+    //    (required for Companion Passkey Handshake & cross-rig step-up verification) AND
+    //    both https://sanctuaryos.net and https://www.sanctuaryos.net origins are accepted.
     const existingSession = activeSession || (await getFastActiveSession());
 
-    let verifyRes: Response;
+    let verifyRes: Response | null = null;
     let verifyJson: any = {};
 
-    if (!isDesktop() && RESOLVED_SANCTUARY_CONFIG.mode !== "standalone") {
+    if (RESOLVED_SANCTUARY_CONFIG.mode !== "standalone") {
       const gatewayHeaders: Record<string, string> = { ...headers };
       if (existingSession?.access_token && !gatewayHeaders.Authorization) {
         gatewayHeaders.Authorization = `Bearer ${existingSession.access_token}`;
       }
-      verifyRes = await fetch(
-        `${RESOLVED_SANCTUARY_CONFIG.supabaseUrl}/functions/v1/game-gateway`,
-        {
-          method: "POST",
-          headers: gatewayHeaders,
-          body: JSON.stringify({
-            action: "verify_webauthn_assertion",
-            payload: {
-              challenge_id: optJson.challenge_id,
-              credential: serializedCredential,
-            },
-          }),
-        }
-      );
-      verifyJson = await verifyRes.json().catch(() => ({}));
-    } else {
+      try {
+        verifyRes = await fetch(
+          `${RESOLVED_SANCTUARY_CONFIG.supabaseUrl}/functions/v1/game-gateway`,
+          {
+            method: "POST",
+            headers: gatewayHeaders,
+            body: JSON.stringify({
+              action: "verify_webauthn_assertion",
+              payload: {
+                challenge_id: optJson.challenge_id,
+                credential: serializedCredential,
+              },
+            }),
+          }
+        );
+        verifyJson = await verifyRes.json().catch(() => ({}));
+      } catch {
+        verifyRes = null;
+      }
+    }
+
+    if (!verifyRes) {
       verifyRes = await fetch(
         `${RESOLVED_SANCTUARY_CONFIG.supabaseUrl}/auth/v1/passkeys/authentication/verify`,
         {

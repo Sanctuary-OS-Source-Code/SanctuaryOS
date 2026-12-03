@@ -38,6 +38,8 @@ import {
 } from '../utils/workspaceConfigMatch';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../utils/envUtils';
+import { isNativeLocalPasskeySupported } from '../utils/passkeyUtils';
+import { useModalStore } from '../store/modalStore';
 import packageJson from '../../package.json';
 import { usePwaInstall, isMobileDevice } from '../utils/pwaManager';
 import {
@@ -1312,6 +1314,23 @@ export default function WebLandingPage() {
           }
           onTitleClick={() => scrollToLandingSection('overview')}
         >
+          {session?.user?.id && isNativeLocalPasskeySupported() && (
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_phonelink_lock', 'phonelink_lock')}
+                tooltip={t(
+                  'auth_pair_rig_drawer_title',
+                  'Approve or Sign In Companion Rig'
+                )}
+                onClick={() => {
+                  useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
+                  window.dispatchEvent(
+                    new CustomEvent('sanctuary-open-passkey-handshake')
+                  );
+                }}
+              />
+            </PanelHeaderGroup>
+          )}
           {activeLandingTab !== 'overview' && (
             <ActionPill
               searchQuery={searchQuery}

@@ -507,6 +507,7 @@ pub fn ensure_windows_aumid_registered() {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn resolve_protocol_target_executable() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
@@ -1002,6 +1003,7 @@ pub fn write_local_directive(slug: String, content: String) -> Result<u64, Strin
 }
 
 
+#[cfg(target_os = "windows")]
 fn sanitize_screenshot_segment(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -1138,6 +1140,7 @@ pub fn open_folder(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
 fn crc32_ieee(bytes: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in bytes {
@@ -1153,6 +1156,7 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
     !crc
 }
 
+#[cfg(target_os = "windows")]
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(chunk_type);
@@ -1164,6 +1168,7 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
+#[cfg(target_os = "windows")]
 fn encode_bgra_to_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, String> {
     use flate2::write::ZlibEncoder;
     use flate2::Compression;

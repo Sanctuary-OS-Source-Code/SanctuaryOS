@@ -64,7 +64,6 @@
   "auth_guideline_recovery_title": "Passkeys & Super Keys",
   "auth_hero_security_badge": "Blinded Email • 600k PBKDF2 • Passkeys",
   "auth_label_username": "Simmer Name",
-  "auth_login_blind_email_hint": "Using Private Blinded Email? Just type your normal email address above—your computer hashes it locally (600k PBKDF2-SHA256) before signing you in!",
   "auth_login_passkey_chip": "Phishing-Resistant Passkey",
   "auth_login_password_or_key_label": "Password or 256-Bit Super Key",
   "auth_mfa_totp_prompt_desc": "Open your authenticator app (Google Authenticator, Authy, 1Password, or Bitwarden) and type the 6-digit code for your account.",

@@ -4,7 +4,6 @@ import { useStore } from "../store";
 import { supabaseAuth } from "../supabase";
 import { SidePanel, PanelHeaderGroup, DashboardStatTile, SidePanelFilterBar, EmptyState } from "../shared-components/layout";
 import { PanelHeaderButton, ActionButton } from "../shared-components/buttons";
-import { handleOpenUrl } from "../shared-components/misc";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
 import { SidePanelHeroCard } from "./layouts/ElevatedHubLayout";
 import { UniversalCard } from "./universal/UniversalCard";
@@ -31,8 +30,6 @@ import {
   DEV_CHANGELOG_BROADCAST_CATEGORY,
   PUBLIC_ARCHIVE_BROADCAST_CATEGORY,
   DEV_ARCHIVE_BROADCAST_CATEGORY,
-  GITHUB_RELEASES_WEB_URL,
-  GITHUB_WEB_DEV_RELEASE_URL,
   KeepersReleasePostRecord,
   KeepersReleaseArchiveEntry,
   cleanPostBodyForViewer,
@@ -1447,10 +1444,6 @@ export function ReleaseNotesShowcase({
         : stableGitHubChangelog
       : cleanPostBodyForViewer(activePostRecord.body);
 
-  const activeGitHubUrl = isDevActive
-    ? pipelineConfig.dev_release_url || GITHUB_WEB_DEV_RELEASE_URL
-    : pipelineConfig.stable_release_url || GITHUB_RELEASES_WEB_URL;
-
   const renderReleaseInfoPanel = (
     dateVal: string,
     versionVal: string,
@@ -1865,7 +1858,7 @@ export function ReleaseNotesShowcase({
       >
         <div className="flex flex-col gap-6 pb-12 w-full">
           {/* StatTile Filter Grid inside SidePanel */}
-          <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-3">
+          <SidePanelFilterBar className="grid-cols-1 sm:grid-cols-3 gap-3">
             <DashboardStatTile
               variant="filter"
               className="!w-full"
@@ -1904,16 +1897,6 @@ export function ReleaseNotesShowcase({
                 setSelectedArchiveEntry(null);
                 setActiveView("archive");
               }}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_open_in_new", "open_in_new")}
-              label={t("btn_view", "View")}
-              number={t("release_notes_tile_on_github", "On GitHub")}
-              colorClass="text-[var(--text)]"
-              isActive={false}
-              onClick={() => handleOpenUrl(activeGitHubUrl)}
             />
           </SidePanelFilterBar>
 

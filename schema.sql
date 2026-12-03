@@ -4397,6 +4397,17 @@ CREATE POLICY "spoke_staging_queue_delete" ON public.citizen_staging_queue
         )
     );
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime')
+       AND NOT EXISTS (
+           SELECT 1 FROM pg_publication_tables
+           WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'citizen_staging_queue'
+       ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.citizen_staging_queue;
+    END IF;
+END $$;
+
 DROP POLICY IF EXISTS "spoke_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions;
 CREATE POLICY "spoke_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions
     FOR SELECT TO anon, authenticated

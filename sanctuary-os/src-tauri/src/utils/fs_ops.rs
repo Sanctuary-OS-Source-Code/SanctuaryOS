@@ -1166,9 +1166,7 @@ mod tests {
         std::fs::write(&vault_payload, b"payload").unwrap();
 
         let resolved_textures = resolve_case_insensitive_path(&mods_dir, "textures/sub/item.dds");
-        #[cfg(not(target_os = "windows"))]
         assert!(resolved_textures.to_string_lossy().contains("Textures"));
-        #[cfg(target_os = "windows")]
         assert!(resolved_textures
             .parent()
             .and_then(|p| p.parent())

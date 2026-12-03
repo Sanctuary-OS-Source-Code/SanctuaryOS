@@ -24,6 +24,13 @@ import { resolveSanctuaryConfig } from "../supabase";
 import { useStore } from "../store";
 import { resolveSchemaPriorityTiers } from "../components/staging-editor/stagingEditorHelpers";
 import { isTransientChunkLoadError, loadModuleWithRetry } from "../utils/lazyWithRetry";
+import {
+  normalizeWebAuthnCredentialId,
+  normalizeSixDigitHandshakeCode,
+  deriveDeviceLoginLookupToken,
+  parseQrPairParam,
+} from "../utils/passkeyUtils";
+import { encodeQrMatrix, renderQrSvgDataUrl } from "../utils/qrSvg";
 
 describe("Store Sync, Uplink Cold Boot & Schema Staging Tiers", () => {
   it("parses lowercase URL-safe base64 sanctuary-uplink:// bundles cleanly during cold boot", () => {
@@ -158,5 +165,50 @@ describe("Store Sync, Uplink Cold Boot & Schema Staging Tiers", () => {
     );
     expect(updatePanelSrc).not.toMatch(/import\s*\{[^}]*relaunch[^}]*\}\s*from\s*["']@tauri-apps\/plugin-process["']/);
     expect(updatePanelSrc).toContain('import("@tauri-apps/plugin-process")');
+  });
+
+  it("normalizes standard Base64 and Base64URL WebAuthn credential IDs identically", () => {
+    const stdB64 = "AbCdEfGh+IjKlMn/OpQrStUvWxYz==";
+    const b64Url = "AbCdEfGh-IjKlMn_OpQrStUvWxYz";
+    expect(normalizeWebAuthnCredentialId(stdB64)).toBe(b64Url);
+    expect(normalizeWebAuthnCredentialId(b64Url)).toBe(b64Url);
+  });
+
+  it("normalizes 6-digit rig pairing codes and derives deterministic SHA-256 lookup tokens", async () => {
+    expect(normalizeSixDigitHandshakeCode("842917")).toBe("842-917");
+    expect(normalizeSixDigitHandshakeCode("842 - 91799")).toBe("842-917");
+    const tokenA = await deriveDeviceLoginLookupToken("842-917");
+    const tokenB = await deriveDeviceLoginLookupToken("842917");
+    expect(tokenA).toMatch(/^[0-9a-f]{64}$/);
+    expect(tokenA).toBe(tokenB);
+    expect(await deriveDeviceLoginLookupToken("12")).toBe("");
+  });
+
+  it("rejects bare 6-digit #pair phishing links and requires 128-bit QR secret + encodes QR Version 4", () => {
+    // Bare clickable link without 128-bit secret is rejected
+    expect(parseQrPairParam("842917")).toBeNull();
+    expect(parseQrPairParam("842917.short")).toBeNull();
+
+    const validSecret = "0123456789abcdef0123456789abcdef";
+    const parsed = parseQrPairParam(`842917.${validSecret}`);
+    expect(parsed).toEqual({
+      formattedCode: "842-917",
+      digits: "842917",
+      qrSecret: validSecret,
+    });
+
+    const url = `https://sanctuaryos.net/#pair=842917.${validSecret}`;
+    const matrix = encodeQrMatrix(url);
+    expect(matrix).not.toBeNull();
+    expect(matrix!.length).toBe(33);
+    expect(matrix![0].length).toBe(33);
+    expect(matrix![0][0]).toBe(true);
+    expect(matrix![0][6]).toBe(true);
+    expect(matrix![6][0]).toBe(true);
+    expect(matrix![6][6]).toBe(true);
+    expect(matrix![3][3]).toBe(true);
+
+    const dataUrl = renderQrSvgDataUrl(url);
+    expect(dataUrl).toMatch(/^data:image\/svg\+xml;utf8,/);
   });
 });

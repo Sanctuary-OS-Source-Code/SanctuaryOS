@@ -276,8 +276,7 @@ jobs:
         if: matrix.platform == 'macos-latest'
         shell: bash
         env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          ALLOW_ADHOC: ${{ vars.ALLOW_ADHOC_MACOS_SIGNING }}
+          REQUIRE_MACOS_SIGNING: ${{ vars.REQUIRE_MACOS_SIGNING }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -297,11 +296,14 @@ jobs:
           fi
           if [ "$PRESENT" -eq 6 ]; then
             echo "signing_identity=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_REPOSITORY" = "Sanctuary-OS-Source-Code/SanctuaryOS" ] && [ "${ALLOW_ADHOC}" != "true" ]; then
-            echo "::error::Missing Apple Developer signing secrets on official Sanctuary OS build (set ALLOW_ADHOC_MACOS_SIGNING=true only to explicitly permit ad-hoc '-' builds)."
-            exit 1
           else
-            echo "::warning::Apple Developer signing secrets absent; falling back to ad-hoc macOS signing ('-')."
+            case "${REQUIRE_MACOS_SIGNING}" in
+              [Tt][Rr][Uu][Ee])
+                echo "::error::REQUIRE_MACOS_SIGNING is true, but Apple Developer signing secrets are not configured."
+                exit 1
+                ;;
+            esac
+            echo "::warning::Apple Developer signing secrets not configured; falling back to ad-hoc macOS signing ('-')."
             echo "signing_identity=-" >> "$GITHUB_OUTPUT"
           fi
 

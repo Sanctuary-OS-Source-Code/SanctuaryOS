@@ -102,7 +102,12 @@ export async function handleSpokeQueryAction(ctx: {
               const qCols = requestedOwnerTag ? selectColumns : `${selectColumns},owner_tag`
               let q = gameDb.from('citizen_staging_queue').select(qCols, selectOpts)
               q = applySpokeQueryModifiers(q, payload)
-              const res = await q
+              let res = await q
+              if (res.error && !requestedOwnerTag && String(res.error.message || '').includes('owner_tag')) {
+                let fallbackQ = gameDb.from('citizen_staging_queue').select(selectColumns, selectOpts)
+                fallbackQ = applySpokeQueryModifiers(fallbackQ, payload)
+                res = await fallbackQ
+              }
               if (res.error) throw res.error
               let rows = res.data
               if (!isCallerStaff) {

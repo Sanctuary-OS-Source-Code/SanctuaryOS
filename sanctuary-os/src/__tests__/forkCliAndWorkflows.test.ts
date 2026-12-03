@@ -242,6 +242,9 @@ describe("Zero-Conflict Fork CLI, Schema Pull Safety & CI Workflows", () => {
       expect(wf).toContain("npm run lexicon:sync -- --check");
       expect(wf).toContain("Configure Windows Authenticode Signing");
       expect(wf).toContain("Verify Apple Developer signing configuration");
+      expect(wf).toContain("REQUIRE_MACOS_SIGNING");
+      expect(wf).toContain("signing_identity=-");
+      expect(wf).not.toContain("Missing Apple Developer signing secrets on official Sanctuary OS build");
       expect(wf).toContain("Resolve release metadata safely");
       expect(wf).toContain("node scripts/configure-fork.mjs --apply-ephemeral-tauri-conf");
     }

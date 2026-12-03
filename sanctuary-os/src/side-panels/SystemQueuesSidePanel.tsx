@@ -14,6 +14,7 @@ import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import { useLexicon } from "../LexiconContext";
 import { isDesktop } from "../utils/envUtils";
+import { isNativeLocalPasskeySupported } from "../utils/passkeyUtils";
 import { navigateToBlueprintsTab } from "../components/BlueprintPatchReadiness";
 
 export interface IgnoredSystemCardEntry {
@@ -677,6 +678,32 @@ export function SystemQueuesSidePanel({
                 setIsBlueprintSwapOpen(true);
               }}
             />
+
+            {isNativeLocalPasskeySupported() && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_phonelink_lock", "phonelink_lock")}
+                label={t(
+                  "passkey_handshake_title",
+                  "Companion Passkey Handshake"
+                )}
+                value={
+                  passkeyHandshakeCount > 0
+                    ? `${passkeyHandshakeCount} ${t("status_pending", "Pending")}`
+                    : t("auth_pair_rig_tile_val", "Pair / Sign In Another Rig")
+                }
+                colorClass={
+                  passkeyHandshakeCount > 0 ? "text-[var(--warning)]" : undefined
+                }
+                onClick={() => {
+                  onClose();
+                  setIsPasskeyHandshakePanelOpen(true);
+                  window.dispatchEvent(
+                    new CustomEvent("sanctuary-open-passkey-handshake")
+                  );
+                }}
+              />
+            )}
 
             <DashboardStatTile
               variant="filter"

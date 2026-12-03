@@ -38,7 +38,6 @@
   "auth_guideline_pbkdf2_desc": "Your password is stretched 600,000 times on your rig before uplink and bcrypt-hashed by da server—plaintext password is neeb sent!",
   "auth_guideline_recovery_desc": "Blinded accounts can't get reset emails. Stash your 256-Bit Super Key or boop a Passkey for instant recovery!",
   "auth_guideline_recovery_title": "Super Keys & Passkey Recovery",
-  "auth_login_blind_email_hint": "Blinded Email Alias turned on? Just type your normal email address above—your rig hashes it locally (600k PBKDF2) before signing you in!",
   "auth_login_passkey_chip": "Zero Shared Secret • FIDO2",
   "auth_login_password_or_key_label": "Passcode or 256-Bit Super Key",
   "auth_mfa_totp_prompt_desc": "Pop open your authenticator app (Google Authenticator, Authy, 1Password, or Bitwarden) and type the 6-digit code for your account!",

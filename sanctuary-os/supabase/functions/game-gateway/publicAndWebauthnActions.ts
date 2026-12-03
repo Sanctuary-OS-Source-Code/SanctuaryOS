@@ -19,6 +19,7 @@ import {
   handleSearchSpokeDmcaTargets,
   handleSubmitDmcaOrLegalNotice,
 } from './dmcaComplianceActions.ts'
+import { handleDeviceLoginHandshakeActions } from './deviceLoginHandshakeActions.ts'
 
 export async function handlePreAuthGatewayActions(ctx: {
   req: Request;
@@ -32,12 +33,20 @@ export async function handlePreAuthGatewayActions(ctx: {
   supabaseAdmin: any;
   corsHeaders: Record<string, string>;
 }): Promise<Response | null> {
-  const { req: _req, action, payload, game_id, user, supabaseClient, supabaseUrl, supabaseAnonKey, supabaseAdmin, corsHeaders } = ctx;
+  const { req, action, payload, game_id, user, supabaseClient, supabaseUrl, supabaseAnonKey, supabaseAdmin, corsHeaders } = ctx;
 
     if (action === 'verify_webauthn_assertion') {
       const { challenge_id, credential } = payload || {}
       if (!challenge_id || !credential?.response) {
         throw new Error('Missing WebAuthn challenge_id or credential response')
+      }
+
+      const computeAssertionSigHash = async (): Promise<string> => {
+        const raw = `${String(credential?.response?.signature || '')}:${String(challenge_id)}`
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
+        return Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
       }
 
       const { data: challengeSnap } = await supabaseAdmin.rpc('internal_get_webauthn_challenge', {
@@ -56,6 +65,8 @@ export async function handlePreAuthGatewayActions(ctx: {
       const nativeJson = await nativeRes.json().catch(() => ({}))
       if (nativeRes.ok) {
         const verifiedUid = user?.id || nativeJson?.user?.id
+        const stampedIso = new Date().toISOString()
+        const sigHash = await computeAssertionSigHash()
         if (verifiedUid) {
           try {
             let baseAppMeta = user?.app_metadata
@@ -66,15 +77,23 @@ export async function handlePreAuthGatewayActions(ctx: {
             await supabaseAdmin.auth.admin.updateUserById(verifiedUid, {
               app_metadata: {
                 ...(baseAppMeta || {}),
-                last_passkey_verified_at: new Date().toISOString(),
+                last_passkey_verified_at: stampedIso,
+                last_passkey_sig_hash: sigHash,
               },
             })
           } catch {}
         }
-        return new Response(JSON.stringify(nativeJson), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          status: 200,
-        })
+        return new Response(
+          JSON.stringify({
+            ...nativeJson,
+            passkey_verified: true,
+            last_passkey_verified_at: stampedIso,
+          }),
+          {
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            status: 200,
+          }
+        )
       }
 
       if (!challengeSnap || challengeSnap.challenge_type !== 'authentication') {
@@ -167,12 +186,15 @@ export async function handlePreAuthGatewayActions(ctx: {
 
       const { data: targetUserRes } = await supabaseAdmin.auth.admin.getUserById(credRow.user_id)
       const existingAppMeta = user?.app_metadata || targetUserRes?.user?.app_metadata || {}
+      const fallbackStampedIso = new Date().toISOString()
+      const fallbackSigHash = await computeAssertionSigHash()
 
       try {
         await supabaseAdmin.auth.admin.updateUserById(credRow.user_id, {
           app_metadata: {
             ...existingAppMeta,
-            last_passkey_verified_at: new Date().toISOString(),
+            last_passkey_verified_at: fallbackStampedIso,
+            last_passkey_sig_hash: fallbackSigHash,
           },
         })
       } catch {}
@@ -335,6 +357,17 @@ export async function handlePreAuthGatewayActions(ctx: {
         corsHeaders,
       })
     }
+
+    const deviceHandshakeRes = await handleDeviceLoginHandshakeActions({
+      req,
+      action,
+      payload,
+      user,
+      supabaseClient,
+      supabaseAdmin,
+      corsHeaders,
+    })
+    if (deviceHandshakeRes) return deviceHandshakeRes
 
   return null;
 }

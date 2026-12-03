@@ -7,7 +7,6 @@ import {
   SidePanelFilterBar,
   StatBox,
   HoverTooltip,
-  handleOpenUrl,
   SidePanelHeroCard,
   UniversalGroup,
   EmptyState,
@@ -486,14 +485,6 @@ export function UpdateSidePanel() {
     ? t("release_notes_dev_channel_badge", "Dev Build")
     : t("release_notes_stable_channel_badge", "Stable Release");
 
-  const releaseBase = getReleaseBaseUrl();
-  const activeGitHubUrl = isDevUpdate
-    ? pipelineConfig.dev_release_url || (releaseBase ? `${releaseBase}/tag/dev-latest` : "")
-    : pipelineConfig.stable_release_url ||
-    (cleanTargetVersion && releaseBase
-      ? `${releaseBase}/tag/v${cleanTargetVersion}`
-      : releaseBase);
-
   const isDetailedChangelog = (raw?: string | null): boolean => {
     const trimmed = String(raw || "").trim();
     if (!trimmed) return false;
@@ -627,8 +618,8 @@ export function UpdateSidePanel() {
         )}
 
         <div className="px-4 sm:px-8 md:px-10 pb-12 pt-6 gap-4 flex flex-col flex-1 relative z-20 min-w-0">
-          {/* 3-Column View Switcher Cards */}
-          <SidePanelFilterBar className="sm:grid-cols-3 gap-3">
+          {/* 2-Column View Switcher Cards */}
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
             <DashboardStatTile
               variant="filter"
               className="!w-full"
@@ -659,20 +650,6 @@ export function UpdateSidePanel() {
                 "Inspect the full technical commit and architecture changelog.",
               )}
             />
-            {activeGitHubUrl && (
-              <DashboardStatTile
-                variant="filter"
-                className="!w-full"
-                icon={t("icon_open_in_new", "open_in_new")}
-                value={t("release_notes_tile_github", "On GitHub")}
-                label={t("btn_view", "View")}
-                colorClass="text-[var(--text)]"
-                isActive={false}
-                onClick={() => handleOpenUrl(activeGitHubUrl)}
-                tooltipTitle={t("update_panel_view_github", "View on GitHub")}
-                tooltipSubtitle={activeGitHubUrl}
-              />
-            )}
           </SidePanelFilterBar>
 
           <SidePanelHeroCard

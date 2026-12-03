@@ -1,6 +1,8 @@
 import { DynamicThemePreviewBanner } from "../../chameleon-components/ThemeCard";
 import { SidePanelPillToggle } from "../universal/UniversalLayout";
 import { ActionButton, VAULT_CHIP_CLASS } from "../../shared";
+import { isNativeLocalPasskeySupported } from "../../utils/passkeyUtils";
+import { DeviceLoginHandshakeCard } from "./DeviceLoginHandshakeCard";
 
 export function AuthPasswordResetView({
   t,
@@ -361,60 +363,71 @@ export function AuthLoginFormView({
   handlePasskeyPasswordRecovery,
   handlePasskeyMfaAuth,
   handleAuth,
+  onDeviceHandshakeSignedIn,
 }: any) {
+  const localPasskeyAvailable = isNativeLocalPasskeySupported();
   return (
-            /* UNIFIED SIGN-IN FLOW: FRONT-AND-CENTER PASSKEY CARD + CREDENTIALS FORM */
+            /* UNIFIED SIGN-IN FLOW: PASSKEY / CROSS-DEVICE HANDSHAKE + CREDENTIALS FORM */
             <div className="flex flex-col gap-3.5 shrink-0">
-              {/* Card 1: Front & Center FIDO2 Passkey Authentication */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col shrink-0">
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {t("icon_passkey", "passkey")}
+              {/* Card 1: Front & Center FIDO2 Passkey Authentication (when supported natively) */}
+              {localPasskeyAvailable && (
+                <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col shrink-0">
+                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t("icon_passkey", "passkey")}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
+                        {t("auth_passkey_hero_title", "1-Click FIDO2 Passkey")}
                       </span>
                     </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                      {t("auth_passkey_hero_title", "1-Click FIDO2 Passkey")}
+
+                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_verified_user", "verified_user")}
+                      </span>
+                      <span>
+                        {t("auth_login_passkey_chip", "Zero Shared Secret • FIDO2")}
+                      </span>
                     </span>
                   </div>
 
-                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span>
-                      {t("auth_login_passkey_chip", "Zero Shared Secret • FIDO2")}
-                    </span>
-                  </span>
-                </div>
-
-                <div className="p-4 flex flex-col gap-3.5">
-                  <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.22))] bg-[color-mix(in_srgb,var(--accent)_12%,rgba(255,255,255,0.06))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[22px]">
-                        {t("icon_passkey", "passkey")}
-                      </span>
+                  <div className="p-4 flex flex-col gap-3.5">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.22))] bg-[color-mix(in_srgb,var(--accent)_12%,rgba(255,255,255,0.06))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[22px]">
+                          {t("icon_passkey", "passkey")}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 pt-0.5">
+                        {t(
+                          "auth_passkey_hero_sub",
+                          "Phishing-resistant public-key sign-in via Windows Hello, Touch ID, 1Password, Bitwarden, or YubiKey—zero shared secrets transmitted."
+                        )}
+                      </p>
                     </div>
-                    <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 pt-0.5">
-                      {t(
-                        "auth_passkey_hero_sub",
-                        "Phishing-resistant public-key sign-in via Windows Hello, Touch ID, 1Password, Bitwarden, or YubiKey—zero shared secrets transmitted."
-                      )}
-                    </p>
-                  </div>
 
-                  <ActionButton
-                    type="button"
-                    disabled={isProcessing}
-                    onClick={() => handlePasskeyMfaAuth()}
-                    variant="accent"
-                    icon={t("icon_passkey", "passkey")}
-                    label={t("btn_verify_with_passkey", "Authenticate with Passkey")}
-                    className="w-full"
-                  />
+                    <ActionButton
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={() => handlePasskeyMfaAuth()}
+                      variant="accent"
+                      icon={t("icon_passkey", "passkey")}
+                      label={t("btn_verify_with_passkey", "Authenticate with Passkey")}
+                      className="w-full"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {/* Card 1B / Steam Deck Hero: Zero-Typing QR + 6-Digit Cross-Device Sign-In */}
+              <DeviceLoginHandshakeCard
+                targetScope={t("auth_tile_signin_val", "Sign In")}
+                autoStart={!localPasskeyAvailable}
+                onSignedIn={onDeviceHandshakeSignedIn}
+              />
 
               {/* Card 2: Account Credentials Form */}
               <form
@@ -447,28 +460,30 @@ export function AuthLoginFormView({
                 <div className="p-4 flex flex-col gap-3.5">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-                      {t("auth_label_email", "Email Address")}
+                      {t("auth_label_username_or_email", "Username or Email Address")}
                     </label>
                     <div className="relative group/input">
                       <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
-                        {t("icon_alternate_email", "alternate_email")}
+                        {t("icon_person", "person")}
                       </span>
                       <input
                         type="text"
-                        inputMode="email"
+                        name="username"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        autoComplete="off"
+                        autoComplete="username"
                         spellCheck="false"
-                        data-1p-ignore
-                        placeholder={t("auth_label_email", "Email Address")}
+                        placeholder={t(
+                          "auth_label_username_or_email",
+                          "Username or Email Address"
+                        )}
                         className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                       />
                     </div>
                     <span className="text-[10px] font-medium text-[var(--subtext)] opacity-80 px-1 leading-snug">
                       {t(
-                        "auth_login_blind_email_hint",
-                        "Blinded Email Alias active? Enter your normal email address—Sanctuary OS derives your alias locally on-device (600k PBKDF2) before signing in."
+                        "auth_login_blind_username_hint",
+                        "Blinded Email Alias active? Enter your Sanctuary Username or normal email—never your zk-... alias. Password managers & autofill are supported."
                       )}
                     </span>
                   </div>
@@ -486,11 +501,11 @@ export function AuthLoginFormView({
                       </span>
                       <input
                         type="password"
+                        name="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         autoComplete="current-password"
                         spellCheck="false"
-                        data-1p-ignore
                         placeholder={t(
                           "auth_login_password_or_key_label",
                           "Passcode or 256-Bit Sovereign Key"

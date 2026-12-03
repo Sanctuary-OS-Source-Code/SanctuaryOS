@@ -2501,6 +2501,17 @@ CREATE POLICY "hub_staging_queue_delete" ON public.citizen_staging_queue
         AND (owner_tag IS NULL OR owner_tag = (SELECT sanctuary_internal.current_staging_owner_tag()))
     );
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime')
+       AND NOT EXISTS (
+           SELECT 1 FROM pg_publication_tables
+           WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'citizen_staging_queue'
+       ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.citizen_staging_queue;
+    END IF;
+END $$;
+
 DROP POLICY IF EXISTS "hub_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions;
 CREATE POLICY "hub_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions
     FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));

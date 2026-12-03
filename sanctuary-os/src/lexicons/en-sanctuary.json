@@ -108,7 +108,6 @@
   "auth_label_password": "Passcode",
   "auth_label_username": "Operator Handle",
   "auth_legal_card_title": "Operator Covenants & Clearance Eligibility",
-  "auth_login_blind_email_hint": "Blinded Email Alias active? Enter your standard comms address or handle above—your rig hashes it on-device (600k PBKDF2-SHA256) prior to uplink.",
   "auth_mfa_disable_confirm_desc": "Enter your current passcode to confirm disabling Two-Factor Authentication.",
   "auth_mfa_totp_prompt_desc": "Open your TOTP generator (Google Authenticator, Authy, 1Password, or Bitwarden) and enter the 6-digit verification code for your account.",
   "auth_panel_reset_title": "Passcode Recovery",

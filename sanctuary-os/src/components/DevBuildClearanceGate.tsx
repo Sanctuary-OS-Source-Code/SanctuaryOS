@@ -10,10 +10,13 @@ import {
   clearPasskeySessionVerified,
   fetchMfaSecurityState,
   isLocalhostBrowser,
+  isNativeLocalPasskeySupported,
   markPasskeySessionVerified,
   signInWithZeroKnowledgeFallback,
   syncDevSessionToVite,
 } from "../utils/passkeyUtils";
+import { CompanionPasskeyHandshakeRequester } from "./ElevatedPasskeyGate";
+import { DeviceLoginHandshakeCard } from "./auth/DeviceLoginHandshakeCard";
 import {
   classifyAuthStatusMessage,
   enforceLoginClearanceAndBanCheck,
@@ -67,7 +70,15 @@ export function DevBuildClearanceGate() {
   const [selectedPasskeyId, setSelectedPasskeyId] = useState<string>("");
   const [mfaMode, setMfaMode] = useState<"passkey" | "totp">("passkey");
   const [mfaCode, setMfaCode] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => {
+    try {
+      return typeof localStorage !== "undefined"
+        ? localStorage.getItem("sanctuary_last_login_handle") || ""
+        : "";
+    } catch {
+      return "";
+    }
+  });
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [authStatus, setAuthStatus] = useState("");
@@ -302,6 +313,14 @@ export function DevBuildClearanceGate() {
   const completeAuthenticatedTransition = async (newSession: any) => {
     localStorage.removeItem("sanctuary_show_login");
     localStorage.removeItem("sanctuary_login_bypassed");
+    const sessionHandle = String(
+      newSession?.user?.user_metadata?.username || ""
+    ).trim();
+    if (sessionHandle && !sessionHandle.includes("@")) {
+      try {
+        localStorage.setItem("sanctuary_last_login_handle", sessionHandle);
+      } catch {}
+    }
     setShowMfaChallenge(false);
     setAuthStatus("");
     setPassword("");
@@ -745,62 +764,85 @@ export function DevBuildClearanceGate() {
               )}
 
               {mfaMode === "passkey" && mfaPasskeys.length > 0 ? (
-                <form
-                  onSubmit={handlePasskeyMfaAuth}
-                  className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
-                  noValidate
-                >
-                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                        {t("icon_passkey", "passkey")}
+                <div className="flex flex-col gap-3.5">
+                  <form
+                    onSubmit={handlePasskeyMfaAuth}
+                    className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
+                    noValidate
+                  >
+                    <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
+                          {t("icon_passkey", "passkey")}
+                        </span>
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+                          {t(
+                            "auth_mfa_passkey_required_title",
+                            "Passkey Verification Required",
+                          )}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--accent)]">
+                        {t("auth_passkey_badge_fido", "FIDO2 PASSKEY")}
                       </span>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+                    </div>
+
+                    <div className="p-4 flex flex-col gap-3.5">
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                         {t(
-                          "auth_mfa_passkey_required_title",
-                          "Passkey Verification Required",
+                          "auth_mfa_passkey_prompt_desc",
+                          "Verify your identity using your enrolled FIDO2 Passkey or hardware security key.",
                         )}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--accent)]">
-                      {t("auth_passkey_badge_fido", "FIDO2 PASSKEY")}
-                    </span>
-                  </div>
+                      </p>
 
-                  <div className="p-4 flex flex-col gap-3.5">
-                    <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                      {t(
-                        "auth_mfa_passkey_prompt_desc",
-                        "Verify your identity using your enrolled FIDO2 Passkey or hardware security key.",
-                      )}
-                    </p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <ActionButton
-                        type="button"
-                        onClick={() => {
-                          setShowMfaChallenge(false);
-                          supabase.auth.signOut();
-                        }}
-                        variant="glass"
-                        icon={t("icon_close", "close")}
-                        label={t("cancel", "Cancel")}
-                        className="w-full"
-                      />
-                      <ActionButton
-                        type="submit"
-                        disabled={isProcessing}
-                        variant="glass"
-                        icon={t("icon_passkey", "passkey")}
-                        label={t(
-                          "btn_verify_with_passkey",
-                          "Authenticate with Passkey",
+                      <div
+                        className={`grid grid-cols-1 ${
+                          isNativeLocalPasskeySupported() ? "sm:grid-cols-2" : ""
+                        } gap-3 pt-1`}
+                      >
+                        <ActionButton
+                          type="button"
+                          onClick={() => {
+                            setShowMfaChallenge(false);
+                            supabase.auth.signOut();
+                          }}
+                          variant="glass"
+                          icon={t("icon_close", "close")}
+                          label={t("cancel", "Cancel")}
+                          className="w-full"
+                        />
+                        {isNativeLocalPasskeySupported() && (
+                          <ActionButton
+                            type="submit"
+                            disabled={isProcessing}
+                            variant="glass"
+                            icon={t("icon_passkey", "passkey")}
+                            label={t(
+                              "btn_verify_with_passkey",
+                              "Authenticate with Passkey",
+                            )}
+                            className="w-full"
+                          />
                         )}
-                        className="w-full"
-                      />
+                      </div>
                     </div>
-                  </div>
-                </form>
+                  </form>
+
+                  <CompanionPasskeyHandshakeRequester
+                    targetScope={t("auth_tile_signin_val", "Sign In")}
+                    autoStart={!isNativeLocalPasskeySupported()}
+                    onVerified={async () => {
+                      const { data: userData } = await supabase.auth.getUser();
+                      if (userData?.user) {
+                        await finalizeLogin(userData.user);
+                        const { data: sessionData } = await supabase.auth.getSession();
+                        if (sessionData.session) {
+                          await completeAuthenticatedTransition(sessionData.session);
+                        }
+                      }
+                    }}
+                  />
+                </div>
               ) : (
                 <form
                   onSubmit={handleMfaAuth}
@@ -957,11 +999,11 @@ export function DevBuildClearanceGate() {
                         </span>
                         <input
                           type="text"
+                          name="username"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          autoComplete="off"
+                          autoComplete="username"
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t("placeholder_username", "Username")}
                           className="w-full glass-surface rounded-xl pl-11 pr-4 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -971,21 +1013,29 @@ export function DevBuildClearanceGate() {
 
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-                      {t("auth_label_email", "Email Address")}
+                      {isLogin && !isResetPassword
+                        ? t("auth_label_username_or_email", "Username or Email Address")
+                        : t("auth_label_email", "Email Address")}
                     </label>
                     <div className="relative group/input">
                       <span className="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[18px]">
-                        {t("icon_alternate_email", "alternate_email")}
+                        {isLogin && !isResetPassword
+                          ? t("icon_person", "person")
+                          : t("icon_alternate_email", "alternate_email")}
                       </span>
                       <input
                         type="text"
-                        inputMode="email"
+                        name={isLogin && !isResetPassword ? "username" : "email"}
+                        inputMode={isLogin && !isResetPassword ? "text" : "email"}
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        autoComplete="off"
+                        autoComplete={isLogin && !isResetPassword ? "username" : "email"}
                         spellCheck="false"
-                        data-1p-ignore
-                        placeholder={t("auth_label_email", "Email Address")}
+                        placeholder={
+                          isLogin && !isResetPassword
+                            ? t("auth_label_username_or_email", "Username or Email Address")
+                            : t("auth_label_email", "Email Address")
+                        }
                         className="w-full glass-surface rounded-xl pl-11 pr-4 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                       />
                     </div>
@@ -1002,11 +1052,11 @@ export function DevBuildClearanceGate() {
                         </span>
                         <input
                           type="password"
+                          name="password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          autoComplete="new-password"
+                          autoComplete={isLogin ? "current-password" : "new-password"}
                           spellCheck="false"
-                          data-1p-ignore
                           placeholder={t("auth_label_password", "Password")}
                           className="w-full glass-surface rounded-xl pl-11 pr-4 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -1039,8 +1089,22 @@ export function DevBuildClearanceGate() {
                 </div>
               </form>
 
-              {/* FIDO2 Passkey Verification Card (Sign In Mode) */}
+              {/* Zero-Typing QR + 6-Digit Cross-Device Sign-In Card */}
               {isLogin && !isResetPassword && (
+                <DeviceLoginHandshakeCard
+                  targetScope={t("auth_tile_signin_val", "Sign In")}
+                  autoStart={!isNativeLocalPasskeySupported()}
+                  onSignedIn={async (newSess: any) => {
+                    if (newSess?.user) {
+                      await finalizeLogin(newSess.user);
+                    }
+                    await completeAuthenticatedTransition(newSess);
+                  }}
+                />
+              )}
+
+              {/* FIDO2 Passkey Verification Card (Sign In Mode) */}
+              {isLogin && !isResetPassword && isNativeLocalPasskeySupported() && (
                 <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col">
                   <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">

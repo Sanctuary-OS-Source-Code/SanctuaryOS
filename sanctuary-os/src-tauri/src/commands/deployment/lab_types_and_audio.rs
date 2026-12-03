@@ -321,10 +321,13 @@ pub(super) struct ActiveLabSession {
     pub(super) consecutive_active_input_ticks: u32,
     pub(super) stage3_loading_cooldown_ticks: u32,
     pub(super) enable_hotkey_pause_detection: bool,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(super) pause_key_vk_codes: Vec<u32>,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(super) resume_key_vk_codes: Vec<u32>,
     pub(super) hotkey_menu_paused: bool,
     pub(super) hotkey_sim_paused: bool,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(super) prev_vk_down: HashSet<u32>,
     pub(super) camera_drag_subticks: u8,
     pub(super) gamepad_packets: [u32; 4],

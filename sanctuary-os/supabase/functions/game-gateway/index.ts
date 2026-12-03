@@ -16,7 +16,11 @@ import { handlePreAuthGatewayActions, handleWebAuthnRegistration } from './publi
 import { handleKeeperHubActions, handlePreClientSpokeAdminActions } from './keeperHubActions.ts'
 import { handleSpokeQueryAction } from './spokeQueryProxy.ts'
 import { createSpokeOwnershipHelpers, handleSpokeMutationAction } from './spokeMutationActions.ts'
-import { checkGatewayRateLimit, verifySupabaseJwtLocally } from './rateLimitAndAuth.ts'
+import {
+  assertServerPasskeyClearance,
+  checkGatewayRateLimit,
+  verifySupabaseJwtLocally,
+} from './rateLimitAndAuth.ts'
 
 serve(async (req) => {
   const corsHeaders = getCorsHeaders(req)
@@ -101,6 +105,30 @@ serve(async (req) => {
     const hubBlacklistReason = hubProfile?.blacklist_reason ?? null
     const hubCloudPublishingRevoked = Boolean(hubProfile?.cloud_publishing_revoked)
 
+
+    const isElevatedHubRole = ['keeper', 'core_dev', 'admin'].includes(hubRole)
+    const KEEPER_HUB_PROTECTED_ACTIONS = new Set([
+      'keeper_upsert_game',
+      'keeper_list_spoke_credentials_meta',
+      'keeper_fetch_ecosystem_malware_manifests',
+      'sync_hub_ban_to_spokes',
+      'verify_and_bootstrap_spoke',
+      'keeper_verify_spoke_handshake',
+      'list_spoke_dmca_notices',
+      'execute_dmca_triage_action',
+      'get_spoke_credential_status',
+      'sever_spoke_cord',
+    ])
+    if (KEEPER_HUB_PROTECTED_ACTIONS.has(String(action))) {
+      await assertServerPasskeyClearance({
+        user,
+        token,
+        supabaseUrl,
+        supabaseAnonKey,
+        supabaseAdmin,
+        requireForElevatedRole: isElevatedHubRole,
+      })
+    }
 
     const keeperHubRes = await handleKeeperHubActions({
       action, payload, game_id, v_user_id, hubRole, hubIsBanned, supabaseAdmin, corsHeaders,
@@ -210,6 +238,20 @@ serve(async (req) => {
 
 
     const ownershipHelpers = createSpokeOwnershipHelpers({ gameDb, v_user_id, isCallerStaff })
+
+    const isSpokeReadQuery =
+      action === 'spoke_query_batch' ||
+      (action === 'spoke_query' && (!payload?.operation || payload.operation === 'select'))
+    if (!isSpokeReadQuery) {
+      await assertServerPasskeyClearance({
+        user,
+        token,
+        supabaseUrl,
+        supabaseAnonKey,
+        supabaseAdmin,
+        requireForElevatedRole: isElevatedHubRole || isCallerStaff,
+      })
+    }
 
     let resultData: any = null
     if (action === 'spoke_query' || action === 'spoke_query_batch') {

@@ -1091,20 +1091,26 @@ pub fn resolve_case_insensitive_path(base: &Path, rel: &str) -> PathBuf {
     let norm = rel.replace('\\', "/");
     for seg in norm.split('/').map(|s| s.trim()).filter(|s| !s.is_empty() && *s != ".") {
         let exact = current.join(seg);
-        if exact.exists() || !current.is_dir() {
+        if !current.is_dir() {
             current = exact;
             continue;
         }
-        let mut matched: Option<PathBuf> = None;
+        let mut exact_case_match: Option<PathBuf> = None;
+        let mut folded_match: Option<PathBuf> = None;
         if let Ok(entries) = std::fs::read_dir(&current) {
             for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().eq_ignore_ascii_case(seg) {
-                    matched = Some(entry.path());
+                let entry_name = entry.file_name();
+                let entry_str = entry_name.to_string_lossy();
+                if entry_str == seg {
+                    exact_case_match = Some(entry.path());
                     break;
+                }
+                if folded_match.is_none() && entry_str.eq_ignore_ascii_case(seg) {
+                    folded_match = Some(entry.path());
                 }
             }
         }
-        current = matched.unwrap_or(exact);
+        current = exact_case_match.or(folded_match).unwrap_or(exact);
     }
     current
 }

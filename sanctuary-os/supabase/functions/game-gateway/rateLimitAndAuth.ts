@@ -29,6 +29,7 @@ const READ_ACTIONS = new Set([
   'check_spoke_health',
   'list_public_spokes',
   'get_spoke_schema_version',
+  'poll_device_login_handshake',
 ]);
 
 const SENSITIVE_PREAUTH_ACTIONS = new Set([
@@ -38,6 +39,9 @@ const SENSITIVE_PREAUTH_ACTIONS = new Set([
   'webauthn_assertion_verify',
   'webauthn_register_options',
   'webauthn_register_verify',
+  'start_device_login_handshake',
+  'lookup_device_login_handshake',
+  'approve_device_login_handshake',
 ]);
 
 export function resolveRateLimitTier(action: string): RateLimitTier {
@@ -161,7 +165,9 @@ export interface LocalVerifiedJwtUser {
   id: string;
   email?: string;
   role?: string;
+  aal?: string;
   user_metadata?: Record<string, any>;
+  app_metadata?: Record<string, any>;
 }
 
 export interface LocalJwtVerifyResult {
@@ -349,9 +355,14 @@ export async function verifySupabaseJwtLocally(params: {
         id: sub,
         email: typeof claims.email === 'string' ? claims.email : undefined,
         role: typeof claims.role === 'string' ? claims.role : undefined,
+        aal: typeof claims.aal === 'string' ? claims.aal : undefined,
         user_metadata:
           claims.user_metadata && typeof claims.user_metadata === 'object'
             ? claims.user_metadata
+            : undefined,
+        app_metadata:
+          claims.app_metadata && typeof claims.app_metadata === 'object'
+            ? claims.app_metadata
             : undefined,
       },
     };
@@ -394,9 +405,14 @@ export async function verifySupabaseJwtLocally(params: {
         id: sub,
         email: typeof claims.email === 'string' ? claims.email : undefined,
         role: typeof claims.role === 'string' ? claims.role : undefined,
+        aal: typeof claims.aal === 'string' ? claims.aal : undefined,
         user_metadata:
           claims.user_metadata && typeof claims.user_metadata === 'object'
             ? claims.user_metadata
+            : undefined,
+        app_metadata:
+          claims.app_metadata && typeof claims.app_metadata === 'object'
+            ? claims.app_metadata
             : undefined,
       },
     };
@@ -430,4 +446,81 @@ export async function fetchAllPaginatedRows<T>(
     offset += safePageSize;
   }
   return all;
+}
+
+const PASSKEY_CLEARANCE_TTL_MS = 12 * 60 * 60 * 1_000;
+
+export async function assertServerPasskeyClearance(params: {
+  user: any;
+  token: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  supabaseAdmin: any;
+  requireForElevatedRole: boolean;
+}): Promise<void> {
+  const { user, token, supabaseUrl, supabaseAnonKey, supabaseAdmin, requireForElevatedRole } = params;
+  if (!user?.id) {
+    throw new Error('Forbidden: Authentication required.');
+  }
+
+  const jwtPolicy = user?.user_metadata?.sanctuary_security_policy;
+  const jwtStrictPasskey = Boolean(jwtPolicy?.strictPasskeyOnly);
+  const jwtEnforceMfa = Boolean(jwtPolicy?.enforceLoginMfa);
+
+  if (!requireForElevatedRole && !jwtStrictPasskey && !jwtEnforceMfa) {
+    return;
+  }
+
+  // Fast path (0ms): JWT claims already contain a fresh last_passkey_verified_at within 12h
+  const jwtVerifiedIso = String(user?.app_metadata?.last_passkey_verified_at || '');
+  const jwtVerifiedMs = jwtVerifiedIso ? Date.parse(jwtVerifiedIso) : 0;
+  if (Number.isFinite(jwtVerifiedMs) && jwtVerifiedMs > 0 && Date.now() - jwtVerifiedMs <= PASSKEY_CLEARANCE_TTL_MS) {
+    return;
+  }
+
+  // Authoritative DB check (handles Passkey verification performed after the current JWT was minted)
+  const { data: liveUserRes } = await supabaseAdmin.auth.admin.getUserById(user.id);
+  const liveUser = liveUserRes?.user;
+  const livePolicy = liveUser?.user_metadata?.sanctuary_security_policy || jwtPolicy;
+  const strictPasskey = Boolean(livePolicy?.strictPasskeyOnly);
+  const enforceMfa = Boolean(livePolicy?.enforceLoginMfa);
+
+  if (!requireForElevatedRole && !strictPasskey && !enforceMfa) {
+    return;
+  }
+
+  const liveVerifiedIso = String(liveUser?.app_metadata?.last_passkey_verified_at || '');
+  const liveVerifiedMs = liveVerifiedIso ? Date.parse(liveVerifiedIso) : 0;
+  if (Number.isFinite(liveVerifiedMs) && liveVerifiedMs > 0 && Date.now() - liveVerifiedMs <= PASSKEY_CLEARANCE_TTL_MS) {
+    return;
+  }
+
+  // Allow TOTP-only AAL2 citizens who enabled `enforceLoginMfa` (without `strictPasskeyOnly` or elevated role)
+  if (!requireForElevatedRole && !strictPasskey && enforceMfa && user?.aal === 'aal2') {
+    try {
+      const pkRes = await fetch(`${supabaseUrl}/auth/v1/passkeys`, {
+        method: 'GET',
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (pkRes.ok) {
+        const pkJson = await pkRes.json().catch(() => []);
+        const pkList = Array.isArray(pkJson)
+          ? pkJson
+          : Array.isArray(pkJson?.passkeys)
+          ? pkJson.passkeys
+          : [];
+        if (pkList.length === 0) {
+          return;
+        }
+      }
+    } catch {}
+  }
+
+  throw new Error(
+    'Forbidden: FIDO2 Passkey verification is required for this session before performing protected actions.'
+  );
 }

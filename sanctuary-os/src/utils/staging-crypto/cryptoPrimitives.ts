@@ -110,7 +110,8 @@ function captureUrlFragmentStagingSecret(userId: string): string | null {
  */
 export async function resolveStagingVaultSecret(
   userId: string,
-  explicitSecret?: string
+  explicitSecret?: string,
+  forceCloudRefresh = false
 ): Promise<string> {
   if (!userId) {
     throw new Error("Cannot derive staging secret without an authenticated user ID.");
@@ -133,9 +134,11 @@ export async function resolveStagingVaultSecret(
     return fromFragment;
   }
 
-  const cachedMem = inMemoryStagingSecrets.get(userId);
-  if (cachedMem && cachedMem.length >= 32) {
-    return cachedMem;
+  if (!forceCloudRefresh) {
+    const cachedMem = inMemoryStagingSecrets.get(userId);
+    if (cachedMem && cachedMem.length >= 32) {
+      return cachedMem;
+    }
   }
 
   const existingResolution = inFlightSecretResolutions.get(userId);
@@ -169,13 +172,7 @@ export async function resolveStagingVaultSecret(
           .maybeSingle();
 
         if (krErr) {
-          const msg = String(krErr.message || "");
-          if (
-            krErr.code === "PGRST205" ||
-            krErr.code === "42P01" ||
-            (krErr as any).status === 404 ||
-            msg.includes("404")
-          ) {
+          if (krErr.code === "PGRST205" || krErr.code === "42P01") {
             keyringTableUnavailable = true;
           }
         } else if (

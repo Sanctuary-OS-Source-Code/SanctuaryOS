@@ -1,4 +1,4 @@
-import { supabase, supabaseAuth, getActiveGameClient } from "../../supabase";
+import { supabaseAuth, RESOLVED_SANCTUARY_CONFIG } from "../../supabase";
 import { useStore } from "../../store";
 import { triggerPwaWebPush } from "../webPushClient";
 import { resolveStagingVaultSecret } from "../stagingCrypto";
@@ -59,11 +59,29 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
+export function normalizeWebAuthnCredentialId(raw?: string | null): string {
+  return String(raw || "")
+    .trim()
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
 export async function derivePasskeyHandshakeToken(
   userId: string,
-  email?: string
+  _email?: string,
+  forceCloudRefresh = false
 ): Promise<string> {
-  const vaultSecret = await resolveStagingVaultSecret(userId);
+  const vaultSecret = await resolveStagingVaultSecret(userId, undefined, forceCloudRefresh);
+  return sha256Hex(`sanctuary_citizen_passkey_handshake_v3:${userId}:${vaultSecret}`);
+}
+
+async function deriveLegacyV2HandshakeToken(
+  userId: string,
+  email?: string,
+  forceCloudRefresh = false
+): Promise<string> {
+  const vaultSecret = await resolveStagingVaultSecret(userId, undefined, forceCloudRefresh);
   return sha256Hex(
     `sanctuary_citizen_passkey_handshake_v2:${userId}:${(email || "").trim().toLowerCase()}:${vaultSecret}`
   );
@@ -72,10 +90,13 @@ export async function derivePasskeyHandshakeToken(
 async function deriveHandshakeAesKey(
   userId: string,
   email: string | undefined,
-  salt: Uint8Array
+  salt: Uint8Array,
+  useLegacyV2 = false
 ): Promise<CryptoKey> {
   const vaultSecret = await resolveStagingVaultSecret(userId);
-  const passphrase = `${userId}::${(email || "").trim().toLowerCase()}::${vaultSecret}::sanctuary_passkey_handshake_key_v2`;
+  const passphrase = useLegacyV2
+    ? `${userId}::${(email || "").trim().toLowerCase()}::${vaultSecret}::sanctuary_passkey_handshake_key_v2`
+    : `${userId}::${vaultSecret}::sanctuary_passkey_handshake_key_v3`;
   const keyMaterial = await window.crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(passphrase),
@@ -104,7 +125,7 @@ async function encryptHandshakePayload(
 ): Promise<{ encrypted_payload: string; iv: string; salt: string }> {
   const salt = window.crypto.getRandomValues(new Uint8Array(16));
   const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveHandshakeAesKey(userId, email, salt);
+  const key = await deriveHandshakeAesKey(userId, email, salt, false);
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
   const ciphertext = await window.crypto.subtle.encrypt(
     { name: "AES-GCM", iv: iv as unknown as BufferSource },
@@ -129,14 +150,21 @@ async function decryptHandshakePayload(
     const salt = base64ToBytesSafe(saltB64);
     const iv = base64ToBytesSafe(ivB64);
     const ciphertext = base64ToBytesSafe(encrypted_payload);
-    const key = await deriveHandshakeAesKey(userId, email, salt);
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
-    const jsonStr = new TextDecoder().decode(decryptedBuffer);
-    return JSON.parse(jsonStr) as CompanionPasskeyHandshakePayload;
+    for (const useLegacyV2 of [false, true]) {
+      try {
+        const key = await deriveHandshakeAesKey(userId, email, salt, useLegacyV2);
+        const decryptedBuffer = await window.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: iv as unknown as BufferSource },
+          key,
+          ciphertext as unknown as BufferSource
+        );
+        const jsonStr = new TextDecoder().decode(decryptedBuffer);
+        return JSON.parse(jsonStr) as CompanionPasskeyHandshakePayload;
+      } catch {
+        // try next key derivation version
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -239,14 +267,7 @@ async function resolveSignedInUser(): Promise<{ id: string; email?: string } | n
 }
 
 export async function getPasskeyHandshakeClients(): Promise<any[]> {
-  const clients: any[] = [supabaseAuth];
-  try {
-    const activeWsId = useStore.getState()?.activeWorkspaceId;
-    if (activeWsId && activeWsId !== "default_workspace" && getActiveGameClient()) {
-      clients.push(supabase);
-    }
-  } catch {}
-  return clients;
+  return [supabaseAuth];
 }
 
 /**
@@ -269,7 +290,7 @@ export async function startCompanionPasskeyHandshake(
       };
     }
 
-    const userToken = await derivePasskeyHandshakeToken(user.id, user.email);
+    const userToken = await derivePasskeyHandshakeToken(user.id, user.email, true);
     const randDigits = new Uint32Array(2);
     window.crypto.getRandomValues(randDigits);
     const partA = String(100 + (randDigits[0] % 900));
@@ -464,25 +485,32 @@ export async function pollCompanionPasskeyHandshake(
         // Verify server-stamped last_passkey_verified_at claim instead of transmitting raw JWT bearer tokens
         await supabaseAuth.auth.refreshSession().catch(() => null);
         const { data: verifiedUserData, error: verifyErr } = await supabaseAuth.auth.getUser();
-        const serverPasskeyTs = Date.parse(
-          String(verifiedUserData?.user?.app_metadata?.last_passkey_verified_at || "")
+        const rawPasskeyTs = String(
+          verifiedUserData?.user?.app_metadata?.last_passkey_verified_at || ""
         );
+        const serverPasskeyTs = Date.parse(rawPasskeyTs);
+        const isStandalone = RESOLVED_SANCTUARY_CONFIG.mode === "standalone";
         const tokenVerified =
           !verifyErr &&
           verifiedUserData?.user?.id === user.id &&
-          Number.isFinite(serverPasskeyTs) &&
-          serverPasskeyTs >= decrypted.createdAt - 10_000;
+          ((Number.isFinite(serverPasskeyTs) && serverPasskeyTs >= decrypted.createdAt - 15_000) ||
+            (isStandalone && !rawPasskeyTs));
 
         // Verify the assertion credential ID belongs to one of the user's registered passkeys when enumerable
         let credentialRecognized = true;
         if (tokenVerified) {
           const registeredPasskeys = await fetchUserPasskeysViaRest();
           if (registeredPasskeys.length > 0) {
+            const normAssertionId = normalizeWebAuthnCredentialId(assertion.id);
+            const normAssertionRawId = normalizeWebAuthnCredentialId(assertion.rawId);
             const matchingCred = registeredPasskeys.some((pk: any) => {
-              const cid = String(
+              const cid = normalizeWebAuthnCredentialId(
                 pk?.credential_id || pk?.credentialId || pk?.webauthn_credential_id || pk?.id || ""
               );
-              return cid === assertion.id || cid === assertion.rawId;
+              return (
+                Boolean(cid) &&
+                (cid === normAssertionId || (Boolean(normAssertionRawId) && cid === normAssertionRawId))
+              );
             });
             // Only enforce ID match if Supabase GoTrue returned explicit credential_id fields
             const hasExplicitCredIds = registeredPasskeys.some((pk: any) =>
@@ -555,14 +583,20 @@ export async function cancelCompanionPasskeyHandshake(rowId?: string): Promise<v
 /**
  * Fetches any active, non-expired pending Companion Passkey Handshake requests for the signed-in account.
  */
-export async function fetchPendingCompanionPasskeyHandshakes(): Promise<
+export async function fetchPendingCompanionPasskeyHandshakes(
+  forceSecretSync = false
+): Promise<
   ResolvedCompanionPasskeyHandshake[]
 > {
   try {
     const user = await resolveSignedInUser();
     if (!user?.id) return [];
 
-    const userToken = await derivePasskeyHandshakeToken(user.id, user.email);
+    const [v3Token, v2Token] = await Promise.all([
+      derivePasskeyHandshakeToken(user.id, user.email, forceSecretSync),
+      deriveLegacyV2HandshakeToken(user.id, user.email, false),
+    ]);
+    const tokens = Array.from(new Set([v3Token, v2Token].filter(Boolean)));
     const clients = await getPasskeyHandshakeClients();
 
     const queryResults = await Promise.all(
@@ -571,9 +605,9 @@ export async function fetchPendingCompanionPasskeyHandshakes(): Promise<
           const res: any = await client
             .from("citizen_staging_queue")
             .select("*")
-            .eq("user_token", userToken)
+            .in("user_token", tokens)
             .order("created_at", { ascending: false })
-            .limit(5);
+            .limit(8);
           return { client, rows: Array.isArray(res?.data) ? res.data : [] };
         } catch {
           return { client, rows: [] };

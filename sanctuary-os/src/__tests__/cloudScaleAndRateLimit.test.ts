@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  assertServerPasskeyClearance,
   clearGatewayRateBuckets,
   clearLocalJwksCache,
   evaluateGatewayRateLimit,
   fetchAllPaginatedRows,
   verifySupabaseJwtLocally,
 } from "../../supabase/functions/game-gateway/rateLimitAndAuth.ts";
+import { handleDeviceLoginHandshakeActions } from "../../supabase/functions/game-gateway/deviceLoginHandshakeActions.ts";
 
 function bytesToB64Url(bytes: Uint8Array): string {
   let bin = "";
@@ -168,5 +170,261 @@ describe("Edge Rate Limiting, Local JWKS JWT Verification & Fan-Out Pagination",
       [1000, 1999],
       [2000, 2999],
     ]);
+  });
+
+  it("blocks phished password-only sessions on strictPasskeyOnly and elevated Keeper/Staff accounts", async () => {
+    const mockAdminStale = {
+      auth: {
+        admin: {
+          getUserById: async () => ({
+            data: {
+              user: {
+                id: "11111111-2222-4333-8444-555555555555",
+                user_metadata: {
+                  sanctuary_security_policy: { strictPasskeyOnly: true, enforceLoginMfa: true },
+                },
+                app_metadata: {},
+              },
+            },
+          }),
+        },
+      },
+    };
+
+    await expect(
+      assertServerPasskeyClearance({
+        user: {
+          id: "11111111-2222-4333-8444-555555555555",
+          user_metadata: {
+            sanctuary_security_policy: { strictPasskeyOnly: true },
+          },
+          app_metadata: {},
+        },
+        token: "phished-jwt",
+        supabaseUrl: "https://example.supabase.co",
+        supabaseAnonKey: "anon",
+        supabaseAdmin: mockAdminStale,
+        requireForElevatedRole: false,
+      })
+    ).rejects.toThrow(/Passkey verification is required/i);
+
+    await expect(
+      assertServerPasskeyClearance({
+        user: {
+          id: "11111111-2222-4333-8444-555555555555",
+          app_metadata: {
+            last_passkey_verified_at: new Date().toISOString(),
+          },
+        },
+        token: "fresh-passkey-jwt",
+        supabaseUrl: "https://example.supabase.co",
+        supabaseAnonKey: "anon",
+        supabaseAdmin: mockAdminStale,
+        requireForElevatedRole: true,
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  it("rejects cross-network QR phishing and shreds handshake on wrong 2-digit number match", async () => {
+    (globalThis as any).Deno = {
+      env: {
+        get: (k: string) => (k === "SUPABASE_SERVICE_ROLE_KEY" ? "test-hmac-secret" : ""),
+      },
+    };
+
+    const storedRows = new Map<string, any>();
+    const supabaseAdminStub = {
+      from: () => ({
+        delete: () => ({
+          eq: (col1: string, val1: string) => {
+            if (col1 === "id") {
+              storedRows.delete(val1);
+              return Promise.resolve({ error: null });
+            }
+            return {
+              eq: () => Promise.resolve({ error: null }),
+            };
+          },
+        }),
+        insert: (row: any) => ({
+          select: () => ({
+            single: async () => {
+              const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+              storedRows.set(id, { ...row, id });
+              return { data: { id }, error: null };
+            },
+          }),
+        }),
+        select: () => ({
+          eq: (_c1: string, v1: string) => ({
+            eq: (_c2: string, v2: string) => ({
+              order: () => ({
+                limit: async () => ({
+                  data: Array.from(storedRows.values()).filter((r) => r.user_token === v1),
+                }),
+              }),
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: storedRows.get(v1) || null,
+                }),
+              }),
+              maybeSingle: async () => ({
+                data: Array.from(storedRows.values()).find(
+                  (r) => r.id === v1 && r.user_token === v2
+                ) || null,
+              }),
+            }),
+          }),
+        }),
+        update: (patch: any) => ({
+          eq: (_c1: string, id: string) => ({
+            eq: async () => {
+              const cur = storedRows.get(id);
+              if (cur) storedRows.set(id, { ...cur, ...patch });
+              return { error: null };
+            },
+          }),
+        }),
+      }),
+    };
+
+    const sha256Hex = async (s: string) => {
+      const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+      return Array.from(new Uint8Array(d))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    };
+
+    const lookupToken = await sha256Hex("sanctuary_device_login_v1:842917");
+    const pollSecret = "a".repeat(64);
+    const pollSecretHash = await sha256Hex(`sanctuary_device_poll_v1:${pollSecret}`);
+    const qrSecret = "b".repeat(32);
+    const qrSecretHash = await sha256Hex(`sanctuary_device_qr_v1:${qrSecret}`);
+    const kp = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+      "deriveBits",
+    ]);
+    const pubJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+
+    // 1. Remote attacker on 198.51.100.42 starts a handshake
+    await handleDeviceLoginHandshakeActions({
+      req: new Request("https://example.supabase.co/functions/v1/game-gateway", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.42" },
+      }),
+      action: "start_device_login_handshake",
+      payload: {
+        handshake_id: "hs-1",
+        lookup_token: lookupToken,
+        challenge_nonce: "c".repeat(64),
+        poll_secret_hash: pollSecretHash,
+        qr_secret_hash: qrSecretHash,
+        public_key_jwk: pubJwk,
+      },
+      user: null,
+      supabaseClient: {},
+      supabaseAdmin: supabaseAdminStub,
+      corsHeaders: {},
+    });
+
+    // 2. Victim on home Wi-Fi 203.0.113.99 scans attacker's QR -> BLOCKED by Same-Network Proximity
+    await expect(
+      handleDeviceLoginHandshakeActions({
+        req: new Request("https://example.supabase.co/functions/v1/game-gateway", {
+          method: "POST",
+          headers: { "cf-connecting-ip": "203.0.113.99" },
+        }),
+        action: "lookup_device_login_handshake",
+        payload: { lookup_token: lookupToken, via_qr: true, qr_secret: qrSecret },
+        user: { id: "11111111-2222-4333-8444-555555555555" },
+        supabaseClient: {},
+        supabaseAdmin: supabaseAdminStub,
+        corsHeaders: {},
+      })
+    ).rejects.toThrow(/not on the same network/i);
+
+    // 3. Same-subnet lookup succeeds and issues 3 choices without revealing confirm_number
+    const sameNetLookupRes = await handleDeviceLoginHandshakeActions({
+      req: new Request("https://example.supabase.co/functions/v1/game-gateway", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.88" },
+      }),
+      action: "lookup_device_login_handshake",
+      payload: { lookup_token: lookupToken, via_qr: true, qr_secret: qrSecret },
+      user: { id: "11111111-2222-4333-8444-555555555555" },
+      supabaseClient: {},
+      supabaseAdmin: supabaseAdminStub,
+      corsHeaders: {},
+    });
+    const lookupJson = await sameNetLookupRes!.json();
+    expect(lookupJson.found).toBe(true);
+    expect(lookupJson.confirm_choices).toHaveLength(3);
+    expect(lookupJson.confirm_number).toBeUndefined();
+
+    // 4. Polling WITHOUT poll_secret is rejected; WITH poll_secret reveals confirm_number
+    await expect(
+      handleDeviceLoginHandshakeActions({
+        req: new Request("https://example.supabase.co/functions/v1/game-gateway", { method: "POST" }),
+        action: "poll_device_login_handshake",
+        payload: {
+          row_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          lookup_token: lookupToken,
+          poll_secret: "f".repeat(64),
+        },
+        user: null,
+        supabaseClient: {},
+        supabaseAdmin: supabaseAdminStub,
+        corsHeaders: {},
+      })
+    ).rejects.toThrow(/Unauthorized handshake poll/i);
+
+    const pollRes = await handleDeviceLoginHandshakeActions({
+      req: new Request("https://example.supabase.co/functions/v1/game-gateway", { method: "POST" }),
+      action: "poll_device_login_handshake",
+      payload: {
+        row_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        lookup_token: lookupToken,
+        poll_secret: pollSecret,
+      },
+      user: null,
+      supabaseClient: {},
+      supabaseAdmin: supabaseAdminStub,
+      corsHeaders: {},
+    });
+    const pollJson = await pollRes!.json();
+    expect(pollJson.status).toBe("awaiting_confirm");
+    const wrongChoice = lookupJson.confirm_choices.find((c: string) => c !== pollJson.confirm_number);
+
+    // 5. Wrong 2-digit number immediately shreds/deletes the handshake row (1-strike anti-guessing)
+    const fakeAuthData = new Uint8Array(37);
+    fakeAuthData[32] = 0x01;
+    const fakeClientData = new TextEncoder().encode(
+      JSON.stringify({ type: "webauthn.get", challenge: "a".repeat(24) })
+    );
+    await expect(
+      handleDeviceLoginHandshakeActions({
+        req: new Request("https://example.supabase.co/functions/v1/game-gateway", {
+          method: "POST",
+          headers: { "cf-connecting-ip": "198.51.100.88" },
+        }),
+        action: "approve_device_login_handshake",
+        payload: {
+          row_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          lookup_token: lookupToken,
+          selected_confirm_number: wrongChoice,
+          webauthn_assertion: {
+            id: "cred-1",
+            challengeId: "11111111-2222-4333-8444-555555555555",
+            authenticatorData: bytesToB64Url(fakeAuthData),
+            clientDataJSON: bytesToB64Url(fakeClientData),
+            signature: bytesToB64Url(new Uint8Array(64)),
+          },
+        },
+        user: { id: "11111111-2222-4333-8444-555555555555" },
+        supabaseClient: {},
+        supabaseAdmin: supabaseAdminStub,
+        corsHeaders: {},
+      })
+    ).rejects.toThrow(/Handshake cancelled to prevent phishing/i);
+    expect(storedRows.size).toBe(0);
   });
 });
