@@ -544,10 +544,11 @@ export default function LexiconSidePanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
             {!lexiconSearch.trim() && !selectedLibraryLang && !selectedLibraryCommunity && (
               <LiquidGlassAlertCard
-                isAlertCard={false}
+                isAlertCard={true}
+                tintedBorder={true}
                 icon={t("icon_upload", "upload")}
-                accentVar="var(--accent)"
-                iconColorClass="text-[var(--accent)]"
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
                 badgeIcon={t("icon_translate", "translate")}
                 badgeLabel={t("term_lexicons", "{Lexicons}")}
                 overline={t("lexicon_title", "{Lexicon} Library")}

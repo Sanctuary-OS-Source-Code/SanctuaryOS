@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useLexicon } from '../LexiconContext';
 import { useStore } from '../store';
@@ -9,6 +9,7 @@ import { TabContainer, SettingsGrid, SettingsToggle, CustomSettingsDropdown } fr
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import { useCloudSyncGuard, isCloudSyncFindingConsented } from '../utils/cloudSyncGuard';
+import { VaultVersionPoolSidePanel } from '../side-panels/VaultSidePanels';
 
 const obfuscatePath = (p: string, unsetLabel: string) =>
   p && p !== 'web'
@@ -84,8 +85,10 @@ export default function VaultStorageTab({
     return localStorage.getItem('sanctuary_archive_mod_versions') !== 'false';
   });
   const [legacyVersionCount, setLegacyVersionCount] = useState<number>(0);
+  const [isVersionPoolOpen, setIsVersionPoolOpen] = useState<boolean>(false);
+  const modList = useStore((state) => state.modList);
 
-  useEffect(() => {
+  const refreshPoolStatus = useCallback(() => {
     if (!isDesktop()) return;
     const vaultPath = config?.vault_path || useStore.getState().vaultPath;
     if (!vaultPath || vaultPath === 'web') return;
@@ -99,6 +102,10 @@ export default function VaultStorageTab({
       })
       .catch(() => {});
   }, [config?.vault_path]);
+
+  useEffect(() => {
+    refreshPoolStatus();
+  }, [refreshPoolStatus]);
 
   const handleToggleArchiveModVersions = async () => {
     const nextVal = !archiveModVersions;
@@ -119,21 +126,6 @@ export default function VaultStorageTab({
         } catch {}
       }
     }
-  };
-
-  const handlePurgeLegacyFromSettings = async (e: any) => {
-    e.stopPropagation();
-    if (!isDesktop()) return;
-    const vaultPath = config?.vault_path || useStore.getState().vaultPath;
-    if (!vaultPath || vaultPath === 'web') return;
-    try {
-      await invoke('prune_archived_mod_versions', {
-        vaultPath,
-        keepActiveOnly: true,
-      });
-      setLegacyVersionCount(0);
-      useStore.getState().pushStatus(t('version_pool_prune_older', 'Purge Legacy Versions'));
-    } catch {}
   };
 
   const [confirmResetOverrides, setConfirmResetOverrides] = useState(false);
@@ -217,14 +209,15 @@ export default function VaultStorageTab({
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={isVaultUnset}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={
               isVaultUnset
                 ? t('icon_folder_off', 'folder_off')
                 : t('icon_inventory_2', 'inventory_2')
             }
-            accentVar={isVaultUnset ? 'var(--warning)' : 'var(--accent)'}
-            iconColorClass={isVaultUnset ? 'text-[var(--warning)]' : 'text-[var(--accent)]'}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={
               isVaultUnset
                 ? t('icon_warning', 'warning')
@@ -297,12 +290,11 @@ export default function VaultStorageTab({
 
           {isDesktop() && !isVaultUnset && vaultCloudFinding && (
             <LiquidGlassAlertCard
-              isAlertCard={isVaultCloudUnconsented}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_cloud_sync', 'cloud_sync')}
-              accentVar={isVaultCloudUnconsented ? 'var(--warning)' : 'var(--accent)'}
-              iconColorClass={
-                isVaultCloudUnconsented ? 'text-[var(--warning)]' : 'text-[var(--accent)]'
-              }
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={
                 isVaultCloudUnconsented
                   ? t('icon_warning', 'warning')
@@ -338,6 +330,20 @@ export default function VaultStorageTab({
               'Choose whether dragged and dropped {mod} files and archives are copied into your {Vault} or moved (automatically cleaning up the original source file after import).'
             )}
             icon={t('icon_drive_file_move', 'drive_file_move')}
+            actions={
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {ingestFileMode === 'move'
+                    ? t('icon_drive_file_move', 'drive_file_move')
+                    : t('icon_content_copy', 'content_copy')}
+                </span>
+                <span>
+                  {ingestFileMode === 'move'
+                    ? t('move', 'Move')
+                    : t('copy', 'Copy')}
+                </span>
+              </span>
+            }
             footer={
               <CustomSettingsDropdown
                 value={ingestFileMode}
@@ -381,29 +387,31 @@ export default function VaultStorageTab({
               )}
               icon={t('icon_history', 'history')}
               isActive={archiveModVersions}
-              onClick={handleToggleArchiveModVersions}
-              actions={<SettingsToggle checked={archiveModVersions} />}
+              statusColor={!archiveModVersions && legacyVersionCount > 0 ? 'warning' : undefined}
+              onClick={() => setIsVersionPoolOpen(true)}
+              actions={
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleToggleArchiveModVersions();
+                  }}
+                  className="cursor-pointer"
+                >
+                  <SettingsToggle checked={archiveModVersions} />
+                </div>
+              }
               footer={
-                !archiveModVersions && legacyVersionCount > 0 ? (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--warning)_8%,transparent)]"
-                  >
-                    <span className="text-[11px] font-semibold text-[var(--text)] leading-snug">
-                      {t(
-                        'version_pool_disabled_legacy_warning',
-                        'Version History System is disabled, but legacy versions are still stored. Purge legacy versions to keep only one version per {mod}.'
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handlePurgeLegacyFromSettings}
-                      className="px-3 py-1.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--warning)_45%,transparent)] hover:border-[var(--warning)] text-[var(--warning)] text-[11px] font-black tracking-wide shrink-0 cursor-pointer transition-all"
-                    >
-                      {t('version_pool_prune_older', 'Purge Legacy Versions')}
-                    </button>
-                  </div>
-                ) : undefined
+                <ActionButton
+                  variant="glass"
+                  icon={t('icon_history', 'history')}
+                  label={
+                    legacyVersionCount > 0
+                      ? `${t('version_pool_manage_btn', 'Manage Version History')} (${legacyVersionCount})`
+                      : t('version_pool_manage_btn', 'Manage Version History')
+                  }
+                  onClick={() => setIsVersionPoolOpen(true)}
+                  className="w-full justify-center"
+                />
               }
             />
           )}
@@ -417,6 +425,14 @@ export default function VaultStorageTab({
             )}
             icon={t('icon_delete_forever', 'delete_forever')}
             statusColor="danger"
+            actions={
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                  {t('icon_tune', 'tune')}
+                </span>
+                <span>{t('os_label', 'Core OS')}</span>
+              </span>
+            }
             footer={
               <div className="flex items-center gap-2 w-full">
                 {confirmResetOverrides && (
@@ -456,14 +472,15 @@ export default function VaultStorageTab({
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={hasBypassedRule}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={
               hasBypassedRule
                 ? t('icon_warning', 'warning')
                 : t('icon_psychology', 'psychology')
             }
-            accentVar={hasBypassedRule ? 'var(--warning)' : 'var(--accent)'}
-            iconColorClass={hasBypassedRule ? 'text-[var(--warning)]' : 'text-[var(--accent)]'}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={
               hasBypassedRule
                 ? t('icon_shield_question', 'shield_question')
@@ -569,10 +586,11 @@ export default function VaultStorageTab({
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_construction', 'construction')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t('icon_history_edu', 'history_edu')}
               badgeLabel={`${config?.timeline_retention_copies ?? 50} • ${config?.timeline_retention_size_mb ?? 100} MB`}
               overline={t('settings_workbench_overline', 'Workbench Text & Config Editor')}
@@ -591,6 +609,14 @@ export default function VaultStorageTab({
                 'Maximum number of Workbench file edit snapshots retained per configuration file before rotating the oldest revision.'
               )}
               icon={t('icon_content_copy', 'content_copy')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_history', 'history')}
+                  </span>
+                  <span>{`${config?.timeline_retention_copies ?? 50} ${t('revisions', 'Revisions')}`}</span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.timeline_retention_copies ?? 50}
@@ -613,6 +639,14 @@ export default function VaultStorageTab({
                 'Total {Vault} disk budget allocated to Workbench config revision history before pruning the oldest snapshots.'
               )}
               icon={t('icon_hard_drive', 'hard_drive')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_hard_drive', 'hard_drive')}
+                  </span>
+                  <span>{`${config?.timeline_retention_size_mb ?? 100} MB`}</span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.timeline_retention_size_mb ?? 100}
@@ -629,6 +663,16 @@ export default function VaultStorageTab({
           </SettingsGrid>
         </TabContainer>
       )}
+
+      <VaultVersionPoolSidePanel
+        isOpen={isVersionPoolOpen}
+        onClose={() => {
+          setIsVersionPoolOpen(false);
+          refreshPoolStatus();
+        }}
+        setStatus={(msg: string) => useStore.getState().pushStatus(msg, 'info')}
+        displayModList={modList || []}
+      />
     </div>
   );
 }

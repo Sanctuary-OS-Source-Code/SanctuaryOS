@@ -11,6 +11,171 @@ import {
 export const STAFF_ROLES = ['wayfinder', 'oversight', 'architect', 'senior_architect', 'admin'];
 export const CREATOR_OR_STAFF_ROLES = [...STAFF_ROLES, 'mason'];
 
+export const OVERSIGHT_SCOPES = ['support', 'malware', 'compliance', 'identities', 'comms', 'audit'] as const;
+export const ARCHITECT_SCOPES = ['catalog', 'support', 'taxonomy'] as const;
+export const VALID_LAUNCH_STAGES = ['keepers_only', 'staff_testing', 'live', 'hidden'] as const;
+
+export function resolveEffectiveLaunchStage(game: any): 'keepers_only' | 'staff_testing' | 'live' | 'hidden' {
+  const raw = String(game?.launch_stage || '').trim().toLowerCase();
+  if (raw === 'keepers_only' || raw === 'staff_testing' || raw === 'live' || raw === 'hidden') {
+    return raw;
+  }
+  if (game?.is_keepers_only === true) return 'keepers_only';
+  if (game?.is_active === false) return 'hidden';
+  return 'live';
+}
+
+export function hasSpokeStaffScope(
+  role: string,
+  roleScopes: string[] | null | undefined,
+  requiredScope: string,
+  isFoundryTestNodeKeeper = false,
+): boolean {
+  const cleanRole = String(role || '').trim().toLowerCase();
+  if (isFoundryTestNodeKeeper || cleanRole === 'wayfinder' || cleanRole === 'admin') {
+    return true;
+  }
+  if (!STAFF_ROLES.includes(cleanRole)) {
+    return false;
+  }
+  if (!Array.isArray(roleScopes) || roleScopes.length === 0) {
+    return true;
+  }
+  const normalized = roleScopes.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean);
+  if (normalized.length === 0) return true;
+  return normalized.includes(String(requiredScope || '').trim().toLowerCase());
+}
+
+export function sanitizeRoleScopesForTarget(targetRole: string, rawScopes: unknown): string[] | null {
+  if (!Array.isArray(rawScopes)) return null;
+  const cleanTarget = String(targetRole || '').trim().toLowerCase();
+  const allowedSet: ReadonlySet<string> =
+    cleanTarget === 'oversight'
+      ? new Set<string>(OVERSIGHT_SCOPES)
+      : cleanTarget === 'architect' || cleanTarget === 'senior_architect'
+        ? new Set<string>(ARCHITECT_SCOPES)
+        : new Set<string>();
+  if (allowedSet.size === 0) return null;
+  const deduped = Array.from(
+    new Set(
+      rawScopes
+        .map((s) => String(s || '').trim().toLowerCase())
+        .filter((s) => allowedSet.has(s))
+    )
+  );
+  return deduped.length > 0 ? deduped : null;
+}
+
+export function assertSpokeStaffMutationScope(params: {
+  table: string;
+  callerSpokeRole: string;
+  callerRoleScopes: string[] | null;
+  isFoundryTestNodeKeeper: boolean;
+  isOversightOnlyStaff: boolean;
+  isArchitectOnlyStaff: boolean;
+  values?: any;
+}) {
+  const {
+    table,
+    callerSpokeRole,
+    callerRoleScopes,
+    isFoundryTestNodeKeeper,
+    isOversightOnlyStaff,
+    isArchitectOnlyStaff,
+    values,
+  } = params;
+
+  if (table === 'sanctuary_schemas') {
+    if (
+      callerSpokeRole !== 'wayfinder' &&
+      callerSpokeRole !== 'admin' &&
+      !isFoundryTestNodeKeeper
+    ) {
+      throw new Error('Forbidden: Wayfinder clearance required to modify Master Schemas');
+    }
+  }
+
+  if (isFoundryTestNodeKeeper || !Array.isArray(callerRoleScopes) || callerRoleScopes.length === 0) {
+    return;
+  }
+
+  const checkScope = (scope: string, label: string) => {
+    if (!hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, scope, isFoundryTestNodeKeeper)) {
+      throw new Error(`Forbidden: Missing "${scope}" role scope for ${label}`);
+    }
+  };
+
+  if (isOversightOnlyStaff) {
+    if (table === 'malware_reports' || table === 'heuristic_signatures') {
+      checkScope('malware', table);
+    } else if (table === 'system_broadcasts') {
+      checkScope('comms', table);
+    } else if (table === 'sanctuary_support_categories') {
+      checkScope('support', table);
+    } else if (table === 'mods' || table === 'collections' || table === 'content_flags' || table === 'dlc_registry' || table === 'game_versions') {
+      if (table === 'mods' || table === 'collections' || table === 'content_flags') {
+        checkScope('compliance', table);
+      } else if (table === 'game_versions' || table === 'dlc_registry') {
+        checkScope('compliance', table);
+      }
+    } else if (table === 'profiles' || table === 'masons') {
+      checkScope('identities', table);
+    } else if (table === 'sanctuary_schemas' || table === 'sanctuary_lexicons' || table === 'sanctuary_themes' || table === 'taxonomy') {
+      if (values && Number(values?.compliance_tier || 0) >= 1) {
+        checkScope('compliance', table);
+      }
+    }
+    return;
+  }
+
+  if (isArchitectOnlyStaff) {
+    if (['taxonomy', 'dlc_registry', 'flavor_groups', 'flavor_group_members', 'game_versions'].includes(table)) {
+      const hasTax = hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'taxonomy', false);
+      const hasCat = hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'catalog', false);
+      if (!hasTax && !hasCat) {
+        throw new Error(`Forbidden: Missing "taxonomy" or "catalog" role scope for ${table}`);
+      }
+    } else if (['mods', 'mod_versions', 'mod_bundles', 'mod_dependencies', 'mod_relationships', 'version_dependencies', 'collections', 'collection_members', 'logical_conflicts', 'community_groups', 'community_group_members', 'homestead_workbench_templates', 'tracked_template_files', 'scout_suggestions'].includes(table)) {
+      checkScope('catalog', table);
+    } else if (['nexus_reports', 'blueprint_reports', 'sanctuary_support_categories'].includes(table)) {
+      checkScope('support', table);
+    }
+  }
+}
+
+export async function syncSpokeOnboardingStaffMembership(
+  supabaseAdmin: any,
+  gameId: string | null | undefined,
+  userId: string | null | undefined,
+  spokeRole: string | null | undefined,
+) {
+  const cleanGameId = String(gameId || '').trim();
+  const cleanUserId = String(userId || '').trim();
+  const cleanRole = String(spokeRole || '').trim().toLowerCase();
+  if (!UUID_REGEX.test(cleanGameId) || !UUID_REGEX.test(cleanUserId)) return;
+  try {
+    if (STAFF_ROLES.includes(cleanRole)) {
+      await supabaseAdmin.from('spoke_onboarding_staff').upsert(
+        {
+          game_id: cleanGameId,
+          user_id: cleanUserId,
+          spoke_role: cleanRole,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'game_id,user_id' }
+      );
+    } else {
+      await supabaseAdmin
+        .from('spoke_onboarding_staff')
+        .delete()
+        .eq('game_id', cleanGameId)
+        .eq('user_id', cleanUserId);
+    }
+  } catch {
+    // Non-fatal if migration hasn't been applied on an older hub
+  }
+}
+
 export const STAFF_ONLY_TABLES = new Set([
   'global_network_status',
   'global_security',
@@ -21,6 +186,7 @@ export const STAFF_ONLY_TABLES = new Set([
   'sanctuary_themes',
   'sanctuary_support_categories',
   'sanctuary_telemetry_sources',
+  'sanctuary_ticket_internal_notes',
   'dlc_registry',
   'flavor_groups',
   'flavor_group_members',
@@ -112,17 +278,24 @@ export async function resolveGameWithServiceKey(supabaseAdmin: any, gameIdOrSche
   };
 
   let { data: game, error: gameError } = await runGameLookup(
-    `${baseSelectCols}, spoke_schema_version`
+    `${baseSelectCols}, launch_stage, spoke_schema_version`
   );
   if (
     gameError &&
-    String(gameError.message || '').toLowerCase().includes('spoke_schema_version')
+    (String(gameError.message || '').toLowerCase().includes('spoke_schema_version') ||
+      String(gameError.message || '').toLowerCase().includes('launch_stage'))
   ) {
     const fallbackRes = await runGameLookup(baseSelectCols);
     game = fallbackRes.data
-      ? { ...fallbackRes.data, spoke_schema_version: 1 }
+      ? {
+          ...fallbackRes.data,
+          spoke_schema_version: 1,
+          launch_stage: resolveEffectiveLaunchStage(fallbackRes.data),
+        }
       : null;
     gameError = fallbackRes.error;
+  } else if (game) {
+    game = { ...game, launch_stage: resolveEffectiveLaunchStage(game) };
   }
 
   if (gameError || !game) {

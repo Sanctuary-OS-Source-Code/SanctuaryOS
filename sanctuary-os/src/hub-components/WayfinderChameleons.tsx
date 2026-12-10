@@ -779,10 +779,11 @@ export function WayfinderChameleons({
 
   const renderOverviewLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_palette", "palette")}
       badgeLabel={t("new", "New")}
       overline={isKeepers ? t("keepers_tab_core_aesthetics", "Core Aesthetics") : t("wf_tab_spoke_aesthetics", "Spoke Aesthetics")}
@@ -804,10 +805,11 @@ export function WayfinderChameleons({
 
   const renderThemeLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_palette", "palette")}
       badgeLabel={t("term_chameleons", "{Chameleons}")}
       overline={t("term_chameleons", "{Chameleons}")}
@@ -829,10 +831,11 @@ export function WayfinderChameleons({
 
   const renderLexiconLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_translate", "translate")}
       badgeLabel={t("term_lexicons", "{Lexicons}")}
       overline={t("term_lexicons", "{Lexicons}")}

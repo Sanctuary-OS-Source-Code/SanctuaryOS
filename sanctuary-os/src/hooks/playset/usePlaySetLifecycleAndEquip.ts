@@ -51,6 +51,12 @@ export function usePlaySetLifecycleAndEquip({
       setActiveSetName(null);
       localStorage.removeItem(`sanctuary_${useStore.getState().activeWorkspaceId || "default"}_active_set`);
     }
+    if (isDesktop()) {
+      invoke("delete_blueprint_save_slot", {
+        blueprintName: setName,
+        gameSchema: activeGameSchema,
+      }).catch(() => {});
+    }
     setStatus(
       `${t("status_removed_manifest_prefix", "Removed: '")}${setName}${t("status_removed_manifest_suffix", "' {blueprint} was deleted.")}`,
     );
@@ -76,6 +82,13 @@ export function usePlaySetLifecycleAndEquip({
     if (activeSetName === oldName) {
       setActiveSetName(finalName);
       localStorage.setItem(`sanctuary_${useStore.getState().activeWorkspaceId || "default"}_active_set`, finalName);
+    }
+    if (isDesktop() && finalName !== oldName) {
+      invoke("rename_blueprint_save_slot", {
+        oldName,
+        newName: finalName,
+        gameSchema: activeGameSchema,
+      }).catch(() => {});
     }
   };
 
@@ -654,6 +667,38 @@ export function usePlaySetLifecycleAndEquip({
         vaultPath: config.vault_path,
         profileId: resolvedSetName,
       });
+      if (isDesktop()) {
+        try {
+          if (targetSet?.lockSavesToBlueprint === true) {
+            await invoke("activate_blueprint_save_lock", {
+              blueprintName: resolvedSetName,
+              cloneCurrentIfEmpty: Boolean(targetSet?.cloneSavesOnFirstLock),
+              gameSchema: activeGameSchema,
+            });
+            if (targetSet?.cloneSavesOnFirstLock) {
+              const setsNow = useStore.getState().playSets || playSets;
+              useStore.getState().setPlaySets(
+                setsNow.map((s: any) =>
+                  s.name === resolvedSetName ? { ...s, cloneSavesOnFirstLock: false } : s
+                )
+              );
+            }
+          } else {
+            await invoke("deactivate_blueprint_save_lock", {
+              gameSchema: activeGameSchema,
+            });
+          }
+        } catch (saveLockErr: any) {
+          const slErrStr = typeof saveLockErr === "string" ? saveLockErr : saveLockErr?.message || String(saveLockErr);
+          useStore.getState().pushStatus(
+            t(
+              slErrStr,
+              "Note: Live saves could not swap right now (close running game or exit Homestead airgap first)."
+            ),
+            "warning"
+          );
+        }
+      }
       setActiveSetName(resolvedSetName);
       localStorage.setItem(`sanctuary_${useStore.getState().activeWorkspaceId || "default"}_active_set`, resolvedSetName);
 

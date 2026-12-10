@@ -1,6 +1,12 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { useStore } from "./store";
 import { fnv1aHashHex } from "./lib/cryptoUtils";
+import { createQuotaResilientAuthStorage } from "./utils/authStorage";
+import {
+    ExternalWorkspaceRecord,
+    findExternalWorkspace,
+    migrateLegacyRuntimeUplinkIfNeeded,
+} from "./utils/externalWorkspaces";
 
 export interface SanctuaryForkOverlay {
     uplinkBundle?: string;
@@ -200,6 +206,9 @@ export function resolveSanctuaryConfig(
     forkOverride?: SanctuaryForkOverlay | null,
 ) {
     const activeFork = forkOverride !== undefined ? forkOverride : getCompiledForkOverlay();
+    if (bundleOverride === undefined) {
+        migrateLegacyRuntimeUplinkIfNeeded(Boolean(activeFork?.uplinkBundle));
+    }
     const baseCfg = forkOverride !== undefined ? buildBaseSanctuaryConfig(activeFork) : SANCTUARY_CONFIG;
     const runtimeBundle = bundleOverride === undefined ? getRuntimeUplinkBundle() : "";
     const bundle = (bundleOverride ?? (runtimeBundle || baseCfg.uplinkBundle || "")).trim();
@@ -284,9 +293,12 @@ export function getReleaseApiBaseUrl(): string {
 const authUrl = RESOLVED_SANCTUARY_CONFIG.supabaseUrl;
 const authKey = RESOLVED_SANCTUARY_CONFIG.supabaseAnonKey;
 
+export const sanctuaryAuthStorage = createQuotaResilientAuthStorage();
+
 const rawAuthClient = createClient(authUrl, authKey, {
     auth: {
         storageKey: "sanctuary-os-auth-token",
+        storage: sanctuaryAuthStorage,
     }
 });
 
@@ -416,6 +428,70 @@ const PLACEHOLDER_WORKSPACE_IDS = new Set([
     "web",
 ]);
 
+const externalSpokeClientCache = new Map<string, SupabaseClient>();
+
+export function getExternalSpokeClient(extWs: {
+    id: string;
+    supabase_url: string;
+    supabase_anon_key: string;
+}): SupabaseClient {
+    const cleanUrl = String(extWs.supabase_url || "").trim().replace(/\/+$/, "");
+    const cleanKey = String(extWs.supabase_anon_key || "").trim();
+    const cacheKey = `${extWs.id}::${cleanUrl}::${cleanKey}`;
+    const existing = externalSpokeClientCache.get(cacheKey);
+    if (existing) return existing;
+
+    const client = createClient(cleanUrl, cleanKey, {
+        auth: {
+            storageKey: `sanctuary-ext-auth-${extWs.id}`,
+            storage: sanctuaryAuthStorage,
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: false,
+        },
+    });
+    externalSpokeClientCache.set(cacheKey, client);
+    return client;
+}
+
+export function getActiveExternalWorkspace(): ExternalWorkspaceRecord | null {
+    if (isStandaloneFork) return null;
+    try {
+        const state = useStore.getState();
+        const activeWsId =
+            state.activeWorkspaceId ||
+            (typeof localStorage !== "undefined"
+                ? localStorage.getItem("sanctuary_active_workspace") || ""
+                : "");
+        if (!activeWsId || activeWsId === "default_workspace") return null;
+
+        const workspaces = state.workspaces || [];
+        const activeWs = findWorkspaceByIdentifier(workspaces, activeWsId);
+        if (activeWs?.is_external_spoke === true && hasValidSpokeHttpUrl(activeWs)) {
+            return activeWs as ExternalWorkspaceRecord;
+        }
+        const registered = findExternalWorkspace(activeWsId);
+        if (registered && hasValidSpokeHttpUrl(registered)) {
+            return registered;
+        }
+    } catch {}
+    return null;
+}
+
+export function isActiveWorkspaceExternalStandalone(): boolean {
+    return !isStandaloneFork && Boolean(getActiveExternalWorkspace());
+}
+
+export function isStandaloneOrExternalActive(): boolean {
+    return isStandaloneFork || isActiveWorkspaceExternalStandalone();
+}
+
+export function getActiveAuthClient(): SupabaseClient {
+    const extWs = getActiveExternalWorkspace();
+    if (extWs) return getExternalSpokeClient(extWs);
+    return supabaseAuth;
+}
+
 export function findWorkspaceByIdentifier(
     workspaces: any[] | null | undefined,
     rawId?: string | null,
@@ -424,8 +500,18 @@ export function findWorkspaceByIdentifier(
     if (!clean || PLACEHOLDER_WORKSPACE_IDS.has(clean) || !Array.isArray(workspaces)) {
         return undefined;
     }
+    const exactIdMatch = workspaces.find((w: any) => {
+        if (!w || typeof w !== "object") return false;
+        return String(w.id || "").trim().toLowerCase() === clean;
+    });
+    if (exactIdMatch) return exactIdMatch;
+    if (clean.startsWith("ext_")) return undefined;
+
     return workspaces.find((w: any) => {
         if (!w || typeof w !== "object") return false;
+        if (w.is_external_spoke === true || String(w.id || "").trim().toLowerCase().startsWith("ext_")) {
+            return false;
+        }
         return [w.id, w.schema_id, w.game_id].some((candidate) => {
             const norm = String(candidate || "").trim().toLowerCase();
             return Boolean(norm) && !PLACEHOLDER_WORKSPACE_IDS.has(norm) && norm === clean;
@@ -444,6 +530,11 @@ export function getActiveGameClient(): SupabaseClient {
     // In Standalone Fork Mode, the Auth DB and the Game Spoke DB are the exact same Supabase instance
     if (isStandaloneFork) {
         return rawAuthClient;
+    }
+
+    const extWs = getActiveExternalWorkspace();
+    if (extWs) {
+        return getExternalSpokeClient(extWs);
     }
 
     const state = useStore.getState();
@@ -547,14 +638,18 @@ function notifyNexusCatalogMutated(table?: string) {
  * Executes all `secure_*` operations directly against the single community Supabase database
  * so forks do NOT need a separate Hub database or the `game-gateway` Edge Function.
  */
-async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
+async function executeStandaloneDirectRpc(
+    fnName: string,
+    args: any = {},
+    targetClient: SupabaseClient = rawAuthClient
+) {
     try {
-        const { data: userData } = await rawAuthClient.auth.getUser();
+        const { data: userData } = await targetClient.auth.getUser();
         const user = userData?.user;
 
         if (fnName === 'secure_sync_spoke_profile') {
             if (!user) return { data: null, error: null };
-            const { data: existingProfile } = await rawAuthClient
+            const { data: existingProfile } = await targetClient
                 .from('profiles')
                 .select('*')
                 .eq('id', user.id)
@@ -563,7 +658,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             if (existingProfile) {
                 if (typeof args?.p_relink_commitment_hash === 'string' && /^[0-9a-f]{64}$/i.test(args.p_relink_commitment_hash)) {
                     try {
-                        await rawAuthClient.rpc('register_spoke_relink_commitment', {
+                        await targetClient.rpc('register_spoke_relink_commitment', {
                             p_commitment_hash: args.p_relink_commitment_hash.trim().toLowerCase(),
                         });
                     } catch { }
@@ -572,7 +667,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             }
 
             // If no Wayfinder exists yet on this standalone database, promote the first registered user!
-            const { count: wfCount } = await rawAuthClient
+            const { count: wfCount } = await targetClient
                 .from('profiles')
                 .select('*', { count: 'exact', head: true })
                 .eq('role', 'wayfinder');
@@ -580,7 +675,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             const initialRole = (wfCount === 0 || wfCount === null) ? 'wayfinder' : 'citizen';
             const username = user.user_metadata?.username || user.email?.split('@')[0] || 'Citizen';
 
-            const { data: createdProfile, error: createError } = await rawAuthClient
+            const { data: createdProfile, error: createError } = await targetClient
                 .from('profiles')
                 .upsert({
                     id: user.id,
@@ -594,7 +689,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
 
             if (typeof args?.p_relink_commitment_hash === 'string' && /^[0-9a-f]{64}$/i.test(args.p_relink_commitment_hash)) {
                 try {
-                    await rawAuthClient.rpc('register_spoke_relink_commitment', {
+                    await targetClient.rpc('register_spoke_relink_commitment', {
                         p_commitment_hash: args.p_relink_commitment_hash.trim().toLowerCase(),
                     });
                 } catch { }
@@ -604,7 +699,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'secure_update_spoke_profile') {
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('profiles')
                 .update(args.p_updates || {})
                 .eq('id', args.p_target_user_id)
@@ -618,7 +713,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'secure_rotate_spoke_gateway_token') {
-            const { data, error } = await rawAuthClient.rpc('mint_spoke_gateway_token', {
+            const { data, error } = await targetClient.rpc('mint_spoke_gateway_token', {
                 p_label: args?.p_payload?.label || 'Standalone Rotation',
                 p_grace_seconds: typeof args?.p_payload?.grace_seconds === 'number' ? args.p_payload.grace_seconds : 60,
             });
@@ -654,7 +749,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             const verifiedTables: string[] = [];
             const missingTables: string[] = [];
             for (const tbl of requiredTables) {
-                const { error } = await rawAuthClient.from(tbl).select('*', { count: 'exact', head: true });
+                const { error } = await targetClient.from(tbl).select('*', { count: 'exact', head: true });
                 if (error && (error.code === '42P01' || error.message?.includes('does not exist'))) {
                     missingTables.push(tbl);
                 } else {
@@ -682,8 +777,19 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             };
         }
 
+        if (fnName === 'secure_wayfinder_update_launch_stage' || fnName === 'secure_keeper_update_partner_spoke_stage') {
+            return {
+                data: {
+                    success: true,
+                    mode: 'standalone',
+                    launch_stage: args?.p_payload?.launch_stage || 'live',
+                },
+                error: null
+            };
+        }
+
         if (fnName === 'secure_upsert_cloud_file') {
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from(args.p_target)
                 .upsert(args.p_payload)
                 .select();
@@ -692,7 +798,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'secure_delete_cloud_file') {
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from(args.p_target)
                 .delete()
                 .eq('id', args.p_id);
@@ -701,7 +807,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'secure_update_mason_profile') {
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('masons')
                 .update(args.p_payload)
                 .eq('id', args.p_mason_id)
@@ -713,29 +819,29 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         if (fnName === 'secure_toggle_mason_follow') {
             if (!user) return { data: null, error: new Error('Not authenticated') as any };
             if (args?.p_action === 'follow') {
-                await rawAuthClient
+                await targetClient
                     .from('mason_followers')
                     .upsert({ user_id: user.id, mason_id: args.p_mason_id }, { onConflict: 'user_id,mason_id' });
             } else {
-                await rawAuthClient
+                await targetClient
                     .from('mason_followers')
                     .delete()
                     .eq('user_id', user.id)
                     .eq('mason_id', args.p_mason_id);
             }
-            const { count } = await rawAuthClient
+            const { count } = await targetClient
                 .from('mason_followers')
                 .select('*', { count: 'exact', head: true })
                 .eq('mason_id', args.p_mason_id);
             if (typeof count === 'number') {
-                await rawAuthClient.from('masons').update({ followers_count: count }).eq('id', args.p_mason_id);
+                await targetClient.from('masons').update({ followers_count: count }).eq('id', args.p_mason_id);
             }
             return { data: { success: true, followers_count: count ?? 0 }, error: null };
         }
 
         if (fnName === 'secure_fetch_notifications') {
             if (!user) return { data: [], error: null };
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('notifications')
                 .select('*')
                 .eq('user_id', user.id)
@@ -746,7 +852,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
 
         if (fnName === 'secure_mark_notifications_read') {
             if (!user) return { data: [], error: null };
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('notifications')
                 .update({ is_read: true })
                 .eq('id', args?.p_id)
@@ -756,7 +862,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
 
         if (fnName === 'secure_delete_notifications') {
             if (!user) return { data: [], error: null };
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('notifications')
                 .delete()
                 .eq('id', args?.p_id)
@@ -766,7 +872,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
 
         if (fnName === 'secure_mark_all_notifications_read') {
             if (!user) return { data: [], error: null };
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('notifications')
                 .update({ is_read: true })
                 .eq('user_id', user.id);
@@ -775,7 +881,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
 
         if (fnName === 'secure_delete_all_notifications') {
             if (!user) return { data: [], error: null };
-            const { data, error } = await rawAuthClient
+            const { data, error } = await targetClient
                 .from('notifications')
                 .delete()
                 .eq('user_id', user.id);
@@ -783,7 +889,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'bulk_ingest_vault_mods') {
-            const res = await rawAuthClient.rpc('bulk_ingest_vault_mods', {
+            const res = await targetClient.rpc('bulk_ingest_vault_mods', {
                 p_items: args?.p_items || args?.items || [],
             });
             if (!res?.error) notifyNexusCatalogMutated('mods');
@@ -791,7 +897,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'dispatch_follower_notifications') {
-            return await rawAuthClient.rpc('dispatch_follower_notifications', {
+            return await targetClient.rpc('dispatch_follower_notifications', {
                 p_mason_id: args?.p_mason_id || args?.mason_id,
                 p_type: args?.p_type || args?.type || 'new_post',
                 p_reference_id: args?.p_reference_id || args?.reference_id,
@@ -802,7 +908,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         if (fnName === 'dispatch_broadcast_notifications') {
             const masonId = args?.p_mason_id || args?.mason_id;
             if (masonId) {
-                return await rawAuthClient.rpc('dispatch_follower_notifications', {
+                return await targetClient.rpc('dispatch_follower_notifications', {
                     p_mason_id: masonId,
                     p_type: args?.p_type || args?.type || 'new_post',
                     p_reference_id: args?.p_reference_id || args?.reference_id,
@@ -810,7 +916,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
                 });
             }
             if (!user) return { data: null, error: new Error('Not authenticated') as any };
-            const { data: recipients, error: recErr } = await rawAuthClient
+            const { data: recipients, error: recErr } = await targetClient
                 .from('profiles')
                 .select('id')
                 .or('is_banned.is.null,is_banned.eq.false');
@@ -828,7 +934,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             let dispatched = 0;
             for (let i = 0; i < rows.length; i += 500) {
                 const chunk = rows.slice(i, i + 500);
-                const { error: insErr } = await rawAuthClient.from('notifications').insert(chunk);
+                const { error: insErr } = await targetClient.from('notifications').insert(chunk);
                 if (insErr) return { data: null, error: insErr };
                 dispatched += chunk.length;
             }
@@ -843,7 +949,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             const cleanReason = String(args?.p_reason || args?.reason || '').trim() || `Flagged Tier ${requestedTier} for Compliance Review`;
 
             if (!modId && dnaHash) {
-                const { data: mv } = await rawAuthClient
+                const { data: mv } = await targetClient
                     .from('mod_versions')
                     .select('mod_id')
                     .eq('dna_hash', dnaHash)
@@ -853,7 +959,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             }
 
             if (!modId && dnaHash) {
-                const { data: created, error: insErr } = await rawAuthClient
+                const { data: created, error: insErr } = await targetClient
                     .from('mods')
                     .insert({
                         name: modName,
@@ -864,7 +970,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
                     .select()
                     .maybeSingle();
                 if (insErr || !created?.id) return { data: null, error: insErr || new Error('Failed to create pending artifact') };
-                await rawAuthClient
+                await targetClient
                     .from('mod_versions')
                     .upsert({ mod_id: created.id, dna_hash: dnaHash, version_label: '1.0' }, { onConflict: 'mod_id,dna_hash' });
                 notifyNexusCatalogMutated('mods');
@@ -872,7 +978,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
             }
 
             if (!modId) return { data: null, error: new Error('Missing mod_id or dna_hash') };
-            const { data: existing } = await rawAuthClient
+            const { data: existing } = await targetClient
                 .from('mods')
                 .select('id, status, compliance_tier')
                 .eq('id', modId)
@@ -883,7 +989,7 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
                     ? 'verified'
                     : 'pending';
             const nextTier = Number(existing?.compliance_tier ?? 0) === 6 ? 6 : requestedTier;
-            const { data: updated, error: updErr } = await rawAuthClient
+            const { data: updated, error: updErr } = await targetClient
                 .from('mods')
                 .update({
                     compliance_tier: nextTier,
@@ -899,12 +1005,12 @@ async function executeStandaloneDirectRpc(fnName: string, args: any = {}) {
         }
 
         if (fnName === 'increment_mason_post_view') {
-            return await rawAuthClient.rpc('increment_mason_post_view', {
+            return await targetClient.rpc('increment_mason_post_view', {
                 p_post_id: args?.p_post_id || args?.post_id,
             });
         }
 
-        return await rawAuthClient.rpc(fnName, args);
+        return await targetClient.rpc(fnName, args);
     } catch (err: any) {
         console.error(`Standalone RPC Error (${fnName}):`, err);
         return { data: null, error: err };
@@ -1338,9 +1444,32 @@ function createSpokeTableRouter(table: string, client: SupabaseClient, forceGate
  * Tier 1-4 Compliance records remain hidden from public/anon Spoke RLS while remaining readable
  * to authorized Oversight and Wayfinder operators.
  */
+const CORE_HUB_ONLY_TABLES = new Set([
+    'sanctuary_themes',
+    'sanctuary_games',
+    'system_directives',
+    'keeper_tickets',
+    'keeper_ticket_internal_notes',
+    'keeper_email_dispatches',
+    'keeper_system_broadcasts',
+    'keeper_dispatch_poll_votes',
+    'keeper_support_categories',
+    'keeper_heuristic_signatures',
+    'sanctuary_theme_images',
+    'hardware_bans',
+    'spoke_onboarding_staff',
+]);
+
 export function spokeOversightFrom(table: string) {
     if (isStandaloneFork) {
         return supabaseAuth.from(table);
+    }
+    const extWs = getActiveExternalWorkspace();
+    if (extWs) {
+        if (CORE_HUB_ONLY_TABLES.has(table)) {
+            return createStaticPostgrestBuilder([], 0);
+        }
+        return getExternalSpokeClient(extWs).from(table);
     }
     const client = getActiveGameClient();
     if (!client) {
@@ -1352,9 +1481,9 @@ export function spokeOversightFrom(table: string) {
 // 2. Create the Magic Proxy Client
 export const supabase = new Proxy({} as SupabaseClient, {
     get(_target, prop) {
-        // Intercept any authentication calls and route them to the Main OS / Standalone Database
+        // Intercept any authentication calls and route them to the active Spoke/Hub auth client
         if (prop === 'auth') {
-            return supabaseAuth.auth;
+            return getActiveAuthClient().auth;
         }
 
         if (prop === 'from') {
@@ -1363,10 +1492,19 @@ export const supabase = new Proxy({} as SupabaseClient, {
                     return supabaseAuth.from(table);
                 }
 
+                const extWs = getActiveExternalWorkspace();
+                if (extWs) {
+                    if (CORE_HUB_ONLY_TABLES.has(table)) {
+                        return createStaticPostgrestBuilder([], 0);
+                    }
+                    return getExternalSpokeClient(extWs).from(table);
+                }
+
                 const osTables = [
                     'sanctuary_themes',
                     'sanctuary_games', 'system_directives',
                     'keeper_tickets',
+                    'keeper_ticket_internal_notes',
                     'keeper_email_dispatches',
                     'keeper_system_broadcasts',
                     'keeper_dispatch_poll_votes',
@@ -1405,6 +1543,8 @@ export const supabase = new Proxy({} as SupabaseClient, {
                     'secure_update_spoke_uplink',
                     'secure_rotate_spoke_gateway_token',
                     'secure_get_spoke_credential_status',
+                    'secure_wayfinder_update_launch_stage',
+                    'secure_keeper_update_partner_spoke_stage',
                     'secure_upsert_cloud_file',
                     'secure_delete_cloud_file',
                     'secure_update_mason_profile',
@@ -1425,6 +1565,15 @@ export const supabase = new Proxy({} as SupabaseClient, {
 
                 if (isStandaloneFork && isInterceptedRpc) {
                     return await executeStandaloneDirectRpc(fnName, args);
+                }
+
+                const activeExtWs = getActiveExternalWorkspace();
+                if (activeExtWs) {
+                    const extClient = getExternalSpokeClient(activeExtWs);
+                    if (isInterceptedRpc) {
+                        return await executeStandaloneDirectRpc(fnName, args, extClient);
+                    }
+                    return await (extClient as any)[prop](fnName, args);
                 }
 
                 const state = useStore.getState();
@@ -1462,6 +1611,18 @@ export const supabase = new Proxy({} as SupabaseClient, {
                         });
                     }
 
+                    if (fnName === 'secure_keeper_update_partner_spoke_stage') {
+                        return await supabaseAuth.functions.invoke('game-gateway', {
+                            headers: {
+                                Authorization: `Bearer ${token}`
+                            },
+                            body: {
+                                action: 'keeper_update_partner_spoke_stage',
+                                payload: args?.p_payload || {}
+                            }
+                        });
+                    }
+
                     let targetGameId = args?.p_game_id || activeWs?.game_id || activeWs?.schema_id || activeWs?.id || activeWsId;
 
                     // If on the dummy default workspace, an unconfigured Spoke (e.g. a Keeper sandbox row without an HTTPS URL), or no active Game DB, skip gateway call cleanly
@@ -1480,6 +1641,8 @@ export const supabase = new Proxy({} as SupabaseClient, {
                         'secure_update_spoke_uplink': 'update_spoke_uplink',
                         'secure_rotate_spoke_gateway_token': 'rotate_spoke_gateway_token',
                         'secure_get_spoke_credential_status': 'get_spoke_credential_status',
+                        'secure_wayfinder_update_launch_stage': 'wayfinder_update_launch_stage',
+                        'secure_keeper_update_partner_spoke_stage': 'keeper_update_partner_spoke_stage',
                         'secure_upsert_cloud_file': 'upsert_cloud_file',
                         'secure_delete_cloud_file': 'delete_cloud_file',
                         'secure_update_mason_profile': 'update_mason_profile',
@@ -1523,7 +1686,9 @@ export const supabase = new Proxy({} as SupabaseClient, {
                         fnName === 'secure_sever_spoke_cord' ||
                         fnName === 'secure_update_spoke_uplink' ||
                         fnName === 'secure_rotate_spoke_gateway_token' ||
-                        fnName === 'secure_get_spoke_credential_status'
+                        fnName === 'secure_get_spoke_credential_status' ||
+                        fnName === 'secure_wayfinder_update_launch_stage' ||
+                        fnName === 'secure_keeper_update_partner_spoke_stage'
                     ) {
                         payload = args.p_payload || {};
                     } else if (fnName === 'secure_upsert_cloud_file') {
@@ -1593,6 +1758,23 @@ export const supabase = new Proxy({} as SupabaseClient, {
                     return rawAuthClient.channel(name, opts);
                 }
 
+                const activeExtWs = getActiveExternalWorkspace();
+                if (activeExtWs) {
+                    if (
+                        name.includes('keeper_') ||
+                        name.includes('sanctuary_games') ||
+                        name.includes('system_directives')
+                    ) {
+                        const mockChannel: any = {
+                            on: () => mockChannel,
+                            subscribe: () => mockChannel,
+                            unsubscribe: () => mockChannel,
+                        };
+                        return mockChannel;
+                    }
+                    return getExternalSpokeClient(activeExtWs).channel(name, opts);
+                }
+
                 // Route Core Hub-only channels explicitly; Spoke channels (notifications, system_broadcasts, etc.) route to the active Spoke client
                 if (
                     name.includes('keeper_') ||
@@ -1658,6 +1840,11 @@ export async function getSpokeClientById(targetSpokeId?: string): Promise<Supaba
     const wsId = String(targetSpokeId || state.activeWorkspaceId || localStorage.getItem('sanctuary_active_workspace') || '').trim();
     if (!wsId || wsId === 'default_workspace' || wsId === 'global') {
         return null;
+    }
+
+    const extDirect = findExternalWorkspace(wsId);
+    if (extDirect && hasValidSpokeHttpUrl(extDirect)) {
+        return getExternalSpokeClient(extDirect);
     }
 
     if (wsId.toLowerCase() === String(state.activeWorkspaceId || '').trim().toLowerCase()) {

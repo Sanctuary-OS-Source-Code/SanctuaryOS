@@ -553,6 +553,7 @@ pub async fn sync_external_loot_rules(
     let cdir = rules_cache_dir(&coords.vault_path);
     fs::create_dir_all(&cdir).map_err(|e| e.to_string())?;
     let client = reqwest::Client::builder()
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .timeout(std::time::Duration::from_secs(20))
         .user_agent("SanctuaryOS/0.6")
         .build()

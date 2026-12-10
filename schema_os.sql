@@ -262,8 +262,12 @@ CREATE TABLE IF NOT EXISTS public.sanctuary_schemas (
     name TEXT NOT NULL,
     schema_data JSONB NOT NULL,
     version INTEGER DEFAULT 1,
+    schema_slot TEXT NOT NULL DEFAULT 'draft',
+    test_min_role TEXT NOT NULL DEFAULT 'architect',
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc'::text, NOW()),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc'::text, NOW())
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc'::text, NOW()),
+    CONSTRAINT sanctuary_schemas_slot_check CHECK (schema_slot IN ('live', 'test', 'draft')),
+    CONSTRAINT sanctuary_schemas_test_min_role_check CHECK (test_min_role IN ('citizen', 'mason', 'architect', 'oversight', 'wayfinder'))
 );
 
 CREATE TABLE IF NOT EXISTS public.sanctuary_lexicons (
@@ -305,12 +309,50 @@ CREATE TABLE IF NOT EXISTS public.sanctuary_games (
     payment_processor TEXT DEFAULT 'custom',
     is_active BOOLEAN DEFAULT true,
     is_keepers_only BOOLEAN NOT NULL DEFAULT false,
+    launch_stage TEXT NOT NULL DEFAULT 'live',
     spoke_schema_version INTEGER NOT NULL DEFAULT 2,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 ALTER TABLE public.sanctuary_games
-    ADD COLUMN IF NOT EXISTS spoke_schema_version INTEGER NOT NULL DEFAULT 2;
+    ADD COLUMN IF NOT EXISTS spoke_schema_version INTEGER NOT NULL DEFAULT 2,
+    ADD COLUMN IF NOT EXISTS launch_stage TEXT NOT NULL DEFAULT 'live';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'sanctuary_games_launch_stage_check'
+          AND conrelid = 'public.sanctuary_games'::regclass
+    ) THEN
+        ALTER TABLE public.sanctuary_games
+            ADD CONSTRAINT sanctuary_games_launch_stage_check
+            CHECK (launch_stage IN ('keepers_only', 'staff_testing', 'live', 'hidden'));
+    END IF;
+END $$;
+
+UPDATE public.sanctuary_games
+SET launch_stage = 'keepers_only'
+WHERE COALESCE(is_keepers_only, false) = true
+  AND launch_stage = 'live';
+
+UPDATE public.sanctuary_games
+SET launch_stage = 'hidden'
+WHERE COALESCE(is_active, true) = false
+  AND COALESCE(is_keepers_only, false) = false
+  AND launch_stage = 'live';
+
+CREATE TABLE IF NOT EXISTS public.spoke_onboarding_staff (
+    game_id UUID NOT NULL REFERENCES public.sanctuary_games(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    spoke_role TEXT NOT NULL DEFAULT 'wayfinder',
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (game_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_spoke_onboarding_staff_user
+    ON public.spoke_onboarding_staff(user_id);
 
 -- Envelope-Encrypted & Vault-Sealed Spoke Credentials (Split-Custody, service_role only)
 DROP TABLE IF EXISTS public.sanctuary_game_secrets CASCADE;
@@ -414,6 +456,8 @@ CREATE TABLE IF NOT EXISTS public.keeper_tickets (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     assigned_to UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    specialist_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
+    escalated_scope TEXT DEFAULT NULL,
     ticket_type TEXT,
     title TEXT,
     description TEXT,
@@ -478,6 +522,50 @@ CREATE TABLE IF NOT EXISTS public.dmca_compliance_notices (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.spoke_compliance_infractions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    spoke_id UUID NOT NULL REFERENCES public.sanctuary_games(id) ON DELETE CASCADE,
+    spoke_name TEXT NOT NULL,
+    dmca_notice_id UUID REFERENCES public.dmca_compliance_notices(id) ON DELETE SET NULL,
+    alert_broadcast_id UUID REFERENCES public.keeper_system_broadcasts(id) ON DELETE SET NULL,
+    infraction_type TEXT NOT NULL DEFAULT 'dmca_sla_overdue'
+        CHECK (infraction_type IN ('dmca_sla_overdue', 'dmca_counter_overdue', 'malware_sla', 'compliance_covenant', 'other')),
+    severity TEXT NOT NULL DEFAULT 'strike'
+        CHECK (severity IN ('warning', 'strike', 'critical')),
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'acknowledged', 'resolved')),
+    issued_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    acknowledged_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    acknowledged_at TIMESTAMPTZ,
+    acknowledgment_note TEXT,
+    resolved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    resolution_notes TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_spoke_status
+    ON public.spoke_compliance_infractions (spoke_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_dmca_notice
+    ON public.spoke_compliance_infractions (dmca_notice_id)
+    WHERE dmca_notice_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_alert_broadcast
+    ON public.spoke_compliance_infractions (alert_broadcast_id)
+    WHERE alert_broadcast_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_issued_by
+    ON public.spoke_compliance_infractions (issued_by)
+    WHERE issued_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_acknowledged_by
+    ON public.spoke_compliance_infractions (acknowledged_by)
+    WHERE acknowledged_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_spoke_infractions_resolved_by
+    ON public.spoke_compliance_infractions (resolved_by)
+    WHERE resolved_by IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS public.keeper_system_broadcasts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     title TEXT NOT NULL,
@@ -487,6 +575,7 @@ CREATE TABLE IF NOT EXISTS public.keeper_system_broadcasts (
     target_audience TEXT DEFAULT 'All',
     action_required TEXT DEFAULT 'No Action Required',
     poll_data JSONB,
+    forwardable_template JSONB,
     code_snippet TEXT,
     is_pinned TEXT DEFAULT 'false',
     is_active BOOLEAN DEFAULT true,
@@ -529,6 +618,7 @@ CREATE TABLE IF NOT EXISTS public.system_broadcasts (
     target_audience TEXT DEFAULT 'All',
     action_required TEXT DEFAULT 'No Action Required',
     poll_data JSONB,
+    forwardable_template JSONB,
     code_snippet TEXT,
     is_pinned TEXT,
     has_pending_flag BOOLEAN NOT NULL DEFAULT false
@@ -606,10 +696,25 @@ ALTER TABLE IF EXISTS public.keeper_email_dispatches
     ADD COLUMN IF NOT EXISTS recipient_hash TEXT,
     ADD COLUMN IF NOT EXISTS sealed_envelope TEXT;
 ALTER TABLE IF EXISTS public.profiles
+    ADD COLUMN IF NOT EXISTS role_scopes TEXT[] DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS dmca_strike_count SMALLINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS cloud_publishing_revoked BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS cloud_publishing_revoked_reason TEXT,
     ADD COLUMN IF NOT EXISTS dmca_strike_log JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE IF EXISTS public.keeper_tickets
+    ADD COLUMN IF NOT EXISTS specialist_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
+    ADD COLUMN IF NOT EXISTS escalated_scope TEXT DEFAULT NULL;
+
+CREATE TABLE IF NOT EXISTS public.keeper_ticket_internal_notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES public.keeper_tickets(id) ON DELETE CASCADE,
+    author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    author_label TEXT NOT NULL,
+    note_text TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_keeper_tickets_specialist_ids ON public.keeper_tickets USING GIN (specialist_ids);
+CREATE INDEX IF NOT EXISTS idx_keeper_ticket_internal_notes_ticket ON public.keeper_ticket_internal_notes(ticket_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_keeper_email_dispatches_thread_id ON public.keeper_email_dispatches(thread_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_keeper_email_dispatches_recipient_hash ON public.keeper_email_dispatches(recipient_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dmca_compliance_notices_spoke_status ON public.dmca_compliance_notices(target_spoke_id, relay_status, sla_deadline_at);
@@ -738,6 +843,7 @@ BEGIN
     THEN
         IF TG_OP = 'INSERT' THEN
             NEW.role := 'citizen';
+            NEW.role_scopes := NULL;
             NEW.is_banned := false;
             NEW.blacklist_reason := NULL;
             NEW.dev_build_until := NULL;
@@ -746,6 +852,7 @@ BEGIN
             NEW.last_donation_at := NULL;
         ELSE
             NEW.role := OLD.role;
+            NEW.role_scopes := OLD.role_scopes;
             IF OLD.is_banned = true OR NEW.is_banned IS DISTINCT FROM true THEN
                 NEW.is_banned := OLD.is_banned;
                 NEW.blacklist_reason := OLD.blacklist_reason;
@@ -2170,15 +2277,59 @@ DROP POLICY IF EXISTS "hub_sanctuary_theme_images_delete" ON public.sanctuary_th
 CREATE POLICY "hub_sanctuary_theme_images_delete" ON public.sanctuary_theme_images
     FOR DELETE TO authenticated USING (sanctuary_internal.is_hub_staff());
 
+ALTER TABLE IF EXISTS public.spoke_onboarding_staff ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.spoke_onboarding_staff FROM PUBLIC, anon;
+GRANT SELECT ON TABLE public.spoke_onboarding_staff TO authenticated;
+GRANT ALL ON TABLE public.spoke_onboarding_staff TO service_role;
+DROP POLICY IF EXISTS "hub_spoke_onboarding_staff_select" ON public.spoke_onboarding_staff;
+CREATE POLICY "hub_spoke_onboarding_staff_select" ON public.spoke_onboarding_staff
+    FOR SELECT TO authenticated
+    USING (user_id = (SELECT auth.uid()) OR sanctuary_internal.is_hub_keeper());
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.can_view_onboarding_spoke(p_game_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.spoke_onboarding_staff s
+        WHERE s.game_id = p_game_id
+          AND s.user_id = (SELECT auth.uid())
+    );
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.can_view_onboarding_spoke(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sanctuary_internal.can_view_onboarding_spoke(UUID) TO authenticated, service_role;
+
 -- Spoke Registry & Global Security
 DROP POLICY IF EXISTS "hub_sanctuary_games_select_anon" ON public.sanctuary_games;
 CREATE POLICY "hub_sanctuary_games_select_anon" ON public.sanctuary_games
     FOR SELECT TO anon
-    USING (COALESCE(is_keepers_only, false) = false AND COALESCE(is_active, true) = true);
+    USING (
+        COALESCE(is_keepers_only, false) = false
+        AND COALESCE(is_active, true) = true
+        AND launch_stage = 'live'
+    );
 DROP POLICY IF EXISTS "hub_sanctuary_games_select_auth" ON public.sanctuary_games;
 CREATE POLICY "hub_sanctuary_games_select_auth" ON public.sanctuary_games
     FOR SELECT TO authenticated
-    USING ((COALESCE(is_keepers_only, false) = false AND COALESCE(is_active, true) = true) OR sanctuary_internal.is_hub_keeper());
+    USING (
+        sanctuary_internal.is_hub_keeper()
+        OR (
+            COALESCE(is_keepers_only, false) = false
+            AND COALESCE(is_active, true) = true
+            AND (
+                launch_stage = 'live'
+                OR (
+                    launch_stage = 'staff_testing'
+                    AND sanctuary_internal.can_view_onboarding_spoke(id)
+                )
+            )
+        )
+    );
 DROP POLICY IF EXISTS "hub_sanctuary_games_insert" ON public.sanctuary_games;
 CREATE POLICY "hub_sanctuary_games_insert" ON public.sanctuary_games
     FOR INSERT TO authenticated WITH CHECK (sanctuary_internal.is_hub_keeper());
@@ -2305,7 +2456,12 @@ CREATE POLICY "hub_keeper_support_categories_delete" ON public.keeper_support_ca
 DROP POLICY IF EXISTS "hub_keeper_tickets_select" ON public.keeper_tickets;
 CREATE POLICY "hub_keeper_tickets_select" ON public.keeper_tickets
     FOR SELECT TO authenticated
-    USING (author_id = (SELECT auth.uid()) OR sanctuary_internal.is_hub_staff());
+    USING (
+        author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_hub_staff()
+    );
 DROP POLICY IF EXISTS "hub_keeper_tickets_insert" ON public.keeper_tickets;
 CREATE POLICY "hub_keeper_tickets_insert" ON public.keeper_tickets
     FOR INSERT TO authenticated
@@ -2313,11 +2469,30 @@ CREATE POLICY "hub_keeper_tickets_insert" ON public.keeper_tickets
 DROP POLICY IF EXISTS "hub_keeper_tickets_update" ON public.keeper_tickets;
 CREATE POLICY "hub_keeper_tickets_update" ON public.keeper_tickets
     FOR UPDATE TO authenticated
-    USING (author_id = (SELECT auth.uid()) OR sanctuary_internal.is_hub_staff())
-    WITH CHECK (author_id = (SELECT auth.uid()) OR sanctuary_internal.is_hub_staff());
+    USING (
+        author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_hub_staff()
+    )
+    WITH CHECK (
+        author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_hub_staff()
+    );
 DROP POLICY IF EXISTS "hub_keeper_tickets_delete" ON public.keeper_tickets;
 CREATE POLICY "hub_keeper_tickets_delete" ON public.keeper_tickets
     FOR DELETE TO authenticated USING (sanctuary_internal.is_hub_staff());
+
+ALTER TABLE public.keeper_ticket_internal_notes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.keeper_ticket_internal_notes FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.keeper_ticket_internal_notes TO authenticated, service_role;
+DROP POLICY IF EXISTS "hub_keeper_ticket_internal_notes_staff" ON public.keeper_ticket_internal_notes;
+CREATE POLICY "hub_keeper_ticket_internal_notes_staff" ON public.keeper_ticket_internal_notes
+    FOR ALL TO authenticated
+    USING (sanctuary_internal.is_hub_staff())
+    WITH CHECK (sanctuary_internal.is_hub_staff());
 
 CREATE OR REPLACE FUNCTION sanctuary_internal.guard_keeper_ticket_columns()
 RETURNS TRIGGER
@@ -2337,6 +2512,12 @@ BEGIN
     END IF;
     IF NEW.assigned_to IS DISTINCT FROM OLD.assigned_to THEN
         RAISE EXCEPTION 'Forbidden: Only Keepers Core Staff can modify ticket assigned_to';
+    END IF;
+    IF NEW.specialist_ids IS DISTINCT FROM OLD.specialist_ids THEN
+        RAISE EXCEPTION 'Forbidden: Only Keepers Core Staff can modify ticket specialist_ids';
+    END IF;
+    IF NEW.escalated_scope IS DISTINCT FROM OLD.escalated_scope THEN
+        RAISE EXCEPTION 'Forbidden: Only Keepers Core Staff can modify ticket escalated_scope';
     END IF;
     IF NEW.ticket_type IS DISTINCT FROM OLD.ticket_type THEN
         RAISE EXCEPTION 'Forbidden: Only Keepers Core Staff can change ticket_type';
@@ -2380,6 +2561,36 @@ CREATE POLICY "hub_dmca_notices_update" ON public.dmca_compliance_notices
     FOR UPDATE TO authenticated
     USING (sanctuary_internal.is_hub_staff())
     WITH CHECK (sanctuary_internal.is_hub_staff());
+
+ALTER TABLE public.spoke_compliance_infractions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.spoke_compliance_infractions FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.spoke_compliance_infractions TO authenticated, service_role;
+DROP POLICY IF EXISTS "hub_spoke_infractions_select" ON public.spoke_compliance_infractions;
+CREATE POLICY "hub_spoke_infractions_select" ON public.spoke_compliance_infractions
+    FOR SELECT TO authenticated
+    USING (
+        sanctuary_internal.is_hub_staff()
+        OR EXISTS (
+            SELECT 1
+            FROM public.spoke_onboarding_staff sos
+            WHERE sos.game_id = spoke_compliance_infractions.spoke_id
+              AND sos.user_id = (SELECT auth.uid())
+              AND lower(sos.spoke_role) IN ('wayfinder', 'oversight', 'admin')
+        )
+    );
+DROP POLICY IF EXISTS "hub_spoke_infractions_insert" ON public.spoke_compliance_infractions;
+CREATE POLICY "hub_spoke_infractions_insert" ON public.spoke_compliance_infractions
+    FOR INSERT TO authenticated
+    WITH CHECK (sanctuary_internal.is_hub_staff());
+DROP POLICY IF EXISTS "hub_spoke_infractions_update" ON public.spoke_compliance_infractions;
+CREATE POLICY "hub_spoke_infractions_update" ON public.spoke_compliance_infractions
+    FOR UPDATE TO authenticated
+    USING (sanctuary_internal.is_hub_staff())
+    WITH CHECK (sanctuary_internal.is_hub_staff());
+DROP POLICY IF EXISTS "hub_spoke_infractions_delete" ON public.spoke_compliance_infractions;
+CREATE POLICY "hub_spoke_infractions_delete" ON public.spoke_compliance_infractions
+    FOR DELETE TO authenticated
+    USING (sanctuary_internal.is_hub_keeper());
 
 -- Broadcasts, Polls & System Directives
 DROP POLICY IF EXISTS "hub_keeper_system_broadcasts_select" ON public.keeper_system_broadcasts;
@@ -2626,9 +2837,31 @@ DROP POLICY IF EXISTS "hub_schema_migrations_service_write" ON public.schema_mig
 CREATE POLICY "hub_schema_migrations_service_write" ON public.schema_migrations
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD COLUMN IF NOT EXISTS schema_slot TEXT NOT NULL DEFAULT 'draft',
+    ADD COLUMN IF NOT EXISTS test_min_role TEXT NOT NULL DEFAULT 'architect';
+
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    DROP CONSTRAINT IF EXISTS sanctuary_schemas_slot_check;
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD CONSTRAINT sanctuary_schemas_slot_check
+    CHECK (schema_slot IN ('live', 'test', 'draft'));
+
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    DROP CONSTRAINT IF EXISTS sanctuary_schemas_test_min_role_check;
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD CONSTRAINT sanctuary_schemas_test_min_role_check
+    CHECK (test_min_role IN ('citizen', 'mason', 'architect', 'oversight', 'wayfinder'));
+
+UPDATE public.sanctuary_schemas
+SET schema_slot = 'live'
+WHERE id = 'default'
+  AND schema_slot IS DISTINCT FROM 'live';
+
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_hub_baseline'),
-    (2, '0002_hub_schema_versioning_and_staging_scale')
+    (2, '0002_hub_schema_versioning_and_staging_scale'),
+    (3, '0003_hub_schema_channels_and_test_roles')
 ON CONFLICT (version) DO NOTHING;
 
 SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.15 Initialized Successfully' AS status;

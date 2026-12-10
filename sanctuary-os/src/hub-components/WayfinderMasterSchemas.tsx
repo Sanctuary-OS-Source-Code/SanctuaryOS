@@ -1,12 +1,30 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { supabase, supabaseAuth, getActiveGameClient, findWorkspaceByIdentifier } from "../supabase";
 import { useLexicon } from "../LexiconContext";
-import { useStore, getSafeSchema } from "../store";
 import {
+  useStore,
+  getSafeSchema,
+  syncGameDatabases,
+  syncMasterSchemas,
+  switchWorkspaceSchemaChannel,
+} from "../store";
+import {
+  normalizeSchemaSlot,
+  normalizeTestMinRole,
+  type SchemaSlot,
+  type SchemaTestMinRole,
+} from "../utils/schemaChannel";
+import {
+  listExternalWorkspaces,
+  upsertExternalWorkspaceFromBundle,
+} from "../utils/externalWorkspaces";
+import {
+  ActionButton,
   CustomDropdown,
   EmptyState,
   VAULT_CHIP_CLASS,
 } from "../shared";
+import { CommandScreenSectionHeading } from "./SharedCommandScreenLayout";
 import {
   ElevatedHubLayout,
   HubOverviewLanding,
@@ -55,6 +73,7 @@ export default function WayfinderMasterSchemas({
   const session = useStore((state: any) => state.session);
   const pushStatus = useStore((state: any) => state.pushStatus);
   const userRole = useStore((state: any) => state.userRole);
+  const schemaChannelMeta = useStore((state: any) => state.schemaChannelMeta);
   const canManageSpokeDonations = userRole === "wayfinder";
   const workspaces = useStore((state: any) => state.workspaces);
   const activeWorkspaceId = useStore((state: any) => state.activeWorkspaceId);
@@ -112,6 +131,19 @@ export default function WayfinderMasterSchemas({
     rotated_at?: string | null;
   } | null>(null);
   const [rotatingToken, setRotatingToken] = useState(false);
+  const [launchStage, setLaunchStage] = useState<"staff_testing" | "live">(
+    activeWs?.launch_stage === "staff_testing" ? "staff_testing" : "live"
+  );
+  const [pendingLaunchStage, setPendingLaunchStage] = useState<"staff_testing" | "live">(
+    activeWs?.launch_stage === "staff_testing" ? "staff_testing" : "live"
+  );
+  const [stageReason, setStageReason] = useState("");
+  const [updatingLaunchStage, setUpdatingLaunchStage] = useState(false);
+
+  // Cloud Live/Test Schema Channel Panel State
+  const [isSchemaChannelsPanelOpen, setIsSchemaChannelsPanelOpen] = useState(false);
+  const [savingSchemaChannels, setSavingSchemaChannels] = useState(false);
+  const [externalConnectedId, setExternalConnectedId] = useState<string | null>(null);
 
   // Spoke Sever State
   const [severReason, setSeverReason] = useState("");
@@ -396,7 +428,7 @@ export default function WayfinderMasterSchemas({
     if (activeWs?.schema_id) {
       const { data } = await supabaseAuth
         .from("sanctuary_games")
-        .select("id, donation_url, payment_processor")
+        .select("id, donation_url, payment_processor, launch_stage, is_active")
         .ilike("schema_id", activeWs.schema_id)
         .maybeSingle();
       if (data) {
@@ -411,6 +443,15 @@ export default function WayfinderMasterSchemas({
           const proc = String(data.payment_processor).toUpperCase();
           setProcessor(proc === "SANDBOX" ? "STRIPE" : proc);
         }
+        setLaunchStage(
+          data.launch_stage === "staff_testing"
+            ? "staff_testing"
+            : activeWs?.launch_stage === "staff_testing"
+              ? "staff_testing"
+              : "live"
+        );
+      } else {
+        setLaunchStage(activeWs?.launch_stage === "staff_testing" ? "staff_testing" : "live");
       }
     }
   };
@@ -518,6 +559,317 @@ export default function WayfinderMasterSchemas({
     }
   };
 
+  useEffect(() => {
+    setPendingLaunchStage(launchStage);
+  }, [launchStage]);
+
+  useEffect(() => {
+    const url = String(activeWs?.supabase_url || uplinkUrl || "").trim().toLowerCase();
+    const matched = listExternalWorkspaces().find(
+      (w) => String(w.supabase_url || "").trim().toLowerCase() === url
+    );
+    setExternalConnectedId(matched ? matched.id : null);
+  }, [activeWs?.supabase_url, uplinkUrl, activeSpokePanel]);
+
+  const handleConnectAsExternal = async () => {
+    const url = (uplinkUrl || activeWs?.supabase_url || "").trim();
+    const anon = (uplinkAnonKey || activeWs?.supabase_anon_key || "").trim();
+    if (!url || !anon) {
+      pushStatus(t("fill_required_fields", "Please configure Spoke URL and Anon Key first."), "error");
+      return;
+    }
+    const payload = {
+      name: `${activeWs?.name || activeWs?.schema_id || "Community"} (External)`,
+      schema_id: (activeWs?.schema_id || activeWs?.id || "CUSTOM").toUpperCase(),
+      supabase_url: url,
+      supabase_anon_key: anon,
+      founder_identifier: session?.user?.id || undefined,
+    };
+    const token = "SANCTUARY-UPLINK://" + btoa(JSON.stringify(payload));
+    const created = upsertExternalWorkspaceFromBundle(token, { confirmProvenance: true });
+    if (created) {
+      await syncGameDatabases();
+      setExternalConnectedId(created.id);
+      pushStatus(
+        t("ext_uplink_connected_toast", "External standalone community connected!"),
+        "success"
+      );
+    }
+  };
+
+  const handleSaveSchemaChannelAssignments = async (params: {
+    liveId: string;
+    testId: string | null;
+    testMinRole: SchemaTestMinRole;
+  }) => {
+    const cleanLive = String(params.liveId || "").trim().toLowerCase();
+    const cleanTestRaw = String(params.testId || "").trim().toLowerCase();
+    const cleanTest = cleanTestRaw && cleanTestRaw !== cleanLive ? cleanTestRaw : "";
+    const cleanRole = normalizeTestMinRole(params.testMinRole);
+
+    if (!cleanLive) {
+      pushStatus(t("schema_live_required", "Select a Live (Stable) Master Schema."), "warning");
+      return;
+    }
+
+    setSavingSchemaChannels(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const rowsToUpsert: any[] = [];
+      for (const sf of schemaFiles || []) {
+        const sfId = String(sf.name || "").replace(/\.json$/i, "").trim().toLowerCase();
+        if (!sfId) continue;
+        const targetSlot: SchemaSlot =
+          sfId === cleanLive ? "live" : sfId === cleanTest ? "test" : "draft";
+        const currentSlot = normalizeSchemaSlot(sf.schema_slot);
+        const currentRole = normalizeTestMinRole(sf.test_min_role);
+        const slotChanged = targetSlot !== currentSlot;
+        const roleChanged = (targetSlot === "test" || sfId === cleanLive) && currentRole !== cleanRole;
+        if (slotChanged || roleChanged || sfId === cleanLive || sfId === cleanTest) {
+          rowsToUpsert.push({
+            id: sfId,
+            name:
+              sf.displayTitle ||
+              sf.schema_data?.display_name ||
+              sf.schema_data?.manifest_name ||
+              activeWs?.name ||
+              sfId,
+            schema_data: sf.schema_data || {},
+            version: sf.version || sf.schema_data?.schema_version || 1,
+            schema_slot: targetSlot,
+            test_min_role: cleanRole,
+            updated_at: nowIso,
+          });
+        }
+      }
+
+      if (rowsToUpsert.length > 0) {
+        const token = useStore.getState().session?.access_token;
+        if (token) {
+          const { error } = await supabase.rpc("secure_upsert_cloud_file", {
+            p_token: token,
+            p_target: "sanctuary_schemas",
+            p_payload: rowsToUpsert,
+          });
+          if (error) throw error;
+        } else {
+          const { error } = await supabase.from("sanctuary_schemas").upsert(rowsToUpsert as any);
+          if (error) throw error;
+        }
+      }
+
+      await logArchitectAction(
+        "Updated Master Schema Release Channels",
+        "sanctuary_schemas",
+        `${cleanLive}${cleanTest ? ` / Beta: ${cleanTest} (${cleanRole}+)` : " (No Beta)"}`,
+        "Schema Channel & Test Access Assignment",
+        "Wayfinder Operations",
+        false,
+        {
+          live_schema: cleanLive,
+          test_schema: cleanTest || null,
+          test_min_role: cleanRole,
+        }
+      );
+
+      await mason.fetchFiles();
+      await syncMasterSchemas(activeWs?.schema_id || activeWorkspaceId || cleanLive);
+      setIsSchemaChannelsPanelOpen(false);
+      pushStatus(
+        t("schema_channels_saved_toast", "Schema channels & Beta access updated in database."),
+        "success"
+      );
+    } catch (err: any) {
+      pushStatus(err?.message || t("alert_error", "Failed to save schema channels"), "error");
+    } finally {
+      setSavingSchemaChannels(false);
+    }
+  };
+
+  const handleCloneLiveAsTestSchema = async () => {
+    if (!Array.isArray(schemaFiles) || schemaFiles.length === 0) return;
+    const liveFile =
+      schemaFiles.find((f: any) => normalizeSchemaSlot(f.schema_slot) === "live") || schemaFiles[0];
+    const liveId = String(liveFile.name || "").replace(/\.json$/i, "").trim().toLowerCase();
+    const existingIds = new Set(
+      schemaFiles.map((f: any) => String(f.name || "").replace(/\.json$/i, "").trim().toLowerCase())
+    );
+    let cloneId = `${liveId}_beta`;
+    let suffix = 2;
+    while (existingIds.has(cloneId)) {
+      cloneId = `${liveId}_beta_${suffix}`;
+      suffix++;
+    }
+
+    const baseData = JSON.parse(JSON.stringify(liveFile.schema_data || {}));
+    const liveTitle = liveFile.displayTitle || baseData.display_name || liveId;
+    baseData.id = cloneId;
+    baseData.display_name = `${liveTitle} (Beta)`;
+
+    const activeTestFile = schemaFiles.find((f: any) => normalizeSchemaSlot(f.schema_slot) === "test");
+    const targetMinRole = normalizeTestMinRole(
+      activeTestFile?.test_min_role || schemaChannelMeta?.testMinRole || "architect"
+    );
+
+    setSavingSchemaChannels(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const rowsToUpsert: any[] = [];
+      if (activeTestFile) {
+        const oldTestId = String(activeTestFile.name || "").replace(/\.json$/i, "").trim().toLowerCase();
+        if (oldTestId && oldTestId !== liveId) {
+          rowsToUpsert.push({
+            id: oldTestId,
+            name: activeTestFile.displayTitle || oldTestId,
+            schema_data: activeTestFile.schema_data || {},
+            version: activeTestFile.version || 1,
+            schema_slot: "draft",
+            test_min_role: targetMinRole,
+            updated_at: nowIso,
+          });
+        }
+      }
+      rowsToUpsert.push({
+        id: cloneId,
+        name: `${liveTitle} (Beta)`,
+        schema_data: baseData,
+        version: liveFile.version || baseData.schema_version || 1,
+        schema_slot: "test",
+        test_min_role: targetMinRole,
+        updated_at: nowIso,
+      });
+
+      const token = useStore.getState().session?.access_token;
+      if (token) {
+        const { error } = await supabase.rpc("secure_upsert_cloud_file", {
+          p_token: token,
+          p_target: "sanctuary_schemas",
+          p_payload: rowsToUpsert,
+        });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("sanctuary_schemas").upsert(rowsToUpsert as any);
+        if (error) throw error;
+      }
+
+      await mason.fetchFiles();
+      await syncMasterSchemas(activeWs?.schema_id || activeWorkspaceId || liveId);
+      pushStatus(
+        t("schema_clone_test_success", "Cloned Live schema into Test (Beta) slot."),
+        "success"
+      );
+    } catch (err: any) {
+      pushStatus(err?.message || t("alert_error", "Failed to clone Live schema"), "error");
+    } finally {
+      setSavingSchemaChannels(false);
+    }
+  };
+
+  const handleQuickSetSchemaSlot = async (file: any, targetSlot: SchemaSlot) => {
+    const fileId = String(file?.name || "").replace(/\.json$/i, "").trim().toLowerCase();
+    if (!fileId) return;
+    const liveFile = schemaFiles.find((f: any) => normalizeSchemaSlot(f.schema_slot) === "live");
+    const testFile = schemaFiles.find((f: any) => normalizeSchemaSlot(f.schema_slot) === "test");
+    const currentLiveId =
+      String(liveFile?.name || "").replace(/\.json$/i, "").trim().toLowerCase() ||
+      String(activeWs?.schema_id || activeWorkspaceId || "").trim().toLowerCase();
+    const currentTestId = testFile
+      ? String(testFile.name || "").replace(/\.json$/i, "").trim().toLowerCase()
+      : "";
+    const minRole = normalizeTestMinRole(
+      testFile?.test_min_role || file?.test_min_role || schemaChannelMeta?.testMinRole || "architect"
+    );
+
+    if (targetSlot === "live") {
+      await handleSaveSchemaChannelAssignments({
+        liveId: fileId,
+        testId: currentTestId && currentTestId !== fileId ? currentTestId : null,
+        testMinRole: minRole,
+      });
+    } else if (targetSlot === "test") {
+      if (fileId === currentLiveId) {
+        pushStatus(
+          t("schema_cannot_test_live", "Promote another schema to Live before assigning this schema as Test."),
+          "warning"
+        );
+        return;
+      }
+      await handleSaveSchemaChannelAssignments({
+        liveId: currentLiveId,
+        testId: fileId,
+        testMinRole: minRole,
+      });
+    } else {
+      if (fileId === currentLiveId) {
+        pushStatus(
+          t("schema_cannot_demote_live", "Cannot move the active Live schema to Draft without selecting another Live schema."),
+          "warning"
+        );
+        return;
+      }
+      await handleSaveSchemaChannelAssignments({
+        liveId: currentLiveId,
+        testId: fileId === currentTestId ? null : currentTestId || null,
+        testMinRole: minRole,
+      });
+    }
+  };
+
+  const handleDeleteSchemaFile = async (filePath: string) => {
+    const target = (schemaFiles || []).find((f: any) => f.path === filePath);
+    if (target && normalizeSchemaSlot(target.schema_slot) === "live") {
+      pushStatus(
+        t(
+          "schema_cannot_delete_live",
+          "Cannot delete the active Live (Stable) Master Schema. Promote another schema to Live first."
+        ),
+        "warning"
+      );
+      return;
+    }
+    await handleDeleteFile(filePath);
+    await syncMasterSchemas(activeWs?.schema_id || activeWorkspaceId || "default");
+  };
+
+  const handleUpdateLaunchStage = async (
+    nextStage: "staff_testing" | "live",
+    reason?: string
+  ) => {
+    const targetGameId = activeWs?.game_id || activeWs?.schema_id || activeWorkspaceId;
+    const cleanReason = String(reason ?? stageReason).trim();
+    if (!targetGameId || nextStage === launchStage) return;
+    if (cleanReason.length < 3) {
+      pushStatus(
+        t("spoke_launch_stage_reason_req", "A reason is required to change Community Launch Stage."),
+        "warning"
+      );
+      return;
+    }
+    setUpdatingLaunchStage(true);
+    try {
+      const res: any = await (supabase as any).rpc("secure_wayfinder_update_launch_stage", {
+        p_game_id: targetGameId,
+        p_payload: { launch_stage: nextStage, reason: cleanReason },
+      });
+      const errMsg = res?.error?.message || res?.data?.error;
+      if (errMsg) throw new Error(errMsg);
+      setLaunchStage(nextStage);
+      setPendingLaunchStage(nextStage);
+      setStageReason("");
+      await syncGameDatabases();
+      pushStatus(
+        nextStage === "live"
+          ? t("spoke_launch_stage_live_toast", "Community Spoke is now LIVE for all Citizens.")
+          : t("spoke_launch_stage_testing_toast", "Community Spoke set to Pre-Launch Staff Testing (Architect+ only)."),
+        "success"
+      );
+    } catch (err: any) {
+      pushStatus(err?.message || t("spoke_launch_stage_failed", "Failed to update launch stage"), "error");
+    } finally {
+      setUpdatingLaunchStage(false);
+    }
+  };
+
   const handleCutTheCord = async () => {
     if (!isSeverPhraseValid) return;
     if (!confirmSever) {
@@ -572,6 +924,19 @@ export default function WayfinderMasterSchemas({
       const updatedContent = JSON.stringify(parsed, null, 2);
       const fileId = file.name.replace(/\.json$/i, "");
 
+      const existingMeta = (schemaFiles || []).find(
+        (sf: any) =>
+          String(sf.name || "").replace(/\.json$/i, "").trim().toLowerCase() ===
+          fileId.trim().toLowerCase()
+      );
+      const preservedSlot = normalizeSchemaSlot(
+        existingMeta?.schema_slot,
+        fileId.trim().toLowerCase() === String(activeWs?.schema_id || "").trim().toLowerCase()
+          ? "live"
+          : "draft"
+      );
+      const preservedMinRole = normalizeTestMinRole(existingMeta?.test_min_role);
+
       const payload = {
         id: fileId,
         name:
@@ -581,6 +946,8 @@ export default function WayfinderMasterSchemas({
           fileId,
         schema_data: parsed,
         version: parsed.schema_version || 1,
+        schema_slot: preservedSlot,
+        test_min_role: preservedMinRole,
         updated_at: new Date().toISOString(),
       };
 
@@ -598,14 +965,22 @@ export default function WayfinderMasterSchemas({
       }
 
       try {
-        localStorage.setItem(`sanctuary_master_schema_${fileId}`, JSON.stringify(parsed));
-        localStorage.setItem(
-          `sanctuary_master_schema_${fileId.toLowerCase()}`,
-          JSON.stringify(parsed)
-        );
+        if (preservedSlot === "test") {
+          localStorage.setItem(`sanctuary_master_schema_beta_${fileId}`, JSON.stringify(parsed));
+          localStorage.setItem(
+            `sanctuary_master_schema_beta_${fileId.toLowerCase()}`,
+            JSON.stringify(parsed)
+          );
+        } else if (preservedSlot === "live") {
+          localStorage.setItem(`sanctuary_master_schema_${fileId}`, JSON.stringify(parsed));
+          localStorage.setItem(
+            `sanctuary_master_schema_${fileId.toLowerCase()}`,
+            JSON.stringify(parsed)
+          );
+        }
       } catch {}
 
-      if (import.meta.env.DEV && fileId.toLowerCase() !== "default") {
+      if (import.meta.env.DEV && preservedSlot === "live" && fileId.toLowerCase() !== "default") {
         await postDevCoreAssetSync({
           kind: "spoke_schema_snapshot",
           id: fileId.toLowerCase(),
@@ -642,7 +1017,8 @@ export default function WayfinderMasterSchemas({
       newFiles[activeFileIndex].originalContent = updatedContent;
       setOpenFiles(newFiles);
       setActiveVersionTimestamp(null);
-      mason.fetchFiles();
+      await mason.fetchFiles();
+      await syncMasterSchemas(activeWs?.schema_id || activeWorkspaceId || fileId);
       pushStatus(t("alert_saved", "Saved"), "success");
     } catch {
       pushStatus(t("alert_error", "Error"), "error");
@@ -823,10 +1199,12 @@ export default function WayfinderMasterSchemas({
     setDeleteConfirmPath,
     openFiles,
     openFile,
-    handleDeleteFile,
+    handleDeleteFile: handleDeleteSchemaFile,
     handleRenameSubmit,
     handleCopyUplinkBundle,
     handleCopySpokeSql,
+    handleQuickSetSchemaSlot,
+    onOpenSchemaChannelsPanel: () => setIsSchemaChannelsPanelOpen(true),
   });
 
   // Filtered items for Spoke & Setup tab
@@ -836,9 +1214,23 @@ export default function WayfinderMasterSchemas({
   const showSpokeOps = spokeSectionFilter === "all" || spokeSectionFilter === "spoke_ops";
   const showSchemas = spokeSectionFilter === "all" || spokeSectionFilter === "schemas";
 
-  const filteredSchemaFiles = (schemaFiles || []).filter((f: any) =>
-    matchesQuery(`${f.name} ${f.displayTitle || ""} ${f.author || ""}`)
-  );
+  const slotSortWeight = (sf: any) => {
+    const slot = normalizeSchemaSlot(sf?.schema_slot);
+    if (slot === "live") return 0;
+    if (slot === "test") return 1;
+    return 2;
+  };
+  const filteredSchemaFiles = [...(schemaFiles || [])]
+    .filter((f: any) =>
+      matchesQuery(`${f.name} ${f.displayTitle || ""} ${f.author || ""}`)
+    )
+    .sort((a: any, b: any) => {
+      const rankDiff = slotSortWeight(a) - slotSortWeight(b);
+      if (rankDiff !== 0) return rankDiff;
+      const aId = String(a.name || "").replace(/\.json$/i, "").toLowerCase();
+      const bId = String(b.name || "").replace(/\.json$/i, "").toLowerCase();
+      return aId.localeCompare(bId);
+    });
 
   // Recent (Last Updated) & Anomalies (Issues) for Overview tab
   const recentlyUpdatedSchemas = [...(schemaFiles || [])].sort((a: any, b: any) => {
@@ -1403,68 +1795,124 @@ export default function WayfinderMasterSchemas({
         </HubOverviewLanding>
       )}
 
-      {/* 2. SPOKE & SCHEMAS TAB (Spoke Setup, Cut the Cord, Donations, and Master Schema Files) */}
+      {/* 2. SPOKE & SCHEMAS TAB (Separated: Spoke Operations on Top, Master Schemas Below) */}
       {activeTab === "spoke_setup" && (
-        <div className="flex flex-col gap-6 w-full pb-16 animate-in fade-in">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
-            {showSpokeOps &&
-              matchesQuery(
-                `${t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")} ${
-                  activeWs?.supabase_url || ""
-                }`
-              ) &&
-              renderSpokeSetupCard()}
-
-            {showSpokeOps &&
-              matchesQuery(
-                `${t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")} ${t(
-                  "wf_badge_sovereign",
-                  "Bilateral Sovereignty"
-                )}`
-              ) &&
-              renderSpokeSeverCard()}
-
-            {canManageSpokeDonations &&
-              showSpokeOps &&
-              matchesQuery(
-                `${t("wf_donation_panel_title", "Non-Custodial Community Donations")} ${processor}`
-              ) &&
-              renderDonationsCard()}
-
-            {!searchQuery.trim() && showSchemas && (
-              <LiquidGlassAlertCard
-                isAlertCard={false}
-                icon={t("icon_add_circle", "add_circle")}
-                accentVar="var(--accent)"
-                iconColorClass="text-[var(--accent)]"
-                badgeIcon={t("icon_data_object", "data_object")}
-                badgeLabel={t("tab_schemas", "Master Schemas")}
-                overline={t("tab_schemas", "Master Schemas")}
-                title={t("schema_create_lead_title", "New Master Schema")}
-                description={t(
-                  "schema_create_lead_desc",
-                  "Create a new game schema configuration or import a JSON schema file."
-                )}
-                actionLabel={t("auto_create_file", "Create")}
-                actionIcon={t("icon_add", "add")}
-                actionVariant="glass"
-                onAction={() => setIsCreatePanelOpen(true)}
-                secondaryActionLabel={t("import_file", "Import")}
-                secondaryActionIcon={t("icon_upload", "upload")}
-                onSecondaryAction={handleImport}
-                onClick={() => setIsCreatePanelOpen(true)}
+        <div className="flex flex-col gap-10 w-full pb-16 animate-in fade-in">
+          {showSpokeOps && (
+            <section className="flex flex-col gap-5 w-full">
+              <CommandScreenSectionHeading
+                title={t("wf_filter_spoke_ops", "Spoke Operations")}
+                icon={t("icon_settings_ethernet", "settings_ethernet")}
               />
-            )}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+                {matchesQuery(
+                  `${t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")} ${
+                    activeWs?.supabase_url || ""
+                  }`
+                ) && renderSpokeSetupCard()}
 
-            {showSchemas && filteredSchemaFiles.map(renderSchemaFileCard)}
-          </div>
+                {matchesQuery(
+                  `${t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")} ${t(
+                    "wf_badge_sovereign",
+                    "Bilateral Sovereignty"
+                  )}`
+                ) && renderSpokeSeverCard()}
 
-          {!showSpokeOps && filteredSchemaFiles.length === 0 && (
-            <EmptyState
-              icon={t("icon_data_object", "data_object")}
-              title={t("no_files_found", "No files found")}
-              className="col-span-full py-16"
-            />
+                {canManageSpokeDonations &&
+                  matchesQuery(
+                    `${t("wf_donation_panel_title", "Non-Custodial Community Donations")} ${processor}`
+                  ) &&
+                  renderDonationsCard()}
+              </div>
+            </section>
+          )}
+
+          {showSchemas && (
+            <section className="flex flex-col gap-5 w-full">
+              <CommandScreenSectionHeading
+                title={t("tab_schemas", "Master Schemas")}
+                icon={t("icon_data_object", "data_object")}
+              />
+
+              {schemaChannelMeta?.effectiveChannel === "beta" && (
+                <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] flex items-center justify-center shrink-0 text-[var(--warning)]">
+                      <span className="material-symbols-outlined !text-[18px]">
+                        {t("icon_science", "science")}
+                      </span>
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-black text-[var(--text)] truncate">
+                          {t("beta_schema_active_banner", "Beta (Test) Master Schema Active")}
+                        </span>
+                        <span className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                            {t("icon_science", "science")}
+                          </span>
+                          <span className="text-[var(--warning)]">
+                            {schemaChannelMeta.testSchemaName || schemaChannelMeta.testSchemaId}
+                          </span>
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[var(--subtext)]">
+                        {t(
+                          "beta_schema_active_sub",
+                          "Your workspace is running the Test (Beta) database schema. Standard {Citizens} remain on the Live (Stable) schema."
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_verified", "verified")}
+                    onClick={() => switchWorkspaceSchemaChannel("stable")}
+                    className="shrink-0 justify-center"
+                  >
+                    {t("schema_switch_stable_btn", "Switch to Stable (Live)")}
+                  </ActionButton>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+                {!searchQuery.trim() && (
+                  <LiquidGlassAlertCard
+                    isAlertCard={true}
+                    tintedBorder={true}
+                    icon={t("icon_add_circle", "add_circle")}
+                    accentVar="var(--warning)"
+                    iconColorClass="text-[var(--warning)]"
+                    badgeIcon={t("icon_data_object", "data_object")}
+                    badgeLabel={t("tab_schemas", "Master Schemas")}
+                    overline={t("tab_schemas", "Master Schemas")}
+                    title={t("schema_create_lead_title", "New Master Schema")}
+                    description={t(
+                      "schema_create_lead_desc_v2",
+                      "Create a new game schema configuration or manage Live (Stable) and Test (Beta) release channels."
+                    )}
+                    actionLabel={t("auto_create_file", "Create")}
+                    actionIcon={t("icon_add", "add")}
+                    actionVariant="glass"
+                    onAction={() => setIsCreatePanelOpen(true)}
+                    secondaryActionLabel={t("schema_channels_btn", "Channels & Test")}
+                    secondaryActionIcon={t("icon_science", "science")}
+                    onSecondaryAction={() => setIsSchemaChannelsPanelOpen(true)}
+                    onClick={() => setIsCreatePanelOpen(true)}
+                  />
+                )}
+
+                {filteredSchemaFiles.map(renderSchemaFileCard)}
+              </div>
+
+              {filteredSchemaFiles.length === 0 && searchQuery.trim() !== "" && (
+                <EmptyState
+                  icon={t("icon_data_object", "data_object")}
+                  title={t("no_files_found", "No files found")}
+                  className="col-span-full py-12"
+                />
+              )}
+            </section>
           )}
         </div>
       )}
@@ -1628,7 +2076,25 @@ export default function WayfinderMasterSchemas({
         handleCopySpokeSql={handleCopySpokeSql}
         handleUpdateKeys={handleUpdateKeys}
         handleRotateGatewayToken={handleRotateGatewayToken}
+        launchStage={launchStage}
+        pendingLaunchStage={pendingLaunchStage}
+        setPendingLaunchStage={setPendingLaunchStage}
+        stageReason={stageReason}
+        setStageReason={setStageReason}
+        updatingLaunchStage={updatingLaunchStage}
+        handleUpdateLaunchStage={handleUpdateLaunchStage}
         handleCutTheCord={handleCutTheCord}
+        handleConnectAsExternal={handleConnectAsExternal}
+        externalConnectedId={externalConnectedId}
+        isSchemaChannelsPanelOpen={isSchemaChannelsPanelOpen}
+        setIsSchemaChannelsPanelOpen={setIsSchemaChannelsPanelOpen}
+        savingSchemaChannels={savingSchemaChannels}
+        schemaChannelMeta={schemaChannelMeta}
+        switchWorkspaceSchemaChannel={switchWorkspaceSchemaChannel}
+        handleSaveSchemaChannelAssignments={handleSaveSchemaChannelAssignments}
+        handleCloneLiveAsTestSchema={handleCloneLiveAsTestSchema}
+        handleImport={handleImport}
+        schemaFiles={schemaFiles}
         saveFile={saveFile}
         activeFile={activeFile}
         isDirty={isDirty}

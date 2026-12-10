@@ -626,14 +626,15 @@ export default function NotificationsTab() {
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={isDenied}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={
               isDenied
                 ? t('icon_notifications_off', 'notifications_off')
                 : t('icon_cloud_done', 'cloud_done')
             }
-            accentVar={isDenied ? 'var(--danger)' : 'var(--accent)'}
-            iconColorClass={isDenied ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}
+            accentVar={isDenied ? 'var(--danger)' : 'var(--warning)'}
+            iconColorClass={isDenied ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}
             badgeIcon={
               isCloudSyncReady
                 ? t('icon_enhanced_encryption', 'enhanced_encryption')
@@ -816,10 +817,11 @@ export default function NotificationsTab() {
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t('icon_shield', 'shield')}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t('icon_public', 'public')}
             badgeLabel={t('notify_scope_global_short', 'Global')}
             overline={t('notify_foundry_guide_overline', 'Keepers Core Broadcasts')}
@@ -840,10 +842,11 @@ export default function NotificationsTab() {
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t('icon_notifications_paused', 'notifications_paused')}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t('icon_workspaces', 'workspaces')}
             badgeLabel={`${availableSpokes.length || 1} ${t('workspaces', 'Workspaces')}`}
             overline={t('notify_spoke_guide_overline', 'Per-Alert Workspace Filtering')}
@@ -924,10 +927,11 @@ export default function NotificationsTab() {
       >
         <SettingsGrid>
           <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t('icon_forum', 'forum')}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t('icon_notifications_active', 'notifications_active')}
             badgeLabel={`${enabledMasonCount}/${followedMasons.length} ${t('term_masons', '{Masons}')}`}
             overline={t('notify_commlink_guide_overline', 'Creator & Ticket Subscriptions')}

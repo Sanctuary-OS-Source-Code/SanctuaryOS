@@ -55,12 +55,13 @@ fn build_ssrf_redirect_policy() -> reqwest::redirect::Policy {
 pub(super) fn get_large_transfer_http_client() -> &'static Client {
     LARGE_TRANSFER_HTTP_CLIENT.get_or_init(|| {
         Client::builder()
+            .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .user_agent(EDGE_USER_AGENT)
             .redirect(build_ssrf_redirect_policy())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
             .build()
-            .unwrap_or_else(|_| Client::new())
+            .expect("failed to build SSRF-hardened large transfer HTTP client")
     })
 }
 
@@ -191,12 +192,13 @@ pub(crate) async fn validate_safe_https_url(raw_url: &str) -> Result<url::Url, S
 pub(super) fn get_http_client() -> &'static Client {
     EDGE_HTTP_CLIENT.get_or_init(|| {
         Client::builder()
+            .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .user_agent(EDGE_USER_AGENT)
             .redirect(build_ssrf_redirect_policy())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(12))
             .build()
-            .unwrap_or_else(|_| Client::new())
+            .expect("failed to build SSRF-hardened HTTP client")
     })
 }
 

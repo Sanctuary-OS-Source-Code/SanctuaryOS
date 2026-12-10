@@ -10,6 +10,7 @@ import {
   StatBox,
   UniversalGroup,
   EmptyState,
+  GlassCheckbox,
   VAULT_CHIP_CLASS,
   InlineFilterGroup,
 } from "../../shared";
@@ -46,6 +47,110 @@ export function VaultVersionPoolSidePanel({
   const [versionCountFilter, setVersionCountFilter] = React.useState<"ALL" | "MULTI">("ALL");
   const [visibleCount, setVisibleCount] = React.useState(40);
   const [selectedFamilyKey, setSelectedFamilyKey] = React.useState<string | null>(null);
+  const [orphanReport, setOrphanReport] = React.useState<{
+    candidates: Array<{
+      rel_path: string;
+      dna_hash: string;
+      mod_version: string;
+      compatible_versions: string[];
+      size_bytes: number;
+      recorded_at: number;
+      reason: string;
+    }>;
+    total_reclaimable_bytes: number;
+    surviving_game_versions: string[];
+  } | null>(null);
+  const [scanningOrphans, setScanningOrphans] = React.useState(false);
+  const [selectedOrphanKeys, setSelectedOrphanKeys] = React.useState<Set<string>>(new Set());
+  const [confirmOrphanPurge, setConfirmOrphanPurge] = React.useState(false);
+  const [purgingOrphans, setPurgingOrphans] = React.useState(false);
+
+  const orphanKey = (relPath: string, dnaHash: string) =>
+    `${relPath.toLowerCase()}::${dnaHash.toLowerCase()}`;
+
+  const getProtectedBlueprintHashes = (): string[] => {
+    const sets = useStore.getState().playSets || [];
+    const hashes = new Set<string>();
+    for (const s of sets) {
+      if (s?.modHashes && typeof s.modHashes === "object") {
+        Object.values(s.modHashes).forEach((h: any) => {
+          if (typeof h === "string" && h.trim()) hashes.add(h.trim().toLowerCase());
+        });
+      }
+      if (Array.isArray(s?.mods)) {
+        for (const m of s.mods) {
+          if (typeof m === "object" && typeof m?.hash === "string" && m.hash.trim()) {
+            hashes.add(m.hash.trim().toLowerCase());
+          }
+        }
+      }
+    }
+    return Array.from(hashes);
+  };
+
+  const handleScanOrphanedArchives = async () => {
+    setScanningOrphans(true);
+    setConfirmOrphanPurge(false);
+    try {
+      let vaultPath = useStore.getState().vaultPath;
+      if (!vaultPath) {
+        const cfg: any = await invoke("get_saved_coordinates");
+        vaultPath = cfg?.vault_path || "";
+      }
+      if (!vaultPath) return;
+      const liveGameVersion = String(useStore.getState().selectedVersion || "");
+      const report: any = await invoke("scan_orphaned_mod_archives", {
+        vaultPath,
+        liveGameVersion,
+        protectedHashes: getProtectedBlueprintHashes(),
+      });
+      setOrphanReport(report);
+      const nextSel = new Set<string>();
+      for (const c of report?.candidates || []) {
+        nextSel.add(orphanKey(c.rel_path, c.dna_hash));
+      }
+      setSelectedOrphanKeys(nextSel);
+    } catch (e) {
+      console.warn("Orphaned archive scan failed:", e);
+    } finally {
+      setScanningOrphans(false);
+    }
+  };
+
+  const handlePurgeSelectedOrphans = async () => {
+    if (!orphanReport || selectedOrphanKeys.size === 0 || purgingOrphans) return;
+    if (!confirmOrphanPurge) {
+      setConfirmOrphanPurge(true);
+      setTimeout(() => setConfirmOrphanPurge(false), 5000);
+      return;
+    }
+    setPurgingOrphans(true);
+    try {
+      let vaultPath = useStore.getState().vaultPath;
+      if (!vaultPath) {
+        const cfg: any = await invoke("get_saved_coordinates");
+        vaultPath = cfg?.vault_path || "";
+      }
+      if (!vaultPath) return;
+      const items = orphanReport.candidates
+        .filter((c) => selectedOrphanKeys.has(orphanKey(c.rel_path, c.dna_hash)))
+        .map((c) => ({ rel_path: c.rel_path, dna_hash: c.dna_hash }));
+      const res: any = await invoke("purge_selected_mod_archives", {
+        vaultPath,
+        items,
+      });
+      setConfirmOrphanPurge(false);
+      await loadPoolStatus();
+      await handleScanOrphanedArchives();
+      if (setStatus && res?.purged_count > 0) {
+        setStatus(
+          `${t("version_pool_orphans_purged_prefix", "Removed")} ${res.purged_count} ${t("version_pool_orphans_purged_suffix", "orphaned {mod} archives")} (${formatByteSize(res.reclaimed_bytes || 0)})`
+        );
+      }
+    } finally {
+      setPurgingOrphans(false);
+    }
+  };
 
   const loadPoolStatus = React.useCallback(async () => {
     setIsLoading(true);
@@ -348,7 +453,7 @@ export function VaultVersionPoolSidePanel({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <ActionButton
                   variant={anyVaultPinned ? "accent" : "glass"}
                   icon={t("icon_autorenew", "autorenew")}
@@ -367,7 +472,156 @@ export function VaultVersionPoolSidePanel({
                   onClick={() => handlePruneVersions(true)}
                   className="w-full !text-[var(--danger)] !border-[color-mix(in_srgb,var(--danger)_35%,transparent)]"
                 />
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_manage_search", "manage_search")}
+                  label={
+                    scanningOrphans
+                      ? t("loading", "Loading...")
+                      : t("version_pool_scan_orphans", "Scan Orphaned Archives")
+                  }
+                  disabled={scanningOrphans}
+                  onClick={handleScanOrphanedArchives}
+                  className="w-full"
+                />
               </div>
+
+              {orphanReport && (
+                <div className="flex flex-col gap-2.5 p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[16px] text-[var(--warning)]">
+                        {t("icon_inventory_2", "inventory_2")}
+                      </span>
+                      <span className="text-xs font-black text-[var(--text)]">
+                        {t("version_pool_orphans_title", "Orphaned Game-Version Archives")} ({orphanReport.candidates.length})
+                      </span>
+                    </div>
+                    {orphanReport.candidates.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = new Set<string>();
+                            orphanReport.candidates.forEach((c) => next.add(orphanKey(c.rel_path, c.dna_hash)));
+                            setSelectedOrphanKeys(next);
+                          }}
+                          className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          {t("select_all", "Select All")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrphanKeys(new Set());
+                            setConfirmOrphanPurge(false);
+                          }}
+                          className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] hover:underline cursor-pointer"
+                        >
+                          {t("clear", "Clear")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {orphanReport.candidates.length === 0 ? (
+                    <p className="text-xs text-[var(--subtext)] m-0">
+                      {t(
+                        "version_pool_orphans_none",
+                        "No orphaned {mod} archives found. Every archived binary matches a surviving backup, active loadout, pinned version, or {Blueprint}."
+                      )}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="max-h-[380px] overflow-y-auto custom-scrollbar pr-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {orphanReport.candidates.map((c) => {
+                          const k = orphanKey(c.rel_path, c.dna_hash);
+                          const checked = selectedOrphanKeys.has(k);
+                          const leafName = c.rel_path.split(/[\\/]/).pop() || c.rel_path;
+                          const toggleCandidate = (nextChecked: boolean) => {
+                            setConfirmOrphanPurge(false);
+                            setSelectedOrphanKeys((prev) => {
+                              const next = new Set(prev);
+                              if (nextChecked) next.add(k);
+                              else next.delete(k);
+                              return next;
+                            });
+                          };
+                          return (
+                            <div
+                              key={k}
+                              onClick={() => toggleCandidate(!checked)}
+                              className={`flex flex-col justify-between gap-3 p-3.5 glass-panel rounded-2xl border transition-all cursor-pointer group/ocard ${
+                                checked
+                                  ? "border-[color-mix(in_srgb,var(--warning)_45%,transparent)]"
+                                  : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--warning)_35%,transparent)]"
+                              }`}
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--warning)]">
+                                  <span className="material-symbols-outlined !text-[20px]">
+                                    {t("icon_inventory_2", "inventory_2")}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                                  <span className="text-xs font-black text-[var(--text)] tracking-tight leading-snug truncate">
+                                    {leafName}
+                                  </span>
+                                  <span className="text-[10px] font-mono text-[var(--subtext)] opacity-80 truncate">
+                                    {c.rel_path}
+                                  </span>
+                                </div>
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="shrink-0 ml-auto"
+                                >
+                                  <GlassCheckbox
+                                    checked={checked}
+                                    onChange={toggleCandidate}
+                                    variant="danger"
+                                    size="sm"
+                                    ariaLabel={c.rel_path}
+                                  />
+                                </div>
+                              </div>
+                              <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
+                                <span className={VAULT_CHIP_CLASS}>
+                                  <span className="material-symbols-outlined !text-[12px] shrink-0 text-[var(--warning)]">
+                                    {t("icon_sports_esports", "sports_esports")}
+                                  </span>
+                                  <span className="truncate max-w-[140px]">
+                                    {c.compatible_versions.join(", ") || t("unknown", "Unknown")}
+                                  </span>
+                                </span>
+                                <span className={`${VAULT_CHIP_CLASS} shrink-0 ml-auto`}>
+                                  <span>{formatByteSize(c.size_bytes)}</span>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <ActionButton
+                        variant={confirmOrphanPurge ? "danger" : "glass"}
+                        icon={
+                          confirmOrphanPurge
+                            ? t("icon_warning", "warning")
+                            : t("icon_delete_forever", "delete_forever")
+                        }
+                        disabled={selectedOrphanKeys.size === 0 || purgingOrphans}
+                        label={
+                          purgingOrphans
+                            ? t("loading", "Loading...")
+                            : confirmOrphanPurge
+                              ? `${t("confirm_purge", "Confirm Purge")} (${selectedOrphanKeys.size})`
+                              : `${t("version_pool_purge_selected", "Purge Approved Archives")} (${selectedOrphanKeys.size})`
+                        }
+                        onClick={handlePurgeSelectedOrphans}
+                        className="w-full justify-center"
+                      />
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </UniversalGroup>
 

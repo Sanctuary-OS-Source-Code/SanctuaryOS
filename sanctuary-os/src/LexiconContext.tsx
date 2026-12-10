@@ -26,13 +26,82 @@ export {
 } from './utils/glossaryInterpolator';
 
 export const CORE_LEXICONS_CACHE_KEY = 'sanctuary_cached_core_lexicons_v1';
+const MAX_CORE_LEXICON_CACHE_CHARS = 65_536;
+
+function extractSparseCoreLexiconDelta(
+  dict: Record<string, any> | null | undefined,
+  bundledBase: Record<string, any> | null | undefined
+): Record<string, any> {
+  const delta: Record<string, any> = {};
+  if (!dict || typeof dict !== 'object') return delta;
+  const base = bundledBase && typeof bundledBase === 'object' ? bundledBase : {};
+  for (const [k, v] of Object.entries(dict)) {
+    if (v === '' || v === null || v === undefined) continue;
+    if (v !== base[k]) {
+      delta[k] = v;
+    }
+  }
+  return delta;
+}
+
+function buildSparseCoreLexiconCachePayload(
+  entries: Record<string, Record<string, any>>,
+  sanctuaryBase?: Record<string, any> | null
+): Record<string, Record<string, any>> {
+  const compact: Record<string, Record<string, any>> = {};
+  if (entries['en-default']) {
+    const defDelta = extractSparseCoreLexiconDelta(entries['en-default'], STATIC_BASE_DEFAULT);
+    if (Object.keys(defDelta).length > 0) {
+      compact['en-default'] = defDelta;
+    }
+  }
+  if (entries['en-sanctuary']) {
+    const baseSanc =
+      sanctuaryBase && Object.keys(sanctuaryBase).length > 0
+        ? sanctuaryBase
+        : STATIC_BASE_DEFAULT;
+    const sancDelta = extractSparseCoreLexiconDelta(entries['en-sanctuary'], baseSanc);
+    if (Object.keys(sancDelta).length > 0) {
+      compact['en-sanctuary'] = sancDelta;
+    }
+  }
+  return compact;
+}
+
+const persistSparseCoreLexiconsCache = (
+  entries: Record<string, Record<string, any>>,
+  sanctuaryBase?: Record<string, any> | null
+) => {
+  try {
+    const compact = buildSparseCoreLexiconCachePayload(entries, sanctuaryBase);
+    if (Object.keys(compact).length === 0) {
+      localStorage.removeItem(CORE_LEXICONS_CACHE_KEY);
+      return;
+    }
+    localStorage.setItem(CORE_LEXICONS_CACHE_KEY, JSON.stringify(compact));
+  } catch { }
+};
 
 const readCachedCoreLexicons = (): Record<string, Record<string, any>> => {
   try {
     const raw = localStorage.getItem(CORE_LEXICONS_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    if (raw.length > MAX_CORE_LEXICON_CACHE_CHARS) {
+      const compact = buildSparseCoreLexiconCachePayload(parsed, loadedEnSanctuary);
+      if (Object.keys(compact).length === 0) {
+        localStorage.removeItem(CORE_LEXICONS_CACHE_KEY);
+      } else {
+        try {
+          localStorage.setItem(CORE_LEXICONS_CACHE_KEY, JSON.stringify(compact));
+        } catch {
+          localStorage.removeItem(CORE_LEXICONS_CACHE_KEY);
+        }
+      }
+      return compact;
+    }
+    return parsed;
   } catch {
     return {};
   }
@@ -657,7 +726,13 @@ export const LexiconProvider = ({ children }: any) => {
           if (id === 'en-default' || id === 'en-sanctuary') {
             const cachedCore = readCachedCoreLexicons();
             cachedCore[id] = lexiconData;
-            localStorage.setItem(CORE_LEXICONS_CACHE_KEY, JSON.stringify(cachedCore));
+            if (id === 'en-sanctuary' && !loadedEnSanctuary) {
+              void loadBuiltinLexiconAsync('en-sanctuary').then((bundled) =>
+                persistSparseCoreLexiconsCache(cachedCore, bundled)
+              );
+            } else {
+              persistSparseCoreLexiconsCache(cachedCore, loadedEnSanctuary);
+            }
           } else if (wsId && wsId !== 'default' && wsId !== 'default_workspace') {
             const cachedSpoke = readCachedSpokeBuiltinLexicons(wsId);
             cachedSpoke[id] = lexiconData;
@@ -966,9 +1041,15 @@ export const LexiconProvider = ({ children }: any) => {
               content: diskPayload,
             });
 
-            coreOverridesUpdate[row.id] = mergedDict;
+            const bundledBase =
+              row.id === 'en-default' ? STATIC_BASE_DEFAULT : localBundled;
+            coreOverridesUpdate[row.id] = extractSparseCoreLexiconDelta(mergedDict, bundledBase);
           } else {
-            coreOverridesUpdate[row.id] = cloudDict;
+            const bundledBase =
+              row.id === 'en-default'
+                ? STATIC_BASE_DEFAULT
+                : await loadBuiltinLexiconAsync('en-sanctuary');
+            coreOverridesUpdate[row.id] = extractSparseCoreLexiconDelta(cloudDict, bundledBase);
           }
         }
 
@@ -989,17 +1070,16 @@ export const LexiconProvider = ({ children }: any) => {
                   lexicon_data: localBundled,
                   updated_at: new Date().toISOString(),
                 } as any);
-                coreOverridesUpdate[coreId] = localBundled;
+                coreOverridesUpdate[coreId] = {};
               }
             }
           }
         }
 
-        if (Object.keys(coreOverridesUpdate).length > 0) {
-          try {
-            localStorage.setItem(CORE_LEXICONS_CACHE_KEY, JSON.stringify(coreOverridesUpdate));
-          } catch { }
-        }
+        const bundledSanctuaryForCache =
+          loadedEnSanctuary ||
+          (coreOverridesUpdate['en-sanctuary'] ? await loadBuiltinLexiconAsync('en-sanctuary') : null);
+        persistSparseCoreLexiconsCache(coreOverridesUpdate, bundledSanctuaryForCache);
 
         const spokeBuiltinOverrides: Record<string, Record<string, any>> = isSpokeWorkspace
           ? { ...readCachedSpokeBuiltinLexicons(wsId) }

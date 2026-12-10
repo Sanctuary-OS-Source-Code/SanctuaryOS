@@ -830,4 +830,87 @@ export function StatBox({
   );
 }
 
+// ==========================================
+// GLASS CHECKBOX (THEMED ACCESSIBLE CHECKBOX)
+// ==========================================
+export interface GlassCheckboxProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  variant?: "accent" | "warning" | "success" | "danger";
+  size?: "sm" | "md";
+  disabled?: boolean;
+  className?: string;
+  ariaLabel?: string;
+}
+
+export function GlassCheckbox({
+  checked,
+  onChange,
+  variant = "accent",
+  size = "md",
+  disabled = false,
+  className = "",
+  ariaLabel,
+}: GlassCheckboxProps) {
+  const { t } = useLexicon();
+  const colorVar =
+    variant === "warning"
+      ? "--warning"
+      : variant === "success"
+        ? "--success"
+        : variant === "danger"
+          ? "--danger"
+          : "--accent";
+
+  const sizeClass = size === "sm" ? "w-[18px] h-[18px] rounded-[6px]" : "w-5 h-5 rounded-md";
+  const iconSizeClass = size === "sm" ? "!text-[13px]" : "!text-[14px]";
+
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 ${sizeClass} ${
+        disabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+      } ${className}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        onChange={(e) => {
+          if (!disabled) {
+            onChange(e.target.checked);
+          }
+        }}
+        className="peer absolute inset-0 w-full h-full opacity-0 m-0 cursor-pointer disabled:cursor-not-allowed z-10"
+      />
+      <span
+        aria-hidden="true"
+        style={
+          checked
+            ? ({
+                borderColor: `color-mix(in srgb, var(${colorVar}) 72%, transparent)`,
+                backgroundColor: `color-mix(in srgb, var(${colorVar}) 22%, transparent)`,
+                color: `var(${colorVar})`,
+                boxShadow: `0 0 12px color-mix(in srgb, var(${colorVar}) 22%, transparent)`,
+              } as React.CSSProperties)
+            : undefined
+        }
+        className={`w-full h-full ${sizeClass} glass-surface border transition-all duration-200 flex items-center justify-center pointer-events-none peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/60 ${
+          checked
+            ? ""
+            : "border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] peer-hover:border-[color-mix(in_srgb,var(--text)_42%,transparent)]"
+        }`}
+      >
+        {checked && (
+          <span className={`material-symbols-outlined ${iconSizeClass} font-black leading-none`}>
+            {t("icon_check", "check")}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+
+
 

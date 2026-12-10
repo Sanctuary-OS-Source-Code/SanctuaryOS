@@ -86,6 +86,8 @@ export interface LiquidGlassAlertCardProps {
   secondaryActionLabel?: string;
   secondaryActionTooltip?: string;
   onSecondaryAction?: () => void;
+  tintedBorder?: boolean;
+  stackActions?: boolean;
   onClick?: () => void;
   children?: React.ReactNode;
   footer?: React.ReactNode;
@@ -93,14 +95,14 @@ export interface LiquidGlassAlertCardProps {
 
 export function LiquidGlassAlertCard({
   icon,
-  accentVar = "var(--accent)",
-  iconColorClass = "text-[var(--accent)]",
+  accentVar = "var(--warning)",
+  iconColorClass = "text-[var(--warning)]",
   badgeIcon,
   badgeLabel,
   overline,
   title,
   description,
-  isAlertCard = false,
+  isAlertCard = true,
   actionLabel,
   actionIcon,
   actionVariant = "glass",
@@ -112,18 +114,31 @@ export function LiquidGlassAlertCard({
   secondaryActionLabel,
   secondaryActionTooltip,
   onSecondaryAction,
+  tintedBorder = true,
+  stackActions = false,
   onClick,
   children,
   footer,
 }: LiquidGlassAlertCardProps) {
   const { t } = useLexicon();
 
+  const resolvedActionVariant =
+    actionVariant !== "glass"
+      ? actionVariant
+      : accentVar.includes("--danger")
+        ? "danger"
+        : accentVar.includes("--warning")
+          ? "warning"
+          : accentVar.includes("--success")
+            ? "success"
+            : "accent";
+
   const actionIconColorClass =
-    actionVariant === "danger"
+    resolvedActionVariant === "danger"
       ? "[&_span.material-symbols-outlined]:!text-[var(--danger)]"
-      : actionVariant === "warning"
+      : resolvedActionVariant === "warning"
         ? "[&_span.material-symbols-outlined]:!text-[var(--warning)]"
-        : actionVariant === "success"
+        : resolvedActionVariant === "success"
           ? "[&_span.material-symbols-outlined]:!text-[var(--success)]"
           : "[&_span.material-symbols-outlined]:!text-[var(--accent)]";
 
@@ -137,6 +152,9 @@ export function LiquidGlassAlertCard({
       }`}
       style={{
         backgroundColor: `color-mix(in srgb, ${accentVar} ${isAlertCard ? "5%" : "4%"}, transparent)`,
+        ...(tintedBorder
+          ? { borderColor: `color-mix(in srgb, ${accentVar} 24%, transparent)` }
+          : {}),
       }}
     >
       <div
@@ -209,9 +227,13 @@ export function LiquidGlassAlertCard({
         <div
           onClick={(e) => e.stopPropagation()}
           className={`pt-3.5 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] relative z-10 w-full ${
-            onIgnore || (secondaryActionLabel && onSecondaryAction)
+            onIgnore
               ? "grid grid-cols-2 gap-2.5"
-              : "flex items-center gap-2.5"
+              : secondaryActionLabel && onSecondaryAction
+                ? stackActions
+                  ? "flex flex-col gap-2"
+                  : "grid grid-cols-2 gap-2.5"
+                : "flex items-center gap-2.5"
           }`}
         >
           {onIgnore ? (

@@ -355,10 +355,11 @@ export default function ChameleonSidePanel({ config, isOpen, onClose }: any) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
             {!themeSearch.trim() && !selectedCommunity && !selectedMode && (
               <LiquidGlassAlertCard
-                isAlertCard={false}
+                isAlertCard={true}
+                tintedBorder={true}
                 icon={t("icon_add_circle", "add_circle")}
-                accentVar="var(--accent)"
-                iconColorClass="text-[var(--accent)]"
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
                 badgeIcon={t("icon_palette", "palette")}
                 badgeLabel={t("term_chameleons", "{Chameleons}")}
                 overline={t("chameleon_title", "{Chameleon} Library")}

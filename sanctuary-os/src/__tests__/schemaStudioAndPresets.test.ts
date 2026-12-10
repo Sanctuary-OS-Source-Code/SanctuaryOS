@@ -25,6 +25,7 @@ import defaultBundled from "../data/schemas/default.json";
 import rootSchemaJson from "../../schema.json";
 import { GAME_ARCHITECTURE_PRESETS } from "../utils/gameArchitecturePresets";
 import { getSafeSchema } from "../store";
+import { deepCompare } from "../lib/MasonValidation";
 
 describe("GameSchema Ground-Truth Audit & 27 Presets", () => {
   it("contains all 27 architectural presets with valid identity and safe save targets", () => {
@@ -143,5 +144,37 @@ describe("GameSchema Ground-Truth Audit & 27 Presets", () => {
     );
     expect(safe.exception_rules).toEqual([{ id: "rule1", pattern: "MissingMesh" }]);
     expect(safe.load_order.manifest_targets).toHaveLength(1);
+  });
+
+  it("reports zero missing or unrecognized directives on bundled schemas and dynamic dictionaries", () => {
+    const simsCompare = deepCompare(defaultBundled, sims4Bundled, false);
+    const stardewCompare = deepCompare(defaultBundled, stardewBundled, false);
+
+    expect(simsCompare.missing).toBe(0);
+    expect(simsCompare.completelyMissing).toBe(0);
+    expect(simsCompare.deprecated).toBe(0);
+
+    expect(stardewCompare.missing).toBe(0);
+    expect(stardewCompare.completelyMissing).toBe(0);
+    expect(stardewCompare.deprecated).toBe(0);
+
+    const optionalFieldsCompare = deepCompare(
+      defaultBundled,
+      {
+        ...sims4Bundled,
+        dlc_catalog: [{ code: "EP01", name: "Expansion 1" }],
+        wine_dll_overrides: { version: "native,builtin" },
+        constraints: {
+          ...sims4Bundled.constraints,
+          max_depth_by_extension: { ".custom": 2 },
+        },
+        version_extraction: {
+          ...sims4Bundled.version_extraction,
+          fallback_paths: ["Build/Build.version"],
+        },
+      },
+      false
+    );
+    expect(optionalFieldsCompare.deprecated).toBe(0);
   });
 });

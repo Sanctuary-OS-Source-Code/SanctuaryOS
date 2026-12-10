@@ -30,6 +30,8 @@ const READ_ACTIONS = new Set([
   'list_public_spokes',
   'get_spoke_schema_version',
   'poll_device_login_handshake',
+  'list_spoke_infractions',
+  'list_spoke_dmca_notices',
 ]);
 
 const SENSITIVE_PREAUTH_ACTIONS = new Set([
@@ -252,26 +254,33 @@ async function verifySignatureWithJwk(
   signatureBytes: Uint8Array<ArrayBuffer>
 ): Promise<boolean> {
   if (!jwk || typeof jwk !== 'object') return false;
-  if (alg === 'ES256' && jwk.kty === 'EC') {
+  if ((alg === 'ES256' || alg === 'ES384' || alg === 'ES512') && jwk.kty === 'EC') {
+    const ecParams =
+      alg === 'ES384'
+        ? { defaultCrv: 'P-384', hash: 'SHA-384' }
+        : alg === 'ES512'
+          ? { defaultCrv: 'P-521', hash: 'SHA-512' }
+          : { defaultCrv: 'P-256', hash: 'SHA-256' };
     const key = await crypto.subtle.importKey(
       'jwk',
       jwk,
-      { name: 'ECDSA', namedCurve: String(jwk.crv || 'P-256') },
+      { name: 'ECDSA', namedCurve: String(jwk.crv || ecParams.defaultCrv) },
       false,
       ['verify']
     );
     return crypto.subtle.verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
+      { name: 'ECDSA', hash: ecParams.hash },
       key,
       signatureBytes,
       signingInputBytes
     );
   }
-  if (alg === 'RS256' && jwk.kty === 'RSA') {
+  if ((alg === 'RS256' || alg === 'RS384' || alg === 'RS512') && jwk.kty === 'RSA') {
+    const rsaHash = alg === 'RS384' ? 'SHA-384' : alg === 'RS512' ? 'SHA-512' : 'SHA-256';
     const key = await crypto.subtle.importKey(
       'jwk',
       jwk,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      { name: 'RSASSA-PKCS1-v1_5', hash: rsaHash },
       false,
       ['verify']
     );

@@ -118,19 +118,21 @@ export function LockedCycleLedgerSection({
         </button>
       }
     >
-      <div className="flex flex-col gap-3">
-        <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-relaxed m-0 px-0.5">
-          {t(
-            "report_ledger_locked_hint",
-            "Totals update automatically from donations and monthly rollovers. Unlock only if you need to add or subtract a manual correction."
-          )}
-        </p>
+      <div className="flex flex-col gap-2.5">
+        {isUnlocked && (
+          <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-snug m-0 px-0.5">
+            {t(
+              "report_ledger_locked_hint",
+              "Totals update automatically from donations and monthly rollovers. Unlock only if you need to add or subtract a manual correction."
+            )}
+          </p>
+        )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {cards.map((card) => (
             <div
               key={card.id}
-              className={`p-3.5 rounded-2xl glass-surface border flex flex-col justify-between gap-2.5 transition-colors ${isUnlocked
+              className={`p-3 rounded-xl glass-surface border flex flex-col justify-between gap-2 transition-colors ${isUnlocked
                 ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
                 : "border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
                 }`}

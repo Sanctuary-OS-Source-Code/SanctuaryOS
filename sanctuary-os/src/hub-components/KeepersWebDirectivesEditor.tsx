@@ -2041,10 +2041,11 @@ export default function KeepersWebDirectivesEditor({
           >
             {!searchTerm.trim() && filterCategory === "All" && (
               <LiquidGlassAlertCard
-                isAlertCard={false}
+                isAlertCard={true}
+                tintedBorder={true}
                 icon={t("icon_add_circle", "add_circle")}
-                accentVar="var(--accent)"
-                iconColorClass="text-[var(--accent)]"
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
                 badgeIcon={t("icon_newspaper", "newspaper")}
                 badgeLabel={t("landing_news_short", "News")}
                 overline={t("sidebar_sanctuary_news", "Sanctuary Foundry News")}

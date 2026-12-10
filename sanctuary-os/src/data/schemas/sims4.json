@@ -50,9 +50,22 @@
       "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/The Sims 4",
       "/run/media/mmcblk0p1/steamapps/common/The Sims 4",
       "/run/media/deck/steamapps/common/The Sims 4"
-    ]
+    ],
+    "discover_steam_workshop": false
   },
   "game_id": "the-sims-4",
+  "deployment": {
+    "ini_mutations": [],
+    "post_deploy_hooks": [],
+    "profile_isolated_dirs": [],
+    "runtime_output_capture": {
+      "enabled": false,
+      "watch_roots": [
+        "mods_path"
+      ],
+      "target_vault_folder": "_RuntimeOutput"
+    }
+  },
   "extensions": {
     "labels": {
       ".7z": "ARCHIVE",
@@ -194,9 +207,14 @@
         "priority": 2000
       }
     ],
+    "index_base": null,
     "document_footer": null,
     "document_header": null,
-    "prefix_separator": null
+    "manifest_targets": [],
+    "prefix_separator": null,
+    "timestamp_step_secs": null,
+    "external_rules_sources": [],
+    "use_tier_priority_as_base": false
   },
   "constraints": {
     "max_folder_depth": 5,
@@ -215,6 +233,8 @@
     "Delta",
     "The Sims 4 Packs"
   ],
+  "gog_app_ids": [],
+  "log_subdirs": [],
   "display_name": "The Sims 4",
   "steam_app_id": "1222670",
   "time_capsule": {
@@ -255,6 +275,9 @@
       }
     ]
   },
+  "mod_unit_mode": "file",
+  "ea_content_ids": [],
+  "epic_app_names": [],
   "exception_logs": [
     {
       "ends_with": ".txt",
@@ -310,7 +333,8 @@
       "preserve_vanilla": false
     }
   ],
-  "schema_version": 18,
+  "schema_version": 19,
+  "xbox_store_ids": [],
   "artifact_groups": [
     {
       "id": "tray_hex_bundle",
@@ -378,6 +402,7 @@
     }
   },
   "manifest_content": "Priority 500\nPackedFile *.package\nPackedFile */*.package\nPackedFile */*/*.package\nPackedFile */*/*/*.package\nPackedFile */*/*/*/*.package\nPackedFile */Delta/tmscenario1.tmdelta\nPackedFile Data/*Strings.tmcatalog\nPackedFile */Data/*Strings.tmcatalog\n\nPriority 1000\nPackedFile Sanctuary/*.package\nPackedFile Sanctuary/*/*.package\nPackedFile Sanctuary/*/*/*.package\n\nPriority 1500\nPackedFile Sanctuary2/*.package\nPackedFile Sanctuary2/*/*.package\nPackedFile Sanctuary2/*/*/*.package\n\nPriority 2000\nPackedFile Sanctuary3/*.package\nPackedFile Sanctuary3/*/*.package\nPackedFile Sanctuary3/*/*/*.package",
+  "mod_unit_markers": [],
   "conflict_analyzers": [
     {
       "id": "binary_index_table",
@@ -420,6 +445,7 @@
     "line_prefix": "gameversion",
     "relative_path": "Game/Bin/Default.ini"
   },
+  "wine_dll_overrides": {},
   "dlc_file_extensions": [],
   "dlc_folder_prefixes": [
     "EP",
@@ -427,6 +453,7 @@
     "SP",
     "FP"
   ],
+  "install_folder_names": [],
   "exception_correlation": {
     "enabled": true,
     "id_regexes": [
@@ -437,6 +464,7 @@
     "match_relative_paths": true
   },
   "min_scout_submissions": 5,
+  "mod_metadata_extractor": null,
   "launch_args_dlc_mask_template": "-disablepack:{packs}",
   "name": "The Sims 4"
 }

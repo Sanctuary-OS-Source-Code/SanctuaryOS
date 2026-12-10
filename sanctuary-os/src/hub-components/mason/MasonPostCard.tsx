@@ -2,12 +2,17 @@ import { useLexicon } from "../../LexiconContext";
 import { stripMarkdown, renderTextWithIcons, HoverTooltip, VAULT_CHIP_CLASS } from "../../shared";
 import { useStore } from "../../store";
 import { UniversalCard } from "../../components/universal/UniversalCard";
-import { extractDispatchMetadata } from "../../components/universal/DispatchPollAndMeta";
+import {
+  extractDispatchMetadata,
+  useKnownHubSpokeNames,
+} from "../../components/universal/DispatchPollAndMeta";
+import { isAllBroadcastWayfindersSelected } from "../../utils/wayfinderAlertPipeline";
 import { formatSanctuaryDate } from "../../utils/dateUtils";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../../shared-components/ContextMenu";
 
 export default function MasonPostCard({ post, index, onPostClick, onToggleLike, onOpenMasonProfile, isFeatured, isCompact, layout, actions, hasUnsavedEdits, hidePinBadge, onContextMenu }: any) {
   const { t, td } = useLexicon();
+  const knownSpokeNames = useKnownHubSpokeNames();
 
   const parsePostContent = (p: any) => {
     let content = p.content || p.message || '';
@@ -166,6 +171,7 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
       const isGlobalAudience =
         rawAudiences.length === 0 ||
         hasAllRoles ||
+        isAllBroadcastWayfindersSelected(post.target_audience || parsedAudience, knownSpokeNames) ||
         rawAudiences.some((a) =>
           /^(all(\s+communities|\s+citizens|\s+roles|\s+users)?|global|public|everyone)$/i.test(a)
         );

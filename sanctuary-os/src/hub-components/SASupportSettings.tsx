@@ -427,10 +427,11 @@ export default function SASupportSettings({
 
     const renderCategoryLeadCard = () => (
         <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t("icon_add_circle", "add_circle")}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t("icon_category", "category")}
             badgeLabel={t("active_categories", "Active Categories")}
             overline={t("tab_support", "Support Settings")}
@@ -446,10 +447,11 @@ export default function SASupportSettings({
 
     const renderSourceLeadCard = () => (
         <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t("icon_add_circle", "add_circle")}
-            accentVar="var(--success)"
-            iconColorClass="text-[var(--success)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t("icon_description", "description")}
             badgeLabel={t("active_log_sources", "Active Log Sources")}
             overline={t("tab_support", "Support Settings")}

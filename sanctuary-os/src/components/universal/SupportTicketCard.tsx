@@ -80,6 +80,31 @@ export function sortTicketsPriorityFirst<T = any>(
   });
 }
 
+export function getTicketLatestActivityMs(ticket: any): number {
+  const updatedMs = ticket?.updated_at ? new Date(ticket.updated_at).getTime() || 0 : 0;
+  const createdMs = ticket?.created_at ? new Date(ticket.created_at).getTime() || 0 : 0;
+  let latestReplyMs = 0;
+  const replies = Array.isArray(ticket?.metadata?.replies)
+    ? ticket.metadata.replies
+    : Array.isArray(ticket?.messages)
+      ? ticket.messages
+      : [];
+  for (const r of replies) {
+    const ts = r?.created_at || r?.timestamp || r?.sent_at;
+    if (ts) {
+      const ms = new Date(ts).getTime() || 0;
+      if (ms > latestReplyMs) latestReplyMs = ms;
+    }
+  }
+  return Math.max(updatedMs, createdMs, latestReplyMs);
+}
+
+export function sortTicketsLatestUpdated<T = any>(tickets: T[]): T[] {
+  return [...tickets].sort(
+    (a: any, b: any) => getTicketLatestActivityMs(b) - getTicketLatestActivityMs(a)
+  );
+}
+
 export interface ParsedDmcaTicketReceipt {
   noticeTypeLabel: string;
   noticeId: string;
@@ -336,11 +361,7 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
         <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
           {t("icon_bolt", "bolt")}
         </span>
-        <span className="truncate max-w-[200px]">
-          {flags.masonSupporterName
-            ? `${t("ticket_badge_mason_priority", "Priority • {Mason} Supporter")} (${flags.masonSupporterName})`
-            : t("ticket_badge_mason_priority", "Priority • {Mason} Supporter")}
-        </span>
+        <span>{t("priority", "Priority")}</span>
       </span>
     );
   } else if (flags.isSpokeSupporter) {
@@ -374,7 +395,7 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
 
   return (
     <UniversalCard
-      layout="vertical"
+      layout="vertical-compact"
       onClick={onClick}
       onContextMenu={onContextMenu}
       statusColor={statusColor}
@@ -395,35 +416,23 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
       subtitle={subtitle}
       className="w-full h-full"
       description={
-        modLineLabel || hasDistinctDesc ? (
-          <div className="flex flex-col gap-1.5 min-w-0 w-full pt-0.5">
-            {modLineLabel && (
-              <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-[var(--text)] opacity-90">
-                <span className="material-symbols-outlined !text-[13px] text-[var(--accent)] shrink-0">
-                  {t("icon_extension", "extension")}
-                </span>
-                <span className="truncate">{modLineLabel}</span>
-              </div>
-            )}
-            {hasDistinctDesc && (
-              <p className="text-xs text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed">
-                {previewText}
-              </p>
-            )}
-          </div>
+        hasDistinctDesc ? (
+          <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-1 leading-snug m-0">
+            {previewText}
+          </p>
         ) : undefined
       }
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[calc(100%-2rem)] z-30 pointer-events-none">
+        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[calc(100%-1.5rem)] z-30 pointer-events-none">
           <span className={VAULT_CHIP_CLASS}>
             <span className={`material-symbols-outlined !text-[12px] ${statusIconColor}`}>
               {statusIcon}
             </span>
             <span>{statusLabel}</span>
           </span>
+          {supporterBadge}
         </div>
       }
-      badges={supporterBadge || undefined}
       footer={
         <div className="flex justify-between items-center gap-2 w-full">
           <div className="flex items-center gap-3 min-w-0 text-[10px] font-black opacity-60 text-[var(--subtext)]">

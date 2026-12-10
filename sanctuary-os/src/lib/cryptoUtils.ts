@@ -29,3 +29,25 @@ export function isValidUUID(val: unknown): boolean {
     if (typeof val !== 'string') return false;
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
 }
+
+const SHARE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * Generates an unbiased CSPRNG Blueprint/Staging share code using rejection sampling.
+ */
+export function generateCsprngShareCode(length = 6): string {
+    const cleanLen = Math.max(1, Math.min(64, Math.floor(length)));
+    const radix = SHARE_CODE_ALPHABET.length;
+    const maxUnbiased = 256 - (256 % radix);
+    let out = '';
+    const buf = new Uint8Array(Math.max(16, cleanLen * 2));
+    while (out.length < cleanLen) {
+        globalThis.crypto.getRandomValues(buf);
+        for (let i = 0; i < buf.length && out.length < cleanLen; i++) {
+            if (buf[i] < maxUnbiased) {
+                out += SHARE_CODE_ALPHABET[buf[i] % radix];
+            }
+        }
+    }
+    return out;
+}

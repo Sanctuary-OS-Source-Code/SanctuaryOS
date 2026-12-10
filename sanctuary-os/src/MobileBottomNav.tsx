@@ -5,7 +5,8 @@ import { useLexicon } from './LexiconContext';
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from './utils/routingUtils';
 import { isDesktop } from './utils/envUtils';
 import { usePwaInstall, PwaInstallPrompt } from './utils/pwaManager';
-import { getActiveGameClient } from './supabase';
+import { getActiveGameClient, isStandaloneOrExternalActive } from './supabase';
+import { canAccessArchitectTab, canAccessOversightTab } from './utils/roleScopes';
 import { openSanctuaryLogin } from './AuthWrapper';
 
 function MobileNavItem({
@@ -82,6 +83,7 @@ export function MobileBottomNav({
   const { t, osLogoUrl } = useLexicon();
   const session = useStore((state) => state.session);
   const userRole = useStore((state) => state.userRole);
+  const userRoleScopes = useStore((state) => state.userRoleScopes);
   const osRole = useStore((state) => state.osRole);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const activeGameSchema = useStore((state) => state.activeGameSchema);
@@ -583,7 +585,7 @@ export function MobileBottomNav({
                 />
               )}
 
-              {session && ["core_dev", "admin", "keeper"].includes(osRole) && (
+              {session && !isStandaloneOrExternalActive() && ["core_dev", "admin", "keeper"].includes(osRole) && (
                 <MobileNavItem
                   active={view === 'KeepersCore'}
                   onClick={() => handleTabClick('KeepersCore')}
@@ -712,7 +714,7 @@ export function MobileBottomNav({
                 { id: "template_oversight", active: architectActiveTab === "template_oversight", icon: t("icon_data_object", "data_object"), label: (t("ql_templates", "Templates") || "Templates").replace(/^[^\w]*/, '').trim() },
                 { id: "nexus_reports", active: architectActiveTab === "nexus_reports", icon: t("icon_flag", "flag"), label: (t("stat_bugs", "Reports") || "Bug Reports").replace(/^[^\w]*/, '').trim() },
                 { id: "support_tickets", active: architectActiveTab === "support_tickets", icon: t("icon_local_activity", "local_activity"), label: (t("wf_tab_tickets", "Support") || "Tickets").replace(/^[^\w]*/, '').trim() },
-              ].map(tab => (
+              ].filter((tab) => canAccessArchitectTab(userRole, userRoleScopes, tab.id)).map(tab => (
                 <MobileNavItem
                   key={tab.id}
                   active={tab.active}
@@ -736,7 +738,7 @@ export function MobileBottomNav({
                 { id: "mass_update", active: oversightActiveTab === "mass_update", icon: t("icon_dynamic_feed", "dynamic_feed"), label: (t("tab_mass_update", "Mass Update") || "Mass Update").replace(/^[^\w]*/, '').trim() },
                 { id: "game_versions", active: oversightActiveTab === "game_versions", icon: t("icon_settings", "settings"), label: (t("tab_game_versions", "Management") || "Game Versions").replace(/^[^\w]*/, '').trim() },
                 { id: "audit_logs", active: oversightActiveTab === "audit_logs", icon: t("icon_history", "history"), label: (t("tab_audit", "Logs") || "Audit Logs").replace(/^[^\w]*/, '').trim() },
-              ].map(tab => (
+              ].filter((tab) => canAccessOversightTab(userRole, userRoleScopes, tab.id)).map(tab => (
                 <MobileNavItem
                   key={tab.id}
                   active={tab.active}

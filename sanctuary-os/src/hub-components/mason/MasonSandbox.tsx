@@ -1330,10 +1330,11 @@ export function MasonSandbox({
 
   const renderImportSandboxLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={isImporting ? t("icon_refresh", "refresh") : t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_deployed_code", "deployed_code")}
       badgeLabel={t("term_mods", "{Mods}")}
       overline={t("term_mods", "{Mods}")}

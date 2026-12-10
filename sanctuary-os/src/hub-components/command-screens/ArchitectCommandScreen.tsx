@@ -39,6 +39,7 @@ import {
 } from "../../utils/hubCommandCache";
 import { auditBlueprintsTier0Compliance } from "../../side-panels/NexusSidePanels";
 import { isStrictTier0Value } from "../../utils/nexusCatalogStats";
+import { hasStaffScope } from "../../utils/roleScopes";
 
 interface ArchitectCommandSnapshot {
   stats: {
@@ -55,6 +56,7 @@ interface ArchitectCommandSnapshot {
   };
   broadcasts: any[];
   urgentBroadcast: any | null;
+  hasActiveUrgentAlert?: boolean;
   recentSupport: any[];
   recentScanner: any[];
   recentMasonSubs: any[];
@@ -93,9 +95,16 @@ export function ArchitectCommandScreen({
 }: any) {
   const { t } = useLexicon();
   const session = useStore((s) => s.session);
+  const userRole = useStore((s) => s.userRole);
+  const userRoleScopes = useStore((s) => s.userRoleScopes);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const activeGameSchema = useStore((s) => s.activeGameSchema);
   const dateFormat = useStore((s) => s.dateFormat);
+
+  const canCatalog = hasStaffScope(userRole, userRoleScopes, "catalog");
+  const canTaxonomy = hasStaffScope(userRole, userRoleScopes, "taxonomy");
+  const canRegistry = canCatalog || canTaxonomy;
+  const canSupport = hasStaffScope(userRole, userRoleScopes, "support");
 
   const userId = session?.user?.id || "";
   const minScoutSubmissions = Math.max(
@@ -230,7 +239,8 @@ export function ArchitectCommandScreen({
     };
 
     const broadcasts = (broadcastsRes?.data || []).filter(matchesArchitectAudience).slice(0, 3);
-    let urgentBroadcast = (urgentRes?.data || []).find(matchesArchitectAudience) || null;
+    const activeUrgentBroadcast = (urgentRes?.data || []).find(matchesArchitectAudience) || null;
+    let urgentBroadcast = activeUrgentBroadcast;
     const dismissedAlertId = sessionStorage.getItem("dismissedAlertId");
     if (urgentBroadcast && String(urgentBroadcast.id) === dismissedAlertId) {
       urgentBroadcast = null;
@@ -405,6 +415,7 @@ export function ArchitectCommandScreen({
       },
       broadcasts,
       urgentBroadcast,
+      hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       recentSupport: architectOpenTickets.slice(0, 3),
       recentScanner: consensusReadyGroups.slice(0, 3),
       recentMasonSubs: verifiedMasonSubs.slice(0, 3),
@@ -453,38 +464,49 @@ export function ArchitectCommandScreen({
           <AlertStatTile
             broadcast={urgentBroadcast}
             active={true}
-            onClick={() => setIsAlertsOpen(true)}
+            onClick={() =>
+              setViewingPost({
+                ...urgentBroadcast,
+                content: urgentBroadcast.message || urgentBroadcast.content,
+                mason_id: "system",
+                views: 0,
+                likes: 0,
+                replies: 0,
+              })
+            }
           />
         ) : (
-          <DashboardStatTile
-            icon={t("icon_radar", "radar")}
-            value={stats.scoutQueue}
-            label={t("scout_queue", "Scout Queue")}
-            colorClass={stats.scoutQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
-            onClick={() => onNavigate("queue")}
-          />
+          canCatalog && (
+            <DashboardStatTile
+              icon={t("icon_radar", "radar")}
+              value={stats.scoutQueue}
+              label={t("scout_queue", "Scout Queue")}
+              colorClass={stats.scoutQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
+              onClick={() => onNavigate("queue")}
+            />
+          )
         )}
-        <DashboardStatTile
+        {canCatalog && <DashboardStatTile
           icon={t("icon_construction", "construction")}
           value={stats.masonQueue}
           label={t("mason_queue", "{Mason} Queue")}
           colorClass={stats.masonQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
           onClick={() => onNavigate("mason_queue")}
-        />
-        <DashboardStatTile
+        />}
+        {canSupport && <DashboardStatTile
           icon={t("icon_local_activity", "local_activity")}
           value={stats.ticketQueue}
           label={t("support_queue", "Support Queue")}
           colorClass={stats.ticketQueue > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
           onClick={() => onNavigate("support_tickets")}
-        />
-        <DashboardStatTile
+        />}
+        {canSupport && <DashboardStatTile
           icon={t("icon_flag", "flag")}
           value={stats.reportQueue}
           label={t("nexus_reports", "{Nexus} Reports")}
           colorClass={stats.reportQueue > 0 ? "text-[var(--danger)]" : "theme-text-accent"}
           onClick={() => onNavigate("nexus_reports")}
-        />
+        />}
       </CommandScreenStats>
 
       {/* 2. MAIN LANDING BODY + OPERATIONS SIDEBAR */}
@@ -503,7 +525,7 @@ export function ArchitectCommandScreen({
           </div>
 
           {/* Support Queue -> Opens TicketDossierSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canSupport && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_local_activity", "local_activity")}
               iconColorClass={stats.ticketQueue > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
@@ -568,10 +590,10 @@ export function ArchitectCommandScreen({
                 title={t("support_queue_clear", "Support Queue Clear")}
               />
             )}
-          </div>
+          </div>}
 
           {/* Scanner Consensus Queue -> Opens CommandScoutReviewSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canCatalog && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_radar", "radar")}
               iconColorClass={stats.scoutQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
@@ -629,10 +651,10 @@ export function ArchitectCommandScreen({
                 title={t("no_consensus_scouts", "No Consensus-Ready Scanner Items")}
               />
             )}
-          </div>
+          </div>}
 
           {/* {Mason} Submissions Queue -> Opens CommandMasonSubmissionSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canCatalog && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_construction", "construction")}
               title={t("mason_queue", "{Mason} Queue")}
@@ -681,10 +703,10 @@ export function ArchitectCommandScreen({
                 title={t("no_pending_masons", "No Pending {Mason} Submissions")}
               />
             )}
-          </div>
+          </div>}
 
           {/* Diagnostics & Known Error Rules -> Opens CommandDiagnosticDossierSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canCatalog && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_monitor_heart", "monitor_heart")}
               title={t("diagnostics_and_rules_heading", "Diagnostics & Known Error Rules")}
@@ -762,10 +784,10 @@ export function ArchitectCommandScreen({
                 </p>
               </UniversalCard>
             </div>
-          </div>
+          </div>}
 
           {/* {Nexus} Reports & Registry Governance (Templates / Collections / Registry) */}
-          <div className="flex flex-col gap-4">
+          {(canSupport || canRegistry) && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_flag", "flag")}
               title={t("reports_and_governance_heading", "{Nexus} Reports, Templates & Collections")}
@@ -773,10 +795,10 @@ export function ArchitectCommandScreen({
                 "reports_and_governance_sub",
                 "Community flags and curated catalog architecture"
               )}
-              onJump={() => onNavigate("nexus_reports")}
-              jumpTooltip={`${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})`}
+              onJump={canSupport ? () => onNavigate("nexus_reports") : undefined}
+              jumpTooltip={canSupport ? `${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})` : undefined}
             />
-            {recentReports.length > 0 && (
+            {canSupport && recentReports.length > 0 && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
                 {recentReports.map((rep: any) => (
                   <UniversalCard
@@ -814,7 +836,7 @@ export function ArchitectCommandScreen({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-              <UniversalCard
+              {canRegistry && <UniversalCard
                 layout="vertical"
                 icon={t("icon_inventory_2", "inventory_2")}
                 title={t("mod_registry_card", "{Mod} Registry & Conflicts")}
@@ -835,9 +857,9 @@ export function ArchitectCommandScreen({
                     "Curate verified Tier-0 {Mod} metadata, lineage hashes, dependencies, and conflict matrices."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
 
-              <UniversalCard
+              {canCatalog && <UniversalCard
                 layout="vertical"
                 icon={t("icon_data_object", "data_object")}
                 title={t("ql_templates", "Workbench Templates")}
@@ -858,9 +880,9 @@ export function ArchitectCommandScreen({
                     "Audit and curate community Workbench Templates published to {Nexus}."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
 
-              <UniversalCard
+              {canCatalog && <UniversalCard
                 layout="vertical"
                 icon={t("icon_collections_bookmark", "collections_bookmark")}
                 title={t("tab_collections", "Collection Forge")}
@@ -881,9 +903,9 @@ export function ArchitectCommandScreen({
                     "Organize related {Mods} into structured creator sets and dependency groups."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
             </div>
-          </div>
+          </div>}
         </CommandScreenMain>
 
         {/* 3. QUICK OPERATIONS SIDEBAR + 2x3 HUB METRICS */}
@@ -934,14 +956,18 @@ export function ArchitectCommandScreen({
           }
         >
           <CommandScreenQuickLink
-            icon={t("icon_campaign", "campaign")}
+            icon={
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_campaign", "campaign")
+            }
             title={t("sanctuary_alerts", "Sanctuary Alerts")}
             subtitle={
-              urgentBroadcast
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
                 ? t("urgent_alert_active", "Urgent Alert Active")
                 : t("view_active_advisories", "View Platform Advisories")
             }
-            isAlert={Boolean(urgentBroadcast)}
+            isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
             onClick={() => setIsAlertsOpen(true)}
           />
           {onOpenVerifyHash && (
@@ -1017,11 +1043,12 @@ export function ArchitectCommandScreen({
           }
         }}
         onReplyAdded={() => refreshArchitectDashboard()}
-        onTakeAction={async (actionType, reason) => {
+        onTakeAction={async (actionType, reason, escalatedScope) => {
           const ok = await executeHubTicketAction({
             ticket: selectedTicket,
             actionType,
             reason,
+            escalatedScope,
             actorRole: "architect",
             t,
           });

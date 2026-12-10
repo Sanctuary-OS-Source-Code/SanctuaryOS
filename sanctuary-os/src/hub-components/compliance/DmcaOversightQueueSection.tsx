@@ -23,7 +23,20 @@ import {
   UniversalTextArea,
 } from "../../components/universal/UniversalLayout";
 import { CommandScreenSectionHeading } from "../SharedCommandScreenLayout";
+import { SidePanelPillToggle } from "../../components/layouts/ElevatedHubLayout";
 import { invalidateHubCommandCache } from "../../utils/hubCommandCache";
+import { formatSanctuaryDate } from "../../utils/dateUtils";
+import {
+  fetchSpokeComplianceInfractions,
+  formatInfractionSeverityMeta,
+  formatInfractionStatusMeta,
+  formatInfractionTypeLabel,
+  pushKeeperSpokeDmcaAlert,
+  recordKeeperSpokeInfraction,
+  updateKeeperSpokeInfraction,
+  type SpokeComplianceInfraction,
+  type SpokeInfractionSeverity,
+} from "../../utils/spokeInfractionsClient";
 import {
   SpokeTargetDossierSidePanel,
   type SpokeTargetPreResolvedMeta,
@@ -145,15 +158,15 @@ export function DmcaNoticeCard({
         ) : undefined
       }
       imageOverlay={
-        <div className="absolute top-2.5 inset-x-3 flex items-center justify-between gap-1.5 z-30 pointer-events-none">
-          <span className={`${VAULT_CHIP_CLASS} max-w-[68%]`}>
+        <div className="absolute top-2.5 inset-x-3 flex items-center justify-between gap-1.5 z-30 pointer-events-none overflow-hidden">
+          <span className={`${VAULT_CHIP_CLASS} min-w-0 ${showScopeChip ? "max-w-[56%]" : "max-w-full"}`}>
             <span className={`material-symbols-outlined !text-[12px] shrink-0 ${meta.iconColorClass}`}>
               {meta.iconName}
             </span>
             <span className="truncate">{meta.label}</span>
           </span>
           {showScopeChip && (
-            <span className={`${VAULT_CHIP_CLASS} ml-auto max-w-[44%]`}>
+            <span className={`${VAULT_CHIP_CLASS} ml-auto min-w-0 max-w-[40%]`}>
               <span
                 className={`material-symbols-outlined !text-[12px] shrink-0 ${
                   isSpoke ? "text-[var(--accent)]" : "text-[var(--warning)]"
@@ -223,9 +236,7 @@ export function DmcaLaneLeadCard({
           ? "warning"
           : "success"
       : lane === "pending"
-        ? count > 0
-          ? "warning"
-          : "accent"
+        ? "warning"
         : "success";
 
   const toneVar =
@@ -632,6 +643,7 @@ export function DmcaNoticeReviewSidePanel({
   onTriageCompleted,
 }: DmcaNoticeReviewSidePanelProps) {
   const { t } = useLexicon();
+  const dateFormat = useStore((s) => s.dateFormat);
   const [decision, setDecision] = useState<DmcaTriageDecisionId>("VALIDATE_TAKEDOWN");
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [isActing, setIsActing] = useState(false);
@@ -640,6 +652,15 @@ export function DmcaNoticeReviewSidePanel({
     spokeGame: any | null;
     preResolved?: SpokeTargetPreResolvedMeta;
   } | null>(null);
+  const [noticeInfractions, setNoticeInfractions] = useState<SpokeComplianceInfraction[]>([]);
+  const [loadingInfractions, setLoadingInfractions] = useState(false);
+  const [directiveNote, setDirectiveNote] = useState("");
+  const [alsoRecordInfraction, setAlsoRecordInfraction] = useState(false);
+  const [infractionSeverity, setInfractionSeverity] =
+    useState<SpokeInfractionSeverity>("strike");
+  const [pushingWayfinderAlert, setPushingWayfinderAlert] = useState(false);
+  const [recordingInfractionOnly, setRecordingInfractionOnly] = useState(false);
+  const [resolvingInfractionId, setResolvingInfractionId] = useState<string | null>(null);
 
   const presetNotesByDecision: Partial<Record<DmcaTriageDecisionId, string>> = {
     REJECT_DEFECTIVE_ID: t(
@@ -671,7 +692,37 @@ export function DmcaNoticeReviewSidePanel({
         : ""
     );
     setDossierTarget(null);
+    setDirectiveNote("");
+    const nextTimer = getNoticeActiveTimerInfo(notice, t);
+    setAlsoRecordInfraction(Boolean(nextTimer.isOverdue));
+    setInfractionSeverity(nextTimer.isOverdue ? "strike" : "warning");
   }, [notice?.id]);
+
+  const loadNoticeInfractions = async () => {
+    if (!notice?.id || !isKeepersView || !isSpokeTargetDmcaNotice(notice)) {
+      setNoticeInfractions([]);
+      return;
+    }
+    setLoadingInfractions(true);
+    try {
+      const res = await fetchSpokeComplianceInfractions({
+        isKeepersHub: true,
+        spokeId: notice.target_spoke_id ? String(notice.target_spoke_id) : undefined,
+        dmcaNoticeId: String(notice.id),
+      });
+      setNoticeInfractions(res.infractions);
+    } catch {
+      setNoticeInfractions([]);
+    } finally {
+      setLoadingInfractions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && notice?.id && isKeepersView && isSpokeTargetDmcaNotice(notice)) {
+      loadNoticeInfractions();
+    }
+  }, [isOpen, notice?.id, isKeepersView]);
 
   const statusMeta = getNoticeStatusMeta(notice, t);
   const typeLabel = getNoticeTypeLabel(notice, t);
@@ -776,6 +827,117 @@ export function DmcaNoticeReviewSidePanel({
   const identifiers: string[] = Array.isArray(notice?.target_identifiers)
     ? notice.target_identifiers
     : [];
+  const primaryResolvedTarget = identifiers
+    .map((idTok) => resolvedTargetsMap[makeTargetLookupKey(sid, idTok)])
+    .find(Boolean);
+
+  const inferredInfractionType =
+    timerInfo.kind === "counter_window" ? "dmca_counter_overdue" : "dmca_sla_overdue";
+
+  const handlePushWayfinderEscalationAlert = async () => {
+    if (!notice || !notice.target_spoke_id || pushingWayfinderAlert) return;
+    setPushingWayfinderAlert(true);
+    try {
+      const overdueSummary = timerInfo.text
+        ? `${timerInfo.kind === "counter_window" ? t("dmca_counter_window_stat", "Counter Window") : t("dmca_sla_window_label", "SLA / Window")}: ${timerInfo.text}`
+        : "";
+      await pushKeeperSpokeDmcaAlert({
+        notice_id: String(notice.id),
+        spoke_id: String(notice.target_spoke_id),
+        target_title: primaryResolvedTarget?.item?.title || "",
+        overdue_summary: overdueSummary,
+        directive_note: directiveNote.trim(),
+        is_urgent: true,
+        record_infraction: alsoRecordInfraction,
+        infraction_type: inferredInfractionType,
+        infraction_severity: infractionSeverity,
+        infraction_reason: directiveNote.trim() || undefined,
+      });
+      invalidateHubCommandCache("keeper");
+      invalidateHubCommandCache("wayfinder");
+      useStore
+        .getState()
+        .pushStatus(
+          alsoRecordInfraction
+            ? t(
+                "dmca_pushed_alert_and_infraction_toast",
+                "Urgent Wayfinder alert dispatched and formal SLA infraction recorded."
+              )
+            : t(
+                "dmca_pushed_wayfinder_alert_toast",
+                "Urgent DMCA escalation alert pushed to Partner Spoke Wayfinders."
+              ),
+          "success"
+        );
+      setDirectiveNote("");
+      await loadNoticeInfractions();
+      await onRefresh?.();
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setPushingWayfinderAlert(false);
+    }
+  };
+
+  const handleLogStandaloneNoticeInfraction = async () => {
+    if (!notice || !notice.target_spoke_id || recordingInfractionOnly) return;
+    setRecordingInfractionOnly(true);
+    try {
+      const noticeRef = `#${String(notice.id).slice(0, 8)}`;
+      const overdueSummary = timerInfo.text ? ` (${timerInfo.text})` : "";
+      await recordKeeperSpokeInfraction({
+        spoke_id: String(notice.target_spoke_id),
+        dmca_notice_id: String(notice.id),
+        infraction_type: inferredInfractionType,
+        severity: infractionSeverity,
+        title: `${t("dmca_tab_label", "DMCA & Legal")} ${noticeRef}${overdueSummary}`,
+        reason:
+          directiveNote.trim() ||
+          `${t("dmca_infraction_default_reason", "Statutory DMCA compliance window violation recorded on Notice")} ${noticeRef}${overdueSummary}.`,
+        push_wayfinder_alert: false,
+      });
+      invalidateHubCommandCache("keeper");
+      useStore
+        .getState()
+        .pushStatus(
+          t("spoke_infraction_recorded_toast", "Partner Spoke compliance infraction recorded."),
+          "success"
+        );
+      setDirectiveNote("");
+      await loadNoticeInfractions();
+      await onRefresh?.();
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setRecordingInfractionOnly(false);
+    }
+  };
+
+  const handleResolveNoticeInfraction = async (infractionId: string) => {
+    setResolvingInfractionId(infractionId);
+    try {
+      await updateKeeperSpokeInfraction({
+        infraction_id: infractionId,
+        status: "resolved",
+        resolution_notes: t(
+          "infraction_resolved_from_dmca_review",
+          "Resolved by Keepers Core via DMCA Compliance Oversight."
+        ),
+      });
+      useStore
+        .getState()
+        .pushStatus(
+          t("spoke_infraction_resolved_toast", "Compliance infraction marked resolved."),
+          "success"
+        );
+      await loadNoticeInfractions();
+      await onRefresh?.();
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setResolvingInfractionId(null);
+    }
+  };
 
   return (
     <>
@@ -1095,41 +1257,251 @@ export function DmcaNoticeReviewSidePanel({
             </UniversalGroup>
 
             {isReadOnlySpokeCopy ? (
-              <UniversalGroup
-                title={t("dmca_spoke_view_copy_title", "Partner Spoke Relay Copy (Read-Only)")}
-                icon={t("icon_visibility", "visibility")}
-              >
-                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_24%,transparent)] bg-[color-mix(in_srgb,var(--accent)_5%,transparent)] flex items-start gap-2.5 text-xs no-text-case">
-                  <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0 mt-0.5">
-                    {t("icon_info", "info")}
-                  </span>
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <span className="font-black text-[var(--text)]">
-                      {t(
-                        "dmca_spoke_custody_note_title",
-                        "Triaged Directly by Partner Spoke Wayfinder & Oversight"
-                      )}
+              <>
+                <UniversalGroup
+                  title={t("dmca_spoke_view_copy_title", "Partner Spoke Relay Copy (Read-Only)")}
+                  icon={t("icon_visibility", "visibility")}
+                >
+                  <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_24%,transparent)] bg-[color-mix(in_srgb,var(--accent)_5%,transparent)] flex items-start gap-2.5 text-xs no-text-case">
+                    <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0 mt-0.5">
+                      {t("icon_info", "info")}
                     </span>
-                    <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
-                      {t(
-                        "dmca_spoke_custody_note_body",
-                        "Sanctuary Foundry is non-custodial over Partner Spoke catalogs. This record is a read-only Keepers Core audit copy to track the 48-hour statutory relay SLA before Partner Spoke gateway review."
-                      )}
-                    </span>
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="font-black text-[var(--text)]">
+                        {t(
+                          "dmca_spoke_custody_note_title",
+                          "Triaged Directly by Partner Spoke Wayfinder & Oversight"
+                        )}
+                      </span>
+                      <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
+                        {t(
+                          "dmca_spoke_custody_note_body",
+                          "Sanctuary Foundry is non-custodial over Partner Spoke catalogs. This record is a read-only Keepers Core audit copy to track the 48-hour statutory relay SLA before Partner Spoke gateway review."
+                        )}
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                {notice.resolution_notes && (
-                  <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1 text-xs no-text-case">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                      {t("dmca_latest_spoke_note", "Recorded Spoke Triage Note")}
-                    </span>
-                    <span className="text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words">
-                      {notice.resolution_notes}
-                    </span>
-                  </div>
+                  {notice.resolution_notes && (
+                    <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1 text-xs no-text-case">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                        {t("dmca_latest_spoke_note", "Recorded Spoke Triage Note")}
+                      </span>
+                      <span className="text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words">
+                        {notice.resolution_notes}
+                      </span>
+                    </div>
+                  )}
+                </UniversalGroup>
+
+                {Boolean(notice.target_spoke_id) && (
+                  <UniversalGroup
+                    title={t(
+                      "dmca_keeper_spoke_escalation_title",
+                      "Partner Spoke SLA Enforcement & Infractions"
+                    )}
+                    icon={t("icon_campaign", "campaign")}
+                    headerColorClass={timerInfo.isOverdue ? "text-[var(--danger)]" : undefined}
+                  >
+                    {notice.metadata?.last_wayfinder_alert_at && (
+                      <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-center justify-between gap-2 text-xs no-text-case">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="material-symbols-outlined !text-[16px] text-[var(--warning)] shrink-0">
+                            {t("icon_podcasts", "podcasts")}
+                          </span>
+                          <span className="text-[var(--text)] font-bold truncate">
+                            {`${t("dmca_last_wayfinder_alert_sent", "Wayfinder Escalation Alert Sent")} (${Number(notice.metadata?.wayfinder_escalation_count || 1)}x)`}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono text-[var(--subtext)] shrink-0">
+                          {formatSanctuaryDate(notice.metadata.last_wayfinder_alert_at, dateFormat)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                        <SidePanelPillToggle
+                          checked={alsoRecordInfraction}
+                          onChange={setAlsoRecordInfraction}
+                          label={t(
+                            "dmca_also_record_infraction_toggle",
+                            "Also Log Formal SLA Infraction"
+                          )}
+                          icon={t("icon_gavel", "gavel")}
+                          variant={timerInfo.isOverdue ? "danger" : "warning"}
+                        />
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
+                            {t("infraction_severity_label", "Infraction Severity")}
+                          </label>
+                          <div className="h-10">
+                            <CustomDropdown
+                              disableTint={true}
+                              searchable={false}
+                              value={infractionSeverity}
+                              onChange={(vals: string[]) =>
+                                setInfractionSeverity(
+                                  (vals[0] || "strike") as SpokeInfractionSeverity
+                                )
+                              }
+                              options={[
+                                {
+                                  id: "warning",
+                                  label: t("infraction_sev_warning", "Warning"),
+                                },
+                                {
+                                  id: "strike",
+                                  label: t("infraction_sev_strike", "Strike"),
+                                },
+                                {
+                                  id: "critical",
+                                  label: t("infraction_sev_critical", "Critical Strike"),
+                                },
+                              ]}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <UniversalTextArea
+                        label={t(
+                          "dmca_keeper_directive_note_label",
+                          "Keeper Escalation Directive / Infraction Note (Optional)"
+                        )}
+                        value={directiveNote}
+                        onChange={setDirectiveNote}
+                        rows={3}
+                        placeholder={t(
+                          "dmca_keeper_directive_note_ph",
+                          "Add instructions for the Partner Spoke Wayfinders or document the SLA compliance breach..."
+                        )}
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <ActionButton
+                          variant={timerInfo.isOverdue ? "danger" : "accent"}
+                          icon={t("icon_campaign", "campaign")}
+                          disabled={pushingWayfinderAlert || recordingInfractionOnly}
+                          className="w-full justify-center !py-2.5"
+                          onClick={handlePushWayfinderEscalationAlert}
+                          label={
+                            pushingWayfinderAlert
+                              ? t("loading", "Loading...")
+                              : alsoRecordInfraction
+                                ? t(
+                                    "dmca_push_alert_and_infraction_btn",
+                                    "Push Wayfinder Alert & Log Infraction"
+                                  )
+                                : t(
+                                    "dmca_push_wayfinder_alert_btn",
+                                    "Push Urgent Alert to Wayfinders"
+                                  )
+                          }
+                        />
+                        <ActionButton
+                          variant="glass"
+                          icon={t("icon_gpp_bad", "gpp_bad")}
+                          disabled={pushingWayfinderAlert || recordingInfractionOnly}
+                          className="w-full justify-center !py-2.5"
+                          onClick={handleLogStandaloneNoticeInfraction}
+                          label={
+                            recordingInfractionOnly
+                              ? t("loading", "Loading...")
+                              : t("record_infraction_only_btn", "Log Infraction Without Alert")
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
+                        {`${t("recorded_notice_infractions", "Recorded Infractions for This Notice")} (${noticeInfractions.length})`}
+                      </span>
+                      {loadingInfractions ? (
+                        <span className="text-xs text-[var(--subtext)] px-1">
+                          {t("loading", "Loading...")}
+                        </span>
+                      ) : noticeInfractions.length === 0 ? (
+                        <span className="text-xs text-[var(--subtext)] opacity-75 px-1 no-text-case">
+                          {t(
+                            "no_notice_infractions_yet",
+                            "No formal compliance infractions logged for this DMCA notice."
+                          )}
+                        </span>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {noticeInfractions.map((inf) => {
+                            const sevMeta = formatInfractionSeverityMeta(inf.severity, t);
+                            const stMeta = formatInfractionStatusMeta(inf.status, t);
+                            return (
+                              <div
+                                key={inf.id}
+                                className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-2 text-xs no-text-case"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex flex-col gap-0.5 min-w-0">
+                                    <span className="font-black text-[var(--text)] break-words">
+                                      {inf.title}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-[var(--subtext)]">
+                                      {`${formatInfractionTypeLabel(inf.infraction_type, t)} • ${formatSanctuaryDate(inf.created_at, dateFormat)}`}
+                                    </span>
+                                  </div>
+                                  <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                                    <span className={VAULT_CHIP_CLASS}>
+                                      <span
+                                        className={`material-symbols-outlined !text-[12px] ${sevMeta.colorClass}`}
+                                      >
+                                        {sevMeta.iconName}
+                                      </span>
+                                      <span className={sevMeta.colorClass}>{sevMeta.label}</span>
+                                    </span>
+                                    <span className={VAULT_CHIP_CLASS}>
+                                      <span
+                                        className={`material-symbols-outlined !text-[12px] ${stMeta.colorClass}`}
+                                      >
+                                        {stMeta.iconName}
+                                      </span>
+                                      <span className={stMeta.colorClass}>{stMeta.label}</span>
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="text-[11px] text-[var(--subtext)] leading-relaxed whitespace-pre-wrap break-words">
+                                  {inf.reason}
+                                </span>
+                                {inf.acknowledgment_note && (
+                                  <div className="rounded-lg px-2.5 py-1.5 glass-surface border border-[color-mix(in_srgb,var(--warning)_24%,transparent)] text-[11px] text-[var(--text)]">
+                                    <span className="font-black text-[var(--warning)] mr-1.5">
+                                      {t("wayfinder_response_prefix", "Wayfinder Note:")}
+                                    </span>
+                                    {inf.acknowledgment_note}
+                                  </div>
+                                )}
+                                {inf.status !== "resolved" && (
+                                  <div className="flex justify-end">
+                                    <ActionButton
+                                      variant="glass"
+                                      icon={t("icon_check_circle", "check_circle")}
+                                      disabled={resolvingInfractionId === inf.id}
+                                      label={
+                                        resolvingInfractionId === inf.id
+                                          ? t("loading", "Loading...")
+                                          : t("resolve_infraction_btn", "Mark Infraction Resolved")
+                                      }
+                                      onClick={() => handleResolveNoticeInfraction(inf.id)}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </UniversalGroup>
                 )}
-              </UniversalGroup>
+              </>
             ) : (
               <UniversalGroup
                 title={t("dmca_triage_actions_title", "Oversight & Wayfinder Triage Actions")}

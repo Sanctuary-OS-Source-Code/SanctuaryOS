@@ -8,6 +8,7 @@ import { isDesktop } from '../utils/envUtils';
 import { TabContainer, CustomSettingsDropdown, SettingsGrid, SettingsToggle } from './shared';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
+import { SchemaChannelPreferenceCard } from '../components/SchemaChannelPreferenceCard';
 import {
   useCloudSyncGuard,
   normalizeCloudPathKey,
@@ -176,16 +177,15 @@ export default function EngineTab({
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={missingGamePathsCount > 0}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={
                 missingGamePathsCount > 0
                   ? t('icon_folder_off', 'folder_off')
                   : t('icon_sports_esports', 'sports_esports')
               }
-              accentVar={missingGamePathsCount > 0 ? 'var(--warning)' : 'var(--accent)'}
-              iconColorClass={
-                missingGamePathsCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--accent)]'
-              }
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={
                 missingGamePathsCount > 0
                   ? t('icon_warning', 'warning')
@@ -319,6 +319,7 @@ export default function EngineTab({
                 </UniversalCard>
               );
             })}
+            <SchemaChannelPreferenceCard />
           </SettingsGrid>
         </TabContainer>
       )}
@@ -331,10 +332,11 @@ export default function EngineTab({
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_rocket_launch', 'rocket_launch')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t('icon_check_circle', 'check_circle')}
               badgeLabel={postLaunchBadgeLabel}
               overline={t('settings_launch_guide_overline', 'Game Startup')}
@@ -353,6 +355,14 @@ export default function EngineTab({
                 'Choose whether Sanctuary OS stays open, minimizes to the taskbar, or closes automatically after Quick Launch starts your game.'
               )}
               icon={t('icon_rocket_launch', 'rocket_launch')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_rocket_launch', 'rocket_launch')}
+                  </span>
+                  <span>{postLaunchBadgeLabel}</span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={postLaunchAction}
@@ -416,16 +426,15 @@ export default function EngineTab({
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={isDefconDisabled}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={
                 isDefconDisabled
                   ? t('icon_shield_question', 'shield_question')
                   : t('icon_verified_user', 'verified_user')
               }
-              accentVar={isDefconDisabled ? 'var(--warning)' : 'var(--accent)'}
-              iconColorClass={
-                isDefconDisabled ? 'text-[var(--warning)]' : 'text-[var(--accent)]'
-              }
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t('icon_inventory_2', 'inventory_2')}
               badgeLabel={
                 capacityGb > 0
@@ -464,6 +473,18 @@ export default function EngineTab({
                 'Maximum physical delta storage allocated to {Backups} snapshots in this workspace before auto-pruning oldest backups.'
               )}
               icon={t('icon_inventory_2', 'inventory_2')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_storage', 'storage')}
+                  </span>
+                  <span>
+                    {capacityGb > 0
+                      ? `${capacityGb} GB`
+                      : t('capacity_unlimited', 'Unlimited')}
+                  </span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.vault_capacity_gb ?? 0}
@@ -488,6 +509,26 @@ export default function EngineTab({
               )}
               icon={t('icon_memory', 'memory')}
               statusColor={isDefconDisabled ? 'warning' : undefined}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span
+                    className={`material-symbols-outlined !text-[12px] ${
+                      isDefconDisabled ? 'text-[var(--warning)]' : 'text-[var(--success)]'
+                    }`}
+                  >
+                    {isDefconDisabled
+                      ? t('icon_warning', 'warning')
+                      : t('icon_bolt', 'bolt')}
+                  </span>
+                  <span>
+                    {Number(config?.engine_agency_level ?? 2) === 2
+                      ? t('active', 'Active')
+                      : Number(config?.engine_agency_level ?? 2) === 1
+                        ? t('agency_basic', 'Alert Only')
+                        : t('disabled', 'Disabled')}
+                  </span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.engine_agency_level ?? 2}
@@ -509,6 +550,20 @@ export default function EngineTab({
                 'Choose whether emergency pre-patch {Backups} seal your Save Files, Game Engine binaries, or both.'
               )}
               icon={t('icon_security', 'security')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_security', 'security')}
+                  </span>
+                  <span>
+                    {Number(config?.defcon_backup_target ?? 0) === 1
+                      ? t('target_world', 'Save Files Only')
+                      : Number(config?.defcon_backup_target ?? 0) === 2
+                        ? t('target_engine', 'Game Files Only')
+                        : t('target_both_short', 'Both')}
+                  </span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.defcon_backup_target ?? 0}
@@ -530,6 +585,18 @@ export default function EngineTab({
                 'Number of Game Engine binary snapshots retained in {Backups} for version rollback before purging older builds.'
               )}
               icon={t('icon_storage', 'storage')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_history', 'history')}
+                  </span>
+                  <span>
+                    {Number(config?.engine_retention_cycles ?? 5) >= 999
+                      ? t('capacity_unlimited', 'Unlimited')
+                      : `${config?.engine_retention_cycles ?? 5}x`}
+                  </span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.engine_retention_cycles ?? 5}
@@ -553,6 +620,18 @@ export default function EngineTab({
                 'Number of Save File & User Data snapshots retained in {Backups} before rotating the oldest snapshot.'
               )}
               icon={t('icon_public', 'public')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_save', 'save')}
+                  </span>
+                  <span>
+                    {Number(config?.world_retention_cycles ?? 5) >= 999
+                      ? t('capacity_unlimited', 'Unlimited')
+                      : `${config?.world_retention_cycles ?? 5}x`}
+                  </span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={config?.world_retention_cycles ?? 5}

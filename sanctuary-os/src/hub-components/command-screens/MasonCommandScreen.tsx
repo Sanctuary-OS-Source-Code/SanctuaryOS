@@ -50,6 +50,7 @@ interface MasonCommandSnapshot {
   };
   broadcasts: any[];
   urgentBroadcast: any | null;
+  hasActiveUrgentAlert?: boolean;
   recentBugs: any[];
   recentArtifacts: any[];
   recentReplies: any[];
@@ -215,7 +216,8 @@ export function MasonCommandScreen({
     };
 
     const broadcasts = (broadcastsRes?.data || []).filter(matchesMasonAudience).slice(0, 3);
-    let urgentBroadcast = (urgentRes?.data || []).find(matchesMasonAudience) || null;
+    const activeUrgentBroadcast = (urgentRes?.data || []).find(matchesMasonAudience) || null;
+    let urgentBroadcast = activeUrgentBroadcast;
     const dismissedAlertId = sessionStorage.getItem("dismissedAlertId");
     if (urgentBroadcast && String(urgentBroadcast.id) === dismissedAlertId) {
       urgentBroadcast = null;
@@ -347,6 +349,7 @@ export function MasonCommandScreen({
       },
       broadcasts,
       urgentBroadcast,
+      hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       recentBugs: openCreatorBugs.slice(0, 3),
       recentArtifacts: creatorMods.slice(0, 3),
       recentReplies,
@@ -401,7 +404,16 @@ export function MasonCommandScreen({
             key="urgent-alert"
             broadcast={urgentBroadcast}
             active={true}
-            onClick={() => setIsAlertsOpen(true)}
+            onClick={() =>
+              setViewingPost({
+                ...urgentBroadcast,
+                content: urgentBroadcast.message || urgentBroadcast.content,
+                mason_id: "system",
+                views: 0,
+                likes: 0,
+                replies: 0,
+              })
+            }
           />
         ) : isVerifiedMason ? (
           <DashboardStatTile
@@ -1043,14 +1055,18 @@ export function MasonCommandScreen({
           }
         >
           <CommandScreenQuickLink
-            icon={t("icon_campaign", "campaign")}
+            icon={
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_campaign", "campaign")
+            }
             title={t("sanctuary_alerts", "Sanctuary Alerts")}
             subtitle={
-              urgentBroadcast
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
                 ? t("urgent_alert_active", "Urgent Alert Active")
                 : t("view_active_advisories", "View Platform Advisories")
             }
-            isAlert={Boolean(urgentBroadcast)}
+            isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
             onClick={() => setIsAlertsOpen(true)}
           />
           {onOpenNotepad && (

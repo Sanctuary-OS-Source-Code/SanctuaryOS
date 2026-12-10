@@ -15,7 +15,13 @@ import CitizenTickets from "../views/CitizenTickets";
 import TicketDossierSidePanel from "./TicketDossierSidePanel";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
-import { getActiveGameClient, supabase, supabaseAuth, findWorkspaceByIdentifier } from "../supabase";
+import {
+  getActiveGameClient,
+  supabase,
+  supabaseAuth,
+  findWorkspaceByIdentifier,
+  isStandaloneOrExternalActive,
+} from "../supabase";
 import { isDesktop } from "../utils/envUtils";
 import { isRootDomain } from "../utils/routingUtils";
 
@@ -24,6 +30,8 @@ interface CitizenTicketsSidePanelProps {
   onClose: () => void;
   userId: string;
   initialTicketId?: string;
+  initialScope?: "spoke" | "core";
+  hideRegistryLink?: boolean;
 }
 
 export default function CitizenTicketsSidePanel({
@@ -31,6 +39,8 @@ export default function CitizenTicketsSidePanel({
   onClose,
   userId,
   initialTicketId,
+  initialScope,
+  hideRegistryLink = false,
 }: CitizenTicketsSidePanelProps) {
   const { t } = useLexicon();
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
@@ -55,6 +65,15 @@ export default function CitizenTicketsSidePanel({
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "pending" | "closed">("all");
 
   useEffect(() => {
+    if (!isOpen || !initialScope) return;
+    if (initialScope === "core" && !isStandaloneOrExternalActive()) {
+      setActiveScope("core");
+    } else if (initialScope === "spoke" && hasLoadedSpoke) {
+      setActiveScope("spoke");
+    }
+  }, [isOpen, initialScope, hasLoadedSpoke]);
+
+  useEffect(() => {
     if (!hasLoadedSpoke && activeScope === "spoke") {
       setActiveScope("core");
     }
@@ -69,16 +88,20 @@ export default function CitizenTicketsSidePanel({
 
     let isMounted = true;
     const syncScopeCounts = async () => {
-      try {
-        const coreRes = await supabaseAuth
-          .from("keeper_tickets")
-          .select("id", { count: "exact", head: true })
-          .eq("author_id", userId);
-        if (isMounted && typeof coreRes.count === "number") {
-          setCoreTicketCount(coreRes.count);
+      if (!isExternalAirgap) {
+        try {
+          const coreRes = await supabaseAuth
+            .from("keeper_tickets")
+            .select("id", { count: "exact", head: true })
+            .eq("author_id", userId);
+          if (isMounted && typeof coreRes.count === "number") {
+            setCoreTicketCount(coreRes.count);
+          }
+        } catch {
+          // Ignore transient network errors
         }
-      } catch {
-        // Ignore transient network errors
+      } else if (isMounted) {
+        setCoreTicketCount(0);
       }
 
       if (hasLoadedSpoke) {
@@ -106,7 +129,8 @@ export default function CitizenTicketsSidePanel({
     };
   }, [isOpen, userId, hasLoadedSpoke, activeWorkspaceId]);
 
-  const resolvedScope: "spoke" | "core" = hasLoadedSpoke ? activeScope : "core";
+  const isExternalAirgap = isStandaloneOrExternalActive();
+  const resolvedScope: "spoke" | "core" = hasLoadedSpoke ? (isExternalAirgap ? "spoke" : activeScope) : "core";
   const activeScopeCount =
     resolvedScope === "spoke" && hasLoadedSpoke ? spokeTicketCount : coreTicketCount;
   const activeWorkspaceObj = Array.isArray(availableWorkspaces)
@@ -126,7 +150,11 @@ export default function CitizenTicketsSidePanel({
   }, [isOpen, initialTicketId]);
 
   const handleOpenNewTicket = () => {
-    document.dispatchEvent(new CustomEvent("open-support-modal"));
+    document.dispatchEvent(
+      new CustomEvent("open-support-modal", {
+        detail: { stream: resolvedScope === "core" ? "os_bug" : "community" },
+      })
+    );
   };
 
   const handleOpenFullTicketRegistry = () => {
@@ -154,11 +182,13 @@ export default function CitizenTicketsSidePanel({
         widthClass="w-[92vw] md:w-[840px]"
         headerActions={
           <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_open_in_new", "open_in_new")}
-              tooltip={t("support_tickets", "Support Tickets")}
-              onClick={handleOpenFullTicketRegistry}
-            />
+            {!hideRegistryLink && (
+              <PanelHeaderButton
+                icon={t("icon_open_in_new", "open_in_new")}
+                tooltip={t("support_tickets", "Support Tickets")}
+                onClick={handleOpenFullTicketRegistry}
+              />
+            )}
             <PanelHeaderButton
               icon={t("icon_add_circle", "add_circle")}
               tooltip={t("ticket_new", "New Support Ticket")}
@@ -191,7 +221,7 @@ export default function CitizenTicketsSidePanel({
             </div>
           </SidePanelHeroCard>
 
-          {hasLoadedSpoke && (
+          {hasLoadedSpoke && !isExternalAirgap && (
             <SidePanelFilterBar className="sm:grid-cols-2 gap-3">
               <DashboardStatTile
                 variant="filter"

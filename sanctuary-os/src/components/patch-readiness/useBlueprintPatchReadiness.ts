@@ -1640,7 +1640,8 @@ export function clonePatchReadyBlueprint(
   report: BlueprintPatchReport,
   targetVersion: string,
   activeGameSchema: any,
-  t: (key: string, fallback?: string) => string
+  t: (key: string, fallback?: string) => string,
+  options?: { lockSaves?: boolean; cloneSaves?: boolean }
 ): { newName: string; keptCount: number; skippedCount: number } | null {
   if (!report || !report.blueprintObj) return null;
   const store = useStore.getState();
@@ -1888,6 +1889,7 @@ export function clonePatchReadyBlueprint(
   const newSet = {
     name: finalName,
     mods: dedupedMods,
+    ...(options?.lockSaves ? { lockSavesToBlueprint: true } : {}),
     modHashes: filterRecord(sourceSet.modHashes),
     modMeta: filterRecord(sourceSet.modMeta),
     modTiers: filterRecord(sourceSet.modTiers),
@@ -1915,6 +1917,14 @@ export function clonePatchReadyBlueprint(
   };
 
   store.setPlaySets([...currentPlaySets, newSet]);
+
+  if (options?.cloneSaves && isDesktop()) {
+    invoke("clone_saves_into_blueprint_slot", {
+      blueprintName: finalName,
+      overwrite: true,
+      gameSchema: activeGameSchema,
+    }).catch(() => {});
+  }
 
   const skippedCount = requiresUpdateMods.length + extraOmittedSuites.size;
   const keptCount = Math.max(0, report.readyMods.length - extraOmittedSuites.size);

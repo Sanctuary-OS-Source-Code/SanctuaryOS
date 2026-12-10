@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { generateCsprngShareCode } from '../lib/cryptoUtils';
 
 interface ModalState {
   syncCode: string;
@@ -93,6 +94,8 @@ interface ModalState {
   setIsSideBrowserOpen: (val: boolean) => void;
   isSupportPanelOpen: boolean;
   setIsSupportPanelOpen: (val: boolean) => void;
+  supportPanelStream: "community" | "os_bug" | null;
+  setSupportPanelStream: (val: "community" | "os_bug" | null) => void;
   isConflictRadarOpen: boolean;
   setIsConflictRadarOpen: (val: boolean) => void;
   isBlueprintSwapOpen: boolean;
@@ -480,6 +483,8 @@ export const useModalStore = create<ModalState>((set, get) => ({
   setIsSideBrowserOpen: (isSideBrowserOpen) => set({ isSideBrowserOpen }),
   isSupportPanelOpen: false,
   setIsSupportPanelOpen: (isSupportPanelOpen) => set({ isSupportPanelOpen }),
+  supportPanelStream: null,
+  setSupportPanelStream: (supportPanelStream) => set({ supportPanelStream }),
   isConflictRadarOpen: false,
   setIsConflictRadarOpen: (isConflictRadarOpen) => set({ isConflictRadarOpen }),
   isBlueprintSwapOpen: false,
@@ -743,7 +748,7 @@ export const useModalStore = create<ModalState>((set, get) => ({
       name: entryName,
       code:
         state.stagingDraftCode.trim() ||
-        `SANC-BP-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+        `SANC-BP-${generateCsprngShareCode(4)}`,
       mode: state.stagingDraftMode,
       notes: state.stagingDraftNotes,
       autoEquip: state.stagingDraftAutoEquip,

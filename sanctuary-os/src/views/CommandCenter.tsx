@@ -1575,17 +1575,11 @@ export default function CommandCenter({
               />
               <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6 w-full">
                 <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
                   icon={t("icon_support_agent", "support_agent")}
-                  accentVar={
-                    openCitizenTickets.length > 0
-                      ? "var(--accent)"
-                      : "var(--success)"
-                  }
-                  iconColorClass={
-                    openCitizenTickets.length > 0
-                      ? "text-[var(--accent)]"
-                      : "text-[var(--success)]"
-                  }
+                  accentVar="var(--warning)"
+                  iconColorClass="text-[var(--warning)]"
                   badgeIcon={t(
                     "icon_confirmation_number",
                     "confirmation_number"
@@ -1877,25 +1871,21 @@ export default function CommandCenter({
           >
             {(() => {
               void alertSyncTick;
-              const isUrgentVisible = Boolean(
-                urgentBroadcast &&
-                !isGlobalAlertDismissed(urgentBroadcast.id, activeWorkspaceId) &&
-                getNotificationMode("alert_banner", activeWorkspaceId) !== "NONE"
-              );
+              const hasActiveUrgentAlert = Boolean(urgentBroadcast);
               return (
                 <CommandScreenQuickLink
                   icon={
-                    isUrgentVisible
+                    hasActiveUrgentAlert
                       ? t("icon_priority_high", "priority_high")
                       : t("icon_campaign", "campaign")
                   }
                   title={t("title_sanctuary_alerts", "Sanctuary Alerts")}
                   subtitle={
-                    isUrgentVisible
+                    hasActiveUrgentAlert
                       ? t("urgent_alert_active", "Urgent Alert Active")
                       : t("view_active_advisories", "View Platform Advisories")
                   }
-                  isAlert={isUrgentVisible}
+                  isAlert={hasActiveUrgentAlert}
                   onClick={() => setIsAlertsOpen(true)}
                 />
               );

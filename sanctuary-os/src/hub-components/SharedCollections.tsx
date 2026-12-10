@@ -240,10 +240,11 @@ function CollectionCreateLeadCard({ onCreate }: { onCreate: () => void }) {
   const { t } = useLexicon();
   return (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_collections_bookmark", "collections_bookmark")}
       badgeLabel={t("collections", "Collections")}
       overline={t("collections", "Collections")}
@@ -274,10 +275,11 @@ function CollectionAddAssetLeadCard({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_inventory_2", "inventory_2")}
       badgeLabel={`${options.length} ${options.length === 1 ? t("term_mod", "{Mod}") : t("term_mods", "{Mods}")}`}
       overline={t("registry_assets_title", "Included Assets")}
@@ -300,7 +302,7 @@ function CollectionAddAssetLeadCard({
           searchPlaceholder={searchPlaceholder}
           displayLabel={
             <span className="inline-flex items-center gap-2 text-[var(--text)] font-black">
-              <span className="material-symbols-outlined !text-[17px] text-[var(--accent)] normal-case">
+              <span className="material-symbols-outlined !text-[17px] text-[var(--warning)] normal-case">
                 {t("icon_add", "add")}
               </span>
               <span>{t("collection_add_card_title", "Add {Mod}")}</span>

@@ -1,5 +1,12 @@
 /// <reference path="../deno.d.ts" />
-import { b64UrlToBytes, bytesToB64Url } from './cryptoEnvelope.ts'
+
+function bytesToB64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 
 export function decodeCborItem(bytes: Uint8Array, offset = 0): { value: any; offset: number } {
   if (offset >= bytes.length) throw new Error('CBOR unexpected EOF');
@@ -69,8 +76,8 @@ export function decodeCborItem(bytes: Uint8Array, offset = 0): { value: any; off
   throw new Error('Unsupported CBOR major type: ' + major);
 }
 
-export function derSignatureToP1363(der: Uint8Array) {
-  if (der.length === 64 && der[0] !== 0x30) return der;
+export function derSignatureToP1363(der: Uint8Array, coordBytes = 32): Uint8Array {
+  if (der.length === coordBytes * 2 && der[0] !== 0x30) return der;
   let pos = 0;
   if (der[pos++] !== 0x30) throw new Error('Invalid DER ECDSA signature');
   const seqLen = der[pos++];
@@ -86,14 +93,30 @@ export function derSignatureToP1363(der: Uint8Array) {
   const sLen = der[pos++];
   let s = der.subarray(pos, pos + sLen);
 
-  while (r.length > 32 && r[0] === 0x00) r = r.subarray(1);
-  while (s.length > 32 && s[0] === 0x00) s = s.subarray(1);
-  if (r.length > 32 || s.length > 32) throw new Error('Invalid ECDSA coordinate length');
+  while (r.length > coordBytes && r[0] === 0x00) r = r.subarray(1);
+  while (s.length > coordBytes && s[0] === 0x00) s = s.subarray(1);
+  if (r.length > coordBytes || s.length > coordBytes) {
+    throw new Error('Invalid ECDSA coordinate length');
+  }
 
-  const out = new Uint8Array(64);
-  out.set(r, 32 - r.length);
-  out.set(s, 64 - s.length);
+  const out = new Uint8Array(coordBytes * 2);
+  out.set(r, coordBytes - r.length);
+  out.set(s, coordBytes * 2 - s.length);
   return out;
+}
+
+function padEcCoordinate(coord: Uint8Array, targetLen: number): Uint8Array {
+  let clean = coord;
+  while (clean.length > targetLen && clean[0] === 0x00) {
+    clean = clean.subarray(1);
+  }
+  if (clean.length === targetLen) return clean;
+  if (clean.length > targetLen) {
+    throw new Error(`Invalid EC coordinate byte length (${clean.length} > ${targetLen})`);
+  }
+  const padded = new Uint8Array(targetLen);
+  padded.set(clean, targetLen - clean.length);
+  return padded;
 }
 
 export async function verifyCoseSignature(
@@ -105,14 +128,21 @@ export async function verifyCoseSignature(
   const kty = coseMap.get(1);
   const alg = coseMap.get(3);
 
-  if (kty === 3 || alg === -257) {
+  // RSA PKCS#1 v1.5 (RS256 = -257, RS384 = -258, RS512 = -259)
+  if (kty === 3 || alg === -257 || alg === -258 || alg === -259) {
     const n = coseMap.get(-1) as Uint8Array;
     const e = coseMap.get(-2) as Uint8Array;
     if (!n || !e) throw new Error('Missing RSA modulus or exponent in COSE key');
+    const rsaSpec =
+      alg === -258
+        ? { hash: 'SHA-384', jwkAlg: 'RS384' }
+        : alg === -259
+          ? { hash: 'SHA-512', jwkAlg: 'RS512' }
+          : { hash: 'SHA-256', jwkAlg: 'RS256' };
     const key = await crypto.subtle.importKey(
       'jwk',
-      { kty: 'RSA', n: bytesToB64Url(n), e: bytesToB64Url(e), alg: 'RS256', ext: true },
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      { kty: 'RSA', n: bytesToB64Url(n), e: bytesToB64Url(e), alg: rsaSpec.jwkAlg, ext: true },
+      { name: 'RSASSA-PKCS1-v1_5', hash: rsaSpec.hash },
       false,
       ['verify']
     );
@@ -124,26 +154,43 @@ export async function verifyCoseSignature(
     );
   }
 
-  if (kty === 2 || alg === -7) {
+  // EC2 ECDSA: P-256 (-7, crv 1), CNSA 1.0 P-384 (-35, crv 2), P-521 (-36, crv 3)
+  if (kty === 2 || alg === -7 || alg === -35 || alg === -36) {
+    const crvCode = coseMap.get(-1);
     const x = coseMap.get(-2) as Uint8Array;
     const y = coseMap.get(-3) as Uint8Array;
-    if (!x || !y) throw new Error('Missing EC P-256 coordinates in COSE key');
+    if (!x || !y) throw new Error('Missing EC coordinates in COSE key');
+
+    const ecSpec =
+      alg === -35 || crvCode === 2
+        ? { crv: 'P-384', hash: 'SHA-384', coordBytes: 48 }
+        : alg === -36 || crvCode === 3
+          ? { crv: 'P-521', hash: 'SHA-512', coordBytes: 66 }
+          : { crv: 'P-256', hash: 'SHA-256', coordBytes: 32 };
+
     const key = await crypto.subtle.importKey(
       'jwk',
-      { kty: 'EC', crv: 'P-256', x: bytesToB64Url(x), y: bytesToB64Url(y), ext: true },
-      { name: 'ECDSA', namedCurve: 'P-256' },
+      {
+        kty: 'EC',
+        crv: ecSpec.crv,
+        x: bytesToB64Url(padEcCoordinate(x, ecSpec.coordBytes)),
+        y: bytesToB64Url(padEcCoordinate(y, ecSpec.coordBytes)),
+        ext: true,
+      },
+      { name: 'ECDSA', namedCurve: ecSpec.crv },
       false,
       ['verify']
     );
-    const p1363Sig = derSignatureToP1363(signatureBytes);
+    const p1363Sig = derSignatureToP1363(signatureBytes, ecSpec.coordBytes);
     return await crypto.subtle.verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
+      { name: 'ECDSA', hash: ecSpec.hash },
       key,
       p1363Sig as BufferSource,
       signedData as BufferSource
     );
   }
 
+  // OKP Ed25519 (-8)
   if (kty === 1 || alg === -8) {
     const x = coseMap.get(-2) as Uint8Array;
     if (!x) throw new Error('Missing Ed25519 public key bytes in COSE key');
@@ -217,4 +264,3 @@ export function formatUuidFromBytes(bytes: Uint8Array): string {
     .join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
-

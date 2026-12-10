@@ -27,6 +27,26 @@ export {
 } from "./post-editor/postEditorPrimitives";
 export { PostAttachmentsManager } from "./post-editor/PostAttachmentsManager";
 
+export function safeSetTipTapContent(
+  editor: Editor | null | undefined,
+  markdownContent: string
+): boolean {
+  if (
+    !editor ||
+    editor.isDestroyed ||
+    !(editor as any).commandManager ||
+    !(editor.storage as any)?.markdown
+  ) {
+    return false;
+  }
+  try {
+    editor.commands.setContent(markdownContent ?? "", { emitUpdate: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function UnifiedPostBodyEditor({
   mode,
   onModeChange,
@@ -65,31 +85,46 @@ export function UnifiedPostBodyEditor({
       mode === "wysiwyg" && prevModeRef.current !== "wysiwyg";
     prevModeRef.current = mode;
     const contentChanged = content !== lastSerializedRef.current;
-    if (
-      (modeChangedToWysiwyg || (mode === "wysiwyg" && contentChanged)) &&
-      editor &&
-      !editor.isDestroyed &&
-      (editor.storage as any)?.markdown
-    ) {
-      const currentMd =
-        (editor.storage as any)?.markdown?.getMarkdown?.() ?? "";
-      if (currentMd !== content) {
-        editor.commands.setContent(content, { emitUpdate: false });
+
+    const pushIfDiffers = () => {
+      if (
+        mode === "wysiwyg" &&
+        editor &&
+        !editor.isDestroyed &&
+        (editor as any).commandManager &&
+        (editor.storage as any)?.markdown
+      ) {
+        const currentMd =
+          (editor.storage as any)?.markdown?.getMarkdown?.() ?? "";
+        if (currentMd !== content) {
+          safeSetTipTapContent(editor, content);
+        }
       }
+    };
+
+    if (modeChangedToWysiwyg || (mode === "wysiwyg" && contentChanged) || mode === "wysiwyg") {
+      pushIfDiffers();
     }
     if (contentChanged) {
       lastSerializedRef.current = content;
     }
+
+    if (!editor || editor.isDestroyed) return;
+    const onMountSync = () => pushIfDiffers();
+    editor.on("mount", onMountSync);
+    return () => {
+      editor.off("mount", onMountSync);
+    };
   }, [content, mode, editor]);
 
   const syncMarkdown = (nextMd: string, syncToTipTap = false) => {
     lastSerializedRef.current = nextMd;
     onContentChange(nextMd);
-    if (syncToTipTap && editor && !editor.isDestroyed) {
+    if (syncToTipTap && editor && !editor.isDestroyed && (editor as any).commandManager) {
       const currentMd =
         (editor.storage as any)?.markdown?.getMarkdown?.() ?? "";
       if (currentMd !== nextMd) {
-        editor.commands.setContent(nextMd, { emitUpdate: false });
+        safeSetTipTapContent(editor, nextMd);
       }
     }
   };
@@ -166,180 +201,190 @@ export function UnifiedPostBodyEditor({
          ===================================================================== */}
       {mode === "wysiwyg" && (
         <div
-          className={`w-full glass-panel rounded-2xl transition-all duration-300 flex flex-col relative overflow-visible ${minHeightClass}`}
+          className={`w-full glass-panel rounded-2xl transition-all duration-300 flex flex-col relative !overflow-visible ${minHeightClass}`}
+          style={{ overflow: "visible" }}
         >
           {editor && (
-            <div className="sticky top-2 z-30 mx-auto mt-3 mb-1 px-2 py-1 rounded-full glass-panel flex items-center gap-0.5 flex-wrap justify-center max-w-[95%]">
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleBold().run()}
-                active={editor.isActive("bold")}
-                icon={t("icon_format_bold", "format_bold")}
-                title={t("bold", "Bold")}
-              />
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleItalic().run()}
-                active={editor.isActive("italic")}
-                icon={t("icon_format_italic", "format_italic")}
-                title={t("italic", "Italic")}
-              />
-              <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
-              <ToolbarBtn
-                onClick={() =>
-                  editor.chain().focus().toggleHeading({ level: 1 }).run()
-                }
-                active={editor.isActive("heading", { level: 1 })}
-                icon={t("icon_format_h1", "format_h1")}
-                title={t("heading_1", "Heading 1")}
-              />
-              <ToolbarBtn
-                onClick={() =>
-                  editor.chain().focus().toggleHeading({ level: 2 }).run()
-                }
-                active={editor.isActive("heading", { level: 2 })}
-                icon={t("icon_format_h2", "format_h2")}
-                title={t("heading_2", "Heading 2")}
-              />
-              <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleBulletList().run()}
-                active={editor.isActive("bulletList")}
-                icon={t("icon_format_list_bulleted", "format_list_bulleted")}
-                title={t("bullet_list", "Bullet List")}
-              />
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleOrderedList().run()}
-                active={editor.isActive("orderedList")}
-                icon={t("icon_format_list_numbered", "format_list_numbered")}
-                title={t("numbered_list", "Numbered List")}
-              />
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleBlockquote().run()}
-                active={editor.isActive("blockquote")}
-                icon={t("icon_format_quote", "format_quote")}
-                title={t("quote", "Quote")}
-              />
-              <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
-              <ToolbarBtn
-                onClick={() => setShowImagePrompt(!showImagePrompt)}
-                active={showImagePrompt}
-                icon={t("icon_add_photo_alternate", "add_photo_alternate")}
-                title={t("insert_inline_image", "Insert Inline Image")}
-              />
-              {editor.isActive("image") && (
+            <div
+              className="!sticky top-2 !z-40 mx-auto mt-3 mb-1 w-full max-w-[96%] flex flex-col items-center gap-2 !overflow-visible"
+              style={{ position: "sticky", top: "0.5rem", zIndex: 40, overflow: "visible" }}
+            >
+              <div className="sa-sticky-editor-pill px-2.5 py-1 rounded-full flex items-center gap-0.5 flex-wrap justify-center max-w-full !overflow-visible">
                 <ToolbarBtn
-                  onClick={() => editor.chain().focus().deleteSelection().run()}
-                  active={true}
-                  icon={t("icon_delete", "delete")}
-                  title={t("remove", "Remove")}
+                  onClick={() => editor.chain().focus().toggleBold().run()}
+                  active={editor.isActive("bold")}
+                  icon={t("icon_format_bold", "format_bold")}
+                  title={t("bold", "Bold")}
                 />
-              )}
-              <ToolbarBtn
-                onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-                active={editor.isActive("codeBlock")}
-                icon={t("icon_code", "code")}
-                title={t("code_block", "Code Block")}
-              />
-              <ToolbarBtn
-                onClick={() =>
-                  editor.chain().focus().setHorizontalRule().run()
-                }
-                icon={t("icon_horizontal_rule", "horizontal_rule")}
-                title={t("divider", "Divider")}
-              />
-              <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
-              <div className="relative flex items-center justify-center">
-                <div className="relative group flex items-center justify-center">
-                  <button
-                    ref={emoteBtnRef}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setShowEmotePicker(!showEmotePicker);
+                <ToolbarBtn
+                  onClick={() => editor.chain().focus().toggleItalic().run()}
+                  active={editor.isActive("italic")}
+                  icon={t("icon_format_italic", "format_italic")}
+                  title={t("italic", "Italic")}
+                />
+                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <ToolbarBtn
+                  onClick={() =>
+                    editor.chain().focus().toggleHeading({ level: 1 }).run()
+                  }
+                  active={editor.isActive("heading", { level: 1 })}
+                  icon={t("icon_format_h1", "format_h1")}
+                  title={t("heading_1", "Heading 1")}
+                />
+                <ToolbarBtn
+                  onClick={() =>
+                    editor.chain().focus().toggleHeading({ level: 2 }).run()
+                  }
+                  active={editor.isActive("heading", { level: 2 })}
+                  icon={t("icon_format_h2", "format_h2")}
+                  title={t("heading_2", "Heading 2")}
+                />
+                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <ToolbarBtn
+                  onClick={() => editor.chain().focus().toggleBulletList().run()}
+                  active={editor.isActive("bulletList")}
+                  icon={t("icon_format_list_bulleted", "format_list_bulleted")}
+                  title={t("bullet_list", "Bullet List")}
+                />
+                <ToolbarBtn
+                  onClick={() => editor.chain().focus().toggleOrderedList().run()}
+                  active={editor.isActive("orderedList")}
+                  icon={t("icon_format_list_numbered", "format_list_numbered")}
+                  title={t("numbered_list", "Numbered List")}
+                />
+                <ToolbarBtn
+                  onClick={() => editor.chain().focus().toggleBlockquote().run()}
+                  active={editor.isActive("blockquote")}
+                  icon={t("icon_format_quote", "format_quote")}
+                  title={t("quote", "Quote")}
+                />
+                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <ToolbarBtn
+                  onClick={() => setShowImagePrompt(!showImagePrompt)}
+                  active={showImagePrompt}
+                  icon={t("icon_add_photo_alternate", "add_photo_alternate")}
+                  title={t("insert_inline_image", "Insert Inline Image")}
+                />
+                {editor.isActive("image") && (
+                  <ToolbarBtn
+                    onClick={() => editor.chain().focus().deleteSelection().run()}
+                    active={true}
+                    icon={t("icon_delete", "delete")}
+                    title={t("remove", "Remove")}
+                  />
+                )}
+                <ToolbarBtn
+                  onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+                  active={editor.isActive("codeBlock")}
+                  icon={t("icon_code", "code")}
+                  title={t("code_block", "Code Block")}
+                />
+                <ToolbarBtn
+                  onClick={() =>
+                    editor.chain().focus().setHorizontalRule().run()
+                  }
+                  icon={t("icon_horizontal_rule", "horizontal_rule")}
+                  title={t("divider", "Divider")}
+                />
+                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <div className="relative flex items-center justify-center">
+                  <div className="relative group flex items-center justify-center">
+                    <button
+                      ref={emoteBtnRef}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setShowEmotePicker(!showEmotePicker);
+                      }}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showEmotePicker
+                        ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] scale-105"
+                        : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.06)] border border-transparent"
+                        }`}
+                    >
+                      <span className="material-symbols-outlined !text-[16px] leading-none pointer-events-none">
+                        {t("icon_sentiment_satisfied", "sentiment_satisfied")}
+                      </span>
+                    </button>
+                    <HoverTooltip
+                      title={t("insert_emote", "Insert Emote")}
+                      variant="accent"
+                    />
+                  </div>
+                  {showEmotePicker && (
+                    <IconPicker
+                      onClose={() => setShowEmotePicker(false)}
+                      onSelect={(iconKey: string) => {
+                        editor.chain().focus().insertContent(`[ICON:${iconKey}] `).run();
+                        setShowEmotePicker(false);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {showImagePrompt && (
+                <div className="sa-sticky-editor-pill w-full max-w-[540px] p-2.5 rounded-2xl flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[var(--accent)] !text-sm ml-1">
+                    {t("icon_link", "link")}
+                  </span>
+                  <input
+                    type="text"
+                    placeholder={t(
+                      "paste_direct_image_url_https",
+                      "Paste direct image URL (https://...)"
+                    )}
+                    value={inlineImgUrl}
+                    onChange={(e) => setInlineImgUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && inlineImgUrl.trim()) {
+                        e.preventDefault();
+                        editor
+                          .chain()
+                          .focus()
+                          .setImage({ src: inlineImgUrl.trim() })
+                          .run();
+                        setInlineImgUrl("");
+                        setShowImagePrompt(false);
+                      }
                     }}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showEmotePicker
-                      ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] scale-105"
-                      : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.06)] border border-transparent"
-                      }`}
-                  >
-                    <span className="material-symbols-outlined !text-[16px] leading-none pointer-events-none">
-                      {t("icon_sentiment_satisfied", "sentiment_satisfied")}
-                    </span>
-                  </button>
-                  <HoverTooltip
-                    title={t("insert_emote", "Insert Emote")}
+                    className="flex-1 bg-transparent text-xs text-[var(--text)] outline-none font-mono"
+                    autoFocus
+                  />
+                  <ActionButton
                     variant="accent"
+                    onClick={() => {
+                      if (inlineImgUrl.trim()) {
+                        editor
+                          .chain()
+                          .focus()
+                          .setImage({ src: inlineImgUrl.trim() })
+                          .run();
+                        setInlineImgUrl("");
+                        setShowImagePrompt(false);
+                      }
+                    }}
+                    className="!px-3 !py-1.5 !text-[10px] !rounded-xl shrink-0"
+                  >
+                    {t("ql_add", "Add")}
+                  </ActionButton>
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_close", "close")}
+                    onClick={() => setShowImagePrompt(false)}
+                    className="!px-2.5 !py-1.5 !text-[10px] !rounded-xl shrink-0"
                   />
                 </div>
-                {showEmotePicker && (
-                  <IconPicker
-                    onClose={() => setShowEmotePicker(false)}
-                    onSelect={(iconKey: string) => {
-                      editor.chain().focus().insertContent(`[ICON:${iconKey}] `).run();
-                      setShowEmotePicker(false);
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-
-          {showImagePrompt && editor && (
-            <div className="mx-4 my-2 p-2.5 rounded-xl glass-surface flex items-center gap-2">
-              <span className="material-symbols-outlined text-[var(--accent)] !text-sm ml-1">
-                {t("icon_link", "link")}
-              </span>
-              <input
-                type="text"
-                placeholder={t(
-                  "paste_direct_image_url_https",
-                  "Paste direct image URL (https://...)"
-                )}
-                value={inlineImgUrl}
-                onChange={(e) => setInlineImgUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && inlineImgUrl.trim()) {
-                    e.preventDefault();
-                    editor
-                      .chain()
-                      .focus()
-                      .setImage({ src: inlineImgUrl.trim() })
-                      .run();
-                    setInlineImgUrl("");
-                    setShowImagePrompt(false);
-                  }
-                }}
-                className="flex-1 bg-transparent text-xs text-[var(--text)] outline-none font-mono"
-                autoFocus
-              />
-              <ActionButton
-                variant="accent"
-                onClick={() => {
-                  if (inlineImgUrl.trim()) {
-                    editor
-                      .chain()
-                      .focus()
-                      .setImage({ src: inlineImgUrl.trim() })
-                      .run();
-                    setInlineImgUrl("");
-                    setShowImagePrompt(false);
-                  }
-                }}
-                className="!px-3 !py-1.5 !text-[10px] !rounded-xl shrink-0"
-              >
-                {t("ql_add", "Add")}
-              </ActionButton>
-              <ActionButton
-                variant="glass"
-                icon={t("icon_close", "close")}
-                onClick={() => setShowImagePrompt(false)}
-                className="!px-2.5 !py-1.5 !text-[10px] !rounded-xl shrink-0"
-              />
+              )}
             </div>
           )}
 
           <div
             className="flex-1 cursor-text flex flex-col"
-            onClick={() => editor?.commands.focus()}
+            onClick={() => {
+              if (editor && !editor.isDestroyed && (editor as any).commandManager) {
+                editor.commands.focus();
+              }
+            }}
           >
             {editor ? (
               <EditorContent editor={editor} className="flex-1" />

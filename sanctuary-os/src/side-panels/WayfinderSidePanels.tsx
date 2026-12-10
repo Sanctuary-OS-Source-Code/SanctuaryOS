@@ -15,7 +15,6 @@ import {
   PanelHeaderGroup,
   PanelHeaderButton,
 } from "../shared";
-import { TransparentCostReportBlock } from "./CommunitySupportSidePanel";
 import { getSpokeServerGoalStatus, SpokeCostBreakdown } from "../utils/supporterManager";
 
 import { dollarsToCents, centsToDollarInput } from "./wayfinder/wayfinderPanelHelpers";
@@ -46,17 +45,17 @@ export function ServerHealthSidePanel({
     rotated_at?: string | null;
   } | null>(null);
   const [rotatingToken, setRotatingToken] = useState(false);
-
-  const [severReason, setSeverReason] = useState("");
-  const [severConfirmText, setSeverConfirmText] = useState("");
-  const [confirmSever, setConfirmSever] = useState(false);
-  const [isSevering, setIsSevering] = useState(false);
+  const [launchStage, setLaunchStage] = useState<"staff_testing" | "live">(
+    activeWs?.launch_stage === "staff_testing" ? "staff_testing" : "live"
+  );
+  const [pendingLaunchStage, setPendingLaunchStage] = useState<"staff_testing" | "live">(
+    activeWs?.launch_stage === "staff_testing" ? "staff_testing" : "live"
+  );
+  const [stageReason, setStageReason] = useState("");
+  const [updatingLaunchStage, setUpdatingLaunchStage] = useState(false);
 
   const [hubLatency, setHubLatency] = useState<number | null>(null);
   const [federatedSpokes, setFederatedSpokes] = useState<any[]>([]);
-
-  const isSeverPhraseValid =
-    severConfirmText.trim().toUpperCase() === "CUT THE CORD";
 
   useEffect(() => {
     if (isOpen && isKeepers) {
@@ -76,11 +75,24 @@ export function ServerHealthSidePanel({
       setUplinkUrl(activeWs.supabase_url || "");
       setUplinkAnonKey(activeWs.supabase_anon_key || "");
       setUplinkServiceKey("");
-      setConfirmSever(false);
-      setSeverReason("");
-      setSeverConfirmText("");
+      setStageReason("");
       const targetGameId = activeWs.game_id || activeWs.schema_id || activeWorkspaceId;
+      const initialStage =
+        activeWs.launch_stage === "staff_testing" ? "staff_testing" : "live";
+      setLaunchStage(initialStage);
+      setPendingLaunchStage(initialStage);
       if (targetGameId) {
+        supabaseAuth
+          .from("sanctuary_games")
+          .select("id, launch_stage")
+          .eq("id", targetGameId)
+          .maybeSingle()
+          .then(({ data }) => {
+            if (data?.launch_stage === "staff_testing" || data?.launch_stage === "live") {
+              setLaunchStage(data.launch_stage);
+              setPendingLaunchStage(data.launch_stage);
+            }
+          });
         (supabase as any)
           .rpc("secure_get_spoke_credential_status", {
             p_game_id: targetGameId,
@@ -95,6 +107,52 @@ export function ServerHealthSidePanel({
       }
     }
   }, [isOpen, isKeepers, activeWs?.id]);
+
+  const handleUpdateLaunchStage = async (
+    nextStage: "staff_testing" | "live",
+    reasonText?: string
+  ) => {
+    const targetGameId = activeWs?.game_id || activeWs?.schema_id || activeWorkspaceId;
+    const cleanReason = String(reasonText ?? stageReason).trim();
+    if (!targetGameId || nextStage === launchStage) return;
+    if (cleanReason.length < 3) {
+      useStore
+        .getState()
+        .pushStatus(
+          t("spoke_launch_stage_reason_req", "A reason is required to change Community Launch Stage."),
+          "warning"
+        );
+      return;
+    }
+    setUpdatingLaunchStage(true);
+    try {
+      const res: any = await (supabase as any).rpc("secure_wayfinder_update_launch_stage", {
+        p_game_id: targetGameId,
+        p_payload: { launch_stage: nextStage, reason: cleanReason },
+      });
+      const errMsg = res?.error?.message || res?.data?.error;
+      if (errMsg) throw new Error(errMsg);
+      setLaunchStage(nextStage);
+      setPendingLaunchStage(nextStage);
+      setStageReason("");
+      const { syncGameDatabases } = await import("../store");
+      await syncGameDatabases();
+      useStore
+        .getState()
+        .pushStatus(
+          nextStage === "live"
+            ? t("spoke_launch_stage_live_toast", "Community Spoke is now LIVE for all Citizens.")
+            : t("spoke_launch_stage_testing_toast", "Community Spoke set to Pre-Launch Staff Testing (Architect+ only)."),
+          "success"
+        );
+    } catch (err: any) {
+      useStore
+        .getState()
+        .pushStatus(err?.message || t("spoke_launch_stage_failed", "Failed to update launch stage"), "error");
+    } finally {
+      setUpdatingLaunchStage(false);
+    }
+  };
 
   const handleCopyUplinkBundle = () => {
     const payload = {
@@ -205,46 +263,6 @@ export function ServerHealthSidePanel({
         );
     } finally {
       setRotatingToken(false);
-    }
-  };
-
-  const handleCutTheCord = async () => {
-    if (!isSeverPhraseValid) return;
-    if (!confirmSever) {
-      setConfirmSever(true);
-      setTimeout(() => setConfirmSever(false), 4500);
-      return;
-    }
-    setIsSevering(true);
-    try {
-      const res: any = await supabase.rpc("secure_sever_spoke_cord", {
-        p_payload: {
-          reason:
-            severReason.trim() ||
-            "Community Executed Cut the Cord (Bilateral Sovereignty Severance)",
-        },
-      });
-      if (res?.error || res?.data?.error) {
-        throw new Error(res?.error?.message || res?.data?.error);
-      }
-      const { syncGameDatabases } = await import("../store");
-      await syncGameDatabases();
-      useStore
-        .getState()
-        .pushStatus(
-          t(
-            "wf_cut_cord_success",
-            "Uplink severed. Your Spoke database is now independent, its Spoke Gateway Tokens have been revoked, and its Hub Vault credential has been purged."
-          ),
-          "info"
-        );
-      setConfirmSever(false);
-      setSeverConfirmText("");
-      onClose();
-    } catch (err: any) {
-      useStore.getState().pushStatus(err.message, "error");
-    } finally {
-      setIsSevering(false);
     }
   };
 
@@ -506,6 +524,138 @@ export function ServerHealthSidePanel({
         </UniversalGroup>
 
         <UniversalGroup
+          title={t("spoke_launch_stage_group", "Community Launch Stage & Visibility")}
+          icon={t("icon_rocket_launch", "rocket_launch")}
+          headerActions={
+            <span className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-rounded !text-[12px] ${
+                  launchStage === "staff_testing"
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--success)]"
+                }`}
+              >
+                {launchStage === "staff_testing"
+                  ? t("icon_science", "science")
+                  : t("icon_public", "public")}
+              </span>
+              <span
+                className={
+                  launchStage === "staff_testing"
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--success)]"
+                }
+              >
+                {launchStage === "staff_testing"
+                  ? t("launch_stage_staff_testing_short", "Pre-Launch Testing")
+                  : t("launch_stage_live_short", "Live Public Spoke")}
+              </span>
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-3 w-full">
+            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+              {t(
+                "spoke_launch_stage_desc",
+                "Toggle whether this community Spoke is limited to Architect+ staff pre-launch testing or published live in the Sanctuary Hub directory for all {Citizens}."
+              )}
+            </p>
+            <div role="radiogroup" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {([
+                {
+                  id: "staff_testing",
+                  label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
+                  icon: t("icon_science", "science"),
+                  textClass: "text-[var(--warning)]",
+                  activeClasses:
+                    "border-[color-mix(in_srgb,var(--warning)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--text)]",
+                },
+                {
+                  id: "live",
+                  label: t("launch_stage_live_short", "Live Public Spoke"),
+                  icon: t("icon_public", "public"),
+                  textClass: "text-[var(--success)]",
+                  activeClasses:
+                    "border-[color-mix(in_srgb,var(--success)_60%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--success)_40%,transparent)] text-[var(--text)]",
+                },
+              ] as const).map((opt) => {
+                const isSelected = pendingLaunchStage === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={updatingLaunchStage}
+                    onClick={() => setPendingLaunchStage(opt.id)}
+                    className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 ${
+                      isSelected
+                        ? opt.activeClasses
+                        : "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-60 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                          isSelected ? opt.textClass : "text-[var(--subtext)]"
+                        }`}
+                      >
+                        {opt.icon}
+                      </span>
+                      <span className="text-xs font-black tracking-wide truncate">
+                        {opt.label}
+                      </span>
+                    </span>
+                    <span
+                      className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                        isSelected ? opt.textClass : "text-[var(--subtext)] opacity-60"
+                      }`}
+                      style={
+                        isSelected ? { fontVariationSettings: '"FILL" 1' } : undefined
+                      }
+                    >
+                      {isSelected
+                        ? t("icon_check_circle", "check_circle")
+                        : t("icon_radio_button_unchecked", "radio_button_unchecked")}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 ml-1">
+                {t("spoke_launch_stage_reason_label", "Stage Change Reason (Required)")}
+              </label>
+              <input
+                type="text"
+                value={stageReason}
+                onChange={(e) => setStageReason(e.target.value)}
+                placeholder={t(
+                  "spoke_launch_stage_reason_ph",
+                  "Explain why visibility is changing (logged to Audit Trail)..."
+                )}
+                className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <ActionButton
+              variant="accent"
+              icon={t("icon_rocket_launch", "rocket_launch")}
+              disabled={
+                updatingLaunchStage ||
+                pendingLaunchStage === launchStage ||
+                stageReason.trim().length < 3
+              }
+              onClick={() => handleUpdateLaunchStage(pendingLaunchStage, stageReason)}
+              className="w-full justify-center !py-2.5"
+            >
+              {updatingLaunchStage
+                ? t("loading", "Updating...")
+                : t("spoke_launch_stage_apply_btn", "Apply Launch Stage")}
+            </ActionButton>
+          </div>
+        </UniversalGroup>
+
+        <UniversalGroup
           title={t(
             "wf_uplink_key_rotation_title",
             "Uplink Handshake & Key Rotation"
@@ -523,62 +673,26 @@ export function ServerHealthSidePanel({
           }
         >
           <div className="flex flex-col gap-3 w-full">
-            <p className="text-xs font-bold text-[var(--subtext)] leading-relaxed">
-              {t(
-                "wf_uplink_key_rotation_desc",
-                "Rotate your Spoke Gateway Token (spk_gw_*), update Supabase credentials, or copy a secret-free Uplink Bundle for Keepers Core."
-              )}
-            </p>
-            <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-2.5">
-              <div className="flex items-center gap-2 text-[var(--accent)]">
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_terminal", "terminal")}
-                </span>
-                <span className="text-xs font-black uppercase tracking-wider">
-                  {t("spoke_workflow_guide_title", "How to Link or Mint a Spoke Gateway Token")}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1.5 text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
-                <p className="m-0">
-                  {t(
-                    "spoke_workflow_step_1",
-                    "1. Run schema.sql in the Spoke's Supabase SQL Editor to initialize all 52 tables and gateway auth."
-                  )}
-                </p>
-                <p className="m-0">
-                  {t(
-                    "spoke_workflow_step_2",
-                    "2. Run SELECT public.mint_spoke_gateway_token(); in the Spoke's SQL Editor and copy the one-time spk_gw_... token:"
-                  )}
-                </p>
-                <div className="flex items-center justify-between gap-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-1.5 my-0.5">
-                  <code className="text-[11px] font-mono font-bold text-[var(--accent)] break-all select-all">
-                    {"SELECT public.mint_spoke_gateway_token();"}
-                  </code>
-                  <ActionButton
-                    variant="glass"
-                    icon={t("icon_content_copy", "content_copy")}
-                    onClick={() => {
-                      navigator.clipboard.writeText("SELECT public.mint_spoke_gateway_token();");
-                      useStore
-                        .getState()
-                        .pushStatus(
-                          t("spoke_mint_sql_copied", "Mint Gateway Token SQL copied to clipboard!"),
-                          "success"
-                        );
-                    }}
-                    className="!px-2.5 !py-1 shrink-0"
-                  >
-                    {t("spoke_btn_copy_mint_sql", "Copy SQL")}
-                  </ActionButton>
-                </div>
-                <p className="m-0">
-                  {t(
-                    "spoke_workflow_step_3_wayfinder",
-                    "3. Once linked, click Rotate Gateway Token above for 1-click zero-downtime rotation (no SQL needed). Only paste a manual spk_gw_... token below when linking for the first time, updating keys, or reconnecting after severing."
-                  )}
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-2">
+              <code className="text-[11px] font-mono font-bold text-[var(--accent)] break-all select-all">
+                {"SELECT public.mint_spoke_gateway_token();"}
+              </code>
+              <ActionButton
+                variant="glass"
+                icon={t("icon_content_copy", "content_copy")}
+                onClick={() => {
+                  navigator.clipboard.writeText("SELECT public.mint_spoke_gateway_token();");
+                  useStore
+                    .getState()
+                    .pushStatus(
+                      t("spoke_mint_sql_copied", "Mint Gateway Token SQL copied to clipboard!"),
+                      "success"
+                    );
+                }}
+                className="!px-2.5 !py-1 shrink-0"
+              >
+                {t("spoke_btn_copy_mint_sql", "Copy SQL")}
+              </ActionButton>
             </div>
             {credentialStatus && (
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -674,107 +788,6 @@ export function ServerHealthSidePanel({
               className="w-full justify-center !py-3 mt-1"
             >
               {t("wf_uplink_btn_update_keys", "Update Active Uplink Keys")}
-            </ActionButton>
-          </div>
-        </UniversalGroup>
-
-        <UniversalGroup
-          title={t("wf_cut_cord_title", "Cut the Cord (Sever Sanctuary Uplink)")}
-          icon={t("icon_link_off", "link_off")}
-          headerColorClass="text-[var(--danger)]"
-        >
-          <div className="flex flex-col gap-3 w-full">
-            <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-[var(--danger)]">
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_warning", "warning")}
-                </span>
-                <span className="text-xs font-black uppercase tracking-wider">
-                  {t(
-                    "wf_sever_warning_title",
-                    "Permanent Network Severance & Auth Architecture Warning"
-                  )}
-                </span>
-              </div>
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                {t(
-                  "wf_sever_warning_desc",
-                  "Cutting the cord immediately deactivates the Spoke on the Sanctuary OS Hub, revokes all active Spoke Gateway Tokens, and permanently purges its sealed Vault credential from Keepers Core. 100% of the Spoke database tables remain intact in the community's own Supabase project."
-                )}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-[var(--accent)]">
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_passkey", "passkey")}
-                </span>
-                <span className="text-xs font-black uppercase tracking-wider">
-                  {t(
-                    "wf_sever_identity_arch_title",
-                    "How Accounts Work After Severing (Hub Auth vs. Spoke Profiles)"
-                  )}
-                </span>
-              </div>
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                {t(
-                  "wf_sever_identity_arch_desc",
-                  "In federated mode, login credentials (auth.users) live in the Core Hub database while your Spoke stores public.profiles and zero-PII SHA-256 relink commitments. If you transition your severed Spoke into a Standalone Fork pointed solely at your Spoke Supabase URL, {Citizens} and {Masons} register a local login on your Spoke Auth and supply their Spoke Relink Token (SRK1.<uuid>.<secret>) at sign-up or in {Settings} -> System ID to cryptographically reclaim their Spoke profile, {Mason} studio, and {Blueprints} without username hijacking. The first local signup automatically promotes to Founding Wayfinder."
-                )}
-              </p>
-            </div>
-
-            <input
-              type="text"
-              value={severReason}
-              onChange={(e) => setSeverReason(e.target.value)}
-              placeholder={t(
-                "wf_cut_cord_reason_ph",
-                "Optional reason for severing the uplink (logged to Audit Trail)..."
-              )}
-              className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--danger)]"
-            />
-
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--danger)] ml-1">
-                {t(
-                  "wf_sever_type_confirm_label",
-                  'Type "CUT THE CORD" to unlock severance'
-                )}
-              </label>
-              <input
-                type="text"
-                value={severConfirmText}
-                onChange={(e) => {
-                  setSeverConfirmText(e.target.value);
-                  setConfirmSever(false);
-                }}
-                placeholder={t("wf_sever_type_confirm_ph", "CUT THE CORD")}
-                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-mono font-black uppercase tracking-wider text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--danger)]"
-              />
-            </div>
-
-            <ActionButton
-              variant="danger"
-              icon={t("icon_content_cut", "content_cut")}
-              onClick={handleCutTheCord}
-              disabled={isSevering || !isSeverPhraseValid}
-              className={`w-full justify-center !py-3.5 ${confirmSever ? "animate-pulse" : ""}`}
-            >
-              {!isSeverPhraseValid
-                ? t(
-                  "wf_sever_btn_locked",
-                  'Type "CUT THE CORD" Above to Unlock'
-                )
-                : confirmSever
-                  ? t(
-                    "wf_cut_cord_confirm_btn",
-                    "Confirm: Click Again to Permanently Sever Uplink"
-                  )
-                  : t(
-                    "wf_cut_cord_btn",
-                    "Cut the Cord (Double-Click to Sever)"
-                  )}
             </ActionButton>
           </div>
         </UniversalGroup>
@@ -981,8 +994,8 @@ export function WayfinderDonationSetupSidePanel({
             "Non-Custodial Community Donations"
           )}
           description={t(
-            "wf_donation_notice_desc",
-            "Your community receives 100% of all citizen donations directly via your own payment processor. Sanctuary OS takes a 0% cut, never touches your funds, and does not cover chargebacks. Every $5 a citizen donates to your community automatically grants them +30 days of Global Dev Build access."
+            "wf_donation_notice_short",
+            "0% Sanctuary cut — 100% of contributions go directly to your community processor and unlock +30 days of Dev Builds per $5."
           )}
           badge={processor}
           variant="accent"
@@ -1024,7 +1037,7 @@ export function WayfinderDonationSetupSidePanel({
         </SidePanelFilterBar>
 
         {activeSubTab === "report" ? (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3.5">
             <UniversalGroup
               title={t(
                 "report_spoke_title",
@@ -1032,77 +1045,77 @@ export function WayfinderDonationSetupSidePanel({
               )}
               icon={t("icon_database", "database")}
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_db", "Database Compute & Storage")} ($ USD)`}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_db_short", "DB & Storage ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={dbComputeDollars}
                     onChange={(e) => setDbComputeDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_auth", "Auth Activity")} ($ USD)`}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_auth_short", "Auth ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={authDollars}
                     onChange={(e) => setAuthDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_realtime", "Realtime Connections & Messages")} ($ USD)`}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_realtime_short", "Realtime ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={realtimeDollars}
                     onChange={(e) => setRealtimeDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_edge", "Edge Functions")} ($ USD)`}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_edge_short", "Edge Functions ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={edgeDollars}
                     onChange={(e) => setEdgeDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_storage", "File Storage & Egress")} ($ USD)`}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_storage_short", "File Storage ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={storageDollars}
                     onChange={(e) => setStorageDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-                    {`${t("report_item_spoke_backups", "Database Backups & Audit Log Retention")} ($ USD)`}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[9.5px] font-black uppercase tracking-wider text-[var(--subtext)] ml-1 truncate">
+                    {t("report_item_spoke_backups_short", "Backups & Logs ($)")}
                   </label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={backupsDollars}
                     onChange={(e) => setBackupsDollars(e.target.value)}
-                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-3 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -1117,14 +1130,12 @@ export function WayfinderDonationSetupSidePanel({
               setCarryoverDollars={setCarryoverDollars}
             />
 
-            <TransparentCostReportBlock goal={previewGoal} />
-
             <ActionButton
               variant="glass"
               icon={saving ? t("icon_sync", "sync") : t("icon_save", "save")}
               onClick={handleSave}
               disabled={saving}
-              className="w-full justify-center !py-3"
+              className="w-full justify-center !py-2.5"
             >
               {t("wf_donation_save_btn", "Save Donation Settings")}
             </ActionButton>

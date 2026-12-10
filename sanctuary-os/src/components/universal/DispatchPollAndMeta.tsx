@@ -4,9 +4,43 @@ import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { renderTextWithIcons } from "../../shared-components/stringUtils";
 import { StatBox } from "./UniversalLayout";
+import {
+  extractOfficialPartnerSpokeNames,
+  formatBroadcastAudienceSummary,
+} from "../../utils/wayfinderAlertPipeline";
 
 let cachedHubCommunities: string[] | null = null;
 let isFetchingHubCommunities = false;
+
+export function useKnownHubSpokeNames(): string[] {
+  const workspaces = useStore((state) => state.workspaces);
+  const [hubCommunities, setHubCommunities] = useState<string[]>(cachedHubCommunities || []);
+
+  useEffect(() => {
+    if (cachedHubCommunities) {
+      setHubCommunities(cachedHubCommunities);
+      return;
+    }
+    if (isFetchingHubCommunities) return;
+    isFetchingHubCommunities = true;
+    supabaseAuth
+      .from("sanctuary_games")
+      .select("name")
+      .not("is_active", "eq", false)
+      .then(({ data }) => {
+        isFetchingHubCommunities = false;
+        if (data && data.length > 0) {
+          cachedHubCommunities = data.map((g: any) => g.name).filter(Boolean);
+          setHubCommunities(cachedHubCommunities);
+        }
+      });
+  }, []);
+
+  return useMemo(
+    () => extractOfficialPartnerSpokeNames(workspaces, hubCommunities),
+    [workspaces, hubCommunities]
+  );
+}
 
 export interface DispatchPollOption {
   id: string;
@@ -138,28 +172,7 @@ export function DispatchMetadataHeader({
 }) {
   const { t } = useLexicon();
   const currentView = useStore(state => state.view);
-  const workspaces = useStore(state => state.workspaces);
-  const [hubCommunities, setHubCommunities] = useState<string[]>(cachedHubCommunities || []);
-
-  useEffect(() => {
-    if (cachedHubCommunities) {
-      setHubCommunities(cachedHubCommunities);
-      return;
-    }
-    if (isFetchingHubCommunities) return;
-    isFetchingHubCommunities = true;
-    supabase
-      .from("sanctuary_games")
-      .select("name")
-      .not("is_active", "eq", false)
-      .then(({ data }) => {
-        isFetchingHubCommunities = false;
-        if (data && data.length > 0) {
-          cachedHubCommunities = data.map((g: any) => g.name).filter(Boolean);
-          setHubCommunities(cachedHubCommunities);
-        }
-      });
-  }, []);
+  const knownSpokeNames = useKnownHubSpokeNames();
 
   const parsed = useMemo(() => extractDispatchMetadata(post), [post]);
 
@@ -178,7 +191,7 @@ export function DispatchMetadataHeader({
     if (post?._sourceTable === "keeper_system_broadcasts") return true;
     if (post && "author_id" in post && !("wayfinder_id" in post)) return true;
     if (currentView === "KeepersCore") return true;
-    if (typeof rawAudienceStr === "string" && (rawAudienceStr.includes("Communities") || rawAudienceStr.includes("Keeper Core"))) return true;
+    if (typeof rawAudienceStr === "string" && (rawAudienceStr.includes("Communities") || rawAudienceStr.includes("Keeper Core") || /\bWayfinders\b/i.test(rawAudienceStr))) return true;
     return false;
   }, [post, currentView, rawAudienceStr]);
 
@@ -187,12 +200,9 @@ export function DispatchMetadataHeader({
       return availableTargets.filter(item => item !== "All" && item !== "All Communities" && item !== "All Citizens");
     }
     if (isHubBroadcast) {
-      const workspaceNames = Object.values(workspaces || {})
-        .filter((ws: any) => ws && ws.id !== "default_workspace" && ws.name)
-        .map((ws: any) => ws.name);
-      const gamesList = hubCommunities.length > 0 ? hubCommunities : workspaceNames;
-      const combined = Array.from(new Set([...gamesList, t("dispatch_keeper_core", "Keeper Core")]));
-      return combined.length > 0 ? combined : [t("dispatch_all_communities", "All Communities")];
+      return knownSpokeNames.length > 0
+        ? knownSpokeNames.map((name) => `${name} Wayfinders`)
+        : [t("all", "All")];
     }
     return [
       t("role_citizens", "{Citizens}"),
@@ -201,28 +211,28 @@ export function DispatchMetadataHeader({
       t("role_oversight", "Oversight"),
       t("role_wayfinders", "Wayfinders")
     ];
-  }, [availableTargets, isHubBroadcast, workspaces, hubCommunities, t]);
+  }, [availableTargets, isHubBroadcast, knownSpokeNames, t]);
 
   const { audienceDisplay, audienceTooltipTitle, audienceTooltipSubtitle } = useMemo(() => {
-    const rawItems = (rawAudienceStr || "All")
-      .split(",")
-      .map((a: string) => {
-        const trimmed = a.trim();
-        if (trimmed === "Senior Architects") return t("role_oversight", "Oversight");
-        return trimmed;
-      })
-      .filter(Boolean);
+    const summary = formatBroadcastAudienceSummary(rawAudienceStr, knownSpokeNames, {
+      allLabel: t("all", "All"),
+      oversightLabel: t("role_oversight", "Oversight"),
+      maxInline: 2,
+    });
 
-    const hasAllToken =
-      rawItems.length === 0 ||
-      rawItems.some((item: string) => item === "All" || item === "All Communities" || item === "All Citizens") ||
-      (allContextTargets.length > 1 && rawItems.length >= allContextTargets.length && allContextTargets.every((target: string) => rawItems.includes(target)));
+    const matchesAllContextTargets =
+      allContextTargets.length > 1 &&
+      summary.items.length >= allContextTargets.length &&
+      allContextTargets.every((target: string) => summary.items.includes(target));
 
-    if (hasAllToken) {
-      const allLabel = isHubBroadcast
-        ? t("dispatch_all_communities", "All Communities")
-        : t("dispatch_all_citizens", "All {Citizens}");
-      const hoverItems = allContextTargets.length > 0 ? allContextTargets : [allLabel];
+    if (summary.isAll || matchesAllContextTargets) {
+      const allLabel = t("all", "All");
+      const hoverItems =
+        summary.items.length > 1
+          ? summary.items
+          : allContextTargets.length > 0
+            ? allContextTargets
+            : [allLabel];
       return {
         audienceDisplay: allLabel,
         audienceTooltipTitle: t("dispatch_tt_audience_all", "Included Broadcast Targets"),
@@ -230,17 +240,12 @@ export function DispatchMetadataHeader({
       };
     }
 
-    const inlineText =
-      rawItems.length <= 2
-        ? rawItems.join(", ")
-        : `${rawItems.slice(0, 2).join(", ")} +${rawItems.length - 2}`;
-
     return {
-      audienceDisplay: inlineText,
+      audienceDisplay: summary.display,
       audienceTooltipTitle: t("dispatch_tt_audience_selected", "Selected Broadcast Targets"),
-      audienceTooltipSubtitle: rawItems.map((item: string) => `• ${item}`).join("\n")
+      audienceTooltipSubtitle: summary.items.map((item: string) => `• ${item}`).join("\n")
     };
-  }, [rawAudienceStr, allContextTargets, isHubBroadcast, t]);
+  }, [rawAudienceStr, allContextTargets, knownSpokeNames, t]);
 
   const severityLabel = isUrgent
     ? t("urgent", "Urgent")

@@ -27,7 +27,6 @@ zstd = { version = "0.13", features = ["zstdmt"] }
 tar = "0.4"
 uuid = { version = "1.7", features = ["v4"] }
 notify = "6.1.1"
-md5 = "0.8.0"
 rayon = "1.10"
 hex = "0.4.3"
 flate2 = "1.1.9"

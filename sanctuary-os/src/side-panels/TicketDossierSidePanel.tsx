@@ -61,7 +61,8 @@ interface TicketDossierProps {
   tableName?: string;
   onTakeAction?: (
     actionType: "RESOLVED" | "REJECTED" | "ESCALATED" | "PENDING",
-    reason: string
+    reason: string,
+    escalatedScope?: string | null
   ) => void;
   onReplyAdded?: (newMetadata?: any) => void;
   onEditMetadata?: (hash: string) => void;
@@ -109,6 +110,14 @@ export default function TicketDossierSidePanel({
     preResolved?: SpokeTargetPreResolvedMeta;
   } | null>(null);
   const [selectedAction, setSelectedAction] = useState<string>("");
+  const [escalatedScope, setEscalatedScope] = useState<string>("");
+  const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
+  const [internalNotes, setInternalNotes] = useState<any[]>([]);
+  const [specialistIds, setSpecialistIds] = useState<string[]>([]);
+  const [staffDirectory, setStaffDirectory] = useState<any[]>([]);
+  const [isUpdatingSpecialists, setIsUpdatingSpecialists] = useState(false);
+  const storeUserRole = useStore((s) => s.userRole);
+  const storeOsRole = useStore((s) => s.osRole);
   const [sendEmailCopy, setSendEmailCopy] = useState(false);
   const [emailRecipient, setEmailRecipient] = useState("");
   const [revealContactEmail, setRevealContactEmail] = useState(false);
@@ -385,11 +394,118 @@ export default function TicketDossierSidePanel({
     } else {
       setReplies([]);
     }
+    setSpecialistIds(
+      Array.isArray(ticket?.specialist_ids) ? ticket.specialist_ids.map(String) : []
+    );
+    setEscalatedScope(String(ticket?.escalated_scope || ""));
+    setIsInternalNoteMode(false);
 
     return () => {
       isMounted = false;
     };
   }, [ticket, currentUserId]);
+
+  const targetTicketTable = ticket?.table_name || tableName || "sanctuary_tickets";
+  const isKeeperTicketTable = targetTicketTable === "keeper_tickets";
+  const viewerIsStaff = isKeeperTicketTable
+    ? ["keeper", "core_dev", "admin"].includes(String(storeOsRole || "").toLowerCase())
+    : ["architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(
+        String(storeUserRole || "").toLowerCase()
+      );
+
+  useEffect(() => {
+    if (!isOpen || !ticket?.id || !viewerIsStaff) {
+      setInternalNotes([]);
+      setStaffDirectory([]);
+      return;
+    }
+    let cancelled = false;
+    const notesTable = isKeeperTicketTable
+      ? "keeper_ticket_internal_notes"
+      : "sanctuary_ticket_internal_notes";
+    const dbClient = isKeeperTicketTable ? supabaseAuth : supabase;
+    const staffRoles = isKeeperTicketTable
+      ? ["keeper", "core_dev", "admin"]
+      : ["architect", "senior_architect", "oversight", "wayfinder", "admin"];
+
+    Promise.all([
+      dbClient
+        .from(notesTable)
+        .select("*")
+        .eq("ticket_id", ticket.id)
+        .order("created_at", { ascending: true }),
+      dbClient
+        .from("profiles")
+        .select("id, username, role, role_scopes")
+        .in("role", staffRoles)
+        .order("username", { ascending: true }),
+    ]).then(([notesRes, staffRes]) => {
+      if (cancelled) return;
+      setInternalNotes(Array.isArray(notesRes.data) ? notesRes.data : []);
+      setStaffDirectory(Array.isArray(staffRes.data) ? staffRes.data : []);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, ticket?.id, viewerIsStaff, isKeeperTicketTable]);
+
+  const handleToggleSpecialist = async (targetStaffId: string, add: boolean) => {
+    if (!ticket?.id || !viewerIsStaff || isUpdatingSpecialists) return;
+    const cleanId = String(targetStaffId || "").trim();
+    if (!cleanId) return;
+    const nextIds = add
+      ? Array.from(new Set([...specialistIds, cleanId]))
+      : specialistIds.filter((id) => id !== cleanId);
+    setIsUpdatingSpecialists(true);
+    const staffMember = staffDirectory.find((p) => String(p.id) === cleanId);
+    const staffLabel = staffMember?.username || cleanId.substring(0, 8);
+    const nextMeta = {
+      ...(ticket.metadata || {}),
+      action_log: [
+        ...(ticket.metadata?.action_log || []),
+        {
+          action: add ? "SPECIALIST_ADDED" : "SPECIALIST_REMOVED",
+          reason: staffLabel,
+          timestamp: new Date().toISOString(),
+          architect: storeUserRole?.toUpperCase() || "STAFF",
+        },
+      ],
+    };
+    const dbClient = isKeeperTicketTable ? supabaseAuth : supabase;
+    const { error } = await dbClient
+      .from(targetTicketTable)
+      .update({ specialist_ids: nextIds, metadata: nextMeta })
+      .eq("id", ticket.id);
+    setIsUpdatingSpecialists(false);
+    if (error) {
+      useStore.getState().pushStatus(`${t("err_save_failed", "Save failed:")} ${error.message}`, "error");
+      return;
+    }
+    setSpecialistIds(nextIds);
+    if (onReplyAdded) onReplyAdded(nextMeta);
+    if (add && cleanId !== currentUserId) {
+      try {
+        await supabase.from("notifications").insert({
+          user_id: cleanId,
+          actor_id: currentUserId || null,
+          title: t("ticket_specialist_assigned_title", "Specialist Support Request"),
+          message: (
+            t("ticket_specialist_assigned_body", "You were added as a specialist on ticket: {0}") ||
+            "You were added as a specialist on ticket: {0}"
+          ).replace("{0}", String(ticket.title || "")),
+          type: "support_specialist_assigned",
+          reference_id: ticket.id,
+        });
+      } catch {}
+    }
+    useStore.getState().pushStatus(
+      add
+        ? t("ticket_specialist_added", "Specialist added to ticket.")
+        : t("ticket_specialist_removed", "Specialist removed from ticket."),
+      "success"
+    );
+  };
 
   const handleSendReply = async () => {
     if (!replyText.trim() || !ticket) return;
@@ -407,6 +523,64 @@ export default function TicketDossierSidePanel({
         t("support_team", "Support Team");
     }
 
+    const targetTable = ticket.table_name || tableName || "sanctuary_tickets";
+    const dbClient = targetTable === "keeper_tickets" ? supabaseAuth : supabase;
+
+    if (viewerIsStaff && isInternalNoteMode) {
+      const notesTable =
+        targetTable === "keeper_tickets"
+          ? "keeper_ticket_internal_notes"
+          : "sanctuary_ticket_internal_notes";
+      const { data: insertedNote, error: noteErr } = await dbClient
+        .from(notesTable)
+        .insert({
+          ticket_id: ticket.id,
+          author_id: user?.id || null,
+          author_label: replyAuthor,
+          note_text: replyText.trim(),
+        })
+        .select("*")
+        .single();
+
+      setIsSubmitting(false);
+      if (noteErr) {
+        useStore
+          .getState()
+          .pushStatus(`${t("err_save_failed", "Save failed:")} ${noteErr.message}`, "error");
+        return;
+      }
+      if (insertedNote) {
+        setInternalNotes((prev) => [...prev, insertedNote]);
+      }
+      setReplyText("");
+      useStore
+        .getState()
+        .pushStatus(t("ticket_internal_note_saved", "Internal staff note saved."), "success");
+
+      // Notify only attached staff (claimer + specialists), never the ticket author
+      const notifyStaffTargets = new Set<string>();
+      if (ticket.assigned_to && ticket.assigned_to !== user?.id) notifyStaffTargets.add(String(ticket.assigned_to));
+      if (ticket.metadata?.claimed_by && ticket.metadata.claimed_by !== user?.id) {
+        notifyStaffTargets.add(String(ticket.metadata.claimed_by));
+      }
+      specialistIds.forEach((sid) => {
+        if (sid && sid !== user?.id) notifyStaffTargets.add(sid);
+      });
+      for (const sid of notifyStaffTargets) {
+        try {
+          await supabase.from("notifications").insert({
+            user_id: sid,
+            actor_id: user?.id || null,
+            title: t("ticket_internal_note_notify_title", "New Internal Staff Note"),
+            message: `${replyAuthor}: ${String(ticket.title || "")}`,
+            type: "support_internal_note",
+            reference_id: ticket.id,
+          });
+        } catch {}
+      }
+      return;
+    }
+
     const newReply = {
       id: crypto.randomUUID(),
       author: replyAuthor,
@@ -419,8 +593,6 @@ export default function TicketDossierSidePanel({
       replies: [...replies, newReply],
     };
 
-    const targetTable = ticket.table_name || tableName || "sanctuary_tickets";
-    const dbClient = targetTable === "keeper_tickets" ? supabaseAuth : supabase;
     const { error } = await dbClient
       .from(targetTable)
       .update({ metadata: newMetadata })
@@ -568,7 +740,7 @@ export default function TicketDossierSidePanel({
                   icon={t("icon_save", "save")}
                   tooltip={t("dossier_btn_save", "Save Action")}
                   variant="success"
-                  onClick={() => onTakeAction(selectedAction as any, reason)}
+                  onClick={() => onTakeAction(selectedAction as any, reason, selectedAction === "ESCALATED" ? (escalatedScope || null) : undefined)}
                   disabled={!selectedAction || !reason.trim() || isSubmitting}
                 />
               )}
@@ -1167,20 +1339,103 @@ export default function TicketDossierSidePanel({
             </UniversalGroup>
           )}
 
-        {replies.length > 0 && (
+        {viewerIsStaff && !effectiveReadOnly && (
+          <UniversalGroup
+            title={t("ticket_specialists_title", "Assigned Specialists")}
+            icon={t("icon_engineering", "engineering")}
+            count={specialistIds.length}
+          >
+            <div className="flex flex-col gap-3 w-full">
+              {specialistIds.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {specialistIds.map((sid) => {
+                    const prof = staffDirectory.find((p) => String(p.id) === sid);
+                    const name = prof?.username || sid.substring(0, 8);
+                    const roleTag = prof?.role ? t(`role_${String(prof.role).toLowerCase()}`, String(prof.role).toUpperCase()) : "";
+                    return (
+                      <div key={sid} className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                          {t("icon_support_agent", "support_agent")}
+                        </span>
+                        <span>{roleTag ? `${name} (${roleTag})` : name}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSpecialist(sid, false)}
+                          disabled={isUpdatingSpecialists}
+                          title={t("remove", "{Remove}")}
+                          className="ml-1 text-[var(--subtext)] hover:text-[var(--danger)] transition-colors bg-transparent border-0 cursor-pointer flex items-center"
+                        >
+                          <span className="material-symbols-outlined !text-[13px]">
+                            {t("icon_close", "close")}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--subtext)] opacity-75 m-0">
+                  {t("ticket_no_specialists", "No specialists attached. Add another staff specialist without releasing ticket ownership.")}
+                </p>
+              )}
+              <CustomDropdown
+                disableTint={true}
+                searchable={true}
+                value=""
+                placeholder={t("ticket_add_specialist_ph", "Add Staff Specialist...")}
+                options={staffDirectory
+                  .filter((p) => !specialistIds.includes(String(p.id)))
+                  .map((p) => {
+                    const scopesText =
+                      Array.isArray(p.role_scopes) && p.role_scopes.length > 0
+                        ? ` · ${p.role_scopes.join(", ")}`
+                        : "";
+                    return {
+                      id: String(p.id),
+                      label: `${p.username || p.id.substring(0, 8)} (${String(p.role || "").toUpperCase()}${scopesText})`,
+                    };
+                  })}
+                onChange={(vals: string[]) => {
+                  const picked = Array.isArray(vals) ? vals[0] : vals;
+                  if (picked) handleToggleSpecialist(picked, true);
+                }}
+              />
+            </div>
+          </UniversalGroup>
+        )}
+
+        {(replies.length > 0 || (viewerIsStaff && internalNotes.length > 0)) && (
           <UniversalGroup
             title={t("ticket_replies", "Replies")}
             icon={t("icon_forum", "forum")}
           >
             <div className="flex flex-col gap-3">
-              {replies.map((r, idx) => (
+              {[
+                ...replies.map((r) => ({ ...r, _isInternalNote: false, _sortTime: new Date(r.time || 0).getTime() })),
+                ...(viewerIsStaff
+                  ? internalNotes.map((n) => ({
+                      id: n.id,
+                      author: n.author_label,
+                      text: n.note_text,
+                      time: n.created_at,
+                      _isInternalNote: true,
+                      _sortTime: new Date(n.created_at || 0).getTime(),
+                    }))
+                  : []),
+              ]
+                .sort((a, b) => a._sortTime - b._sortTime)
+                .map((r, idx) => (
                 <div
-                  key={idx}
-                  className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col"
+                  key={r.id || idx}
+                  className={`glass-panel rounded-2xl overflow-hidden border flex flex-col ${
+                    r._isInternalNote
+                      ? "border-[color-mix(in_srgb,var(--warning)_28%,transparent)]"
+                      : "border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+                  }`}
                 >
                   <div className="px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
+                      <div className={`w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${r._isInternalNote ? "text-[var(--warning)]" : "text-[var(--accent)]"}`}>
                         <span className="text-xs font-black">
                           {(r.author || "U").charAt(0).toUpperCase()}
                         </span>
@@ -1188,6 +1443,16 @@ export default function TicketDossierSidePanel({
                       <span className="text-xs font-black text-[var(--text)] truncate">
                         {r.author}
                       </span>
+                      {r._isInternalNote && (
+                        <span className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                            {t("icon_lock", "lock")}
+                          </span>
+                          <span className="text-[var(--warning)]">
+                            {t("ticket_internal_staff_note", "Internal Staff Note")}
+                          </span>
+                        </span>
+                      )}
                     </div>
                     <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 shrink-0">
                       {r.time
@@ -1338,16 +1603,34 @@ export default function TicketDossierSidePanel({
                   </div>
                 )}
 
+              {viewerIsStaff && (
+                <SidePanelPillToggle
+                  label={t("ticket_internal_note_toggle", "Internal Staff Note (Staff Only)")}
+                  description={t(
+                    "ticket_internal_note_desc",
+                    "Hidden from the {Citizen}. Notify only claimer and attached specialists."
+                  )}
+                  icon={t("icon_lock", "lock")}
+                  checked={isInternalNoteMode}
+                  onChange={(v: boolean) => {
+                    setIsInternalNoteMode(v);
+                    if (v) setSendEmailCopy(false);
+                  }}
+                  variant="warning"
+                />
+              )}
+
               <UniversalTextArea
                 value={replyText}
                 onChange={setReplyText}
-                placeholder={t(
-                  "dossier_reply_placeholder",
-                  "Write your response..."
-                )}
+                placeholder={
+                  isInternalNoteMode
+                    ? t("ticket_internal_note_ph", "Write an internal staff note...")
+                    : t("dossier_reply_placeholder", "Write your response...")
+                }
               />
 
-              {(ticket.table_name || tableName) === "keeper_tickets" && (
+              {(ticket.table_name || tableName) === "keeper_tickets" && !isInternalNoteMode && (
                 <div className="flex flex-col gap-2.5 pt-1">
                   <SidePanelPillToggle
                     label={t(
@@ -1392,13 +1675,15 @@ export default function TicketDossierSidePanel({
                 label={
                   isSubmitting
                     ? t("btn_submitting", "Submitting...")
-                    : (ticket.table_name || tableName) === "keeper_tickets" &&
-                        sendEmailCopy
-                      ? t(
-                          "keeper_email_btn_send_reply_and_email",
-                          "Send Reply & Dispatch Custom Email"
-                        )
-                      : t("btn_send_reply", "Send Reply")
+                    : viewerIsStaff && isInternalNoteMode
+                      ? t("ticket_btn_post_internal_note", "Post Internal Staff Note")
+                      : (ticket.table_name || tableName) === "keeper_tickets" &&
+                          sendEmailCopy
+                        ? t(
+                            "keeper_email_btn_send_reply_and_email",
+                            "Send Reply & Dispatch Custom Email"
+                          )
+                        : t("btn_send_reply", "Send Reply")
                 }
               />
             </UniversalGroup>
@@ -1462,6 +1747,27 @@ export default function TicketDossierSidePanel({
                   />
                 </div>
               </div>
+              {selectedAction === "ESCALATED" && (
+                <div className="flex flex-col gap-1.5 mt-3">
+                  <label className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest px-1">
+                    {t("ticket_escalated_scope_label", "Target Specialist Scope (Optional)")}
+                  </label>
+                  <CustomDropdown
+                    disableTint={true}
+                    value={escalatedScope || ""}
+                    placeholder={t("ticket_escalated_scope_ph", "Standard Tier Escalation")}
+                    options={[
+                      { id: "", label: t("ticket_escalated_scope_ph", "Standard Tier Escalation") },
+                      { id: "support", label: t("role_scope_support", "Support Suite") },
+                      { id: "malware", label: t("role_scope_malware", "Malware Suite") },
+                      { id: "compliance", label: t("role_scope_compliance", "DMCA & Compliance") },
+                      { id: "catalog", label: t("role_scope_catalog", "Catalog & Queues") },
+                      { id: "taxonomy", label: t("role_scope_taxonomy", "Taxonomy & Schema") },
+                    ]}
+                    onChange={(v: string[]) => setEscalatedScope(v[0] || "")}
+                  />
+                </div>
+              )}
             </UniversalGroup>
           )}
       </div>

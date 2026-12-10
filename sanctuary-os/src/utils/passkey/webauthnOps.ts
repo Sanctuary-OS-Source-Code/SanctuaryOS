@@ -2,8 +2,29 @@ import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../envUtils";
 import { supabaseAuth, RESOLVED_SANCTUARY_CONFIG } from "../../supabase";
 import { syncDevSessionToVite, restoreDevSessionFromVite, requestDevDesktopWebAuthn } from "./devBridge";
-import { isLocalhostBrowser, isWebAuthnSupported, sanitizeFactorFriendlyName, deserializeCreationOptions, deserializeRequestOptions, serializeRegistrationCredential, serializeAuthenticationCredential, getFastActiveSession, getAuthHeaders, markPasskeySessionVerified, fetchMfaSecurityState, notifyMfaStateChanged, enrichAllowCredentialsFromCache, resolveOrFetchAuthOptions } from "./core";
+import { isLocalhostBrowser, isWebAuthnSupported, sanitizeFactorFriendlyName, deserializeCreationOptions, deserializeRequestOptions, serializeRegistrationCredential, serializeAuthenticationCredential, getFastActiveSession, getAuthHeaders, markPasskeySessionVerified, markPasskeySessionVerifiedAsync, fetchMfaSecurityState, notifyMfaStateChanged, enrichAllowCredentialsFromCache, resolveOrFetchAuthOptions } from "./core";
 import { verifyPasswordWithoutSessionDowngrade } from "./zeroKnowledge";
+
+function decodeJwtPayloadUnsafe(token?: string | null): any | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const clean = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = "=".repeat((4 - (clean.length % 4)) % 4);
+    return JSON.parse(atob(clean + pad));
+  } catch {
+    return null;
+  }
+}
+
+export function isSessionCurrentlyUsable(sess: any): boolean {
+  if (!sess?.access_token || !sess?.user?.id) return false;
+  const payload = decodeJwtPayloadUnsafe(sess.access_token);
+  const exp = typeof payload?.exp === "number" ? payload.exp : Number(sess?.expires_at || 0);
+  if (!exp || !Number.isFinite(exp)) return false;
+  return exp > Math.floor(Date.now() / 1000) + 60;
+}
 
 export async function registerFidoPasskey(
   friendlyName: string,
@@ -236,7 +257,7 @@ export async function registerFidoPasskey(
 
 export async function authenticateFidoPasskey(
   _factorId?: string,
-  options?: { forceFreshCeremony?: boolean }
+  options?: { forceFreshCeremony?: boolean; forceSessionHydration?: boolean }
 ): Promise<{
   data: any | null;
   error: Error | null;
@@ -388,28 +409,60 @@ export async function authenticateFidoPasskey(
       };
     }
 
-    const verifiedUserId = verifyJson?.user?.id || existingSession?.user?.id;
+    const resolvedAccessToken =
+      verifyJson?.access_token || verifyJson?.session?.access_token || null;
+    const resolvedRefreshToken =
+      verifyJson?.refresh_token || verifyJson?.session?.refresh_token || null;
+    const tokenSubject = decodeJwtPayloadUnsafe(resolvedAccessToken)?.sub || null;
+    let hydratedUser =
+      verifyJson?.user ||
+      verifyJson?.session?.user ||
+      existingSession?.user ||
+      (tokenSubject ? { id: tokenSubject } : null);
+    let hydratedSession = isSessionCurrentlyUsable(existingSession)
+      ? existingSession
+      : null;
 
-    markPasskeySessionVerified(verifiedUserId);
+    const verifiedUserId = hydratedUser?.id || tokenSubject || existingSession?.user?.id || null;
 
-    // Only hydrate via setSession if there is no active session yet (login flow).
-    // If the user is already signed in (e.g. with an AAL2 TOTP session doing a Hub step-up check),
-    // keep their active session intact so we don't trigger a session downgrade or global re-auth loop.
-    if (
-      verifyJson?.access_token &&
-      verifyJson?.refresh_token &&
-      (!existingSession || existingSession.user?.id !== verifiedUserId)
-    ) {
-      await supabaseAuth.auth.setSession({
-        access_token: verifyJson.access_token,
-        refresh_token: verifyJson.refresh_token,
+    await markPasskeySessionVerifiedAsync(verifiedUserId);
+
+    const shouldHydrateSession =
+      Boolean(resolvedAccessToken && resolvedRefreshToken) &&
+      (Boolean(options?.forceSessionHydration) ||
+        !isSessionCurrentlyUsable(existingSession) ||
+        existingSession?.user?.id !== verifiedUserId);
+
+    if (shouldHydrateSession) {
+      const { data: setSessData, error: setSessErr } = await supabaseAuth.auth.setSession({
+        access_token: resolvedAccessToken,
+        refresh_token: resolvedRefreshToken,
       });
+      if (setSessErr) {
+        return {
+          data: null,
+          error:
+            setSessErr instanceof Error
+              ? setSessErr
+              : new Error((setSessErr as any)?.message || "Failed to persist authenticated Passkey session."),
+        };
+      }
+      if (setSessData?.session) {
+        hydratedSession = setSessData.session;
+      }
+      if (setSessData?.user || setSessData?.session?.user) {
+        hydratedUser = setSessData.user || setSessData.session?.user;
+      }
+      await markPasskeySessionVerifiedAsync(hydratedUser?.id || verifiedUserId);
     }
 
     notifyMfaStateChanged();
     return {
       data: {
         ...(verifyJson || {}),
+        user: hydratedUser,
+        hydratedUser,
+        hydratedSession,
         credential: serializedCredential,
         challenge_id: optJson.challenge_id,
       },

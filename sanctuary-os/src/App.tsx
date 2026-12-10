@@ -458,8 +458,13 @@ function App() {
   }, [isSidebarCollapsed]);
 
   useEffect(() => {
-    const handleOpenSupport = () => {
-      useModalStore.getState().setIsSupportPanelOpen(true);
+    const handleOpenSupport = (e: Event) => {
+      const reqStream = (e as CustomEvent)?.detail?.stream;
+      const modal = useModalStore.getState();
+      modal.setSupportPanelStream(
+        reqStream === "community" || reqStream === "os_bug" ? reqStream : null
+      );
+      modal.setIsSupportPanelOpen(true);
       window.dispatchEvent(new Event("force-resize-update"));
     };
     document.addEventListener("open-support-modal", handleOpenSupport);

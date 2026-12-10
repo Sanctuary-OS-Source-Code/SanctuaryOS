@@ -64,28 +64,34 @@ export async function handlePreAuthGatewayActions(ctx: {
       })
       const nativeJson = await nativeRes.json().catch(() => ({}))
       if (nativeRes.ok) {
-        const verifiedUid = user?.id || nativeJson?.user?.id
-        const stampedIso = new Date().toISOString()
-        const sigHash = await computeAssertionSigHash()
-        if (verifiedUid) {
+        const sessionObj =
+          nativeJson?.session && typeof nativeJson.session === 'object' ? nativeJson.session : null;
+        const resolvedUser = nativeJson?.user || sessionObj?.user || user || null;
+        const resolvedUid = user?.id || resolvedUser?.id;
+        const stampedIso = new Date().toISOString();
+        const sigHash = await computeAssertionSigHash();
+        if (resolvedUid) {
           try {
-            let baseAppMeta = user?.app_metadata
+            let baseAppMeta = user?.app_metadata || resolvedUser?.app_metadata;
             if (!baseAppMeta) {
-              const { data: existingUsr } = await supabaseAdmin.auth.admin.getUserById(verifiedUid)
-              baseAppMeta = existingUsr?.user?.app_metadata || {}
+              const { data: existingUsr } = await supabaseAdmin.auth.admin.getUserById(resolvedUid);
+              baseAppMeta = existingUsr?.user?.app_metadata || {};
             }
-            await supabaseAdmin.auth.admin.updateUserById(verifiedUid, {
+            await supabaseAdmin.auth.admin.updateUserById(resolvedUid, {
               app_metadata: {
                 ...(baseAppMeta || {}),
                 last_passkey_verified_at: stampedIso,
                 last_passkey_sig_hash: sigHash,
               },
-            })
+            });
           } catch {}
         }
         return new Response(
           JSON.stringify({
             ...nativeJson,
+            access_token: nativeJson?.access_token || sessionObj?.access_token,
+            refresh_token: nativeJson?.refresh_token || sessionObj?.refresh_token,
+            user: resolvedUser,
             passkey_verified: true,
             last_passkey_verified_at: stampedIso,
           }),
@@ -93,7 +99,7 @@ export async function handlePreAuthGatewayActions(ctx: {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             status: 200,
           }
-        )
+        );
       }
 
       if (!challengeSnap || challengeSnap.challenge_type !== 'authentication') {
@@ -251,8 +257,9 @@ export async function handlePreAuthGatewayActions(ctx: {
         throw new Error('Invalid game_id or post_id')
       }
       const { game, serviceKey: gameServiceKey } = await resolveGameWithServiceKey(supabaseAdmin, String(game_id))
-      if (!game || !gameServiceKey) {
-        throw new Error('Game DB gateway credential not configured')
+      const effectiveStage = game?.launch_stage || (game?.is_keepers_only ? 'keepers_only' : game?.is_active === false ? 'hidden' : 'live')
+      if (!game || !gameServiceKey || game.is_active === false || effectiveStage !== 'live') {
+        throw new Error('Spoke post view tracking unavailable for inactive or non-public Spoke')
       }
       const gameDb = createSpokeClient(game.supabase_url, game.supabase_anon_key || '', gameServiceKey)
       const { error: rpcErr } = await gameDb.rpc('increment_mason_post_view', { p_post_id: postId })
@@ -293,8 +300,9 @@ export async function handlePreAuthGatewayActions(ctx: {
           .trim() || 'Unknown'
       const cleanSig = String(payload?.signature || 'Known Malware Hash Match').trim().slice(0, 200)
       const { game, serviceKey: gameServiceKey } = await resolveGameWithServiceKey(supabaseAdmin, String(game_id))
-      if (!game || !gameServiceKey) {
-        throw new Error('Game DB gateway credential not configured')
+      const effectiveStage = game?.launch_stage || (game?.is_keepers_only ? 'keepers_only' : game?.is_active === false ? 'hidden' : 'live')
+      if (!game || !gameServiceKey || game.is_active === false || effectiveStage !== 'live') {
+        throw new Error('Malware manifest submission unavailable for inactive or non-public Spoke')
       }
       const gameDb = createSpokeClient(game.supabase_url, game.supabase_anon_key || '', gameServiceKey)
       const rawStatus = String(payload?.status || 'pending').trim().toLowerCase()

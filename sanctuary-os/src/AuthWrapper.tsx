@@ -2,10 +2,16 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   supabase,
   isStandaloneFork,
+  getActiveExternalWorkspace,
+  getCompiledForkOverlay,
   getRuntimeUplinkBundle,
   parseUplinkBundle,
   setRuntimeUplinkBundle,
 } from "./supabase";
+import {
+  removeExternalWorkspace,
+  upsertExternalWorkspaceFromBundle,
+} from "./utils/externalWorkspaces";
 import { parseSpokeRelinkToken } from "./utils/stagingCrypto";
 import { useLexicon, CORE_GLOSSARY_TERMS } from "./LexiconContext";
 import { useTheme } from "./ThemeContext";
@@ -772,6 +778,13 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     if (e) e.preventDefault();
     const targetFactorId = selectedPasskeyId || mfaPasskeys[0]?.id;
 
+    // 1-click unauthenticated Passkey sign-in must clear any stale MFA wait state
+    // so GoTrue's SIGNED_IN observer never drops the incoming authenticated session.
+    if (!showMfaChallenge) {
+      isAwaitingMfaRef.current = false;
+      localStorage.removeItem("sanctuary_mfa_pending");
+    }
+
     setIsProcessing(true);
     setStatus(
       t(
@@ -784,6 +797,8 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
         await verifyPasskeyMfaAndFetchSession(targetFactorId);
       setStatus(t("status_authenticating", "Authenticating..."));
       if (user) {
+        isAwaitingMfaRef.current = false;
+        localStorage.removeItem("sanctuary_mfa_pending");
         await finalizeLogin(user);
         if (verifiedSession) {
           completeAuthenticatedTransition(verifiedSession);
@@ -1834,70 +1849,96 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           )}
 
           <div className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setShowUplinkConnector((v) => !v)}
-                className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-[var(--accent)] hover:opacity-85 transition-opacity"
-              >
-                <span className="material-symbols-outlined !text-[15px]">
-                  {t("icon_hub", "hub")}
-                </span>
-                <span>
-                  {activeRuntimeUplink?.supabase_url
-                    ? t("uplink_runtime_active_short", "Spoke Uplink Active")
-                    : t("uplink_connect_spoke_btn", "Connect to Partner Spoke (SANCTUARY-UPLINK://)")}
-                </span>
-              </button>
-              {activeRuntimeUplink?.supabase_url && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRuntimeUplinkBundle(null);
-                    window.location.reload();
-                  }}
-                  className="text-[10px] font-black uppercase tracking-wider text-[var(--danger)] hover:underline"
-                >
-                  {t("uplink_disconnect_btn", "Disconnect Uplink")}
-                </button>
-              )}
-            </div>
-            {(showUplinkConnector || Boolean(activeRuntimeUplink?.supabase_url)) && (
-              <div className="flex flex-col gap-2">
-                {activeRuntimeUplink?.supabase_url && (
-                  <div className="text-[10px] font-mono text-[var(--subtext)] truncate">
-                    {activeRuntimeUplink.supabase_url}
+            {(() => {
+              const activeExtAuth = getActiveExternalWorkspace();
+              const hasUplink = Boolean(activeExtAuth || activeRuntimeUplink?.supabase_url);
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowUplinkConnector((v) => !v)}
+                      className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-[var(--accent)] hover:opacity-85 transition-opacity"
+                    >
+                      <span className="material-symbols-outlined !text-[15px]">
+                        {t("icon_hub", "hub")}
+                      </span>
+                      <span>
+                        {hasUplink
+                          ? t("uplink_runtime_active_short", "Spoke Uplink Active")
+                          : t("uplink_connect_spoke_btn", "Connect to Partner Spoke (SANCTUARY-UPLINK://)")}
+                      </span>
+                    </button>
+                    {hasUplink && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeExtAuth) {
+                            removeExternalWorkspace(activeExtAuth.id);
+                            localStorage.setItem("sanctuary_last_active_workspace", "default_workspace");
+                            localStorage.setItem("sanctuary_active_workspace", "default_workspace");
+                          } else {
+                            setRuntimeUplinkBundle(null);
+                          }
+                          window.location.reload();
+                        }}
+                        className="text-[10px] font-black uppercase tracking-wider text-[var(--danger)] hover:underline"
+                      >
+                        {t("uplink_disconnect_btn", "Disconnect Uplink")}
+                      </button>
+                    )}
                   </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={runtimeUplinkInput}
-                    onChange={(e) => setRuntimeUplinkInput(e.target.value)}
-                    placeholder={t("uplink_input_placeholder", "SANCTUARY-UPLINK://...")}
-                    className="flex-1 min-w-0 glass-surface rounded-xl px-3 py-2 text-[11px] font-mono text-[var(--text)] outline-none border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:border-[color-mix(in_srgb,var(--accent)_50%,transparent)]"
-                  />
-                  <ActionButton
-                    variant="accent"
-                    icon={t("icon_hub", "hub")}
-                    label={t("btn_connect", "Connect")}
-                    disabled={!runtimeUplinkInput.trim()}
-                    onClick={() => {
-                      const parsed = parseUplinkBundle(runtimeUplinkInput);
-                      if (!parsed) {
-                        setStatus(
-                          t("uplink_invalid_bundle_err", "Invalid SANCTUARY-UPLINK:// bundle.")
-                        );
-                        return;
-                      }
-                      if (setRuntimeUplinkBundle(runtimeUplinkInput)) {
-                        window.location.reload();
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            )}
+                  {(showUplinkConnector || hasUplink) && (
+                    <div className="flex flex-col gap-2">
+                      {(activeExtAuth?.supabase_url || activeRuntimeUplink?.supabase_url) && (
+                        <div className="text-[10px] font-mono text-[var(--subtext)] truncate">
+                          {activeExtAuth?.supabase_url || activeRuntimeUplink?.supabase_url}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={runtimeUplinkInput}
+                          onChange={(e) => setRuntimeUplinkInput(e.target.value)}
+                          placeholder={t("uplink_input_placeholder", "SANCTUARY-UPLINK://...")}
+                          className="flex-1 min-w-0 glass-surface rounded-xl px-3 py-2 text-[11px] font-mono text-[var(--text)] outline-none border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:border-[color-mix(in_srgb,var(--accent)_50%,transparent)]"
+                        />
+                        <ActionButton
+                          variant="accent"
+                          icon={t("icon_hub", "hub")}
+                          label={t("btn_connect", "Connect")}
+                          disabled={!runtimeUplinkInput.trim()}
+                          onClick={() => {
+                            const parsed = parseUplinkBundle(runtimeUplinkInput);
+                            if (!parsed) {
+                              setStatus(
+                                t("uplink_invalid_bundle_err", "Invalid SANCTUARY-UPLINK:// bundle.")
+                              );
+                              return;
+                            }
+                            if (getCompiledForkOverlay()?.uplinkBundle) {
+                              if (setRuntimeUplinkBundle(runtimeUplinkInput)) {
+                                window.location.reload();
+                              }
+                            } else {
+                              const created = upsertExternalWorkspaceFromBundle(runtimeUplinkInput, {
+                                confirmProvenance: true,
+                              });
+                              if (created) {
+                                localStorage.setItem("sanctuary_last_active_workspace", created.id);
+                                localStorage.setItem("sanctuary_active_workspace", created.id);
+                                useStore.getState().setActiveWorkspaceId(created.id);
+                                window.location.reload();
+                              }
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </SidePanel>

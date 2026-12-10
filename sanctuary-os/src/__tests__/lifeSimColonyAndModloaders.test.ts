@@ -39,9 +39,10 @@ describe("Package/Life-Sim, Colony & Modloader Parity", () => {
     expect(defaultBundled.exception_correlation.enabled).toBe(false);
   });
 
-  it("equips Sims 4 bundled schema & preset at v18 with per-ext depth, nested unpack, artifact groups, preview extractors, and exception correlation", () => {
+  it("equips Sims 4 bundled schema & preset at v18+ with per-ext depth, nested unpack, artifact groups, preview extractors, and exception correlation", () => {
+    expect(sims4Bundled.schema_version).toBeGreaterThanOrEqual(19);
     for (const target of [sims4Bundled, GAME_ARCHITECTURE_PRESETS.sims4]) {
-      expect(target.schema_version).toBe(18);
+      expect(target.schema_version).toBeGreaterThanOrEqual(18);
       expect(target.constraints?.max_nested_archive_depth).toBe(2);
       expect(target.constraints?.max_depth_by_extension).toEqual({
         ".ts4script": 1,

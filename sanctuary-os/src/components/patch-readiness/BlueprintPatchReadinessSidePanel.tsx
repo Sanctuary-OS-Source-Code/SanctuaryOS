@@ -320,6 +320,23 @@ export function BlueprintPatchReadinessSidePanel({
           ]
         : [];
 
+  const showCloneActions = Boolean(
+    isDesktop() &&
+      activeReport &&
+      activeReport.blockingMods.length + activeReport.updatableMods.length > 0 &&
+      activeReport.readyMods.length > 0
+  );
+  const showSwitchVersionAction = Boolean(
+    activeReport &&
+      activeReport.verdict === "safe" &&
+      readiness.targetVersion &&
+      readiness.targetVersion !== readiness.currentVersion
+  );
+  const heroActionCount =
+    (guidedQueue.length > 0 ? 1 : 0) +
+    (showCloneActions ? 2 : 0) +
+    (showSwitchVersionAction ? 1 : 0);
+
   return (
     <SidePanel
       isOpen={isOpen}
@@ -333,16 +350,33 @@ export function BlueprintPatchReadinessSidePanel({
       iconColorClass="text-[var(--accent)]"
       widthClass="w-[92vw] md:w-[780px]"
       headerActions={
-        onOpenFullTool ? (
+        onOpenFullTool ||
+        (isDesktop() &&
+          activeGameSchema?.features?.has_saves !== false &&
+          onNavigateView) ? (
           <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_open_in_new", "open_in_new")}
-              tooltip={t("patch_sim_open_matrix", "Open Full Patch Readiness Tool")}
-              onClick={() => {
-                onClose();
-                onOpenFullTool();
-              }}
-            />
+            {isDesktop() &&
+              activeGameSchema?.features?.has_saves !== false &&
+              onNavigateView && (
+                <PanelHeaderButton
+                  icon={t("icon_history", "history")}
+                  tooltip={t("patch_sim_btn_open_backups", "Seal {Backups}")}
+                  onClick={() => {
+                    onClose();
+                    onNavigateView("backups");
+                  }}
+                />
+              )}
+            {onOpenFullTool && (
+              <PanelHeaderButton
+                icon={t("icon_open_in_new", "open_in_new")}
+                tooltip={t("patch_sim_open_matrix", "Open Full Patch Readiness Tool")}
+                onClick={() => {
+                  onClose();
+                  onOpenFullTool();
+                }}
+              />
+            )}
           </PanelHeaderGroup>
         ) : undefined
       }
@@ -446,69 +480,80 @@ export function BlueprintPatchReadinessSidePanel({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2 ml-auto pt-1 w-full">
-                  {guidedQueue.length > 0 && (
-                    <ActionButton
-                      variant="primary"
-                      icon={t("icon_public", "public")}
-                      label={`${t(
-                        "patch_sim_btn_stage_guided",
-                        "Stage Updates"
-                      )} (${guidedQueue.length})`}
-                      onClick={() =>
-                        launchPatchGuidedUpdates(
-                          activeReport.directUpdateMods,
-                          activeGameSchema
-                        )
-                      }
-                    />
-                  )}
-                  {isDesktop() &&
-                    activeReport.blockingMods.length + activeReport.updatableMods.length >
-                      0 &&
-                    activeReport.readyMods.length > 0 && (
+                {heroActionCount > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full">
+                    {guidedQueue.length > 0 && (
                       <ActionButton
-                        variant={clonedNameFeedback ? "success" : "glass"}
-                        icon={
-                          clonedNameFeedback
-                            ? t("icon_check_circle", "check_circle")
-                            : t("icon_content_copy", "content_copy")
+                        variant="primary"
+                        icon={t("icon_public", "public")}
+                        label={`${t(
+                          "patch_sim_btn_stage_guided",
+                          "Stage Updates"
+                        )} (${guidedQueue.length})`}
+                        onClick={() =>
+                          launchPatchGuidedUpdates(
+                            activeReport.directUpdateMods,
+                            activeGameSchema
+                          )
                         }
-                        label={
-                          clonedNameFeedback
-                            ? t("patch_sim_cloned_short", "Cloned!")
-                            : t("patch_sim_btn_clone_ready", "Clone Ready {Blueprint}")
-                        }
-                        onClick={() => {
-                          const res = clonePatchReadyBlueprint(
-                            activeReport,
-                            readiness.targetVersion,
-                            activeGameSchema,
-                            t
-                          );
-                          if (res) {
-                            setClonedNameFeedback(res.newName);
-                            setTimeout(() => setClonedNameFeedback(null), 3000);
+                        className={`w-full justify-center ${
+                          heroActionCount % 2 === 1 ? "sm:col-span-2" : ""
+                        }`}
+                      />
+                    )}
+                    {showCloneActions && (
+                      <>
+                        <ActionButton
+                          variant={clonedNameFeedback ? "success" : "glass"}
+                          icon={
+                            clonedNameFeedback
+                              ? t("icon_check_circle", "check_circle")
+                              : t("icon_content_copy", "content_copy")
                           }
-                        }}
-                      />
+                          label={
+                            clonedNameFeedback
+                              ? t("patch_sim_cloned_short", "Cloned!")
+                              : t("patch_sim_btn_clone_ready", "Clone Ready {Blueprint}")
+                          }
+                          onClick={() => {
+                            const res = clonePatchReadyBlueprint(
+                              activeReport,
+                              readiness.targetVersion,
+                              activeGameSchema,
+                              t
+                            );
+                            if (res) {
+                              setClonedNameFeedback(res.newName);
+                              setTimeout(() => setClonedNameFeedback(null), 3000);
+                            }
+                          }}
+                          className="w-full justify-center"
+                        />
+                        <ActionButton
+                          variant="glass"
+                          icon={t("icon_lock", "lock")}
+                          label={t(
+                            "patch_sim_btn_fire_drill_save_clone",
+                            "Fire Drill Clone (Save-Locked)"
+                          )}
+                          onClick={() => {
+                            const res = clonePatchReadyBlueprint(
+                              activeReport,
+                              readiness.targetVersion,
+                              activeGameSchema,
+                              t,
+                              { lockSaves: true, cloneSaves: true }
+                            );
+                            if (res) {
+                              setClonedNameFeedback(res.newName);
+                              setTimeout(() => setClonedNameFeedback(null), 3000);
+                            }
+                          }}
+                          className="w-full justify-center"
+                        />
+                      </>
                     )}
-                  {isDesktop() &&
-                    activeGameSchema?.features?.has_saves !== false &&
-                    onNavigateView && (
-                      <ActionButton
-                        variant="glass"
-                        icon={t("icon_history", "history")}
-                        label={t("patch_sim_btn_open_backups", "Seal {Backups}")}
-                        onClick={() => {
-                          onClose();
-                          onNavigateView("backups");
-                        }}
-                      />
-                    )}
-                  {activeReport.verdict === "safe" &&
-                    readiness.targetVersion &&
-                    readiness.targetVersion !== readiness.currentVersion && (
+                    {showSwitchVersionAction && (
                       <ActionButton
                         variant="primary"
                         icon={t("icon_check_circle", "check_circle")}
@@ -517,9 +562,15 @@ export function BlueprintPatchReadinessSidePanel({
                           "Switch Active Version to"
                         )} v${readiness.targetVersion}`}
                         onClick={() => setSelectedVersion(readiness.targetVersion)}
+                        className={`w-full justify-center ${
+                          heroActionCount % 2 === 1 && guidedQueue.length === 0
+                            ? "sm:col-span-2"
+                            : ""
+                        }`}
                       />
                     )}
-                </div>
+                  </div>
+                )}
               </div>
             </SidePanelHeroCard>
 

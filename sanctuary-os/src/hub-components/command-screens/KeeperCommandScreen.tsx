@@ -80,6 +80,7 @@ interface KeeperCommandSnapshot {
   };
   broadcasts: any[];
   urgentBroadcast: any | null;
+  hasActiveUrgentAlert?: boolean;
   spokeNodes: any[];
   recentPartnerApps: any[];
   recentSupport: any[];
@@ -229,7 +230,8 @@ export function KeeperCommandScreen({
     };
 
     const broadcasts = (broadcastsRes?.data || []).filter(matchesKeeperAudience).slice(0, 3);
-    let urgentBroadcast = (urgentRes?.data || []).find(matchesKeeperAudience) || null;
+    const activeUrgentBroadcast = (urgentRes?.data || []).find(matchesKeeperAudience) || null;
+    let urgentBroadcast = activeUrgentBroadcast;
     const dismissedAlertId = sessionStorage.getItem("dismissedAlertId");
     if (urgentBroadcast && String(urgentBroadcast.id) === dismissedAlertId) {
       urgentBroadcast = null;
@@ -282,6 +284,7 @@ export function KeeperCommandScreen({
       },
       broadcasts,
       urgentBroadcast,
+      hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       spokeNodes: spokeNodes.slice(0, 3),
       recentPartnerApps: openPartnerApps.slice(0, 3),
       recentSupport: openSupportQueue.slice(0, 3),
@@ -334,7 +337,16 @@ export function KeeperCommandScreen({
           <AlertStatTile
             broadcast={urgentBroadcast}
             active={true}
-            onClick={() => setIsAlertsOpen(true)}
+            onClick={() =>
+              setViewingPost({
+                ...urgentBroadcast,
+                content: urgentBroadcast.message || urgentBroadcast.content,
+                mason_id: "system",
+                views: 0,
+                likes: 0,
+                replies: 0,
+              })
+            }
           />
         ) : (
           <DashboardStatTile
@@ -799,14 +811,18 @@ export function KeeperCommandScreen({
             onClick={() => setTab("heuristics")}
           />
           <CommandScreenQuickLink
-            icon={t("icon_campaign", "campaign")}
+            icon={
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_campaign", "campaign")
+            }
             title={t("sanctuary_alerts", "Sanctuary Alerts")}
             subtitle={
-              urgentBroadcast
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
                 ? t("urgent_alert_active", "Urgent Alert Active")
                 : t("view_active_advisories", "View Platform Advisories")
             }
-            isAlert={Boolean(urgentBroadcast)}
+            isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
             onClick={() => setIsAlertsOpen(true)}
           />
         </CommandScreenSidebar>

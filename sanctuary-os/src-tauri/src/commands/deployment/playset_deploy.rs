@@ -1534,6 +1534,11 @@ pub fn wipe_symlinks_sync(game_schema: &Option<crate::schema::GameSchema>) -> Re
             &mods_dir,
             true,
         );
+        let _ = super::blueprint_saves::restore_unlocked_baseline_if_active(
+            &config.vault_path,
+            &docs_root,
+            game_schema,
+        );
         return Ok("No Mods folder".into());
     }
     let before_entries = std::fs::read_dir(&mods_dir)
@@ -1547,6 +1552,11 @@ pub fn wipe_symlinks_sync(game_schema: &Option<crate::schema::GameSchema>) -> Re
         &docs_root,
         &mods_dir,
         true,
+    );
+    let _ = super::blueprint_saves::restore_unlocked_baseline_if_active(
+        &config.vault_path,
+        &docs_root,
+        game_schema,
     );
     let after_entries = std::fs::read_dir(&mods_dir)
         .map(|it| it.filter_map(Result::ok).count())

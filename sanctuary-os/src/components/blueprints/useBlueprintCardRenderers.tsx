@@ -513,6 +513,18 @@ export function useBlueprintCardRenderers({
                 <span>{t("pipeline_badge_in_pipeline", "In Pipeline")}</span>
               </div>
             )}
+            {set?.lockSavesToBlueprint === true && (
+              <div className={`${VAULT_CHIP_CLASS} text-[var(--warning)]`}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_lock", "lock")}
+                </span>
+                <span>
+                  {Number(set?.lockedSaveCount || 0) > 0
+                    ? `${t("bp_badge_save_locked", "Save-Locked")} (${set.lockedSaveCount})`
+                    : t("bp_badge_save_locked", "Save-Locked")}
+                </span>
+              </div>
+            )}
           </div>
         }
         actions={

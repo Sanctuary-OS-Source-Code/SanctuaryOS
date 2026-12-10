@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import {
   SupportTicketCard,
   sortTicketsPriorityFirst,
+  sortTicketsLatestUpdated,
   TicketSupporterFallback,
 } from "../components/universal/SupportTicketCard";
 import {
@@ -40,6 +41,9 @@ interface CitizenTicketsProps {
   externalFilter?: "all" | "open" | "pending" | "closed";
   onCountChange?: (count: number) => void;
   spokeId?: string;
+  limit?: number;
+  leadingCard?: React.ReactNode;
+  sortBy?: "latest_updated" | "priority";
 }
 
 export default function CitizenTickets({
@@ -55,6 +59,9 @@ export default function CitizenTickets({
   externalFilter,
   onCountChange,
   spokeId,
+  limit,
+  leadingCard,
+  sortBy = "latest_updated",
 }: CitizenTicketsProps) {
   const { t } = useLexicon();
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
@@ -188,11 +195,21 @@ export default function CitizenTickets({
             : spokeId
               ? (await getSpokeClientById(spokeId)) || supabase
               : supabase;
-        const { data, error } = await client
+        let { data, error } = await client
           .from(tableName)
           .select("*")
           .eq("author_id", userId)
-          .order("created_at", { ascending: false });
+          .order("updated_at", { ascending: false });
+
+        if (error && /updated_at/i.test(String(error.message || ""))) {
+          const fallbackRes = await client
+            .from(tableName)
+            .select("*")
+            .eq("author_id", userId)
+            .order("created_at", { ascending: false });
+          data = fallbackRes.data;
+          error = fallbackRes.error;
+        }
 
         if (!isMounted) return;
         if (data && !error) {
@@ -268,15 +285,23 @@ export default function CitizenTickets({
     return true;
   });
 
-  const sortedTickets = sortTicketsPriorityFirst(filteredTickets, (tk) =>
-    !tk.author_id || tk.author_id === userId ? supporterFallback : undefined
-  );
+  const sortedTickets =
+    sortBy === "priority"
+      ? sortTicketsPriorityFirst(filteredTickets, (tk) =>
+          !tk.author_id || tk.author_id === userId ? supporterFallback : undefined
+        )
+      : sortTicketsLatestUpdated(filteredTickets);
+
+  const visibleTickets =
+    typeof limit === "number" && limit > 0
+      ? sortedTickets.slice(0, limit)
+      : sortedTickets;
 
   const gridClassName = isSidePanel
-    ? "w-full grid grid-cols-1 sm:grid-cols-2 gap-5 content-start items-start auto-rows-max relative z-10"
+    ? "w-full grid grid-cols-1 sm:grid-cols-2 gap-4 content-start items-start auto-rows-max relative z-10"
     : embedded
-      ? "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 content-start items-start auto-rows-max relative z-10"
-      : "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 px-6 md:px-8 pb-20 content-start items-start auto-rows-max";
+      ? "w-full grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 content-start items-start auto-rows-max relative z-10"
+      : "w-full grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 px-6 md:px-8 pb-20 content-start items-start auto-rows-max";
 
   return (
     <div className={`flex flex-col w-full text-[var(--text)] ${isFlush ? "" : "min-h-full"}`}>
@@ -327,18 +352,25 @@ export default function CitizenTickets({
       )}
 
       <div className={gridClassName}>
+        {leadingCard}
         {isLoading ? (
           <EmptyState
             icon={t("icon_sync", "sync")}
             title={t("ui_btn_processing", "Processing...")}
-            className="col-span-full"
+            className={leadingCard ? "" : "col-span-full"}
           />
-        ) : sortedTickets.length === 0 ? (
-          <div className="col-span-full">
-            <EmptyState icon={t("icon_receipt_long", "receipt_long")} title={t("ticket_no_tickets", "No Active Tickets Found")} className={`col-span-full ${isFlush ? "py-10" : "py-16"}`} />
-          </div>
+        ) : visibleTickets.length === 0 ? (
+          leadingCard && !(Boolean(effectiveSearch) || effectiveFilter !== "all") ? null : (
+            <div className={leadingCard ? "" : "col-span-full"}>
+              <EmptyState
+                icon={t("icon_receipt_long", "receipt_long")}
+                title={t("ticket_no_tickets", "No Active Tickets Found")}
+                className={leadingCard ? "py-8" : `col-span-full ${isFlush ? "py-10" : "py-16"}`}
+              />
+            </div>
+          )
         ) : (
-          sortedTickets.map((ticket) => {
+          visibleTickets.map((ticket) => {
             const rawTargetModId = String(
               (ticket as any).target_mod_id || ticket.metadata?.target_mod_id || ""
             ).trim();

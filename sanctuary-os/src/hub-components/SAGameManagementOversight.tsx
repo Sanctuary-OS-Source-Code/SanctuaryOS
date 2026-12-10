@@ -378,10 +378,11 @@ export function GameManagementOversight() {
 
   const renderVersionLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_gamepad", "gamepad")}
       badgeLabel={t("sa_game_versions", "Game Versions")}
       overline={t("sa_game_versions", "Game Versions")}
@@ -400,10 +401,11 @@ export function GameManagementOversight() {
 
   const renderDlcLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--success)"
-      iconColorClass="text-[var(--success)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_extension", "extension")}
       badgeLabel={t("dlc_registry", "DLC Registry")}
       overline={t("dlc_registry", "DLC Registry")}
@@ -422,10 +424,11 @@ export function GameManagementOversight() {
 
   const renderCategoryLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_category", "category")}
       badgeLabel={t("categories", "Categories")}
       overline={t("categories", "Categories")}
@@ -444,7 +447,8 @@ export function GameManagementOversight() {
 
   const renderSeedCategoriesCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_auto_fix_high", "auto_fix_high")}
       accentVar="var(--warning)"
       iconColorClass="text-[var(--warning)]"

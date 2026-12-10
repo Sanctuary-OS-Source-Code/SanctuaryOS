@@ -248,6 +248,7 @@ pub async fn sync_mason_supporter_bridge(
     }
 
     let client = Client::builder()
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .user_agent("SanctuaryOS/0.6")
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))

@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { supabase, supabaseAuth, getActiveGameClient } from "../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getActiveGameClient,
+  isStandaloneFork,
+  isStandaloneOrExternalActive,
+} from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import {
   CustomDropdown,
@@ -73,9 +79,14 @@ export default function SupportHub({
   const isScanning = useModalStore((state: any) => state.isScanning || state.isSilentScanning);
 
   const isOpen = useModalStore((state: any) => state.isSupportPanelOpen);
-  const onClose = () => useModalStore.getState().setIsSupportPanelOpen(false);
+  const supportPanelStream = useModalStore((state: any) => state.supportPanelStream);
+  const onClose = () => {
+    useModalStore.getState().setSupportPanelStream(null);
+    useModalStore.getState().setIsSupportPanelOpen(false);
+  };
 
   const isWebHub = !isDesktop() && isRootDomain();
+  const isExternalAirgap = isStandaloneFork || isStandaloneOrExternalActive();
   const hasLoadedSpoke = Boolean(
     activeWorkspaceId &&
       activeWorkspaceId !== "default_workspace" &&
@@ -83,9 +94,12 @@ export default function SupportHub({
       !isWebHub &&
       getActiveGameClient()
   );
-  const [supportStream, setSupportStream] = useState<"community" | "os_bug">(() =>
-    hasLoadedSpoke ? "community" : "os_bug"
-  );
+  const [supportStream, setSupportStream] = useState<"community" | "os_bug">(() => {
+    if (isExternalAirgap) return "community";
+    if (supportPanelStream === "os_bug") return "os_bug";
+    if (supportPanelStream === "community" && hasLoadedSpoke) return "community";
+    return hasLoadedSpoke ? "community" : "os_bug";
+  });
   const [osPlatform, setOsPlatform] = useState<"Desktop App" | "Website" | "Mobile PWA">(() =>
     isDesktop()
       ? "Desktop App"
@@ -151,6 +165,19 @@ export default function SupportHub({
       window.removeEventListener("sanctuary-compliance-updated", onComplianceUpdated);
     };
   }, [isOpen, modList, activeSet]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isExternalAirgap) {
+      setSupportStream("community");
+      return;
+    }
+    if (supportPanelStream === "os_bug") {
+      setSupportStream("os_bug");
+    } else if (supportPanelStream === "community" && hasLoadedSpoke) {
+      setSupportStream("community");
+    }
+  }, [isOpen, supportPanelStream, hasLoadedSpoke, isExternalAirgap]);
 
   useEffect(() => {
     if (!hasLoadedSpoke && supportStream === "community") {
@@ -564,7 +591,7 @@ export default function SupportHub({
   }, [isOpen, buildLiveTelemetryBundle]);
 
   const submitTicket = async () => {
-    if (supportStream === "os_bug") {
+    if (supportStream === "os_bug" && !isExternalAirgap) {
       if (!title.trim() || !description.trim()) {
         return setError(t("support_error_fields", "Please fill out all required fields."));
       }
@@ -1230,7 +1257,7 @@ export default function SupportHub({
             </div>
           </SidePanelHeroCard>
 
-          {hasLoadedSpoke && (
+          {hasLoadedSpoke && !isExternalAirgap && (
             <SidePanelFilterBar className="sm:grid-cols-2 gap-3">
               <DashboardStatTile
                 variant="filter"

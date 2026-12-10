@@ -3,6 +3,9 @@ import { getModIcon, countBlueprintArtifacts } from "../../shared";
 import { useModalStore } from "../../store/modalStore";
 import { isDesktop } from "../../utils/envUtils";
 import { isRootDomain } from "../../utils/routingUtils";
+import { useStore } from "../../store";
+import { canAccessArchitectTab, canAccessOversightTab } from "../../utils/roleScopes";
+import { isStandaloneOrExternalActive } from "../../supabase";
 import {
   CommandItem,
   cleanNavLabel,
@@ -68,6 +71,7 @@ export function useCommandPaletteItems({
   navigateToVaultSubTab,
   openConfigInWorkbench,
 }: any) {
+  const userRoleScopes = useStore((s) => s.userRoleScopes);
   const allItems = useMemo<CommandItem[]>(() => {
     if (!isOpen) return [];
     const items: CommandItem[] = [];
@@ -386,7 +390,7 @@ export function useCommandPaletteItems({
           { id: "nexus_reports", label: cleanNavLabel(t("stat_bugs", "Reports"), "Reports"), icon: t("icon_flag", "flag"), kw: "reports flags moderation" },
           { id: "support_tickets", label: cleanNavLabel(t("wf_tab_tickets", "Support"), "Support"), icon: t("icon_local_activity", "local_activity"), kw: "support tickets help" },
         ];
-        for (const sub of architectSubsections) {
+        for (const sub of architectSubsections.filter((s) => canAccessArchitectTab(userRole, userRoleScopes, s.id))) {
           items.push({
             id: `sub_architect_${sub.id}`,
             category: "views",
@@ -431,7 +435,7 @@ export function useCommandPaletteItems({
           { id: "game_versions", label: cleanNavLabel(t("tab_game_versions", "Management"), "Management"), icon: t("icon_settings", "settings"), kw: "game versions management" },
           { id: "audit_logs", label: cleanNavLabel(t("tab_audit", "Logs"), "Logs"), icon: t("icon_history", "history"), kw: "audit logs history" },
         ];
-        for (const sub of oversightSubsections) {
+        for (const sub of oversightSubsections.filter((s) => canAccessOversightTab(userRole, userRoleScopes, s.id))) {
           items.push({
             id: `sub_oversight_${sub.id}`,
             category: "views",
@@ -496,8 +500,8 @@ export function useCommandPaletteItems({
       }
     }
 
-    // Keepers Core & Subsections
-    if (["core_dev", "admin", "keeper"].includes(osRole)) {
+    // Keepers Core & Subsections (Hidden when running inside Standalone or External Airgap Mode)
+    if (!isStandaloneOrExternalActive() && ["core_dev", "admin", "keeper"].includes(osRole)) {
       const keepersTitle = t("sidebar_keepers_core", "Keepers Core");
       items.push({
         id: "view_keepers_core",
@@ -1662,6 +1666,7 @@ export function useCommandPaletteItems({
     masonsRegistry,
     workbenchPaths,
     userRole,
+    userRoleScopes,
     osRole,
     isConfigured,
     activeGameSchema,

@@ -33,8 +33,10 @@ import { AuditLogViewer } from "../side-panels/SAAuditLogViewer";
 import { DEFAULT_SCHEMA_CACHE_KEY } from "../utils/bundledSchemas";
 import { postDevCoreAssetSync } from "../utils/devAssetSync";
 import { maskEmailsInText } from "../utils/sanctuaryEmailTemplates";
+import { resolveEffectiveLaunchStage } from "../utils/roleScopes";
 
 import { ActiveGamesSidePanels } from "./active-games/ActiveGamesSidePanels";
+import { fetchSpokeComplianceInfractions } from "../utils/spokeInfractionsClient";
 const MINT_SPOKE_TOKEN_SQL = "SELECT public.mint_spoke_gateway_token();";
 
 export default function KeepersActiveGames({
@@ -46,6 +48,8 @@ export default function KeepersActiveGames({
   const pushStatus = useStore((state: any) => state.pushStatus);
   const [games, setGames] = useState<any[]>([]);
   const [overdueDmcaBySpoke, setOverdueDmcaBySpoke] = useState<Record<string, number>>({});
+  const [openInfractionsBySpoke, setOpenInfractionsBySpoke] = useState<Record<string, number>>({});
+  const [strikesBySpoke, setStrikesBySpoke] = useState<Record<string, number>>({});
   const [partnerApps, setPartnerApps] = useState<any[]>([]);
   const [selectedPartnerApp, setSelectedPartnerApp] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,6 +77,8 @@ export default function KeepersActiveGames({
   const [severConfirmText, setSeverConfirmText] = useState("");
   const [confirmSever, setConfirmSever] = useState(false);
   const [isSevering, setIsSevering] = useState(false);
+  const [partnerGovGame, setPartnerGovGame] = useState<any | null>(null);
+  const [updatingPartnerStage, setUpdatingPartnerStage] = useState(false);
   const severArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [formData, setFormData] = useState({
     id: "",
@@ -210,28 +216,34 @@ export default function KeepersActiveGames({
 
   const fetchGames = async () => {
     setLoading(true);
-    const [{ data, error }, { data: appsData }, credsMetaRes, dmcaMetaRes] = await Promise.all([
-      supabaseAuth
-        .from("sanctuary_games")
-        .select(
-          "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only"
-        )
-        .order("created_at", { ascending: false }),
-      supabaseAuth
-        .from("keeper_tickets")
-        .select("*")
-        .eq("ticket_type", "Partner Spoke Application")
-        .order("created_at", { ascending: false }),
-      supabaseAuth.functions
-        .invoke("game-gateway", { body: { action: "keeper_list_spoke_credentials_meta" } })
-        .catch(() => ({ data: null, error: null })),
-      supabaseAuth.functions
-        .invoke("game-gateway", { body: { action: "list_spoke_dmca_notices", payload: {} } })
-        .catch(() => ({ data: null, error: null })),
-    ]);
+    const [{ data, error }, { data: appsData }, credsMetaRes, dmcaMetaRes, infractionsRes] =
+      await Promise.all([
+        supabaseAuth
+          .from("sanctuary_games")
+          .select(
+            "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage"
+          )
+          .order("created_at", { ascending: false }),
+        supabaseAuth
+          .from("keeper_tickets")
+          .select("*")
+          .eq("ticket_type", "Partner Spoke Application")
+          .order("created_at", { ascending: false }),
+        supabaseAuth.functions
+          .invoke("game-gateway", { body: { action: "keeper_list_spoke_credentials_meta" } })
+          .catch(() => ({ data: null, error: null })),
+        supabaseAuth.functions
+          .invoke("game-gateway", { body: { action: "list_spoke_dmca_notices", payload: {} } })
+          .catch(() => ({ data: null, error: null })),
+        fetchSpokeComplianceInfractions({ isKeepersHub: true }).catch(() => null),
+      ]);
     const credMap: Record<string, any> = credsMetaRes?.data?.credentials || {};
     if (dmcaMetaRes?.data?.overdue_spoke_counts) {
       setOverdueDmcaBySpoke(dmcaMetaRes.data.overdue_spoke_counts);
+    }
+    if (infractionsRes) {
+      setOpenInfractionsBySpoke(infractionsRes.openCountsBySpoke || {});
+      setStrikesBySpoke(infractionsRes.strikeCountsBySpoke || {});
     }
     if (!error && data) {
       setGames(
@@ -591,6 +603,72 @@ export default function KeepersActiveGames({
     await syncGameDatabases();
   };
 
+  const handleUpdatePartnerSpokeStage = async (
+    game: any,
+    nextStage: "live" | "staff_testing" | "hidden",
+    reason?: string
+  ) => {
+    if (!game?.id) return;
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) {
+      pushStatus(
+        t("spoke_launch_stage_reason_req", "A reason is required to change Community Launch Stage."),
+        "warning"
+      );
+      return;
+    }
+    setUpdatingPartnerStage(true);
+    try {
+      const res: any = await (supabase as any).rpc("secure_keeper_update_partner_spoke_stage", {
+        p_payload: {
+          game_id: game.id,
+          launch_stage: nextStage,
+          reason: cleanReason,
+        },
+      });
+      const errMsg = res?.error?.message || res?.data?.error;
+      if (errMsg) throw new Error(errMsg);
+      logArchitectAction(
+        `Updated Partner Spoke Launch Stage (${nextStage})`,
+        "sanctuary_games",
+        game.name,
+        cleanReason,
+        "Keeper Hub",
+        true,
+        {
+          launch_stage: {
+            from: resolveEffectiveLaunchStage(game),
+            to: nextStage,
+          },
+        }
+      );
+      setPartnerGovGame((prev: any) =>
+        prev?.id === game.id
+          ? { ...prev, launch_stage: nextStage, is_active: nextStage !== "hidden", is_keepers_only: false }
+          : prev
+      );
+      useStore
+        .getState()
+        .pushStatus(
+          nextStage === "hidden"
+            ? t("keeper_spoke_hidden_toast", "Partner Spoke hidden from Hub directory.")
+            : nextStage === "staff_testing"
+              ? t("spoke_launch_stage_testing_toast", "Community Spoke set to Pre-Launch Staff Testing (Architect+ only).")
+              : t("spoke_launch_stage_live_toast", "Community Spoke is now LIVE for all Citizens."),
+          "info"
+        );
+      await fetchGames();
+      await syncGameDatabases();
+    } catch (err: any) {
+      pushStatus(
+        err?.message || t("spoke_launch_stage_failed", "Failed to update launch stage"),
+        "error"
+      );
+    } finally {
+      setUpdatingPartnerStage(false);
+    }
+  };
+
   const openSeverSpokePanel = (game: any, prefilledReason?: string) => {
     if (severArmTimerRef.current) clearTimeout(severArmTimerRef.current);
     setConfirmSever(false);
@@ -641,6 +719,7 @@ export default function KeepersActiveGames({
       setSeverConfirmText("");
       setSeverReason("");
       setSeverTargetGame(null);
+      setPartnerGovGame(null);
       await fetchGames();
       await syncGameDatabases();
     } catch (err: any) {
@@ -864,7 +943,8 @@ export default function KeepersActiveGames({
   const renderGameCard = (game: any) => {
     const isActive = game.is_active !== false;
     const isKeepersOnly = game.is_keepers_only === true;
-    const isLivePartnerSpoke = !isKeepersOnly && isActive && Boolean(game.supabase_url);
+    const effectiveStage = resolveEffectiveLaunchStage(game);
+    const isPartnerSpoke = !isKeepersOnly && effectiveStage !== "keepers_only" && Boolean(game.supabase_url);
     const openEditGame = () => {
       setHandshakeStatus(null);
       setFormData({
@@ -885,33 +965,51 @@ export default function KeepersActiveGames({
       <UniversalCard
         key={game.id}
         onClick={() => {
-          if (isLivePartnerSpoke) {
-            openSeverSpokePanel(game);
+          if (isPartnerSpoke) {
+            setPartnerGovGame(game);
           } else {
             openEditGame();
           }
         }}
         onContextMenu={(e) => {
           openSanctuaryContextMenu(e, [
-            ...(!isLivePartnerSpoke
+            ...(isPartnerSpoke
               ? [
+                  {
+                    label: t("keeper_partner_spoke_gov_title", "Partner Spoke Governance"),
+                    icon: t("icon_dns", "dns"),
+                    onClick: () => setPartnerGovGame(game),
+                  },
+                  {
+                    label:
+                      effectiveStage === "hidden"
+                        ? t("launch_stage_live_short", "Live Public Spoke")
+                        : t("launch_stage_hidden_short", "Hidden / Unlisted"),
+                    icon:
+                      effectiveStage === "hidden"
+                        ? t("icon_visibility", "visibility")
+                        : t("icon_visibility_off", "visibility_off"),
+                    onClick: () =>
+                      setPartnerGovGame({
+                        ...game,
+                        _preselectedStage:
+                          effectiveStage === "hidden" ? "live" : "hidden",
+                      }),
+                  },
+                ]
+              : [
                   {
                     label: t("edit", "Edit"),
                     icon: t("icon_edit", "edit"),
                     onClick: openEditGame,
                   },
-                ]
-              : []),
-            {
-              label: t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)"),
-              icon: isKeepersOnly
-                ? t("icon_visibility", "visibility")
-                : t("icon_visibility_off", "visibility_off"),
-              onClick: () => handleToggleKeepersOnly(game.id, game.name, isKeepersOnly),
-            },
-            ...(isLivePartnerSpoke
-              ? []
-              : [
+                  {
+                    label: t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)"),
+                    icon: isKeepersOnly
+                      ? t("icon_visibility", "visibility")
+                      : t("icon_visibility_off", "visibility_off"),
+                    onClick: () => handleToggleKeepersOnly(game.id, game.name, isKeepersOnly),
+                  },
                   {
                     label: isActive
                       ? t("filter_inactive", "Inactive")
@@ -927,7 +1025,7 @@ export default function KeepersActiveGames({
               icon: t("icon_link_off", "link_off"),
               onClick: () => openSeverSpokePanel(game),
             },
-            ...(!isLivePartnerSpoke
+            ...(!isPartnerSpoke
               ? [
                   {
                     label: t("btn_delete", "{Delete}"),
@@ -985,6 +1083,26 @@ export default function KeepersActiveGames({
                 <span>{t("lex_studio_keepers_only_short", "Keepers Only")}</span>
               </div>
             )}
+            {isPartnerSpoke && effectiveStage === "staff_testing" && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_science", "science")}
+                </span>
+                <span className="text-[var(--warning)]">
+                  {t("launch_stage_staff_testing_short", "Pre-Launch Testing")}
+                </span>
+              </div>
+            )}
+            {isPartnerSpoke && effectiveStage === "hidden" && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                  {t("icon_visibility_off", "visibility_off")}
+                </span>
+                <span className="text-[var(--danger)]">
+                  {t("launch_stage_hidden_short", "Hidden / Unlisted")}
+                </span>
+              </div>
+            )}
             {game.schema_id && (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
@@ -1020,6 +1138,27 @@ export default function KeepersActiveGames({
                 </span>
               </div>
             )}
+            {Number(openInfractionsBySpoke[String(game.id)] || 0) > 0 && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                  {t("icon_gpp_bad", "gpp_bad")}
+                </span>
+                <span className="text-[var(--danger)]">
+                  {`${openInfractionsBySpoke[String(game.id)]} ${t("spoke_open_infractions_chip", "Open Infractions")}`}
+                </span>
+              </div>
+            )}
+            {Number(openInfractionsBySpoke[String(game.id)] || 0) === 0 &&
+              Number(strikesBySpoke[String(game.id)] || 0) > 0 && (
+                <div className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    {t("icon_history", "history")}
+                  </span>
+                  <span className="text-[var(--warning)]">
+                    {`${strikesBySpoke[String(game.id)]} ${t("spoke_recorded_strikes_chip", "Prior Strikes")}`}
+                  </span>
+                </div>
+              )}
           </>
         }
         actions={
@@ -1028,27 +1167,38 @@ export default function KeepersActiveGames({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                handleToggleKeepersOnly(game.id, game.name, isKeepersOnly);
+                if (isPartnerSpoke) {
+                  setPartnerGovGame({
+                    ...game,
+                    _preselectedStage:
+                      effectiveStage === "hidden" ? "live" : "hidden",
+                  });
+                } else {
+                  handleToggleKeepersOnly(game.id, game.name, isKeepersOnly);
+                }
               }}
               className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all glass-surface border hover:scale-110 ${
-                isKeepersOnly
+                isKeepersOnly || (isPartnerSpoke && effectiveStage === "hidden")
                   ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--warning)]"
                   : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--warning)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
               }`}
             >
               <span className="material-symbols-outlined !text-[14px]">
-                {isKeepersOnly
+                {isKeepersOnly || (isPartnerSpoke && effectiveStage === "hidden")
                   ? t("icon_visibility_off", "visibility_off")
                   : t("icon_visibility", "visibility")}
               </span>
               <HoverTooltip
-                title={t(
-                  "spoke_keepers_only_toggle",
-                  "Keepers-Only Spoke (Dev / Test Server)"
-                )}
+                title={
+                  isPartnerSpoke
+                    ? effectiveStage === "hidden"
+                      ? t("keeper_unhide_partner_spoke", "Restore Partner Spoke Visibility")
+                      : t("keeper_hide_partner_spoke", "Hide Partner Spoke from Directory")
+                    : t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)")
+                }
               />
             </button>
-            {isLivePartnerSpoke ? (
+            {isPartnerSpoke ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -1122,8 +1272,8 @@ export default function KeepersActiveGames({
                 : t("oversight_na", "N/A")}
             </span>
             <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-              {isLivePartnerSpoke
-                ? t("wf_card_spoke_sever_short", "Compliance")
+              {isPartnerSpoke
+                ? t("keeper_partner_gov_short", "Governance")
                 : t("icon_edit", "Edit")}{" "}
               <span className="text-base leading-none">&rarr;</span>
             </span>
@@ -1161,10 +1311,11 @@ export default function KeepersActiveGames({
 
   const renderRegisterGameLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_dns", "dns")}
       badgeLabel={t("ui_add_network_node", "Add Network Node")}
       overline={t("keepers_tab_partner_spokes", "Partner Spokes")}
@@ -1880,6 +2031,12 @@ export default function KeepersActiveGames({
         handleRotateGatewayToken={handleRotateGatewayToken}
         isSeverPhraseValid={isSeverPhraseValid}
         handleExecuteSeverCord={handleExecuteSeverCord}
+        partnerGovGame={partnerGovGame}
+        setPartnerGovGame={setPartnerGovGame}
+        updatingPartnerStage={updatingPartnerStage}
+        handleUpdatePartnerSpokeStage={handleUpdatePartnerSpokeStage}
+        openSeverSpokePanel={openSeverSpokePanel}
+        overdueDmcaBySpoke={overdueDmcaBySpoke}
       />
     </ElevatedHubLayout>
   );

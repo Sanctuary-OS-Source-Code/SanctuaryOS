@@ -418,10 +418,16 @@ async function computeDeviceBoundSealSignature(userId: string, issuedAt: number)
 
     if (isDesktop()) {
       const hwid = await getDesktopHardwareId();
-      if (!hwid || hwid === "unknown") return null;
-      const combined = new TextEncoder().encode(`${hwid}:${message}`);
-      const digest = await crypto.subtle.digest("SHA-256", combined);
-      return bufferToBase64Url(digest);
+      if (
+        hwid &&
+        hwid !== "unknown" &&
+        hwid !== "UNKNOWN_HWID" &&
+        hwid !== "WEB_BROWSER_HWID"
+      ) {
+        const combined = new TextEncoder().encode(`${hwid}:${message}`);
+        const digest = await crypto.subtle.digest("SHA-256", combined);
+        return bufferToBase64Url(digest);
+      }
     }
 
     const key = await getOrCreateWebDeviceSealKey();
@@ -497,27 +503,11 @@ export function getCachedMfaSecurityState(userId?: string | null): MfaSecuritySt
   return cachedMfaState;
 }
 
-export function markPasskeySessionVerified(userId?: string | null): void {
+export async function markPasskeySessionVerifiedAsync(userId?: string | null): Promise<void> {
   try {
     purgeLegacyPlaintextPasskeyFlags();
     const resolvedUid = userId || cachedMfaUserId;
     const issuedAt = Date.now();
-
-    if (resolvedUid) {
-      inMemoryVerifiedUserId = resolvedUid;
-      inMemoryVerifiedAt = issuedAt;
-
-      computeDeviceBoundSealSignature(resolvedUid, issuedAt)
-        .then((sig) => {
-          if (sig && typeof sessionStorage !== "undefined") {
-            sessionStorage.setItem(
-              PASSKEY_SEAL_STORAGE_KEY,
-              JSON.stringify({ uid: resolvedUid, iat: issuedAt, sig })
-            );
-          }
-        })
-        .catch(() => {});
-    }
 
     if (cachedMfaState) {
       cachedMfaState = {
@@ -526,7 +516,24 @@ export function markPasskeySessionVerified(userId?: string | null): void {
         currentLevel: "aal2",
       };
     }
+
+    if (resolvedUid) {
+      inMemoryVerifiedUserId = resolvedUid;
+      inMemoryVerifiedAt = issuedAt;
+
+      const sig = await computeDeviceBoundSealSignature(resolvedUid, issuedAt).catch(() => null);
+      if (sig && typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(
+          PASSKEY_SEAL_STORAGE_KEY,
+          JSON.stringify({ uid: resolvedUid, iat: issuedAt, sig })
+        );
+      }
+    }
   } catch {}
+}
+
+export function markPasskeySessionVerified(userId?: string | null): void {
+  void markPasskeySessionVerifiedAsync(userId);
 }
 
 export function clearPasskeySessionVerified(): void {

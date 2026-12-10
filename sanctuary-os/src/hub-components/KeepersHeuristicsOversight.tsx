@@ -667,10 +667,11 @@ export default function KeepersHeuristicsOversight() {
 
   const renderAddHeuristicLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--danger)"
-      iconColorClass="text-[var(--danger)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_shield_lock", "shield_lock")}
       badgeLabel={t("core_os_badge", "Core OS")}
       overline={t("core_heuristics_tab", "Core Heuristics")}

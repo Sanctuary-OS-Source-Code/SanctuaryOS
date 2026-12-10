@@ -814,10 +814,11 @@ export function MasonNexus({
       : getUploadLeadTitle(assetType);
     return (
       <LiquidGlassAlertCard
-        isAlertCard={false}
+        isAlertCard={true}
+        tintedBorder={true}
         icon={t("icon_cloud_upload", "cloud_upload")}
-        accentVar="var(--accent)"
-        iconColorClass="text-[var(--accent)]"
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
         badgeIcon={t("icon_hub", "hub")}
         badgeLabel={t("tab_nexus", "{Nexus}")}
         overline={t("tab_nexus", "{Nexus}")}

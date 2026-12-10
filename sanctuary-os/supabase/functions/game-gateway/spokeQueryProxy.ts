@@ -10,6 +10,10 @@ import {
   STAFF_ONLY_TABLES,
   CREATOR_OR_STAFF_TABLES,
   CITIZEN_TABLES,
+  hasSpokeStaffScope,
+  sanitizeRoleScopesForTarget,
+  assertSpokeStaffMutationScope,
+  syncSpokeOnboardingStaffMembership,
   assertNoOversizedInlineImageBlobs,
   normalizeSpokeTableRow,
   enforceArchitectSubmissionCompliance,
@@ -27,11 +31,13 @@ export async function handleSpokeQueryAction(ctx: {
   isFoundryTestNodeKeeper: boolean;
   callerSpokeProfile: any;
   callerSpokeRole: string;
+  callerRoleScopes?: string[] | null;
   isCallerBanned: boolean;
   isCallerStaff: boolean;
   isCallerCreatorOrStaff: boolean;
   isArchitectOnlyStaff: boolean;
   isOversightOnlyStaff: boolean;
+  supabaseAdmin?: any;
   getCallerOwnedMasonIds: () => Promise<Set<string>>;
   getCallerOwnedModIds: () => Promise<Set<string>>;
   getIsCallerVerifiedMason: () => Promise<boolean>;
@@ -41,8 +47,8 @@ export async function handleSpokeQueryAction(ctx: {
 }): Promise<any> {
   const {
     action, payload, game: _game, gameDb, v_user_id, hubRole, hubCloudPublishingRevoked, isFoundryTestNodeKeeper,
-    callerSpokeProfile, callerSpokeRole, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
-    isArchitectOnlyStaff, isOversightOnlyStaff,
+    callerSpokeProfile, callerSpokeRole, callerRoleScopes = null, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
+    isArchitectOnlyStaff, isOversightOnlyStaff, supabaseAdmin,
     getCallerOwnedMasonIds, getCallerOwnedModIds, getIsCallerVerifiedMason, getCallerStagingOwnerTag,
     assertOwnedCollectionSetId, assertOwnedCreatorChildRow,
   } = ctx;
@@ -78,8 +84,42 @@ export async function handleSpokeQueryAction(ctx: {
               ? payload.selectOpts
               : undefined
 
-            if (cleanTable === 'malware_reports' && !isCallerStaff && hubRole !== 'keeper') {
-              throw new Error('Forbidden: Staff clearance required to view malware reports')
+            if (cleanTable === 'sanctuary_ticket_internal_notes') {
+              if (!isCallerStaff) {
+                throw new Error('Forbidden: Staff clearance required to view internal ticket notes')
+              }
+              const hasSupportScope = hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'support', isFoundryTestNodeKeeper)
+              let q = gameDb.from('sanctuary_ticket_internal_notes').select(selectColumns, selectOpts)
+              q = applySpokeQueryModifiers(q, payload)
+              const res = await q
+              if (res.error) throw res.error
+              if (!hasSupportScope && Array.isArray(res.data) && res.data.length > 0) {
+                const tIds = Array.from(new Set(res.data.map((n: any) => n?.ticket_id).filter(Boolean)))
+                const { data: allowedTickets } = await gameDb
+                  .from('sanctuary_tickets')
+                  .select('id, assigned_to, specialist_ids')
+                  .in('id', tIds)
+                const allowedSet = new Set(
+                  (allowedTickets || [])
+                    .filter((t: any) =>
+                      t?.assigned_to === v_user_id ||
+                      (Array.isArray(t?.specialist_ids) && t.specialist_ids.includes(v_user_id))
+                    )
+                    .map((t: any) => String(t.id))
+                )
+                const filtered = res.data.filter((n: any) => allowedSet.has(String(n?.ticket_id || '')))
+                return { __spoke_query_v1: true, data: filtered, count: filtered.length }
+              }
+              return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            }
+
+            if (cleanTable === 'malware_reports') {
+              if (!isCallerStaff && hubRole !== 'keeper') {
+                throw new Error('Forbidden: Staff clearance required to view malware reports')
+              }
+              if (isOversightOnlyStaff && !hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'malware', isFoundryTestNodeKeeper)) {
+                throw new Error('Forbidden: Missing "malware" role scope to view malware reports')
+              }
             }
 
             if (cleanTable === 'citizen_staging_queue') {
@@ -159,6 +199,7 @@ export async function handleSpokeQueryAction(ctx: {
                 const rows = (Array.isArray(res.data) ? res.data : []).filter((t: any) => {
                   if (!t) return false
                   if (t.author_id === v_user_id || t.assigned_to === v_user_id) return true
+                  if (Array.isArray(t.specialist_ids) && t.specialist_ids.includes(v_user_id)) return true
                   const meta = t.metadata || {}
                   if (meta.target_user_id === v_user_id || meta.target_mason === v_user_id || meta.mason_id === v_user_id) return true
                   if (meta.target_mason && ownedMasons.has(String(meta.target_mason))) return true
@@ -229,10 +270,11 @@ export async function handleSpokeQueryAction(ctx: {
             }
 
             const canReadComplianceTiers =
-              callerSpokeRole === 'oversight' ||
-              callerSpokeRole === 'wayfinder' ||
-              callerSpokeRole === 'admin' ||
-              isFoundryTestNodeKeeper
+              ((callerSpokeRole === 'oversight' &&
+                hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'compliance', isFoundryTestNodeKeeper)) ||
+                callerSpokeRole === 'wayfinder' ||
+                callerSpokeRole === 'admin' ||
+                isFoundryTestNodeKeeper)
 
             let effectiveSelectColumns = selectColumns
             let effectiveSelectOpts = selectOpts
@@ -405,8 +447,8 @@ export async function handleSpokeQueryAction(ctx: {
                 throw new Error('Refusing unfiltered update on profiles')
               }
               if (isArchitectOnlyStaff) {
-                if (rawVals.role !== undefined) {
-                  throw new Error('Forbidden: Architects cannot modify user roles')
+                if (rawVals.role !== undefined || rawVals.role_scopes !== undefined) {
+                  throw new Error('Forbidden: Architects cannot modify user roles or scopes')
                 }
                 delete rawVals.is_banned
                 delete rawVals.blacklist_reason
@@ -414,6 +456,9 @@ export async function handleSpokeQueryAction(ctx: {
                 delete rawVals.comm_blacklist_reason
               }
               if (isOversightOnlyStaff) {
+                if (!hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'identities', isFoundryTestNodeKeeper)) {
+                  throw new Error('Forbidden: Missing "identities" role scope to update profiles')
+                }
                 const requestedRole = rawVals.role !== undefined ? String(rawVals.role || '').trim().toLowerCase() : ''
                 if (requestedRole && ['wayfinder', 'oversight', 'admin', 'core_dev'].includes(requestedRole)) {
                   throw new Error('Forbidden: Oversight cannot promote users to Wayfinder, Oversight, or Admin roles')
@@ -424,10 +469,29 @@ export async function handleSpokeQueryAction(ctx: {
                 )
                 if (
                   Array.isArray(matchedProfiles) &&
-                  matchedProfiles.some((p: any) => ['wayfinder', 'admin'].includes(String(p?.role || '').toLowerCase()))
+                  matchedProfiles.some((p: any) => ['wayfinder', 'oversight', 'admin'].includes(String(p?.role || '').toLowerCase()))
                 ) {
-                  throw new Error('Forbidden: Oversight cannot modify Wayfinder or Admin profiles')
+                  throw new Error('Forbidden: Oversight cannot modify Wayfinder, Oversight, or Admin profiles')
                 }
+                if (rawVals.role_scopes !== undefined) {
+                  const targetRoleForScopes =
+                    requestedRole ||
+                    String((Array.isArray(matchedProfiles) ? matchedProfiles[0]?.role : '') || '').trim().toLowerCase()
+                  if (!['architect', 'senior_architect'].includes(targetRoleForScopes)) {
+                    throw new Error('Forbidden: Oversight can only assign role scopes for Architect tiers')
+                  }
+                  rawVals.role_scopes = sanitizeRoleScopesForTarget(targetRoleForScopes, rawVals.role_scopes)
+                }
+              } else if (rawVals.role_scopes !== undefined) {
+                let effectiveTargetRole = rawVals.role !== undefined ? String(rawVals.role || '').trim().toLowerCase() : ''
+                if (!effectiveTargetRole) {
+                  const { data: matchedProfiles } = await applySpokeQueryFilters(
+                    gameDb.from('profiles').select('id, role'),
+                    payload.filters
+                  )
+                  effectiveTargetRole = String((Array.isArray(matchedProfiles) ? matchedProfiles[0]?.role : '') || '').trim().toLowerCase()
+                }
+                rawVals.role_scopes = sanitizeRoleScopesForTarget(effectiveTargetRole, rawVals.role_scopes)
               }
             }
             let q = gameDb.from('profiles').update(
@@ -447,6 +511,12 @@ export async function handleSpokeQueryAction(ctx: {
             }
             const res = await q
             if (res.error) throw res.error
+            if (rawVals.role !== undefined && supabaseAdmin && _game?.id) {
+              const rowsToSync = Array.isArray(res.data) ? res.data : (res.data ? [res.data] : [])
+              for (const r of rowsToSync) {
+                if (r?.id) await syncSpokeOnboardingStaffMembership(supabaseAdmin, _game.id, r.id, r.role)
+              }
+            }
             return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
           }
 
@@ -543,6 +613,8 @@ export async function handleSpokeQueryAction(ctx: {
                 } else if (cleanTable === 'sanctuary_tickets') {
                   row.author_id = (row.author_id === null || row.metadata?.is_anonymous === true) ? null : v_user_id
                   delete row.assigned_to
+                  delete row.specialist_ids
+                  delete row.escalated_scope
                 } else if (
                   cleanTable === 'content_flags' ||
                   cleanTable === 'nexus_reports' ||
@@ -607,6 +679,36 @@ export async function handleSpokeQueryAction(ctx: {
                 await enforceArchitectSubmissionCompliance(gameDb, cleanTable, row, false)
               }
             } else {
+              if (cleanTable === 'sanctuary_ticket_internal_notes') {
+                const hasSupportScope = hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'support', isFoundryTestNodeKeeper)
+                if (!hasSupportScope) {
+                  for (const row of rows) {
+                    const tId = String(row?.ticket_id || '').trim()
+                    if (!tId) throw new Error('Missing ticket_id for internal note')
+                    const { data: tk } = await gameDb
+                      .from('sanctuary_tickets')
+                      .select('assigned_to, specialist_ids')
+                      .eq('id', tId)
+                      .maybeSingle()
+                    const isSpecialistOrAssigned =
+                      tk?.assigned_to === v_user_id ||
+                      (Array.isArray(tk?.specialist_ids) && tk.specialist_ids.includes(v_user_id))
+                    if (!isSpecialistOrAssigned) {
+                      throw new Error('Forbidden: Missing "support" role scope or specialist assignment on this ticket')
+                    }
+                  }
+                }
+              } else {
+                assertSpokeStaffMutationScope({
+                  table: cleanTable,
+                  callerSpokeRole,
+                  callerRoleScopes,
+                  isFoundryTestNodeKeeper,
+                  isOversightOnlyStaff,
+                  isArchitectOnlyStaff,
+                  values: rows[0],
+                })
+              }
               for (const row of rows) {
                 await enforceArchitectSubmissionCompliance(gameDb, cleanTable, row, true)
               }
@@ -737,6 +839,64 @@ export async function handleSpokeQueryAction(ctx: {
               }
             }
 
+            if (isCallerStaff) {
+              if (cleanTable === 'sanctuary_tickets' || cleanTable === 'sanctuary_ticket_internal_notes') {
+                const hasSupportScope = hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'support', isFoundryTestNodeKeeper)
+                if (!hasSupportScope) {
+                  if (cleanTable === 'sanctuary_tickets') {
+                    const { data: matchedTickets } = await applySpokeQueryFilters(
+                      gameDb.from('sanctuary_tickets').select('id, assigned_to, specialist_ids'),
+                      payload.filters
+                    )
+                    const rows = Array.isArray(matchedTickets) ? matchedTickets : []
+                    const allowed =
+                      rows.length > 0 &&
+                      rows.every(
+                        (t: any) =>
+                          t?.assigned_to === v_user_id ||
+                          (Array.isArray(t?.specialist_ids) && t.specialist_ids.includes(v_user_id))
+                      )
+                    if (!allowed) {
+                      throw new Error('Forbidden: Missing "support" role scope or specialist assignment on this ticket')
+                    }
+                  } else {
+                    const { data: matchedNotes } = await applySpokeQueryFilters(
+                      gameDb.from('sanctuary_ticket_internal_notes').select('id, ticket_id'),
+                      payload.filters
+                    )
+                    const notes = Array.isArray(matchedNotes) ? matchedNotes : []
+                    const tIds = Array.from(new Set(notes.map((n: any) => n?.ticket_id).filter(Boolean)))
+                    const { data: allowedTickets } =
+                      tIds.length > 0
+                        ? await gameDb.from('sanctuary_tickets').select('id, assigned_to, specialist_ids').in('id', tIds)
+                        : { data: [] }
+                    const allowedSet = new Set(
+                      (allowedTickets || [])
+                        .filter(
+                          (t: any) =>
+                            t?.assigned_to === v_user_id ||
+                            (Array.isArray(t?.specialist_ids) && t.specialist_ids.includes(v_user_id))
+                        )
+                        .map((t: any) => String(t.id))
+                    )
+                    if (notes.length === 0 || !notes.every((n: any) => allowedSet.has(String(n?.ticket_id || '')))) {
+                      throw new Error('Forbidden: Missing "support" role scope or specialist assignment on this ticket')
+                    }
+                  }
+                }
+              } else {
+                assertSpokeStaffMutationScope({
+                  table: cleanTable,
+                  callerSpokeRole,
+                  callerRoleScopes,
+                  isFoundryTestNodeKeeper,
+                  isOversightOnlyStaff,
+                  isArchitectOnlyStaff,
+                  values: updateVals,
+                })
+              }
+            }
+
             if (!isCallerStaff) {
               if (cleanTable === 'masons') {
                 delete updateVals.is_verified
@@ -787,6 +947,8 @@ export async function handleSpokeQueryAction(ctx: {
                 delete updateVals.created_at
                 delete updateVals.author_id
                 delete updateVals.assigned_to
+                delete updateVals.specialist_ids
+                delete updateVals.escalated_scope
                 delete updateVals.ticket_type
                 delete updateVals.target_mod_id
                 delete updateVals.target_blueprint_id
@@ -948,7 +1110,7 @@ export async function handleSpokeQueryAction(ctx: {
                   const { data: matchedTickets, error: matchErr } = await applySpokeQueryFilters(
                     gameDb
                       .from('sanctuary_tickets')
-                      .select('id, author_id, assigned_to, target_mod_id, target_blueprint_id, metadata'),
+                      .select('id, author_id, assigned_to, specialist_ids, target_mod_id, target_blueprint_id, metadata'),
                     payload.filters
                   )
                   if (matchErr) throw matchErr
@@ -956,6 +1118,7 @@ export async function handleSpokeQueryAction(ctx: {
                   const isOwnedTicket = (t: any) => {
                     if (!t) return false
                     if (t.author_id === v_user_id || t.assigned_to === v_user_id) return true
+                    if (Array.isArray(t.specialist_ids) && t.specialist_ids.includes(v_user_id)) return true
                     if (t.target_mod_id && ownedModIds.has(String(t.target_mod_id))) return true
                     if (t.target_blueprint_id && ownedBpIds.has(String(t.target_blueprint_id))) return true
                     const meta = t.metadata || {}

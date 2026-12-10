@@ -455,7 +455,7 @@ export default function KeepersComplianceContactView({
     }
 
     return (
-      <div className="flex flex-col gap-10 w-full">
+      <div className="flex flex-col gap-10 pb-16 w-full">
         {dmcaVisible.length > 0 && (
           <div className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
@@ -471,7 +471,7 @@ export default function KeepersComplianceContactView({
               onJump={() => setAllDrawerLane(laneId)}
               jumpTooltip={`${t("view_all", "View All")} (${dmcaVisible.length})`}
             />
-            <div className="grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-6">
+            <HubListGrid isEmpty={false} className="!pb-0">
               <DmcaLaneLeadCard
                 lane={laneId}
                 count={dmcaVisible.length}
@@ -490,7 +490,7 @@ export default function KeepersComplianceContactView({
                   onSelect={setSelectedNotice}
                 />
               ))}
-            </div>
+            </HubListGrid>
           </div>
         )}
 
@@ -505,7 +505,7 @@ export default function KeepersComplianceContactView({
                 "Two-way inbound & outbound correspondence via Sanctuary Foundry Relay"
               )}
             />
-            <HubListGrid isEmpty={false}>
+            <HubListGrid isEmpty={false} className="!pb-0">
               {emailVisible.map(renderEmailThreadCard)}
             </HubListGrid>
           </div>
@@ -522,7 +522,7 @@ export default function KeepersComplianceContactView({
                 "Direct legal, privacy, and human contact dossiers"
               )}
             />
-            <HubListGrid isEmpty={false}>
+            <HubListGrid isEmpty={false} className="!pb-0">
               {contactVisible.map(renderTicketCard)}
             </HubListGrid>
           </div>

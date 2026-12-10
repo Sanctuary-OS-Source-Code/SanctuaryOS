@@ -100,6 +100,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
   const modsPath = useStore((state) => state.modsPath);
   const isAlertsOpen = useStore(state => state.isAlertsOpen);
   const setIsAlertsOpen = useStore(state => state.setIsAlertsOpen);
+  const currentView = useStore(state => state.view);
   const applyConflictOverride = useConflictOverride();
 
   const {
@@ -426,7 +427,17 @@ export const AppModals = React.memo(function AppModals(props: any) {
             <SanctuaryAlertsSidePanel
               isOpen={isAlertsOpen}
               onClose={() => setIsAlertsOpen(false)}
-              audience="Citizens"
+              audience={
+                currentView === "Wayfinder" || currentView === "KeepersCore"
+                  ? "All"
+                  : "Citizens"
+              }
+              tableName={
+                currentView === "Wayfinder" || currentView === "KeepersCore"
+                  ? "keeper_system_broadcasts"
+                  : "system_broadcasts"
+              }
+              wayfinderHubMode={currentView === "Wayfinder"}
             />
           )}
         </Suspense>

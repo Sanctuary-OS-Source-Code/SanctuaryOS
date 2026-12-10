@@ -421,11 +421,45 @@ export default function EmailConversationSidePanel({
                       </div>
                     </div>
 
-                    {(msg.body_text || !(msg.attachments && msg.attachments.length > 0)) && (
-                      <div className="text-xs font-medium text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words px-0.5">
-                        {msg.body_text || t("keepers_email_empty_body", "(No message body)")}
-                      </div>
-                    )}
+                    {(() => {
+                      const rawBody = String(msg.body_text || "").trim();
+                      const isLegacyPlaceholder =
+                        rawBody === "[Inbound Reply Sealed]" ||
+                        rawBody === "[Delivered via Sanctuary Foundry Relay]";
+                      const cleanBody = isLegacyPlaceholder ? "" : rawBody;
+                      const attList = Array.isArray(msg.attachments) ? msg.attachments : [];
+                      const hasInlineImageOnly =
+                        !cleanBody &&
+                        attList.length > 0 &&
+                        attList.every(
+                          (a) =>
+                            Boolean(a.data_url || a.download_url) &&
+                            String(a.content_type || "")
+                              .toLowerCase()
+                              .startsWith("image/")
+                        );
+                      if (hasInlineImageOnly) return null;
+
+                      const fallbackText =
+                        attList.length > 0
+                          ? t(
+                              "keepers_email_attachment_only_body",
+                              "Attachment enclosed (no separate text body)."
+                            )
+                          : t("keepers_email_empty_body", "(No message body)");
+
+                      return (
+                        <div
+                          className={`text-xs font-medium leading-relaxed whitespace-pre-wrap break-words px-0.5 no-text-case ${
+                            cleanBody
+                              ? "text-[var(--text)]"
+                              : "text-[var(--subtext)] italic opacity-80"
+                          }`}
+                        >
+                          {cleanBody || fallbackText}
+                        </div>
+                      );
+                    })()}
 
                     {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                       <div className="flex flex-col gap-2 pt-1">

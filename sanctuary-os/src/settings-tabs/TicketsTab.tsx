@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { useLexicon } from '../LexiconContext';
 import { TabContainer } from './shared';
-import { PanelHeaderGroup, PanelHeaderButton } from '../shared';
+import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import CitizenTickets from '../views/CitizenTickets';
+import CitizenTicketsSidePanel from '../side-panels/CitizenTicketsSidePanel';
 import TicketDossierSidePanel from '../side-panels/TicketDossierSidePanel';
 import { useStore } from '../store';
 import { isDesktop } from '../utils/envUtils';
 import { isRootDomain } from '../utils/routingUtils';
+import { isStandaloneOrExternalActive } from '../supabase';
 
 interface TicketsTabProps {
   searchQuery?: string;
@@ -25,6 +27,11 @@ export default function TicketsTab({
   const activeGameSchema = useStore((state) => state.activeGameSchema);
   const availableWorkspaces = useStore((state) => state.workspaces);
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
+  const [spokeTicketCount, setSpokeTicketCount] = useState<number>(0);
+  const [coreTicketCount, setCoreTicketCount] = useState<number>(0);
+  const [allTicketsDrawerScope, setAllTicketsDrawerScope] = useState<'spoke' | 'core' | null>(
+    null
+  );
 
   const isWebHub = !isDesktop() && isRootDomain();
   const hasLoadedSpoke = Boolean(
@@ -48,22 +55,71 @@ export default function TicketsTab({
     activeWorkspaceId ||
     t('tab_workspace', 'Workspace');
 
-  const handleOpenCoreFeedback = () => {
-    localStorage.setItem('sanctuary_landing_tab', 'support');
-    useStore.getState().setView('landing');
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('sanctuary-landing-tab', { detail: 'support' }));
-    }, 60);
-  };
-
   const handleOpenSpokeTicket = () => {
-    document.dispatchEvent(new CustomEvent('open-support-modal'));
+    document.dispatchEvent(
+      new CustomEvent('open-support-modal', { detail: { stream: 'community' } })
+    );
   };
 
+  const handleOpenCoreTicket = () => {
+    document.dispatchEvent(
+      new CustomEvent('open-support-modal', { detail: { stream: 'os_bug' } })
+    );
+  };
+
+  const isExternalAirgap = isStandaloneOrExternalActive();
   const showSpokeSection =
     hasLoadedSpoke && (scopeFilter === 'all' || scopeFilter === 'spoke');
   const showCoreSection =
-    !hasLoadedSpoke || scopeFilter === 'all' || scopeFilter === 'core';
+    !isExternalAirgap && (!hasLoadedSpoke || scopeFilter === 'all' || scopeFilter === 'core');
+
+  const spokeLeadCard = (
+    <LiquidGlassAlertCard
+      isAlertCard={true}
+      tintedBorder={true}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      icon={t('icon_local_activity', 'local_activity')}
+      badgeIcon={t('icon_confirmation_number', 'confirmation_number')}
+      badgeLabel={`${spokeTicketCount} • ${t('support_tickets', 'Support Tickets')}`}
+      overline={activeSpokeName}
+      title={t('spoke_support_lead_title', 'Community Support Desk')}
+      description={t(
+        'spoke_support_lead_desc',
+        'Submit a community ticket for {mod} troubleshooting, catalog mismatches, or reports, or inspect your full ticket history.'
+      )}
+      actionLabel={t('auto_create', 'Create')}
+      actionIcon={t('icon_add', 'add')}
+      onAction={handleOpenSpokeTicket}
+      secondaryActionLabel={t('view_all', 'View All')}
+      secondaryActionIcon={t('icon_inbox', 'inbox')}
+      onSecondaryAction={() => setAllTicketsDrawerScope('spoke')}
+    />
+  );
+
+  const coreLeadCard = (
+    <LiquidGlassAlertCard
+      isAlertCard={true}
+      tintedBorder={true}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      icon={t('icon_support_agent', 'support_agent')}
+      badgeIcon={t('icon_receipt_long', 'receipt_long')}
+      badgeLabel={`${coreTicketCount} • ${t('support_tickets', 'Support Tickets')}`}
+      overline={t('keepers_title', 'Keepers Core')}
+      title={t('core_support_lead_title', 'Platform Support & Bug Reports')}
+      description={t(
+        'core_support_lead_desc',
+        'Report a Sanctuary OS platform bug directly to Keepers Core, or open the ticket archive to view all past submissions.'
+      )}
+      actionLabel={t('auto_create', 'Create')}
+      actionIcon={t('icon_add', 'add')}
+      onAction={handleOpenCoreTicket}
+      secondaryActionLabel={t('view_all', 'View All')}
+      secondaryActionIcon={t('icon_inbox', 'inbox')}
+      onSecondaryAction={() => setAllTicketsDrawerScope('core')}
+    />
+  );
 
   return (
     <div className="flex flex-col gap-12 w-full pb-32">
@@ -71,16 +127,6 @@ export default function TicketsTab({
         <TabContainer
           title={`${activeSpokeName} • ${t('support_tickets', 'Support Tickets')}`}
           icon={t('icon_local_activity', 'local_activity')}
-          actions={
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t('icon_add_circle', 'add_circle')}
-                tooltip={`${activeSpokeName} • ${t('ticket_new', 'New Ticket')}`}
-                variant="accent"
-                onClick={handleOpenSpokeTicket}
-              />
-            </PanelHeaderGroup>
-          }
         >
           <CitizenTickets
             key={`spoke_tickets_${activeWorkspaceId}`}
@@ -88,6 +134,10 @@ export default function TicketsTab({
             tableName="sanctuary_tickets"
             spokeId={String(activeWorkspaceId)}
             embedded={true}
+            limit={5}
+            sortBy="latest_updated"
+            leadingCard={spokeLeadCard}
+            onCountChange={setSpokeTicketCount}
             externalSearch={searchQuery}
             externalFilter={ticketStatusFilter}
             onSelectTicket={(tk) =>
@@ -102,31 +152,33 @@ export default function TicketsTab({
         <TabContainer
           title={t('landing_feedback_my_tickets_btn', 'My Platform Tickets & Feedback')}
           icon={t('icon_receipt_long', 'receipt_long')}
-          actions={
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t('icon_add_circle', 'add_circle')}
-                tooltip={t('landing_feedback_btn_open', 'Transmit Platform Feedback')}
-                variant="accent"
-                onClick={handleOpenCoreFeedback}
-              />
-            </PanelHeaderGroup>
-          }
         >
           <CitizenTickets
             key="core_tickets"
             userId={userId}
             tableName="keeper_tickets"
             embedded={true}
+            limit={5}
+            sortBy="latest_updated"
+            leadingCard={coreLeadCard}
+            onCountChange={setCoreTicketCount}
             externalSearch={searchQuery}
             externalFilter={ticketStatusFilter}
             onSelectTicket={(tk) =>
               setSelectedTicket({ ...tk, table_name: 'keeper_tickets' })
             }
-            onOpenNewTicket={handleOpenCoreFeedback}
+            onOpenNewTicket={handleOpenCoreTicket}
           />
         </TabContainer>
       )}
+
+      <CitizenTicketsSidePanel
+        isOpen={allTicketsDrawerScope !== null}
+        onClose={() => setAllTicketsDrawerScope(null)}
+        userId={userId}
+        initialScope={allTicketsDrawerScope || 'spoke'}
+        hideRegistryLink={true}
+      />
 
       <TicketDossierSidePanel
         isOpen={!!selectedTicket}

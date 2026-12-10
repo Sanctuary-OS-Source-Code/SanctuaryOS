@@ -922,10 +922,15 @@ pub fn was_recently_saved_by_workbench(path: &str, window_ms: u64) -> bool {
     false
 }
 
+fn sha256_path_key_hex(input: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(input.as_bytes()))
+}
+
 fn get_file_history_dir(app: &tauri::AppHandle, path: &str) -> Option<PathBuf> {
     use tauri::Manager;
     let app_dir = app.path().app_data_dir().ok()?;
-    let path_hash = format!("{:x}", md5::compute(path));
+    let path_hash = sha256_path_key_hex(path);
     Some(app_dir.join("file_history").join(path_hash))
 }
 
@@ -937,7 +942,7 @@ fn get_candidate_history_dirs(app: &tauri::AppHandle, path: &str) -> Vec<PathBuf
     let base = app_dir.join("file_history");
     let mut dirs = Vec::new();
     let mut push_unique = |hash_input: &str| {
-        let h = format!("{:x}", md5::compute(hash_input));
+        let h = sha256_path_key_hex(hash_input);
         let p = base.join(h);
         if !dirs.contains(&p) {
             dirs.push(p);

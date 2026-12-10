@@ -16,6 +16,7 @@ import {
   StatBox,
   EmptyState,
   ActionButton,
+  GlassCheckbox,
   PanelHeaderGroup,
   PanelHeaderButton,
   VAULT_CHIP_CLASS,
@@ -28,6 +29,11 @@ import { useStore } from "../store";
 import { logArchitectAction } from "../lib/audit";
 import TicketDossierSidePanel from "../side-panels/TicketDossierSidePanel";
 import { maskEmailsInText } from "../utils/sanctuaryEmailTemplates";
+import {
+  getScopeMetaForRole,
+  hasStaffScope,
+  sanitizeRoleScopesForRole,
+} from "../utils/roleScopes";
 
 export const ROLES = ["citizen", "mason", "architect", "oversight", "wayfinder"];
 
@@ -157,6 +163,7 @@ export function SharedIdentityEditor({
 }) {
   const { t } = useLexicon();
   const [editRole, setEditRole] = useState("citizen");
+  const [editRoleScopes, setEditRoleScopes] = useState<string[] | null>(null);
   const [isBanned, setIsBanned] = useState(false);
   const [isCommBanned, setIsCommBanned] = useState(false);
   const [editReason, setEditReason] = useState("");
@@ -176,6 +183,8 @@ export function SharedIdentityEditor({
 
   const isOpen = Boolean(profile || mason || isCreateMason);
   const currentUser = useStore((state) => state.session?.user);
+  const callerRole = useStore((state) => state.userRole);
+  const callerRoleScopes = useStore((state) => state.userRoleScopes);
 
   // Ensure profiles & masons are available even when opened standalone (e.g., from Audit Logs)
   useEffect(() => {
@@ -206,6 +215,7 @@ export function SharedIdentityEditor({
       setLinkedProfileId(null);
       setIsMasonVerified(true);
       setEditRole("citizen");
+      setEditRoleScopes(null);
       setIsBanned(false);
       setIsCommBanned(false);
       setEditReason("");
@@ -227,6 +237,9 @@ export function SharedIdentityEditor({
         null;
 
       setEditRole(matchedProfile?.role || (mason.is_verified ? "mason" : "citizen"));
+      setEditRoleScopes(
+        Array.isArray(matchedProfile?.role_scopes) ? matchedProfile.role_scopes : null
+      );
       setIsBanned(Boolean(matchedProfile?.is_banned));
       setIsCommBanned(Boolean(matchedProfile?.is_comm_banned));
       setEditReason(matchedProfile?.blacklist_reason || "");
@@ -236,6 +249,9 @@ export function SharedIdentityEditor({
 
     if (profile) {
       setEditRole(profile.role || "citizen");
+      setEditRoleScopes(
+        Array.isArray(profile.role_scopes) ? profile.role_scopes : null
+      );
       setIsBanned(Boolean(profile.is_banned));
       setIsCommBanned(Boolean(profile.is_comm_banned));
       setEditReason(profile.blacklist_reason || "");
@@ -285,6 +301,9 @@ export function SharedIdentityEditor({
             ? "mason"
             : found.role || "citizen"
         );
+        setEditRoleScopes(
+          Array.isArray(found.role_scopes) ? found.role_scopes : null
+        );
         setIsBanned(Boolean(found.is_banned));
         setIsCommBanned(Boolean(found.is_comm_banned));
         setEditReason(found.blacklist_reason || "");
@@ -302,6 +321,21 @@ export function SharedIdentityEditor({
       effectiveProfile &&
       ["oversight", "wayfinder", "admin"].includes(String(effectiveProfile.role || "").toLowerCase())
   );
+
+  const canEditRoleScopesFor = (roleName: string) => {
+    const clean = String(roleName || "").trim().toLowerCase();
+    if (isKeepers || isLockedStaffProfile) return false;
+    if (!["oversight", "architect", "senior_architect"].includes(clean)) return false;
+    if (isWayfinder) return true;
+    return (
+      ["architect", "senior_architect"].includes(clean) &&
+      hasStaffScope(callerRole, callerRoleScopes, "identities")
+    );
+  };
+  const showRoleScopeGroup = Boolean(
+    effectiveProfile && canEditRoleScopesFor(editRole)
+  );
+  const scopeMetaOptions = getScopeMetaForRole(editRole);
 
   const handleCommitUnified = async () => {
     if (effectiveProfile) {
@@ -478,15 +512,27 @@ export function SharedIdentityEditor({
 
       // 3. Spoke Mode: Save Profile Role & Bans if a profile is selected/active
       if (effectiveProfile?.id && !isLockedStaffProfile) {
+        const sanitizedScopes = sanitizeRoleScopesForRole(
+          targetRoleToApply,
+          editRoleScopes
+        );
+        const updatePayload: Record<string, any> = {
+          role: targetRoleToApply,
+          is_banned: isBanned,
+          is_comm_banned: isCommBanned,
+          blacklist_reason: isBanned ? editReason : null,
+          comm_blacklist_reason: isCommBanned ? editCommReason : null,
+        };
+        if (
+          canEditRoleScopesFor(targetRoleToApply)
+        ) {
+          updatePayload.role_scopes = sanitizedScopes;
+        } else if (["citizen", "mason"].includes(String(targetRoleToApply).toLowerCase())) {
+          updatePayload.role_scopes = null;
+        }
         const res: any = await supabase.rpc("secure_update_spoke_profile", {
           p_target_user_id: effectiveProfile.id,
-          p_updates: {
-            role: targetRoleToApply,
-            is_banned: isBanned,
-            is_comm_banned: isCommBanned,
-            blacklist_reason: isBanned ? editReason : null,
-            comm_blacklist_reason: isCommBanned ? editCommReason : null,
-          },
+          p_updates: updatePayload,
         });
         const rpcErr =
           res.error || (res.data?.error ? new Error(res.data.error) : null);
@@ -750,7 +796,10 @@ export function SharedIdentityEditor({
                           ? ROLES
                           : ["citizen", "mason", "architect"]
                     }
-                    onChange={(newRole: string) => setEditRole(newRole)}
+                    onChange={(newRole: string) => {
+                      setEditRole(newRole);
+                      setEditRoleScopes((prev) => sanitizeRoleScopesForRole(newRole, prev));
+                    }}
                     isBlacklisted={isBanned}
                   />
                 )}
@@ -790,7 +839,7 @@ export function SharedIdentityEditor({
                 />
 
                 {showMasonDetails && (
-                  <div className="grid grid-cols-1 gap-3 pt-1 animate-in fade-in slide-in-from-top-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 animate-in fade-in slide-in-from-top-1">
                     <UniversalInput
                       label={t("mason_name", "{Mason} Name")}
                       value={masonName}
@@ -827,7 +876,112 @@ export function SharedIdentityEditor({
           </div>
         </UniversalGroup>
 
-        {/* SECTION 2: NETWORK RESTRICTIONS (Bans) */}
+        {/* SECTION 1B: DOMAIN ROLE SCOPES (2-COLUMN CAPABILITY CARDS) */}
+        {showRoleScopeGroup && scopeMetaOptions.length > 0 && (
+          <UniversalGroup
+            title={t("identity_role_scopes_label", "Domain Role Scopes")}
+            icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+            headerAction={
+              <span className={VAULT_CHIP_CLASS}>
+                <span>
+                  {!editRoleScopes || editRoleScopes.length === 0
+                    ? t("role_scope_unrestricted", "All Suites")
+                    : `${editRoleScopes.length} ${t("role_scope_selected_suffix", "Assigned")}`}
+                </span>
+              </span>
+            }
+          >
+            <div className="flex flex-col gap-3 w-full">
+              <SidePanelPillToggle
+                label={t("role_scope_full_tier_access", "Full Tier Access (All Suites)")}
+                checked={!editRoleScopes || editRoleScopes.length === 0}
+                onChange={(fullAccess: boolean) => {
+                  if (fullAccess) {
+                    setEditRoleScopes(null);
+                  } else {
+                    setEditRoleScopes([scopeMetaOptions[0].id]);
+                  }
+                }}
+                icon={t("icon_all_inclusive", "all_inclusive")}
+                variant="accent"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+                {scopeMetaOptions.map((scopeItem) => {
+                  const isScopedMode =
+                    Array.isArray(editRoleScopes) && editRoleScopes.length > 0;
+                  const isChecked =
+                    !isScopedMode || editRoleScopes!.includes(scopeItem.id);
+                  return (
+                    <label
+                      key={scopeItem.id}
+                      className={`p-2.5 rounded-xl glass-surface border transition-all flex items-center justify-between gap-2.5 cursor-pointer select-none ${
+                        isChecked
+                          ? "border-[color-mix(in_srgb,var(--accent)_42%,transparent)]"
+                          : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div
+                          className={`w-7 h-7 rounded-lg glass-surface border flex items-center justify-center shrink-0 transition-colors ${
+                            isChecked
+                              ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)]"
+                              : "border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--subtext)]"
+                          }`}
+                        >
+                          <span className="material-symbols-outlined !text-[15px]">
+                            {t(`icon_${scopeItem.icon}`, scopeItem.icon)}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-xs font-bold leading-snug truncate ${
+                            isChecked ? "text-[var(--text)]" : "text-[var(--subtext)]"
+                          }`}
+                        >
+                          {t(scopeItem.key, scopeItem.fallbackLabel)}
+                        </span>
+                      </div>
+                      <GlassCheckbox
+                        checked={isChecked}
+                        variant="accent"
+                        size="sm"
+                        ariaLabel={t(scopeItem.key, scopeItem.fallbackLabel)}
+                        onChange={(nextChecked) => {
+                          if (!isScopedMode) {
+                            if (nextChecked) return;
+                            const remaining = scopeMetaOptions
+                              .map((s) => s.id)
+                              .filter((id) => id !== scopeItem.id);
+                            setEditRoleScopes(
+                              remaining.length > 0 ? remaining : [scopeItem.id]
+                            );
+                            return;
+                          }
+                          const current = new Set(editRoleScopes || []);
+                          if (nextChecked) {
+                            current.add(scopeItem.id);
+                          } else {
+                            current.delete(scopeItem.id);
+                          }
+                          if (
+                            current.size === 0 ||
+                            current.size === scopeMetaOptions.length
+                          ) {
+                            setEditRoleScopes(null);
+                          } else {
+                            setEditRoleScopes(Array.from(current));
+                          }
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </UniversalGroup>
+        )}
+
+        {/* SECTION 2: NETWORK RESTRICTIONS (Compact 2-Column Grid) */}
         {effectiveProfile && !isLockedStaffProfile && (
           <UniversalGroup
             title={t("ui_network_blacklist", "Network Blacklist")}
@@ -837,17 +991,64 @@ export function SharedIdentityEditor({
             }
           >
             <div className="flex flex-col gap-3 w-full">
-              <SidePanelPillToggle
-                label={
-                  isWayfinder
-                    ? t("identities_punitive_upload", "Upload & {Nexus} Ban")
-                    : t("identities_ban", "Restrict Identity")
-                }
-                checked={isBanned}
-                onChange={setIsBanned}
-                icon={t("icon_gavel", "gavel")}
-                variant="danger"
-              />
+              <div
+                className={`grid grid-cols-1 ${
+                  isWayfinder ? "sm:grid-cols-2" : ""
+                } gap-2.5 w-full`}
+              >
+                <label
+                  className={`p-3 rounded-xl glass-surface border transition-all flex items-center justify-between gap-2.5 cursor-pointer select-none ${
+                    isBanned
+                      ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)]"
+                      : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="material-symbols-outlined !text-[16px] text-[var(--danger)] shrink-0">
+                      {t("icon_gavel", "gavel")}
+                    </span>
+                    <span className="text-xs font-bold truncate">
+                      {isWayfinder
+                        ? t("identities_punitive_upload", "Upload & {Nexus} Ban")
+                        : t("identities_ban", "Restrict Identity")}
+                    </span>
+                  </div>
+                  <GlassCheckbox
+                    checked={isBanned}
+                    onChange={setIsBanned}
+                    variant="danger"
+                    size="sm"
+                  />
+                </label>
+
+                {isWayfinder && (
+                  <label
+                    className={`p-3 rounded-xl glass-surface border transition-all flex items-center justify-between gap-2.5 cursor-pointer select-none ${
+                      isCommBanned
+                        ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)]"
+                        : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="material-symbols-outlined !text-[16px] text-[var(--danger)] shrink-0">
+                        {t("icon_speaker_notes_off", "speaker_notes_off")}
+                      </span>
+                      <span className="text-xs font-bold truncate">
+                        {t(
+                          "identities_punitive_comm",
+                          "Communications Restriction"
+                        )}
+                      </span>
+                    </div>
+                    <GlassCheckbox
+                      checked={isCommBanned}
+                      onChange={setIsCommBanned}
+                      variant="danger"
+                      size="sm"
+                    />
+                  </label>
+                )}
+              </div>
 
               {isBanned && (
                 <div className="animate-in fade-in slide-in-from-top-1 w-full">
@@ -859,39 +1060,24 @@ export function SharedIdentityEditor({
                       "id_reason_ban",
                       "Enter reason for restriction..."
                     )}
-                    className="h-24 border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)] focus:border-[color-mix(in_srgb,var(--danger)_60%,transparent)] w-full text-[var(--danger)]"
+                    className="!min-h-[88px] h-[88px] border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)] focus:border-[color-mix(in_srgb,var(--danger)_60%,transparent)] w-full text-[var(--danger)]"
                   />
                 </div>
               )}
 
-              {isWayfinder && (
-                <>
-                  <SidePanelPillToggle
-                    label={t(
-                      "identities_punitive_comm",
-                      "Communications Restriction"
+              {isWayfinder && isCommBanned && (
+                <div className="animate-in fade-in slide-in-from-top-1 w-full">
+                  <UniversalTextArea
+                    label={t("ban_reason_req", "Restriction Reason")}
+                    value={editCommReason}
+                    onChange={setEditCommReason}
+                    placeholder={t(
+                      "id_reason_comm_ban",
+                      "Enter reason for communications restriction..."
                     )}
-                    checked={isCommBanned}
-                    onChange={setIsCommBanned}
-                    icon={t("icon_speaker_notes_off", "speaker_notes_off")}
-                    variant="danger"
+                    className="!min-h-[88px] h-[88px] border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)] focus:border-[color-mix(in_srgb,var(--danger)_60%,transparent)] w-full text-[var(--danger)]"
                   />
-
-                  {isCommBanned && (
-                    <div className="animate-in fade-in slide-in-from-top-1 w-full">
-                      <UniversalTextArea
-                        label={t("ban_reason_req", "Restriction Reason")}
-                        value={editCommReason}
-                        onChange={setEditCommReason}
-                        placeholder={t(
-                          "id_reason_comm_ban",
-                          "Enter reason for communications restriction..."
-                        )}
-                        className="h-24 border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)] focus:border-[color-mix(in_srgb,var(--danger)_60%,transparent)] w-full text-[var(--danger)]"
-                      />
-                    </div>
-                  )}
-                </>
+                </div>
               )}
             </div>
           </UniversalGroup>
@@ -1280,6 +1466,22 @@ export function IdentityMatrix({
                   {t("icon_speaker_notes_off", "speaker_notes_off")}
                 </span>
                 <span>{t("banned_comm", "Comms Restricted")}</span>
+              </div>
+            )}
+            {Array.isArray(p.role_scopes) && p.role_scopes.length > 0 && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_tune", "tune")}
+                </span>
+                <span>
+                  {p.role_scopes
+                    .slice(0, 2)
+                    .map((s: string) =>
+                      t(`role_scope_${String(s).toLowerCase()}`, String(s).toUpperCase())
+                    )
+                    .join(" · ")}
+                  {p.role_scopes.length > 2 ? ` +${p.role_scopes.length - 2}` : ""}
+                </span>
               </div>
             )}
             <div className={VAULT_CHIP_CLASS}>
@@ -1688,10 +1890,11 @@ export function IdentityMatrix({
 
     const renderLinkMasonLeadCard = () => (
       <LiquidGlassAlertCard
-        isAlertCard={false}
+        isAlertCard={true}
+        tintedBorder={true}
         icon={t("icon_person_add", "person_add")}
-        accentVar="var(--accent)"
-        iconColorClass="text-[var(--accent)]"
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
         badgeIcon={t("icon_group", "group")}
         badgeLabel={t("term_masons", "{Masons}")}
         overline={t("term_masons", "{Masons}")}
@@ -1920,10 +2123,11 @@ export function IdentityMatrix({
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
           {showLead && (
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t("icon_person_add", "person_add")}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t("icon_group", "group")}
               badgeLabel={t("term_masons", "{Masons}")}
               overline={t("term_masons", "{Masons}")}

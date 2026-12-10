@@ -13,7 +13,7 @@ import { ElevatedHubLayout } from "../../components/layouts/ElevatedHubLayout";
 import { LiquidGlassAlertCard } from "../../components/BlueprintPatchReadiness";
 import MasonPostCard from "./MasonPostCard";
 import MasonPostViewer from "../../side-panels/MasonPostViewer";
-import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager } from "../../components/universal/UnifiedPostEditor";
+import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager, safeSetTipTapContent } from "../../components/universal/UnifiedPostEditor";
 import { useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from 'tiptap-markdown';
@@ -207,9 +207,7 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
       const contentToSet = draft?.content ?? rawContent;
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? parsedImage);
     } else {
       setEditingPostId(null);
@@ -219,9 +217,7 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
       const contentToSet = draft?.content ?? "";
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? "");
       setCodeSnippet(draft?.codeSnippet ?? "");
       setShowCodeInput(!!draft?.codeSnippet);
@@ -239,9 +235,7 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
     setDescription("");
     if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
     setContent("");
-    if (editor) {
-      editor.commands.setContent("", { emitUpdate: false });
-    }
+    safeSetTipTapContent(editor, "");
     setImageUrl("");
     setCodeSnippet("");
     setShowCodeInput(false);
@@ -275,7 +269,7 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
       setIsActive(editingPost.is_active !== false);
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(rawContent);
-      if (editor) editor.commands.setContent(rawContent, { emitUpdate: false });
+      safeSetTipTapContent(editor, rawContent);
       setImageUrl(parsedImage);
     } else {
       closeEditor();
@@ -463,10 +457,11 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
 
   const renderNewDispatchLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_cell_tower", "cell_tower")}
       badgeLabel={t("tab_posts", "{Dispatches}")}
       overline={t("tab_posts", "{Dispatches}")}

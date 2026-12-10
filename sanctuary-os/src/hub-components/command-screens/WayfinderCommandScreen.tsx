@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useCallback, Suspense } from "react";
-import { supabase, supabaseAuth, spokeOversightFrom } from "../../supabase";
+import {
+  findWorkspaceByIdentifier,
+  supabase,
+  supabaseAuth,
+  spokeOversightFrom,
+} from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { SanctuaryAlertsSidePanel } from "../../side-panels/SanctuaryAlertsSidePanel";
@@ -23,7 +28,21 @@ import {
   partitionDmcaNoticesByLane,
   type DmcaLaneId,
 } from "../compliance/dmcaQueueHelpers";
-import { EmptyState, VAULT_CHIP_CLASS } from "../../shared";
+import { EmptyState, ActionButton, VAULT_CHIP_CLASS } from "../../shared";
+import {
+  WAYFINDER_DIRECTIVE_CATEGORIES,
+  copyKeeperTemplateToWayfinderPost,
+  matchesWayfinderBroadcastAudience,
+  resolveActiveSpokeAudienceContext,
+} from "../../utils/wayfinderAlertPipeline";
+import {
+  acknowledgeWayfinderSpokeInfraction,
+  fetchSpokeComplianceInfractions,
+  formatInfractionSeverityMeta,
+  formatInfractionStatusMeta,
+  formatInfractionTypeLabel,
+  type SpokeComplianceInfraction,
+} from "../../utils/spokeInfractionsClient";
 import {
   CommandScreenLayout,
   CommandScreenBody,
@@ -77,6 +96,7 @@ interface WayfinderCommandSnapshot {
   };
   broadcasts: any[];
   urgentBroadcast: any | null;
+  hasActiveUrgentAlert?: boolean;
   recentSupport: any[];
   recentMalware: any[];
   recentCompliance: any[];
@@ -84,6 +104,7 @@ interface WayfinderCommandSnapshot {
   dmcaNotices: any[];
   dmcaGamesMap: Record<string, any>;
   dmcaResolvedTargetsMap: Record<string, ResolvedDmcaTargetEntry>;
+  spokeInfractions?: SpokeComplianceInfraction[];
 }
 
 const DEFAULT_WAYFINDER_SNAPSHOT: WayfinderCommandSnapshot = {
@@ -114,6 +135,7 @@ const DEFAULT_WAYFINDER_SNAPSHOT: WayfinderCommandSnapshot = {
   dmcaNotices: [],
   dmcaGamesMap: {},
   dmcaResolvedTargetsMap: {},
+  spokeInfractions: [],
 };
 
 export function WayfinderCommandScreen({
@@ -127,13 +149,22 @@ export function WayfinderCommandScreen({
 }: any) {
   const { t } = useLexicon();
   const session = useStore((s) => s.session);
+  const workspaces = useStore((s) => s.workspaces);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const activeGameSchema = useStore((s) => s.activeGameSchema);
   const defconLevel = useStore((s) => s.defconLevel);
   const dateFormat = useStore((s) => s.dateFormat);
 
+  const activeWs = findWorkspaceByIdentifier(workspaces, activeWorkspaceId);
+  const activeSpokeIdentity =
+    activeWs?.name ||
+    activeGameSchema?.display_name ||
+    activeGameSchema?.name ||
+    activeWorkspaceId ||
+    "global";
+
   const userId = session?.user?.id || "";
-  const cacheScope = `${activeWorkspaceId || "global"}:${userId || "anon"}`;
+  const cacheScope = `${activeWorkspaceId || "global"}:${activeSpokeIdentity}:${userId || "anon"}`;
 
   const [snapshot, setSnapshot] = useState<WayfinderCommandSnapshot>(
     () =>
@@ -152,6 +183,52 @@ export function WayfinderCommandScreen({
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
   const [selectedDmcaNotice, setSelectedDmcaNotice] = useState<any | null>(null);
   const [allDmcaLane, setAllDmcaLane] = useState<DmcaLaneId | null>(null);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const [ackNotesMap, setAckNotesMap] = useState<Record<string, string>>({});
+
+  const handleCopyKeeperTemplate = useCallback(
+    (post: any) => {
+      copyKeeperTemplateToWayfinderPost(post, {
+        onNavigateToWayfinderDispatch: () => setTab("wf_comms_title"),
+        statusToast: t(
+          "wayfinder_template_copied_toast",
+          "Alert template copied into a new Spoke {Dispatch} draft."
+        ),
+      });
+    },
+    [setTab, t]
+  );
+
+  const handleAcknowledgeInfraction = async (inf: SpokeComplianceInfraction) => {
+    setAcknowledgingId(inf.id);
+    try {
+      await acknowledgeWayfinderSpokeInfraction({
+        infraction_id: inf.id,
+        acknowledgment_note: ackNotesMap[inf.id] || "",
+        spoke_id: inf.spoke_id,
+      });
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "wayfinder_infraction_acknowledged_toast",
+            "Compliance infraction acknowledged and logged to Keepers Core."
+          ),
+          "success"
+        );
+      await refreshWayfinderDashboard();
+    } catch (err: any) {
+      useStore
+        .getState()
+        .pushStatus(
+          err?.message ||
+            t("wayfinder_infraction_ack_failed", "Failed to acknowledge infraction."),
+          "error"
+        );
+    } finally {
+      setAcknowledgingId(null);
+    }
+  };
 
   const schemaVersion = Number(activeGameSchema?.schema_version || 1);
   const schemaExtensionsCount = Array.isArray(activeGameSchema?.file_extensions)
@@ -165,9 +242,6 @@ export function WayfinderCommandScreen({
     const pingStart = Date.now();
     const [
       hubBroadcastsRes,
-      spokeBroadcastsRes,
-      hubUrgentRes,
-      spokeUrgentRes,
       ticketsRes,
       categoriesRes,
       complianceModsRes,
@@ -184,35 +258,15 @@ export function WayfinderCommandScreen({
       spokeLexiconsRes,
       auditLogsRes,
       dmcaQueueRes,
+      spokeInfractionsRes,
     ] = await Promise.all([
       supabaseAuth
         .from("keeper_system_broadcasts")
         .select("*")
         .eq("is_active", true)
-        .in("category", ["Update", "Info", "Event", "System"])
+        .in("category", [...WAYFINDER_DIRECTIVE_CATEGORIES])
         .order("created_at", { ascending: false })
-        .limit(10),
-      supabase
-        .from("system_broadcasts")
-        .select("*")
-        .eq("is_active", true)
-        .in("category", ["Update", "Info", "Event", "System"])
-        .order("created_at", { ascending: false })
-        .limit(10),
-      supabaseAuth
-        .from("keeper_system_broadcasts")
-        .select("*")
-        .eq("is_active", true)
-        .in("is_pinned", ["true", "True", true] as any)
-        .order("created_at", { ascending: false })
-        .limit(5),
-      supabase
-        .from("system_broadcasts")
-        .select("*")
-        .eq("is_active", true)
-        .in("is_pinned", ["true", "True", true] as any)
-        .order("created_at", { ascending: false })
-        .limit(5),
+        .limit(60),
       supabase
         .from("sanctuary_tickets")
         .select("*")
@@ -272,36 +326,40 @@ export function WayfinderCommandScreen({
       supabase.from("sanctuary_lexicons").select("id", { count: "exact", head: true }),
       supabase.from("audit_logs").select("id", { count: "exact", head: true }),
       fetchDmcaQueueNotices().catch(() => null),
+      fetchSpokeComplianceInfractions().catch(() => null),
     ]);
 
     const latency = Date.now() - pingStart;
+    const spokeCtx = resolveActiveSpokeAudienceContext();
+    const foundryName = t("author_sanctuary_team", "Sanctuary Foundry");
 
-    const matchesWayfinderAudience = (p: any) => {
-      const aud = p?.target_audience;
-      if (!aud || (Array.isArray(aud) && aud.length === 0)) return true;
-      const arr = Array.isArray(aud) ? aud.map(String) : [String(aud)];
-      return (
-        arr.includes("All") ||
-        arr.includes("Wayfinder") ||
-        arr.includes("Spoke Wayfinders")
-      );
-    };
+    const eligibleHubPosts = (hubBroadcastsRes?.data || [])
+      .filter((p: any) => matchesWayfinderBroadcastAudience(p, spokeCtx))
+      .map((p: any) => ({
+        ...p,
+        _sourceTable: "keeper_system_broadcasts",
+        masons: {
+          ...(p.masons || {}),
+          name: foundryName,
+        },
+      }));
 
-    const mergedBroadcasts = [
-      ...(hubBroadcastsRes?.data || []),
-      ...(spokeBroadcastsRes?.data || []),
-    ]
-      .filter(matchesWayfinderAudience)
-      .sort(
-        (a, b) =>
+    const isPinnedPost = (p: any) =>
+      p?.is_pinned === true || String(p?.is_pinned).toLowerCase() === "true";
+
+    const mergedBroadcasts = [...eligibleHubPosts]
+      .sort((a, b) => {
+        const aPin = isPinnedPost(a) ? 1 : 0;
+        const bPin = isPinnedPost(b) ? 1 : 0;
+        if (aPin !== bPin) return bPin - aPin;
+        return (
           new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-      )
+        );
+      })
       .slice(0, 3);
 
-    let urgentBroadcast =
-      [...(hubUrgentRes?.data || []), ...(spokeUrgentRes?.data || [])].find(
-        matchesWayfinderAudience
-      ) || null;
+    const activeUrgentBroadcast = eligibleHubPosts.find(isPinnedPost) || null;
+    let urgentBroadcast = activeUrgentBroadcast;
     const dismissedAlertId = sessionStorage.getItem("dismissedAlertId");
     if (urgentBroadcast && String(urgentBroadcast.id) === dismissedAlertId) {
       urgentBroadcast = null;
@@ -398,6 +456,7 @@ export function WayfinderCommandScreen({
       },
       broadcasts: mergedBroadcasts,
       urgentBroadcast,
+      hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       recentSupport: wayfinderTickets.slice(0, 3),
       recentMalware: (malwareReportsRes?.data || []).slice(0, 3),
       recentCompliance: prioritizedCompliance.slice(0, 3),
@@ -405,6 +464,7 @@ export function WayfinderCommandScreen({
       dmcaNotices: dmcaQueueRes?.notices || [],
       dmcaGamesMap: dmcaQueueRes?.gamesMap || {},
       dmcaResolvedTargetsMap: dmcaQueueRes?.resolvedTargetsMap || {},
+      spokeInfractions: spokeInfractionsRes?.infractions || [],
     };
 
     setSnapshot(nextSnapshot);
@@ -452,7 +512,16 @@ export function WayfinderCommandScreen({
           <AlertStatTile
             broadcast={urgentBroadcast}
             active={true}
-            onClick={() => setIsAlertsOpen(true)}
+            onClick={() =>
+              setViewingPost({
+                ...urgentBroadcast,
+                content: urgentBroadcast.message || urgentBroadcast.content,
+                mason_id: "system",
+                views: 0,
+                likes: 0,
+                replies: 0,
+              })
+            }
           />
         ) : (
           <DashboardStatTile
@@ -506,17 +575,152 @@ export function WayfinderCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
-          {/* Keepers Core & Spoke Dispatches */}
+          {/* Keepers Core Global Alerts & Directives */}
           <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_satellite_alt", "satellite_alt")}
-              title={t("wf_tab_dispatch", "{Dispatches}")}
-              subtitle={t("wayfinder_broadcasts_sub", "Keepers Core Directives & Spoke Broadcasts")}
-              onJump={() => setTab("wf_comms_title")}
-              jumpTooltip={t("wf_tab_dispatch", "{Dispatches}")}
+              title={t("wayfinder_keeper_directives_heading", "Keepers Core Alerts & Directives")}
+              subtitle={t(
+                "wayfinder_keeper_directives_sub",
+                "Global alerts and targeted Wayfinder directives from Keepers Core"
+              )}
+              onJump={() => setIsAlertsOpen(true)}
+              jumpTooltip={t("sanctuary_alerts", "Sanctuary Alerts")}
             />
-            <SystemBroadcastsGrid broadcasts={broadcasts} setViewingPost={setViewingPost} />
+            <SystemBroadcastsGrid
+              broadcasts={broadcasts}
+              setViewingPost={setViewingPost}
+            />
           </div>
+
+          {Array.isArray(snapshot.spokeInfractions) &&
+            snapshot.spokeInfractions.filter((inf) => inf.status !== "resolved").length > 0 && (
+              <div className="flex flex-col gap-4">
+                <CommandScreenSectionHeading
+                  icon={t("icon_gpp_bad", "gpp_bad")}
+                  iconColorClass="text-[var(--danger)]"
+                  title={t(
+                    "spoke_infractions_wayfinder_heading",
+                    "Partner Spoke Compliance Infractions"
+                  )}
+                  subtitle={t(
+                    "spoke_infractions_wayfinder_sub",
+                    "Formal SLA & compliance violations recorded by Keepers Core requiring immediate Wayfinder remediation"
+                  )}
+                />
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 w-full">
+                  {snapshot.spokeInfractions
+                    .filter((inf) => inf.status !== "resolved")
+                    .map((inf) => {
+                      const sevMeta = formatInfractionSeverityMeta(inf.severity, t);
+                      const statusMeta = formatInfractionStatusMeta(inf.status, t);
+                      const linkedNotice = inf.dmca_notice_id
+                        ? (snapshot.dmcaNotices || []).find(
+                            (n: any) => String(n?.id) === String(inf.dmca_notice_id)
+                          )
+                        : null;
+                      return (
+                        <div
+                          key={inf.id}
+                          className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_32%,transparent)] flex flex-col gap-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col gap-1 min-w-0">
+                              <span className="text-xs font-black text-[var(--text)] break-words">
+                                {inf.title}
+                              </span>
+                              <span className="text-[11px] font-mono text-[var(--subtext)]">
+                                {`${formatInfractionTypeLabel(inf.infraction_type, t)} • ${formatSanctuaryDate(inf.created_at, dateFormat)}`}
+                              </span>
+                            </div>
+                            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                              <span className={VAULT_CHIP_CLASS}>
+                                <span
+                                  className={`material-symbols-outlined !text-[12px] ${sevMeta.colorClass}`}
+                                >
+                                  {sevMeta.iconName}
+                                </span>
+                                <span className={sevMeta.colorClass}>{sevMeta.label}</span>
+                              </span>
+                              <span className={VAULT_CHIP_CLASS}>
+                                <span
+                                  className={`material-symbols-outlined !text-[12px] ${statusMeta.colorClass}`}
+                                >
+                                  {statusMeta.iconName}
+                                </span>
+                                <span className={statusMeta.colorClass}>{statusMeta.label}</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 whitespace-pre-wrap break-words">
+                            {inf.reason}
+                          </p>
+
+                          {inf.status === "open" ? (
+                            <div className="flex flex-col gap-2 pt-1">
+                              <input
+                                type="text"
+                                value={ackNotesMap[inf.id] || ""}
+                                onChange={(e) =>
+                                  setAckNotesMap((prev) => ({
+                                    ...prev,
+                                    [inf.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder={t(
+                                  "wayfinder_infraction_ack_note_ph",
+                                  "Optional remediation note for Keepers Core..."
+                                )}
+                                className="w-full glass-surface rounded-xl px-3.5 py-2 text-xs font-medium text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                              />
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                {linkedNotice && (
+                                  <ActionButton
+                                    variant="glass"
+                                    icon={t("icon_gavel", "gavel")}
+                                    label={t("review_dmca_notice", "Review DMCA Notice")}
+                                    onClick={() => setSelectedDmcaNotice(linkedNotice)}
+                                  />
+                                )}
+                                <ActionButton
+                                  variant="accent"
+                                  icon={t("icon_task_alt", "task_alt")}
+                                  disabled={acknowledgingId === inf.id}
+                                  label={
+                                    acknowledgingId === inf.id
+                                      ? t("loading", "Loading...")
+                                      : t("acknowledge_infraction_btn", "Acknowledge Infraction")
+                                  }
+                                  onClick={() => handleAcknowledgeInfraction(inf)}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--subtext)]">
+                              <span className="truncate">
+                                {inf.acknowledgment_note ||
+                                  t(
+                                    "infraction_acknowledged_awaiting_keeper",
+                                    "Acknowledged — awaiting Keepers Core verification"
+                                  )}
+                              </span>
+                              {linkedNotice && (
+                                <ActionButton
+                                  variant="glass"
+                                  icon={t("icon_gavel", "gavel")}
+                                  label={t("review_dmca_notice", "Review DMCA Notice")}
+                                  onClick={() => setSelectedDmcaNotice(linkedNotice)}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
           {/* DMCA & Legal Compliance -> Opens DmcaNoticeReviewSidePanel Directly */}
           <div className="flex flex-col gap-4">
@@ -951,14 +1155,18 @@ export function WayfinderCommandScreen({
             onClick={() => setIsAuditDrawerOpen(true)}
           />
           <CommandScreenQuickLink
-            icon={t("icon_campaign", "campaign")}
+            icon={
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_campaign", "campaign")
+            }
             title={t("sanctuary_alerts", "Sanctuary Alerts")}
             subtitle={
-              urgentBroadcast
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
                 ? t("urgent_alert_active", "Urgent Alert Active")
                 : t("view_active_advisories", "View Platform Advisories")
             }
-            isAlert={Boolean(urgentBroadcast)}
+            isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
             onClick={() => setIsAlertsOpen(true)}
           />
         </CommandScreenSidebar>
@@ -974,6 +1182,9 @@ export function WayfinderCommandScreen({
       <SanctuaryAlertsSidePanel
         isOpen={isAlertsOpen}
         onClose={() => setIsAlertsOpen(false)}
+        tableName="keeper_system_broadcasts"
+        wayfinderHubMode={true}
+        onCopyTemplateToPost={handleCopyKeeperTemplate}
       />
       {userId && (
         <WayfinderKeeperSidePanel
@@ -998,6 +1209,10 @@ export function WayfinderCommandScreen({
             onClose={() => setViewingPost(null)}
             userId={userId || "wayfinder"}
             onOpenMasonProfile={onOpenMasonProfile}
+            onCopyTemplateToPost={(p) => {
+              setViewingPost(null);
+              handleCopyKeeperTemplate(p);
+            }}
           />
         )}
       </Suspense>

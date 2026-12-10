@@ -898,6 +898,33 @@ nav.firefox-safe-glass .glass-panel:not(.portal-glass-fix):not(.sa-dropdown-popo
   }
 }
 
+#root .sa-sticky-editor-pill,
+#sa-portals .sa-sticky-editor-pill,
+.sa-side-panel-window .sa-sticky-editor-pill,
+.glass-panel .sa-sticky-editor-pill,
+.sa-sticky-editor-pill {
+  isolation: isolate;
+  border-style: solid !important;
+  border-width: 1px !important;
+  border-top-color: var(--glass-border-top) !important;
+  border-left-color: var(--glass-border-left) !important;
+  border-right-color: var(--glass-border-right) !important;
+  border-bottom-color: var(--glass-border-bottom) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--accent) 9%,
+    var(--glass-portal-bg, rgba(15, 28, 52, 0.36))
+  ) !important;
+  background-image:
+    var(--glass-meniscus-top, none),
+    var(--glass-sheen, none) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(var(--glassSaturation, 190%)) !important;
+  backdrop-filter: blur(22px) saturate(var(--glassSaturation, 190%)) !important;
+  box-shadow:
+    var(--glass-nested-shadow, 0 10px 26px -6px rgba(0, 0, 0, 0.34)),
+    var(--glass-inset-highlight) !important;
+}
+
 nav.firefox-safe-glass .glass-surface:not(.portal-glass-fix):not(.sa-dropdown-popover),
 .sa-side-panel-window .glass-surface:not(.portal-glass-fix):not(.sa-dropdown-popover),
 .sa-mobile-glass-overlay .glass-surface:not(.portal-glass-fix):not(.sa-dropdown-popover),
@@ -2486,6 +2513,7 @@ html[data-sa-platform="linux"] .sa-tooltip-glass,
 html[data-sa-platform="linux"] .theme-panel-success,
 html[data-sa-platform="linux"] .theme-panel-warning,
 html[data-sa-platform="linux"] .theme-panel-danger,
+html[data-sa-platform="linux"] .sa-sticky-editor-pill,
 html[data-sa-platform="linux"] [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;

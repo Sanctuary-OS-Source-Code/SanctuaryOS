@@ -3,13 +3,21 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useLexicon } from "./LexiconContext";
 import { useStore } from './store';
 import { useModalStore } from './store/modalStore';
-import { WorkspaceSidePanel } from './side-panels/WorkspaceSidePanel';
+import {
+  WorkspaceSidePanel,
+  AddPartnerSpokeSidePanel,
+  ExternalSpokeSetupSidePanel,
+  type WorkspaceFilterMode,
+  type WorkspaceDirectoryTab,
+} from './side-panels/WorkspaceSidePanel';
 import { SystemQueuesSidePanel } from './side-panels/SystemQueuesSidePanel';
 import { isDesktop } from "./utils/envUtils";
 import { isRootDomain } from "./utils/routingUtils";
 import { HoverTooltip } from "./shared-components/alerts";
 import { getCommandHotkeys } from "./side-panels/GlobalCommandPalette";
-import { findWorkspaceByIdentifier } from "./supabase";
+import { findWorkspaceByIdentifier, getActiveExternalWorkspace } from "./supabase";
+import { getExternalHostname } from "./utils/externalWorkspaces";
+import { VAULT_CHIP_CLASS } from "./shared";
 
 export function TitleBar({
   subtitleIndex = 0,
@@ -42,6 +50,13 @@ export function TitleBar({
 
   const [globalGames, setGlobalGames] = React.useState<any[]>([]);
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = React.useState(false);
+  const [workspacePanelFilter, setWorkspacePanelFilter] = React.useState<
+    WorkspaceFilterMode | undefined
+  >(undefined);
+  const [workspacePanelTab, setWorkspacePanelTab] =
+    React.useState<WorkspaceDirectoryTab>('partner');
+  const [isAddPartnerPanelOpen, setIsAddPartnerPanelOpen] = React.useState(false);
+  const [isExternalSetupOpen, setIsExternalSetupOpen] = React.useState(false);
   const [hasDomSidePanel, setHasDomSidePanel] = React.useState(false);
   const [isHubLockdownActive, setIsHubLockdownActive] = React.useState(false);
   const [isMobileHiddenOnScroll, setIsMobileHiddenOnScroll] = React.useState(false);
@@ -63,9 +78,44 @@ export function TitleBar({
       const open = Boolean((e as CustomEvent)?.detail?.open);
       setIsWorkspacePanelOpen(open);
     };
+    const handleOpenWorkspacePanel = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail || {};
+      const filter = detail?.filter as WorkspaceFilterMode | undefined;
+      const tab = detail?.tab as WorkspaceDirectoryTab | undefined;
+      if (filter === 'inactive') {
+        setIsWorkspacePanelOpen(false);
+        setIsExternalSetupOpen(false);
+        setIsAddPartnerPanelOpen(true);
+        return;
+      }
+      setWorkspacePanelFilter(filter || 'all');
+      setWorkspacePanelTab(
+        tab === 'external' || filter === 'external' ? 'external' : 'partner'
+      );
+      setIsAddPartnerPanelOpen(false);
+      setIsExternalSetupOpen(false);
+      setIsWorkspacePanelOpen(true);
+    };
+    const handleOpenAddPartnerPanel = () => {
+      setIsWorkspacePanelOpen(false);
+      setIsExternalSetupOpen(false);
+      setIsAddPartnerPanelOpen(true);
+    };
+    const handleOpenExternalSetup = () => {
+      setIsWorkspacePanelOpen(false);
+      setIsAddPartnerPanelOpen(false);
+      setIsExternalSetupOpen(true);
+    };
     window.addEventListener('sanctuary-tour-workspace-panel', handleTourWorkspacePanel);
-    return () =>
+    window.addEventListener('sanctuary-open-workspace-panel', handleOpenWorkspacePanel);
+    window.addEventListener('sanctuary-open-add-partner-panel', handleOpenAddPartnerPanel);
+    window.addEventListener('sanctuary-open-external-spoke-setup', handleOpenExternalSetup);
+    return () => {
       window.removeEventListener('sanctuary-tour-workspace-panel', handleTourWorkspacePanel);
+      window.removeEventListener('sanctuary-open-workspace-panel', handleOpenWorkspacePanel);
+      window.removeEventListener('sanctuary-open-add-partner-panel', handleOpenAddPartnerPanel);
+      window.removeEventListener('sanctuary-open-external-spoke-setup', handleOpenExternalSetup);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -138,7 +188,11 @@ export function TitleBar({
       String(g.schema_id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase() ||
       String(g.id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase()
   );
+  const extWorkspace = getActiveExternalWorkspace();
+  const isExternalStandalone = Boolean(extWorkspace);
+  const extHostname = extWorkspace ? getExternalHostname(extWorkspace.supabase_url) : "";
   const activeGameName =
+    extWorkspace?.name ||
     activeGame?.name ||
     activeWorkspace?.name ||
     activeGameSchema?.display_name ||
@@ -188,6 +242,8 @@ export function TitleBar({
     hasDomSidePanel ||
     isHubLockdownActive ||
     isWorkspacePanelOpen ||
+    isAddPartnerPanelOpen ||
+    isExternalSetupOpen ||
     isQueuesPanelOpen ||
     isSideBrowserOpen;
 
@@ -518,26 +574,74 @@ export function TitleBar({
         />
       )}
 
-      {/* DESKTOP FLOATING UPPER-RIGHT CAPSULE (Above #sanctuary-main-scroll, strictly behind any SidePanel/modal) */}
+      {/* DESKTOP FLOATING UPPER-RIGHT CAPSULE & EXTERNAL LAWMAKER SHIELD */}
       <div
         data-tauri-drag-region={isDesktop() ? true : undefined}
-        className={`hidden md:flex fixed top-3.5 right-6 z-30 items-center justify-end pointer-events-none select-none transition-all duration-300 ${shouldTuckCapsule ? "opacity-0 -translate-y-16 pointer-events-none" : "opacity-100 translate-y-0"
-          }`}
+        className="hidden md:flex fixed top-3.5 right-6 z-30 items-center justify-end gap-2 pointer-events-none select-none"
       >
-        {renderUpperRightCapsule()}
+        {isExternalStandalone && (
+          <div className={`${VAULT_CHIP_CLASS} pointer-events-auto backdrop-blur-md shadow-md relative group/extshield`}>
+            <span className="material-symbols-rounded !text-[13px] shrink-0 text-[var(--warning)]">
+              {t("icon_public_off", "public_off")}
+            </span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-[var(--warning)] whitespace-nowrap">
+              {`${t("ext_shield_prefix", "EXTERNAL • UNVERIFIED SERVER")} (${extHostname})`}
+            </span>
+            <HoverTooltip
+              title={t(
+                "ext_shield_tooltip",
+                "External standalone Spoke outside Keepers Core oversight & compliance tiers."
+              )}
+            />
+          </div>
+        )}
+        <div
+          className={`transition-all duration-300 ${shouldTuckCapsule ? "opacity-0 -translate-y-16 pointer-events-none" : "opacity-100 translate-y-0"
+            }`}
+        >
+          {renderUpperRightCapsule()}
+        </div>
       </div>
 
-      {/* MOBILE FLOATING CENTERED CAPSULE (Single unified segmented capsule centered at the top, behind any SidePanel/modal) */}
-      <div
-        className={`md:hidden fixed top-[calc(env(safe-area-inset-top,0px)+10px)] inset-x-4 z-30 flex items-center justify-center pointer-events-none transition-all duration-300 ${shouldTuckCapsule || isMobileHiddenOnScroll
-          ? "opacity-0 -translate-y-16 pointer-events-none"
-          : "opacity-100 translate-y-0"
-          }`}
-      >
-        {renderUpperRightCapsule()}
+      {/* MOBILE FLOATING CENTERED CAPSULE & EXTERNAL LAWMAKER SHIELD */}
+      <div className="md:hidden fixed top-[calc(env(safe-area-inset-top,0px)+10px)] inset-x-4 z-30 flex flex-col items-center justify-center gap-1.5 pointer-events-none">
+        {isExternalStandalone && (
+          <div className={`${VAULT_CHIP_CLASS} pointer-events-auto backdrop-blur-md shadow-md max-w-full`}>
+            <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--warning)]">
+              {t("icon_public_off", "public_off")}
+            </span>
+            <span className="text-[9px] font-black uppercase tracking-wider text-[var(--warning)] truncate">
+              {`${t("ext_shield_prefix", "EXTERNAL • UNVERIFIED SERVER")} (${extHostname})`}
+            </span>
+          </div>
+        )}
+        <div
+          className={`transition-all duration-300 ${shouldTuckCapsule || isMobileHiddenOnScroll
+            ? "opacity-0 -translate-y-16 pointer-events-none"
+            : "opacity-100 translate-y-0"
+            }`}
+        >
+          {renderUpperRightCapsule()}
+        </div>
       </div>
 
-      <WorkspaceSidePanel isOpen={isWorkspacePanelOpen} onClose={() => setIsWorkspacePanelOpen(false)} />
+      <WorkspaceSidePanel
+        isOpen={isWorkspacePanelOpen}
+        initialTab={workspacePanelTab}
+        initialFilter={workspacePanelFilter}
+        onClose={() => {
+          setIsWorkspacePanelOpen(false);
+          setWorkspacePanelFilter(undefined);
+        }}
+      />
+      <AddPartnerSpokeSidePanel
+        isOpen={isAddPartnerPanelOpen}
+        onClose={() => setIsAddPartnerPanelOpen(false)}
+      />
+      <ExternalSpokeSetupSidePanel
+        isOpen={isExternalSetupOpen}
+        onClose={() => setIsExternalSetupOpen(false)}
+      />
       <SystemQueuesSidePanel
         isOpen={isQueuesPanelOpen}
         onClose={() => setIsQueuesPanelOpen(false)}

@@ -516,10 +516,11 @@ export default function AestheticsTab({ config }: any) {
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_palette', 'palette')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={
                 isDarkMode ? t('icon_dark_mode', 'dark_mode') : t('icon_light_mode', 'light_mode')
               }
@@ -722,10 +723,11 @@ export default function AestheticsTab({ config }: any) {
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_translate', 'translate')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t('icon_language', 'language')}
               badgeLabel={activeLexiconMeta.language}
               overline={t('settings_lexicon_section_overline', 'Language & Glossary Engine')}
@@ -827,6 +829,14 @@ export default function AestheticsTab({ config }: any) {
               icon={
                 useGlobalLexicon ? t('icon_public', 'public') : t('icon_workspaces', 'workspaces')
               }
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_language', 'language')}
+                  </span>
+                  <span>{lexiconScopeLabel}</span>
+                </span>
+              }
               footer={
                 <div className="flex flex-col gap-3 w-full">
                   <div className="flex flex-col gap-1 w-full">
@@ -921,10 +931,11 @@ export default function AestheticsTab({ config }: any) {
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t('icon_display_settings', 'display_settings')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t('icon_calendar_month', 'calendar_month')}
               badgeLabel={dateFormat}
               overline={t('settings_display_guide_overline', 'Interface Presentation')}
@@ -969,6 +980,14 @@ export default function AestheticsTab({ config }: any) {
                 'Choose how dates are displayed on Comm-Link posts, dispatches, release notes, and records across the OS.'
               )}
               icon={t('icon_calendar_month', 'calendar_month')}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t('icon_calendar_month', 'calendar_month')}
+                  </span>
+                  <span>{dateFormat}</span>
+                </span>
+              }
               footer={
                 <CustomSettingsDropdown
                   value={dateFormat}

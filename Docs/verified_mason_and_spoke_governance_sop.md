@@ -1,6 +1,6 @@
 # Verified Mason Onboarding (`18+` Zero-ID) & Spoke Succession SOP
 
-**Effective Date:** November 18, 2026 | **Document ID:** `SOP-GOV-03 (V1.0)`
+**Effective Date:** December 9, 2026 | **Document ID:** `SOP-GOV-03 (V1.1)`
 
 ---
 
@@ -23,9 +23,9 @@ Sanctuary OS grants **Open Mason Workshop** creator tools (Sandbox, IDE, 3-Tile 
 ## 2. Partner Spoke Readiness Checklist
 
 Before Keepers Core approves a new community **Partner Spoke** (`sanctuary_games`) application:
-1. **Database Validation (`schema.sql`):** Community supplies a dedicated Supabase project with all **`61` tables**, RLS policies, `schema_migrations`, and minted `spk_gw_*` token passing the `game-gateway` handshake.
-2. **Master Game Schema Readiness:** Active `sanctuary_schemas` definition (selected from the **27 engine presets** or bespoke JSON) validated cleanly against Keepers Core `default.json` plus populated `public.taxonomy` categories.
-3. **Governance Coverage:** Named Founding **Wayfinder (`Tier 5`)** with FIDO2 passkey bound, clear moderation readiness (`Tier 3–4` coverage plan), `48h` Tier `1` DMCA SLA acceptance, and `0%` platform-fee non-custodial donation alignment.
+1. **Database Validation (`schema.sql`):** Community supplies a dedicated Supabase project with all **`62` tables**, RLS policies, `schema_migrations`, and minted `spk_gw_*` token passing the `game-gateway` handshake.
+2. **Master Game Schema & Pre-Launch Validation Channels:** Active `sanctuary_schemas` definition (selected from the **27 engine presets** or bespoke JSON) validated cleanly against Keepers Core `default.json` plus populated `public.taxonomy` categories—supporting separated `schema_slot` (`live` Stable vs. role-gated `test` Beta) validation and 4-stage `launch_stage` onboarding (`keepers_only` -> `staff_testing` via `spoke_onboarding_staff` -> `live` public directory).
+3. **Governance Coverage & Scoped Staff Clearances:** Named Founding **Wayfinder (`Tier 5`)** with FIDO2 passkey bound, clear moderation readiness (`Tier 3–4` coverage plan with optional domain-scoped `profiles.role_scopes` and multi-specialist ticket routing), `48h` Tier `1` DMCA SLA acceptance (tracked via `spoke_compliance_infractions`), and `0%` platform-fee non-custodial donation alignment.
 4. **Covenant Acceptance:** Founding Wayfinder signs both the [Compliance Protocol](../Compliance%20Protocol.md) and [Partners Agreement](../Partners%20Agreement.md).
 
 ---

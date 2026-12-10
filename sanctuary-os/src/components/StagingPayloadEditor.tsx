@@ -4,6 +4,7 @@ import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
+import { generateCsprngShareCode } from "../lib/cryptoUtils";
 import {
   ActionPill,
   DashboardStatTile,
@@ -599,7 +600,7 @@ export default function StagingPayloadEditor({
         blueprintName: payloadName,
         blueprintCode:
           stagingDraftCode ||
-          `SANC-BP-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+          `SANC-BP-${generateCsprngShareCode(4)}`,
         gameVersion: selectedVersion || "all",
         notes: stagingDraftNotes.trim() || undefined,
         autoEquip: stagingDraftAutoEquip,

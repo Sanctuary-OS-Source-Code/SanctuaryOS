@@ -1,5 +1,6 @@
 mod airgap;
 mod airgap_journal;
+mod blueprint_saves;
 mod differential_vfs;
 mod lab_save_and_telemetry;
 mod lab_session;
@@ -16,6 +17,7 @@ pub use airgap::*;
 pub(crate) use airgap_journal::{
     find_clean_world_state_save_dir, mirror_live_saves_to_vault, resolve_deduplicated_save_targets,
 };
+pub use blueprint_saves::*;
 pub use lab_session::*;
 pub use lab_staging::*;
 pub use launcher::*;

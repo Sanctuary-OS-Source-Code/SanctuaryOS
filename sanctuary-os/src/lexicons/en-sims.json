@@ -881,8 +881,5 @@
   "workspace_btn_switch": "Switch Game",
   "workspace_btn_unpin": "Unpin Favorite",
   "workspace_card_overline": "Game Environment",
-  "workspace_filter_all": "All Games",
-  "workspace_filter_pinned": "Favorites",
-  "workspace_info_title": "Game Worlds",
-  "workspace_no_pinned_overview_sub": "Pin your favorite game workspaces in Active Workspaces to open them quickly from Overview!"
+  "workspace_info_title": "Game Worlds"
 }

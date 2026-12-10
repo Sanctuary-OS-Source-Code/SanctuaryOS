@@ -360,10 +360,11 @@ export const WorkbenchFileGrid = React.memo(
         >
           {renderLeadCard && onNewTemplate && (
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t("icon_add_circle", "add_circle")}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t("icon_data_object", "data_object")}
               badgeLabel={t("ql_templates", "Templates")}
               overline={t("ql_templates", "Templates")}

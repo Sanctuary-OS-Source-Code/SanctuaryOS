@@ -27,7 +27,11 @@ import {
 } from "../components/layouts/ElevatedHubLayout";
 import {
   parseAuditLogEntry,
+  computeAuditBodyDiff,
+  formatAuditValueDisplay,
   AuditViewerScope,
+  ParsedAuditEdit,
+  InlineDiffSpan,
   PUBLIC_ALLOWED_AUDIT_TABLES,
   isAuditRowVisibleForScope,
   formatAuditTableLabel,
@@ -130,6 +134,9 @@ export function AuditLogViewer({
   const [timeRange, setTimeRange] = useState<string>("ALL");
   const [selectedLog, setSelectedLog] = useState<any | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<any | null>(null);
+  const [fullDiffFieldKey, setFullDiffFieldKey] = useState<string | null>(null);
+  const [fullDiffMode, setFullDiffMode] = useState<"split" | "unified">("split");
+  const [liveHydratedFields, setLiveHydratedFields] = useState<Record<string, string>>({});
   const profileCacheRef = useRef<Record<string, any>>({});
 
   // Retention & Archive Manager State
@@ -812,19 +819,127 @@ export function AuditLogViewer({
     </SidePanel>
   );
 
+  useEffect(() => {
+    setFullDiffFieldKey(null);
+    setLiveHydratedFields({});
+  }, [selectedLog?.id]);
+
+  useEffect(() => {
+    if (!fullDiffFieldKey || !selectedLog) return;
+    const entryChanges: ParsedAuditEdit[] =
+      selectedLog?._changes ?? parseAuditLogEntry(selectedLog).changes;
+    const targetChange = entryChanges.find((c) => c.field === fullDiffFieldKey);
+    if (!targetChange?.isLegacyTruncatedTo || liveHydratedFields[fullDiffFieldKey]) return;
+
+    const tbl = String(selectedLog.target_table || "").trim().toLowerCase();
+    const targetName = String(selectedLog.target_name || "").trim();
+    const lookupMeta: Record<
+      string,
+      { matchCols: string[]; useCore: boolean }
+    > = {
+      keeper_system_broadcasts: { matchCols: ["title"], useCore: true },
+      system_directives: { matchCols: ["title", "slug"], useCore: true },
+      sanctuary_schemas: { matchCols: ["id", "display_name"], useCore: true },
+      system_broadcasts: { matchCols: ["title"], useCore: false },
+      mods: { matchCols: ["name"], useCore: false },
+      collections: { matchCols: ["name"], useCore: false },
+    };
+    const meta = lookupMeta[tbl];
+    if (!meta || !targetName) return;
+
+    const client = meta.useCore ? supabaseAuth : resolveTargetClient();
+    if (!client) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const col of meta.matchCols) {
+        try {
+          const { data } = await client
+            .from(tbl)
+            .select("*")
+            .eq(col, targetName)
+            .limit(1)
+            .maybeSingle();
+          if (cancelled || !data) continue;
+          const liveVal = (data as any)[fullDiffFieldKey];
+          if (liveVal !== undefined && liveVal !== null) {
+            const fullStr = formatAuditValueDisplay(liveVal);
+            const recordedPrefix = String(targetChange.to || "")
+              .replace(/\.\.\.$/, "")
+              .trim();
+            if (
+              fullStr &&
+              fullStr.length > recordedPrefix.length &&
+              (!recordedPrefix || fullStr.startsWith(recordedPrefix.slice(0, 80)))
+            ) {
+              setLiveHydratedFields((prev) => ({
+                ...prev,
+                [fullDiffFieldKey]: fullStr,
+              }));
+            }
+            break;
+          }
+        } catch {
+          // Non-fatal best-effort live hydration for legacy 220-char audit entries
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fullDiffFieldKey, liveHydratedFields, resolveTargetClient, selectedLog]);
+
+  const renderInlineDiffSpans = (
+    text: string,
+    spans: InlineDiffSpan[] | undefined,
+    tone: "remove" | "add" | "same"
+  ) => {
+    if (!spans || spans.length === 0 || tone === "same") {
+      return text || "\u00A0";
+    }
+    const highlightClass =
+      tone === "remove"
+        ? "bg-[color-mix(in_srgb,var(--danger)_26%,transparent)] text-[var(--text)] rounded px-0.5"
+        : "bg-[color-mix(in_srgb,var(--success)_26%,transparent)] text-[var(--text)] rounded px-0.5";
+    return spans.map((sp, i) =>
+      sp.changed ? (
+        <span key={i} className={highlightClass}>
+          {sp.text}
+        </span>
+      ) : (
+        <React.Fragment key={i}>{sp.text}</React.Fragment>
+      )
+    );
+  };
+
   const renderLogDetailsDrawer = () => {
     const cleanReason =
       selectedLog?._cleanReason ??
       (selectedLog ? parseAuditLogEntry(selectedLog).cleanReason : "");
-    const changes =
+    const changes: ParsedAuditEdit[] =
       selectedLog?._changes ??
       (selectedLog ? parseAuditLogEntry(selectedLog).changes : []);
+    const longChanges = changes.filter((c) => Boolean(c.isLong));
+    const activeDiffEdit =
+      (fullDiffFieldKey && changes.find((c) => c.field === fullDiffFieldKey)) ||
+      null;
+    const resolvedFullFrom = activeDiffEdit?.from;
+    const resolvedFullTo =
+      (activeDiffEdit && liveHydratedFields[activeDiffEdit.field]) ||
+      activeDiffEdit?.to;
+    const computedDiff = activeDiffEdit
+      ? computeAuditBodyDiff(resolvedFullFrom, resolvedFullTo)
+      : null;
 
     return (
       <>
         <SidePanel
           isOpen={!!selectedLog}
-          onClose={() => setSelectedLog(null)}
+          onClose={() => {
+            setFullDiffFieldKey(null);
+            setSelectedLog(null);
+          }}
           title={t("audit_details_title", "Audit Log Details")}
           subtitle={
             selectedLog
@@ -833,23 +948,33 @@ export function AuditLogViewer({
           }
           icon={t("icon_history", "history")}
           iconColorClass="text-[var(--accent)]"
-          widthClass="w-[90vw] max-w-[560px]"
+          widthClass="w-[94vw] md:w-[780px] lg:w-[860px]"
           backdropZ="z-[55000]"
           panelZ="z-[55001]"
           headerActions={
-            selectedLog?.profiles && !hideEditIdentity ? (
+            longChanges.length > 0 || (selectedLog?.profiles && !hideEditIdentity) ? (
               <PanelHeaderGroup>
-                <PanelHeaderButton
-                  icon={t("icon_person", "person")}
-                  tooltip={t("edit_identity", "Edit Identity")}
-                  onClick={() => setSelectedProfile(selectedLog.profiles)}
-                />
+                {longChanges.length > 0 && (
+                  <PanelHeaderButton
+                    icon={t("icon_open_in_full", "open_in_full")}
+                    tooltip={t("audit_show_full_edit", "Show Full Edit")}
+                    variant="accent"
+                    onClick={() => setFullDiffFieldKey(longChanges[0].field)}
+                  />
+                )}
+                {selectedLog?.profiles && !hideEditIdentity && (
+                  <PanelHeaderButton
+                    icon={t("icon_person", "person")}
+                    tooltip={t("edit_identity", "Edit Identity")}
+                    onClick={() => setSelectedProfile(selectedLog.profiles)}
+                  />
+                )}
               </PanelHeaderGroup>
             ) : undefined
           }
         >
         {selectedLog && (
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-5 pb-6">
             <SidePanelHeroCard
               icon={t("icon_receipt_long", "receipt_long")}
               overline={t("audit_logs", "Audit Logs")}
@@ -862,7 +987,11 @@ export function AuditLogViewer({
               badgeIcon={t("icon_database", "database")}
               variant="accent"
             >
-              <div className="grid grid-cols-2 gap-3 w-full">
+              <div
+                className={`grid grid-cols-2 ${
+                  effectiveIsKeepers ? "lg:grid-cols-4" : "sm:grid-cols-3"
+                } gap-3 w-full`}
+              >
                 <StatBox
                   label={t("actor", "Actor")}
                   value={
@@ -904,68 +1033,93 @@ export function AuditLogViewer({
                 "Recorded Edits & Field Changes"
               )}
               icon={t("icon_difference", "difference")}
+              count={changes.length}
             >
               {changes.length > 0 ? (
-                <div className="flex flex-col gap-2.5 w-full">
-                  {changes.map((chg: any, idx: number) => (
-                    <div
-                      key={`${chg.field}_${idx}`}
-                      className="flex flex-col gap-2.5 p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                            {t("icon_edit_note", "edit_note")}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full">
+                  {changes.map((chg: ParsedAuditEdit, idx: number) => {
+                    const isLongField = Boolean(chg.isLong);
+                    const hasBoth = chg.from !== undefined && chg.to !== undefined;
+                    return (
+                      <div
+                        key={`${chg.field}_${idx}`}
+                        className={`flex flex-col gap-2.5 p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] ${
+                          isLongField || changes.length === 1 ? "md:col-span-2" : ""
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                              {t("icon_edit_note", "edit_note")}
+                            </span>
+                            <span>{chg.label}</span>
                           </span>
-                          <span>{chg.label}</span>
-                        </span>
-                        <span
-                          className={`${VAULT_CHIP_CLASS} ml-auto ${
-                            chg.from === undefined && chg.to !== undefined
-                              ? "!text-[var(--success)]"
-                              : chg.from !== undefined && chg.to === undefined
-                                ? "!text-[var(--danger)]"
-                                : "!text-[var(--accent)]"
-                          }`}
-                        >
-                          <span>
-                            {chg.from === undefined && chg.to !== undefined
-                              ? t("add", "Added")
-                              : chg.from !== undefined && chg.to === undefined
-                                ? t("remove", "Removed")
-                                : t("audit_new_value", "Updated")}
-                          </span>
-                        </span>
-                      </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
-                        {chg.from !== undefined && (
-                          <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)]">
-                            <span className="text-[8px] font-black uppercase tracking-widest text-[var(--danger)] opacity-80">
-                              {t("audit_prev_value", "Previous")}
-                            </span>
-                            <span className="text-xs font-mono font-bold text-[var(--text)] break-words">
-                              {chg.from}
+                          <div className="flex items-center gap-2 ml-auto shrink-0">
+                            {isLongField && (
+                              <ActionButton
+                                variant="glass"
+                                icon={t("icon_open_in_full", "open_in_full")}
+                                onClick={() => setFullDiffFieldKey(chg.field)}
+                                className="!px-2.5 !py-1 !text-[10px] shrink-0 whitespace-nowrap"
+                              >
+                                {t("audit_show_full_edit", "Show Full Edit")}
+                              </ActionButton>
+                            )}
+                            <span
+                              className={`${VAULT_CHIP_CLASS} ${
+                                chg.from === undefined && chg.to !== undefined
+                                  ? "!text-[var(--success)]"
+                                  : chg.from !== undefined && chg.to === undefined
+                                    ? "!text-[var(--danger)]"
+                                    : "!text-[var(--accent)]"
+                              }`}
+                            >
+                              <span>
+                                {chg.from === undefined && chg.to !== undefined
+                                  ? t("add", "Added")
+                                  : chg.from !== undefined && chg.to === undefined
+                                    ? t("remove", "Removed")
+                                    : t("audit_new_value", "Updated")}
+                              </span>
                             </span>
                           </div>
-                        )}
-                        {chg.to !== undefined && (
-                          <div
-                            className={`flex flex-col gap-1 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--success)_6%,transparent)] border border-[color-mix(in_srgb,var(--success)_25%,transparent)] ${
-                              chg.from === undefined ? "sm:col-span-2" : ""
-                            }`}
-                          >
-                            <span className="text-[8px] font-black uppercase tracking-widest text-[var(--success)] opacity-80">
-                              {t("audit_new_value", "Updated")}
-                            </span>
-                            <span className="text-xs font-mono font-bold text-[var(--text)] break-words">
-                              {chg.to}
-                            </span>
-                          </div>
-                        )}
+                        </div>
+
+                        <div
+                          className={`grid grid-cols-1 ${
+                            hasBoth ? "sm:grid-cols-2" : ""
+                          } gap-2.5 pt-0.5 ${isLongField ? "cursor-pointer" : ""}`}
+                          onClick={
+                            isLongField
+                              ? () => setFullDiffFieldKey(chg.field)
+                              : undefined
+                          }
+                        >
+                          {chg.from !== undefined && (
+                            <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] min-w-0">
+                              <span className="text-[8px] font-black uppercase tracking-widest text-[var(--danger)] opacity-80">
+                                {t("audit_prev_value", "Previous")}
+                              </span>
+                              <span className="text-xs font-mono font-bold text-[var(--text)] break-words whitespace-pre-wrap line-clamp-5 no-text-case">
+                                {chg.from}
+                              </span>
+                            </div>
+                          )}
+                          {chg.to !== undefined && (
+                            <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--success)_6%,transparent)] border border-[color-mix(in_srgb,var(--success)_25%,transparent)] min-w-0">
+                              <span className="text-[8px] font-black uppercase tracking-widest text-[var(--success)] opacity-80">
+                                {t("audit_new_value", "Updated")}
+                              </span>
+                              <span className="text-xs font-mono font-bold text-[var(--text)] break-words whitespace-pre-wrap line-clamp-5 no-text-case">
+                                {chg.to}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="flex items-center gap-3 p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_8%,transparent)] text-xs font-bold text-[var(--subtext)]">
@@ -984,70 +1138,405 @@ export function AuditLogViewer({
               )}
             </UniversalGroup>
 
-            {cleanReason && (
-              <UniversalGroup
-                title={t("reason", "Reason / Notes")}
-                icon={t("icon_description", "description")}
-              >
-                <p className="text-xs font-bold text-[var(--text)] leading-relaxed whitespace-pre-wrap m-0 px-1">
-                  {cleanReason}
-                </p>
-              </UniversalGroup>
-            )}
-
-            <UniversalGroup
-              title={t("audit_actor", "Actor Identity")}
-              icon={t("icon_person", "person")}
+            <div
+              className={`grid grid-cols-1 ${
+                cleanReason ? "lg:grid-cols-2" : ""
+              } gap-4 items-stretch`}
             >
-              <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-xs font-bold text-[var(--text)] flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined !text-[20px]">
-                      {t("icon_person", "person")}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <span className="text-sm font-black text-[var(--text)] truncate">
-                      {selectedLog.profiles?.username
-                        ? `@${selectedLog.profiles.username}`
-                        : t("system", "System")}
-                    </span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className={VAULT_CHIP_CLASS}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                          {t("icon_badge", "badge")}
-                        </span>
-                        <span>
-                          {normalizeAllCapsForThemeCase(
-                            (selectedLog.profiles?.role || t("system", "System")).toUpperCase()
-                          )}
-                        </span>
+              {cleanReason && (
+                <UniversalGroup
+                  title={t("reason", "Reason / Notes")}
+                  icon={t("icon_description", "description")}
+                >
+                  <p className="text-xs font-bold text-[var(--text)] leading-relaxed whitespace-pre-wrap m-0 px-1 no-text-case">
+                    {cleanReason}
+                  </p>
+                </UniversalGroup>
+              )}
+
+              <UniversalGroup
+                title={t("audit_actor", "Actor Identity")}
+                icon={t("icon_person", "person")}
+              >
+                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-xs font-bold text-[var(--text)] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined !text-[20px]">
+                        {t("icon_person", "person")}
                       </span>
-                      {selectedLog.profiles?.is_banned && (
+                    </div>
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-sm font-black text-[var(--text)] truncate">
+                        {selectedLog.profiles?.username
+                          ? `@${selectedLog.profiles.username}`
+                          : t("system", "System")}
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                            {t("icon_gpp_bad", "gpp_bad")}
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_badge", "badge")}
                           </span>
-                          <span>{t("status_banned", "Banned")}</span>
+                          <span>
+                            {normalizeAllCapsForThemeCase(
+                              (selectedLog.profiles?.role || t("system", "System")).toUpperCase()
+                            )}
+                          </span>
                         </span>
+                        {selectedLog.profiles?.is_banned && (
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                              {t("icon_gpp_bad", "gpp_bad")}
+                            </span>
+                            <span>{t("status_banned", "Banned")}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  {selectedLog.profiles && !hideEditIdentity && (
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_person", "person")}
+                      onClick={() => setSelectedProfile(selectedLog.profiles)}
+                      className="!px-3.5 !py-2 shrink-0 whitespace-nowrap"
+                    >
+                      {t("edit_identity", "Edit Identity")}
+                    </ActionButton>
+                  )}
+                </div>
+              </UniversalGroup>
+            </div>
+          </div>
+        )}
+        </SidePanel>
+
+        {/* Stacked Full-Body Edit Diff SidePanel */}
+        <SidePanel
+          isOpen={Boolean(selectedLog && activeDiffEdit)}
+          onClose={() => setFullDiffFieldKey(null)}
+          title={
+            activeDiffEdit
+              ? `${t("audit_full_diff_title", "Full Edit Diff")} • ${activeDiffEdit.label}`
+              : t("audit_full_diff_title", "Full Edit Diff")
+          }
+          subtitle={
+            selectedLog
+              ? `${selectedLog.action || ""} • ${
+                  formatAuditTargetLabel(selectedLog.target_name) ||
+                  formatAuditTableLabel(selectedLog.target_table, t)
+                }`
+              : undefined
+          }
+          icon={t("icon_difference", "difference")}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-[95vw] md:w-[980px] lg:w-[1140px]"
+          backdropZ="z-[56000]"
+          panelZ="z-[56001]"
+          headerActions={
+            activeDiffEdit ? (
+              <PanelHeaderGroup>
+                {resolvedFullTo !== undefined && (
+                  <PanelHeaderButton
+                    icon={t("icon_content_copy", "content_copy")}
+                    tooltip={t("audit_copy_updated_body", "Copy Updated Body")}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(String(resolvedFullTo || ""));
+                      pushStatus(
+                        t("copied_to_clipboard", "Copied to clipboard"),
+                        "success"
+                      );
+                    }}
+                  />
+                )}
+              </PanelHeaderGroup>
+            ) : undefined
+          }
+        >
+          {selectedLog && activeDiffEdit && computedDiff && (
+            <div className="flex flex-col gap-4 pb-8">
+              <SidePanelHeroCard
+                icon={t("icon_difference", "difference")}
+                overline={
+                  formatAuditTargetLabel(selectedLog.target_name) ||
+                  formatAuditTableLabel(selectedLog.target_table, t)
+                }
+                title={`${activeDiffEdit.label} — ${selectedLog.action || t("action", "Action")}`}
+                badge={formatAuditTableLabel(selectedLog.target_table, t)}
+                badgeIcon={t("icon_database", "database")}
+                variant="accent"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full">
+                  <StatBox
+                    label={t("audit_diff_lines_added", "Lines Added")}
+                    value={`+${computedDiff.addedLines}`}
+                    icon={t("icon_add", "add")}
+                    iconColorClass="text-[var(--success)]"
+                  />
+                  <StatBox
+                    label={t("audit_diff_lines_removed", "Lines Removed")}
+                    value={`-${computedDiff.removedLines}`}
+                    icon={t("icon_remove", "remove")}
+                    iconColorClass="text-[var(--danger)]"
+                  />
+                  <StatBox
+                    label={t("audit_diff_char_delta", "Character Delta")}
+                    value={
+                      computedDiff.charDelta > 0
+                        ? `+${computedDiff.charDelta.toLocaleString()}`
+                        : computedDiff.charDelta.toLocaleString()
+                    }
+                    icon={t("icon_text_fields", "text_fields")}
+                    iconColorClass="text-[var(--accent)]"
+                  />
+                </div>
+              </SidePanelHeroCard>
+
+              {changes.length > 1 && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {changes.map((c) => {
+                    const active = c.field === activeDiffEdit.field;
+                    return (
+                      <button
+                        key={c.field}
+                        type="button"
+                        onClick={() => setFullDiffFieldKey(c.field)}
+                        className={`${VAULT_CHIP_CLASS} cursor-pointer transition-all ${
+                          active
+                            ? "!border-[color-mix(in_srgb,var(--accent)_55%,transparent)] !text-[var(--accent)]"
+                            : "opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <span className="material-symbols-outlined !text-[12px]">
+                          {c.isLong
+                            ? t("icon_subject", "subject")
+                            : t("icon_edit_note", "edit_note")}
+                        </span>
+                        <span>{c.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(activeDiffEdit.isLegacyTruncatedFrom ||
+                (activeDiffEdit.isLegacyTruncatedTo &&
+                  !liveHydratedFields[activeDiffEdit.field])) && (
+                <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-center gap-2.5 text-xs text-[var(--subtext)]">
+                  <span className="material-symbols-outlined !text-[16px] text-[var(--warning)] shrink-0">
+                    {t("icon_info", "info")}
+                  </span>
+                  <span className="no-text-case">
+                    {liveHydratedFields[activeDiffEdit.field]
+                      ? t(
+                          "audit_legacy_trunc_hydrated_note",
+                          "Prior State on this historical log entry was capped at 220 characters; Updated State was hydrated from the live record."
+                        )
+                      : t(
+                          "audit_legacy_trunc_note",
+                          "This historical log entry was recorded with a 220-character summary cap. All new edits store full bodies automatically."
+                        )}
+                  </span>
+                </div>
+              )}
+
+              <SidePanelFilterBar className="grid-cols-2 gap-3">
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t("icon_view_column", "view_column")}
+                  label={t("audit_diff_mode_split", "Side-by-Side")}
+                  value={`${computedDiff.sideBySide.length} ${t("audit_diff_rows_unit", "Rows")}`}
+                  active={fullDiffMode === "split"}
+                  onClick={() => setFullDiffMode("split")}
+                  colorClass="text-[var(--accent)]"
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t("icon_difference", "difference")}
+                  label={t("audit_diff_mode_unified", "Unified Diff")}
+                  value={`${computedDiff.unified.length} ${t("audit_diff_lines_unit", "Lines")}`}
+                  active={fullDiffMode === "unified"}
+                  onClick={() => setFullDiffMode("unified")}
+                  colorClass="text-[var(--accent)]"
+                />
+              </SidePanelFilterBar>
+
+              {fullDiffMode === "split" ? (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 w-full">
+                  {/* Left: Prior State */}
+                  <div className="glass-surface rounded-2xl border border-[color-mix(in_srgb,var(--danger)_24%,transparent)] overflow-hidden flex flex-col">
+                    <div className="px-3.5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--danger)]">
+                        {t("audit_prev_value", "Previous")}
+                      </span>
+                      {resolvedFullFrom !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(String(resolvedFullFrom || ""));
+                            pushStatus(
+                              t("copied_to_clipboard", "Copied to clipboard"),
+                              "success"
+                            );
+                          }}
+                          className="text-[10px] font-bold text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined !text-[12px]">
+                            {t("icon_content_copy", "content_copy")}
+                          </span>
+                          <span>{t("copy", "Copy")}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-[62vh] overflow-y-auto custom-scrollbar divide-y divide-[color-mix(in_srgb,var(--text)_5%,transparent)] font-mono text-xs no-text-case">
+                      {resolvedFullFrom === undefined ? (
+                        <div className="p-4 text-[var(--subtext)] italic">
+                          {t("none", "None")}
+                        </div>
+                      ) : (
+                        computedDiff.sideBySide.map((row, rIdx) => {
+                          const cell = row.left;
+                          const rowBg = !cell
+                            ? "bg-black/15 opacity-45"
+                            : cell.kind === "remove" || cell.kind === "modify"
+                              ? "bg-[color-mix(in_srgb,var(--danger)_9%,transparent)]"
+                              : "";
+                          return (
+                            <div
+                              key={`l_${rIdx}`}
+                              className={`flex items-start gap-2.5 px-3 py-1.5 min-h-[26px] ${rowBg}`}
+                            >
+                              <span className="w-8 shrink-0 text-right text-[10px] text-[var(--subtext)] opacity-55 select-none pt-0.5">
+                                {cell?.lineNo ?? ""}
+                              </span>
+                              <span className="w-3 shrink-0 text-[10px] font-black text-[var(--danger)] select-none pt-0.5">
+                                {cell && cell.kind !== "same" ? "-" : ""}
+                              </span>
+                              <div className="flex-1 min-w-0 whitespace-pre-wrap break-words leading-relaxed text-[var(--text)]">
+                                {cell
+                                  ? renderInlineDiffSpans(
+                                      cell.text,
+                                      cell.spans,
+                                      cell.kind === "same" ? "same" : "remove"
+                                    )
+                                  : "\u00A0"}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Updated State */}
+                  <div className="glass-surface rounded-2xl border border-[color-mix(in_srgb,var(--success)_24%,transparent)] overflow-hidden flex flex-col">
+                    <div className="px-3.5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] bg-[color-mix(in_srgb,var(--success)_6%,transparent)] flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--success)]">
+                        {t("audit_new_value", "Updated")}
+                      </span>
+                      {resolvedFullTo !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(String(resolvedFullTo || ""));
+                            pushStatus(
+                              t("copied_to_clipboard", "Copied to clipboard"),
+                              "success"
+                            );
+                          }}
+                          className="text-[10px] font-bold text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined !text-[12px]">
+                            {t("icon_content_copy", "content_copy")}
+                          </span>
+                          <span>{t("copy", "Copy")}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-[62vh] overflow-y-auto custom-scrollbar divide-y divide-[color-mix(in_srgb,var(--text)_5%,transparent)] font-mono text-xs no-text-case">
+                      {resolvedFullTo === undefined ? (
+                        <div className="p-4 text-[var(--subtext)] italic">
+                          {t("none", "None")}
+                        </div>
+                      ) : (
+                        computedDiff.sideBySide.map((row, rIdx) => {
+                          const cell = row.right;
+                          const rowBg = !cell
+                            ? "bg-black/15 opacity-45"
+                            : cell.kind === "add" || cell.kind === "modify"
+                              ? "bg-[color-mix(in_srgb,var(--success)_9%,transparent)]"
+                              : "";
+                          return (
+                            <div
+                              key={`r_${rIdx}`}
+                              className={`flex items-start gap-2.5 px-3 py-1.5 min-h-[26px] ${rowBg}`}
+                            >
+                              <span className="w-8 shrink-0 text-right text-[10px] text-[var(--subtext)] opacity-55 select-none pt-0.5">
+                                {cell?.lineNo ?? ""}
+                              </span>
+                              <span className="w-3 shrink-0 text-[10px] font-black text-[var(--success)] select-none pt-0.5">
+                                {cell && cell.kind !== "same" ? "+" : ""}
+                              </span>
+                              <div className="flex-1 min-w-0 whitespace-pre-wrap break-words leading-relaxed text-[var(--text)]">
+                                {cell
+                                  ? renderInlineDiffSpans(
+                                      cell.text,
+                                      cell.spans,
+                                      cell.kind === "same" ? "same" : "add"
+                                    )
+                                  : "\u00A0"}
+                              </div>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </div>
                 </div>
-                {selectedLog.profiles && !hideEditIdentity && (
-                  <ActionButton
-                    variant="glass"
-                    icon={t("icon_person", "person")}
-                    onClick={() => setSelectedProfile(selectedLog.profiles)}
-                    className="!px-4 !py-2 shrink-0"
-                  >
-                    {t("edit_identity", "Edit Identity")}
-                  </ActionButton>
-                )}
-              </div>
-            </UniversalGroup>
-          </div>
-        )}
+              ) : (
+                <div className="glass-surface rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] overflow-hidden flex flex-col">
+                  <div className="max-h-[65vh] overflow-y-auto custom-scrollbar divide-y divide-[color-mix(in_srgb,var(--text)_5%,transparent)] font-mono text-xs no-text-case">
+                    {computedDiff.unified.map((ln, lIdx) => {
+                      const rowBg =
+                        ln.kind === "remove"
+                          ? "bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]"
+                          : ln.kind === "add"
+                            ? "bg-[color-mix(in_srgb,var(--success)_10%,transparent)]"
+                            : "";
+                      const markerColor =
+                        ln.kind === "remove"
+                          ? "text-[var(--danger)]"
+                          : ln.kind === "add"
+                            ? "text-[var(--success)]"
+                            : "text-[var(--subtext)] opacity-40";
+                      const marker =
+                        ln.kind === "remove" ? "-" : ln.kind === "add" ? "+" : " ";
+                      return (
+                        <div
+                          key={`u_${lIdx}`}
+                          className={`flex items-start gap-2.5 px-3.5 py-1.5 min-h-[26px] ${rowBg}`}
+                        >
+                          <span className="w-8 shrink-0 text-right text-[10px] text-[var(--subtext)] opacity-50 select-none pt-0.5">
+                            {ln.oldLineNo ?? ""}
+                          </span>
+                          <span className="w-8 shrink-0 text-right text-[10px] text-[var(--subtext)] opacity-50 select-none pt-0.5">
+                            {ln.newLineNo ?? ""}
+                          </span>
+                          <span className={`w-3 shrink-0 text-[10px] font-black select-none pt-0.5 ${markerColor}`}>
+                            {marker}
+                          </span>
+                          <div className="flex-1 min-w-0 whitespace-pre-wrap break-words leading-relaxed text-[var(--text)]">
+                            {renderInlineDiffSpans(ln.text, ln.spans, ln.kind)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </SidePanel>
 
         <SharedIdentityEditor
@@ -1218,16 +1707,16 @@ export function AuditLogViewer({
                   {chg.from !== undefined && chg.to !== undefined ? (
                     <span className="truncate text-[var(--text)]">
                       <span className="text-[var(--danger)] line-through opacity-75">
-                        {chg.from}
+                        {chg.previewFrom ?? chg.from}
                       </span>{" "}
                       &rarr;{" "}
                       <span className="text-[var(--success)] font-bold">
-                        {chg.to}
+                        {chg.previewTo ?? chg.to}
                       </span>
                     </span>
                   ) : (
                     <span className="truncate text-[var(--accent)] font-bold">
-                      {chg.to ?? chg.from}
+                      {(chg.previewTo ?? chg.to) ?? (chg.previewFrom ?? chg.from)}
                     </span>
                   )}
                 </div>

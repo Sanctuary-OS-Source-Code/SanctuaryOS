@@ -202,11 +202,56 @@ async function openRuntimeSecretWithMaster(keyName: string, stored: string): Pro
   throw new Error("Unable to decrypt runtime secret with configured master keys");
 }
 
-async function deriveThreadAesKey(salt: Uint8Array): Promise<CryptoKey> {
-  const master = parseVaultMasterKeyBytes(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "");
-  const fallbackRaw = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "sanctuary-foundry-fallback";
-  const ikmBytes = master || new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fallbackRaw)));
-  const ikm = await crypto.subtle.importKey("raw", ikmBytes, "HKDF", false, ["deriveKey"]);
+async function collectThreadIkmCandidates(): Promise<Uint8Array[]> {
+  const seen = new Set<string>();
+  const out: Uint8Array[] = [];
+  const pushKey = (bytes: Uint8Array | null) => {
+    if (!bytes || bytes.byteLength === 0) return;
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (seen.has(hex)) return;
+    seen.add(hex);
+    out.push(bytes);
+  };
+
+  pushKey(parseVaultMasterKeyBytes(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || ""));
+
+  const prevRaw = String(Deno.env.get("SPOKE_VAULT_PREVIOUS_KEYS") || "").trim();
+  if (prevRaw) {
+    for (const item of prevRaw.split(",").map((s) => s.trim()).filter(Boolean)) {
+      const colonIdx = item.indexOf(":");
+      const itemSecret = colonIdx > 0 ? item.slice(colonIdx + 1).trim() : item;
+      pushKey(parseVaultMasterKeyBytes(itemSecret));
+    }
+  }
+
+  const serviceRoleRaw = String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+  if (serviceRoleRaw) {
+    pushKey(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serviceRoleRaw))
+      )
+    );
+  }
+  pushKey(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode("sanctuary-foundry-fallback")
+      )
+    )
+  );
+  return out;
+}
+
+async function deriveThreadAesKeyFromIkm(
+  ikmBytes: Uint8Array,
+  salt: Uint8Array
+): Promise<CryptoKey> {
+  const ikm = await crypto.subtle.importKey("raw", ikmBytes as BufferSource, "HKDF", false, [
+    "deriveKey",
+  ]);
   return crypto.subtle.deriveKey(
     {
       name: "HKDF",
@@ -219,6 +264,11 @@ async function deriveThreadAesKey(salt: Uint8Array): Promise<CryptoKey> {
     false,
     ["encrypt", "decrypt"]
   );
+}
+
+async function deriveThreadAesKey(salt: Uint8Array): Promise<CryptoKey> {
+  const candidates = await collectThreadIkmCandidates();
+  return deriveThreadAesKeyFromIkm(candidates[0], salt);
 }
 
 export interface ThreadAttachmentMeta {
@@ -251,7 +301,8 @@ async function sealThreadEnvelope(
 
 async function openThreadEnvelope(
   sealed: string | null | undefined,
-  threadId: string
+  threadId: string,
+  altThreadIds?: Array<string | null | undefined>
 ): Promise<{ external_email: string; body_text: string; attachments?: ThreadAttachmentMeta[] } | null> {
   const clean = String(sealed || "").trim();
   if (!clean.startsWith("enc:t1:")) return null;
@@ -262,19 +313,37 @@ async function openThreadEnvelope(
     const salt = b64UrlToBytesEmail(saltB64);
     const iv = b64UrlToBytesEmail(ivB64);
     const ct = b64UrlToBytesEmail(ctB64);
-    const key = await deriveThreadAesKey(salt);
-    const aad = new TextEncoder().encode(`thread:${threadId}`);
-    const ptBuf = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv, additionalData: aad },
-      key,
-      ct
+    const ikmCandidates = await collectThreadIkmCandidates();
+    const threadCandidates = Array.from(
+      new Set(
+        [threadId, ...(altThreadIds || [])]
+          .map((id) => String(id || "").trim())
+          .filter(Boolean)
+      )
     );
-    const parsed = JSON.parse(new TextDecoder().decode(ptBuf));
-    return {
-      external_email: String(parsed?.external_email || ""),
-      body_text: String(parsed?.body_text || ""),
-      attachments: Array.isArray(parsed?.attachments) ? parsed.attachments : [],
-    };
+
+    for (const ikmBytes of ikmCandidates) {
+      const key = await deriveThreadAesKeyFromIkm(ikmBytes, salt);
+      for (const candidateThreadId of threadCandidates) {
+        try {
+          const aad = new TextEncoder().encode(`thread:${candidateThreadId}`);
+          const ptBuf = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv, additionalData: aad },
+            key,
+            ct
+          );
+          const parsed = JSON.parse(new TextDecoder().decode(ptBuf));
+          return {
+            external_email: String(parsed?.external_email || ""),
+            body_text: String(parsed?.body_text || ""),
+            attachments: Array.isArray(parsed?.attachments) ? parsed.attachments : [],
+          };
+        } catch {
+          // try next AAD / key candidate
+        }
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -317,28 +386,469 @@ function normalizeEmailThreadSubject(rawSubject: string): string {
   return clean.replace(/\s+/g, " ").trim();
 }
 
+function decodeHtmlEntities(input: string): string {
+  return String(input || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&bull;/gi, "•")
+    .replace(/&mdash;/gi, "—")
+    .replace(/&ndash;/gi, "–")
+    .replace(/&rarr;/gi, "→")
+    .replace(/&hellip;/gi, "…")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : _;
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : _;
+    })
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
+function htmlToReadableText(rawHtml: string): string {
+  const src = String(rawHtml || "").trim();
+  if (!src) return "";
+  const withoutNoise = src
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<head\b[\s\S]*?<\/head>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<title\b[\s\S]*?<\/title>/gi, " ")
+    .replace(
+      /<a\b[^>]*href=["'](https?:\/\/[^"'\s]+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, href, inner) => {
+        const cleanInner = String(inner || "")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const cleanHref = decodeHtmlEntities(String(href || "").trim());
+        if (!cleanInner) return cleanHref;
+        if (cleanInner.includes(cleanHref) || cleanHref.includes(cleanInner)) {
+          return cleanInner;
+        }
+        return `${cleanInner} (${cleanHref})`;
+      }
+    )
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<hr\b[^>]*>/gi, "\n")
+    .replace(/<\/(?:t[dh])\s*>\s*<(?:t[dh])\b[^>]*>/gi, "  ")
+    .replace(
+      /<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article|header|footer|table|ul|ol)>/gi,
+      "\n"
+    )
+    .replace(/<li\b[^>]*>/gi, "• ")
+    .replace(/<[^>]+>/g, " ");
+
+  return decodeHtmlEntities(withoutNoise)
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function stripQuotedEmailReply(rawText: string): string {
   const normalized = String(rawText || "").replace(/\r\n/g, "\n").trim();
   if (!normalized) return "";
   const lines = normalized.split("\n");
   const kept: string[] = [];
+  let hasNonEmptyContent = false;
   let hitQuoteBoundary = false;
   for (const line of lines) {
     const tLine = line.trim();
     if (
-      /^On .+wrote:\s*$/i.test(tLine) ||
-      /^-{3,}\s*Original Message\s*-{3,}/i.test(tLine) ||
-      /^_{12,}$/.test(tLine) ||
-      /^From:\s.+@/i.test(tLine) ||
-      /^>/.test(tLine)
+      hasNonEmptyContent &&
+      (/^On .+wrote:\s*$/i.test(tLine) ||
+        /^-{3,}\s*Original Message\s*-{3,}/i.test(tLine) ||
+        /^_{12,}$/.test(tLine) ||
+        /^From:\s.+@/i.test(tLine) ||
+        /^>/.test(tLine))
     ) {
       hitQuoteBoundary = true;
       break;
     }
+    if (tLine.length > 0) {
+      hasNonEmptyContent = true;
+    }
     kept.push(line);
   }
   const cleaned = kept.join("\n").trim();
+  if (!cleaned) return normalized;
   return hitQuoteBoundary ? cleaned : cleaned || normalized;
+}
+
+function extractReadableInboundBody(evtData: Record<string, any> | null | undefined): string {
+  if (!evtData || typeof evtData !== "object") return "";
+  const plainCandidate =
+    String(evtData.text ?? "").trim() || String(evtData.plain ?? "").trim();
+  const htmlCandidate = htmlToReadableText(String(evtData.html ?? ""));
+  const chosen = plainCandidate || htmlCandidate;
+  return stripQuotedEmailReply(chosen);
+}
+
+function isPlaceholderOrEmptyEmailBody(raw: unknown): boolean {
+  const clean = String(raw ?? "").trim();
+  return (
+    !clean ||
+    clean === "[Inbound Reply Sealed]" ||
+    clean === "[Delivered via Sanctuary Foundry Relay]"
+  );
+}
+
+function isTrustedResendCdnUrl(rawUrl: unknown): boolean {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    const h = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      (h === "resend.app" ||
+        h.endsWith(".resend.app") ||
+        h === "resend.com" ||
+        h.endsWith(".resend.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchResendJsonWithRetry(
+  url: string,
+  apiKey: string,
+  maxAttempts = 4
+): Promise<{ ok: boolean; status: number; json: any }> {
+  let lastStatus = 0;
+  let lastJson: any = {};
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(7000),
+      });
+      lastStatus = res.status;
+      lastJson = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return { ok: true, status: res.status, json: lastJson };
+      }
+      if (
+        (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) &&
+        attempt < maxAttempts
+      ) {
+        const retryAfterSec = Number(res.headers.get("retry-after") || "0");
+        const waitMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 2500)
+            : 580 * attempt;
+        await new Promise((r) => setTimeout(r, waitMs));
+        continue;
+      }
+      return { ok: false, status: res.status, json: lastJson };
+    } catch (err: any) {
+      lastJson = { message: err?.message || "Network error" };
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 450 * attempt));
+        continue;
+      }
+    }
+  }
+  return { ok: false, status: lastStatus, json: lastJson };
+}
+
+function unwrapResendDetailObject(json: any): Record<string, any> {
+  if (json && typeof json === "object") {
+    if (json.data && typeof json.data === "object" && !Array.isArray(json.data)) {
+      return json.data as Record<string, any>;
+    }
+    return json as Record<string, any>;
+  }
+  return {};
+}
+
+async function readBoundedStreamBytes(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          throw new Error("Decompressed stream exceeds maximum size");
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return merged;
+}
+
+async function decompressArchiveToXmlText(bytes: Uint8Array): Promise<string> {
+  if (bytes.byteLength < 4) return "";
+  // GZIP magic: 1f 8b
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const ds = new DecompressionStream("gzip");
+    const piped = new Blob([bytes as BlobPart]).stream().pipeThrough(ds);
+    const out = await readBoundedStreamBytes(piped, 4_000_000);
+    return new TextDecoder("utf-8", { fatal: false }).decode(out);
+  }
+  // ZIP local file header magic: 50 4b 03 04
+  if (
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04 &&
+    bytes.byteLength >= 30
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const method = view.getUint16(8, true);
+    const compSize = view.getUint32(18, true);
+    const nameLen = view.getUint16(26, true);
+    const extraLen = view.getUint16(28, true);
+    const dataStart = 30 + nameLen + extraLen;
+    if (dataStart < bytes.byteLength) {
+      const endOffset =
+        compSize > 0 && compSize !== 0xffffffff
+          ? Math.min(bytes.byteLength, dataStart + compSize)
+          : bytes.byteLength;
+      const slice = bytes.subarray(dataStart, endOffset);
+      if (method === 0) {
+        return new TextDecoder("utf-8", { fatal: false }).decode(slice);
+      }
+      if (method === 8) {
+        const ds = new DecompressionStream("deflate-raw");
+        const piped = new Blob([slice as BlobPart]).stream().pipeThrough(ds);
+        const out = await readBoundedStreamBytes(piped, 4_000_000);
+        return new TextDecoder("utf-8", { fatal: false }).decode(out);
+      }
+    }
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+function extractXmlTagValue(xml: string, tagName: string): string {
+  const re = new RegExp(
+    `<(?:[a-z0-9_]+:)?${tagName}\\b[^>]*>([\\s\\S]*?)<\\/(?:[a-z0-9_]+:)?${tagName}>`,
+    "i"
+  );
+  const m = re.exec(xml);
+  return m ? decodeHtmlEntities(m[1].replace(/<[^>]+>/g, "").trim()) : "";
+}
+
+function formatDmarcXmlSummary(xml: string): string {
+  if (!/<(?:[a-z0-9_]+:)?feedback\b/i.test(xml)) return "";
+  const metaBlock = extractXmlTagValue(xml, "report_metadata") ? xml : xml;
+  const metaMatch =
+    /<(?:[a-z0-9_]+:)?report_metadata\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?report_metadata>/i.exec(
+      metaBlock
+    );
+  const policyMatch =
+    /<(?:[a-z0-9_]+:)?policy_published\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?policy_published>/i.exec(
+      xml
+    );
+  const metaXml = metaMatch ? metaMatch[1] : xml;
+  const policyXml = policyMatch ? policyMatch[1] : xml;
+
+  const orgName = extractXmlTagValue(metaXml, "org_name") || "DMARC Reporter";
+  const reportId = extractXmlTagValue(metaXml, "report_id");
+  const beginRaw = Number(extractXmlTagValue(metaXml, "begin") || "0");
+  const endRaw = Number(extractXmlTagValue(metaXml, "end") || "0");
+  const domain = extractXmlTagValue(policyXml, "domain");
+  const policyP = extractXmlTagValue(policyXml, "p") || "none";
+  const policySp = extractXmlTagValue(policyXml, "sp");
+  const adkim = extractXmlTagValue(policyXml, "adkim");
+  const aspf = extractXmlTagValue(policyXml, "aspf");
+
+  const fmtEpoch = (sec: number) =>
+    sec > 0 && Number.isFinite(sec)
+      ? new Date(sec * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC"
+      : "";
+  const windowStr =
+    beginRaw > 0 && endRaw > 0 ? `${fmtEpoch(beginRaw)} → ${fmtEpoch(endRaw)}` : "";
+
+  const recordRegex =
+    /<(?:[a-z0-9_]+:)?record\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?record>/gi;
+  let totalMsgs = 0;
+  let passMsgs = 0;
+  let failMsgs = 0;
+  const recordLines: string[] = [];
+  let recMatch: RegExpExecArray | null;
+  while ((recMatch = recordRegex.exec(xml)) !== null) {
+    const recXml = recMatch[1];
+    const sourceIp = extractXmlTagValue(recXml, "source_ip") || "unknown";
+    const count = Math.max(1, Number(extractXmlTagValue(recXml, "count") || "1") || 1);
+    const evalMatch =
+      /<(?:[a-z0-9_]+:)?policy_evaluated\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?policy_evaluated>/i.exec(
+        recXml
+      );
+    const evalXml = evalMatch ? evalMatch[1] : recXml;
+    const disposition = extractXmlTagValue(evalXml, "disposition") || "none";
+    const dkimEval = extractXmlTagValue(evalXml, "dkim") || "none";
+    const spfEval = extractXmlTagValue(evalXml, "spf") || "none";
+    const headerFrom = extractXmlTagValue(recXml, "header_from");
+
+    totalMsgs += count;
+    const alignedPass =
+      dkimEval.toLowerCase() === "pass" || spfEval.toLowerCase() === "pass";
+    if (alignedPass) passMsgs += count;
+    else failMsgs += count;
+
+    if (recordLines.length < 12) {
+      recordLines.push(
+        `• ${sourceIp} — ${count} msg(s) | DMARC: ${alignedPass ? "PASS" : "FAIL"} (DKIM: ${dkimEval}, SPF: ${spfEval}, Disposition: ${disposition})${headerFrom ? ` | From: ${headerFrom}` : ""}`
+      );
+    }
+  }
+
+  if (!domain && totalMsgs === 0 && !reportId) return "";
+
+  const lines: string[] = [
+    `DMARC Aggregate Report (${orgName})`,
+  ];
+  if (domain) {
+    const policyParts = [`p=${policyP}`];
+    if (policySp) policyParts.push(`sp=${policySp}`);
+    if (adkim) policyParts.push(`adkim=${adkim}`);
+    if (aspf) policyParts.push(`aspf=${aspf}`);
+    lines.push(`Domain: ${domain} (${policyParts.join(", ")})`);
+  }
+  if (windowStr) lines.push(`Reporting Window: ${windowStr}`);
+  if (reportId) lines.push(`Report ID: ${reportId}`);
+  lines.push(
+    `Summary: ${totalMsgs} total message(s) • ${passMsgs} DMARC Pass • ${failMsgs} DMARC Fail`
+  );
+  if (recordLines.length > 0) {
+    lines.push("", "Source Breakdown:", ...recordLines);
+  }
+  return lines.join("\n");
+}
+
+async function trySummarizeDmarcAttachment(
+  attachments: ThreadAttachmentMeta[],
+  subject?: string | null
+): Promise<string> {
+  if (!Array.isArray(attachments) || attachments.length === 0) return "";
+  const subj = String(subject || "");
+  const candidate = attachments.find((att) => {
+    const fn = String(att?.filename || "").toLowerCase();
+    const ct = String(att?.content_type || "").toLowerCase();
+    const looksCompressedXml =
+      fn.endsWith(".xml.gz") ||
+      fn.endsWith(".xml") ||
+      (fn.endsWith(".gz") && (fn.includes("!") || /report domain:/i.test(subj))) ||
+      (fn.endsWith(".zip") && (fn.includes("!") || /dmarc|report domain:/i.test(subj))) ||
+      ct.includes("xml");
+    return Boolean(looksCompressedXml && (att.download_url || att.data_url));
+  });
+  if (!candidate) return "";
+
+  try {
+    let rawBytes: Uint8Array | null = null;
+    if (candidate.data_url && candidate.data_url.startsWith("data:")) {
+      const commaIdx = candidate.data_url.indexOf(",");
+      if (commaIdx > 0) {
+        const b64 = candidate.data_url.slice(commaIdx + 1).trim();
+        if (b64 && b64.length <= 2_800_000) {
+          rawBytes = new Uint8Array(decodeBase64Bytes(b64));
+        }
+      }
+    } else if (candidate.download_url && isTrustedResendCdnUrl(candidate.download_url)) {
+      if (!candidate.size || candidate.size <= 2_000_000) {
+        const res = await fetch(candidate.download_url, {
+          method: "GET",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 0 && buf.byteLength <= 2_000_000) {
+            rawBytes = new Uint8Array(buf);
+          }
+        }
+      }
+    }
+    if (!rawBytes || rawBytes.byteLength === 0) return "";
+    const xmlText = await decompressArchiveToXmlText(rawBytes);
+    if (!xmlText) return "";
+    return formatDmarcXmlSummary(xmlText);
+  } catch {
+    return "";
+  }
+}
+
+async function tryExtractBodyFromRawMimeUrl(rawDownloadUrl: unknown): Promise<string> {
+  if (!isTrustedResendCdnUrl(rawDownloadUrl)) return "";
+  try {
+    const res = await fetch(String(rawDownloadUrl), {
+      method: "GET",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return "";
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > 1_500_000) return "";
+    const rawEml = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+    const splitIdx = rawEml.search(/\r?\n\r?\n/);
+    if (splitIdx < 0) return "";
+    const headersPart = rawEml.slice(0, splitIdx);
+    const bodyPart = rawEml.slice(splitIdx).trim();
+    if (!bodyPart || /^--[^\r\n]+/.test(bodyPart)) {
+      // Check for simple text/plain MIME part
+      const plainPartMatch =
+        /Content-Type:\s*text\/plain[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n([\s\S]*?)(?:\r?\n--[^\r\n]+|$)/i.exec(
+          rawEml
+        );
+      if (plainPartMatch?.[1]) {
+        const part = plainPartMatch[1].trim();
+        if (part && !/^[A-Za-z0-9+/=\r\n]{120,}$/.test(part)) {
+          return stripQuotedEmailReply(part);
+        }
+      }
+      return "";
+    }
+    if (/Content-Transfer-Encoding:\s*base64/i.test(headersPart)) {
+      try {
+        const decoded = new TextDecoder().decode(
+          decodeBase64Bytes(bodyPart.replace(/\s+/g, ""))
+        );
+        return /Content-Type:\s*text\/html/i.test(headersPart)
+          ? stripQuotedEmailReply(htmlToReadableText(decoded))
+          : stripQuotedEmailReply(decoded);
+      } catch {
+        return "";
+      }
+    }
+    return /Content-Type:\s*text\/html/i.test(headersPart)
+      ? stripQuotedEmailReply(htmlToReadableText(bodyPart))
+      : stripQuotedEmailReply(bodyPart);
+  } catch {
+    return "";
+  }
 }
 
 function extractInlineDataImagesFromHtml(html: string): ThreadAttachmentMeta[] {
@@ -374,15 +884,11 @@ async function fetchResendReceivedAttachments(
   const cleanId = String(emailId || "").trim();
   if (!cleanKey || !cleanId) return [];
   try {
-    const res = await fetch(
+    const { ok, json } = await fetchResendJsonWithRetry(
       `https://api.resend.com/emails/receiving/${encodeURIComponent(cleanId)}/attachments`,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${cleanKey}` },
-      }
+      cleanKey
     );
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => ({}));
+    if (!ok) return [];
     const list = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
     return list
       .filter((att: any) => att && (att.filename || att.download_url || att.content_type))
@@ -1007,20 +1513,18 @@ async function ingestInboundEmailRecord(
 
   const rawSubject = sanitizeHeaderLine(evtData.subject || "Reply", 240);
   const rawHtml = String(evtData.html || "");
-  const htmlAsText = rawHtml
-    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|li|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  const rawTextBody = String(evtData.text || evtData.plain || htmlAsText || "").trim();
-  const cleanReplyText = stripQuotedEmailReply(rawTextBody);
+  let cleanReplyText = extractReadableInboundBody(evtData);
+  if (!cleanReplyText && evtData?.raw?.download_url) {
+    cleanReplyText = await tryExtractBodyFromRawMimeUrl(evtData.raw.download_url);
+  }
 
   const providedAttachments = Array.isArray(options?.attachments) ? options!.attachments! : [];
   const inlineHtmlAttachments = providedAttachments.length === 0 ? extractInlineDataImagesFromHtml(rawHtml) : [];
   const attachments = providedAttachments.length > 0 ? providedAttachments : inlineHtmlAttachments;
+
+  if (!cleanReplyText && attachments.length > 0) {
+    cleanReplyText = await trySummarizeDmarcAttachment(attachments, rawSubject);
+  }
 
   if (!cleanReplyText && attachments.length === 0) {
     return { ok: true, ignored: true, reason: "Missing sender reply body or attachments" };
@@ -1095,6 +1599,7 @@ async function ingestInboundEmailRecord(
 
   const recipientHash = await computeRecipientHash(senderEmail);
   const normalizedIncomingSubj = normalizeEmailThreadSubject(rawSubject);
+  const isExplicitReplySubject = /^(?:re|fwd|fw)\s*:/i.test(rawSubject.trim());
   if (!matchedThreadId) {
     const { data: hashRows } = await adminClient
       .from("keeper_email_dispatches")
@@ -1108,9 +1613,11 @@ async function ingestInboundEmailRecord(
             (r: any) => normalizeEmailThreadSubject(String(r?.subject || "")) === normalizedIncomingSubj
           )
         : null;
-      const chosen = exactSubjMatch || hashRows[0];
-      matchedThreadId = chosen.thread_id || chosen.ticket_id || chosen.id;
-      matchedTicketId = chosen.ticket_id || null;
+      const chosen = exactSubjMatch || (isExplicitReplySubject ? hashRows[0] : null);
+      if (chosen) {
+        matchedThreadId = chosen.thread_id || chosen.ticket_id || chosen.id;
+        matchedTicketId = chosen.ticket_id || null;
+      }
     }
   }
 
@@ -1238,17 +1745,16 @@ async function syncRecentResendInboundEmails(
   lastInboundSyncAtMs = nowMs;
 
   try {
-    const listRes = await fetch("https://api.resend.com/emails/receiving?limit=25", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${ctx.resendApiKey}` },
-    });
-    const listJson = await listRes.json().catch(() => ({}));
-    if (!listRes.ok) {
+    const { ok: listOk, status: listStatus, json: listJson } = await fetchResendJsonWithRetry(
+      "https://api.resend.com/emails/receiving?limit=25",
+      ctx.resendApiKey
+    );
+    if (!listOk) {
       const errName = String(listJson?.name || "").toLowerCase();
-      const errMsg = String(listJson?.message || listJson?.error || `HTTP ${listRes.status}`);
+      const errMsg = String(listJson?.message || listJson?.error || `HTTP ${listStatus}`);
       if (
-        listRes.status === 401 ||
-        listRes.status === 403 ||
+        listStatus === 401 ||
+        listStatus === 403 ||
         errName === "restricted_api_key" ||
         /only has permission to send|restricted/i.test(errMsg)
       ) {
@@ -1284,23 +1790,23 @@ async function syncRecentResendInboundEmails(
     let syncedCount = 0;
     for (const item of pendingItems) {
       const emailId = String(item.id).trim();
-      let detailData: Record<string, any> = { ...item };
-      try {
-        const detailRes = await fetch(
-          `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
-          {
-            method: "GET",
-            headers: { Authorization: `Bearer ${ctx.resendApiKey}` },
-          }
-        );
-        if (detailRes.ok) {
-          const detailJson = await detailRes.json().catch(() => ({}));
-          detailData = { ...detailData, ...detailJson };
-        }
-      } catch {
-        // Fall back to list metadata
+      const detailResp = await fetchResendJsonWithRetry(
+        `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
+        ctx.resendApiKey
+      );
+      if (!detailResp.ok) {
+        // Skip persisting a partial metadata-only row so the next sync retries cleanly with full body
+        continue;
       }
-      const attachments = await fetchResendReceivedAttachments(ctx.resendApiKey, emailId);
+      const detailData: Record<string, any> = {
+        ...item,
+        ...unwrapResendDetailObject(detailResp.json),
+      };
+      const hasListAttachments =
+        !Array.isArray(item.attachments) || item.attachments.length > 0;
+      const attachments = hasListAttachments
+        ? await fetchResendReceivedAttachments(ctx.resendApiKey, emailId)
+        : [];
       const ing = await ingestInboundEmailRecord(adminClient, ctx, detailData, {
         isResend: true,
         attachments,
@@ -1336,6 +1842,7 @@ async function handleInboundEmailWebhook(
   const isResendEvent = payload?.type === "email.received";
   let evtData: Record<string, any> = isResendEvent ? payload?.data || {} : payload || {};
 
+  let fetchedResendDetail = false;
   if (ctx.inboundWebhookSecret) {
     const isVerified = await verifyInboundWebhookSignature(req, rawBody, ctx.inboundWebhookSecret);
     if (!isVerified) {
@@ -1346,21 +1853,22 @@ async function handleInboundEmailWebhook(
     }
   } else if (isResendEvent && evtData?.email_id && ctx.resendApiKey) {
     // Authenticate without webhook secret by querying Resend's authenticated Receiving API directly
-    const rxRes = await fetch(
+    const rxResp = await fetchResendJsonWithRetry(
       `https://api.resend.com/emails/receiving/${encodeURIComponent(String(evtData.email_id))}`,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${ctx.resendApiKey}` },
-      }
+      ctx.resendApiKey
     );
-    if (!rxRes.ok) {
+    if (!rxResp.ok) {
       return new Response(
         JSON.stringify({ ok: false, error: "Unable to verify inbound Resend email via API" }),
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-    const rxJson = await rxRes.json().catch(() => ({}));
-    evtData = { ...rxJson, email_id: String(evtData.email_id) };
+    evtData = {
+      ...evtData,
+      ...unwrapResendDetailObject(rxResp.json),
+      email_id: String(evtData.email_id),
+    };
+    fetchedResendDetail = true;
   } else {
     return new Response(
       JSON.stringify({ ok: false, error: "Inbound webhook secret not configured" }),
@@ -1370,22 +1878,23 @@ async function handleInboundEmailWebhook(
 
   let attachments: ThreadAttachmentMeta[] = [];
   if (isResendEvent && evtData?.email_id && ctx.resendApiKey) {
-    try {
-      const rxRes = await fetch(
+    if (!fetchedResendDetail) {
+      const rxResp = await fetchResendJsonWithRetry(
         `https://api.resend.com/emails/receiving/${encodeURIComponent(String(evtData.email_id))}`,
-        {
-          method: "GET",
-          headers: { Authorization: `Bearer ${ctx.resendApiKey}` },
-        }
+        ctx.resendApiKey
       );
-      if (rxRes.ok) {
-        const rxJson = await rxRes.json().catch(() => ({}));
-        evtData = { ...evtData, ...rxJson };
+      if (rxResp.ok) {
+        evtData = {
+          ...evtData,
+          ...unwrapResendDetailObject(rxResp.json),
+        };
       }
-    } catch {
-      // Fall back to webhook event fields
     }
-    attachments = await fetchResendReceivedAttachments(ctx.resendApiKey, String(evtData.email_id));
+    const hasEventAttachments =
+      !Array.isArray(evtData.attachments) || evtData.attachments.length > 0;
+    if (hasEventAttachments) {
+      attachments = await fetchResendReceivedAttachments(ctx.resendApiKey, String(evtData.email_id));
+    }
   }
 
   const res = await ingestInboundEmailRecord(adminClient, ctx, evtData, {
@@ -1990,108 +2499,209 @@ Deno.serve(async (req: Request) => {
       if (threadErr) throw threadErr;
 
       let resolvedExternalEmail = "";
-      const messages = await Promise.all(
-        (rawRows || []).map(async (row: any) => {
-          const rowThread = row.thread_id || row.ticket_id || row.id;
-          const opened = await openThreadEnvelope(row.sealed_envelope, rowThread);
-          if (opened?.external_email && !resolvedExternalEmail) {
-            resolvedExternalEmail = opened.external_email;
+      const messages: Array<Record<string, any>> = [];
+      for (const row of rawRows || []) {
+        const rowThread = row.thread_id || row.ticket_id || row.id;
+        const opened = await openThreadEnvelope(row.sealed_envelope, rowThread, [
+          effectiveThread,
+          row.ticket_id,
+          row.id,
+        ]);
+        let rowExternalEmail = String(opened?.external_email || "").trim();
+        if (rowExternalEmail && !resolvedExternalEmail) {
+          resolvedExternalEmail = rowExternalEmail;
+        }
+
+        let attachments: ThreadAttachmentMeta[] = Array.isArray(opened?.attachments)
+          ? opened!.attachments!
+          : [];
+        const rawResolvedBody =
+          opened?.body_text !== undefined ? opened.body_text : String(row.body_text || "");
+        let resolvedBodyText = isPlaceholderOrEmptyEmailBody(rawResolvedBody)
+          ? ""
+          : rawResolvedBody;
+
+        const isResendRow = String(row.provider || "").toUpperCase() === "RESEND";
+        const isInboundRow = String(row.direction || "").toLowerCase() === "inbound";
+        const providerMsgId = String(row.provider_message_id || "").trim();
+
+        const needsSignedUrlRefresh = attachments.some((a) => {
+          if (a.data_url) return false;
+          if (!a.download_url) return true;
+          if (!a.expires_at) return false;
+          const expMs = Date.parse(a.expires_at);
+          return Number.isFinite(expMs) && expMs <= Date.now() + 120_000;
+        });
+
+        const shouldRefreshInboundAttachments =
+          isResendRow &&
+          isInboundRow &&
+          Boolean(providerMsgId) &&
+          Boolean(ctx.resendApiKey) &&
+          (needsSignedUrlRefresh || (!resolvedBodyText && attachments.length === 0));
+
+        if (shouldRefreshInboundAttachments) {
+          const refreshed = await fetchResendReceivedAttachments(
+            ctx.resendApiKey,
+            providerMsgId
+          );
+          if (refreshed.length > 0) {
+            const prevByKey = new Map<string, ThreadAttachmentMeta>();
+            attachments.forEach((prevAtt) => {
+              if (prevAtt.id) prevByKey.set(`id:${prevAtt.id}`, prevAtt);
+              if (prevAtt.filename) prevByKey.set(`fn:${prevAtt.filename}`, prevAtt);
+            });
+            attachments = refreshed.map((fresh) => {
+              const match =
+                (fresh.id ? prevByKey.get(`id:${fresh.id}`) : undefined) ||
+                (fresh.filename ? prevByKey.get(`fn:${fresh.filename}`) : undefined);
+              return match?.data_url ? { ...fresh, data_url: match.data_url } : fresh;
+            });
           }
-          let attachments: ThreadAttachmentMeta[] = Array.isArray(opened?.attachments)
-            ? opened!.attachments!
-            : [];
-          const shouldRefreshResend =
-            String(row.provider || "").toUpperCase() === "RESEND" &&
-            String(row.direction || "").toLowerCase() === "inbound" &&
-            Boolean(row.provider_message_id) &&
-            Boolean(ctx.resendApiKey) &&
-            (attachments.length === 0 || attachments.some((a) => !a.data_url));
-          if (shouldRefreshResend) {
-            const refreshed = await fetchResendReceivedAttachments(
-              ctx.resendApiKey,
-              String(row.provider_message_id)
+        }
+
+        let shouldPersistHealedEnvelope = false;
+
+        if (!resolvedBodyText && isResendRow && Boolean(providerMsgId) && Boolean(ctx.resendApiKey)) {
+          if (isInboundRow) {
+            const detailResp = await fetchResendJsonWithRetry(
+              `https://api.resend.com/emails/receiving/${encodeURIComponent(providerMsgId)}`,
+              ctx.resendApiKey
             );
-            if (refreshed.length > 0) {
-              const prevByKey = new Map<string, ThreadAttachmentMeta>();
-              attachments.forEach((prevAtt) => {
-                if (prevAtt.id) prevByKey.set(`id:${prevAtt.id}`, prevAtt);
-                if (prevAtt.filename) prevByKey.set(`fn:${prevAtt.filename}`, prevAtt);
-              });
-              attachments = refreshed.map((fresh) => {
-                const match =
-                  (fresh.id ? prevByKey.get(`id:${fresh.id}`) : undefined) ||
-                  (fresh.filename ? prevByKey.get(`fn:${fresh.filename}`) : undefined);
-                return match?.data_url ? { ...fresh, data_url: match.data_url } : fresh;
-              });
-            }
-          }
-          attachments = await Promise.all(
-            attachments.map(async (att) => {
-              const mime = String(att.content_type || "").toLowerCase().split(";")[0].trim();
-              if (
-                mime.startsWith("image/") &&
-                !att.data_url &&
-                att.download_url &&
-                (!att.size || att.size <= 2_500_000)
-              ) {
-                try {
-                  const parsed = new URL(att.download_url);
-                  const h = parsed.hostname.toLowerCase();
-                  if (
-                    parsed.protocol === "https:" &&
-                    (h === "resend.app" ||
-                      h.endsWith(".resend.app") ||
-                      h === "resend.com" ||
-                      h.endsWith(".resend.com"))
-                  ) {
-                    const imgRes = await fetch(parsed.toString(), {
-                      method: "GET",
-                      signal: AbortSignal.timeout(4500),
-                    });
-                    if (imgRes.ok) {
-                      const imgBuf = await imgRes.arrayBuffer();
-                      if (imgBuf.byteLength > 0 && imgBuf.byteLength <= 2_500_000) {
-                        const resolvedMime =
-                          String(att.content_type || imgRes.headers.get("content-type") || "image/png")
-                            .split(";")[0]
-                            .trim() || "image/png";
-                        return {
-                          ...att,
-                          content_type: resolvedMime,
-                          size: imgBuf.byteLength,
-                          data_url: `data:${resolvedMime};base64,${arrayBufferToBase64(imgBuf)}`,
-                        };
-                      }
-                    }
-                  }
-                } catch {
-                  // Fall back to fresh download_url
+            if (detailResp.ok) {
+              const detailObj = unwrapResendDetailObject(detailResp.json);
+              const recoveredSender = extractEmailAddress(detailObj.from).email;
+              if (recoveredSender && !rowExternalEmail) {
+                rowExternalEmail = recoveredSender;
+                if (!resolvedExternalEmail) resolvedExternalEmail = recoveredSender;
+              }
+              let recoveredBody = extractReadableInboundBody(detailObj);
+              if (!recoveredBody && detailObj?.raw?.download_url) {
+                recoveredBody = await tryExtractBodyFromRawMimeUrl(detailObj.raw.download_url);
+              }
+              if (!recoveredBody && attachments.length === 0) {
+                const inlineImgs = extractInlineDataImagesFromHtml(String(detailObj.html || ""));
+                if (inlineImgs.length > 0) {
+                  attachments = inlineImgs;
                 }
               }
-              return att;
-            })
-          );
-          const resolvedBodyText =
-            opened?.body_text !== undefined ? opened.body_text : String(row.body_text || "");
-          return {
-            id: row.id,
-            thread_id: rowThread,
-            ticket_id: row.ticket_id || resolvedTicketId || null,
-            direction: row.direction || "outbound",
-            from_name: row.from_name,
-            from_email: row.from_email,
-            to_email: row.to_email,
-            subject: row.subject,
-            body_text: resolvedBodyText,
-            attachments,
-            status: row.status,
-            provider: row.provider,
-            provider_message_id: row.provider_message_id,
-            in_reply_to: row.in_reply_to,
-            created_at: row.created_at,
-          };
-        })
-      );
+              if (recoveredBody) {
+                resolvedBodyText = recoveredBody;
+                shouldPersistHealedEnvelope = true;
+              }
+            }
+          } else {
+            // Backfill legacy unsealed outbound Resend dispatches via GET /emails/:id
+            const sentResp = await fetchResendJsonWithRetry(
+              `https://api.resend.com/emails/${encodeURIComponent(providerMsgId)}`,
+              ctx.resendApiKey
+            );
+            if (sentResp.ok) {
+              const sentObj = unwrapResendDetailObject(sentResp.json);
+              const toRaw = Array.isArray(sentObj.to) ? sentObj.to[0] : sentObj.to;
+              const recoveredRecipient = extractEmailAddress(toRaw).email;
+              if (recoveredRecipient && !rowExternalEmail) {
+                rowExternalEmail = recoveredRecipient;
+                if (!resolvedExternalEmail) resolvedExternalEmail = recoveredRecipient;
+              }
+              const plainOut = String(sentObj.text ?? "").trim();
+              const htmlOut = htmlToReadableText(String(sentObj.html ?? ""));
+              const recoveredOut = plainOut || htmlOut;
+              if (recoveredOut) {
+                resolvedBodyText = recoveredOut;
+                shouldPersistHealedEnvelope = true;
+              }
+            }
+          }
+        }
+
+        if (!resolvedBodyText && attachments.length > 0) {
+          const dmarcSummary = await trySummarizeDmarcAttachment(attachments, row.subject);
+          if (dmarcSummary) {
+            resolvedBodyText = dmarcSummary;
+            shouldPersistHealedEnvelope = true;
+          }
+        }
+
+        if (shouldPersistHealedEnvelope && (rowExternalEmail || resolvedBodyText)) {
+          try {
+            const healedSealed = await sealThreadEnvelope(
+              {
+                external_email: rowExternalEmail,
+                body_text: resolvedBodyText,
+                attachments: attachments.length > 0 ? attachments : undefined,
+              },
+              rowThread
+            );
+            const updatePatch: Record<string, any> = { sealed_envelope: healedSealed };
+            if (!row.recipient_hash && rowExternalEmail) {
+              updatePatch.recipient_hash = await computeRecipientHash(rowExternalEmail);
+            }
+            await adminClient
+              .from("keeper_email_dispatches")
+              .update(updatePatch)
+              .eq("id", row.id);
+          } catch {
+            // non-fatal background envelope heal
+          }
+        }
+
+        attachments = await Promise.all(
+          attachments.map(async (att) => {
+            const mime = String(att.content_type || "").toLowerCase().split(";")[0].trim();
+            if (
+              mime.startsWith("image/") &&
+              !att.data_url &&
+              att.download_url &&
+              (!att.size || att.size <= 2_500_000) &&
+              isTrustedResendCdnUrl(att.download_url)
+            ) {
+              try {
+                const imgRes = await fetch(att.download_url, {
+                  method: "GET",
+                  signal: AbortSignal.timeout(4500),
+                });
+                if (imgRes.ok) {
+                  const imgBuf = await imgRes.arrayBuffer();
+                  if (imgBuf.byteLength > 0 && imgBuf.byteLength <= 2_500_000) {
+                    const resolvedMime =
+                      String(att.content_type || imgRes.headers.get("content-type") || "image/png")
+                        .split(";")[0]
+                        .trim() || "image/png";
+                    return {
+                      ...att,
+                      content_type: resolvedMime,
+                      size: imgBuf.byteLength,
+                      data_url: `data:${resolvedMime};base64,${arrayBufferToBase64(imgBuf)}`,
+                    };
+                  }
+                }
+              } catch {
+                // Fall back to fresh download_url
+              }
+            }
+            return att;
+          })
+        );
+
+        messages.push({
+          id: row.id,
+          thread_id: rowThread,
+          ticket_id: row.ticket_id || resolvedTicketId || null,
+          direction: row.direction || "outbound",
+          from_name: row.from_name,
+          from_email: row.from_email,
+          to_email: row.to_email,
+          subject: row.subject,
+          body_text: resolvedBodyText,
+          attachments,
+          status: row.status,
+          provider: row.provider,
+          provider_message_id: row.provider_message_id,
+          in_reply_to: row.in_reply_to,
+          created_at: row.created_at,
+        });
+      }
 
       return new Response(
         JSON.stringify({
@@ -2140,7 +2750,11 @@ Deno.serve(async (req: Request) => {
       for (const row of baseRows) {
         if (targetEmail && EMAIL_FORMAT_REGEX.test(targetEmail)) break;
         const rowThread = row.thread_id || row.ticket_id || row.id;
-        const opened = await openThreadEnvelope(row.sealed_envelope, rowThread);
+        const opened = await openThreadEnvelope(row.sealed_envelope, rowThread, [
+          effectiveThreadId,
+          row.ticket_id,
+          row.id,
+        ]);
         if (opened?.external_email && EMAIL_FORMAT_REGEX.test(opened.external_email)) {
           targetEmail = opened.external_email;
           break;

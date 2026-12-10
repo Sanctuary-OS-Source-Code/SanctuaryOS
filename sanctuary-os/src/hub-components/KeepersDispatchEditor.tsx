@@ -20,7 +20,9 @@ import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import MasonPostViewer from "../side-panels/MasonPostViewer";
 import { logArchitectAction, computeAuditDiff } from "../lib/audit";
 import { extractDispatchMetadata, DispatchPollData } from "../components/universal/DispatchPollAndMeta";
-import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager } from "../components/universal/UnifiedPostEditor";
+import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager, safeSetTipTapContent } from "../components/universal/UnifiedPostEditor";
+import { ForwardableCitizenTemplateBuilder } from "../components/universal/ForwardableCitizenTemplateBuilder";
+import { parseForwardableCitizenTemplate, type ForwardableBroadcastTemplate } from "../utils/wayfinderAlertPipeline";
 
 export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, isOpen, onClose }: { authorId: string, authorProfileId: string, isSidePanel?: boolean, isOpen?: boolean, onClose?: () => void }) {
   if (isSidePanel && !isOpen) return null;
@@ -34,6 +36,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
   const [category, setCategory] = useState("Update");
   const [actionRequired, setActionRequired] = useState("No Action Required");
   const [pollData, setPollData] = useState<DispatchPollData | null>(null);
+  const [forwardableTemplate, setForwardableTemplate] = useState<ForwardableBroadcastTemplate | null>(null);
   const [content, setContent] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -99,6 +102,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
           category === normalizedOrigCat &&
           actionRequired === (parsedMeta.actionRequired || "No Action Required") &&
           JSON.stringify(pollData || null) === JSON.stringify(editingPost.poll_data || null) &&
+          JSON.stringify(forwardableTemplate || null) === JSON.stringify(parseForwardableCitizenTemplate(editingPost) || null) &&
           codeSnippet === (editingPost.code_snippet || "") &&
           deliveryMethod === (editingPost.category?.includes("Alert") || isPostPinned(editingPost) ? "Alert" : "Dispatch") &&
           isUrgent === isPostPinned(editingPost) &&
@@ -111,6 +115,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
           category === "Update" &&
           actionRequired === "No Action Required" &&
           pollData === null &&
+          forwardableTemplate === null &&
           imageUrl === "" &&
           codeSnippet === "" &&
           deliveryMethod === "Dispatch" &&
@@ -128,12 +133,12 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       } else {
         setWayfinderDrafts(prev => ({
           ...prev,
-          [draftId]: { _draftVersion: 4, title, description, content, targetAudience, category, actionRequired, pollData, imageUrl, codeSnippet, deliveryMethod, isUrgent, isActive }
+          [draftId]: { _draftVersion: 4, title, description, content, targetAudience, category, actionRequired, pollData, forwardableTemplate, imageUrl, codeSnippet, deliveryMethod, isUrgent, isActive }
         }));
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [isEditorOpen, editingPostId, editingPost, title, description, content, targetAudience, category, actionRequired, pollData, imageUrl, codeSnippet, deliveryMethod, isUrgent, isActive]);
+  }, [isEditorOpen, editingPostId, editingPost, title, description, content, targetAudience, category, actionRequired, pollData, forwardableTemplate, imageUrl, codeSnippet, deliveryMethod, isUrgent, isActive]);
 
   const updateTimeoutRef = useRef<any>(null);
 
@@ -245,6 +250,11 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       setCategory(rawCat === "Info" ? "Information" : rawCat);
       setActionRequired(draft?.actionRequired ?? (parsedMeta.actionRequired || "No Action Required"));
       setPollData(draft?.pollData !== undefined ? draft.pollData : (post.poll_data || null));
+      setForwardableTemplate(
+        draft?.forwardableTemplate !== undefined
+          ? draft.forwardableTemplate
+          : parseForwardableCitizenTemplate(post)
+      );
       setCodeSnippet(draft?.codeSnippet ?? (post.code_snippet || ""));
       setShowCodeInput(!!(draft?.codeSnippet ?? post.code_snippet));
       setDeliveryMethod(draft?.deliveryMethod ?? (post?.category?.includes("Alert") || isPostPinned(post) ? "Alert" : "Dispatch"));
@@ -254,9 +264,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       const contentToSet = draft?.content ?? parsedMeta.cleanContent;
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? parsedImage);
     } else {
       setEditingPostId(null);
@@ -267,13 +275,12 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       setCategory(draft?.category ?? "Update");
       setActionRequired(draft?.actionRequired ?? "No Action Required");
       setPollData(draft?.pollData ?? null);
+      setForwardableTemplate(draft?.forwardableTemplate ?? null);
 
       const contentToSet = draft?.content ?? "";
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? "");
       setCodeSnippet(draft?.codeSnippet ?? "");
       setShowCodeInput(!!draft?.codeSnippet);
@@ -294,7 +301,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
         setTitle(post.title);
         setDescription(post.description || "");
         setContent(post.content);
-        if (editor) editor.commands.setContent(post.content || "", { emitUpdate: false });
+        safeSetTipTapContent(editor, post.content || "");
         setTargetAudience(post.target_audience ? post.target_audience.split(',') : ['All']);
         setCategory(post.category || 'Update');
       }
@@ -302,7 +309,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       setTitle("");
       setDescription("");
       setContent("");
-      if (editor) editor.commands.setContent("", { emitUpdate: false });
+      safeSetTipTapContent(editor, "");
       setTargetAudience([]);
       setCategory("Update");
     }
@@ -313,6 +320,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
     }, 300);
     setActionRequired("No Action Required");
     setPollData(null);
+    setForwardableTemplate(null);
     setImageUrl("");
     setCodeSnippet("");
     setShowCodeInput(false);
@@ -347,6 +355,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       setCategory(rawCat === "Info" ? "Information" : rawCat);
       setActionRequired(parsedMeta.actionRequired || "No Action Required");
       setPollData(editingPost.poll_data || null);
+      setForwardableTemplate(parseForwardableCitizenTemplate(editingPost));
       setCodeSnippet(editingPost.code_snippet || "");
       setShowCodeInput(!!editingPost.code_snippet);
       setDeliveryMethod(editingPost?.category?.includes("Alert") || isPostPinned(editingPost) ? "Alert" : "Dispatch");
@@ -354,7 +363,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       setIsActive(editingPost.is_active !== false);
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(parsedMeta.cleanContent);
-      if (editor) editor.commands.setContent(parsedMeta.cleanContent, { emitUpdate: false });
+      safeSetTipTapContent(editor, parsedMeta.cleanContent);
       setImageUrl(parsedImage);
     } else {
       closeEditor();
@@ -391,6 +400,24 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
 
     const cleanedFinalContent = finalContent.replace(/\[IMG:[\s\S]*?\]\s*/g, '').trim();
     const cleanedImageUrl = imageUrl.trim().replace(/\\+$/, '').trim();
+    const sanitizedTemplate: ForwardableBroadcastTemplate | null =
+      forwardableTemplate && forwardableTemplate.content.trim().length > 0
+        ? {
+            title: (forwardableTemplate.title || title).trim(),
+            description: (forwardableTemplate.description || "").trim().slice(0, 250) || null,
+            content: forwardableTemplate.content.trim(),
+            delivery_method: forwardableTemplate.delivery_method === "Alert" ? "Alert" : "Dispatch",
+            category:
+              forwardableTemplate.category ||
+              (forwardableTemplate.delivery_method === "Alert" ? "Alert" : "Update"),
+            is_urgent: Boolean(forwardableTemplate.is_urgent),
+            action_required:
+              (forwardableTemplate.action_required || "No Action Required").trim(),
+            image_url: (forwardableTemplate.image_url || cleanedImageUrl || "").trim() || null,
+            code_snippet: (forwardableTemplate.code_snippet || "").trim() || null,
+          }
+        : null;
+
     let payload: any = {
       title: title.trim(),
       description: description.trim() || null,
@@ -399,6 +426,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       target_audience: targetAudience.join(','),
       action_required: actionRequired.trim() || "No Action Required",
       poll_data: sanitizedPoll,
+      forwardable_template: sanitizedTemplate,
       code_snippet: codeSnippet.trim() || null,
       is_pinned: isPinned,
       is_active: isActive
@@ -562,10 +590,11 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       : t("post_broadcast", "New {Dispatch}");
     return (
       <LiquidGlassAlertCard
-        isAlertCard={false}
+        isAlertCard={true}
+        tintedBorder={true}
         icon={t("icon_add_circle", "add_circle")}
-        accentVar="var(--accent)"
-        iconColorClass="text-[var(--accent)]"
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
         badgeIcon={t("icon_cell_tower", "cell_tower")}
         badgeLabel={t("wf_tab_dispatch", "Dispatches")}
         overline={t("wf_tab_dispatch", "Dispatches")}
@@ -848,6 +877,13 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
                         searchable={true}
                         value={targetAudience}
                         onChange={setTargetAudience}
+                        displayLabel={
+                          targetAudience.includes("All") ||
+                          (communityOptions.length > 0 &&
+                            communityOptions.every((opt) => targetAudience.includes(opt)))
+                            ? t("all", "All")
+                            : undefined
+                        }
                         options={communityOptions.map(name => ({ id: name, label: name }))}
                         placeholder={t("auto_select_audience", "Select audience...")}
                       />
@@ -899,6 +935,32 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
                 onCodeSnippetChange={setCodeSnippet}
                 pollData={pollData}
                 onPollDataChange={setPollData}
+              />
+
+              <ForwardableCitizenTemplateBuilder
+                template={forwardableTemplate}
+                onChange={setForwardableTemplate}
+                onPrefillFromCurrent={() => {
+                  const liveMd =
+                    editor && !editor.isDestroyed && editorMode === "wysiwyg"
+                      ? getSafeEditorMarkdown(editor) || content
+                      : content;
+                  return {
+                    title: title.trim(),
+                    description: description.trim().slice(0, 250),
+                    content: liveMd.replace(/\[IMG:[\s\S]*?\]\s*/g, "").trim(),
+                    delivery_method: deliveryMethod,
+                    category,
+                    is_urgent: isUrgent,
+                    action_required:
+                      actionRequired &&
+                      !actionRequired.toLowerCase().includes("oversight & architect")
+                        ? actionRequired
+                        : "No Action Required",
+                    image_url: imageUrl.trim(),
+                    code_snippet: codeSnippet.trim(),
+                  };
+                }}
               />
             </div>
           </SidePanel>

@@ -16,7 +16,6 @@ import SASupportSettings from "./SASupportSettings";
 import {
   isTicketOpenStatus,
   isTicketClaimedBy,
-  isTicketVisibleToStaff,
   invalidateHubCommandCache,
 } from "../utils/hubCommandCache";
 
@@ -65,6 +64,7 @@ export default function ArchitectSupportTickets({
   const openCatRef = useRef<(() => void) | null>(null);
   const openSourceRef = useRef<(() => void) | null>(null);
   const currentUserId = useStore(state => state.session?.user?.id);
+  const userRoleScopes = useStore(state => state.userRoleScopes);
   const showSettings = userRole === "oversight" || userRole === "wayfinder";
 
   useEffect(() => {
@@ -146,100 +146,30 @@ export default function ArchitectSupportTickets({
 
       let finalTickets = mergedTickets;
       if (userRole !== "mason") {
-        finalTickets = mergedTickets.filter(t => {
-          if (!isTicketVisibleToStaff(t, currentUserId)) return false;
-
-          const rawTargetModId = t.target_mod_id || t.metadata?.target_mod_id;
-          const resolvedModId = rawTargetModId ? (modAuthorMap[`HASH_MAP_${rawTargetModId}`] || rawTargetModId) : null;
-          const targetModTier = resolvedModId ? Number(modAuthorMap[`TIER_${resolvedModId}`] || 0) : 0;
-          if (userRole === 'architect' && targetModTier > 0) return false;
-
-          const claimer = isTicketClaimedBy(t);
-          const claimedRole = t.metadata?.claimed_role
-            ? String(t.metadata.claimed_role).toLowerCase()
-            : "";
-          if (claimer && claimedRole) {
-            return claimedRole === userRole;
-          }
-
-          const typeStr = t.ticket_type || t.category;
-          const cat = catData?.find((c: any) => c.category_name === typeStr || c.category_code === typeStr);
-          let baseDest = cat?.ticket_destination || 'architect';
-          if (typeStr === 'BUG_MOD' || typeStr?.toLowerCase().includes('bug_mod') || typeStr?.toLowerCase().includes('artifact')) {
-            baseDest = 'mod_author';
-          }
-          const escalationPath = cat?.escalation_path || 'standard';
-
-          if (userRole === 'wayfinder') {
-            const isTargeted = baseDest === 'wayfinder';
-            const logs = t.metadata?.action_log || [];
-            const isEscalatedFromOversight = t.status?.toUpperCase() === 'ESCALATED' &&
-              logs.some((l: any) => l.action === 'ESCALATED' && (l.architect === 'Oversight' || l.architect === 'Mason'));
-            return isTargeted || isEscalatedFromOversight;
-          }
-
-          const ageMs = Date.now() - new Date(t.created_at).getTime();
-          const hoursOld = ageMs / (1000 * 60 * 60);
-
-          let escalationTiers = 0;
-          const isPriorityTicket = Boolean(
-            t.metadata?.priority_ticket ||
-              t.metadata?.is_mason_supporter ||
-              t.metadata?.expedited_support
-          );
-          if (escalationPath === 'urgent' || isPriorityTicket) {
-            escalationTiers = Math.floor(hoursOld / 24);
-          } else if (escalationPath === 'standard') {
-            escalationTiers = Math.floor(hoursOld / 72);
-          }
-
-          const tiers = ['mod_author', 'architect', 'oversight', 'wayfinder'];
-          let currentTierIndex = tiers.indexOf(baseDest);
-          if (currentTierIndex === -1) currentTierIndex = 1;
-
-          let effectiveTierIndex = currentTierIndex;
-          if (escalationPath?.toLowerCase() !== 'none') {
-            effectiveTierIndex += escalationTiers;
-          }
-
-          effectiveTierIndex = Math.min(effectiveTierIndex, Math.max(2, currentTierIndex));
-          let dest = tiers[effectiveTierIndex];
-
-          if (t.status?.toUpperCase() === 'ESCALATED') {
-            const logs = t.metadata?.action_log || [];
-            const lastEscalation = [...logs].reverse().find((l: any) => l.action === 'ESCALATED');
-
-            if (lastEscalation) {
-              const esciArc = lastEscalation.architect;
-              if (esciArc === 'Wayfinder') {
-                dest = 'wayfinder';
-              } else if (esciArc === 'Oversight' || esciArc === 'Oversight') {
-                dest = 'wayfinder';
-              } else if (esciArc === 'Architect') {
-                dest = 'oversight';
-              } else if (esciArc === 'Mason' || esciArc === 'Mod Author') {
-                dest = 'architect';
-              } else {
-                dest = tiers[Math.min(currentTierIndex + 1, tiers.length - 1)];
-              }
-            } else {
-              dest = tiers[Math.min(currentTierIndex + 1, tiers.length - 1)];
-            }
-          }
-
-          if (dest === 'mod_author') {
-            const modId = t.target_mod_id || t.metadata?.target_mod_id;
-            let modAuthorId = modId ? modAuthorMap[modId] : null;
-            if (!modAuthorId && modId && modAuthorMap[`HASH_MAP_${modId}`]) {
-              modAuthorId = modAuthorMap[modAuthorMap[`HASH_MAP_${modId}`]];
-            }
-            if (!modAuthorId) dest = 'architect';
-          }
-
-          if (dest !== userRole) return false;
-
-          return true;
-        });
+        const lookup: any = {
+          masonByModId: modAuthorMap,
+          tierByModId: Object.fromEntries(
+            Object.entries(modAuthorMap)
+              .filter(([k]) => k.startsWith("TIER_"))
+              .map(([k, v]) => [k.replace(/^TIER_/, ""), Number(v || 0)])
+          ),
+          modIdByHash: Object.fromEntries(
+            Object.entries(modAuthorMap)
+              .filter(([k]) => k.startsWith("HASH_MAP_"))
+              .map(([k, v]) => [k.replace(/^HASH_MAP_/, ""), v])
+          ),
+          modNameById: nextModNames,
+        };
+        const { routeSpokeTicketsForRole } = await import("../utils/hubCommandCache");
+        const cleanRole = (userRole === "wayfinder" || userRole === "oversight" ? userRole : "architect") as "architect" | "oversight" | "wayfinder";
+        finalTickets = routeSpokeTicketsForRole(
+          mergedTickets,
+          catData || [],
+          lookup,
+          cleanRole,
+          currentUserId,
+          userRoleScopes
+        );
       }
 
       setTickets(sortTicketsPriorityFirst(finalTickets));
@@ -258,38 +188,73 @@ export default function ArchitectSupportTickets({
     fetchTickets();
   }, [currentUserId, userRole]);
 
-  const handleTakeAction = async (actionType: "RESOLVED" | "REJECTED" | "ESCALATED" | "PENDING", reason: string) => {
+  const handleTakeAction = async (
+    actionType: "RESOLVED" | "REJECTED" | "ESCALATED" | "PENDING",
+    reason: string,
+    escalatedScope?: string | null
+  ) => {
     if (!selectedTicket) return;
 
     const newStatus = actionType.toUpperCase();
+    const actorLabel =
+      userRole === "oversight"
+        ? "Oversight"
+        : userRole === "wayfinder"
+          ? "Wayfinder"
+          : userRole === "architect"
+            ? "Architect"
+            : "Mason";
+    const nextEscalatedTo =
+      actionType === "ESCALATED"
+        ? userRole === "mason"
+          ? "architect"
+          : userRole === "architect"
+            ? "oversight"
+            : "wayfinder"
+        : selectedTicket.metadata?.escalated_to_role;
 
     const newMetadata: Record<string, any> = {
       ...(selectedTicket.metadata || {}),
+      ...(actionType === "ESCALATED" && nextEscalatedTo ? { escalated_to_role: nextEscalatedTo } : {}),
       action_log: [
         ...(selectedTicket.metadata?.action_log || []),
         {
           action: actionType,
           reason,
           timestamp: new Date().toISOString(),
-          architect: userRole === "oversight" ? "Oversight" : userRole === "wayfinder" ? "Wayfinder" : userRole === "architect" ? "Architect" : "Mason"
+          architect: actorLabel,
+          ...(actionType === "ESCALATED" && escalatedScope ? { escalated_scope: escalatedScope } : {}),
         }
       ]
     };
 
-    if (actionType === "ESCALATED" || actionType === "RESOLVED" || actionType === "REJECTED") {
+    let nextAssignedTo = (selectedTicket as any).assigned_to ?? null;
+    if (actionType === "RESOLVED" || actionType === "REJECTED") {
       delete newMetadata.claimed_by;
       delete newMetadata.claimed_role;
+      nextAssignedTo = null;
     } else if (actionType === "PENDING" && currentUserId && userRole !== "mason") {
       newMetadata.claimed_by = currentUserId;
       newMetadata.claimed_role = userRole;
+      nextAssignedTo = currentUserId;
+    } else if (actionType === "ESCALATED" && !newMetadata.claimed_by && currentUserId && userRole !== "mason") {
+      newMetadata.claimed_by = currentUserId;
+      newMetadata.claimed_role = userRole;
+      nextAssignedTo = currentUserId;
+    }
+
+    const updatePayload: Record<string, any> = {
+      status: newStatus,
+      metadata: newMetadata,
+      assigned_to: nextAssignedTo,
+    };
+    if (actionType === "ESCALATED" && escalatedScope !== undefined) {
+      updatePayload.escalated_scope = escalatedScope || null;
     }
 
     const { error } = await supabase
       .from('sanctuary_tickets')
-      .update({
-        status: newStatus,
-        metadata: newMetadata
-      })
+      .update(updatePayload)
       .eq('id', selectedTicket.id);
 
     if (error) {
@@ -325,10 +290,13 @@ export default function ArchitectSupportTickets({
       claimed_by: currentUserId,
       ...(userRole !== "mason" ? { claimed_role: userRole } : {}),
     };
-    const { error } = await supabase.from('sanctuary_tickets').update({ metadata: newMetadata }).eq('id', selectedTicket.id);
+    const { error } = await supabase
+      .from('sanctuary_tickets')
+      .update({ metadata: newMetadata, assigned_to: currentUserId })
+      .eq('id', selectedTicket.id);
     if (!error) {
       invalidateHubCommandCache();
-      setSelectedTicket({ ...selectedTicket, metadata: newMetadata });
+      setSelectedTicket({ ...selectedTicket, assigned_to: currentUserId, metadata: newMetadata } as any);
       fetchTickets();
       useStore.getState().pushStatus(t("ticket_claim", "Claim Ticket") || "Ticket Claimed", "success");
     }
@@ -339,10 +307,13 @@ export default function ArchitectSupportTickets({
     const newMetadata = { ...(selectedTicket.metadata || {}) };
     delete newMetadata.claimed_by;
     delete newMetadata.claimed_role;
-    const { error } = await supabase.from('sanctuary_tickets').update({ metadata: newMetadata }).eq('id', selectedTicket.id);
+    const { error } = await supabase
+      .from('sanctuary_tickets')
+      .update({ metadata: newMetadata, assigned_to: null })
+      .eq('id', selectedTicket.id);
     if (!error) {
       invalidateHubCommandCache();
-      setSelectedTicket({ ...selectedTicket, metadata: newMetadata });
+      setSelectedTicket({ ...selectedTicket, assigned_to: null, metadata: newMetadata } as any);
       fetchTickets();
       useStore.getState().pushStatus(t("ticket_release", "Release Ticket") || "Ticket Released", "success");
     }

@@ -50,6 +50,17 @@ export function extractNonPlaceholderWorkspaceKeys(target: any): string[] {
   return keys;
 }
 
+export function isExternalWorkspaceRecord(ws: any): boolean {
+  if (typeof ws === "string") {
+    return ws.trim().toLowerCase().startsWith("ext_");
+  }
+  if (!ws || typeof ws !== "object") return false;
+  return (
+    ws.is_external_spoke === true ||
+    String(ws.id || "").trim().toLowerCase().startsWith("ext_")
+  );
+}
+
 export function findMatchingWorkspaceEntry(
   target: any,
   workspaces: any[] = []
@@ -57,10 +68,23 @@ export function findMatchingWorkspaceEntry(
   if (!target || !Array.isArray(workspaces) || workspaces.length === 0) {
     return undefined;
   }
+  const targetIsExternal = isExternalWorkspaceRecord(target);
+  if (targetIsExternal) {
+    const targetId =
+      typeof target === "string"
+        ? target.trim().toLowerCase()
+        : String(target?.id || "").trim().toLowerCase();
+    return workspaces.find(
+      (w: any) =>
+        isExternalWorkspaceRecord(w) &&
+        String(w?.id || "").trim().toLowerCase() === targetId
+    );
+  }
   const targetKeys = extractNonPlaceholderWorkspaceKeys(target);
   if (targetKeys.length === 0) return undefined;
 
   const matches = workspaces.filter((w: any) => {
+    if (isExternalWorkspaceRecord(w)) return false;
     const wKeys = extractNonPlaceholderWorkspaceKeys(w);
     return wKeys.some((k) => targetKeys.includes(k));
   });
@@ -233,7 +257,7 @@ export function healAndMatchLocalWorkspaces(
     if (gameKeys.length === 0) return;
 
     healedWorkspaces.forEach((w: any, wIdx: number) => {
-      if (!w || claimedWsIndices.has(wIdx)) return;
+      if (!w || claimedWsIndices.has(wIdx) || isExternalWorkspaceRecord(w)) return;
       const wsKeys = extractNonPlaceholderWorkspaceKeys(w);
       if (wsKeys.some((k) => gameKeys.includes(k))) {
         claimedWsIndices.add(wIdx);
@@ -264,7 +288,7 @@ export function healAndMatchLocalWorkspaces(
   // Pass 2: Schema-driven healing for unclaimed configured legacy placeholder entries
   const legacyCandidateIndices: number[] = [];
   healedWorkspaces.forEach((w: any, wIdx: number) => {
-    if (!w || claimedWsIndices.has(wIdx)) return;
+    if (!w || claimedWsIndices.has(wIdx) || isExternalWorkspaceRecord(w)) return;
     const hasConfiguredActivity =
       isNonEmptyLocalPath(w.live_path) || isNonEmptyLocalPath(w.mods_path);
     if (

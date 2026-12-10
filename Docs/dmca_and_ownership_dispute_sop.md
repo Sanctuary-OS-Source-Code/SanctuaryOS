@@ -1,6 +1,6 @@
 # DMCA Safe Harbor, Spoke Forwarding & Ownership Dispute SOP (`Tier 1`)
 
-**Effective Date:** November 18, 2026 | **Document ID:** `SOP-GOV-01 (V1.0)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA) & Florida Law
+**Effective Date:** December 9, 2026 | **Document ID:** `SOP-GOV-01 (V1.1)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA) & Florida Law
 
 ---
 
@@ -37,7 +37,7 @@ Because community catalogs live inside independent **Partner Spoke databases (`s
    - Notice submission timestamp, Spoke forwarding timestamp, SLA deadline (`+48h`), and resolution status;
    - Encrypted claimant/counter-claimant statutory contact envelope (`enc:dmca1:...` ciphertext — zero plaintext emails leaked into public views);
    - Resolution action (`TIERS_UPDATED`, `AWAITING_AUTHORITY`, `RESTORED_TIER_0`, or `SLA_ESCALATED`).
-4. **Partner Spoke SLA Non-Compliance:** If a Partner Spoke ignores a forwarded statutory Tier `1` notice beyond **48 hours**, Keepers Core may suspend federation indexing (`is_active = false`) and initiate unilateral **Cut the Cord** review under the [Partners Agreement](../Partners%20Agreement.md).
+4. **Partner Spoke SLA Non-Compliance & Infractions Ledger (`public.spoke_compliance_infractions`):** If a Partner Spoke exceeds the **48-hour** triage SLA on a forwarded statutory Tier `1` notice, Keepers Core operators use the read-only Partner Spoke notice view (`DmcaNoticeReviewSidePanel`) to **(a)** push an immediate **Urgent Alert** to that Spoke's Wayfinders (`keeper_push_spoke_dmca_alert` in `keeper_system_broadcasts`) and **(b)** optionally record a formal compliance violation (`Warning`, `Strike`, or `Critical`) in `public.spoke_compliance_infractions` (`keeper_record_spoke_infraction`), surfaced directly on `WayfinderCommandScreen` for 1-click Wayfinder remediation acknowledgment (`wayfinder_acknowledge_spoke_infraction`). Continued failure to remediate overdue notices results in Hub directory suspension (`launch_stage = 'hidden'` / `is_active = false`) and unilateral **Cut the Cord** review under the [Partners Agreement](../Partners%20Agreement.md).
 
 ---
 

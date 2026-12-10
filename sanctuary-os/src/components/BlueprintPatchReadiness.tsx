@@ -170,32 +170,55 @@ export function BlueprintPatchReadinessView({
                 focusedReport.updatableMods.length >
                 0 &&
               focusedReport.readyMods.length > 0 && (
-                <CommandScreenQuickLink
-                  icon={t("icon_content_copy", "content_copy")}
-                  title={t(
-                    "patch_sim_btn_clone_ready",
-                    "Clone Ready {Blueprint}"
-                  )}
-                  subtitle={t(
-                    "patch_sim_clone_ready_tooltip",
-                    "Create a patch-ready copy omitting {0} {mods} requiring updates"
-                  ).replace(
-                    "{0}",
-                    String(
-                      focusedReport.blockingMods.length +
-                        focusedReport.updatableMods.length
-                    )
-                  )}
-                  onClick={() =>
-                    clonePatchReadyBlueprint(
-                      focusedReport,
-                      readiness.targetVersion,
-                      activeGameSchema,
-                      t
-                    )
-                  }
-                  iconColorClass="text-[var(--accent)]"
-                />
+                <>
+                  <CommandScreenQuickLink
+                    icon={t("icon_content_copy", "content_copy")}
+                    title={t(
+                      "patch_sim_btn_clone_ready",
+                      "Clone Ready {Blueprint}"
+                    )}
+                    subtitle={t(
+                      "patch_sim_clone_ready_tooltip",
+                      "Create a patch-ready copy omitting {0} {mods} requiring updates"
+                    ).replace(
+                      "{0}",
+                      String(
+                        focusedReport.blockingMods.length +
+                          focusedReport.updatableMods.length
+                      )
+                    )}
+                    onClick={() =>
+                      clonePatchReadyBlueprint(
+                        focusedReport,
+                        readiness.targetVersion,
+                        activeGameSchema,
+                        t
+                      )
+                    }
+                    iconColorClass="text-[var(--accent)]"
+                  />
+                  <CommandScreenQuickLink
+                    icon={t("icon_lock", "lock")}
+                    title={t(
+                      "patch_sim_btn_fire_drill_save_clone",
+                      "Fire Drill Clone (Save-Locked)"
+                    )}
+                    subtitle={t(
+                      "patch_sim_fire_drill_save_clone_desc",
+                      "Clone ready {mods} plus an isolated copy of your saves so main saves cannot brick"
+                    )}
+                    onClick={() =>
+                      clonePatchReadyBlueprint(
+                        focusedReport,
+                        readiness.targetVersion,
+                        activeGameSchema,
+                        t,
+                        { lockSaves: true, cloneSaves: true }
+                      )
+                    }
+                    iconColorClass="text-[var(--warning)]"
+                  />
+                </>
               )}
 
             {guidedUpdateQueue.length > 0 && focusedReport && (

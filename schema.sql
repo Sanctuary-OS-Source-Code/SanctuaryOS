@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 );
 
 ALTER TABLE IF EXISTS public.profiles
+    ADD COLUMN IF NOT EXISTS role_scopes TEXT[] DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS email TEXT,
     ADD COLUMN IF NOT EXISTS dev_build_until TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS donation_credit_cents INTEGER DEFAULT 0,
@@ -711,6 +712,8 @@ CREATE TABLE IF NOT EXISTS public.sanctuary_tickets (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     assigned_to UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    specialist_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
+    escalated_scope TEXT DEFAULT NULL,
     ticket_type TEXT NOT NULL,
     status TEXT DEFAULT 'OPEN',
     title TEXT NOT NULL,
@@ -718,6 +721,19 @@ CREATE TABLE IF NOT EXISTS public.sanctuary_tickets (
     target_mod_id UUID,
     target_blueprint_id UUID,
     metadata JSONB DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE IF EXISTS public.sanctuary_tickets
+    ADD COLUMN IF NOT EXISTS specialist_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
+    ADD COLUMN IF NOT EXISTS escalated_scope TEXT DEFAULT NULL;
+
+CREATE TABLE IF NOT EXISTS public.sanctuary_ticket_internal_notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES public.sanctuary_tickets(id) ON DELETE CASCADE,
+    author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    author_label TEXT NOT NULL,
+    note_text TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 -- ============================================================================
@@ -815,8 +831,12 @@ CREATE TABLE IF NOT EXISTS public.sanctuary_schemas (
     name TEXT NOT NULL,
     version INTEGER DEFAULT 1,
     schema_data JSONB NOT NULL,
+    schema_slot TEXT NOT NULL DEFAULT 'draft',
+    test_min_role TEXT NOT NULL DEFAULT 'architect',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT sanctuary_schemas_slot_check CHECK (schema_slot IN ('live', 'test', 'draft')),
+    CONSTRAINT sanctuary_schemas_test_min_role_check CHECK (test_min_role IN ('citizen', 'mason', 'architect', 'oversight', 'wayfinder'))
 );
 
 CREATE TABLE IF NOT EXISTS public.sanctuary_themes (
@@ -969,6 +989,8 @@ CREATE INDEX IF NOT EXISTS idx_spoke_scout_suggestions_submitter_id ON public.sc
 
 CREATE INDEX IF NOT EXISTS idx_spoke_sanctuary_tickets_author_id ON public.sanctuary_tickets(author_id);
 CREATE INDEX IF NOT EXISTS idx_spoke_sanctuary_tickets_assigned_to ON public.sanctuary_tickets(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_sanctuary_tickets_specialist_ids ON public.sanctuary_tickets USING GIN (specialist_ids);
+CREATE INDEX IF NOT EXISTS idx_spoke_ticket_internal_notes_ticket ON public.sanctuary_ticket_internal_notes(ticket_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON public.sanctuary_tickets(status);
 
 CREATE INDEX IF NOT EXISTS idx_spoke_homestead_lab_logs_mod_id ON public.homestead_lab_logs(mod_id);
@@ -1469,6 +1491,8 @@ BEGIN
     UPDATE public.scout_suggestions SET submitter_id = p_new_uid WHERE submitter_id = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET assigned_to = p_new_uid WHERE assigned_to = p_legacy_uuid;
+    UPDATE public.sanctuary_tickets SET specialist_ids = array_replace(specialist_ids, p_legacy_uuid, p_new_uid) WHERE p_legacy_uuid = ANY(specialist_ids);
+    UPDATE public.sanctuary_ticket_internal_notes SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
     UPDATE public.heuristic_signatures SET created_by = p_new_uid::text WHERE created_by = p_legacy_uuid::text;
     UPDATE public.tracked_template_files SET added_by = p_new_uid WHERE added_by = p_legacy_uuid;
     UPDATE public.pwa_push_subscriptions SET user_id = p_new_uid WHERE user_id = p_legacy_uuid;
@@ -1496,6 +1520,7 @@ BEGIN
     UPDATE public.profiles
     SET username = v_final_username,
         role = v_final_role,
+        role_scopes = COALESCE(v_legacy_profile.role_scopes, v_new_profile.role_scopes),
         is_banned = COALESCE(v_new_profile.is_banned, false) OR COALESCE(v_legacy_profile.is_banned, false),
         blacklist_reason = COALESCE(v_new_profile.blacklist_reason, v_legacy_profile.blacklist_reason),
         is_comm_banned = COALESCE(v_new_profile.is_comm_banned, false) OR COALESCE(v_legacy_profile.is_comm_banned, false),
@@ -1608,6 +1633,7 @@ BEGIN
         IF NEW.id IS DISTINCT FROM v_uid OR EXISTS (SELECT 1 FROM public.profiles WHERE role = 'wayfinder') THEN
             NEW.role := 'citizen';
         END IF;
+        NEW.role_scopes := NULL;
         NEW.is_banned := false;
         NEW.blacklist_reason := NULL;
         NEW.is_comm_banned := false;
@@ -1633,6 +1659,7 @@ BEGIN
     IF v_caller_role = 'oversight' THEN
         IF OLD.role IN ('wayfinder', 'admin', 'oversight') OR NEW.role IN ('wayfinder', 'admin', 'oversight') THEN
             NEW.role := OLD.role;
+            NEW.role_scopes := OLD.role_scopes;
             NEW.is_banned := OLD.is_banned;
             NEW.blacklist_reason := OLD.blacklist_reason;
             NEW.is_comm_banned := OLD.is_comm_banned;
@@ -1642,6 +1669,7 @@ BEGIN
     END IF;
 
     IF v_caller_role IN ('architect', 'senior_architect') THEN
+        NEW.role_scopes := OLD.role_scopes;
         IF OLD.role = 'citizen' AND NEW.role = 'mason' THEN
             NEW.is_banned := OLD.is_banned;
             NEW.blacklist_reason := OLD.blacklist_reason;
@@ -1652,6 +1680,7 @@ BEGIN
     END IF;
 
     NEW.role := OLD.role;
+    NEW.role_scopes := OLD.role_scopes;
     NEW.is_comm_banned := OLD.is_comm_banned;
     NEW.comm_blacklist_reason := OLD.comm_blacklist_reason;
 
@@ -4212,7 +4241,13 @@ CREATE POLICY "spoke_scout_suggestions_delete" ON public.scout_suggestions
 DROP POLICY IF EXISTS "spoke_sanctuary_tickets_select" ON public.sanctuary_tickets;
 CREATE POLICY "spoke_sanctuary_tickets_select" ON public.sanctuary_tickets
     FOR SELECT TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR author_id = (SELECT auth.uid()) OR assigned_to = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_staff());
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_spoke_staff()
+    );
 DROP POLICY IF EXISTS "spoke_sanctuary_tickets_insert" ON public.sanctuary_tickets;
 CREATE POLICY "spoke_sanctuary_tickets_insert" ON public.sanctuary_tickets
     FOR INSERT TO anon, authenticated
@@ -4220,12 +4255,33 @@ CREATE POLICY "spoke_sanctuary_tickets_insert" ON public.sanctuary_tickets
 DROP POLICY IF EXISTS "spoke_sanctuary_tickets_update" ON public.sanctuary_tickets;
 CREATE POLICY "spoke_sanctuary_tickets_update" ON public.sanctuary_tickets
     FOR UPDATE TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR author_id = (SELECT auth.uid()) OR assigned_to = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_staff())
-    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR author_id = (SELECT auth.uid()) OR assigned_to = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_staff());
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_spoke_staff()
+    )
+    WITH CHECK (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR author_id = (SELECT auth.uid())
+        OR assigned_to = (SELECT auth.uid())
+        OR (SELECT auth.uid()) = ANY(specialist_ids)
+        OR sanctuary_internal.is_spoke_staff()
+    );
 DROP POLICY IF EXISTS "spoke_sanctuary_tickets_delete" ON public.sanctuary_tickets;
 CREATE POLICY "spoke_sanctuary_tickets_delete" ON public.sanctuary_tickets
     FOR DELETE TO anon, authenticated
     USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff());
+
+ALTER TABLE public.sanctuary_ticket_internal_notes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.sanctuary_ticket_internal_notes FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sanctuary_ticket_internal_notes TO anon, authenticated, service_role;
+DROP POLICY IF EXISTS "spoke_ticket_internal_notes_staff" ON public.sanctuary_ticket_internal_notes;
+CREATE POLICY "spoke_ticket_internal_notes_staff" ON public.sanctuary_ticket_internal_notes
+    FOR ALL TO anon, authenticated
+    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff())
+    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff());
 
 CREATE OR REPLACE FUNCTION sanctuary_internal.guard_citizen_ticket_columns()
 RETURNS TRIGGER
@@ -4244,6 +4300,12 @@ BEGIN
     END IF;
     IF NEW.assigned_to IS DISTINCT FROM OLD.assigned_to THEN
         RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify ticket assigned_to';
+    END IF;
+    IF NEW.specialist_ids IS DISTINCT FROM OLD.specialist_ids THEN
+        RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify ticket specialist_ids';
+    END IF;
+    IF NEW.escalated_scope IS DISTINCT FROM OLD.escalated_scope THEN
+        RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify ticket escalated_scope';
     END IF;
     IF NEW.ticket_type IS DISTINCT FROM OLD.ticket_type THEN
         RAISE EXCEPTION 'Forbidden: Only Spoke Staff can change ticket_type';
@@ -5289,10 +5351,45 @@ DROP POLICY IF EXISTS "spoke_schema_migrations_service_write" ON public.schema_m
 CREATE POLICY "spoke_schema_migrations_service_write" ON public.schema_migrations
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD COLUMN IF NOT EXISTS schema_slot TEXT NOT NULL DEFAULT 'draft',
+    ADD COLUMN IF NOT EXISTS test_min_role TEXT NOT NULL DEFAULT 'architect';
+
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    DROP CONSTRAINT IF EXISTS sanctuary_schemas_slot_check;
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD CONSTRAINT sanctuary_schemas_slot_check
+    CHECK (schema_slot IN ('live', 'test', 'draft'));
+
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    DROP CONSTRAINT IF EXISTS sanctuary_schemas_test_min_role_check;
+ALTER TABLE IF EXISTS public.sanctuary_schemas
+    ADD CONSTRAINT sanctuary_schemas_test_min_role_check
+    CHECK (test_min_role IN ('citizen', 'mason', 'architect', 'oversight', 'wayfinder'));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.sanctuary_schemas WHERE schema_slot = 'live'
+    ) THEN
+        UPDATE public.sanctuary_schemas
+        SET schema_slot = 'live'
+        WHERE id = (
+            SELECT id
+            FROM public.sanctuary_schemas
+            WHERE LOWER(id) <> 'default'
+            ORDER BY version DESC NULLS LAST, created_at ASC
+            LIMIT 1
+        );
+    END IF;
+END $$;
+
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_spoke_baseline'),
     (2, '0002_spoke_batched_push_sharded_counters_and_storage'),
-    (3, '0003_compliance_tiers_0_to_6_remapping')
+    (3, '0003_compliance_tiers_0_to_6_remapping'),
+    (4, '0004_spoke_role_scopes_and_ticket_specialists'),
+    (5, '0005_spoke_schema_channels_and_test_roles')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()
@@ -5302,7 +5399,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 3);
+    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 5);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_spoke_schema_version() FROM PUBLIC;

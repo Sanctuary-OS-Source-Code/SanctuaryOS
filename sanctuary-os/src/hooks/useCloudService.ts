@@ -6,6 +6,7 @@ import { useModalStore } from "../store/modalStore";
 import { useLexicon } from "../LexiconContext";
 import { packageBlueprintLoadOrder, unpackBlueprintLoadOrder } from "./usePlaySetLogic";
 import { buildExportableModMetadata, mergeImportedModWithClientPriority } from "../utils/blueprintOverrideUtils";
+import { generateCsprngShareCode } from "../lib/cryptoUtils";
 
 export function useCloudService(activeMasonProfileId: string | null, tier2Hashes: string[]) {
   const { t } = useLexicon();
@@ -87,7 +88,7 @@ export function useCloudService(activeMasonProfileId: string | null, tier2Hashes
     }
     
     if (!code) {
-      code = Math.random().toString(36).substr(2, 6).toUpperCase();
+      code = generateCsprngShareCode(6);
     }
 
     const packagedLO = packageBlueprintLoadOrder(targetSet, activeGameSchema, modList);

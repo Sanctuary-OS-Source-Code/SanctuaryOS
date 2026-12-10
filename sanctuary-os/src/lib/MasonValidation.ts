@@ -7,9 +7,45 @@ const isSchemaDynamicDictionary = (path: string, isLexicon: boolean): boolean =>
       path.startsWith('extensions.parsers.') ||
       path === 'extensions.magic_bytes' ||
       path.startsWith('extensions.magic_bytes.') ||
+      path === 'constraints.max_depth_by_extension' ||
+      path.startsWith('constraints.max_depth_by_extension.') ||
+      path === 'wine_dll_overrides' ||
+      path.startsWith('wine_dll_overrides.') ||
+      path === 'dlc_catalog' ||
+      path.startsWith('dlc_catalog.') ||
       path === 'save_game_rules.magic_bytes' ||
       path.startsWith('save_game_rules.magic_bytes.')
    );
+};
+
+const KNOWN_OPTIONAL_SCHEMA_PATHS = new Set<string>([
+   'exception_rules',
+   'dlc_catalog',
+   'features',
+   'mod_metadata_extractor.manifest_files',
+   'mod_metadata_extractor.id_key',
+   'mod_metadata_extractor.name_key',
+   'mod_metadata_extractor.version_key',
+   'mod_metadata_extractor.uuid_key',
+   'mod_metadata_extractor.author_key',
+   'mod_metadata_extractor.dependencies_key',
+   'mod_metadata_extractor.load_before_key',
+   'mod_metadata_extractor.load_after_key',
+   'mod_metadata_extractor.binary_master_header',
+   'version_extraction.xml_tag',
+   'version_extraction.regex_pattern',
+   'version_extraction.fallback_paths',
+   'load_order.slot_buckets',
+   'load_order.early_master_flag_mask',
+   'load_order.early_master_extensions',
+   'deployment.runtime_output_capture.include_subdirs',
+   'deployment.runtime_output_capture.include_extensions',
+   'deployment.runtime_output_capture.exclude_patterns',
+]);
+
+const isKnownOptionalSchemaPath = (path: string, isLexicon: boolean): boolean => {
+   if (isLexicon || !path) return false;
+   return KNOWN_OPTIONAL_SCHEMA_PATHS.has(path);
 };
 
 const isSchemaIgnoredRootKey = (k: string, currentPath: string, isLexicon: boolean): boolean => {
@@ -125,7 +161,7 @@ export function deepCompare(base: any, target: any, isLexicon: boolean): { missi
             const nextPath = currentPath ? `${currentPath}.${k}` : k;
 
             if (!b || typeof b[k] === 'undefined') {
-               if (!isSchemaDynamicDictionary(currentPath, isLexicon)) {
+               if (!isSchemaDynamicDictionary(currentPath, isLexicon) && !isKnownOptionalSchemaPath(nextPath, isLexicon)) {
                   const subCount = isSchemaDynamicDictionary(nextPath, isLexicon)
                      ? 1
                      : 1 + deepCountKeys(t[k], isLexicon, nextPath);
@@ -248,7 +284,7 @@ export function deepPurgeDeprecated(base: any, target: any, isLexicon: boolean, 
             result[k] = target[k];
          }
       } else {
-         if (isSchemaDynamicDictionary(currentPath, isLexicon)) {
+         if (isSchemaDynamicDictionary(currentPath, isLexicon) || isKnownOptionalSchemaPath(nextPath, isLexicon)) {
             result[k] = target[k];
          }
       }

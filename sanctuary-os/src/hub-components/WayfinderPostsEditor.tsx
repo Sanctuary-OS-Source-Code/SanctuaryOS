@@ -19,7 +19,7 @@ import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import MasonPostViewer from "../side-panels/MasonPostViewer";
 import { logArchitectAction, computeAuditDiff } from "../lib/audit";
 import { extractDispatchMetadata, DispatchPollData } from "../components/universal/DispatchPollAndMeta";
-import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager } from "../components/universal/UnifiedPostEditor";
+import { PostEditorMode, UnifiedPostBodyEditor, PostAttachmentsManager, safeSetTipTapContent } from "../components/universal/UnifiedPostEditor";
 
 export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayfinderProfile, isOversight, isKeepers, isSidePanel, isOpen, onClose }: { authorId: string, authorProfileId: string, handleOpenWayfinderProfile?: (authorId: string, postId?: string) => void, isOversight?: boolean, isKeepers?: boolean, isSidePanel?: boolean, isOpen?: boolean, onClose?: () => void }) {
   if (isSidePanel && !isOpen) return null;
@@ -213,6 +213,27 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
   };
 
   useEffect(() => { fetchPostsAndAssets(); }, []);
+
+  useEffect(() => {
+    if (isKeepers || isOversight) return;
+    const consumeAutoOpenDraft = () => {
+      const currentNewDraft = useStore.getState().wayfinderDrafts?.new;
+      if (!currentNewDraft?._autoOpenEditor) return;
+      setWayfinderDrafts((prev: Record<string, any>) => {
+        if (!prev?.new?._autoOpenEditor) return prev;
+        const cleanedNew = { ...prev.new };
+        delete cleanedNew._autoOpenEditor;
+        return { ...prev, new: cleanedNew };
+      });
+      openEditor();
+    };
+
+    consumeAutoOpenDraft();
+    window.addEventListener("sanctuary-open-wayfinder-draft", consumeAutoOpenDraft);
+    return () => {
+      window.removeEventListener("sanctuary-open-wayfinder-draft", consumeAutoOpenDraft);
+    };
+  }, [isKeepers, isOversight]);
   const handleLinkAsset = (asset: any) => {
     const linkStr = `asset://${asset.type}/${asset.id}`;
 
@@ -273,9 +294,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       const contentToSet = draft?.content ?? parsedMeta.cleanContent;
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? parsedImage);
     } else {
       setEditingPostId(null);
@@ -290,9 +309,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       const contentToSet = draft?.content ?? "";
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
-      if (editor) {
-        editor.commands.setContent(contentToSet, { emitUpdate: false });
-      }
+      safeSetTipTapContent(editor, contentToSet);
       setImageUrl(draft?.imageUrl ?? "");
       setCodeSnippet(draft?.codeSnippet ?? "");
       setShowCodeInput(!!draft?.codeSnippet);
@@ -313,7 +330,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
         setTitle(post.title);
         setDescription(post.description || "");
         setContent(post.content);
-        if (editor) editor.commands.setContent(post.content || "", { emitUpdate: false });
+        safeSetTipTapContent(editor, post.content || "");
         setTargetAudience(post.target_audience ? post.target_audience.split(',') : ['All']);
         setCategory(post.category || 'Update');
       }
@@ -321,7 +338,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       setTitle("");
       setDescription("");
       setContent("");
-      if (editor) editor.commands.setContent("", { emitUpdate: false });
+      safeSetTipTapContent(editor, "");
       setTargetAudience([]);
       setCategory("Update");
     }
@@ -373,7 +390,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       setIsActive(editingPost.is_active !== false);
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(parsedMeta.cleanContent);
-      if (editor) editor.commands.setContent(parsedMeta.cleanContent, { emitUpdate: false });
+      safeSetTipTapContent(editor, parsedMeta.cleanContent);
       setImageUrl(parsedImage);
     } else {
       closeEditor();
@@ -600,10 +617,11 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       : t("post_broadcast", "New {Dispatch}");
     return (
       <LiquidGlassAlertCard
-        isAlertCard={false}
+        isAlertCard={true}
+        tintedBorder={true}
         icon={t("icon_add_circle", "add_circle")}
-        accentVar="var(--accent)"
-        iconColorClass="text-[var(--accent)]"
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
         badgeIcon={t("icon_cell_tower", "cell_tower")}
         badgeLabel={t("wf_tab_dispatch", "Dispatches")}
         overline={t("wf_tab_dispatch", "Dispatches")}
@@ -614,7 +632,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
         )}
         actionLabel={label}
         actionIcon={t("icon_add", "add")}
-        actionVariant="glass"
+        actionVariant="warning"
         onAction={() => openEditor()}
         onClick={() => openEditor()}
       />
@@ -908,6 +926,14 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
                         searchable={true}
                         value={targetAudience}
                         onChange={setTargetAudience}
+                        displayLabel={
+                          isKeepers &&
+                          (targetAudience.includes("All") ||
+                            (communityOptions.length > 0 &&
+                              communityOptions.every((opt) => targetAudience.includes(opt))))
+                            ? t("all", "All")
+                            : undefined
+                        }
                         options={
                           isKeepers
                             ? communityOptions.map(name => ({ id: name, label: name }))

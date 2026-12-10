@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase, supabaseAuth } from "../supabase";
 import { useStore } from "../store";
 import { logArchitectAction } from "../lib/audit";
+import { hasStaffScope } from "./roleScopes";
 
 export type HubId = "mason" | "architect" | "oversight" | "wayfinder" | "keeper";
 
@@ -152,15 +153,49 @@ export function isTicketOpenStatus(status: string | null | undefined): boolean {
 
 export function isTicketClaimedBy(ticket: any): string {
   if (!ticket || !isTicketOpenStatus(ticket.status)) return "";
-  const claimer = ticket?.metadata?.claimed_by;
+  const claimer = ticket?.assigned_to || ticket?.metadata?.claimed_by;
   return claimer ? String(claimer).trim() : "";
 }
 
-export function isTicketVisibleToStaff(ticket: any, currentUserId?: string | null): boolean {
+export function isTicketSpecialist(ticket: any, currentUserId?: string | null): boolean {
+  if (!ticket || !currentUserId) return false;
+  const uid = String(currentUserId).trim();
+  const ids = Array.isArray(ticket.specialist_ids)
+    ? ticket.specialist_ids
+    : Array.isArray(ticket?.metadata?.specialist_ids)
+      ? ticket.metadata.specialist_ids
+      : [];
+  return ids.some((id: any) => String(id || "").trim() === uid);
+}
+
+export function isTicketVisibleToStaff(
+  ticket: any,
+  currentUserId?: string | null,
+  userRole?: string | null,
+  userRoleScopes?: string[] | null
+): boolean {
+  if (isTicketSpecialist(ticket, currentUserId)) return true;
+  const uid = currentUserId ? String(currentUserId).trim() : "";
   const claimer = isTicketClaimedBy(ticket);
-  if (!claimer) return true;
-  if (!currentUserId) return false;
-  return claimer === String(currentUserId).trim();
+  if (claimer && uid && claimer === uid) return true;
+  if (
+    ticket?.escalated_scope &&
+    userRole &&
+    hasStaffScope(userRole, userRoleScopes, String(ticket.escalated_scope))
+  ) {
+    return true;
+  }
+  if (!claimer) {
+    if (userRole && !hasStaffScope(userRole, userRoleScopes, "support")) {
+      return false;
+    }
+    return true;
+  }
+  if (!uid) return false;
+  if (String(ticket?.status || "").toUpperCase() === "ESCALATED") {
+    return !userRole || hasStaffScope(userRole, userRoleScopes, String(ticket?.escalated_scope || "support"));
+  }
+  return false;
 }
 
 export function isComplianceEscalatedReport(report: {
@@ -294,13 +329,14 @@ export function routeSpokeTicketsForRole(
   categories: any[],
   lookup: ModTicketLookupMap,
   userRole: "architect" | "oversight" | "wayfinder",
-  currentUserId?: string | null
+  currentUserId?: string | null,
+  userRoleScopes?: string[] | null
 ): any[] {
   if (!tickets || tickets.length === 0) return [];
 
   return tickets
     .filter((tk) => {
-      if (!isTicketVisibleToStaff(tk, currentUserId)) return false;
+      if (!isTicketVisibleToStaff(tk, currentUserId, userRole, userRoleScopes)) return false;
 
       const rawTargetModId = tk.target_mod_id || tk.metadata?.target_mod_id;
       const resolvedModId = rawTargetModId
@@ -309,11 +345,25 @@ export function routeSpokeTicketsForRole(
       const targetModTier = resolvedModId ? Number(lookup.tierByModId[resolvedModId] || 0) : 0;
       if (userRole === "architect" && targetModTier > 0) return false;
 
+      if (isTicketSpecialist(tk, currentUserId)) return true;
+
       const claimer = isTicketClaimedBy(tk);
+      if (claimer && currentUserId && claimer === String(currentUserId).trim()) {
+        return true;
+      }
+
+      if (
+        tk.escalated_scope &&
+        hasStaffScope(userRole, userRoleScopes, String(tk.escalated_scope))
+      ) {
+        return true;
+      }
+
       const claimedRole = tk.metadata?.claimed_role
         ? String(tk.metadata.claimed_role).toLowerCase()
         : "";
-      if (claimer && claimedRole) {
+      const isEscalated = String(tk.status || "").toUpperCase() === "ESCALATED";
+      if (claimer && claimedRole && !isEscalated) {
         return claimedRole === userRole;
       }
 
@@ -472,6 +522,7 @@ export async function executeHubTicketAction(opts: {
   actionType: "RESOLVED" | "REJECTED" | "ESCALATED" | "PENDING";
   reason: string;
   actorRole: "mason" | "architect" | "oversight" | "wayfinder" | "keeper";
+  escalatedScope?: string | null;
   tableName?: "sanctuary_tickets" | "keeper_tickets";
   t: (key: string, fallback: string) => string;
 }): Promise<boolean> {
@@ -480,6 +531,7 @@ export async function executeHubTicketAction(opts: {
     actionType,
     reason,
     actorRole,
+    escalatedScope = null,
     tableName = "sanctuary_tickets",
     t,
   } = opts;
@@ -498,8 +550,22 @@ export async function executeHubTicketAction(opts: {
             ? "Architect"
             : "Mason";
 
+  const nextEscalatedToRole =
+    actionType === "ESCALATED"
+      ? actorRole === "mason"
+        ? "architect"
+        : actorRole === "architect"
+          ? "oversight"
+          : actorRole === "oversight"
+            ? "wayfinder"
+            : "keeper"
+      : ticket.metadata?.escalated_to_role;
+
   const newMetadata: Record<string, any> = {
     ...(ticket.metadata || {}),
+    ...(actionType === "ESCALATED" && nextEscalatedToRole
+      ? { escalated_to_role: nextEscalatedToRole }
+      : {}),
     action_log: [
       ...(ticket.metadata?.action_log || []),
       {
@@ -507,32 +573,46 @@ export async function executeHubTicketAction(opts: {
         reason,
         timestamp: new Date().toISOString(),
         architect: architectLabel,
+        ...(actionType === "ESCALATED" && escalatedScope ? { escalated_scope: escalatedScope } : {}),
       },
     ],
   };
 
-  if (
-    actionType === "ESCALATED" ||
-    actionType === "RESOLVED" ||
-    actionType === "REJECTED"
-  ) {
+  let nextAssignedTo = ticket.assigned_to ?? null;
+  if (actionType === "RESOLVED" || actionType === "REJECTED") {
     delete newMetadata.claimed_by;
     delete newMetadata.claimed_role;
+    nextAssignedTo = null;
   } else if (actionType === "PENDING") {
     const uid = useStore.getState().session?.user?.id;
     if (uid && actorRole !== "mason") {
       newMetadata.claimed_by = uid;
       newMetadata.claimed_role = actorRole;
+      nextAssignedTo = uid;
     }
+  } else if (actionType === "ESCALATED") {
+    // Non-destructive escalation: preserve existing claimed_by / assigned_to so original claimer keeps access
+    const uid = useStore.getState().session?.user?.id;
+    if (!newMetadata.claimed_by && uid && actorRole !== "mason") {
+      newMetadata.claimed_by = uid;
+      newMetadata.claimed_role = actorRole;
+      nextAssignedTo = uid;
+    }
+  }
+
+  const updateFields: Record<string, any> = {
+    status: newStatus,
+    metadata: newMetadata,
+    assigned_to: nextAssignedTo,
+  };
+  if (actionType === "ESCALATED" && escalatedScope !== undefined) {
+    updateFields.escalated_scope = escalatedScope || null;
   }
 
   const client = isKeepers ? supabaseAuth : supabase;
   const { error } = await client
     .from(tableName)
-    .update({
-      status: newStatus,
-      metadata: newMetadata,
-    })
+    .update(updateFields)
     .eq("id", ticket.id);
 
   if (error) {
@@ -590,10 +670,11 @@ export async function claimOrReleaseHubTicket(opts: {
     delete newMetadata.claimed_role;
   }
 
+  const nextAssignedTo = claim ? currentUserId : null;
   const client = tableName === "keeper_tickets" ? supabaseAuth : supabase;
   const { error } = await client
     .from(tableName)
-    .update({ metadata: newMetadata })
+    .update({ metadata: newMetadata, assigned_to: nextAssignedTo })
     .eq("id", ticket.id);
 
   if (error) {
@@ -611,6 +692,6 @@ export async function claimOrReleaseHubTicket(opts: {
         : t("ticket_release", "Release Ticket"),
       "success"
     );
-  return { ...ticket, metadata: newMetadata };
+  return { ...ticket, assigned_to: nextAssignedTo, metadata: newMetadata };
 }
 

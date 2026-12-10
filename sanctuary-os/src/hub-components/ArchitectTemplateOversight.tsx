@@ -246,10 +246,11 @@ export default function ArchitectTemplateOversight() {
 
     const renderTrackFileLeadCard = () => (
         <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t("icon_add_circle", "add_circle")}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t("icon_description", "description")}
             badgeLabel={t("ql_templates", "Templates")}
             overline={t("architect_templates", "Template Oversight")}

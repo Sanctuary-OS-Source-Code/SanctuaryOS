@@ -13,6 +13,11 @@ import {
   STAFF_ONLY_TABLES,
   CREATOR_OR_STAFF_TABLES,
   CITIZEN_TABLES,
+  hasSpokeStaffScope,
+  sanitizeRoleScopesForTarget,
+  assertSpokeStaffMutationScope,
+  syncSpokeOnboardingStaffMembership,
+  resolveEffectiveLaunchStage,
   invalidateSpokeGameConfigCache,
   assertNoOversizedInlineImageBlobs,
   normalizeSpokeTableRow,
@@ -23,6 +28,10 @@ import {
   handleExecuteDmcaTriageAction,
   handleListSpokeDmcaNotices,
 } from './dmcaComplianceActions.ts'
+import {
+  handleListSpokeInfractions,
+  handleWayfinderAcknowledgeSpokeInfraction,
+} from './spokeInfractionActions.ts'
 import { fetchAllPaginatedRows } from './rateLimitAndAuth.ts'
 
 export function createSpokeOwnershipHelpers(ctx: {
@@ -223,6 +232,7 @@ export async function handleSpokeMutationAction(ctx: {
   hubCloudPublishingRevoked?: boolean;
   callerSpokeProfile: any;
   callerSpokeRole: string;
+  callerRoleScopes?: string[] | null;
   isCallerBanned: boolean;
   isCallerStaff: boolean;
   isCallerCreatorOrStaff: boolean;
@@ -244,7 +254,7 @@ export async function handleSpokeMutationAction(ctx: {
   const {
     action, payload, game, gameDb, gameServiceKey, v_user_id, hubUsername: _hubUsername, hubRole,
     hubIsBanned: _hubIsBanned, hubBlacklistReason: _hubBlacklistReason, hubCloudPublishingRevoked,
-    callerSpokeProfile, callerSpokeRole, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
+    callerSpokeProfile, callerSpokeRole, callerRoleScopes = null, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
     isFoundryTestNodeKeeper, isArchitectOnlyStaff, isOversightOnlyStaff,
     resolvedCredentialKind, resolvedKeyVersion, resolvedKeyFingerprint, resolvedRotatedAt,
     supabaseAdmin, getCallerOwnedMasonIds, getIsCallerVerifiedMason, assertOwnedCollectionSetId,
@@ -299,6 +309,11 @@ export async function handleSpokeMutationAction(ctx: {
         if (!isSelfBan && !isKeeperOrWayfinder && !isOversight && !isArchitectMasonPromote) {
           throw new Error('Forbidden: Insufficient permissions to update Spoke profile')
         }
+        if (!isSelfBan && isOversight && !isKeeperOrWayfinder) {
+          if (!hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'identities', isFoundryTestNodeKeeper)) {
+            throw new Error('Forbidden: Missing "identities" role scope to update Spoke profiles')
+          }
+        }
 
         const { data: targetSpoke } = await gameDb
           .from('profiles')
@@ -307,8 +322,14 @@ export async function handleSpokeMutationAction(ctx: {
           .maybeSingle()
 
         if (isOversight && !isKeeperOrWayfinder) {
-          if (['oversight', 'wayfinder', 'admin'].includes(targetSpoke?.role) || ['oversight', 'wayfinder', 'admin'].includes(updates.role)) {
+          if (['oversight', 'wayfinder', 'admin'].includes(String(targetSpoke?.role || '').toLowerCase()) || ['oversight', 'wayfinder', 'admin'].includes(String(updates.role || '').toLowerCase())) {
             throw new Error('Forbidden: Oversight cannot modify Wayfinder, Admin, or Oversight roles')
+          }
+          if (updates.role_scopes !== undefined) {
+            const nextRoleForScopes = String(updates.role ?? targetSpoke?.role ?? '').trim().toLowerCase()
+            if (!['architect', 'senior_architect'].includes(nextRoleForScopes)) {
+              throw new Error('Forbidden: Oversight can only configure role scopes for Architect tiers')
+            }
           }
         }
 
@@ -331,6 +352,10 @@ export async function handleSpokeMutationAction(ctx: {
 
         const allowedFields: Record<string, any> = {}
         if (updates.role !== undefined && !isSelfBan) allowedFields.role = updates.role
+        if (updates.role_scopes !== undefined && !isSelfBan && (isKeeperOrWayfinder || isOversight)) {
+          const effectiveRole = String(updates.role ?? targetSpoke?.role ?? '').trim().toLowerCase()
+          allowedFields.role_scopes = sanitizeRoleScopesForTarget(effectiveRole, updates.role_scopes)
+        }
         if (updates.is_banned !== undefined) allowedFields.is_banned = updates.is_banned
         if (updates.blacklist_reason !== undefined) allowedFields.blacklist_reason = updates.blacklist_reason
         if (updates.is_comm_banned !== undefined) allowedFields.is_comm_banned = updates.is_comm_banned
@@ -343,6 +368,10 @@ export async function handleSpokeMutationAction(ctx: {
           .select()
 
         if (updateErr) throw updateErr
+
+        if (allowedFields.role !== undefined && game?.id) {
+          await syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, String(target_user_id), String(allowedFields.role))
+        }
 
         if ((hubRole === 'keeper' || isSelfBan) && (updates.is_banned !== undefined || updates.blacklist_reason !== undefined)) {
           const hubBanUpdate: Record<string, any> = {}
@@ -592,6 +621,18 @@ export async function handleSpokeMutationAction(ctx: {
         const rawRows = (isArrayInput ? payload_data : [payload_data]).map((r) =>
           normalizeSpokeTableRow(cleanTable, r)
         )
+
+        if (isCallerStaff) {
+          assertSpokeStaffMutationScope({
+            table: cleanTable,
+            callerSpokeRole,
+            callerRoleScopes,
+            isFoundryTestNodeKeeper,
+            isOversightOnlyStaff,
+            isArchitectOnlyStaff,
+            values: rawRows[0],
+          })
+        }
 
         // Architects flagging Tier 1-5 on mods/collections always route to Oversight Compliance as 'pending'
         if (isArchitectOnlyStaff && (cleanTable === 'mods' || cleanTable === 'collections')) {
@@ -964,6 +1005,14 @@ export async function handleSpokeMutationAction(ctx: {
           if (!isCallerStaff) {
             throw new Error(`Forbidden: Staff role required to delete from ${cleanTable}`)
           }
+          assertSpokeStaffMutationScope({
+            table: cleanTable,
+            callerSpokeRole,
+            callerRoleScopes,
+            isFoundryTestNodeKeeper,
+            isOversightOnlyStaff,
+            isArchitectOnlyStaff,
+          })
         } else if (CREATOR_OR_STAFF_TABLES.has(cleanTable)) {
           if (
             cleanTable === 'masons' ||
@@ -1343,7 +1392,8 @@ export async function handleSpokeMutationAction(ctx: {
         const { error: severErr } = await supabaseAdmin
           .from('sanctuary_games')
           .update({
-            is_active: false
+            is_active: false,
+            launch_stage: 'hidden',
           })
           .eq('id', game.id)
 
@@ -1365,7 +1415,11 @@ export async function handleSpokeMutationAction(ctx: {
         const rawHash = String(payload?.dna_hash || payload?.hash || '').trim().toLowerCase()
         const rawModName = String(payload?.mod_name || payload?.name || '').trim().slice(0, 200)
         const rawAuthor = String(payload?.author || payload?.master_author || '').trim().slice(0, 120)
-        const canApproveCompliance = callerSpokeRole === 'oversight' || callerSpokeRole === 'wayfinder' || callerSpokeRole === 'admin' || isFoundryTestNodeKeeper
+        const canApproveCompliance =
+          (callerSpokeRole === 'oversight' && hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'compliance', isFoundryTestNodeKeeper)) ||
+          callerSpokeRole === 'wayfinder' ||
+          callerSpokeRole === 'admin' ||
+          isFoundryTestNodeKeeper
         const rawTier = Math.round(Number(payload?.tier || 1))
         const requestedTier =
           canApproveCompliance && (rawTier === 1 || rawTier === 6)
@@ -1539,12 +1593,15 @@ export async function handleSpokeMutationAction(ctx: {
         const verifyClient = createSpokeClient(newUrl, newAnonKey, newServiceKey)
         await verifySpokeCredentialHandshake(verifyClient, newKind)
 
+        const currentStage = resolveEffectiveLaunchStage(game)
+        const nextStage = currentStage === 'hidden' ? 'staff_testing' : currentStage
         const { error: updErr } = await supabaseAdmin
           .from('sanctuary_games')
           .update({
             supabase_url: newUrl,
             supabase_anon_key: newAnonKey,
-            is_active: true
+            is_active: true,
+            launch_stage: nextStage,
           })
           .eq('id', game.id)
 
@@ -1788,12 +1845,70 @@ export async function handleSpokeMutationAction(ctx: {
         }
         break
       }
+      case 'wayfinder_update_launch_stage': {
+        if (callerSpokeRole !== 'wayfinder' && !isFoundryTestNodeKeeper) {
+          throw new Error('Forbidden: Only the Spoke Wayfinder can transition the Spoke launch stage.')
+        }
+        const requestedStage = String(payload?.launch_stage || '').trim().toLowerCase()
+        if (!['staff_testing', 'live'].includes(requestedStage)) {
+          throw new Error('Invalid launch_stage: Wayfinders may toggle between staff_testing and live')
+        }
+        const cleanReason = String(payload?.reason || '').trim().slice(0, 400)
+        if (cleanReason.length < 3) {
+          throw new Error('A reason (at least 3 characters) is required to change the Spoke launch stage.')
+        }
+        const currentStage = resolveEffectiveLaunchStage(game)
+        if (currentStage === 'keepers_only' || currentStage === 'hidden') {
+          throw new Error('Forbidden: This Spoke launch stage is currently locked by Keepers Core')
+        }
+        const { error: stageErr } = await supabaseAdmin
+          .from('sanctuary_games')
+          .update({
+            launch_stage: requestedStage,
+            is_active: true,
+            is_keepers_only: false,
+          })
+          .eq('id', game.id)
+        if (stageErr) throw stageErr
+
+        const stageAction = requestedStage === 'live'
+          ? 'Wayfinder Launched Spoke Publicly (live)'
+          : 'Wayfinder Enabled Pre-Launch Staff Testing (staff_testing)'
+        try {
+          await gameDb.from('audit_logs').insert({
+            action: stageAction,
+            target_table: 'sanctuary_games',
+            target_name: game.name || game.schema_id,
+            actor_id: v_user_id,
+            reason: cleanReason,
+          })
+        } catch {}
+        try {
+          await supabaseAdmin.from('audit_logs').insert({
+            action: stageAction,
+            target_table: 'sanctuary_games',
+            target_name: game.name || game.schema_id,
+            actor_id: v_user_id,
+            reason: cleanReason,
+            game_name: game.name || game.schema_id || 'Spoke',
+          })
+        } catch {}
+        invalidateSpokeGameConfigCache()
+        resultData = {
+          success: true,
+          game_id: game.id,
+          launch_stage: requestedStage,
+          reason: cleanReason,
+        }
+        break
+      }
       case 'list_spoke_dmca_notices': {
         resultData = await handleListSpokeDmcaNotices({
           payload,
           game,
           hubRole,
           callerSpokeRole,
+          callerRoleScopes,
           supabaseAdmin,
         })
         break
@@ -1805,6 +1920,29 @@ export async function handleSpokeMutationAction(ctx: {
           gameDb,
           v_user_id,
           hubRole,
+          callerSpokeRole,
+          callerRoleScopes,
+          supabaseAdmin,
+        })
+        break
+      }
+      case 'list_spoke_infractions': {
+        resultData = await handleListSpokeInfractions({
+          payload: payload || {},
+          game,
+          hubRole,
+          callerSpokeRole,
+          callerRoleScopes,
+          supabaseAdmin,
+        })
+        break
+      }
+      case 'wayfinder_acknowledge_spoke_infraction': {
+        resultData = await handleWayfinderAcknowledgeSpokeInfraction({
+          payload: payload || {},
+          game,
+          gameDb,
+          v_user_id,
           callerSpokeRole,
           supabaseAdmin,
         })

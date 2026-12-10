@@ -1,5 +1,5 @@
 import { useStore } from "../../store";
-import { isStandaloneFork } from "../../supabase";
+import { isStandaloneFork, isStandaloneOrExternalActive } from "../../supabase";
 import {
   SidePanelHeroCard,
   SidePanelTitleInput,
@@ -507,7 +507,7 @@ export function CoreSecuritySidePanels({
             </UniversalGroup>
           )}
 
-          {isStandaloneFork && session?.user?.id && (
+          {(isStandaloneOrExternalActive() || (isStandaloneFork && session?.user?.id)) && (
             <UniversalGroup
               title={t("spoke_relink_claim_title", "Claim Legacy Spoke Profile")}
               icon={t("icon_link", "link")}

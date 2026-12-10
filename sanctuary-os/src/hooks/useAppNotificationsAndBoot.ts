@@ -5,7 +5,16 @@ import { readTextFile, writeTextFile, exists, mkdir } from '@tauri-apps/plugin-f
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { useStore, syncMasterSchemas, syncGameDatabases, getSafeSchema } from "../store";
 import { isPlaceholderWorkspaceKey, findMatchingWorkspaceEntry } from "../utils/workspaceConfigMatch";
-import { supabase, supabaseAuth, getActiveGameClient, isStandaloneFork, RESOLVED_SANCTUARY_CONFIG } from "../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getActiveAuthClient,
+  getActiveExternalWorkspace,
+  getActiveGameClient,
+  isStandaloneFork,
+  isStandaloneOrExternalActive,
+  RESOLVED_SANCTUARY_CONFIG,
+} from "../supabase";
 import { loadDLCMap } from "../shared";
 import { isDesktop } from "../utils/envUtils";
 import { isRootDomain, getSubdomain } from "../utils/routingUtils";
@@ -21,6 +30,7 @@ import {
   syncCrossDeviceNotificationState,
 } from "../utils/notificationHelper";
 import { deriveUserNotificationSyncToken } from "../utils/stagingCrypto";
+import { canAccessArchitectTab, canAccessOversightTab } from "../utils/roleScopes";
 
 export function useAppNotificationsAndBoot({
   t,
@@ -774,6 +784,87 @@ export function useAppNotificationsAndBoot({
       if (!isGameDatabasesSynced) return;
       if (!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") return;
 
+      const extWs = getActiveExternalWorkspace();
+      const isExternalMode = Boolean(extWs);
+      const airgapActive = isStandaloneOrExternalActive();
+
+      if (isExternalMode) {
+        let extUser: any = null;
+        let extToken = "";
+        try {
+          const extClient = getActiveAuthClient();
+          const { data: extSess } = await extClient.auth.getSession();
+          extUser = extSess?.session?.user || null;
+          extToken = extSess?.session?.access_token || "";
+        } catch (e) {
+          console.error(e);
+        }
+
+        let newRole = "citizen";
+        let newRoleScopes: string[] | null = null;
+        if (extUser) {
+          try {
+            const gameClient = getActiveGameClient();
+            if (gameClient) {
+              const relinkCommitmentHash = await deriveSpokeRelinkCommitmentHash(
+                extUser.id
+              ).catch(() => "");
+              const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
+                p_token: extToken,
+                p_relink_commitment_hash: relinkCommitmentHash || undefined,
+              });
+
+              if (syncRes?.data && !syncRes.data.error && syncRes.data.role) {
+                newRole = syncRes.data.role.toLowerCase();
+                newRoleScopes = Array.isArray(syncRes.data.role_scopes)
+                  ? syncRes.data.role_scopes
+                  : null;
+              } else {
+                const { data: gameData, error: gameError } = await gameClient
+                  .from("profiles")
+                  .select("role, role_scopes")
+                  .eq("id", extUser.id)
+                  .maybeSingle();
+
+                if (!gameError && gameData && gameData.role) {
+                  newRole = gameData.role.toLowerCase();
+                  newRoleScopes = Array.isArray(gameData.role_scopes)
+                    ? gameData.role_scopes
+                    : null;
+                }
+              }
+            }
+          } catch (e: any) {
+            console.error(e);
+          }
+        }
+        setOsRole("citizen");
+        setUserRole(newRole);
+        useStore.getState().setUserRoleScopes(newRoleScopes);
+
+        const currentState = useStore.getState();
+        const currentView = currentState.view;
+        const elevatedHubs = ["MasonHub", "ArchitectHub", "Oversight", "WayfinderHub", "KeepersCore", "SADefcon"];
+        if (elevatedHubs.includes(currentView)) {
+          if (currentView === "MasonHub" && !extUser) setView("dashboard");
+          else if (currentView === "ArchitectHub") {
+            if (!["architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(newRole)) {
+              setView("dashboard");
+            } else if (!canAccessArchitectTab(newRole, newRoleScopes, currentState.architectActiveTab)) {
+              currentState.setArchitectActiveTab("command_center");
+            }
+          } else if (currentView === "Oversight") {
+            if (!["oversight", "wayfinder", "admin"].includes(newRole)) {
+              setView("dashboard");
+            } else if (!canAccessOversightTab(newRole, newRoleScopes, currentState.oversightActiveTab)) {
+              currentState.setOversightActiveTab("command_center");
+            }
+          } else if (currentView === "WayfinderHub" && !["wayfinder", "admin"].includes(newRole)) setView("dashboard");
+          else if (currentView === "KeepersCore" || currentView === "SADefcon") setView("dashboard");
+        }
+        return;
+      }
+
       if (session?.user) {
         let currentOsRole = "citizen";
         try {
@@ -791,6 +882,7 @@ export function useAppNotificationsAndBoot({
         setOsRole(currentOsRole);
 
         let newRole = "citizen";
+        let newRoleScopes: string[] | null = null;
         try {
           const gameClient = getActiveGameClient();
           if (gameClient) {
@@ -804,36 +896,51 @@ export function useAppNotificationsAndBoot({
 
             if (syncRes?.data && !syncRes.data.error && syncRes.data.role) {
               newRole = syncRes.data.role.toLowerCase();
+              newRoleScopes = Array.isArray(syncRes.data.role_scopes)
+                ? syncRes.data.role_scopes
+                : null;
             } else {
               const { data: gameData, error: gameError } = await gameClient
                 .from("profiles")
-                .select("role")
+                .select("role, role_scopes")
                 .eq("id", session.user.id)
                 .maybeSingle();
 
               if (!gameError && gameData && gameData.role) {
                 newRole = gameData.role.toLowerCase();
+                newRoleScopes = Array.isArray(gameData.role_scopes)
+                  ? gameData.role_scopes
+                  : null;
               }
             }
           }
         } catch (e: any) {
           console.error(e);
         }
-        if (isStandaloneFork && (newRole === "wayfinder" || currentOsRole === "wayfinder")) {
-          currentOsRole = "keeper";
-        }
         setOsRole(currentOsRole);
         setUserRole(newRole);
+        useStore.getState().setUserRoleScopes(newRoleScopes);
 
-        const currentView = useStore.getState().view;
+        const currentState = useStore.getState();
+        const currentView = currentState.view;
         const elevatedHubs = ["MasonHub", "ArchitectHub", "Oversight", "WayfinderHub", "KeepersCore", "SADefcon"];
         if (elevatedHubs.includes(currentView)) {
           if (currentView === "MasonHub" && !session) setView("dashboard");
-          else if (currentView === "ArchitectHub" && !["architect", "oversight", "wayfinder", "admin"].includes(newRole)) setView("dashboard");
-          else if (currentView === "Oversight" && !["oversight", "wayfinder", "admin"].includes(newRole)) setView("dashboard");
-          else if (currentView === "WayfinderHub" && !["wayfinder", "admin"].includes(newRole)) setView("dashboard");
-          else if (currentView === "KeepersCore" && !["core_dev", "admin", "keeper"].includes(currentOsRole)) setView("dashboard");
-          else if (currentView === "SADefcon" && !["keeper", "admin"].includes(currentOsRole)) setView("dashboard");
+          else if (currentView === "ArchitectHub") {
+            if (!["architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(newRole)) {
+              setView("dashboard");
+            } else if (!canAccessArchitectTab(newRole, newRoleScopes, currentState.architectActiveTab)) {
+              currentState.setArchitectActiveTab("command_center");
+            }
+          } else if (currentView === "Oversight") {
+            if (!["oversight", "wayfinder", "admin"].includes(newRole)) {
+              setView("dashboard");
+            } else if (!canAccessOversightTab(newRole, newRoleScopes, currentState.oversightActiveTab)) {
+              currentState.setOversightActiveTab("command_center");
+            }
+          } else if (currentView === "WayfinderHub" && !["wayfinder", "admin"].includes(newRole)) setView("dashboard");
+          else if (currentView === "KeepersCore" && (airgapActive || !["core_dev", "admin", "keeper"].includes(currentOsRole))) setView("dashboard");
+          else if (currentView === "SADefcon" && (airgapActive || !["keeper", "admin"].includes(currentOsRole))) setView("dashboard");
         }
       }
     }

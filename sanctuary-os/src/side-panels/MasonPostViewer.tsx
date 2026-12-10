@@ -35,6 +35,10 @@ import {
   extractDispatchMetadata,
   formatDispatchCategory,
 } from "../components/universal/DispatchPollAndMeta";
+import {
+  copyKeeperTemplateToWayfinderPost,
+  parseForwardableCitizenTemplate,
+} from "../utils/wayfinderAlertPipeline";
 
 function RichReplyEditor({
   value,
@@ -127,6 +131,7 @@ export default function MasonPostViewer({
   onClose,
   onOpenMasonProfile,
   onAssetClick,
+  onCopyTemplateToPost,
   userId,
   initialFocusCommentId,
   hideActions,
@@ -137,6 +142,7 @@ export default function MasonPostViewer({
   onClose: () => void;
   onOpenMasonProfile?: (id: string) => void;
   onAssetClick?: (type: string, id: string) => void;
+  onCopyTemplateToPost?: (post: any) => void;
   userId: string | null;
   initialFocusCommentId?: string | null;
   hideActions?: boolean;
@@ -144,6 +150,7 @@ export default function MasonPostViewer({
   panelZ?: string;
 }) {
   const { t, td } = useLexicon();
+  const currentView = useStore((state) => state.view);
   const isBanned = localStorage.getItem("sanctuary_blacklisted") === "true";
   const [forceTranslatePost, setForceTranslatePost] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
@@ -824,7 +831,31 @@ export default function MasonPostViewer({
   };
 
   const isSystem = post.mason_id === "system";
-  const isAlert = Boolean(isSystem && post.category?.toLowerCase().includes("alert"));
+  const isAlert = Boolean(
+    isSystem &&
+      (post.category?.toLowerCase().includes("alert") ||
+        post.is_pinned === true ||
+        String(post.is_pinned).toLowerCase() === "true")
+  );
+  const attachedCitizenTemplate = parseForwardableCitizenTemplate(post);
+  const canForwardAsWayfinderTemplate = Boolean(
+    attachedCitizenTemplate &&
+      (onCopyTemplateToPost ||
+        (currentView === "Wayfinder" && post._sourceTable === "keeper_system_broadcasts"))
+  );
+  const triggerForwardTemplate = () => {
+    if (onCopyTemplateToPost) {
+      onCopyTemplateToPost(post);
+      return;
+    }
+    copyKeeperTemplateToWayfinderPost(post, {
+      statusToast: t(
+        "wayfinder_template_copied_toast",
+        "Alert template copied into a new Spoke {Dispatch} draft."
+      ),
+    });
+    onClose();
+  };
   const authorDisplayName = isSystem
     ? post.masons?.name || t("author_sanctuary_team", "Sanctuary Foundry")
     : post.masons?.name || t("unknown_architect", "Unknown Architect");
@@ -858,6 +889,14 @@ export default function MasonPostViewer({
         headerActions={
           !hideActions ? (
             <PanelHeaderGroup>
+              {canForwardAsWayfinderTemplate && (
+                <PanelHeaderButton
+                  icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+                  tooltip={t("copy_template", "Copy Template")}
+                  variant="accent"
+                  onClick={triggerForwardTemplate}
+                />
+              )}
               <PanelHeaderButton
                 icon={t("icon_translate", "translate")}
                 tooltip={t("lex_translate_post", "Translate {Dispatch}")}
@@ -1024,6 +1063,35 @@ export default function MasonPostViewer({
                   />
                 </div>
               )}
+
+              {canForwardAsWayfinderTemplate && (
+                <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0 mt-0.5">
+                      {t("icon_forward_to_inbox", "forward_to_inbox")}
+                    </span>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-xs font-black text-[var(--text)]">
+                        {t("wayfinder_forward_template_title", "Forward or Adapt for Spoke {Citizens}")}
+                      </span>
+                      <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
+                        {t(
+                          "wayfinder_forward_template_desc",
+                          "Clean {Citizen}-ready template attached by Keepers Core — one-click copy into a new Spoke {Dispatch} to publish as-is with zero edits or customize first."
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+                      label={t("copy_template", "Copy Template")}
+                      onClick={triggerForwardTemplate}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </SidePanelHeroCard>
 
@@ -1146,6 +1214,70 @@ export default function MasonPostViewer({
               {post.poll_data && <DispatchPollViewer post={post} userId={userId} />}
             </div>
           </UniversalGroup>
+
+          {attachedCitizenTemplate && (
+            <UniversalGroup
+              title={t(
+                "attached_citizen_template_preview_title",
+                "Attached {Citizen} {Dispatch} Template"
+              )}
+              icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+            >
+              <div className="glass-surface rounded-2xl p-4 sm:p-5 border border-[color-mix(in_srgb,var(--accent)_24%,transparent)] flex flex-col gap-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <span className="text-sm font-black text-[var(--text)] break-words">
+                      {attachedCitizenTemplate.title}
+                    </span>
+                    {attachedCitizenTemplate.description && (
+                      <span className="text-xs text-[var(--subtext)] leading-relaxed">
+                        {attachedCitizenTemplate.description}
+                      </span>
+                    )}
+                  </div>
+                  <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_category", "category")}
+                      </span>
+                      <span>
+                        {formatDispatchCategory(attachedCitizenTemplate.category, t)}
+                      </span>
+                    </span>
+                    {attachedCitizenTemplate.is_urgent && (
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                          {t("icon_priority_high", "priority_high")}
+                        </span>
+                        <span className="text-[var(--danger)]">
+                          {t("urgent_alert", "Urgent Alert")}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="glass-panel rounded-2xl p-4 markdown-body text-[var(--text)] opacity-95 leading-relaxed text-xs sm:text-sm">
+                  <MarkdownRenderer
+                    content={cleanPostBodyForViewer(attachedCitizenTemplate.content)}
+                    forceTranslate={forceTranslatePost}
+                    hideImages={showCommLinkImages === false}
+                  />
+                </div>
+
+                {canForwardAsWayfinderTemplate && (
+                  <div className="flex justify-end">
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+                      label={t("copy_template", "Copy Template")}
+                      onClick={triggerForwardTemplate}
+                    />
+                  </div>
+                )}
+              </div>
+            </UniversalGroup>
+          )}
 
           {/* Replies Group */}
           {!hideActions && (

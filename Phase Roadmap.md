@@ -1,6 +1,6 @@
 # Engineering Phase Roadmap (Phase 16 → Phase 1)
 
-> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.15 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.
+> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.16 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.
 
 ---
 
@@ -24,7 +24,7 @@ Pre-GA public beta stabilization delivering real-game end-to-end soak verificati
 - **Granular Opt-In Cloud Mirroring Controls (Planned):** Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads.
 - **In-Hub Spoke Migrator & 60 FPS Scale Budgets (Planned):** Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets.
 
-## PHASE 14 (V0.6.0-DEV.15) • NOVEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive
+## PHASE 14 (V0.6.0-DEV.16) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive
 **Status:** `ACTIVE PHASE` | **Focus:** `Creator Airlock • Quartermaster • Zero-Copy Exodus • Rosetta Protocol • Save Doctor • 27 Presets • Differential VFS`
 
 Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, The Quartermaster guided package wizard, Zero-Copy Exodus MO2/Vortex migration, The Rosetta Protocol modlist translation + lockfile hydration, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (7,300+ strings), Crash Autopsy, Conflict Radar 2.0 (multi-engine binary TOCs + LOOT), Differential Rayon VFS, Million-Citizen Cloud Scale, and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
@@ -33,12 +33,12 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **The Quartermaster (Complete):** Intercepts multi-variant .fomod (ModuleConfig.xml UTF-8/UTF-16LE, <gameDependency>/<fommDependency>) and BAIN archives on drop or download via a Guided Package Installer drawer with 1-click reconfiguration.
 - **Zero-Copy Exodus (Complete):** Zero-reinstall out-of-tree migration via {Blueprints} -> Migrate External Manager or Cartographer setup: auto-detects MO2, Vortex, and staging directories, screens with ByteHound, absorbs files via OS hardlinks, and reconstructs {Blueprint} profiles.
 - **The Rosetta Protocol & Lockfile Hydration (Complete):** Cross-platform modlist translator compiling .mrpack, CurseForge manifest.json, Nexus collection.json, and .wabbajack archives alongside 1-click parallel .sanctuary-blueprint.lock.json hydration and BSDiff/xdelta binary patching.
-- **Save Doctor (Complete):** Pairs save activity with the deployed {Blueprint} DNA manifest ({Vault}/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json) and warns before launch if switching {Blueprints} removed {mods} required by existing saves.
+- **Save Doctor (Complete):** Pairs save activity with the deployed {Blueprint} DNA manifest ({Vault}/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json), isolates per-{Blueprint} co-save slots outside live user-data folders via BlueprintSaveLockSidePanel with 1-click Save-Locked Fire Drill Clones, and warns before launch if switching {Blueprints} removed {mods} required by existing saves.
 - **Patch Fire Drill (In Testing [In Dev Build]):** Simulates any upstream game patch across all {Blueprints} with 1:1 deduplicated {mod} counts, transitive Atomic Logic dependency cascades, local Echo Archive Auto-Swap detection, and Clone Ready {Blueprint} generation (full headless soak finalizing in v0.7.0).
 - **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
-- **Universal Master Schema (27 Presets) (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.
+- **Universal Master Schema (27 Presets) (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.
 - **Deck Overdrive (Complete):** Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS {Chameleon} Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.
-- **Code-Switch (7,400+ Keys) (Complete):** Lexicon Engine V2 with automated 7,400+-key Standard English extraction (7,409 keys), Sparse Delta Override packs, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
+- **Code-Switch (7,700+ Keys) (Complete):** Lexicon Engine V2 with automated 7,700+-key Standard English extraction (7,730 keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
 - **The Highlander Rule (Complete):** Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on {Vault} cards and Dossiers so rival {mods} never vanish silently.
 - **Echo Suppressor (Complete):** Zero-PII AES-256-GCM cross-device notification deduplication and per-Spoke alert muting across Windows, Steam Deck, and Mobile PWA, paired with 7-Domain {Settings} and the Per-Space {Chameleons} & {Lexicons} Matrix.
 - **Crash Autopsy (Complete):** Citizen-facing {Lab} Known Error showcase (Corrupted / Unstable / Unrelated) backed by SQLite <10ms exception correlation, Architect-pinned public.known_exception_rules, and instant crash-log paste decoding.
@@ -47,9 +47,9 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **Jump Gate (Complete):** Global Ctrl+K / Cmd+K Liquid Glass command palette across Desktop, Web, and Mobile PWA for jumping to installed {Vault} {mods}, toggling {Blueprint} items, navigating all OS views, switching {Chameleons} & {Lexicons}, and firing quick actions.
 - **Conflict Radar 2.0 & LOOT Compiler (Complete):** 5-Tier Severity Matrix (S1–S5), external LOOT YAML/CRC32 rules, bidirectional DAG load ordering with 1-click 'Set Winner' resolution, and SQLite Conflict Radar key caching.
 - **Live-Wire Diff (Complete):** Lossless TOML/YAML/JSONC round-trip config preservation capturing live in-game .cfg/.ini/.json/.toml/.yaml/.xml edits intercepted by the Rust Config Watcher as [In-Game Engine Edit] snapshots.
-- **Ironclad Gauntlet (Complete):** CI-enforced Vitest + Cargo Test regression gauntlet (15+ Vitest suites & 87+ Rust tests across Load Order, Rosetta, Anarchy, Crypto/Uplink, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).
+- **Ironclad Gauntlet (Complete):** CI-enforced Vitest + Cargo Test regression gauntlet (18+ Vitest suites & 90+ Rust tests across Load Order, Rosetta, Anarchy, CNSA 1.0 Crypto/Uplink, External Spokes, Wayfinder Alert Pipeline, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).
 - **Cloud-Sync Folder Sentinel (Complete):** Detects active OneDrive, Dropbox, iCloud Drive, and Google Drive sync locks on {Vault}, Staging, and target game directories before symlink/hardlink projection can corrupt data.
-- **Differential VFS, Scale Architecture & Compliance Tiers 0–6 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Spoke-routed Tier 1 DMCA Hold + Tiers 2–5 Restricted + Tier 6 Malware, and 7 Governance SOPs.
+- **Differential VFS, Scale Architecture & Compliance Tiers 0–6 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 31 Hub tables with versioned migrations, CNSA 1.0 ECDH P-384 Cross-Device Sign-In, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
 
 ## PHASE 13 (V5.8) • OCTOBER 2026: Schema Forge, Bytecode Hound & Sovereign Covenants
 **Status:** `COMPLETED` | **Focus:** `Schema Forge • Lexicon Codex • Bytecode Hound • Edge Direct Push • Sovereign Covenants`
@@ -975,6 +975,6 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
     }
   ],
   "isActive": true,
-  "_bodySig": 3959783445
+  "_bodySig": 1500558467
 }
 -->

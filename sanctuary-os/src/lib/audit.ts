@@ -1,4 +1,12 @@
-import { supabase, supabaseAuth, getActiveGameClient, RESOLVED_SANCTUARY_CONFIG, isStandaloneFork } from "../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getActiveGameClient,
+  isActiveWorkspaceExternalStandalone,
+  isStandaloneOrExternalActive,
+  RESOLVED_SANCTUARY_CONFIG,
+  isStandaloneFork,
+} from "../supabase";
 import { useStore } from "../store";
 
 export const AUDIT_DIFF_MARKER = "\n---AUDIT_DIFF---\n";
@@ -87,6 +95,47 @@ export interface ParsedAuditEdit {
   label: string;
   from?: string;
   to?: string;
+  previewFrom?: string;
+  previewTo?: string;
+  isLong?: boolean;
+  isLegacyTruncatedFrom?: boolean;
+  isLegacyTruncatedTo?: boolean;
+}
+
+export interface InlineDiffSpan {
+  text: string;
+  changed: boolean;
+}
+
+export interface UnifiedAuditDiffLine {
+  kind: "same" | "remove" | "add";
+  oldLineNo?: number;
+  newLineNo?: number;
+  text: string;
+  spans?: InlineDiffSpan[];
+}
+
+export interface SideBySideAuditDiffRow {
+  left?: {
+    lineNo: number;
+    text: string;
+    kind: "same" | "remove" | "modify";
+    spans?: InlineDiffSpan[];
+  };
+  right?: {
+    lineNo: number;
+    text: string;
+    kind: "same" | "add" | "modify";
+    spans?: InlineDiffSpan[];
+  };
+}
+
+export interface ComputedAuditBodyDiff {
+  unified: UnifiedAuditDiffLine[];
+  sideBySide: SideBySideAuditDiffRow[];
+  addedLines: number;
+  removedLines: number;
+  charDelta: number;
 }
 
 const DEFAULT_IGNORED_DIFF_KEYS = new Set([
@@ -147,7 +196,10 @@ function areAuditValuesEqual(prevVal: any, nextVal: any): boolean {
   return prevStr === nextStr;
 }
 
-function truncateAuditVal(val: any, maxLen = 220): any {
+const AUDIT_STORAGE_FIELD_MAX_LEN = 48_000;
+const AUDIT_PREVIEW_MAX_LEN = 140;
+
+function truncateAuditVal(val: any, maxLen = AUDIT_STORAGE_FIELD_MAX_LEN): any {
   if (val === undefined) return undefined;
   if (val === null) return null;
   if (typeof val === "string") {
@@ -158,20 +210,272 @@ function truncateAuditVal(val: any, maxLen = 220): any {
     return val;
   }
   if (Array.isArray(val)) {
-    const str = val
-      .map((item) => (typeof item === "object" && item !== null ? JSON.stringify(item) : String(item)))
-      .join(", ");
+    const hasObjectItem = val.some((item) => typeof item === "object" && item !== null);
+    const str = hasObjectItem
+      ? JSON.stringify(val, null, 2)
+      : val.map((item) => String(item)).join(", ");
     return str.length > maxLen ? `${str.slice(0, maxLen)}...` : str;
   }
   if (typeof val === "object") {
     try {
-      const str = JSON.stringify(val);
+      const str = JSON.stringify(val, null, 2);
       return str.length > maxLen ? `${str.slice(0, maxLen)}...` : str;
     } catch {
       return String(val);
     }
   }
   return String(val);
+}
+
+function makeSingleLinePreview(val: string | undefined, maxLen = AUDIT_PREVIEW_MAX_LEN): string | undefined {
+  if (val === undefined) return undefined;
+  const flat = val.replace(/\s+/g, " ").trim();
+  return flat.length > maxLen ? `${flat.slice(0, maxLen)}...` : flat;
+}
+
+function detectLegacyTruncatedValue(val: string | undefined): boolean {
+  if (!val) return false;
+  return val.length >= 220 && val.length <= 226 && val.endsWith("...");
+}
+
+function computeWordDiffSpans(
+  oldLine: string,
+  newLine: string
+): { oldSpans: InlineDiffSpan[]; newSpans: InlineDiffSpan[] } {
+  const tokOld = oldLine.match(/\S+|\s+/g) || [];
+  const tokNew = newLine.match(/\S+|\s+/g) || [];
+  if (tokOld.length * tokNew.length > 40_000) {
+    return {
+      oldSpans: [{ text: oldLine, changed: true }],
+      newSpans: [{ text: newLine, changed: true }],
+    };
+  }
+  const m = tokOld.length;
+  const n = tokNew.length;
+  const dp = new Uint16Array((m + 1) * (n + 1));
+  const w = n + 1;
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (tokOld[i] === tokNew[j]) {
+        dp[i * w + j] = dp[(i + 1) * w + (j + 1)] + 1;
+      } else {
+        const a = dp[(i + 1) * w + j];
+        const b = dp[i * w + (j + 1)];
+        dp[i * w + j] = a >= b ? a : b;
+      }
+    }
+  }
+  const pushSpan = (arr: InlineDiffSpan[], text: string, changed: boolean) => {
+    if (!text) return;
+    const prev = arr[arr.length - 1];
+    if (prev && prev.changed === changed) {
+      prev.text += text;
+    } else {
+      arr.push({ text, changed });
+    }
+  };
+  const oldSpans: InlineDiffSpan[] = [];
+  const newSpans: InlineDiffSpan[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (tokOld[i] === tokNew[j]) {
+      pushSpan(oldSpans, tokOld[i], false);
+      pushSpan(newSpans, tokNew[j], false);
+      i++;
+      j++;
+    } else if (dp[(i + 1) * w + j] >= dp[i * w + (j + 1)]) {
+      pushSpan(oldSpans, tokOld[i], true);
+      i++;
+    } else {
+      pushSpan(newSpans, tokNew[j], true);
+      j++;
+    }
+  }
+  while (i < m) {
+    pushSpan(oldSpans, tokOld[i++], true);
+  }
+  while (j < n) {
+    pushSpan(newSpans, tokNew[j++], true);
+  }
+  return { oldSpans, newSpans };
+}
+
+export function computeAuditBodyDiff(
+  fromText?: string,
+  toText?: string
+): ComputedAuditBodyDiff {
+  const rawOld = String(fromText ?? "").replace(/\r\n/g, "\n");
+  const rawNew = String(toText ?? "").replace(/\r\n/g, "\n");
+  const oldLines = rawOld ? rawOld.split("\n") : [];
+  const newLines = rawNew ? rawNew.split("\n") : [];
+
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix++;
+  }
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (
+    oldEnd > prefix &&
+    newEnd > prefix &&
+    oldLines[oldEnd - 1] === newLines[newEnd - 1]
+  ) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const midOld = oldLines.slice(prefix, oldEnd);
+  const midNew = newLines.slice(prefix, newEnd);
+
+  const rawOps: Array<{ kind: "same" | "remove" | "add"; text: string }> = [];
+  for (let k = 0; k < prefix; k++) {
+    rawOps.push({ kind: "same", text: oldLines[k] });
+  }
+
+  const m = midOld.length;
+  const n = midNew.length;
+  if (m === 0 && n === 0) {
+    // identical
+  } else if (m * n <= 120_000) {
+    const w = n + 1;
+    const dp = new Uint16Array((m + 1) * w);
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (midOld[i] === midNew[j]) {
+          dp[i * w + j] = dp[(i + 1) * w + (j + 1)] + 1;
+        } else {
+          const a = dp[(i + 1) * w + j];
+          const b = dp[i * w + (j + 1)];
+          dp[i * w + j] = a >= b ? a : b;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midOld[i] === midNew[j]) {
+        rawOps.push({ kind: "same", text: midOld[i] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * w + j] >= dp[i * w + (j + 1)]) {
+        rawOps.push({ kind: "remove", text: midOld[i++] });
+      } else {
+        rawOps.push({ kind: "add", text: midNew[j++] });
+      }
+    }
+    while (i < m) rawOps.push({ kind: "remove", text: midOld[i++] });
+    while (j < n) rawOps.push({ kind: "add", text: midNew[j++] });
+  } else {
+    for (const line of midOld) rawOps.push({ kind: "remove", text: line });
+    for (const line of midNew) rawOps.push({ kind: "add", text: line });
+  }
+
+  for (let k = oldEnd; k < oldLines.length; k++) {
+    rawOps.push({ kind: "same", text: oldLines[k] });
+  }
+
+  const unified: UnifiedAuditDiffLine[] = [];
+  const sideBySide: SideBySideAuditDiffRow[] = [];
+  let oldNo = 1;
+  let newNo = 1;
+  let addedLines = 0;
+  let removedLines = 0;
+
+  let idx = 0;
+  while (idx < rawOps.length) {
+    const op = rawOps[idx];
+    if (op.kind === "same") {
+      const oLn = oldNo++;
+      const nLn = newNo++;
+      unified.push({ kind: "same", oldLineNo: oLn, newLineNo: nLn, text: op.text });
+      sideBySide.push({
+        left: { lineNo: oLn, text: op.text, kind: "same" },
+        right: { lineNo: nLn, text: op.text, kind: "same" },
+      });
+      idx++;
+      continue;
+    }
+
+    const removedChunk: string[] = [];
+    const addedChunk: string[] = [];
+    while (idx < rawOps.length && rawOps[idx].kind !== "same") {
+      if (rawOps[idx].kind === "remove") removedChunk.push(rawOps[idx].text);
+      else addedChunk.push(rawOps[idx].text);
+      idx++;
+    }
+
+    removedLines += removedChunk.length;
+    addedLines += addedChunk.length;
+    const pairCount = Math.max(removedChunk.length, addedChunk.length);
+    const removedEntries: UnifiedAuditDiffLine[] = [];
+    const addedEntries: UnifiedAuditDiffLine[] = [];
+
+    for (let p = 0; p < pairCount; p++) {
+      const rText = p < removedChunk.length ? removedChunk[p] : undefined;
+      const aText = p < addedChunk.length ? addedChunk[p] : undefined;
+      let oldSpans: InlineDiffSpan[] | undefined;
+      let newSpans: InlineDiffSpan[] | undefined;
+      if (rText !== undefined && aText !== undefined) {
+        const wordDiff = computeWordDiffSpans(rText, aText);
+        oldSpans = wordDiff.oldSpans;
+        newSpans = wordDiff.newSpans;
+      }
+      const oLn = rText !== undefined ? oldNo++ : undefined;
+      const nLn = aText !== undefined ? newNo++ : undefined;
+
+      if (rText !== undefined && oLn !== undefined) {
+        removedEntries.push({
+          kind: "remove",
+          oldLineNo: oLn,
+          text: rText,
+          spans: oldSpans,
+        });
+      }
+      if (aText !== undefined && nLn !== undefined) {
+        addedEntries.push({
+          kind: "add",
+          newLineNo: nLn,
+          text: aText,
+          spans: newSpans,
+        });
+      }
+      sideBySide.push({
+        left:
+          rText !== undefined && oLn !== undefined
+            ? {
+                lineNo: oLn,
+                text: rText,
+                kind: aText !== undefined ? "modify" : "remove",
+                spans: oldSpans,
+              }
+            : undefined,
+        right:
+          aText !== undefined && nLn !== undefined
+            ? {
+                lineNo: nLn,
+                text: aText,
+                kind: rText !== undefined ? "modify" : "add",
+                spans: newSpans,
+              }
+            : undefined,
+      });
+    }
+
+    unified.push(...removedEntries, ...addedEntries);
+  }
+
+  return {
+    unified,
+    sideBySide,
+    addedLines,
+    removedLines,
+    charDelta: rawNew.length - rawOld.length,
+  };
 }
 
 const AUDIT_FIELD_LABELS: Record<string, string> = {
@@ -308,7 +612,7 @@ export function formatAuditValueDisplay(val: any): string {
       if (displayProp) return displayProp;
     }
     try {
-      return JSON.stringify(val);
+      return JSON.stringify(val, null, 2);
     } catch {
       return String(val);
     }
@@ -452,11 +756,28 @@ export function parseAuditLogEntry(log: any): {
   const addEdit = (field: string, fromVal?: any, toVal?: any) => {
     const cleanKey = String(field || "").trim();
     if (!cleanKey) return;
+    const formattedFrom =
+      fromVal !== undefined && fromVal !== null ? formatAuditValueDisplay(fromVal) : undefined;
+    const formattedTo =
+      toVal !== undefined && toVal !== null ? formatAuditValueDisplay(toVal) : undefined;
+    const isLegacyTruncatedFrom = detectLegacyTruncatedValue(formattedFrom);
+    const isLegacyTruncatedTo = detectLegacyTruncatedValue(formattedTo);
+    const isLong = Boolean(
+      (formattedFrom && (formattedFrom.length > 95 || formattedFrom.includes("\n"))) ||
+        (formattedTo && (formattedTo.length > 95 || formattedTo.includes("\n"))) ||
+        isLegacyTruncatedFrom ||
+        isLegacyTruncatedTo
+    );
     editsMap.set(cleanKey, {
       field: cleanKey,
       label: formatAuditFieldLabel(cleanKey),
-      from: fromVal !== undefined && fromVal !== null ? formatAuditValueDisplay(fromVal) : undefined,
-      to: toVal !== undefined && toVal !== null ? formatAuditValueDisplay(toVal) : undefined,
+      from: formattedFrom,
+      to: formattedTo,
+      previewFrom: makeSingleLinePreview(formattedFrom),
+      previewTo: makeSingleLinePreview(formattedTo),
+      isLong,
+      isLegacyTruncatedFrom,
+      isLegacyTruncatedTo,
     });
   };
 
@@ -718,12 +1039,24 @@ async function writeSpokeAndCoreAuditLog(params: {
     reason: serializedReason,
   };
 
-  // 1. Keeper edits ONLY write to the Core OS Database (`supabaseAuth`)
+  // 1. Keeper edits ONLY write to the Core OS Database (`supabaseAuth`), blocked in Standalone/External Airgap Mode
   if (isKeepers) {
+    if (isStandaloneOrExternalActive()) {
+      return;
+    }
     await supabaseAuth.from("audit_logs").insert({
       ...spokePayload,
       game_name: "Core OS",
     });
+    return;
+  }
+
+  // 1b. External Standalone Spokes always write strictly to their isolated External Spoke DB
+  if (isActiveWorkspaceExternalStandalone()) {
+    const extClient = getActiveGameClient();
+    if (extClient) {
+      await extClient.from("audit_logs").insert(spokePayload);
+    }
     return;
   }
 

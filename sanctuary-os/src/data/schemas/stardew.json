@@ -5,9 +5,13 @@
   "gog_app_ids": [
     "1453375253"
   ],
+  "ea_content_ids": [],
+  "epic_app_names": [],
+  "xbox_store_ids": [],
   "install_folder_names": [
     "Stardew Valley"
   ],
+  "wine_dll_overrides": {},
   "display_name": "Stardew Valley",
   "default_lexicon": "en-default",
   "schema_version": 2,
@@ -43,7 +47,20 @@
       "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Stardew Valley",
       "/run/media/mmcblk0p1/steamapps/common/Stardew Valley",
       "/run/media/deck/steamapps/common/Stardew Valley"
-    ]
+    ],
+    "discover_steam_workshop": false
+  },
+  "deployment": {
+    "ini_mutations": [],
+    "post_deploy_hooks": [],
+    "profile_isolated_dirs": [],
+    "runtime_output_capture": {
+      "enabled": false,
+      "watch_roots": [
+        "mods_path"
+      ],
+      "target_vault_folder": "_RuntimeOutput"
+    }
   },
   "extensions": {
     "supported": [
@@ -102,10 +119,21 @@
   },
   "constraints": {
     "max_folder_depth": 8,
+    "max_depth_by_extension": {},
+    "max_nested_archive_depth": 0,
     "requires_script_unzipping": false,
     "mods_dir_is_shared_with_vanilla": false,
     "preserve_archive_folder_structure": true,
     "wrap_loose_files_in_folders": false
+  },
+  "log_subdirs": [],
+  "artifact_groups": [],
+  "preview_extractors": [],
+  "exception_correlation": {
+    "enabled": false,
+    "id_regexes": [],
+    "match_chunk_keys": true,
+    "match_relative_paths": true
   },
   "mod_unit_mode": "folder",
   "mod_unit_markers": [
@@ -146,6 +174,7 @@
   "load_order": {
     "strategy": "folder_priority",
     "direction": "higher_wins",
+    "index_base": null,
     "asset_overwrite_order": "higher_wins",
     "manifest_file": "",
     "prefix_format": "{index:03}_",
@@ -154,6 +183,9 @@
     "document_header": null,
     "document_footer": null,
     "manifest_targets": [],
+    "timestamp_step_secs": null,
+    "external_rules_sources": [],
+    "use_tier_priority_as_base": false,
     "priority_tiers": [
       {
         "id": "default",

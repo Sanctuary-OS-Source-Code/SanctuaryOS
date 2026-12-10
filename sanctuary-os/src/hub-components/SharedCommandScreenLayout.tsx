@@ -342,16 +342,28 @@ export function SystemBroadcastsGrid({ broadcasts, setViewingPost }: any) {
     const dateFormat = useStore((state) => state.dateFormat);
     return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-            {broadcasts.length > 0 ? broadcasts.map((post: any, index: number) => {
+            {broadcasts.length > 0 ? broadcasts.map((post: any) => {
                 const postImg = showCommLinkImages !== false ? extractPostImage(post) : undefined;
                 const authorName = post.masons?.name || t("author_sanctuary_team", "Sanctuary Foundry");
                 const formattedDate = formatSanctuaryDate(post.created_at, dateFormat);
+                const isPinned = post.is_pinned === true || String(post.is_pinned).toLowerCase() === "true";
                 return (
                     <UniversalCard
                         key={post.id}
                         layout="vertical"
                         image={postImg ? postImg : undefined}
-                        icon={!postImg ? t("icon_satellite_alt", "satellite_alt") : undefined}
+                        icon={
+                            !postImg
+                                ? isPinned
+                                    ? t("icon_priority_high", "priority_high")
+                                    : t("icon_satellite_alt", "satellite_alt")
+                                : undefined
+                        }
+                        statusColor={
+                            isPinned
+                                ? "border-[color-mix(in_srgb,var(--danger)_32%,transparent)]"
+                                : undefined
+                        }
                         title={post.title}
                         subtitle={`${t("by_author", "By")} ${authorName}`}
                         bannerTopLabel={`${t("by_author", "By")} ${authorName}`}
@@ -361,13 +373,22 @@ export function SystemBroadcastsGrid({ broadcasts, setViewingPost }: any) {
                         badges={
                             <>
                                 <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">{t("icon_satellite_alt", "satellite_alt")}</span>
+                                    <span className={`material-symbols-outlined !text-[12px] ${isPinned ? "text-[var(--danger)]" : "text-[var(--accent)]"}`}>
+                                        {isPinned ? t("icon_warning", "warning") : t("icon_satellite_alt", "satellite_alt")}
+                                    </span>
                                     <span>{formatDispatchCategory(post.category, t)}</span>
                                 </div>
-                                <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                                    <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">{t("icon_shield", "shield")}</span>
-                                    <span className="text-[var(--subtext)]">{t("category_system", "System")}</span>
-                                </div>
+                                {isPinned ? (
+                                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--danger)] flex items-center gap-1.5 shrink-0">
+                                        <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">{t("icon_priority_high", "priority_high")}</span>
+                                        <span>{t("urgent_alert", "Urgent Alert")}</span>
+                                    </div>
+                                ) : (
+                                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                                        <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">{t("icon_shield", "shield")}</span>
+                                        <span className="text-[var(--subtext)]">{t("category_system", "System")}</span>
+                                    </div>
+                                )}
                             </>
                         }
                         footer={

@@ -9,6 +9,7 @@ import {
   HoverTabDrawer,
   VerticalTabButton,
   ActionPill,
+  ActionButton,
   HoverTooltip,
 } from "../shared";
 import { TimeCapsuleSidePanel } from "../side-panels/TimeCapsuleSidePanels";
@@ -18,8 +19,11 @@ import {
   StatTileCarousel,
 } from "../hub-components/SharedCommandScreenLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
+import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
 import { VAULT_CHIP_CLASS } from "../shared-components/constants";
+import { useStore } from "../store";
+import { isDesktop } from "../utils/envUtils";
 
 export default function TimeCapsule({
   selectedVersion,
@@ -43,6 +47,46 @@ export default function TimeCapsule({
   const [config, setConfig] = useState<any>(null);
   const [selectedBackupForInspection, setSelectedBackupForInspection] =
     useState<string | null>(null);
+
+  const handleDeleteBackupAndScanOrphans = (backupName: string) => {
+    if (!deleteBackup) return;
+    deleteBackup(backupName);
+    if (!isDesktop() || !String(backupName || "").startsWith("Engine_Core")) {
+      return;
+    }
+    setTimeout(async () => {
+      try {
+        const store = useStore.getState();
+        const vaultPath = store.vaultPath;
+        if (!vaultPath || vaultPath === "web") return;
+        const protectedHashes = new Set<string>();
+        for (const bp of store.playSets || []) {
+          if (bp?.modHashes && typeof bp.modHashes === "object") {
+            Object.values(bp.modHashes).forEach((h: any) => {
+              if (typeof h === "string" && h.trim()) {
+                protectedHashes.add(h.trim().toLowerCase());
+              }
+            });
+          }
+        }
+        const report: any = await invoke("scan_orphaned_mod_archives", {
+          vaultPath,
+          liveGameVersion: String(selectedVersion || store.selectedVersion || ""),
+          protectedHashes: Array.from(protectedHashes),
+        });
+        const count = Number(report?.candidates?.length || 0);
+        if (count > 0) {
+          store.pushStatus(
+            t(
+              "timecapsule_orphaned_mods_notice",
+              "{0} orphaned {mod} archives match removed game backups. Review under System Preferences -> Vault & Storage to purge."
+            ).replace("{0}", String(count)),
+            "info"
+          );
+        }
+      } catch {}
+    }, 400);
+  };
 
   const [activeTab, setActiveTab] = useState("LANDING");
   const [searchQuery, setSearchQuery] = useState("");
@@ -257,149 +301,56 @@ export default function TimeCapsule({
   const renderSealCard = (isEngine: boolean) => {
     const isConfirming = isEngine ? confirmSealEngine : confirmSealWorld;
     const setConfirming = isEngine ? setConfirmSealEngine : setConfirmSealWorld;
-    const accentVar = isEngine ? "var(--danger)" : "var(--accent)";
-    const themeColor = isEngine
-      ? "text-[var(--danger)]"
-      : "text-[var(--accent)]";
-    const themeBorder = isEngine
-      ? "border-[color-mix(in_srgb,var(--danger)_42%,transparent)]"
-      : "border-[color-mix(in_srgb,var(--accent)_42%,transparent)]";
-    const themeDashedBorder = isEngine
-      ? "border-[color-mix(in_srgb,var(--danger)_32%,transparent)] group-hover:border-[color-mix(in_srgb,var(--danger)_65%,transparent)]"
-      : "border-[color-mix(in_srgb,var(--accent)_32%,transparent)] group-hover:border-[color-mix(in_srgb,var(--accent)_65%,transparent)]";
-    const themeHoverBorder = isEngine
-      ? "hover:border-[color-mix(in_srgb,var(--danger)_55%,transparent)]"
-      : "hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)]";
     const categoryIcon = isEngine
       ? t("icon_settings", "settings")
       : t("icon_public", "public");
 
     return (
-      <div
+      <LiquidGlassAlertCard
+        isAlertCard={true}
+        icon={categoryIcon}
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
+        tintedBorder={true}
+        badgeIcon={t("icon_add_circle", "add_circle")}
+        badgeLabel={cleanActiveVersion || t("tc_card_new_badge", "New Snapshot")}
+        overline={
+          isEngine
+            ? t("engine_full", "Engine Core")
+            : t("world_state", "World State")
+        }
+        title={
+          isEngine
+            ? t("btn_seal_engine", "Seal Engine Core")
+            : t("btn_seal_state", "Seal World State")
+        }
+        description={
+          isEngine
+            ? t(
+                "tc_seal_engine_desc",
+                "Capture game installation binaries, delta patches, and base game data."
+              )
+            : t(
+                "tc_seal_world_desc",
+                "Capture save states, user assets, and configuration files using hardlink deduplication."
+              )
+        }
         onClick={() => !isConfirming && setConfirming(true)}
-        className={`glass-panel rounded-[var(--radius)] relative flex flex-col justify-between p-5 min-h-[276px] group cursor-pointer transition-all duration-300 overflow-hidden select-none ${themeHoverBorder}`}
-      >
-        {/* 3D Liquid Glass Meniscus Rim Overlay */}
-        <div
-          className="pointer-events-none absolute inset-0 rounded-[inherit] z-20"
-          style={{
-            boxShadow: "var(--glass-inset-highlight)",
-          }}
-        />
-
-        {/* Ambient Radial Glow */}
-        <div
-          className="pointer-events-none absolute inset-0 rounded-[inherit] opacity-70 group-hover:opacity-100 transition-opacity duration-500"
-          style={{
-            background: `radial-gradient(circle at 50% 42%, color-mix(in srgb, ${accentVar} 18%, transparent) 0%, transparent 68%)`,
-          }}
-        />
-
-        {/* Inset Dashed Create-Slot Frame */}
-        <div
-          className={`pointer-events-none absolute inset-2 rounded-[calc(var(--radius)-6px)] border border-dashed transition-colors duration-300 z-10 ${themeDashedBorder}`}
-        />
-
-        {/* Top Header Pill Row */}
-        <div className="flex items-center justify-between gap-2 px-2 pt-1 relative z-20">
-          <span
-            className={`px-2.5 py-1 rounded-lg border bg-transparent ${themeBorder} ${themeColor} text-[9px] font-black uppercase tracking-widest inline-flex items-center gap-1.5 shrink-0`}
-          >
-            <span className="material-symbols-outlined !text-[12px]">
-              {t("icon_add_circle", "add_circle")}
-            </span>
-            <span>{t("tc_card_new_badge", "New Snapshot")}</span>
-          </span>
-
-          <span className="px-2.5 py-1 rounded-lg border bg-transparent border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--subtext)] inline-flex items-center gap-1.5 truncate">
-            <span
-              className={`material-symbols-outlined !text-[11px] ${themeColor}`}
-            >
-              {categoryIcon}
-            </span>
-            <span className="truncate">
-              {cleanActiveVersion ||
-                (isEngine
-                  ? t("engine_full", "Engine Core")
-                  : t("world_state", "World State"))}
-            </span>
-          </span>
-        </div>
-
-        {/* Center Hero Add Medallion & Copy */}
-        <div className="flex flex-col items-center justify-center text-center gap-2.5 my-auto py-2 px-3 relative z-20">
-          <div className="relative mb-0.5">
-            <div
-              className={`pointer-events-none absolute -inset-1.5 rounded-[18px] border border-dashed opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all duration-300 ${themeBorder}`}
-            />
-            <div
-              className={`w-13 h-13 rounded-2xl glass-surface border ${themeBorder} ${themeColor} flex items-center justify-center shadow-lg group-hover:scale-110 transition-all duration-300 relative`}
-              style={{
-                boxShadow: `0 8px 24px -6px color-mix(in srgb, ${accentVar} 35%, transparent)`,
-              }}
-            >
-              <span className="material-symbols-outlined !text-[26px]">
-                {t("icon_add", "add")}
-              </span>
-              <span
-                className={`w-5 h-5 rounded-md glass-surface border ${themeBorder} ${themeColor} flex items-center justify-center absolute -bottom-1.5 -right-1.5 shadow-md`}
-              >
-                <span className="material-symbols-outlined !text-[11px]">
-                  {categoryIcon}
-                </span>
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col items-center gap-1">
-            <h3
-              className={`text-base md:text-[17px] font-black tracking-tight text-[var(--text)] group-hover:${themeColor} transition-colors m-0 leading-snug`}
-            >
-              {isEngine
-                ? t("btn_seal_engine", "Seal Engine Core")
-                : t("btn_seal_state", "Seal World State")}
-            </h3>
-            <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-relaxed line-clamp-2 max-w-[28ch] m-0">
-              {isEngine
-                ? t(
-                    "tc_seal_engine_desc",
-                    "Capture game installation binaries, delta patches, and base game data."
-                  )
-                : t(
-                    "tc_seal_world_desc",
-                    "Capture save states, user assets, and configuration files using hardlink deduplication."
-                  )}
-            </p>
-          </div>
-
-          <span className={VAULT_CHIP_CLASS}>
-            <span className={`material-symbols-outlined !text-[12px] ${themeColor}`}>
-              {t("icon_shield_lock", "shield_lock")}
-            </span>
-            <span>{t("tc_cow_badge", "Copy-on-Write Protected")}</span>
-          </span>
-        </div>
-
-        {/* Bottom Full-Width Action Bar */}
-        <div
-          className="px-2 pb-1 pt-1 relative z-20 w-full"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {!isConfirming ? (
-            <button
-              type="button"
+        footer={
+          !isConfirming ? (
+            <ActionButton
+              variant="glass"
+              icon={t("icon_add_circle", "add_circle")}
+              label={t("create_new_snapshot", "Create New Snapshot")}
               onClick={() => setConfirming(true)}
-              className={`w-full h-9 rounded-xl glass-surface border ${themeBorder} ${themeColor} hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-2 transition-all cursor-pointer`}
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {t("icon_add_circle", "add_circle")}
-              </span>
-              <span>{t("create_new_snapshot", "Create New Snapshot")}</span>
-            </button>
+              className="w-full [&_span.material-symbols-outlined]:!text-[var(--warning)]"
+            />
           ) : (
             <div className="grid grid-cols-2 gap-2 w-full">
-              <button
-                type="button"
+              <ActionButton
+                variant="glass"
+                icon={t("icon_check", "check")}
+                label={t("confirm", "Confirm")}
                 onClick={() => {
                   if (isEngine) {
                     triggerFullEngineBackup && triggerFullEngineBackup();
@@ -408,27 +359,28 @@ export default function TimeCapsule({
                   }
                   setConfirming(false);
                 }}
-                className={`w-full h-9 rounded-xl glass-surface border ${themeBorder} ${themeColor} hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer`}
-              >
-                <span className="material-symbols-outlined !text-[14px]">
-                  {t("icon_check", "check")}
-                </span>
-                <span>{t("confirm", "Confirm")}</span>
-              </button>
-              <button
-                type="button"
+                className="w-full [&_span.material-symbols-outlined]:!text-[var(--warning)]"
+              />
+              <ActionButton
+                variant="glass"
+                icon={t("icon_close", "close")}
+                label={t("cancel", "Cancel")}
                 onClick={() => setConfirming(false)}
-                className="w-full h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[14px]">
-                  {t("icon_close", "close")}
-                </span>
-                <span>{t("cancel", "Cancel")}</span>
-              </button>
+                className="w-full"
+              />
             </div>
-          )}
+          )
+        }
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={VAULT_CHIP_CLASS}>
+            <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+              {t("icon_shield_lock", "shield_lock")}
+            </span>
+            <span>{t("tc_cow_badge", "Copy-on-Write Protected")}</span>
+          </span>
         </div>
-      </div>
+      </LiquidGlassAlertCard>
     );
   };
 
@@ -553,7 +505,7 @@ export default function TimeCapsule({
                 variant: "danger",
                 dividerBefore: true,
                 onClick: () => {
-                  if (deleteBackup) deleteBackup(backupName);
+                  handleDeleteBackupAndScanOrphans(backupName);
                 },
               },
             ],
@@ -640,7 +592,7 @@ export default function TimeCapsule({
                   type="button"
                   onClick={() => {
                     setConfirmDeleteBackup(null);
-                    if (deleteBackup) deleteBackup(backupName);
+                    handleDeleteBackupAndScanOrphans(backupName);
                   }}
                   className="w-full h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] text-[10px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                 >

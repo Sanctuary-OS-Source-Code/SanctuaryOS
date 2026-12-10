@@ -7,6 +7,7 @@ import {
   clearPasskeySessionVerified,
   fetchMfaSecurityState,
   getDesktopHardwareId,
+  getFastActiveSession,
 } from "./passkeyUtils";
 
 export interface PreparedMfaChallenge {
@@ -139,13 +140,36 @@ export async function enforceLoginClearanceAndBanCheck(
 }
 
 export async function verifyPasskeyMfaAndFetchSession(targetFactorId?: string) {
-  const { error } = await authenticateFidoPasskey(targetFactorId);
+  const existingSession = await getFastActiveSession().catch(() => null);
+  const { data: authData, error } = await authenticateFidoPasskey(targetFactorId, {
+    forceSessionHydration: !existingSession?.access_token,
+  });
   if (error) throw error;
-  const { data: userData } = await supabase.auth.getUser();
-  const { data: sessionData } = await supabase.auth.getSession();
+
+  let resolvedUser = authData?.hydratedUser || null;
+  let resolvedSession = authData?.hydratedSession || null;
+
+  if (!resolvedSession) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    resolvedSession = sessionData?.session || null;
+  }
+  if (!resolvedUser) {
+    resolvedUser = resolvedSession?.user || null;
+  }
+  if (!resolvedUser) {
+    const { data: userData } = await supabase.auth.getUser();
+    resolvedUser = userData?.user || null;
+  }
+
+  if (!resolvedUser || !resolvedSession) {
+    throw new Error(
+      "Passkey verified, but session could not be established. Please try again."
+    );
+  }
+
   return {
-    user: userData?.user || null,
-    session: sessionData?.session || null,
+    user: resolvedUser,
+    session: resolvedSession,
   };
 }
 

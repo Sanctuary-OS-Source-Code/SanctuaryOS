@@ -243,36 +243,60 @@ function validateAssertionStructure(proof: any): boolean {
 async function encryptSessionForRequestingRig(params: {
   requesterPublicKeyJwk: JsonWebKey
   challengeNonceHex: string
+  pollSecretHashHex: string
+  lookupTokenHex: string
   sessionBundle: Record<string, unknown>
 }): Promise<{
   encryptedPayloadB64: string
   ivB64: string
   serverPublicKeyJwkB64: string
 }> {
+  const isP384 = params.requesterPublicKeyJwk?.crv === 'P-384'
+  const curve = isP384 ? 'P-384' : 'P-256'
   const requesterPubKey = await crypto.subtle.importKey(
     'jwk',
     params.requesterPublicKeyJwk,
-    { name: 'ECDH', namedCurve: 'P-256' },
+    { name: 'ECDH', namedCurve: curve },
     false,
     []
   )
   const serverKeyPair = await crypto.subtle.generateKey(
-    { name: 'ECDH', namedCurve: 'P-256' },
+    { name: 'ECDH', namedCurve: curve },
     true,
     ['deriveBits']
   )
   const sharedBits = await crypto.subtle.deriveBits(
     { name: 'ECDH', public: requesterPubKey },
     serverKeyPair.privateKey,
-    256
+    isP384 ? 384 : 256
   )
-  const hkdfBase = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey'])
+  const ecdhBytes = new Uint8Array(sharedBits)
+  let hkdfIkm: Uint8Array
+  if (isP384) {
+    const pollHashBytes = hexToBytes(params.pollSecretHashHex)
+    const lookupBytes = hexToBytes(params.lookupTokenHex)
+    hkdfIkm = new Uint8Array(ecdhBytes.byteLength + pollHashBytes.byteLength + lookupBytes.byteLength)
+    hkdfIkm.set(ecdhBytes, 0)
+    hkdfIkm.set(pollHashBytes, ecdhBytes.byteLength)
+    hkdfIkm.set(lookupBytes, ecdhBytes.byteLength + pollHashBytes.byteLength)
+  } else {
+    hkdfIkm = ecdhBytes
+  }
+  const hkdfBase = await crypto.subtle.importKey(
+    'raw',
+    hkdfIkm as BufferSource,
+    'HKDF',
+    false,
+    ['deriveKey']
+  )
   const aesKey = await crypto.subtle.deriveKey(
     {
       name: 'HKDF',
-      hash: 'SHA-256',
+      hash: isP384 ? 'SHA-384' : 'SHA-256',
       salt: hexToBytes(params.challengeNonceHex) as BufferSource,
-      info: new TextEncoder().encode('sanctuary_device_login_ecdh_v1'),
+      info: new TextEncoder().encode(
+        isP384 ? 'sanctuary_device_login_ecdh_p384_v2' : 'sanctuary_device_login_ecdh_v1'
+      ),
     },
     hkdfBase,
     { name: 'AES-GCM', length: 256 },
@@ -326,7 +350,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
       !handshakeId ||
       !pubJwk ||
       pubJwk.kty !== 'EC' ||
-      pubJwk.crv !== 'P-256' ||
+      (pubJwk.crv !== 'P-384' && pubJwk.crv !== 'P-256') ||
       typeof pubJwk.x !== 'string' ||
       typeof pubJwk.y !== 'string'
     ) {
@@ -348,7 +372,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
       handshake_id: handshakeId,
       public_key_jwk: {
         kty: 'EC',
-        crv: 'P-256',
+        crv: pubJwk.crv,
         x: pubJwk.x,
         y: pubJwk.y,
       },
@@ -606,6 +630,8 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
     const sealed = await encryptSessionForRequestingRig({
       requesterPublicKeyJwk: pendingMeta.public_key_jwk,
       challengeNonceHex: String(pendingMeta.challenge_nonce),
+      pollSecretHashHex: String(pendingMeta.poll_secret_hash),
+      lookupTokenHex: lookupToken,
       sessionBundle: {
         access_token: otpData.session.access_token,
         refresh_token: otpData.session.refresh_token,

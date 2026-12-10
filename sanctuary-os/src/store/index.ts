@@ -11,6 +11,8 @@ import {
   getCachedOrBundledDefaultSchema,
 } from '../utils/bundledSchemas';
 import { postDevCoreAssetSync } from '../utils/devAssetSync';
+import { isGameVisibleToClient, resolveEffectiveLaunchStage } from '../utils/roleScopes';
+import { listExternalWorkspaces } from '../utils/externalWorkspaces';
 import {
   ModCategoryDescriptor,
   loadCachedModCategories,
@@ -18,6 +20,21 @@ import {
   loadModCategories,
   registerCategoryStoreAccessor,
 } from '../utils/categoryRegistry';
+import {
+  DEFAULT_SCHEMA_CHANNEL_META,
+  getWorkspaceSchemaChannel,
+  setWorkspaceSchemaChannel,
+  pickEffectiveCloudSchemaRow,
+  type SchemaChannel,
+  type SchemaChannelMeta,
+} from '../utils/schemaChannel';
+export {
+  SCHEMA_CHANNEL_EVENT,
+  getWorkspaceSchemaChannel,
+  setWorkspaceSchemaChannel,
+  type SchemaChannel,
+  type SchemaChannelMeta,
+} from '../utils/schemaChannel';
 import { scrubLogUserData } from '../utils/logScrubber';
 import {
   healAndMatchLocalWorkspaces,
@@ -418,6 +435,19 @@ const loadActiveGameSchema = () => {
         }
       }
     } catch (e) {}
+
+    const preferredChannel = getWorkspaceSchemaChannel(
+      activeSchemaId,
+      localStorage.getItem('sanctuary_last_active_workspace')
+    );
+    if (preferredChannel === 'beta') {
+      const betaCached =
+        localStorage.getItem(`sanctuary_master_schema_beta_${activeSchemaId}`) ||
+        localStorage.getItem(`sanctuary_master_schema_beta_${String(activeSchemaId).toLowerCase()}`);
+      if (betaCached) {
+        return getSafeSchema(JSON.parse(betaCached), activeSchemaId);
+      }
+    }
 
     const cached =
       localStorage.getItem(`sanctuary_master_schema_${activeSchemaId}`) ||
@@ -1023,12 +1053,7 @@ const loadCachedGameDatabases = (isKeeperOverride?: boolean): any[] => {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (g: any) =>
-        g &&
-        g.is_active !== false &&
-        (Boolean(isKeeperOverride) || g.is_keepers_only !== true)
-    );
+    return parsed.filter((g: any) => isGameVisibleToClient(g, Boolean(isKeeperOverride)));
   } catch {
     return [];
   }
@@ -1036,7 +1061,7 @@ const loadCachedGameDatabases = (isKeeperOverride?: boolean): any[] => {
 
 const mergeGamesWithLocalWorkspaces = (games: any[], localWorkspaces: any[] = []): any[] => {
   const { healedWorkspaces } = healAndMatchLocalWorkspaces(games, localWorkspaces);
-  return games.map((g: any) => {
+  const hubMerged = games.map((g: any) => {
     const existing = findMatchingWorkspaceEntry(g, healedWorkspaces);
     const derivedId = existing ? existing.id : (g.schema_id || g.id);
     const finalId = isPlaceholderWorkspaceKey(derivedId) ? (g.schema_id || g.id) : derivedId;
@@ -1054,6 +1079,7 @@ const mergeGamesWithLocalWorkspaces = (games: any[], localWorkspaces: any[] = []
       supabase_url: g.supabase_url,
       supabase_anon_key: g.supabase_anon_key,
       is_keepers_only: Boolean(g.is_keepers_only),
+      launch_stage: resolveEffectiveLaunchStage(g),
       live_path: existing?.live_path ?? g.live_path,
       mods_path: existing?.mods_path ?? g.mods_path,
       vault_path: existing?.vault_path ?? g.vault_path,
@@ -1062,6 +1088,35 @@ const mergeGamesWithLocalWorkspaces = (games: any[], localWorkspaces: any[] = []
       user_data_path: existing?.user_data_path ?? existing?.docs_path ?? g.user_data_path ?? g.docs_path,
     };
   });
+
+  const externalMerged = listExternalWorkspaces().map((ext) => {
+    const existingExt = (localWorkspaces || []).find(
+      (lw: any) => String(lw?.id || '').trim().toLowerCase() === ext.id.toLowerCase()
+    );
+    return {
+      id: ext.id,
+      game_id: ext.id,
+      name: existingExt?.name && !isPlaceholderWorkspaceKey(existingExt.name) ? existingExt.name : ext.name,
+      schema_id: ext.schema_id,
+      icon: ext.icon,
+      supabase_url: ext.supabase_url,
+      supabase_anon_key: ext.supabase_anon_key,
+      uplink_bundle: ext.uplink_bundle,
+      is_external_spoke: true,
+      provenance: 'external_standalone',
+      founder_identifier: ext.founder_identifier,
+      is_keepers_only: false,
+      launch_stage: 'live',
+      live_path: existingExt?.live_path,
+      mods_path: existingExt?.mods_path,
+      vault_path: existingExt?.vault_path,
+      master_vault_path: existingExt?.master_vault_path,
+      docs_path: existingExt?.docs_path ?? existingExt?.user_data_path,
+      user_data_path: existingExt?.user_data_path ?? existingExt?.docs_path,
+    };
+  });
+
+  return [...hubMerged, ...externalMerged];
 };
 
 interface GlobalState {
@@ -1078,6 +1133,8 @@ interface GlobalState {
   clearStatusLog: () => void;
   userRole: string;
   setUserRole: (role: string) => void;
+  userRoleScopes: string[] | null;
+  setUserRoleScopes: (scopes: string[] | null) => void;
   osRole: string;
   setOsRole: (role: string) => void;
   session: any | null;
@@ -1205,6 +1262,8 @@ interface GlobalState {
   setKeepersActiveTab: (tab: string) => void;
   activeGameSchema: any;
   setActiveGameSchema: (schema: any) => void;
+  schemaChannelMeta: SchemaChannelMeta;
+  setSchemaChannelMeta: (meta: SchemaChannelMeta) => void;
   modCategories: ModCategoryDescriptor[];
   setModCategories: (categories: ModCategoryDescriptor[]) => void;
   hydrateWorkspaceState: (wsId: string) => void;
@@ -1236,6 +1295,11 @@ export const useStore = create<GlobalState>((set) => ({
           )
         : activeGameSchema,
     }),
+  schemaChannelMeta: {
+    ...DEFAULT_SCHEMA_CHANNEL_META,
+    preferredChannel: getWorkspaceSchemaChannel(initialBootWorkspaceId),
+  },
+  setSchemaChannelMeta: (schemaChannelMeta) => set({ schemaChannelMeta }),
   modCategories: (() => {
     const bootSchema = loadActiveGameSchema();
     return loadCachedModCategories(bootSchema?.game_id || bootSchema?.id || "default");
@@ -1294,6 +1358,10 @@ export const useStore = create<GlobalState>((set) => ({
       status: translateStoreStatus('status_standing_by', 'Standing By'),
       cloudIdeOpenFiles: [],
       cloudIdeActiveFileIndex: -1,
+      schemaChannelMeta: {
+        ...DEFAULT_SCHEMA_CHANNEL_META,
+        preferredChannel: getWorkspaceSchemaChannel(wsId),
+      },
     });
   },
   view: isDesktop() ? 'dashboard' : 'dashboard',
@@ -1390,7 +1458,24 @@ export const useStore = create<GlobalState>((set) => ({
     set({ statusLog: [] });
   },
   userRole: 'citizen',
-  setUserRole: (userRole) => set({ userRole }),
+  setUserRole: (userRole) => {
+    const prev = useStore.getState().userRole;
+    set({ userRole });
+    if (prev !== userRole && hasActiveGameDatabase()) {
+      const st = useStore.getState();
+      const activeWs = (st.workspaces || []).find(
+        (w: any) => String(w?.id || '').toLowerCase() === String(st.activeWorkspaceId || '').toLowerCase()
+      );
+      const targetSchema = activeWs?.schema_id || st.activeGameSchema?.id || st.activeWorkspaceId;
+      if (targetSchema) {
+        setTimeout(() => {
+          syncMasterSchemas(targetSchema).catch(() => {});
+        }, 0);
+      }
+    }
+  },
+  userRoleScopes: null,
+  setUserRoleScopes: (userRoleScopes) => set({ userRoleScopes }),
   osRole: 'citizen',
   setOsRole: (osRole) => {
     const prevRole = useStore.getState().osRole;
@@ -1909,8 +1994,18 @@ export const syncMasterSchemas = async (initialSchemaId: string = 'default') => 
       );
     };
 
+    const wsIdNow = useStore.getState().activeWorkspaceId;
+    const applyResolvedSchema = (resolved: any, fallbackId: string) => {
+      const safe = getSafeSchema(resolved, fallbackId);
+      useStore.getState().setActiveGameSchema(safe);
+      if (isDesktop()) {
+        invoke('update_active_game_schema', { schema: safe }).catch(() => {});
+      }
+    };
+
     if (!navigator.onLine || localStorage.getItem('sanctuary_local_only') === 'true') {
-      useStore.getState().setActiveGameSchema(resolveOfflineOrFallbackSchema(schemaId));
+      useStore.getState().setSchemaChannelMeta(DEFAULT_SCHEMA_CHANNEL_META);
+      applyResolvedSchema(resolveOfflineOrFallbackSchema(schemaId), schemaId);
       loadModCategories(undefined, schemaId).catch(() => {});
       return;
     }
@@ -2009,7 +2104,7 @@ export const syncMasterSchemas = async (initialSchemaId: string = 'default') => 
         }
         safeLocalStorageSetItem(DEFAULT_SCHEMA_CACHE_KEY, JSON.stringify(resolvedDefault));
         if (isDefaultTarget) {
-          useStore.getState().setActiveGameSchema(getSafeSchema(resolvedDefault, 'default'));
+          applyResolvedSchema(resolvedDefault, 'default');
           return;
         }
       } else if (import.meta.env.DEV && useStore.getState().osRole === 'keeper') {
@@ -2022,60 +2117,128 @@ export const syncMasterSchemas = async (initialSchemaId: string = 'default') => 
         } as any);
         safeLocalStorageSetItem(DEFAULT_SCHEMA_CACHE_KEY, JSON.stringify(BUNDLED_DEFAULT_SCHEMA));
         if (isDefaultTarget) {
-          useStore.getState().setActiveGameSchema(getSafeSchema(BUNDLED_DEFAULT_SCHEMA, 'default'));
+          useStore.getState().setSchemaChannelMeta(DEFAULT_SCHEMA_CHANNEL_META);
+          applyResolvedSchema(BUNDLED_DEFAULT_SCHEMA, 'default');
           return;
         }
       } else if (isDefaultTarget) {
-        useStore.getState().setActiveGameSchema(resolveOfflineOrFallbackSchema('default'));
+        useStore.getState().setSchemaChannelMeta(DEFAULT_SCHEMA_CHANNEL_META);
+        applyResolvedSchema(resolveOfflineOrFallbackSchema('default'), 'default');
         return;
       }
     } catch (coreErr) {
       if (isDefaultTarget) {
-        useStore.getState().setActiveGameSchema(resolveOfflineOrFallbackSchema('default'));
+        useStore.getState().setSchemaChannelMeta(DEFAULT_SCHEMA_CHANNEL_META);
+        applyResolvedSchema(resolveOfflineOrFallbackSchema('default'), 'default');
         return;
       }
     }
 
-    // 2. Spoke Master Schema: pull latest from Spoke cloud, cache locally, and refresh bundled build snapshot in DEV
+    // 2. Spoke Master Schema: pull cloud rows, select Live (Stable) vs Test (Beta) channel by role, and sync bundled DEV live snapshot
     if (!hasActiveGameDatabase()) {
-      useStore.getState().setActiveGameSchema(resolveOfflineOrFallbackSchema(schemaId));
+      useStore.getState().setSchemaChannelMeta(DEFAULT_SCHEMA_CHANNEL_META);
+      applyResolvedSchema(resolveOfflineOrFallbackSchema(schemaId), schemaId);
       return;
     }
 
-    const { data, error } = await supabase
+    let schemaRows: any[] | null = null;
+    let queryErr: any = null;
+    const fullRes = await supabase
       .from('sanctuary_schemas')
-      .select('schema_data')
-      .ilike('id', normSchemaId)
-      .maybeSingle();
+      .select('id, name, version, schema_slot, test_min_role, schema_data');
+    if (
+      fullRes.error &&
+      /schema_slot|test_min_role/i.test(String(fullRes.error.message || ''))
+    ) {
+      const legacyRes = await supabase
+        .from('sanctuary_schemas')
+        .select('id, name, version, schema_data');
+      schemaRows = legacyRes.data as any[] | null;
+      queryErr = legacyRes.error;
+    } else {
+      schemaRows = fullRes.data as any[] | null;
+      queryErr = fullRes.error;
+    }
 
-    if (!error && data && data.schema_data) {
-      const rawLegacyCats = Array.isArray(data.schema_data.mod_categories)
-        ? data.schema_data.mod_categories
-        : Array.isArray(data.schema_data.taxonomy?.categories)
-          ? data.schema_data.taxonomy.categories
+    const stNow = useStore.getState();
+    const preferredChannel = getWorkspaceSchemaChannel(wsIdNow, schemaId, normSchemaId);
+    const { activeRow, liveRow, testRow, meta } = pickEffectiveCloudSchemaRow(
+      schemaRows || [],
+      {
+        normSchemaId,
+        preferredChannel,
+        userRole: stNow.userRole,
+        osRole: stNow.osRole,
+      }
+    );
+    stNow.setSchemaChannelMeta(meta);
+
+    if (!queryErr && activeRow && activeRow.schema_data) {
+      const safeLive = liveRow?.schema_data
+        ? getSafeSchema(liveRow.schema_data, schemaId)
+        : getSafeSchema(activeRow.schema_data, schemaId);
+      safeLocalStorageSetItem(`sanctuary_master_schema_${schemaId}`, JSON.stringify(safeLive));
+      safeLocalStorageSetItem(`sanctuary_master_schema_${normSchemaId}`, JSON.stringify(safeLive));
+
+      if (testRow?.schema_data && meta.canRunTestSchema) {
+        const safeTestCache = getSafeSchema(testRow.schema_data, schemaId);
+        safeLocalStorageSetItem(
+          `sanctuary_master_schema_beta_${schemaId}`,
+          JSON.stringify(safeTestCache)
+        );
+        safeLocalStorageSetItem(
+          `sanctuary_master_schema_beta_${normSchemaId}`,
+          JSON.stringify(safeTestCache)
+        );
+      } else {
+        try {
+          localStorage.removeItem(`sanctuary_master_schema_beta_${schemaId}`);
+          localStorage.removeItem(`sanctuary_master_schema_beta_${normSchemaId}`);
+        } catch {}
+      }
+
+      const rawLegacyCats = Array.isArray(activeRow.schema_data.mod_categories)
+        ? activeRow.schema_data.mod_categories
+        : Array.isArray(activeRow.schema_data.taxonomy?.categories)
+          ? activeRow.schema_data.taxonomy.categories
           : [];
-      const safeSchema = getSafeSchema(data.schema_data, schemaId);
-      safeLocalStorageSetItem(`sanctuary_master_schema_${schemaId}`, JSON.stringify(safeSchema));
-      safeLocalStorageSetItem(`sanctuary_master_schema_${normSchemaId}`, JSON.stringify(safeSchema));
-      useStore.getState().setActiveGameSchema(safeSchema);
+      const safeActive = getSafeSchema(activeRow.schema_data, schemaId);
+      applyResolvedSchema(safeActive, schemaId);
+
       const cats = await loadModCategories(supabase, schemaId).catch(() => []);
       if ((!cats || cats.length === 0) && rawLegacyCats.length > 0) {
         useStore.getState().setModCategories(normalizeLegacyCategoryList(rawLegacyCats));
       }
-      if (import.meta.env.DEV) {
+      if (import.meta.env.DEV && liveRow?.schema_data) {
         await postDevCoreAssetSync({
           kind: 'spoke_schema_snapshot',
           id: normSchemaId,
-          content: safeSchema,
+          content: safeLive,
         });
       }
     } else {
-      useStore.getState().setActiveGameSchema(resolveOfflineOrFallbackSchema(schemaId));
+      applyResolvedSchema(resolveOfflineOrFallbackSchema(schemaId), schemaId);
       loadModCategories(supabase, schemaId).catch(() => {});
     }
   } catch (err) {
     console.error('Failed to sync master schemas', err);
   }
+};
+
+export const switchWorkspaceSchemaChannel = async (
+  channel: SchemaChannel,
+  opts?: { workspaceId?: string | null; schemaId?: string | null }
+): Promise<SchemaChannelMeta> => {
+  const st = useStore.getState();
+  const wsId = opts?.workspaceId ?? st.activeWorkspaceId;
+  const activeWs = (st.workspaces || []).find(
+    (w: any) => String(w?.id || '').toLowerCase() === String(wsId || '').toLowerCase()
+  );
+  const targetSchema =
+    opts?.schemaId || activeWs?.schema_id || st.activeGameSchema?.id || wsId || 'default';
+  setWorkspaceSchemaChannel(wsId, channel, targetSchema);
+  await syncMasterSchemas(targetSchema);
+  return useStore.getState().schemaChannelMeta;
 };
 
 registerCategoryStoreAccessor({
@@ -2106,7 +2269,7 @@ export const syncGameDatabases = async (preloadedLocalWorkspaces?: any[]) => {
       const { supabaseAuth } = await import('../supabase');
       const { data: games, error } = await supabaseAuth
         .from('sanctuary_games')
-        .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only')
+        .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only, launch_stage')
         .neq('is_active', false);
 
       if (error) {
@@ -2116,12 +2279,7 @@ export const syncGameDatabases = async (preloadedLocalWorkspaces?: any[]) => {
 
       if (Array.isArray(games)) {
         const isKeeperNow = useStore.getState().osRole === 'keeper';
-        const activeGames = games.filter(
-          (g: any) =>
-            g &&
-            g.is_active !== false &&
-            (isKeeperNow || g.is_keepers_only !== true)
-        );
+        const activeGames = games.filter((g: any) => isGameVisibleToClient(g, isKeeperNow));
         safeLocalStorageSetItem(CACHED_GAME_DBS_KEY, JSON.stringify(activeGames));
         let desktopGlobalConfig: any = null;
         let localWorkspaces: any[] = Array.isArray(preloadedLocalWorkspaces) ? preloadedLocalWorkspaces : [];

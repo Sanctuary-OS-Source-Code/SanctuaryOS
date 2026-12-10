@@ -1093,3 +1093,467 @@ pub async fn sync_mod_versions_to_game(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OrphanedModArchiveCandidate {
+    pub rel_path: String,
+    pub dna_hash: String,
+    pub mod_version: String,
+    pub compatible_versions: Vec<String>,
+    pub size_bytes: u64,
+    pub recorded_at: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OrphanedModArchiveScanReport {
+    pub candidates: Vec<OrphanedModArchiveCandidate>,
+    pub total_reclaimable_bytes: u64,
+    pub surviving_game_versions: Vec<String>,
+    pub live_game_version: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PurgeSelectedModArchiveItem {
+    pub rel_path: String,
+    pub dna_hash: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PurgeSelectedModArchivesResult {
+    pub purged_count: usize,
+    pub reclaimed_bytes: u64,
+}
+
+fn normalize_version_token(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches(|c: char| c == 'v' || c == 'V' || c == '=' || c == '>')
+        .trim()
+        .to_lowercase()
+}
+
+fn version_matches_surviving(compat_tag: &str, surviving_versions: &[String]) -> bool {
+    let req = normalize_version_token(compat_tag);
+    if req.is_empty() {
+        return true;
+    }
+    for sv in surviving_versions {
+        let sv_norm = normalize_version_token(sv);
+        if sv_norm.is_empty() {
+            continue;
+        }
+        if req == sv_norm
+            || sv_norm.starts_with(&format!("{}.", req))
+            || req.starts_with(&format!("{}.", sv_norm))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_surviving_engine_backup_versions(vault_path: &str) -> Vec<String> {
+    let vault_root = crate::utils::get_vault_root_dir(vault_path);
+    let backups_dir = vault_root.join("Backups");
+    let mut versions: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&backups_dir) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(rest) = name.strip_prefix("Engine_Core--") {
+                if let Some(ver) = rest.split("--").next() {
+                    let norm = normalize_version_token(ver);
+                    if !norm.is_empty() && !versions.contains(&norm) {
+                        versions.push(norm);
+                    }
+                }
+            }
+        }
+    }
+    versions
+}
+
+fn collect_json_sha256_hashes(val: &serde_json::Value, out: &mut std::collections::HashSet<String>) {
+    match val {
+        serde_json::Value::String(s) => {
+            let clean = s.trim().to_lowercase();
+            if clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+                out.insert(clean);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_json_sha256_hashes(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_json_sha256_hashes(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_blueprint_protected_hashes(vault_path: &str) -> std::collections::HashSet<String> {
+    let vault_root = crate::utils::get_vault_root_dir(vault_path);
+    let bp_dir = vault_root.join("Blueprints");
+    let mut out = std::collections::HashSet::new();
+    if let Ok(entries) = std::fs::read_dir(&bp_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("json"))
+                    .unwrap_or(false)
+            {
+                if let Ok(raw) = std::fs::read_to_string(&p) {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        collect_json_sha256_hashes(&parsed, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn scan_orphaned_mod_archives_sync(
+    vault_path: &str,
+    live_game_version: &str,
+    protected_hashes: &[String],
+    extra_retained_game_versions: &[String],
+) -> OrphanedModArchiveScanReport {
+    let clean_live = normalize_version_token(live_game_version);
+    let mut surviving = collect_surviving_engine_backup_versions(vault_path);
+    if !clean_live.is_empty() && !surviving.contains(&clean_live) {
+        surviving.push(clean_live.clone());
+    }
+    for v in extra_retained_game_versions {
+        let norm = normalize_version_token(v);
+        if !norm.is_empty() && !surviving.contains(&norm) {
+            surviving.push(norm);
+        }
+    }
+
+    let index = crate::utils::load_mod_versions_index(vault_path);
+    let backups_mods = crate::utils::get_vault_backups_mods_dir(vault_path);
+    let mods_lane = crate::utils::get_vault_mods_lane(vault_path);
+    let cache = load_cache(vault_path);
+    let pins = crate::utils::load_pinned_mod_versions(vault_path);
+
+    let mut protected_set = collect_blueprint_protected_hashes(vault_path);
+    for h in protected_hashes {
+        let clean = h.trim().to_lowercase();
+        if !clean.is_empty() {
+            protected_set.insert(clean);
+        }
+    }
+
+    let mut candidates: Vec<OrphanedModArchiveCandidate> = Vec::new();
+    let mut total_reclaimable_bytes = 0u64;
+
+    for entries in index.values() {
+        for entry in entries {
+            let entry_hash = entry.dna_hash.trim().to_lowercase();
+            if entry_hash.is_empty() || entry.backup_rel_path.trim().is_empty() {
+                continue;
+            }
+            if entry.compatible_versions.is_empty() {
+                continue;
+            }
+            if protected_set.contains(&entry_hash) {
+                continue;
+            }
+
+            let key = crate::utils::normalize_mod_version_key(&entry.rel_path);
+            let leaf_key = Path::new(&key)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let is_pinned_hash = pins
+                .get(&key)
+                .or_else(|| pins.get(&leaf_key))
+                .map(|p| p.eq_ignore_ascii_case(&entry_hash))
+                .unwrap_or(false);
+            if is_pinned_hash {
+                continue;
+            }
+
+            let active_full = mods_lane.join(entry.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let active_full_str = active_full.to_string_lossy().to_string();
+            let active_hash = if active_full.exists() {
+                cache
+                    .get(&active_full_str)
+                    .map(|c| c.dna_hash.trim().to_lowercase())
+                    .filter(|h| !h.is_empty())
+                    .unwrap_or_else(|| {
+                        calculate_hash(&active_full)
+                            .unwrap_or_default()
+                            .to_lowercase()
+                    })
+            } else {
+                String::new()
+            };
+            if !active_hash.is_empty() && active_hash == entry_hash {
+                continue;
+            }
+
+            let has_surviving_compat = entry
+                .compatible_versions
+                .iter()
+                .any(|ver| version_matches_surviving(ver, &surviving));
+            if has_surviving_compat {
+                continue;
+            }
+
+            let full = backups_mods.join(
+                entry
+                    .backup_rel_path
+                    .replace('/', std::path::MAIN_SEPARATOR_STR),
+            );
+            if !full.exists()
+                || crate::utils::ensure_strict_descendant_of_roots(&full, &[backups_mods.clone()])
+                    .is_err()
+            {
+                continue;
+            }
+            let size_bytes = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+            total_reclaimable_bytes = total_reclaimable_bytes.saturating_add(size_bytes);
+            candidates.push(OrphanedModArchiveCandidate {
+                rel_path: entry.rel_path.clone(),
+                dna_hash: entry.dna_hash.clone(),
+                mod_version: entry.mod_version.clone(),
+                compatible_versions: entry.compatible_versions.clone(),
+                size_bytes,
+                recorded_at: entry.recorded_at,
+                reason: "no_surviving_game_backup".to_string(),
+            });
+        }
+    }
+
+    candidates.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    OrphanedModArchiveScanReport {
+        candidates,
+        total_reclaimable_bytes,
+        surviving_game_versions: surviving,
+        live_game_version: clean_live,
+    }
+}
+
+pub fn purge_selected_mod_archives_sync(
+    vault_path: &str,
+    items: &[PurgeSelectedModArchiveItem],
+) -> Result<PurgeSelectedModArchivesResult, String> {
+    if items.is_empty() || vault_path.trim().is_empty() {
+        return Ok(PurgeSelectedModArchivesResult {
+            purged_count: 0,
+            reclaimed_bytes: 0,
+        });
+    }
+
+    let selected: std::collections::HashSet<(String, String)> = items
+        .iter()
+        .map(|i| {
+            (
+                crate::utils::normalize_mod_version_key(&i.rel_path),
+                i.dna_hash.trim().to_lowercase(),
+            )
+        })
+        .collect();
+
+    let mut index = crate::utils::load_mod_versions_index(vault_path);
+    let backups_mods = crate::utils::get_vault_backups_mods_dir(vault_path);
+    let mods_lane = crate::utils::get_vault_mods_lane(vault_path);
+    let cache = load_cache(vault_path);
+
+    let mut purged_count = 0usize;
+    let mut reclaimed_bytes = 0u64;
+    let mut changed = false;
+
+    for (k, entries) in index.iter_mut() {
+        let k_norm = crate::utils::normalize_mod_version_key(k);
+        entries.retain(|entry| {
+            let e_key = crate::utils::normalize_mod_version_key(&entry.rel_path);
+            let e_hash = entry.dna_hash.trim().to_lowercase();
+            let matches_selection = selected.contains(&(e_key.clone(), e_hash.clone()))
+                || selected.contains(&(k_norm.clone(), e_hash.clone()));
+            if !matches_selection {
+                return true;
+            }
+
+            let active_full =
+                mods_lane.join(entry.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let active_full_str = active_full.to_string_lossy().to_string();
+            let active_hash = if active_full.exists() {
+                cache
+                    .get(&active_full_str)
+                    .map(|c| c.dna_hash.trim().to_lowercase())
+                    .filter(|h| !h.is_empty())
+                    .unwrap_or_else(|| {
+                        calculate_hash(&active_full)
+                            .unwrap_or_default()
+                            .to_lowercase()
+                    })
+            } else {
+                String::new()
+            };
+            if !active_hash.is_empty() && active_hash == e_hash {
+                return true;
+            }
+
+            if !entry.backup_rel_path.trim().is_empty() {
+                let full = backups_mods.join(
+                    entry
+                        .backup_rel_path
+                        .replace('/', std::path::MAIN_SEPARATOR_STR),
+                );
+                if full.exists()
+                    && crate::utils::ensure_strict_descendant_of_roots(
+                        &full,
+                        &[backups_mods.clone()],
+                    )
+                    .is_ok()
+                {
+                    let len = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+                    if std::fs::remove_file(&full).is_ok() {
+                        cleanup_empty_backup_parents(&full, &backups_mods);
+                        reclaimed_bytes = reclaimed_bytes.saturating_add(len);
+                    }
+                }
+            }
+
+            purged_count += 1;
+            changed = true;
+            false
+        });
+    }
+
+    index.retain(|_, v| !v.is_empty());
+    if changed {
+        crate::utils::save_mod_versions_index(vault_path, &index);
+    }
+
+    Ok(PurgeSelectedModArchivesResult {
+        purged_count,
+        reclaimed_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn scan_orphaned_mod_archives(
+    vault_path: String,
+    live_game_version: Option<String>,
+    protected_hashes: Option<Vec<String>>,
+    extra_retained_game_versions: Option<Vec<String>>,
+) -> Result<OrphanedModArchiveScanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(scan_orphaned_mod_archives_sync(
+            &vault_path,
+            live_game_version.as_deref().unwrap_or(""),
+            protected_hashes.as_deref().unwrap_or(&[]),
+            extra_retained_game_versions.as_deref().unwrap_or(&[]),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn purge_selected_mod_archives(
+    vault_path: String,
+    items: Vec<PurgeSelectedModArchiveItem>,
+) -> Result<PurgeSelectedModArchivesResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        purge_selected_mod_archives_sync(&vault_path, &items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_and_purge_orphaned_mod_archives_preserves_protected_and_deletes_selected_only() {
+        let base = std::env::temp_dir().join(format!("sanctuary_orphan_pool_{}", uuid::Uuid::new_v4()));
+        let vault_root = base.join("Vault");
+        let vault_str = vault_root.to_string_lossy().to_string();
+        let mods_dir = vault_root.join("Mods");
+        let backups_mods = crate::utils::get_vault_backups_mods_dir(&vault_str);
+        let surviving_backup = vault_root.join("Backups").join("Engine_Core--1.2.0--2026-12-01");
+        let blueprints_dir = vault_root.join("Blueprints");
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        std::fs::create_dir_all(&backups_mods).unwrap();
+        std::fs::create_dir_all(&surviving_backup).unwrap();
+        std::fs::create_dir_all(&blueprints_dir).unwrap();
+
+        let make_archive = |rel: &str, hash: &str, compat: Vec<&str>, content: &[u8]| {
+            let b_rel = format!("{}/{}", &hash[..12], Path::new(rel).file_name().unwrap().to_string_lossy());
+            let full = backups_mods.join(b_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+            crate::utils::ArchivedModVersion {
+                rel_path: rel.to_string(),
+                dna_hash: hash.to_string(),
+                backup_rel_path: b_rel,
+                mod_version: "1.0".to_string(),
+                compatible_versions: compat.into_iter().map(|s| s.to_string()).collect(),
+                recorded_at: 100,
+            }
+        };
+
+        let hash_orphan = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let hash_compat_backup = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let hash_untagged = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        let hash_bp_protected = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+        std::fs::write(
+            blueprints_dir.join("test_bp.json"),
+            serde_json::json!({ "mods": [{ "dna_hash": hash_bp_protected }] }).to_string(),
+        )
+        .unwrap();
+
+        let mut idx = std::collections::HashMap::new();
+        idx.insert(
+            "helper.archive".to_string(),
+            vec![
+                make_archive("helper.archive", hash_orphan, vec!["1.0.0"], b"ORPHAN_BYTES"),
+                make_archive("helper.archive", hash_compat_backup, vec!["1.2.0"], b"SURVIVING_BACKUP_BYTES"),
+                make_archive("helper.archive", hash_untagged, vec![], b"UNTAGGED_BYTES"),
+                make_archive("helper.archive", hash_bp_protected, vec!["1.0.0"], b"BLUEPRINT_BYTES"),
+            ],
+        );
+        crate::utils::save_mod_versions_index(&vault_str, &idx);
+
+        // Scan dry-run: only hash_orphan should appear
+        let report = scan_orphaned_mod_archives_sync(&vault_str, "1.3.0", &[], &[]);
+        assert_eq!(report.candidates.len(), 1);
+        assert_eq!(report.candidates[0].dna_hash, hash_orphan);
+
+        // Selecting nothing purges zero files
+        let zero_res = purge_selected_mod_archives_sync(&vault_str, &[]).unwrap();
+        assert_eq!(zero_res.purged_count, 0);
+
+        // Selecting the orphan removes only the orphan
+        let purge_res = purge_selected_mod_archives_sync(
+            &vault_str,
+            &[PurgeSelectedModArchiveItem {
+                rel_path: "helper.archive".to_string(),
+                dna_hash: hash_orphan.to_string(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(purge_res.purged_count, 1);
+        assert_eq!(purge_res.reclaimed_bytes, b"ORPHAN_BYTES".len() as u64);
+
+        let after_idx = crate::utils::load_mod_versions_index(&vault_str);
+        assert_eq!(after_idx.get("helper.archive").unwrap().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+

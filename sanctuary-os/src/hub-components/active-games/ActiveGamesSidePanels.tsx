@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
 import { supabaseAuth } from "../../supabase";
 import {
   SidePanel,
   ActionButton,
+  CustomDropdown,
   PanelHeaderGroup,
   PanelHeaderButton,
   VAULT_CHIP_CLASS,
@@ -9,11 +11,26 @@ import {
 import {
   UniversalGroup,
   UniversalInput,
+  UniversalTextArea,
   SidePanelHeroCard,
   StatBox,
 } from "../../components/universal/UniversalLayout";
 import { SidePanelTitleInput, SidePanelPillToggle } from "../../components/layouts/ElevatedHubLayout";
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
+import { resolveEffectiveLaunchStage } from "../../utils/roleScopes";
+import { formatSanctuaryDate } from "../../utils/dateUtils";
+import { useStore } from "../../store";
+import {
+  fetchSpokeComplianceInfractions,
+  formatInfractionSeverityMeta,
+  formatInfractionStatusMeta,
+  formatInfractionTypeLabel,
+  recordKeeperSpokeInfraction,
+  updateKeeperSpokeInfraction,
+  type SpokeComplianceInfraction,
+  type SpokeInfractionSeverity,
+  type SpokeInfractionType,
+} from "../../utils/spokeInfractionsClient";
 
 export function ActiveGamesSidePanels({
   MINT_SPOKE_TOKEN_SQL,
@@ -55,7 +72,132 @@ export function ActiveGamesSidePanels({
   handleRotateGatewayToken,
   isSeverPhraseValid,
   handleExecuteSeverCord,
+  partnerGovGame,
+  setPartnerGovGame,
+  updatingPartnerStage,
+  handleUpdatePartnerSpokeStage,
+  openSeverSpokePanel,
+  overdueDmcaBySpoke = {},
 }: any) {
+  const dateFormat = useStore((s) => s.dateFormat);
+  const partnerGovStage = partnerGovGame ? resolveEffectiveLaunchStage(partnerGovGame) : "live";
+  const [pendingPartnerStage, setPendingPartnerStage] = useState<
+    "live" | "staff_testing" | "hidden"
+  >("live");
+  const [partnerStageReason, setPartnerStageReason] = useState("");
+  const [spokeInfractions, setSpokeInfractions] = useState<SpokeComplianceInfraction[]>([]);
+  const [loadingInfractions, setLoadingInfractions] = useState(false);
+  const [showNewInfractionForm, setShowNewInfractionForm] = useState(false);
+  const [newInfractionType, setNewInfractionType] =
+    useState<SpokeInfractionType>("compliance_covenant");
+  const [newInfractionSeverity, setNewInfractionSeverity] =
+    useState<SpokeInfractionSeverity>("strike");
+  const [newInfractionTitle, setNewInfractionTitle] = useState("");
+  const [newInfractionReason, setNewInfractionReason] = useState("");
+  const [newInfractionPushAlert, setNewInfractionPushAlert] = useState(true);
+  const [submittingInfraction, setSubmittingInfraction] = useState(false);
+  const [resolvingInfractionId, setResolvingInfractionId] = useState<string | null>(null);
+
+  const loadPartnerInfractions = async (spokeId: string) => {
+    if (!spokeId) return;
+    setLoadingInfractions(true);
+    try {
+      const res = await fetchSpokeComplianceInfractions({
+        isKeepersHub: true,
+        spokeId,
+      });
+      setSpokeInfractions(res.infractions);
+    } catch {
+      setSpokeInfractions([]);
+    } finally {
+      setLoadingInfractions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!partnerGovGame) {
+      setPartnerStageReason("");
+      setSpokeInfractions([]);
+      setShowNewInfractionForm(false);
+      return;
+    }
+    const baseStage = resolveEffectiveLaunchStage(partnerGovGame);
+    const preset = partnerGovGame._preselectedStage;
+    setPendingPartnerStage(
+      preset === "live" || preset === "staff_testing" || preset === "hidden"
+        ? preset
+        : baseStage === "staff_testing" || baseStage === "hidden"
+          ? baseStage
+          : "live"
+    );
+    setPartnerStageReason("");
+    setShowNewInfractionForm(false);
+    setNewInfractionTitle("");
+    setNewInfractionReason("");
+    if (partnerGovGame.id) {
+      loadPartnerInfractions(String(partnerGovGame.id));
+    }
+  }, [partnerGovGame?.id, partnerGovGame?._preselectedStage]);
+
+  const handleCreatePartnerInfraction = async () => {
+    if (!partnerGovGame?.id || submittingInfraction) return;
+    if (newInfractionTitle.trim().length < 3 || newInfractionReason.trim().length < 5) return;
+    setSubmittingInfraction(true);
+    try {
+      await recordKeeperSpokeInfraction({
+        spoke_id: String(partnerGovGame.id),
+        infraction_type: newInfractionType,
+        severity: newInfractionSeverity,
+        title: newInfractionTitle.trim(),
+        reason: newInfractionReason.trim(),
+        push_wayfinder_alert: newInfractionPushAlert,
+      });
+      pushStatus(
+        newInfractionPushAlert
+          ? t(
+              "spoke_infraction_and_alert_recorded_toast",
+              "Compliance infraction recorded and Wayfinder alert dispatched."
+            )
+          : t("spoke_infraction_recorded_toast", "Partner Spoke compliance infraction recorded."),
+        "success"
+      );
+      setNewInfractionTitle("");
+      setNewInfractionReason("");
+      setShowNewInfractionForm(false);
+      await loadPartnerInfractions(String(partnerGovGame.id));
+      await fetchGames?.();
+    } catch (err: any) {
+      pushStatus(err?.message || String(err), "error");
+    } finally {
+      setSubmittingInfraction(false);
+    }
+  };
+
+  const handleResolvePartnerInfraction = async (infractionId: string) => {
+    if (!partnerGovGame?.id) return;
+    setResolvingInfractionId(infractionId);
+    try {
+      await updateKeeperSpokeInfraction({
+        infraction_id: infractionId,
+        status: "resolved",
+        resolution_notes: t(
+          "infraction_resolved_from_spoke_gov",
+          "Resolved by Keepers Core in Partner Spoke Governance."
+        ),
+      });
+      pushStatus(
+        t("spoke_infraction_resolved_toast", "Compliance infraction marked resolved."),
+        "success"
+      );
+      await loadPartnerInfractions(String(partnerGovGame.id));
+      await fetchGames?.();
+    } catch (err: any) {
+      pushStatus(err?.message || String(err), "error");
+    } finally {
+      setResolvingInfractionId(null);
+    }
+  };
+
   return (
     <>
       <SidePanel
@@ -210,20 +352,22 @@ export function ActiveGamesSidePanels({
                 "Paste a SANCTUARY-UPLINK:// token, JSON bundle, or raw Supabase URL & keys..."
               )}
             />
-            <SidePanelPillToggle
-              checked={formData.is_active !== false}
-              onChange={(checked) => setFormData({ ...formData, is_active: checked })}
-              label={t("filter_active", "Active Schema Engine")}
-              icon={t("icon_dns", "dns")}
-              variant="success"
-            />
-            <SidePanelPillToggle
-              checked={Boolean(formData.is_keepers_only)}
-              onChange={(checked) => setFormData({ ...formData, is_keepers_only: checked })}
-              label={t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)")}
-              icon={t("icon_visibility_off", "visibility_off")}
-              variant="warning"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+              <SidePanelPillToggle
+                checked={formData.is_active !== false}
+                onChange={(checked) => setFormData({ ...formData, is_active: checked })}
+                label={t("filter_active", "Active Schema Engine")}
+                icon={t("icon_dns", "dns")}
+                variant="success"
+              />
+              <SidePanelPillToggle
+                checked={Boolean(formData.is_keepers_only)}
+                onChange={(checked) => setFormData({ ...formData, is_keepers_only: checked })}
+                label={t("lex_studio_keepers_only_short", "Keepers Only")}
+                icon={t("icon_visibility_off", "visibility_off")}
+                variant="warning"
+              />
+            </div>
             <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed px-1 m-0">
               {t(
                 "spoke_keepers_only_desc",
@@ -368,12 +512,13 @@ export function ActiveGamesSidePanels({
                 </div>
               );
             })()}
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 w-full">
               <ActionButton
                 variant="glass"
                 icon={t("icon_content_copy", "content_copy")}
                 label={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
                 onClick={() => handleCopyUplinkBundle()}
+                className="w-full justify-center"
               />
               <ActionButton
                 variant="glass"
@@ -389,6 +534,7 @@ export function ActiveGamesSidePanels({
                 }
                 disabled={verifyingHandshake}
                 onClick={handleVerifyHandshake}
+                className="w-full justify-center"
               />
             </div>
           </UniversalGroup>
@@ -411,7 +557,7 @@ export function ActiveGamesSidePanels({
         </div>
       </SidePanel>
 
-      {/* High-Friction Spoke Sever (Cut the Cord) SidePanel */}
+      {/* High-Friction Spoke Sever (Cut the Cord) SidePanel — Stacks Above Governance Panel */}
       <SidePanel
         isOpen={Boolean(severTargetGame)}
         onClose={() => {
@@ -426,15 +572,8 @@ export function ActiveGamesSidePanels({
         icon={t("icon_link_off", "link_off")}
         iconColorClass="text-[var(--danger)]"
         widthClass="w-[90vw] md:w-[680px]"
-        headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_content_copy", "content_copy")}
-              tooltip={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
-              onClick={() => handleCopyUplinkBundle(severTargetGame)}
-            />
-          </PanelHeaderGroup>
-        }
+        backdropZ="z-[100020]"
+        panelZ="z-[100021]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
           <SidePanelHeroCard
@@ -463,28 +602,6 @@ export function ActiveGamesSidePanels({
               />
             </div>
           </SidePanelHeroCard>
-
-          <UniversalGroup
-            title={t("wf_sever_backup_title", "Pre-Severance Uplink Backup")}
-            icon={t("icon_content_copy", "content_copy")}
-          >
-            <div className="flex flex-col gap-3 w-full">
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                {t(
-                  "wf_sever_backup_desc",
-                  "Copy your secret-free SANCTUARY-UPLINK:// bundle (Project URL + Anon Key) before severing if you plan to paste your connection metadata into a standalone fork or reconnect later with a newly minted Gateway Token."
-                )}
-              </p>
-              <ActionButton
-                variant="glass"
-                icon={t("icon_content_copy", "content_copy")}
-                onClick={() => handleCopyUplinkBundle(severTargetGame)}
-                className="w-full justify-center !py-3"
-              >
-                {t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
-              </ActionButton>
-            </div>
-          </UniversalGroup>
 
           <UniversalGroup
             title={t("wf_cut_cord_title", "Cut the Cord (Sever Sanctuary Uplink)")}
@@ -674,6 +791,470 @@ export function ActiveGamesSidePanels({
           fetchGames();
         }}
       />
+
+      {/* Barebones Keepers Partner Spoke Governance Inspector */}
+      <SidePanel
+        isOpen={Boolean(partnerGovGame)}
+        onClose={() => setPartnerGovGame(null)}
+        title={t("keeper_partner_spoke_gov_title", "Partner Spoke Governance")}
+        subtitle={partnerGovGame?.name || partnerGovGame?.schema_id || "SPOKE"}
+        icon={t("icon_dns", "dns")}
+        iconColorClass="text-[var(--accent)]"
+        widthClass="w-[92vw] md:w-[700px] lg:w-[740px]"
+      >
+        {partnerGovGame && (
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <SidePanelHeroCard
+              icon={t("icon_dns", "dns")}
+              overline={partnerGovGame.schema_id || t("partner_spoke", "Partner Spoke")}
+              title={partnerGovGame.name || partnerGovGame.schema_id}
+              description={partnerGovGame.supabase_url || "--"}
+              badge={
+                partnerGovStage === "staff_testing"
+                  ? t("launch_stage_staff_testing_short", "Pre-Launch Testing")
+                  : partnerGovStage === "hidden"
+                    ? t("launch_stage_hidden_short", "Hidden / Unlisted")
+                    : t("launch_stage_live_short", "Live Public Spoke")
+              }
+              badgeIcon={
+                partnerGovStage === "staff_testing"
+                  ? t("icon_science", "science")
+                  : partnerGovStage === "hidden"
+                    ? t("icon_visibility_off", "visibility_off")
+                    : t("icon_public", "public")
+              }
+            />
+
+            <UniversalGroup
+              title={t(
+                "spoke_compliance_infractions_group",
+                "Compliance Infractions & Violations"
+              )}
+              icon={t("icon_gavel", "gavel")}
+              headerColorClass={
+                spokeInfractions.some((inf) => inf.status !== "resolved")
+                  ? "text-[var(--danger)]"
+                  : undefined
+              }
+            >
+              <div className="grid grid-cols-3 gap-2.5 w-full">
+                <StatBox
+                  label={t("spoke_open_infractions_chip", "Open Infractions")}
+                  value={String(
+                    spokeInfractions.filter((inf) => inf.status !== "resolved").length
+                  )}
+                  icon={t("icon_error", "error")}
+                  iconColorClass={
+                    spokeInfractions.some((inf) => inf.status !== "resolved")
+                      ? "text-[var(--danger)]"
+                      : "text-[var(--success)]"
+                  }
+                />
+                <StatBox
+                  label={t("spoke_total_strikes_stat", "Recorded Strikes")}
+                  value={String(
+                    spokeInfractions.filter(
+                      (inf) => inf.severity === "strike" || inf.severity === "critical"
+                    ).length
+                  )}
+                  icon={t("icon_gpp_bad", "gpp_bad")}
+                  iconColorClass="text-[var(--warning)]"
+                />
+                <StatBox
+                  label={t("dmca_sla_overdue_short", "Overdue DMCA")}
+                  value={String(Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0))}
+                  icon={t("icon_schedule", "schedule")}
+                  iconColorClass={
+                    Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0) > 0
+                      ? "text-[var(--danger)]"
+                      : "text-[var(--accent)]"
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
+                  {`${t("infraction_history_heading", "Infraction Ledger")} (${spokeInfractions.length})`}
+                </span>
+                <ActionButton
+                  variant={showNewInfractionForm ? "glass" : "accent"}
+                  icon={
+                    showNewInfractionForm
+                      ? t("icon_close", "close")
+                      : t("icon_add", "add")
+                  }
+                  label={
+                    showNewInfractionForm
+                      ? t("cancel", "Cancel")
+                      : t("record_infraction_btn", "Record Infraction")
+                  }
+                  onClick={() => setShowNewInfractionForm((prev) => !prev)}
+                />
+              </div>
+
+              {showNewInfractionForm && (
+                <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
+                        {t("infraction_type_label", "Violation Category")}
+                      </label>
+                      <div className="h-10">
+                        <CustomDropdown
+                          disableTint={true}
+                          searchable={false}
+                          value={newInfractionType}
+                          onChange={(vals: string[]) =>
+                            setNewInfractionType(
+                              (vals[0] || "compliance_covenant") as SpokeInfractionType
+                            )
+                          }
+                          options={[
+                            {
+                              id: "dmca_sla_overdue",
+                              label: t("infraction_type_dmca_sla", "48h DMCA SLA Overdue"),
+                            },
+                            {
+                              id: "dmca_counter_overdue",
+                              label: t(
+                                "infraction_type_dmca_counter",
+                                "Counter-Notice Window Overdue"
+                              ),
+                            },
+                            {
+                              id: "malware_sla",
+                              label: t(
+                                "infraction_type_malware_sla",
+                                "Malware Triage SLA Violation"
+                              ),
+                            },
+                            {
+                              id: "compliance_covenant",
+                              label: t(
+                                "infraction_type_covenant",
+                                "Partner Covenant Violation"
+                              ),
+                            },
+                            {
+                              id: "other",
+                              label: t("infraction_type_other", "Compliance Infraction"),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
+                        {t("infraction_severity_label", "Infraction Severity")}
+                      </label>
+                      <div className="h-10">
+                        <CustomDropdown
+                          disableTint={true}
+                          searchable={false}
+                          value={newInfractionSeverity}
+                          onChange={(vals: string[]) =>
+                            setNewInfractionSeverity(
+                              (vals[0] || "strike") as SpokeInfractionSeverity
+                            )
+                          }
+                          options={[
+                            {
+                              id: "warning",
+                              label: t("infraction_sev_warning", "Warning"),
+                            },
+                            {
+                              id: "strike",
+                              label: t("infraction_sev_strike", "Strike"),
+                            },
+                            {
+                              id: "critical",
+                              label: t("infraction_sev_critical", "Critical Strike"),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <UniversalInput
+                    label={t("infraction_title_label", "Infraction Title")}
+                    value={newInfractionTitle}
+                    onChange={setNewInfractionTitle}
+                    placeholder={t(
+                      "infraction_title_ph",
+                      "e.g. Overdue 48h Statutory DMCA Triage SLA"
+                    )}
+                  />
+
+                  <UniversalTextArea
+                    label={t("reason", "Reason")}
+                    value={newInfractionReason}
+                    onChange={setNewInfractionReason}
+                    rows={3}
+                    placeholder={t(
+                      "infraction_reason_ph",
+                      "Document the specific SLA or Partner Covenant violation and required remediation..."
+                    )}
+                  />
+
+                  <SidePanelPillToggle
+                    checked={newInfractionPushAlert}
+                    onChange={setNewInfractionPushAlert}
+                    label={t(
+                      "infraction_push_wayfinder_alert_toggle",
+                      "Push Urgent Alert to Spoke Wayfinders"
+                    )}
+                    icon={t("icon_campaign", "campaign")}
+                    variant="warning"
+                  />
+
+                  <ActionButton
+                    variant="danger"
+                    icon={t("icon_gavel", "gavel")}
+                    disabled={
+                      submittingInfraction ||
+                      newInfractionTitle.trim().length < 3 ||
+                      newInfractionReason.trim().length < 5
+                    }
+                    className="w-full justify-center !py-2.5"
+                    onClick={handleCreatePartnerInfraction}
+                    label={
+                      submittingInfraction
+                        ? t("loading", "Loading...")
+                        : newInfractionPushAlert
+                          ? t(
+                              "submit_infraction_and_alert_btn",
+                              "Record Infraction & Push Wayfinder Alert"
+                            )
+                          : t("record_infraction_btn", "Record Infraction")
+                    }
+                  />
+                </div>
+              )}
+
+              {loadingInfractions ? (
+                <span className="text-xs text-[var(--subtext)] px-1">
+                  {t("loading", "Loading...")}
+                </span>
+              ) : spokeInfractions.length === 0 ? (
+                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-xs text-[var(--subtext)]">
+                  {t(
+                    "spoke_zero_infractions_desc",
+                    "Zero compliance infractions or SLA violations recorded for this Partner Spoke."
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
+                  {spokeInfractions.map((inf) => {
+                    const sevMeta = formatInfractionSeverityMeta(inf.severity, t);
+                    const stMeta = formatInfractionStatusMeta(inf.status, t);
+                    return (
+                      <div
+                        key={inf.id}
+                        className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-2 text-xs no-text-case"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="font-black text-[var(--text)] break-words">
+                              {inf.title}
+                            </span>
+                            <span className="text-[10px] font-mono text-[var(--subtext)]">
+                              {`${formatInfractionTypeLabel(inf.infraction_type, t)} • ${formatSanctuaryDate(inf.created_at, dateFormat)}`}
+                            </span>
+                          </div>
+                          <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                            <span className={VAULT_CHIP_CLASS}>
+                              <span
+                                className={`material-symbols-outlined !text-[12px] ${sevMeta.colorClass}`}
+                              >
+                                {sevMeta.iconName}
+                              </span>
+                              <span className={sevMeta.colorClass}>{sevMeta.label}</span>
+                            </span>
+                            <span className={VAULT_CHIP_CLASS}>
+                              <span
+                                className={`material-symbols-outlined !text-[12px] ${stMeta.colorClass}`}
+                              >
+                                {stMeta.iconName}
+                              </span>
+                              <span className={stMeta.colorClass}>{stMeta.label}</span>
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-[var(--subtext)] leading-relaxed whitespace-pre-wrap break-words">
+                          {inf.reason}
+                        </span>
+                        {inf.acknowledgment_note && (
+                          <div className="rounded-lg px-2.5 py-1.5 glass-surface border border-[color-mix(in_srgb,var(--warning)_24%,transparent)] text-[11px] text-[var(--text)]">
+                            <span className="font-black text-[var(--warning)] mr-1.5">
+                              {t("wayfinder_response_prefix", "Wayfinder Note:")}
+                            </span>
+                            {inf.acknowledgment_note}
+                          </div>
+                        )}
+                        {inf.status !== "resolved" && (
+                          <div className="flex justify-end">
+                            <ActionButton
+                              variant="glass"
+                              icon={t("icon_check_circle", "check_circle")}
+                              disabled={resolvingInfractionId === inf.id}
+                              label={
+                                resolvingInfractionId === inf.id
+                                  ? t("loading", "Loading...")
+                                  : t("resolve_infraction_btn", "Mark Infraction Resolved")
+                              }
+                              onClick={() => handleResolvePartnerInfraction(inf.id)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </UniversalGroup>
+
+            <UniversalGroup
+              title={t("spoke_launch_stage_group", "Community Launch Stage & Visibility")}
+              icon={t("icon_rocket_launch", "rocket_launch")}
+            >
+              <div className="flex flex-col gap-2.5 w-full">
+                <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                  {t(
+                    "keeper_partner_stage_desc",
+                    "Partner Spokes retain sovereign local administration. Keepers Core only adjusts Hub directory visibility or executes compliance severance."
+                  )}
+                </p>
+                <div role="radiogroup" className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {([
+                    {
+                      id: "live",
+                      label: t("launch_stage_live_short", "Live Public Spoke"),
+                      icon: t("icon_public", "public"),
+                      tone: "var(--success)",
+                      textClass: "text-[var(--success)]",
+                      activeClasses:
+                        "border-[color-mix(in_srgb,var(--success)_60%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--success)_40%,transparent)] text-[var(--text)]",
+                    },
+                    {
+                      id: "staff_testing",
+                      label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
+                      icon: t("icon_science", "science"),
+                      tone: "var(--warning)",
+                      textClass: "text-[var(--warning)]",
+                      activeClasses:
+                        "border-[color-mix(in_srgb,var(--warning)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--text)]",
+                    },
+                    {
+                      id: "hidden",
+                      label: t("launch_stage_hidden_short", "Hidden / Unlisted"),
+                      icon: t("icon_visibility_off", "visibility_off"),
+                      tone: "var(--danger)",
+                      textClass: "text-[var(--danger)]",
+                      activeClasses:
+                        "border-[color-mix(in_srgb,var(--danger)_60%,transparent)] bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--danger)_40%,transparent)] text-[var(--text)]",
+                    },
+                  ] as const).map((opt) => {
+                    const isSelected = pendingPartnerStage === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        disabled={updatingPartnerStage}
+                        onClick={() => setPendingPartnerStage(opt.id)}
+                        className={`rounded-xl p-3.5 border flex flex-col justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 min-h-[78px] ${
+                          isSelected
+                            ? opt.activeClasses
+                            : "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-65 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span
+                            className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                              isSelected ? opt.textClass : "text-[var(--subtext)]"
+                            }`}
+                          >
+                            {opt.icon}
+                          </span>
+                          <span
+                            className={`material-symbols-outlined !text-[17px] shrink-0 ${
+                              isSelected ? opt.textClass : "text-[var(--subtext)] opacity-60"
+                            }`}
+                            style={
+                              isSelected ? { fontVariationSettings: '"FILL" 1' } : undefined
+                            }
+                          >
+                            {isSelected
+                              ? t("icon_check_circle", "check_circle")
+                              : t("icon_radio_button_unchecked", "radio_button_unchecked")}
+                          </span>
+                        </div>
+                        <span className="text-xs font-black tracking-wide leading-snug break-words">
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 ml-1">
+                    {t("spoke_launch_stage_reason_label", "Stage Change Reason (Required)")}
+                  </label>
+                  <input
+                    type="text"
+                    value={partnerStageReason}
+                    onChange={(e) => setPartnerStageReason(e.target.value)}
+                    placeholder={t(
+                      "spoke_launch_stage_reason_ph",
+                      "Explain why visibility is changing (logged to Audit Trail)..."
+                    )}
+                    className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <ActionButton
+                  variant="accent"
+                  icon={t("icon_rocket_launch", "rocket_launch")}
+                  disabled={
+                    updatingPartnerStage ||
+                    pendingPartnerStage === partnerGovStage ||
+                    partnerStageReason.trim().length < 3
+                  }
+                  onClick={() =>
+                    handleUpdatePartnerSpokeStage?.(
+                      partnerGovGame,
+                      pendingPartnerStage,
+                      partnerStageReason.trim()
+                    )
+                  }
+                  className="w-full justify-center !py-2.5"
+                >
+                  {updatingPartnerStage
+                    ? t("loading", "Updating...")
+                    : t("spoke_launch_stage_apply_btn", "Apply Launch Stage")}
+                </ActionButton>
+              </div>
+            </UniversalGroup>
+
+            <UniversalGroup
+              title={t("danger_zone", "Danger Zone")}
+              icon={t("icon_warning", "warning")}
+              headerColorClass="text-[var(--danger)]"
+            >
+              <ActionButton
+                variant="glass"
+                icon={t("icon_link_off", "link_off")}
+                onClick={() => openSeverSpokePanel?.(partnerGovGame)}
+                className="w-full justify-center !py-3 !text-[var(--danger)]"
+              >
+                {t("keeper_open_sever_btn", "Open Spoke Sever (Cut the Cord)")}
+              </ActionButton>
+            </UniversalGroup>
+          </div>
+        )}
+      </SidePanel>
     </>
   );
 }

@@ -8,16 +8,15 @@ import { isDesktop } from "../utils/envUtils";
 import {
   supabase,
   supabaseAuth,
+  getActiveAuthClient,
   getActiveGameClient,
   getBrandConfig,
-  getRuntimeUplinkBundle,
-  parseUplinkBundle,
-  setRuntimeUplinkBundle,
 } from "../supabase";
 import { buildSpokeRelinkToken, parseSpokeRelinkToken } from "../utils/stagingCrypto";
 import { TabContainer, SettingsGrid, SettingsToggle } from "./shared";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
+import { SchemaChannelPreferenceCard } from "../components/SchemaChannelPreferenceCard";
 import {
   SidePanelHeroCard,
   SidePanelPillToggle,
@@ -26,8 +25,6 @@ import {
 import {
   ActionButton,
   HoverTooltip,
-  PanelHeaderButton,
-  PanelHeaderGroup,
   SidePanel,
   VAULT_CHIP_CLASS,
 } from "../shared";
@@ -94,49 +91,12 @@ export default function CoreTab() {
   const [authLoading, setAuthLoading] = useState(false);
   const [relinkTokenInput, setRelinkTokenInput] = useState("");
   const [claimingRelink, setClaimingRelink] = useState(false);
-  const [uplinkInput, setUplinkInput] = useState("");
-  const activeRuntimeUplink = parseUplinkBundle(getRuntimeUplinkBundle());
-  const [isUplinkPanelOpen, setIsUplinkPanelOpen] = useState(false);
   const [isProtocolCaptureOpen, setIsProtocolCaptureOpen] = useState(false);
   const enabledProtocolCount = [
     protocolPrefs.nxm,
     protocolPrefs.ror2mm,
     protocolPrefs.curseforge,
   ].filter(Boolean).length;
-
-  const handleConnectUplink = () => {
-    const parsed = parseUplinkBundle(uplinkInput);
-    if (!parsed) {
-      useStore
-        .getState()
-        .pushStatus(
-          t("uplink_invalid_bundle_err", "Invalid SANCTUARY-UPLINK:// bundle."),
-          "error"
-        );
-      return;
-    }
-    if (setRuntimeUplinkBundle(uplinkInput)) {
-      setUplinkInput("");
-      useStore
-        .getState()
-        .pushStatus(
-          t("uplink_connected_toast", "Runtime Spoke Uplink saved. Reloading..."),
-          "success"
-        );
-      window.location.reload();
-    }
-  };
-
-  const handleDisconnectUplink = () => {
-    setRuntimeUplinkBundle(null);
-    useStore
-      .getState()
-      .pushStatus(
-        t("uplink_disconnected_toast", "Disconnected runtime Spoke Uplink. Reloading..."),
-        "info"
-      );
-    window.location.reload();
-  };
   const [activePanel, setActivePanel] = useState<"email" | "password" | "system_id" | "2fa" | null>(() => {
     if (typeof window !== "undefined" && localStorage.getItem("sanctuary_open_2fa_panel") === "true") {
       localStorage.removeItem("sanctuary_open_2fa_panel");
@@ -811,7 +771,8 @@ export default function CoreTab() {
     }
     setClaimingRelink(true);
     try {
-      const { data, error } = await supabaseAuth.rpc("claim_severed_spoke_profile", {
+      const authClient = getActiveAuthClient();
+      const { data, error } = await authClient.rpc("claim_severed_spoke_profile", {
         p_legacy_uuid: parsed.legacyUuid,
         p_claim_secret: parsed.claimSecret,
       });
@@ -856,16 +817,15 @@ export default function CoreTab() {
         <TabContainer title={t("settings_auth_title", "Identity & Security")} icon={t("icon_lock", "lock")}>
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={passkeyActionNeeded}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={
                 passkeyActionNeeded
                   ? t("icon_passkey", "passkey")
                   : t("icon_verified_user", "verified_user")
               }
-              accentVar={passkeyActionNeeded ? "var(--warning)" : "var(--accent)"}
-              iconColorClass={
-                passkeyActionNeeded ? "text-[var(--warning)]" : "text-[var(--accent)]"
-              }
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t("icon_shield", "shield")}
               badgeLabel={
                 !session?.user?.id
@@ -916,10 +876,26 @@ export default function CoreTab() {
                   title={t("auth_user_id", "System ID")}
                   subtitle={t("auth_user_id_desc", "Your permanent system identifier on the Sanctuary Network.")}
                   icon={t("icon_badge", "badge")}
+                  actions={
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_fingerprint", "fingerprint")}
+                      </span>
+                      <span>{t("settings_zero_pii_badge", "Zero-PII")}</span>
+                    </span>
+                  }
                   onClick={() => {
                     resetSecurityInputs();
                     setActivePanel("system_id");
                   }}
+                  footer={
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_badge", "badge")}
+                      label={t("settings_inspect_system_id_btn", "Manage System ID & Relink")}
+                      className="w-full justify-center pointer-events-none"
+                    />
+                  }
                 />
 
                 <UniversalCard
@@ -934,10 +910,36 @@ export default function CoreTab() {
                   }
                   icon={isCurrentEmailBlinded ? t("icon_visibility_off", "visibility_off") : t("icon_mail", "mail")}
                   isActive={Boolean(isCurrentEmailBlinded)}
+                  actions={
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span
+                        className={`material-symbols-outlined !text-[12px] ${
+                          isCurrentEmailBlinded ? "text-[var(--success)]" : "text-[var(--accent)]"
+                        }`}
+                      >
+                        {isCurrentEmailBlinded
+                          ? t("icon_visibility_off", "visibility_off")
+                          : t("icon_mail", "mail")}
+                      </span>
+                      <span>
+                        {isCurrentEmailBlinded
+                          ? t("auth_blind_short", "Blinded")
+                          : t("active", "Active")}
+                      </span>
+                    </span>
+                  }
                   onClick={() => {
                     resetSecurityInputs();
                     setActivePanel("email");
                   }}
+                  footer={
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_mail", "mail")}
+                      label={t("auth_email", "Update Email")}
+                      className="w-full justify-center pointer-events-none"
+                    />
+                  }
                 />
 
                 <UniversalCard
@@ -945,10 +947,26 @@ export default function CoreTab() {
                   title={t("auth_password", "Update Password")}
                   subtitle={`${t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt")} • ••••••••`}
                   icon={t("icon_key", "key")}
+                  actions={
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_enhanced_encryption", "enhanced_encryption")}
+                      </span>
+                      <span>{t("auth_pbkdf2_short", "PBKDF2")}</span>
+                    </span>
+                  }
                   onClick={() => {
                     resetSecurityInputs();
                     setActivePanel("password");
                   }}
+                  footer={
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_key", "key")}
+                      label={t("auth_password", "Update Password")}
+                      className="w-full justify-center pointer-events-none"
+                    />
+                  }
                 />
 
                 <UniversalCard
@@ -958,10 +976,34 @@ export default function CoreTab() {
                   icon={passkeys.length > 0 ? t("icon_passkey", "passkey") : t("icon_gpp_good", "gpp_good")}
                   isActive={passkeys.length > 0 || totpFactors.length > 0}
                   statusColor={passkeyActionNeeded ? "warning" : undefined}
+                  actions={
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span
+                        className={`material-symbols-outlined !text-[12px] ${
+                          passkeys.length > 0 || totpFactors.length > 0
+                            ? "text-[var(--success)]"
+                            : passkeyActionNeeded
+                              ? "text-[var(--warning)]"
+                              : "text-[var(--subtext)]"
+                        }`}
+                      >
+                        {t("icon_passkey", "passkey")}
+                      </span>
+                      <span>{`${passkeys.length + totpFactors.length} ${t("active", "Active")}`}</span>
+                    </span>
+                  }
                   onClick={() => {
                     resetSecurityInputs();
                     setActivePanel("2fa");
                   }}
+                  footer={
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_passkey", "passkey")}
+                      label={t("settings_manage_2fa_btn", "Configure Passkeys & 2FA")}
+                      className="w-full justify-center pointer-events-none"
+                    />
+                  }
                 />
               </>
             )}
@@ -975,14 +1017,15 @@ export default function CoreTab() {
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={Boolean(localOnly)}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={
                 localOnly
                   ? t("icon_wifi_off", "wifi_off")
                   : t("icon_enhanced_encryption", "enhanced_encryption")
               }
-              accentVar={localOnly ? "var(--warning)" : "var(--accent)"}
-              iconColorClass={localOnly ? "text-[var(--warning)]" : "text-[var(--accent)]"}
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={
                 localOnly
                   ? t("icon_cloud_off", "cloud_off")
@@ -1093,56 +1136,7 @@ export default function CoreTab() {
               )}
             </div>
 
-            <UniversalCard
-              headerStyle="inline"
-              title={t("uplink_runtime_title", "Sovereign Spoke Runtime Uplink")}
-              subtitle={
-                activeRuntimeUplink?.supabase_url
-                  ? `${t("uplink_active_host_prefix", "Connected:")} ${activeRuntimeUplink.supabase_url}`
-                  : t(
-                      "uplink_runtime_desc",
-                      "Paste a SANCTUARY-UPLINK:// invite bundle to connect this client to an independent Partner Spoke Hub."
-                    )
-              }
-              icon={t("icon_hub", "hub")}
-              isActive={Boolean(activeRuntimeUplink?.supabase_url)}
-              onClick={() => setIsUplinkPanelOpen(true)}
-              actions={
-                <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
-                  <span
-                    className={`material-symbols-outlined !text-[12px] ${
-                      activeRuntimeUplink?.supabase_url
-                        ? "text-[var(--success)]"
-                        : "text-[var(--subtext)]"
-                    }`}
-                  >
-                    {activeRuntimeUplink?.supabase_url
-                      ? t("icon_verified_user", "verified_user")
-                      : t("icon_hub", "hub")}
-                  </span>
-                  <span
-                    className={
-                      activeRuntimeUplink?.supabase_url
-                        ? "text-[var(--success)]"
-                        : "text-[var(--subtext)]"
-                    }
-                  >
-                    {activeRuntimeUplink?.supabase_url
-                      ? t("active", "Active")
-                      : t("lab_optional_label", "Optional")}
-                  </span>
-                </span>
-              }
-              footer={
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_hub", "hub")}
-                  label={t("uplink_configure_btn", "Configure Spoke Uplink")}
-                  onClick={() => setIsUplinkPanelOpen(true)}
-                  className="w-full justify-center"
-                />
-              }
-            />
+            {!isDesktop() && <SchemaChannelPreferenceCard />}
           </SettingsGrid>
         </TabContainer>
 
@@ -1153,10 +1147,11 @@ export default function CoreTab() {
         >
           <SettingsGrid>
             <LiquidGlassAlertCard
-              isAlertCard={false}
+              isAlertCard={true}
+              tintedBorder={true}
               icon={t("icon_keyboard_command_key", "keyboard_command_key")}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
+              accentVar="var(--warning)"
+              iconColorClass="text-[var(--warning)]"
               badgeIcon={t("icon_sports_esports", "sports_esports")}
               badgeLabel={t("os_label", "Core OS")}
               overline={t("settings_controls_guide_overline", "Client Navigation & Input")}
@@ -1235,6 +1230,14 @@ export default function CoreTab() {
                 "Customize Keyboard Shortcuts & Gamepad / Steam Deck Input Bindings"
               )}
               icon={t("icon_sports_esports", "sports_esports")}
+              actions={
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t("icon_public", "public")}
+                  </span>
+                  <span>{t("os_label", "Core OS")}</span>
+                </span>
+              }
               onClick={() => {
                 window.dispatchEvent(
                   new CustomEvent("sanctuary-open-command-palette", {
@@ -1329,141 +1332,6 @@ export default function CoreTab() {
         activeTabFactors={activeTabFactors}
         isPasskeyFormOpen={isPasskeyFormOpen}
       />
-
-      {/* SOVEREIGN SPOKE RUNTIME UPLINK DRAWER */}
-      <SidePanel
-        isOpen={isUplinkPanelOpen}
-        onClose={() => setIsUplinkPanelOpen(false)}
-        title={t("uplink_runtime_title", "Sovereign Spoke Runtime Uplink")}
-        subtitle={t("prefs_section_privacy", "Network & Privacy")}
-        icon={t("icon_hub", "hub")}
-        iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[600px]"
-        headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_hub", "hub")}
-              tooltip={t("btn_connect", "Connect")}
-              disabled={!uplinkInput.trim()}
-              onClick={handleConnectUplink}
-            />
-            {activeRuntimeUplink?.supabase_url && (
-              <PanelHeaderButton
-                icon={t("icon_link_off", "link_off")}
-                tooltip={t("uplink_disconnect_btn", "Disconnect Uplink")}
-                onClick={handleDisconnectUplink}
-              />
-            )}
-          </PanelHeaderGroup>
-        }
-      >
-        <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t("icon_hub", "hub")}
-            overline={t("prefs_section_privacy", "Network & Privacy")}
-            title={t("uplink_runtime_title", "Sovereign Spoke Runtime Uplink")}
-            description={
-              activeRuntimeUplink?.supabase_url ? (
-                <span className="inline-flex items-center gap-1.5 flex-wrap">
-                  <span>{t("uplink_active_host_prefix", "Connected:")}</span>
-                  <span className="font-mono no-text-case text-[var(--text)]">
-                    {activeRuntimeUplink.supabase_url}
-                  </span>
-                </span>
-              ) : (
-                t(
-                  "uplink_runtime_desc",
-                  "Paste a SANCTUARY-UPLINK:// invite bundle to connect this client to an independent Partner Spoke Hub."
-                )
-              )
-            }
-            badge={
-              activeRuntimeUplink?.supabase_url
-                ? t("active", "Active")
-                : t("lab_optional_label", "Optional")
-            }
-            badgeIcon={
-              activeRuntimeUplink?.supabase_url
-                ? t("icon_verified_user", "verified_user")
-                : t("icon_hub", "hub")
-            }
-            variant={activeRuntimeUplink?.supabase_url ? "success" : "accent"}
-          />
-
-          <UniversalGroup
-            title={t("uplink_runtime_title", "Sovereign Spoke Runtime Uplink")}
-            icon={t("icon_link", "link")}
-            headerAction={
-              <span className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    activeRuntimeUplink?.supabase_url
-                      ? "text-[var(--success)]"
-                      : "text-[var(--accent)]"
-                  }`}
-                >
-                  {activeRuntimeUplink?.supabase_url
-                    ? t("icon_verified_user", "verified_user")
-                    : t("icon_hub", "hub")}
-                </span>
-                <span>
-                  {activeRuntimeUplink?.supabase_url
-                    ? t("active", "Active")
-                    : t("lab_optional_label", "Optional")}
-                </span>
-              </span>
-            }
-          >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleConnectUplink();
-              }}
-              className="flex flex-col gap-3.5"
-            >
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1 no-text-case">
-                  {t("uplink_input_placeholder", "SANCTUARY-UPLINK://...")}
-                </label>
-                <input
-                  type="text"
-                  value={uplinkInput}
-                  onChange={(e) => setUplinkInput(e.target.value)}
-                  placeholder={t("uplink_input_placeholder", "SANCTUARY-UPLINK://...")}
-                  className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-mono no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
-                />
-              </div>
-
-              <div
-                className={
-                  activeRuntimeUplink?.supabase_url
-                    ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-                    : "flex flex-col"
-                }
-              >
-                <ActionButton
-                  type="submit"
-                  variant="glass"
-                  icon={t("icon_hub", "hub")}
-                  label={t("btn_connect", "Connect")}
-                  disabled={!uplinkInput.trim()}
-                  className="w-full justify-center"
-                />
-                {activeRuntimeUplink?.supabase_url && (
-                  <ActionButton
-                    type="button"
-                    variant="glass"
-                    icon={t("icon_link_off", "link_off")}
-                    label={t("uplink_disconnect_btn", "Disconnect Uplink")}
-                    onClick={handleDisconnectUplink}
-                    className="w-full justify-center"
-                  />
-                )}
-              </div>
-            </form>
-          </UniversalGroup>
-        </div>
-      </SidePanel>
 
       {/* EXTERNAL MOD MANAGER LINKS DRAWER */}
       <SidePanel

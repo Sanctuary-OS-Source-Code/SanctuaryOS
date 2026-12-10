@@ -760,10 +760,11 @@ export function MasonChameleons({
 
   const renderThemeLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_palette", "palette")}
       badgeLabel={t("term_chameleons", "{Chameleons}")}
       overline={t("term_chameleons", "{Chameleons}")}
@@ -793,10 +794,11 @@ export function MasonChameleons({
 
   const renderLexiconLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_translate", "translate")}
       badgeLabel={t("term_lexicons", "{Lexicons}")}
       overline={t("term_lexicons", "{Lexicons}")}
@@ -824,10 +826,11 @@ export function MasonChameleons({
 
   const renderOverviewLeadCard = () => (
     <LiquidGlassAlertCard
-      isAlertCard={false}
+      isAlertCard={true}
+      tintedBorder={true}
       icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--accent)"
-      iconColorClass="text-[var(--accent)]"
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
       badgeIcon={t("icon_auto_awesome", "auto_awesome")}
       badgeLabel={t("new", "New")}
       overline={t("mason_hub_title", "{Mason} Workshop")}

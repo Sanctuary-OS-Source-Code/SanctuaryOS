@@ -46,6 +46,7 @@ import {
   executeHubTicketAction,
   claimOrReleaseHubTicket,
 } from "../../utils/hubCommandCache";
+import { hasStaffScope } from "../../utils/roleScopes";
 
 const AuditLogViewer = React.lazy(() =>
   import("../../side-panels/SAAuditLogViewer").then((m) => ({
@@ -74,6 +75,7 @@ interface OversightCommandSnapshot {
   };
   broadcasts: any[];
   urgentBroadcast: any | null;
+  hasActiveUrgentAlert?: boolean;
   recentSupport: any[];
   recentMalware: any[];
   recentCompliance: any[];
@@ -124,9 +126,18 @@ export function OversightCommandScreen({
 }: any) {
   const { t } = useLexicon();
   const session = useStore((s) => s.session);
+  const userRole = useStore((s) => s.userRole);
+  const userRoleScopes = useStore((s) => s.userRoleScopes);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const defconLevel = useStore((s) => s.defconLevel);
   const dateFormat = useStore((s) => s.dateFormat);
+
+  const canCompliance = hasStaffScope(userRole, userRoleScopes, "compliance");
+  const canSupport = hasStaffScope(userRole, userRoleScopes, "support");
+  const canMalware = hasStaffScope(userRole, userRoleScopes, "malware");
+  const canComms = hasStaffScope(userRole, userRoleScopes, "comms");
+  const canIdentities = hasStaffScope(userRole, userRoleScopes, "identities");
+  const canAudit = hasStaffScope(userRole, userRoleScopes, "audit");
 
   const userId = session?.user?.id || "";
   const cacheScope = `${activeWorkspaceId || "global"}:${userId || "anon"}`;
@@ -277,7 +288,8 @@ export function OversightCommandScreen({
     };
 
     const broadcasts = (broadcastsRes?.data || []).filter(matchesOversightAudience).slice(0, 3);
-    let urgentBroadcast = (urgentRes?.data || []).find(matchesOversightAudience) || null;
+    const activeUrgentBroadcast = (urgentRes?.data || []).find(matchesOversightAudience) || null;
+    let urgentBroadcast = activeUrgentBroadcast;
     const dismissedAlertId = sessionStorage.getItem("dismissedAlertId");
     if (urgentBroadcast && String(urgentBroadcast.id) === dismissedAlertId) {
       urgentBroadcast = null;
@@ -373,6 +385,7 @@ export function OversightCommandScreen({
       },
       broadcasts,
       urgentBroadcast,
+      hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       recentSupport: oversightTickets.slice(0, 3),
       recentMalware: (malwareReportsRes?.data || []).slice(0, 3),
       recentCompliance: prioritizedCompliance.slice(0, 3),
@@ -427,7 +440,16 @@ export function OversightCommandScreen({
           <AlertStatTile
             broadcast={urgentBroadcast}
             active={true}
-            onClick={() => setIsAlertsOpen(true)}
+            onClick={() =>
+              setViewingPost({
+                ...urgentBroadcast,
+                content: urgentBroadcast.message || urgentBroadcast.content,
+                mason_id: "system",
+                views: 0,
+                likes: 0,
+                replies: 0,
+              })
+            }
           />
         ) : (
           <DashboardStatTile
@@ -442,7 +464,7 @@ export function OversightCommandScreen({
             onClick={onOpenDefcon}
           />
         )}
-        <DashboardStatTile
+        {canCompliance && <DashboardStatTile
           icon={t("icon_policy", "policy")}
           value={stats.pendingCompliance > 0 ? stats.pendingCompliance : stats.complianceFlags}
           label={
@@ -463,15 +485,15 @@ export function OversightCommandScreen({
             }
             setTab("compliance");
           }}
-        />
-        <DashboardStatTile
+        />}
+        {canSupport && <DashboardStatTile
           icon={t("icon_local_activity", "local_activity")}
           value={stats.supportTickets}
           label={t("support_queue", "Support Queue")}
           colorClass={stats.supportTickets > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
           onClick={() => setTab("sanctuary_tickets")}
-        />
-        <DashboardStatTile
+        />}
+        {canMalware && <DashboardStatTile
           icon={t("icon_coronavirus", "coronavirus")}
           value={stats.malwareTotal}
           label={t("malware_manifests", "Malware & Manifests")}
@@ -480,14 +502,14 @@ export function OversightCommandScreen({
             if (setComplianceFilter) setComplianceFilter("overview");
             setTab("malware_oversight");
           }}
-        />
-        <DashboardStatTile
+        />}
+        {canSupport && <DashboardStatTile
           icon={t("icon_flag", "flag")}
           value={stats.reportQueue}
           label={t("nexus_reports", "{Nexus} Reports")}
           colorClass={stats.reportQueue > 0 ? "text-[var(--danger)]" : "theme-text-accent"}
           onClick={() => setTab("reports")}
-        />
+        />}
       </CommandScreenStats>
 
       {/* 2. BODY */}
@@ -506,7 +528,7 @@ export function OversightCommandScreen({
           </div>
 
           {/* DMCA & Legal Compliance -> Opens DmcaNoticeReviewSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canCompliance && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_gavel", "gavel")}
               iconColorClass={
@@ -544,10 +566,10 @@ export function OversightCommandScreen({
                 />
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* Support Queue -> Opens TicketDossierSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canSupport && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_local_activity", "local_activity")}
               iconColorClass={stats.supportTickets > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
@@ -597,10 +619,10 @@ export function OversightCommandScreen({
                 title={t("support_queue_clear", "Support Queue Clear")}
               />
             )}
-          </div>
+          </div>}
 
           {/* Malware & Threat Manifests -> Opens CommandMalwareManifestSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canMalware && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_coronavirus", "coronavirus")}
               iconColorClass={stats.pendingManifests > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
@@ -659,10 +681,10 @@ export function OversightCommandScreen({
                 title={t("no_pending_threat_manifests", "Zero Pending Threat Manifests")}
               />
             )}
-          </div>
+          </div>}
 
           {/* Compliance Flags -> Opens CommandComplianceReviewSidePanel Directly */}
-          <div className="flex flex-col gap-4">
+          {canCompliance && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_policy", "policy")}
               iconColorClass="text-[var(--warning)]"
@@ -745,10 +767,10 @@ export function OversightCommandScreen({
                 title={t("no_compliance_flags", "No Active Compliance Flags")}
               />
             )}
-          </div>
+          </div>}
 
           {/* {Nexus} Reports + Platform Governance (Identity, Mass Update, Patch & DLC Management) */}
-          <div className="flex flex-col gap-4">
+          {(canSupport || canIdentities || canComms || canCompliance) && <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
               icon={t("icon_settings_suggest", "settings_suggest")}
               title={t(
@@ -759,10 +781,10 @@ export function OversightCommandScreen({
                 "oversight_governance_sub",
                 "Community content flags, {Citizen} & {Mason} clearances, and engine patch versions"
               )}
-              onJump={() => setTab("reports")}
-              jumpTooltip={`${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})`}
+              onJump={canSupport ? () => setTab("reports") : undefined}
+              jumpTooltip={canSupport ? `${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})` : undefined}
             />
-            {recentReports.length > 0 && (
+            {canSupport && recentReports.length > 0 && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
                 {recentReports.map((rep: any) => (
                   <UniversalCard
@@ -792,7 +814,7 @@ export function OversightCommandScreen({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-              <UniversalCard
+              {canIdentities && <UniversalCard
                 layout="vertical"
                 icon={t("icon_group", "group")}
                 title={t("tab_identities", "Identity & {Mason} Verification")}
@@ -813,9 +835,9 @@ export function OversightCommandScreen({
                     "Manage {Citizen} clearances, verify {Masons}, and enforce platform blacklists."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
 
-              <UniversalCard
+              {(canComms || canCompliance) && <UniversalCard
                 layout="vertical"
                 icon={t("icon_dynamic_feed", "dynamic_feed")}
                 title={t("tab_mass_update", "Mass Update")}
@@ -836,9 +858,9 @@ export function OversightCommandScreen({
                     "Batch-certify or mark {Mods} broken following major engine updates."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
 
-              <UniversalCard
+              {(canComms || canCompliance) && <UniversalCard
                 layout="vertical"
                 icon={t("icon_settings", "settings")}
                 title={t("tab_game_versions", "Patch & DLC Management")}
@@ -863,9 +885,9 @@ export function OversightCommandScreen({
                     "Maintain official game patch versions and expansion pack catalogs."
                   )}
                 </p>
-              </UniversalCard>
+              </UniversalCard>}
             </div>
-          </div>
+          </div>}
         </CommandScreenMain>
 
         {/* 3. QUICK OPERATIONS SIDEBAR + 2x3 HUB METRICS */}
@@ -938,7 +960,7 @@ export function OversightCommandScreen({
               onClick={onOpenVerifyHash}
             />
           )}
-          {onOpenManualFlag && (
+          {onOpenManualFlag && (canMalware || canCompliance) && (
             <CommandScreenQuickLink
               icon={t("icon_gpp_bad", "gpp_bad")}
               title={t("manual_flag_title", "Manual Compliance / Malware Flag")}
@@ -946,29 +968,37 @@ export function OversightCommandScreen({
               onClick={() => onOpenManualFlag("")}
             />
           )}
+          {canAudit && (
+            <CommandScreenQuickLink
+              icon={t("icon_history", "history")}
+              title={t("audit_logs", "Audit Log Reviewer")}
+              subtitle={t("open_audit_drawer_sub", "Inspect & Export Spoke Enforcement Ledger")}
+              onClick={() => setIsAuditDrawerOpen(true)}
+            />
+          )}
           <CommandScreenQuickLink
-            icon={t("icon_history", "history")}
-            title={t("audit_logs", "Audit Log Reviewer")}
-            subtitle={t("open_audit_drawer_sub", "Inspect & Export Spoke Enforcement Ledger")}
-            onClick={() => setIsAuditDrawerOpen(true)}
-          />
-          <CommandScreenQuickLink
-            icon={t("icon_campaign", "campaign")}
+            icon={
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_campaign", "campaign")
+            }
             title={t("sanctuary_alerts", "Sanctuary Alerts")}
             subtitle={
-              urgentBroadcast
+              snapshot.hasActiveUrgentAlert || urgentBroadcast
                 ? t("urgent_alert_active", "Urgent Alert Active")
                 : t("view_active_advisories", "View Platform Advisories")
             }
-            isAlert={Boolean(urgentBroadcast)}
+            isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
             onClick={() => setIsAlertsOpen(true)}
           />
-          <CommandScreenQuickLink
-            icon={t("icon_satellite_alt", "satellite_alt")}
-            title={t("compose_dispatch", "Broadcast {Dispatch}")}
-            subtitle={t("compose_dispatch_sub", "Publish Staff Advisory or Alert")}
-            onClick={() => setTab("oversight_comms")}
-          />
+          {canComms && (
+            <CommandScreenQuickLink
+              icon={t("icon_satellite_alt", "satellite_alt")}
+              title={t("compose_dispatch", "Broadcast {Dispatch}")}
+              subtitle={t("compose_dispatch_sub", "Publish Staff Advisory or Alert")}
+              onClick={() => setTab("oversight_comms")}
+            />
+          )}
         </CommandScreenSidebar>
       </CommandScreenBody>
 
@@ -1027,11 +1057,12 @@ export function OversightCommandScreen({
           }
         }}
         onReplyAdded={() => refreshOversightDashboard()}
-        onTakeAction={async (actionType, reason) => {
+        onTakeAction={async (actionType, reason, escalatedScope) => {
           const ok = await executeHubTicketAction({
             ticket: selectedTicket,
             actionType,
             reason,
+            escalatedScope,
             actorRole: "oversight",
             t,
           });

@@ -9,6 +9,7 @@ import { isRootDomain } from './utils/routingUtils';
 import coreThemesJson from './data/core_themes.json';
 import spokeThemesFallbackJson from './data/spoke_themes_fallback.json';
 import { postDevCoreAssetSync } from './utils/devAssetSync';
+import { isGameVisibleToClient, resolveEffectiveLaunchStage } from './utils/roleScopes';
 
 import { useStore } from './store';
 
@@ -1181,13 +1182,13 @@ export const ThemeProvider = ({ children }: any) => {
         try {
           const { data: publicGames } = await supabaseAuth
             .from('sanctuary_games')
-            .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only')
+            .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only, launch_stage')
             .eq('is_active', true);
           if (Array.isArray(publicGames)) {
             for (const game of publicGames) {
               if (!isValidHttpUrl(game.supabase_url) || !game.supabase_anon_key) continue;
               const cleanUrl = game.supabase_url.trim().replace(/\/+$/, '');
-              if (game.is_keepers_only === true && !isKeeper) {
+              if (!isGameVisibleToClient(game, isKeeper)) {
                 keepersOnlyUrls.add(cleanUrl);
                 continue;
               }
@@ -1206,10 +1207,11 @@ export const ThemeProvider = ({ children }: any) => {
           console.warn('Failed to fetch Spoke databases from Core Hub', err);
         }
 
-        // 2. Collect user Workspace Spoke overrides (respecting Keepers-only visibility)
+        // 2. Collect user Workspace Spoke overrides (respecting Keepers-only & hidden visibility)
         for (const ws of workspaces) {
           if (ws.id === 'default_workspace' || !isValidHttpUrl(ws.supabase_url) || !ws.supabase_anon_key) continue;
-          if (ws.is_keepers_only === true && !isKeeper) continue;
+          const wsStage = resolveEffectiveLaunchStage(ws);
+          if ((wsStage === 'keepers_only' || wsStage === 'hidden') && !isKeeper) continue;
           const cleanUrl = ws.supabase_url.trim().replace(/\/+$/, '');
           if (keepersOnlyUrls.has(cleanUrl) && !isKeeper) continue;
           if (queriedUrls.has(cleanUrl)) continue;

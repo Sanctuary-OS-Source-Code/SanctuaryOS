@@ -9,6 +9,7 @@ import {
 import { readDir, readTextFile, writeTextFile, exists, remove } from "@tauri-apps/plugin-fs";
 import { open } from "@tauri-apps/plugin-dialog";
 import enDefault from "../lexicons/en-default.json";
+import { normalizeSchemaSlot, normalizeTestMinRole } from "../utils/schemaChannel";
 import {
   CORE_LEXICONS_CACHE_KEY,
   CORE_GLOSSARY_TERMS,
@@ -544,6 +545,19 @@ export function useMasonFiles({
                 rawSchemaAuthor !== "Sanctuary Foundry"
                 ? rawSchemaAuthor
                 : spokeDisplayName;
+            const fallbackSlot =
+              internalCloudTarget === "sanctuary_schemas"
+                ? String(id).trim().toLowerCase() ===
+                  (isKeepers
+                    ? "default"
+                    : String(
+                        activeWs?.schema_id || storeState.activeGameSchema?.id || ""
+                      )
+                        .trim()
+                        .toLowerCase())
+                  ? "live"
+                  : "draft"
+                : "draft";
             return {
               name: `${id}.json`,
               path,
@@ -551,6 +565,8 @@ export function useMasonFiles({
               author: resolvedAuthor,
               version: row?.version || effectiveSchema?.schema_version || 1,
               updated_at: row?.updated_at || row?.created_at || null,
+              schema_slot: normalizeSchemaSlot(row?.schema_slot, fallbackSlot),
+              test_min_role: normalizeTestMinRole(row?.test_min_role),
               schema_data: schemaData,
               cachedDraft,
               hasUnsavedDraft: Boolean(cachedDraft),
@@ -1107,6 +1123,7 @@ export function useMasonFiles({
         const resolvedAuthor = isKeepers
           ? "Sanctuary Foundry"
           : session?.user?.user_metadata?.username || spokeDisplayName;
+        const baseDefaultSchema = getCachedOrBundledDefaultSchema();
         const contentToSave = isLexiconCreation
           ? buildInitialLexiconDict(
             lexiconOptions?.displayName?.trim() || fileId,
@@ -1114,7 +1131,13 @@ export function useMasonFiles({
             resolvedAuthor,
             lexiconOptions?.starterPreset
           )
-          : { schema_version: 1, metadata: {} };
+          : {
+            ...baseDefaultSchema,
+            id: fileId,
+            game_id: fileId,
+            display_name: spokeDisplayName && spokeDisplayName !== "Community" ? `${spokeDisplayName} (${fileId})` : fileId,
+            schema_version: 1,
+          };
         const payload =
           internalCloudTarget === "sanctuary_lexicons"
             ? {

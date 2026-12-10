@@ -186,6 +186,7 @@ pub fn is_protected_save_or_airgap_path(
             || seg == ".lab_save_airgap"
             || seg == ".lab_save_sandbox"
             || seg == ".lab_save_vault"
+            || seg == ".blueprint_saves"
             || seg == ".airgap_journal.json"
             || seg == ".airgap_active.json"
             || seg == ".sandbox_state.json"

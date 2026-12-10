@@ -261,10 +261,11 @@ export default function KeeperSupportSettings({
 
     const renderCategoryLeadCard = () => (
         <LiquidGlassAlertCard
-            isAlertCard={false}
+            isAlertCard={true}
+            tintedBorder={true}
             icon={t("icon_add_circle", "add_circle")}
-            accentVar="var(--accent)"
-            iconColorClass="text-[var(--accent)]"
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
             badgeIcon={t("icon_category", "category")}
             badgeLabel={t("recent_active_categories", "Recent Active Categories")}
             overline={t("tab_support", "Support Settings")}

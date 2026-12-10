@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabaseAuth, getBrandConfig } from '../supabase';
+import { isGameVisibleToClient } from '../utils/roleScopes';
 import { useLexicon } from '../LexiconContext';
 import { useStore, syncMasterSchemas } from '../store';
 import {
@@ -20,6 +21,8 @@ import {
   StatTileCarousel,
   ActionPill,
 } from '../shared';
+import { LiquidGlassAlertCard } from '../components/patch-readiness/LiquidGlassReadinessWidgets';
+import { listExternalWorkspaces } from '../utils/externalWorkspaces';
 import {
   getPinnedWorkspaceIds,
   isWorkspacePinned,
@@ -130,6 +133,9 @@ export default function WebLandingPage() {
   const [recentTimestamps, setRecentTimestamps] = useState<
     Record<string, number>
   >(() => getWorkspaceRecentTimestamps());
+  const [externalWorkspaces, setExternalWorkspaces] = useState<any[]>(() =>
+    listExternalWorkspaces()
+  );
   const [keepersConfig, setKeepersConfig] = useState<KeepersPipelineConfig>(
     DEFAULT_KEEPERS_PIPELINE_CONFIG
   );
@@ -595,7 +601,7 @@ export default function WebLandingPage() {
         supabaseAuth
           .from('sanctuary_games')
           .select(
-            'id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, donation_url, payment_processor'
+            'id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage, donation_url, payment_processor'
           ),
         getKeepersPipelineConfig(),
         loadPartnerCommunitiesList(),
@@ -619,10 +625,7 @@ export default function WebLandingPage() {
       if (data) {
         const isKeeper = osRole === 'keeper';
         const merged = data
-          .filter(
-            (g: any) =>
-              g.is_active !== false && (isKeeper || g.is_keepers_only !== true)
-          )
+          .filter((g: any) => isGameVisibleToClient(g, isKeeper))
           .map((g: any) => {
             const override =
               getLocalPartnerDonationOverride(g.schema_id) ||
@@ -859,6 +862,22 @@ export default function WebLandingPage() {
   }, []);
 
   useEffect(() => {
+    const syncPrefs = () => {
+      setPinnedIds(getPinnedWorkspaceIds());
+      setRecentTimestamps(getWorkspaceRecentTimestamps());
+      setExternalWorkspaces(listExternalWorkspaces());
+    };
+    window.addEventListener(WORKSPACE_PREFS_EVENT, syncPrefs);
+    window.addEventListener('sanctuary-games-updated', syncPrefs);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      window.removeEventListener(WORKSPACE_PREFS_EVENT, syncPrefs);
+      window.removeEventListener('sanctuary-games-updated', syncPrefs);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
+
+  useEffect(() => {
     if (activeWorkspaceId) {
       setRecentTimestamps(recordWorkspaceLoaded(activeWorkspaceId));
     }
@@ -880,7 +899,7 @@ export default function WebLandingPage() {
     }
   }, [games, workspaces, activeWorkspaceId]);
 
-  const handleTogglePin = (e: React.MouseEvent, game: any) => {
+  const handleTogglePin = (game: any, e: React.MouseEvent) => {
     e.stopPropagation();
     const targetId = String(game.schema_id || game.id || '').toLowerCase();
     if (!targetId) return;
@@ -888,7 +907,10 @@ export default function WebLandingPage() {
     setPinnedIds(next);
   };
 
-  const navigateToGame = async (gameId: string) => {
+  const navigateToGame = async (gameId: string, item?: any) => {
+    const isExtWs =
+      item?.is_external_spoke === true ||
+      String(gameId || '').trim().toLowerCase().startsWith('ext_');
     setRecentTimestamps(recordWorkspaceLoaded(gameId));
     if (isDesktop()) {
       const isSameWorkspace =
@@ -903,20 +925,29 @@ export default function WebLandingPage() {
         );
         globalConfig.workspaces = healedWorkspaces;
 
-        const matchedGame = games.find(
-          (g: any) =>
-            String(g.schema_id || '').toLowerCase() ===
-              String(gameId || '').toLowerCase() ||
-            String(g.id || '').toLowerCase() ===
-              String(gameId || '').toLowerCase()
-        );
+        const matchedGame = isExtWs
+          ? item || externalWorkspaces.find((ex) => String(ex.id || '').toLowerCase() === String(gameId || '').toLowerCase())
+          : games.find(
+              (g: any) =>
+                String(g.schema_id || '').toLowerCase() ===
+                  String(gameId || '').toLowerCase() ||
+                String(g.id || '').toLowerCase() ===
+                  String(gameId || '').toLowerCase()
+            );
         const targetSchema = matchedGame?.schema_id || gameId;
-        let targetWs = findMatchingWorkspaceEntry(
-          { id: gameId, schema_id: targetSchema },
-          globalConfig.workspaces
-        );
-        const effectiveId =
-          targetWs?.id && !isPlaceholderWorkspaceKey(targetWs.id)
+        let targetWs = isExtWs
+          ? globalConfig.workspaces.find(
+              (w: any) =>
+                String(w?.id || '').trim().toLowerCase() ===
+                String(gameId || '').trim().toLowerCase()
+            )
+          : findMatchingWorkspaceEntry(
+              { id: gameId, schema_id: targetSchema },
+              globalConfig.workspaces
+            );
+        const effectiveId = isExtWs
+          ? String(gameId)
+          : targetWs?.id && !isPlaceholderWorkspaceKey(targetWs.id)
             ? targetWs.id
             : targetSchema || gameId;
         globalConfig.active_workspace_id = effectiveId;
@@ -931,12 +962,13 @@ export default function WebLandingPage() {
             live_path: '',
             mods_path: '',
             vault_path:
-              masterVault && !isPlaceholderWorkspaceKey(targetSchema)
-                ? `${masterVault}${sep}${targetSchema}`
+              masterVault && (!isPlaceholderWorkspaceKey(targetSchema) || isExtWs)
+                ? `${masterVault}${sep}${effectiveId}`
                 : '',
             master_vault_path: masterVault || '',
             supabase_url: matchedGame?.supabase_url || null,
             supabase_anon_key: matchedGame?.supabase_anon_key || null,
+            ...(isExtWs ? { is_external_spoke: true } : {}),
           };
           globalConfig.workspaces.push(targetWs);
         }
@@ -997,9 +1029,112 @@ export default function WebLandingPage() {
     return hay.includes(normalizedSearch);
   };
 
-  // Overview -> Active Workspaces: Up to 6 pinned workspaces, sorted by recently loaded
+  const openWorkspacesDirectory = (tab: 'partner' | 'external' = 'partner') => {
+    window.dispatchEvent(
+      new CustomEvent('sanctuary-open-workspace-panel', { detail: { tab } })
+    );
+  };
+
+  const openAddPartnerSpokePanel = () => {
+    window.dispatchEvent(new CustomEvent('sanctuary-open-add-partner-panel'));
+  };
+
+  const openExternalSpokeSetup = () => {
+    window.dispatchEvent(new CustomEvent('sanctuary-open-external-spoke-setup'));
+  };
+
+  const pinnedOrActivePartnerSix = sortWorkspacesList(
+    games.filter((g) => {
+      if (!matchesWorkspaceSearch(g)) return false;
+      const isSetup = isWorkspaceSetupConfigured(g, workspaces || [], activeWorkspaceId);
+      const isPinned = isWorkspacePinned(g, pinnedIds);
+      if (workspaceStatusFilter === 'active') return isSetup;
+      if (workspaceStatusFilter === 'inactive') return !isSetup;
+      if (workspaceStatusFilter === 'pinned') return isPinned;
+      return isPinned || isSetup;
+    }),
+    {
+      pinnedIds,
+      recentTimestamps,
+      workspaces: workspaces || [],
+      activeWorkspaceId,
+      sortBy: workspaceSortMode,
+      prioritizePinned: true,
+    }
+  ).slice(0, 6);
+
+  const pinnedExternalSix = sortWorkspacesList(
+    externalWorkspaces.filter((ext) => {
+      if (!matchesWorkspaceSearch(ext)) return false;
+      if (workspaceStatusFilter === 'pinned') return isWorkspacePinned(ext, pinnedIds);
+      return true;
+    }),
+    {
+      pinnedIds,
+      recentTimestamps,
+      workspaces: workspaces || [],
+      activeWorkspaceId,
+      sortBy: workspaceSortMode,
+      prioritizePinned: true,
+    }
+  ).slice(0, 6);
+
+  const partnerLeadAlertCard = (
+    <LiquidGlassAlertCard
+      key="ws_lead_partner_directory"
+      isAlertCard={true}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      tintedBorder={true}
+      stackActions={true}
+      actionVariant="warning"
+      icon={t('icon_handshake', 'handshake')}
+      badgeIcon={t('icon_public', 'public')}
+      badgeLabel={`${games.length} • ${t('landing_partners_tab', 'Partner Spokes')}`}
+      overline={t('landing_partners_tab', 'Partner Spokes')}
+      title={t('ws_partner_lead_title', 'Partner Spoke Directory')}
+      description={t(
+        'ws_partner_lead_desc',
+        'Mount an inactive partner game workspace or open the active directory to switch instances and pin up to 6 favorites.'
+      )}
+      actionLabel={t('ws_card_add_partner_title', 'Add Partner Spoke')}
+      actionIcon={t('icon_add', 'add')}
+      onAction={openAddPartnerSpokePanel}
+      secondaryActionLabel={t('ws_card_show_all_title', 'Show All Workspaces')}
+      secondaryActionIcon={t('icon_view_quilt', 'view_quilt')}
+      onSecondaryAction={() => openWorkspacesDirectory('partner')}
+    />
+  );
+
+  const externalLeadAlertCard = (
+    <LiquidGlassAlertCard
+      key="ws_lead_external_directory"
+      isAlertCard={true}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      tintedBorder={true}
+      stackActions={true}
+      actionVariant="warning"
+      icon={t('icon_hub', 'hub')}
+      badgeIcon={t('icon_public_off', 'public_off')}
+      badgeLabel={`${externalWorkspaces.length} • ${t('ext_badge_external', 'External')}`}
+      overline={t('ext_standalone_label', 'Standalone • Airgapped')}
+      title={t('ext_setup_panel_title', 'Connect External Spoke')}
+      description={t(
+        'ext_card_setup_desc',
+        'Link an independent or severed SANCTUARY-UPLINK:// community outside Keepers Core.'
+      )}
+      actionLabel={t('ext_connect_btn', 'Connect External')}
+      actionIcon={t('icon_add_link', 'add_link')}
+      onAction={openExternalSpokeSetup}
+      secondaryActionLabel={t('ext_show_all_title', 'Show All External')}
+      secondaryActionIcon={t('icon_hub', 'hub')}
+      onSecondaryAction={() => openWorkspacesDirectory('external')}
+    />
+  );
+
   const overviewPinnedWorkspaces = sortWorkspacesList(
-    games.filter((g) => isWorkspacePinned(g, pinnedIds)),
+    [...games, ...externalWorkspaces].filter((w) => isWorkspacePinned(w, pinnedIds)),
     {
       pinnedIds,
       recentTimestamps,
@@ -1010,38 +1145,11 @@ export default function WebLandingPage() {
     }
   ).slice(0, 6);
 
-  // Active Workspaces Tab: Filtered by search & status filter, separated into Active (Setup) on top and Inactive (Not Yet Setup) on bottom
-  const workspaceFilteredGames = games.filter((g) => {
-    if (!matchesWorkspaceSearch(g)) return false;
-    const isSetup = isWorkspaceSetupConfigured(
-      g,
-      workspaces || [],
-      activeWorkspaceId
-    );
-    const isPinned = isWorkspacePinned(g, pinnedIds);
-    if (workspaceStatusFilter === 'active') return isSetup;
-    if (workspaceStatusFilter === 'inactive') return !isSetup;
-    if (workspaceStatusFilter === 'pinned') return isPinned;
-    return true;
-  });
-
-  const activeSetupWorkspaces = sortWorkspacesList(
-    workspaceFilteredGames.filter((g) =>
-      isWorkspaceSetupConfigured(g, workspaces || [], activeWorkspaceId)
-    ),
-    {
-      pinnedIds,
-      recentTimestamps,
-      workspaces: workspaces || [],
-      activeWorkspaceId,
-      sortBy: workspaceSortMode,
-      prioritizePinned: true,
-    }
-  );
-
   const inactiveUnconfiguredWorkspaces = sortWorkspacesList(
-    workspaceFilteredGames.filter(
-      (g) => !isWorkspaceSetupConfigured(g, workspaces || [], activeWorkspaceId)
+    games.filter(
+      (g) =>
+        matchesWorkspaceSearch(g) &&
+        !isWorkspaceSetupConfigured(g, workspaces || [], activeWorkspaceId)
     ),
     {
       pinnedIds,
@@ -1426,21 +1534,15 @@ export default function WebLandingPage() {
                 <CommandScreenSectionHeading
                   title={t('landing_workspaces', 'Active Workspaces')}
                   icon={t('icon_public', 'public')}
-                  onBack={
-                    games.length > 0
-                      ? () => scrollToLandingSection('workspaces')
-                      : undefined
-                  }
+                  onBack={() => scrollToLandingSection('workspaces')}
                   rightSlot={
-                    games.length > 0 ? (
-                      <PanelHeaderGroup>
-                        <PanelHeaderButton
-                          icon={t('icon_arrow_forward', 'arrow_forward')}
-                          tooltip={`${t('all', 'All')} (${games.length})`}
-                          onClick={() => scrollToLandingSection('workspaces')}
-                        />
-                      </PanelHeaderGroup>
-                    ) : undefined
+                    <PanelHeaderGroup>
+                      <PanelHeaderButton
+                        icon={t('icon_arrow_forward', 'arrow_forward')}
+                        tooltip={t('landing_workspaces', 'Active Workspaces')}
+                        onClick={() => scrollToLandingSection('workspaces')}
+                      />
+                    </PanelHeaderGroup>
                   }
                 />
                 <div className="w-full">
@@ -1452,15 +1554,13 @@ export default function WebLandingPage() {
                     onNavigateToGame={navigateToGame}
                     pinnedIds={pinnedIds}
                     onTogglePin={handleTogglePin}
+                    compact={false}
                     gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6 w-full"
                     emptyIcon={t('icon_keep', 'keep')}
-                    emptyTitle={t(
-                      'workspace_no_pinned_overview',
-                      'No Pinned Workspaces'
-                    )}
+                    emptyTitle={t('ws_overview_no_pinned_title', 'No Pinned Workspaces')}
                     emptySubtitle={t(
-                      'workspace_no_pinned_overview_sub',
-                      'Pin up to 6 of your most used games in Active Workspaces to keep them here on Overview.'
+                      'ws_overview_no_pinned_sub',
+                      'Open Active Workspaces to pin your favorite communities to the Overview screen.'
                     )}
                   />
                 </div>
@@ -1592,58 +1692,64 @@ export default function WebLandingPage() {
           </CommandScreenBody>
         )}
 
-        {/* TAB 2: WORKSPACES (Separated: Active (Setup) on Top, Inactive (Not Yet Setup) on Bottom) */}
+        {/* TAB 2: WORKSPACES (Partner Spokes 4-per-row Grid + External Communities Grid Below) */}
         {activeLandingTab === 'workspaces' && (
           <div id="workspaces" className="w-full flex flex-col gap-10">
-            {workspaceStatusFilter !== 'inactive' && (
-              <section className="flex flex-col gap-6">
-                <CommandScreenSectionHeading
-                  title={t(
-                    'workspace_section_active_setup',
-                    'Active Workspaces (Setup)'
-                  )}
-                  icon={t('icon_check_circle', 'check_circle')}
+            <section className="flex flex-col gap-6">
+              <CommandScreenSectionHeading
+                title={t(
+                  'landing_partners_tab',
+                  'Partner Spokes'
+                )}
+                icon={t('icon_check_circle', 'check_circle')}
+              />
+              <div className="w-full">
+                <LandingWorkspaceGrid
+                  list={
+                    workspaceStatusFilter === 'inactive'
+                      ? inactiveUnconfiguredWorkspaces.slice(0, 6)
+                      : pinnedOrActivePartnerSix
+                  }
+                  loading={loading}
+                  activeWorkspaceId={activeWorkspaceId}
+                  workspaces={workspaces}
+                  onNavigateToGame={navigateToGame}
+                  pinnedIds={pinnedIds}
+                  onTogglePin={handleTogglePin}
+                  compact={true}
+                  leadCard={partnerLeadAlertCard}
+                  gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full"
+                  emptyIcon={t('icon_sports_esports', 'sports_esports')}
+                  emptyTitle={t('no_results', 'No matching items found.')}
                 />
-                <div className="w-full">
-                  <LandingWorkspaceGrid
-                    list={activeSetupWorkspaces}
-                    loading={loading}
-                    activeWorkspaceId={activeWorkspaceId}
-                    workspaces={workspaces}
-                    onNavigateToGame={navigateToGame}
-                    pinnedIds={pinnedIds}
-                    onTogglePin={handleTogglePin}
-                    emptyIcon={t('icon_sports_esports', 'sports_esports')}
-                    emptyTitle={t('no_results', 'No matching items found.')}
-                  />
-                </div>
-              </section>
-            )}
+              </div>
+            </section>
 
-            {workspaceStatusFilter !== 'active' && (
-              <section className="flex flex-col gap-6">
-                <CommandScreenSectionHeading
-                  title={t(
-                    'workspace_section_inactive_unconfigured',
-                    'Inactive Workspaces (Not Yet Setup)'
-                  )}
-                  icon={t('icon_public', 'public')}
+            <section className="flex flex-col gap-6">
+              <CommandScreenSectionHeading
+                title={t(
+                  'workspace_section_external',
+                  'External & Standalone Communities'
+                )}
+                icon={t('icon_hub', 'hub')}
+              />
+              <div className="w-full">
+                <LandingWorkspaceGrid
+                  list={pinnedExternalSix}
+                  loading={false}
+                  activeWorkspaceId={activeWorkspaceId}
+                  workspaces={workspaces}
+                  onNavigateToGame={navigateToGame}
+                  pinnedIds={pinnedIds}
+                  onTogglePin={handleTogglePin}
+                  compact={true}
+                  leadCard={externalLeadAlertCard}
+                  gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full"
+                  emptyIcon={t('icon_hub', 'hub')}
+                  emptyTitle={t('ext_none_connected', 'No external standalone communities connected.')}
                 />
-                <div className="w-full">
-                  <LandingWorkspaceGrid
-                    list={inactiveUnconfiguredWorkspaces}
-                    loading={loading}
-                    activeWorkspaceId={activeWorkspaceId}
-                    workspaces={workspaces}
-                    onNavigateToGame={navigateToGame}
-                    pinnedIds={pinnedIds}
-                    onTogglePin={handleTogglePin}
-                    emptyIcon={t('icon_public_off', 'public_off')}
-                    emptyTitle={t('no_results', 'No matching items found.')}
-                  />
-                </div>
-              </section>
-            )}
+              </div>
+            </section>
           </div>
         )}
 

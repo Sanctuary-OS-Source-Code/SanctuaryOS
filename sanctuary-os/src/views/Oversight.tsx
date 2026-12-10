@@ -1,6 +1,7 @@
 import React, { useState, Suspense } from 'react';
 import { useLexicon } from '../LexiconContext';
 import { useStore } from '../store';
+import { canAccessOversightTab } from '../utils/roleScopes';
 import { ViewHeader, HoverTabDrawer, VerticalTabButton, SidebarFooterButton } from '../shared';
 import { FileVerificationSidePanel } from '../side-panels/ArchitectSidePanels';
 import ComplianceManualFlagSidePanel from '../side-panels/ComplianceManualFlagSidePanel';
@@ -35,6 +36,14 @@ export default function Oversight({ userRole: _userRole, activeGameSchema: _acti
     const { t } = useLexicon();
     const activeTab = useStore((state) => state.oversightActiveTab);
     const setActiveTab = useStore((state) => state.setOversightActiveTab);
+    const userRole = useStore((state) => state.userRole);
+    const userRoleScopes = useStore((state) => state.userRoleScopes);
+
+    React.useEffect(() => {
+        if (!canAccessOversightTab(userRole, userRoleScopes, activeTab)) {
+            setActiveTab("command_center");
+        }
+    }, [userRole, userRoleScopes, activeTab, setActiveTab]);
     const [defconOpen, setDefconOpen] = useState(false);
     const [complianceFilter, setComplianceFilter] = useState("overview");
     const [viewingPost, setViewingPost] = useState<any | null>(null);
@@ -91,18 +100,18 @@ export default function Oversight({ userRole: _userRole, activeGameSchema: _acti
                         </>
                     }
                 >
-                    <VerticalTabButton id="command_center" icon={t("icon_desktop_windows", "desktop_windows")} label={t("wf_tab_command", "Command")} activeTab={activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="oversight_comms" icon={t("icon_satellite_alt", "satellite_alt")} label={t("wf_tab_dispatch", "Dispatch")} activeTab={activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="identities" icon={t("icon_group", "group")} label={t("tab_identities", "Identity")} activeTab={activeTab === "linker" ? "identities" : activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="compliance" icon={t("icon_policy", "policy")} label={t("tab_compliance", "Compliance")} activeTab={activeTab} setTab={setActiveTab} />
+                    {canAccessOversightTab(userRole, userRoleScopes, "command_center") && <VerticalTabButton id="command_center" icon={t("icon_desktop_windows", "desktop_windows")} label={t("wf_tab_command", "Command")} activeTab={activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "oversight_comms") && <VerticalTabButton id="oversight_comms" icon={t("icon_satellite_alt", "satellite_alt")} label={t("wf_tab_dispatch", "Dispatch")} activeTab={activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "identities") && <VerticalTabButton id="identities" icon={t("icon_group", "group")} label={t("tab_identities", "Identity")} activeTab={activeTab === "linker" ? "identities" : activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "compliance") && <VerticalTabButton id="compliance" icon={t("icon_policy", "policy")} label={t("tab_compliance", "Compliance")} activeTab={activeTab} setTab={setActiveTab} />}
 
-                    <VerticalTabButton id="malware_oversight" icon={t("icon_coronavirus", "coronavirus")} label={t("rating_malware", "Malware")} activeTab={activeTab === "oversight_reports" ? "malware_oversight" : activeTab} setTab={(id: string) => { setComplianceFilter('overview'); setActiveTab(id); }} />
-                    <VerticalTabButton id="reports" icon={t("icon_flag", "flag")} label={t("stat_bugs", "Reports")} activeTab={activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="sanctuary_tickets" icon={t("icon_local_activity", "local_activity")} label={t("wf_tab_tickets", "Support")} activeTab={activeTab === "support_settings" ? "sanctuary_tickets" : activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="mass_update" icon={t("icon_dynamic_feed", "dynamic_feed")} label={t("tab_mass_update", "Mass Update")} activeTab={activeTab} setTab={setActiveTab} />
-                    <VerticalTabButton id="game_versions" icon={t("icon_settings", "settings")} label={t("tab_game_versions", "Management")} activeTab={activeTab} setTab={setActiveTab} />
+                    {canAccessOversightTab(userRole, userRoleScopes, "malware_oversight") && <VerticalTabButton id="malware_oversight" icon={t("icon_coronavirus", "coronavirus")} label={t("rating_malware", "Malware")} activeTab={activeTab === "oversight_reports" ? "malware_oversight" : activeTab} setTab={(id: string) => { setComplianceFilter('overview'); setActiveTab(id); }} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "reports") && <VerticalTabButton id="reports" icon={t("icon_flag", "flag")} label={t("stat_bugs", "Reports")} activeTab={activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "sanctuary_tickets") && <VerticalTabButton id="sanctuary_tickets" icon={t("icon_local_activity", "local_activity")} label={t("wf_tab_tickets", "Support")} activeTab={activeTab === "support_settings" ? "sanctuary_tickets" : activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "mass_update") && <VerticalTabButton id="mass_update" icon={t("icon_dynamic_feed", "dynamic_feed")} label={t("tab_mass_update", "Mass Update")} activeTab={activeTab} setTab={setActiveTab} />}
+                    {canAccessOversightTab(userRole, userRoleScopes, "game_versions") && <VerticalTabButton id="game_versions" icon={t("icon_settings", "settings")} label={t("tab_game_versions", "Management")} activeTab={activeTab} setTab={setActiveTab} />}
 
-                    <VerticalTabButton id="audit_logs" icon={t("icon_history", "history")} label={t("tab_audit", "Logs")} activeTab={activeTab} setTab={setActiveTab} />
+                    {canAccessOversightTab(userRole, userRoleScopes, "audit_logs") && <VerticalTabButton id="audit_logs" icon={t("icon_history", "history")} label={t("tab_audit", "Logs")} activeTab={activeTab} setTab={setActiveTab} />}
                 </HoverTabDrawer>
             </div>
 

@@ -6,6 +6,7 @@ import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEdit
 import { ArchitectCommandScreen } from "../hub-components/command-screens/ArchitectCommandScreen";
 import { FileVerificationSidePanel } from "../side-panels/ArchitectSidePanels";
 import { useStore } from "../store";
+import { canAccessArchitectTab } from "../utils/roleScopes";
 
 const MasonPostViewer = React.lazy(() => import("../side-panels/MasonPostViewer"));
 const ArchitectSupportTickets = React.lazy(() => import("../hub-components/ArchitectSupportTickets"));
@@ -33,6 +34,8 @@ export default function ArchitectHub({ userRole: _userRole, equipPlaySet: _equip
   const { t } = useLexicon();
   const activeTab = useStore((state) => state.architectActiveTab);
   const setActiveTab = useStore((state) => state.setArchitectActiveTab);
+  const userRole = useStore((state) => state.userRole);
+  const userRoleScopes = useStore((state) => state.userRoleScopes);
   const [isVerifyPanelOpen, setIsVerifyPanelOpen] = useState(false);
 
   const [registrySearch, setRegistrySearch] = useState("");
@@ -60,8 +63,10 @@ export default function ArchitectHub({ userRole: _userRole, equipPlaySet: _equip
   useEffect(() => {
     if (activeTab === "protocols" || activeTab === "structure" || activeTab === "matrix") {
       setActiveTab("registry");
+    } else if (!canAccessArchitectTab(userRole, userRoleScopes, activeTab)) {
+      setActiveTab("command_center");
     }
-  }, [activeTab, setActiveTab]);
+  }, [activeTab, setActiveTab, userRole, userRoleScopes]);
 
   const handleNavigate = (tab: string, search: string = "", targetMod: any = null) => {
     const resolvedTab = tab === "protocols" || tab === "structure" || tab === "matrix" ? "registry" : tab;
@@ -112,69 +117,69 @@ export default function ArchitectHub({ userRole: _userRole, equipPlaySet: _equip
             />
           }
         >
-          <VerticalTabButton
+          {canAccessArchitectTab(userRole, userRoleScopes, "command_center") && <VerticalTabButton
             id="command_center"
             icon={t("icon_desktop_windows", "desktop_windows")}
             label={t("wf_tab_command", "Command")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "registry") && <VerticalTabButton
             id="registry"
             icon={t("icon_inventory_2", "inventory_2")}
             label={t("term_mods", "Mods")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "queue") && <VerticalTabButton
             id="queue"
             icon={t("icon_search", "search")}
             label={t("tab_queue", "Scanner")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "lab") && <VerticalTabButton
             id="lab"
             icon={t("icon_monitor_heart", "monitor_heart")}
             label={t("tab_diagnostics", "Diagnostics")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "collections") && <VerticalTabButton
             id="collections"
             icon={t("icon_collections_bookmark", "collections_bookmark")}
             label={t("tab_cc", "Collections")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "mason_queue") && <VerticalTabButton
             id="mason_queue"
             icon={t("icon_construction", "construction")}
             label={t("mason", "{Mason}")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "template_oversight") && <VerticalTabButton
             id="template_oversight"
             icon={t("icon_data_object", "data_object")}
             label={t("ql_templates", "Templates")}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "nexus_reports") && <VerticalTabButton
             id="nexus_reports"
             icon={t("icon_flag", "flag")}
             label={t("stat_bugs", "Reports")?.replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
-          <VerticalTabButton
+          />}
+          {canAccessArchitectTab(userRole, userRoleScopes, "support_tickets") && <VerticalTabButton
             id="support_tickets"
             icon={t("icon_local_activity", "local_activity")}
             label={t("wf_tab_tickets", "Support").replace(/^[^\w]*/, "").trim()}
             activeTab={activeTab}
             setTab={setActiveTab}
-          />
+          />}
         </HoverTabDrawer>
       </div>
 

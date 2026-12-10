@@ -2,6 +2,7 @@ import { isPermissionGranted, sendNotification } from '@tauri-apps/plugin-notifi
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from './envUtils';
 import { getSpokeClientById, hasValidSpokeHttpUrl, supabaseAuth } from '../supabase';
+import { isGameVisibleToClient, resolveEffectiveLaunchStage } from './roleScopes';
 import { useStore } from '../store';
 import {
   type EncryptedNotificationSyncPayload,
@@ -840,7 +841,8 @@ export async function getAvailableSpokeWorkspaces(
       if (!schemaId || schemaId === 'default_workspace') return;
       const hasInvalidSpokeCreds =
         typeof w?.supabase_url === 'string' && !hasValidSpokeHttpUrl(w);
-      if ((w?.is_keepers_only === true && !isKeeper) || hasInvalidSpokeCreds) {
+      const wsStage = resolveEffectiveLaunchStage(w);
+      if (((wsStage === 'keepers_only' || wsStage === 'hidden') && !isKeeper) || hasInvalidSpokeCreds) {
         blockedSchemaKeys.add(schemaId.toLowerCase());
         return;
       }
@@ -861,14 +863,13 @@ export async function getAvailableSpokeWorkspaces(
     try {
       const { data } = await supabaseAuth
         .from('sanctuary_games')
-        .select('id, name, schema_id, icon, supabase_url, supabase_anon_key, is_active, is_keepers_only');
+        .select('id, name, schema_id, icon, supabase_url, supabase_anon_key, is_active, is_keepers_only, launch_stage');
       if (Array.isArray(data)) {
         data.forEach((g: any) => {
           const invalidEndpoint = !hasValidSpokeHttpUrl(g);
           if (
             g &&
-            (g.is_active === false ||
-              (g.is_keepers_only === true && !isKeeper) ||
+            (!isGameVisibleToClient(g, isKeeper) ||
               invalidEndpoint)
           ) {
             if (g.schema_id) {
@@ -888,8 +889,7 @@ export async function getAvailableSpokeWorkspaces(
             (g: any) =>
               g?.schema_id &&
               g.schema_id !== 'default_workspace' &&
-              g.is_active !== false &&
-              (isKeeper || g.is_keepers_only !== true) &&
+              isGameVisibleToClient(g, isKeeper) &&
               hasValidSpokeHttpUrl(g)
           )
           .map((g: any) => ({

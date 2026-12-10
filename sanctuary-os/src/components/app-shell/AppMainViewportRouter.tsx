@@ -18,6 +18,7 @@ import CommandCenter from "../../views/CommandCenter";
 import { DevBuildClearanceGate } from "../DevBuildClearanceGate";
 import { ElevatedPasskeyGate, CompanionPasskeyHandshakeApprover } from "../ElevatedPasskeyGate";
 import { getCitizenSecurityPolicy } from "../../utils/passkeyUtils";
+import { isStandaloneOrExternalActive } from "../../supabase";
 import Vault from "../../views/Vault";
 import { GlobalCommandPalette } from '../../side-panels/GlobalCommandPalette';
 import { createPortal } from "react-dom";
@@ -563,7 +564,7 @@ export function AppMainViewportRouter({
                       {view === "MasonHub" &&
                         !!session && <MasonHub key={activeWorkspaceId || 'no-workspace'} sandboxMod={activeSandboxMod} clearSandboxMod={() => setActiveSandboxMod(null)} vaultPath={vaultPath} handleOpenMasonProfile={handleOpenMasonProfile} />}
                       {view === "ArchitectHub" &&
-                        ["architect", "oversight", "wayfinder", "admin"].includes(
+                        ["architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(
                           userRole,
                         ) && (
                           <ErrorBoundary moduleName="Architect Hub">
@@ -589,6 +590,7 @@ export function AppMainViewportRouter({
                           </ErrorBoundary>
                         )}
                       {view === "KeepersCore" &&
+                        !isStandaloneOrExternalActive() &&
                         ["core_dev", "admin", "keeper"].includes(osRole) && (
                           <ErrorBoundary moduleName="Keepers Core">
                             <ElevatedPasskeyGate requirePasskey={true} roleLabelKey="passkey_gate_role_keeper" roleLabelFallback="Keeper">

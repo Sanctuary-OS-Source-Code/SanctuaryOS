@@ -2,6 +2,11 @@ import { HoverTooltip, VAULT_CHIP_CLASS } from "../../shared";
 import { UniversalCard } from "../../components/universal/UniversalCard";
 import { openSanctuaryContextMenu } from "../../shared-components/ContextMenu";
 import { CANONICAL_DIRECTIVES } from "../../utils/directivesSync";
+import {
+  normalizeSchemaSlot,
+  normalizeTestMinRole,
+  type SchemaSlot,
+} from "../../utils/schemaChannel";
 
 export function useWayfinderOverviewCards({
   t,
@@ -32,6 +37,8 @@ export function useWayfinderOverviewCards({
   handleRenameSubmit,
   handleCopyUplinkBundle,
   handleCopySpokeSql,
+  handleQuickSetSchemaSlot,
+  onOpenSchemaChannelsPanel,
 }: any) {
   const renderSpokeSetupCard = () => {
     const isConnected = Boolean(activeWs?.supabase_url || uplinkUrl);
@@ -568,6 +575,23 @@ export function useWayfinderOverviewCards({
       Boolean(file.hasUnsavedDraft) ||
       openFiles.some((f: any) => f.path === file.path && f.content !== f.originalContent);
     const displayTitle = file.displayTitle || file.name.replace(/\.json$/i, "");
+    const fileIdNorm = String(file.name || "").replace(/\.json$/i, "").trim().toLowerCase();
+    const liveKeyNorm = String(activeWs?.schema_id || activeWorkspaceId || "").trim().toLowerCase();
+    const slot: SchemaSlot = normalizeSchemaSlot(
+      file.schema_slot,
+      liveKeyNorm && fileIdNorm === liveKeyNorm ? "live" : "draft"
+    );
+    const minRole = normalizeTestMinRole(file.test_min_role);
+    const minRoleBadgeLabel =
+      minRole === "wayfinder"
+        ? t("schema_role_wayfinder_short", "Wayfinders Only")
+        : minRole === "oversight"
+          ? t("schema_role_oversight_short", "Oversight+")
+          : minRole === "architect"
+            ? t("schema_role_architect_short", "Architect+")
+            : minRole === "mason"
+              ? t("schema_role_mason_short", "{Mason}+")
+              : t("schema_role_citizen_short", "Public Beta");
     const updatedDateStr = file.updated_at
       ? new Date(file.updated_at).toLocaleDateString()
       : undefined;
@@ -593,6 +617,43 @@ export function useWayfinderOverviewCards({
               icon: t("icon_code", "code"),
               onClick: () => openFile(file),
             },
+            ...(handleQuickSetSchemaSlot
+              ? [
+                  ...(slot !== "test"
+                    ? [
+                        {
+                          label: t("schema_ctx_flag_test", "Flag as Test (Beta) Schema"),
+                          icon: t("icon_science", "science"),
+                          onClick: () => handleQuickSetSchemaSlot(file, "test"),
+                        },
+                      ]
+                    : [
+                        {
+                          label: t("schema_ctx_unflag_test", "Unflag Test (Move to Draft)"),
+                          icon: t("icon_layers_clear", "layers_clear"),
+                          onClick: () => handleQuickSetSchemaSlot(file, "draft"),
+                        },
+                      ]),
+                  ...(slot !== "live"
+                    ? [
+                        {
+                          label: t("schema_ctx_promote_live", "Promote to Live (Stable) Schema"),
+                          icon: t("icon_verified", "verified"),
+                          onClick: () => handleQuickSetSchemaSlot(file, "live"),
+                        },
+                      ]
+                    : []),
+                ]
+              : []),
+            ...(onOpenSchemaChannelsPanel
+              ? [
+                  {
+                    label: t("schema_ctx_configure_channels", "Configure Channels & Access"),
+                    icon: t("icon_tune", "tune"),
+                    onClick: () => onOpenSchemaChannelsPanel(),
+                  },
+                ]
+              : []),
             {
               divider: true,
               label: t("copy_title", "Copy Title"),
@@ -603,7 +664,45 @@ export function useWayfinderOverviewCards({
         }}
         icon={t("icon_data_object", "data_object")}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[85%] z-30 pointer-events-none">
+            {slot === "live" && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                  {t("icon_verified", "verified")}
+                </span>
+                <span className="text-[var(--success)]">
+                  {t("schema_slot_live_chip", "Live • Stable")}
+                </span>
+              </div>
+            )}
+            {slot === "test" && (
+              <>
+                <div className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    {t("icon_science", "science")}
+                  </span>
+                  <span className="text-[var(--warning)]">
+                    {t("schema_slot_test_chip", "Test • Beta")}
+                  </span>
+                </div>
+                <div className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    {t("icon_shield_person", "shield_person")}
+                  </span>
+                  <span className="text-[var(--warning)]">{minRoleBadgeLabel}</span>
+                </div>
+              </>
+            )}
+            {slot === "draft" && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                  {t("icon_draft", "draft")}
+                </span>
+                <span className="text-[var(--subtext)]">
+                  {t("draft", "Draft")}
+                </span>
+              </div>
+            )}
             <div className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] ${

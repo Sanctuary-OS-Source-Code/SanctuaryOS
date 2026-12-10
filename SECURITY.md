@@ -6,10 +6,10 @@ Security fixes, cryptographic updates, and **Bytecode Hound** engine hardening a
 
 | Version / Branch | Support Status | Notes |
 | --- | --- | --- |
-| `0.6.0-Dev.15+` (`main`) | Active Security Support | Receives immediate patches across Tauri/Rust, React, SQL schemas, and `game-gateway`. |
+| `0.6.0-Dev.16+` (`main`) | Active Security Support | Receives immediate patches across Tauri/Rust, React, SQL schemas, and `game-gateway`. |
 | `0.7.0` Beta (Planned) | Upcoming Security Support | Will inherit full security telemetry controls and signed multi-OS builds. |
 | `1.0.0` GA (Planned) | Long-Term Security Support | Full reproducible Authenticode, notarized macOS, and GPG-signed Linux releases. |
-| `< 0.6.0` Legacy Builds | End of Life (Unsupported) | Upgrade to `0.6.0-Dev.15+` immediately. |
+| `< 0.6.0` Legacy Builds | End of Life (Unsupported) | Upgrade to `0.6.0-Dev.16+` immediately. |
 
 ## 2. Reporting a Vulnerability Privately
 
@@ -32,11 +32,11 @@ Include in your report:
 ## 3. Security Scope & Architecture Model
 
 Primary in-scope security boundaries include:
-- **Zero-Knowledge Auth & Passkeys:** `600,000`-iteration client `PBKDF2-HMAC-SHA256` email/password blinding, WebAuthn FIDO2 passkey assertion/registration verification (`webauthnCbor.ts`), and JWT verification in `game-gateway`.
-- **Split-Custody Spoke Credentials:** `HKDF-SHA256` + `AES-256-GCM` bound-AAD encryption guarding `spk_gw_*` Spoke Gateway Tokens inside `sanctuary_internal.spoke_credentials`.
-- **Rust Filesystem & Intake Sandboxing:** Path traversal guards (`is_safe_user_file_path`), bounded streaming decompression caps (`32 GiB` single entry / `64 GiB` total / `250,000` entries), SSRF URL filtering on direct downloads and schema pulls, and native BSDiff/xdelta binary patch bounds.
+- **Zero-Knowledge Auth, FIDO2 Passkeys & CNSA 1.0 Cross-Device Handshake:** `600,000`-iteration client `PBKDF2-HMAC-SHA256` email/password blinding, WebAuthn FIDO2 passkey verification (`ES256`, `ES384`, `ES512`, `RS256`, `RS384`, `RS512` across COSE and JWKS in `webauthnCbor.ts` / `rateLimitAndAuth.ts`), server-enforced Passkey session clearance (`assertServerPasskeyClearance` + single-use `last_passkey_sig_hash`), and phishing-proof **ECDH P-384 + HKDF-SHA-384 + AES-256-GCM Cross-Device Sign-In** (`QR + 6-Digit Rig Code` hardened with Same-Network Subnet Proximity HMAC binding and 1-strike 2-digit server reverse number matching).
+- **Split-Custody Spoke Credentials & External Airgap Isolation:** `HKDF-SHA256` + `AES-256-GCM` bound-AAD encryption guarding `spk_gw_*` Spoke Gateway Tokens inside `sanctuary_internal.spoke_credentials`, plus **Standalone Airgap Mode** (`sanctuary_external_spokes_v1` with `HKDF-SHA-384` origin-isolated sovereign login and persistent `EXTERNAL • UNVERIFIED SERVER` UI shields) isolating third-party external communities from Keepers Core tables and credentials.
+- **Rust Filesystem, Save-Locking & Transport Hardening:** Case-preserving path traversal guards (`is_safe_user_file_path`, `resolve_case_insensitive_path`), externalized per-Blueprint save-slot isolation (`blueprint_saves.rs` outside live user-data folders), bounded streaming decompression caps (`32 GiB` single entry / `64 GiB` total / `250,000` entries), SSRF URL filtering, TLS 1.2+ minimum transport enforcement across all `reqwest` clients, `SHA-256` path/content hashing (zero `md5`), and native BSDiff/xdelta binary patch bounds.
 - **Bytecode Hound (`Tier 6 Malware`):** Heuristic stream/bytecode inspection, anti-masquerade terminal extension normalization, **Zero-Choice Lockdown** isolation, and Citizen-signed zero-fill **Secure Shred**.
-- **Database Row-Level Security (RLS) & Gateway Authorization:** Non-permissive Postgres RLS across `schema.sql` (`61` tables) and `schema_os.sql` (`28` tables), privilege escalation blocks, and rate limiting.
+- **Database Row-Level Security (RLS), Scoped Staff Clearances & Gateway Authorization:** Non-permissive Postgres RLS across `schema.sql` (`62` tables) and `schema_os.sql` (`31` tables), domain-scoped `profiles.role_scopes` & `spoke_onboarding_staff` pre-launch gates, privilege escalation blocks, and sliding-window rate limiting.
 
 ### Out of Scope
 - Moderation disputes or **Tier `1–5`** content classifications within independent Partner Spokes (handled by the Spoke's Architect/Oversight/Wayfinder team; see [Moderation Appeals SOP](./Docs/moderation_appeals_and_remediation_sop.md)).

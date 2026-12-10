@@ -1261,10 +1261,11 @@ export default function Blueprints({
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-12">
             {!vaultSearchQuery.trim() && !isDraftingSet && (
               <LiquidGlassAlertCard
-                isAlertCard={false}
+                isAlertCard={true}
+                tintedBorder={true}
                 icon={t("icon_add_circle", "add_circle")}
-                accentVar="var(--accent)"
-                iconColorClass="text-[var(--accent)]"
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
                 badgeIcon={t("icon_map", "map")}
                 badgeLabel={t("playsets_title", "{Blueprints}")}
                 overline={t("playsets_title", "{Blueprints}")}

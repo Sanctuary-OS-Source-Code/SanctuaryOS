@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
-import { supabase, setRuntimeUplinkBundle } from "../supabase";
+import { supabase, getCompiledForkOverlay, setRuntimeUplinkBundle } from "../supabase";
+import { upsertExternalWorkspaceFromBundle } from "../utils/externalWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import { ModData } from "../shared";
 import { isDesktop } from "../utils/envUtils";
@@ -197,14 +198,38 @@ export function useAppEdgeAndNetworkSync({
             confirmIcon: t("icon_hub", "hub"),
             cancelText: t("cancel", "Cancel"),
             action: async () => {
-              if (setRuntimeUplinkBundle(parsedAction.rawUri)) {
-                window.location.reload();
+              if (getCompiledForkOverlay()?.uplinkBundle) {
+                if (setRuntimeUplinkBundle(parsedAction.rawUri)) {
+                  window.location.reload();
+                }
+              } else {
+                const created = upsertExternalWorkspaceFromBundle(parsedAction.rawUri, {
+                  confirmProvenance: true,
+                });
+                if (created) {
+                  localStorage.setItem("sanctuary_last_active_workspace", created.id);
+                  localStorage.setItem("sanctuary_active_workspace", created.id);
+                  useStore.getState().setActiveWorkspaceId(created.id);
+                  window.location.reload();
+                }
               }
             },
           });
         } else if (parsedAction.kind === "uplink_immediate") {
-          if (setRuntimeUplinkBundle(parsedAction.uplinkBundle)) {
-            window.location.reload();
+          if (getCompiledForkOverlay()?.uplinkBundle) {
+            if (setRuntimeUplinkBundle(parsedAction.uplinkBundle)) {
+              window.location.reload();
+            }
+          } else {
+            const created = upsertExternalWorkspaceFromBundle(parsedAction.uplinkBundle, {
+              confirmProvenance: true,
+            });
+            if (created) {
+              localStorage.setItem("sanctuary_last_active_workspace", created.id);
+              localStorage.setItem("sanctuary_active_workspace", created.id);
+              useStore.getState().setActiveWorkspaceId(created.id);
+              window.location.reload();
+            }
           }
         } else if (parsedAction.kind === "direct_https_install") {
           enqueueDirectUrlInstall(

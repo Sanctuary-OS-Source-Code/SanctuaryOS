@@ -2,11 +2,13 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useLexicon } from "./LexiconContext";
+import { canAccessArchitectTab, canAccessOversightTab } from "./utils/roleScopes";
 import { useStore } from './store';
 import { useModalStore } from './store/modalStore';
 import { isDesktop } from "./utils/envUtils";
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from "./utils/routingUtils";
 import { openSanctuaryLogin } from "./AuthWrapper";
+import { isStandaloneOrExternalActive } from "./supabase";
 
 function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, isAccent = false, badge = 0, setHoveredTooltip }: any) {
   const isActive = active;
@@ -77,6 +79,7 @@ export function Sidebar({
     view,
     setView,
     userRole,
+    userRoleScopes,
     osRole,
     defconLevel,
     isPatchDetected,
@@ -101,6 +104,7 @@ export function Sidebar({
       view: state.view,
       setView: state.setView,
       userRole: state.userRole,
+      userRoleScopes: state.userRoleScopes,
       osRole: state.osRole,
       defconLevel: state.defconLevel,
       isPatchDetected: state.isPatchDetected,
@@ -524,7 +528,7 @@ export function Sidebar({
                     </div>
                   )}</div>
               )}
-              {session && !(!isDesktop() && isRootDomain()) && schemaFeatures.has_cc && ["architect", "oversight", "wayfinder", "admin"].includes(userRole) && (
+              {session && !(!isDesktop() && isRootDomain()) && schemaFeatures.has_cc && ["architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(userRole) && (
                 <div className={`mt-3 mb-1 pt-3 relative ${isSidebarCollapsed ? 'px-0' : ''}`}>
                   <div className="absolute top-0 inset-x-4 h-px bg-gradient-to-r from-[color-mix(in_srgb,var(--text)_5%,transparent)] via-[color-mix(in_srgb,var(--text)_15%,transparent)] to-transparent" />
                   {!isSidebarCollapsed && (
@@ -546,15 +550,15 @@ export function Sidebar({
                   />
                   {view === "ArchitectHub" && !isSidebarCollapsed && (
                     <div className="flex flex-col gap-0.5 mt-1.5 ml-3 pl-2 border-l border-[color-mix(in_srgb,var(--sidebartext)_10%,transparent)]">
-                      <NavButton active={architectActiveTab === "command_center"} onClick={() => setArchitectActiveTab("command_center")} icon={t("icon_desktop_windows", "desktop_windows") as string} label={t("wf_tab_command", "Command")?.replace(/^[^\w]*/, '').trim() || "Command Center"} isCollapsed={false} isAccent={architectActiveTab === "command_center"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "queue"} onClick={() => setArchitectActiveTab("queue")} icon={t("icon_search", "search") as string} label={t("tab_queue", "Scanner")?.replace(/^[^\w]*/, '').trim() || "Queue"} isCollapsed={false} isAccent={architectActiveTab === "queue"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "mason_queue"} onClick={() => setArchitectActiveTab("mason_queue")} icon={t("icon_construction", "construction") as string} label={t("mason", "{Mason}")?.replace(/^[^\w]*/, '').trim() || "Mason"} isCollapsed={false} isAccent={architectActiveTab === "mason_queue"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "registry"} onClick={() => setArchitectActiveTab("registry")} icon={t("icon_inventory_2", "inventory_2") as string} label={t("term_mods", "Mods")?.replace(/^[^\w]*/, '').trim() || "Artifacts"} isCollapsed={false} isAccent={architectActiveTab === "registry"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "collections"} onClick={() => setArchitectActiveTab("collections")} icon={t("icon_collections_bookmark", "collections_bookmark") as string} label={t("tab_cc", "Collections")?.replace(/^[^\w]*/, '').trim() || "Collections"} isCollapsed={false} isAccent={architectActiveTab === "collections"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "lab"} onClick={() => setArchitectActiveTab("lab")} icon={t("icon_monitor_heart", "monitor_heart") as string} label={t("tab_diagnostics", "Diagnostics")?.replace(/^[^\w]*/, '').trim() || "Diagnostics"} isCollapsed={false} isAccent={architectActiveTab === "lab"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "template_oversight"} onClick={() => setArchitectActiveTab("template_oversight")} icon={t("icon_data_object", "data_object") as string} label={t("ql_templates", "Templates")?.replace(/^[^\w]*/, '').trim() || "Templates"} isCollapsed={false} isAccent={architectActiveTab === "template_oversight"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "nexus_reports"} onClick={() => setArchitectActiveTab("nexus_reports")} icon={t("icon_flag", "flag") as string} label={t("stat_bugs", "Reports")?.replace(/^[^\w]*/, '').trim() || "Reports"} isCollapsed={false} isAccent={architectActiveTab === "nexus_reports"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={architectActiveTab === "support_tickets"} onClick={() => setArchitectActiveTab("support_tickets")} icon={t("icon_local_activity", "local_activity") as string} label={t("wf_tab_tickets", "Support")?.replace(/^[^\w]*/, '').trim() || "Support"} isCollapsed={false} isAccent={architectActiveTab === "support_tickets"} setHoveredTooltip={setHoveredTooltip} />
+                      {canAccessArchitectTab(userRole, userRoleScopes, "command_center") && <NavButton active={architectActiveTab === "command_center"} onClick={() => setArchitectActiveTab("command_center")} icon={t("icon_desktop_windows", "desktop_windows") as string} label={t("wf_tab_command", "Command")?.replace(/^[^\w]*/, '').trim() || "Command Center"} isCollapsed={false} isAccent={architectActiveTab === "command_center"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "queue") && <NavButton active={architectActiveTab === "queue"} onClick={() => setArchitectActiveTab("queue")} icon={t("icon_search", "search") as string} label={t("tab_queue", "Scanner")?.replace(/^[^\w]*/, '').trim() || "Queue"} isCollapsed={false} isAccent={architectActiveTab === "queue"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "mason_queue") && <NavButton active={architectActiveTab === "mason_queue"} onClick={() => setArchitectActiveTab("mason_queue")} icon={t("icon_construction", "construction") as string} label={t("mason", "{Mason}")?.replace(/^[^\w]*/, '').trim() || "Mason"} isCollapsed={false} isAccent={architectActiveTab === "mason_queue"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "registry") && <NavButton active={architectActiveTab === "registry"} onClick={() => setArchitectActiveTab("registry")} icon={t("icon_inventory_2", "inventory_2") as string} label={t("term_mods", "Mods")?.replace(/^[^\w]*/, '').trim() || "Artifacts"} isCollapsed={false} isAccent={architectActiveTab === "registry"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "collections") && <NavButton active={architectActiveTab === "collections"} onClick={() => setArchitectActiveTab("collections")} icon={t("icon_collections_bookmark", "collections_bookmark") as string} label={t("tab_cc", "Collections")?.replace(/^[^\w]*/, '').trim() || "Collections"} isCollapsed={false} isAccent={architectActiveTab === "collections"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "lab") && <NavButton active={architectActiveTab === "lab"} onClick={() => setArchitectActiveTab("lab")} icon={t("icon_monitor_heart", "monitor_heart") as string} label={t("tab_diagnostics", "Diagnostics")?.replace(/^[^\w]*/, '').trim() || "Diagnostics"} isCollapsed={false} isAccent={architectActiveTab === "lab"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "template_oversight") && <NavButton active={architectActiveTab === "template_oversight"} onClick={() => setArchitectActiveTab("template_oversight")} icon={t("icon_data_object", "data_object") as string} label={t("ql_templates", "Templates")?.replace(/^[^\w]*/, '').trim() || "Templates"} isCollapsed={false} isAccent={architectActiveTab === "template_oversight"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "nexus_reports") && <NavButton active={architectActiveTab === "nexus_reports"} onClick={() => setArchitectActiveTab("nexus_reports")} icon={t("icon_flag", "flag") as string} label={t("stat_bugs", "Reports")?.replace(/^[^\w]*/, '').trim() || "Reports"} isCollapsed={false} isAccent={architectActiveTab === "nexus_reports"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessArchitectTab(userRole, userRoleScopes, "support_tickets") && <NavButton active={architectActiveTab === "support_tickets"} onClick={() => setArchitectActiveTab("support_tickets")} icon={t("icon_local_activity", "local_activity") as string} label={t("wf_tab_tickets", "Support")?.replace(/^[^\w]*/, '').trim() || "Support"} isCollapsed={false} isAccent={architectActiveTab === "support_tickets"} setHoveredTooltip={setHoveredTooltip} />}
                     </div>
                   )}
                 </div>
@@ -581,16 +585,16 @@ export function Sidebar({
                   />
                   {view === "Oversight" && !isSidebarCollapsed && (
                     <div className="flex flex-col gap-0.5 mt-1.5 ml-3 pl-2 border-l border-[color-mix(in_srgb,var(--sidebartext)_10%,transparent)]">
-                      <NavButton active={oversightActiveTab === "command_center"} onClick={() => setOversightActiveTab("command_center")} icon={t("icon_desktop_windows", "desktop_windows") as string} label={t("wf_tab_command", "Command")?.replace(/^[^\w]*/, '').trim() || "Command Center"} isCollapsed={false} isAccent={oversightActiveTab === "command_center"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "oversight_comms"} onClick={() => setOversightActiveTab("oversight_comms")} icon={t("icon_satellite_alt", "satellite_alt") as string} label={t("wf_tab_dispatch", "Dispatch")?.replace(/^[^\w]*/, '').trim() || "Dispatch"} isCollapsed={false} isAccent={oversightActiveTab === "oversight_comms"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "identities" || oversightActiveTab === "linker"} onClick={() => setOversightActiveTab("identities")} icon={t("icon_group", "group") as string} label={t("tab_identities", "Identity")?.replace(/^[^\w]*/, '').trim() || "Identities"} isCollapsed={false} isAccent={oversightActiveTab === "identities" || oversightActiveTab === "linker"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "compliance"} onClick={() => setOversightActiveTab("compliance")} icon={t("icon_policy", "policy") as string} label={t("tab_compliance", "Compliance")?.replace(/^[^\w]*/, '').trim() || "Compliance"} isCollapsed={false} isAccent={oversightActiveTab === "compliance"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "malware_oversight" || oversightActiveTab === "oversight_reports"} onClick={() => setOversightActiveTab("malware_oversight")} icon={t("icon_coronavirus", "coronavirus") as string} label={t("rating_malware", "Malware")?.replace(/^[^\w]*/, '').trim() || "Malware"} isCollapsed={false} isAccent={oversightActiveTab === "malware_oversight" || oversightActiveTab === "oversight_reports"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "reports"} onClick={() => setOversightActiveTab("reports")} icon={t("icon_flag", "flag") as string} label={t("stat_bugs", "Reports")?.replace(/^[^\w]*/, '').trim() || "Reports"} isCollapsed={false} isAccent={oversightActiveTab === "reports"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "sanctuary_tickets" || oversightActiveTab === "support_settings"} onClick={() => setOversightActiveTab("sanctuary_tickets")} icon={t("icon_local_activity", "local_activity") as string} label={t("wf_tab_tickets", "Support")?.replace(/^[^\w]*/, '').trim() || "Support"} isCollapsed={false} isAccent={oversightActiveTab === "sanctuary_tickets" || oversightActiveTab === "support_settings"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "mass_update"} onClick={() => setOversightActiveTab("mass_update")} icon={t("icon_dynamic_feed", "dynamic_feed") as string} label={t("tab_mass_update", "Mass Update")?.replace(/^[^\w]*/, '').trim() || "Mass Update"} isCollapsed={false} isAccent={oversightActiveTab === "mass_update"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "game_versions"} onClick={() => setOversightActiveTab("game_versions")} icon={t("icon_settings", "settings") as string} label={t("tab_game_versions", "Management")?.replace(/^[^\w]*/, '').trim() || "Versions"} isCollapsed={false} isAccent={oversightActiveTab === "game_versions"} setHoveredTooltip={setHoveredTooltip} />
-                      <NavButton active={oversightActiveTab === "audit_logs"} onClick={() => setOversightActiveTab("audit_logs")} icon={t("icon_history", "history") as string} label={t("tab_audit", "Logs")?.replace(/^[^\w]*/, '').trim() || "Audit"} isCollapsed={false} isAccent={oversightActiveTab === "audit_logs"} setHoveredTooltip={setHoveredTooltip} />
+                      {canAccessOversightTab(userRole, userRoleScopes, "command_center") && <NavButton active={oversightActiveTab === "command_center"} onClick={() => setOversightActiveTab("command_center")} icon={t("icon_desktop_windows", "desktop_windows") as string} label={t("wf_tab_command", "Command")?.replace(/^[^\w]*/, '').trim() || "Command Center"} isCollapsed={false} isAccent={oversightActiveTab === "command_center"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "oversight_comms") && <NavButton active={oversightActiveTab === "oversight_comms"} onClick={() => setOversightActiveTab("oversight_comms")} icon={t("icon_satellite_alt", "satellite_alt") as string} label={t("wf_tab_dispatch", "Dispatch")?.replace(/^[^\w]*/, '').trim() || "Dispatch"} isCollapsed={false} isAccent={oversightActiveTab === "oversight_comms"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "identities") && <NavButton active={oversightActiveTab === "identities" || oversightActiveTab === "linker"} onClick={() => setOversightActiveTab("identities")} icon={t("icon_group", "group") as string} label={t("tab_identities", "Identity")?.replace(/^[^\w]*/, '').trim() || "Identities"} isCollapsed={false} isAccent={oversightActiveTab === "identities" || oversightActiveTab === "linker"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "compliance") && <NavButton active={oversightActiveTab === "compliance"} onClick={() => setOversightActiveTab("compliance")} icon={t("icon_policy", "policy") as string} label={t("tab_compliance", "Compliance")?.replace(/^[^\w]*/, '').trim() || "Compliance"} isCollapsed={false} isAccent={oversightActiveTab === "compliance"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "malware_oversight") && <NavButton active={oversightActiveTab === "malware_oversight" || oversightActiveTab === "oversight_reports"} onClick={() => setOversightActiveTab("malware_oversight")} icon={t("icon_coronavirus", "coronavirus") as string} label={t("rating_malware", "Malware")?.replace(/^[^\w]*/, '').trim() || "Malware"} isCollapsed={false} isAccent={oversightActiveTab === "malware_oversight" || oversightActiveTab === "oversight_reports"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "reports") && <NavButton active={oversightActiveTab === "reports"} onClick={() => setOversightActiveTab("reports")} icon={t("icon_flag", "flag") as string} label={t("stat_bugs", "Reports")?.replace(/^[^\w]*/, '').trim() || "Reports"} isCollapsed={false} isAccent={oversightActiveTab === "reports"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "sanctuary_tickets") && <NavButton active={oversightActiveTab === "sanctuary_tickets" || oversightActiveTab === "support_settings"} onClick={() => setOversightActiveTab("sanctuary_tickets")} icon={t("icon_local_activity", "local_activity") as string} label={t("wf_tab_tickets", "Support")?.replace(/^[^\w]*/, '').trim() || "Support"} isCollapsed={false} isAccent={oversightActiveTab === "sanctuary_tickets" || oversightActiveTab === "support_settings"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "mass_update") && <NavButton active={oversightActiveTab === "mass_update"} onClick={() => setOversightActiveTab("mass_update")} icon={t("icon_dynamic_feed", "dynamic_feed") as string} label={t("tab_mass_update", "Mass Update")?.replace(/^[^\w]*/, '').trim() || "Mass Update"} isCollapsed={false} isAccent={oversightActiveTab === "mass_update"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "game_versions") && <NavButton active={oversightActiveTab === "game_versions"} onClick={() => setOversightActiveTab("game_versions")} icon={t("icon_settings", "settings") as string} label={t("tab_game_versions", "Management")?.replace(/^[^\w]*/, '').trim() || "Versions"} isCollapsed={false} isAccent={oversightActiveTab === "game_versions"} setHoveredTooltip={setHoveredTooltip} />}
+                      {canAccessOversightTab(userRole, userRoleScopes, "audit_logs") && <NavButton active={oversightActiveTab === "audit_logs"} onClick={() => setOversightActiveTab("audit_logs")} icon={t("icon_history", "history") as string} label={t("tab_audit", "Logs")?.replace(/^[^\w]*/, '').trim() || "Audit"} isCollapsed={false} isAccent={oversightActiveTab === "audit_logs"} setHoveredTooltip={setHoveredTooltip} />}
                     </div>
                   )}
                 </div>
@@ -634,7 +638,7 @@ export function Sidebar({
             </>
           )}
 
-          {session && (osRole === "core_dev" || osRole === "admin" || osRole === "keeper") && (
+          {session && !isStandaloneOrExternalActive() && (osRole === "core_dev" || osRole === "admin" || osRole === "keeper") && (
             <div className={`mt-3 mb-1 pt-3 relative ${isSidebarCollapsed ? 'px-0' : ''}`}>
               <div className="absolute top-0 inset-x-4 h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--accent)_30%,transparent)] to-transparent" />
               {!isSidebarCollapsed && (

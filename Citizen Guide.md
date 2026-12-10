@@ -52,7 +52,7 @@ Inside **Your Vault**, every mod lives safely inside your isolated Vault archive
 
 - **Patch Fire Drill & 1-Click Clone Ready (`Blueprints -> Patch Readiness`):**
   - Simulate any game patch across all of your Blueprints with exact 1-to-1 mod count parity. Expandable family drawers group actionable items into **Needs Update**, **Needs Dependency Update**, **Auto-Swap Ready**, **Awaiting Patch**, and **Missing Dependency** (with 1-click **Get Dependency** / **Equip from Vault** actions and a `99%` cap whenever any mod is unready).
-  - Click **Clone Ready Blueprint** to generate a sanitized, ready-to-play copy that strips unpatched mods and any transitive child addons while leaving your original Blueprint untouched.
+  - Click **Clone Ready Blueprint** to generate a sanitized, ready-to-play copy that strips unpatched mods and any transitive child addons while leaving your original Blueprint untouched—or open **Manage Locked Saves** (`BlueprintSaveLockSidePanel`) inside any Blueprint to lock or clone individual co-save clusters into isolated `{Vault}/Backups/.blueprint_saves/` slots that swap automatically whenever you equip or unequip that Blueprint.
 - **Autonomous Self-Healing & 3-Mode Cloud Visibility:**
   - After every settled Vault scan, Blueprints automatically heal renamed or moved files via SHA-256 DNA matching and prune deleted ghosts without manual popups. When syncing to the cloud, pick from 3 clear visibility modes: **Public Verified** / **Nexus Listing**, **Unlisted • Uplink Code (`SNCXXX`)**, or **Private • Account Only**.
 - **Beam to Rig & Browser Autoloader (`1 of N`):**
@@ -86,7 +86,7 @@ Configure mod settings visually, sync live in-game config changes, and seal mult
 Every Citizen inherits local creator tooling, backed by zero-knowledge auth, hardware passkeys, and multi-format bytecode inspection:
 
 - **Open Mason Workshop (Inherited by All Citizens):** Access **Dev Sandbox**, **Mason IDE**, **Unified 3-Tile Artifact Studio**, **Theme Forge** (6 optical sliders + Content-Addressed `<= 250 KB` WebP / External HTTPS wallpapers), **Lexicon Visual Studio**, **Notepad**, and **Edge Direct Push**—with Verified Mason clearance unlocking direct cloud publishing to **The Nexus** (distinct from **Creator Airlock**, Homestead Lab's save-airgapped external-tool launcher).
-- **Zero-Knowledge Seal & Gatekeeper Clearance:** Protects accounts with **600,000-iteration PBKDF2 + Bcrypt** stretching and **600k Blinded Email Aliases**, unlocking Elevated Hubs via Windows Hello, **Gatekeeper Clearance** (macOS Touch ID + `com.apple.quarantine` stripping), a **12-hour Device-Bound Passkey Seal**, or a **Live Phone/PC Companion Passkey Handshake** via W3C Web Push, backed by **Ghost Scrubber** in-memory PII log sanitization.
+- **Zero-Knowledge Seal, CNSA 1.0 Cross-Device Sign-In & Gatekeeper Clearance:** Protects accounts with **600,000-iteration PBKDF2 + Bcrypt** stretching and **600k Blinded Email Aliases**, signing in seamlessly on Steam Deck, Desktop, or Web via **ECDH P-384 Cross-Device Sign-In (`QR + 6-Digit Rig Code` + 2-Digit Number Match)** and unlocking Elevated Hubs via Windows Hello, **Gatekeeper Clearance** (macOS Touch ID + `com.apple.quarantine` stripping), a **12-hour Device-Bound Passkey Seal**, or a **Live Phone/PC Companion Passkey Handshake** via W3C Web Push, backed by **Ghost Scrubber** in-memory PII log sanitization.
 - **Bytecode Hound & Zero-Choice Lockdown (`Tier 6 Malware`):** Inspects archives, Zlib/Zstd binary streams, scripts, `.pyc` bytecode, and native plugins against Core + Spoke heuristics, locking the OS shell under **Zero-Choice Lockdown** on **Tier 6 Malware** until Citizen-signed **Secure Shred**.
 
 ## Stage 8: Edge Pulse & Edge Direct Push (Static Hosting)
@@ -100,7 +100,7 @@ Independent Masons and **Compliance Tier 2–5** creators (or self-hosted Tier 0
 Configure any game engine and translate or theme the entire operating system in minutes:
 
 - **Universal Master Schema & Schema Forge (27 Engine Presets):** 4-tab visual studio (`Identity & Paths`, `Extensions & Routes`, `Load Order & Tiers`, `Logs & Backups`) supporting multi-folder asset trees, secondary `install_routes`, Overwrite capture & `ini_mutations`, structured XML/manifest compilers, declarative `conflict_analyzers`, and an interactive **Schema Codex** (paired with DB-driven Spoke `public.taxonomy` categories and `public.known_exception_rules`).
-- **Code-Switch (Sparse Delta Packs & 1-Click Auto-Translate):** Backed by an auto-extracted **`7,400+`-key `en-default.json` baseline**, custom packs store only lightweight **Sparse Delta Overrides**, update OS-wide nouns dynamically via **21 `{Glossary}` Tokens**, and include a **2-Step Creation Wizard**, Source-First UI String Browser, Guided Icon Overrides, and **1-Click Neural Auto-Translate across 28+ languages**.
+- **Code-Switch (Sparse Delta Packs & 1-Click Auto-Translate):** Backed by an auto-extracted **`7,700+`-key `en-default.json` baseline**, custom packs store only lightweight **Sparse Delta Overrides**, update OS-wide nouns dynamically via **21 `{Glossary}` Tokens**, and include a **2-Step Creation Wizard**, Source-First UI String Browser, Guided Icon Overrides, and **1-Click Neural Auto-Translate across 28+ languages**.
 
 ## Stage 10: Command Center Support Desk, Sovereign Covenants & Cut the Cord
 
@@ -1255,7 +1255,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
       ]
     }
   ],
-  "_bodySig": 2496110310,
+  "_bodySig": 4074413314,
   "isActive": true
 }
 -->

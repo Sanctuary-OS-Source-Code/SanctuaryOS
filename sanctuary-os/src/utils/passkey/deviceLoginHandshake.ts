@@ -4,7 +4,7 @@ import {
   base64UrlToUint8Array,
   getAuthHeaders,
   getPasskeyDeviceLabel,
-  markPasskeySessionVerified,
+  markPasskeySessionVerifiedAsync,
   notifyMfaStateChanged,
 } from "./core";
 import { authenticateFidoPasskey } from "./webauthnOps";
@@ -157,8 +157,8 @@ function resolvePublicPairingOrigin(): string {
 }
 
 /**
- * Starts a phishing-resistant 3-minute ECDH P-256 Cross-Device Sign-In Handshake on an
- * unauthenticated rig (e.g., Steam Deck, Linux, or fresh browser).
+ * Starts a phishing-resistant 3-minute CNSA 1.0 ECDH P-384 + HKDF-SHA-384 + Hybrid PSK
+ * Cross-Device Sign-In Handshake on an unauthenticated rig.
  */
 export async function startDeviceLoginHandshake(
   targetScope = "Sign In"
@@ -194,9 +194,9 @@ export async function startDeviceLoginHandshake(
         ? webCrypto.randomUUID()
         : `dlhs_${Date.now()}_${digits}`;
 
-    // Non-extractable private key stays strictly inside WebCrypto memory
+    // Non-extractable CNSA 1.0 P-384 private key stays strictly inside WebCrypto memory
     const keyPair = await webCrypto.subtle.generateKey(
-      { name: "ECDH", namedCurve: "P-256" },
+      { name: "ECDH", namedCurve: "P-384" },
       false,
       ["deriveBits"]
     );
@@ -318,21 +318,39 @@ export async function pollDeviceLoginHandshake(
     }
 
     const webCrypto = globalThis.crypto;
+    const serverCrv = String(json.server_public_key_jwk?.crv || "P-384");
+    const isP384 = serverCrv === "P-384";
     const serverPubKey = await webCrypto.subtle.importKey(
       "jwk",
       json.server_public_key_jwk,
-      { name: "ECDH", namedCurve: "P-256" },
+      { name: "ECDH", namedCurve: isP384 ? "P-384" : "P-256" },
       false,
       []
     );
     const sharedBits = await webCrypto.subtle.deriveBits(
       { name: "ECDH", public: serverPubKey },
       handle.privateKey,
-      256
+      isP384 ? 384 : 256
     );
+    const ecdhBytes = new Uint8Array(sharedBits);
+    let hkdfIkm: Uint8Array;
+    if (isP384) {
+      const pollSecretHashHex = await sha256HexUtf8(
+        `sanctuary_device_poll_v1:${handle.pollSecret}`
+      );
+      const pollHashBytes = hexToBytes(pollSecretHashHex);
+      const lookupBytes = hexToBytes(handle.lookupToken);
+      hkdfIkm = new Uint8Array(ecdhBytes.byteLength + pollHashBytes.byteLength + lookupBytes.byteLength);
+      hkdfIkm.set(ecdhBytes, 0);
+      hkdfIkm.set(pollHashBytes, ecdhBytes.byteLength);
+      hkdfIkm.set(lookupBytes, ecdhBytes.byteLength + pollHashBytes.byteLength);
+    } else {
+      hkdfIkm = ecdhBytes;
+    }
+
     const hkdfBase = await webCrypto.subtle.importKey(
       "raw",
-      sharedBits,
+      hkdfIkm as unknown as BufferSource,
       "HKDF",
       false,
       ["deriveKey"]
@@ -340,9 +358,11 @@ export async function pollDeviceLoginHandshake(
     const aesKey = await webCrypto.subtle.deriveKey(
       {
         name: "HKDF",
-        hash: "SHA-256",
+        hash: isP384 ? "SHA-384" : "SHA-256",
         salt: hexToBytes(handle.challengeNonce) as unknown as BufferSource,
-        info: new TextEncoder().encode("sanctuary_device_login_ecdh_v1"),
+        info: new TextEncoder().encode(
+          isP384 ? "sanctuary_device_login_ecdh_p384_v2" : "sanctuary_device_login_ecdh_v1"
+        ),
       },
       hkdfBase,
       { name: "AES-GCM", length: 256 },
@@ -372,7 +392,7 @@ export async function pollDeviceLoginHandshake(
     }
 
     const resolvedUid = sessData.session.user?.id || bundle.user_id;
-    markPasskeySessionVerified(resolvedUid);
+    await markPasskeySessionVerifiedAsync(resolvedUid);
     notifyMfaStateChanged();
 
     return {

@@ -1,10 +1,13 @@
 import { useState, useMemo, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { isDesktop } from "../utils/envUtils";
 import {
   CustomDropdown,
   SidePanel,
   SidePanelHeroCard,
   SidePanelTitleInput,
   UniversalGroup,
+  VAULT_CHIP_CLASS,
   getExtensionRegex,
   EmptyState,
   PanelHeaderGroup,
@@ -35,6 +38,7 @@ import {
   groupBlueprintArtifactsByFamily,
   BlueprintInspectorModCard,
 } from "../side-panels/NexusSidePanels";
+import { BlueprintSaveLockSidePanel } from "../side-panels/BlueprintSaveLockSidePanel";
 
 export default function BlueprintArchitect({
   isOpen,
@@ -64,6 +68,49 @@ export default function BlueprintArchitect({
   const [allModsLimit, setAllModsLimit] = useState<number>(40);
   const [nameInput, setNameInput] = useState("");
   const [radarCacheTick, setRadarCacheTick] = useState(0);
+  const [saveLockStatus, setSaveLockStatus] = useState<any | null>(null);
+  const [isSaveLockDrawerOpen, setIsSaveLockDrawerOpen] = useState(false);
+  const activeSetName = useStore((state: any) => state.activeSetName);
+
+  useEffect(() => {
+    if (!isOpen || !isDesktop() || !playSet?.name) {
+      return;
+    }
+    let mounted = true;
+    invoke("get_blueprint_save_lock_status", {
+      blueprintName: playSet.name,
+      gameSchema: activeGameSchema,
+    })
+      .then((res) => {
+        if (mounted) setSaveLockStatus(res);
+      })
+      .catch(() => {
+        if (mounted) setSaveLockStatus(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, playSet?.name, activeGameSchema]);
+
+  const syncPlaySetSaveLockFlags = (nextStatus: any) => {
+    setSaveLockStatus(nextStatus);
+    if (!playSet?.name) return;
+    const isNowLocked =
+      nextStatus?.mode === "full_isolation" ||
+      (nextStatus?.mode === "selective" && Number(nextStatus?.locked_cluster_count || 0) > 0);
+    const store = useStore.getState();
+    const updatedSets = (store.playSets || []).map((s: any) =>
+      s.name === playSet.name
+        ? {
+            ...s,
+            lockSavesToBlueprint: isNowLocked,
+            saveLockMode: nextStatus?.mode || "none",
+            lockedSaveCount: Number(nextStatus?.locked_cluster_count || 0),
+          }
+        : s
+    );
+    store.setPlaySets(updatedSets);
+  };
 
   useEffect(() => {
     const handleRadarCacheUpdate = () => setRadarCacheTick((c) => c + 1);
@@ -375,19 +422,30 @@ export default function BlueprintArchitect({
       }
       widthClass="w-[90vw] md:w-[760px]"
       headerActions={
-        allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) ? (
+        (isDesktop() && saveLockStatus?.supported) ||
+        (allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0)) ? (
           <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_remove_circle_outline", "remove_circle_outline")}
-              tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
-              tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
-              variant={groupedRedMods.length > 0 ? "danger" : "warning"}
-              onClick={() => {
-                [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
-                  toggleInActiveSet(m._originalSetName || m.name, true, true)
-                );
-              }}
-            />
+            {isDesktop() && saveLockStatus?.supported && (
+              <PanelHeaderButton
+                icon={t("icon_lock", "lock")}
+                tooltip={t("bp_save_manage_btn", "Manage Locked Saves")}
+                variant={playSet?.lockSavesToBlueprint ? "accent" : "default"}
+                onClick={() => setIsSaveLockDrawerOpen(true)}
+              />
+            )}
+            {allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) && (
+              <PanelHeaderButton
+                icon={t("icon_remove_circle_outline", "remove_circle_outline")}
+                tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
+                tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
+                variant={groupedRedMods.length > 0 ? "danger" : "warning"}
+                onClick={() => {
+                  [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
+                    toggleInActiveSet(m._originalSetName || m.name, true, true)
+                  );
+                }}
+              />
+            )}
           </PanelHeaderGroup>
         ) : undefined
       }
@@ -424,6 +482,56 @@ export default function BlueprintArchitect({
             }}
             placeholder={t("draft_placeholder", "{Blueprint} Name...")}
           />
+        )}
+
+        {isDesktop() && saveLockStatus?.supported && (
+          <UniversalGroup
+            title={t("bp_save_protection_title", "{Blueprint} Save Protection")}
+            icon={t("icon_lock", "lock")}
+            headerActions={
+              <span className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    saveLockStatus?.mode === "full_isolation" ||
+                    Number(saveLockStatus?.locked_cluster_count || 0) > 0
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--subtext)]"
+                  }`}
+                >
+                  {saveLockStatus?.mode === "full_isolation" ||
+                  Number(saveLockStatus?.locked_cluster_count || 0) > 0
+                    ? t("icon_lock", "lock")
+                    : t("icon_lock_open", "lock_open")}
+                </span>
+                <span>
+                  {saveLockStatus?.mode === "full_isolation"
+                    ? t("bp_save_mode_full_short", "Full Isolation")
+                    : Number(saveLockStatus?.locked_cluster_count || 0) > 0
+                      ? `${saveLockStatus.locked_cluster_count} ${t("bp_save_locked_suffix", "Locked")}`
+                      : t("bp_save_mode_unlocked", "Unlocked")}
+                </span>
+              </span>
+            }
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 flex-1 min-w-0">
+                {t(
+                  "bp_save_lock_summary_desc",
+                  "Select individual saves (or isolate your full save folder) so locked saves only appear when this {Blueprint} is deployed."
+                )}
+              </p>
+              <div className="shrink-0">
+                <ActionButton
+                  variant={playSet?.lockSavesToBlueprint ? "accent" : "glass"}
+                  icon={t("icon_lock", "lock")}
+                  onClick={() => setIsSaveLockDrawerOpen(true)}
+                  className="!px-4 !py-2 whitespace-nowrap justify-center"
+                >
+                  {t("bp_save_manage_btn", "Manage Locked Saves")}
+                </ActionButton>
+              </div>
+            </div>
+          </UniversalGroup>
         )}
 
         {/* 4-Tab Switcher: Updates / Alerts / Critical Alerts / All {Mods} */}
@@ -715,6 +823,17 @@ export default function BlueprintArchitect({
           </>
         )}
       </div>
+
+      {isDesktop() && playSet?.name && (
+        <BlueprintSaveLockSidePanel
+          isOpen={isSaveLockDrawerOpen}
+          onClose={() => setIsSaveLockDrawerOpen(false)}
+          blueprintName={playSet.name}
+          activeSetName={activeSetName}
+          saveLockStatus={saveLockStatus}
+          onStatusUpdated={syncPlaySetSaveLockFlags}
+        />
+      )}
     </SidePanel>
   );
 }

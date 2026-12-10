@@ -731,13 +731,21 @@ export async function handleListSpokeDmcaNotices(ctx: {
   game?: any;
   hubRole: string;
   callerSpokeRole?: string;
+  callerRoleScopes?: string[] | null;
   supabaseAdmin: any;
 }) {
-  const { payload, game, hubRole, callerSpokeRole, supabaseAdmin } = ctx
+  const { payload, game, hubRole, callerSpokeRole, callerRoleScopes, supabaseAdmin } = ctx
   const isKeeper = hubRole === 'keeper'
+  const cleanSpokeRole = String(callerSpokeRole || '').toLowerCase()
+  const hasComplianceScope =
+    cleanSpokeRole !== 'oversight' ||
+    !Array.isArray(callerRoleScopes) ||
+    callerRoleScopes.length === 0 ||
+    callerRoleScopes.map((s) => String(s || '').toLowerCase()).includes('compliance')
   const isSpokeCompliance =
     Boolean(game?.id) &&
-    ['wayfinder', 'oversight', 'admin'].includes(String(callerSpokeRole || '').toLowerCase())
+    ['wayfinder', 'oversight', 'admin'].includes(cleanSpokeRole) &&
+    hasComplianceScope
 
   if (!isKeeper && !isSpokeCompliance) {
     throw new Error('Forbidden: Wayfinder, Oversight, or Keeper clearance required for DMCA notices')
@@ -943,9 +951,10 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   v_user_id: string;
   hubRole: string;
   callerSpokeRole?: string;
+  callerRoleScopes?: string[] | null;
   supabaseAdmin: any;
 }) {
-  const { payload, game, gameDb: explicitGameDb, v_user_id, hubRole, callerSpokeRole, supabaseAdmin } = ctx
+  const { payload, game, gameDb: explicitGameDb, v_user_id, hubRole, callerSpokeRole, callerRoleScopes, supabaseAdmin } = ctx
   const noticeId = String(payload?.notice_id || '').trim()
   const subAction = String(payload?.triage_action || '').trim().toUpperCase()
   const resolutionNotes = String(payload?.resolution_notes || '').trim().slice(0, 1500)
@@ -959,9 +968,16 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   }
 
   const isKeeper = hubRole === 'keeper'
+  const cleanSpokeRole = String(callerSpokeRole || '').toLowerCase()
+  const hasComplianceScope =
+    cleanSpokeRole !== 'oversight' ||
+    !Array.isArray(callerRoleScopes) ||
+    callerRoleScopes.length === 0 ||
+    callerRoleScopes.map((s) => String(s || '').toLowerCase()).includes('compliance')
   const isSpokeCompliance =
     Boolean(game?.id) &&
-    ['wayfinder', 'oversight', 'admin'].includes(String(callerSpokeRole || '').toLowerCase())
+    ['wayfinder', 'oversight', 'admin'].includes(cleanSpokeRole) &&
+    hasComplianceScope
 
   if (!isKeeper && !isSpokeCompliance) {
     throw new Error('Forbidden: Wayfinder, Oversight, or Keeper clearance required to triage DMCA notices')

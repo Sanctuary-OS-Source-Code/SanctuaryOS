@@ -68,7 +68,7 @@ export function PostAttachmentsManager({
       .replace(/\n{3,}/g, "\n\n")
       .trim();
     onContentChange(nextMd);
-    if (editor && !editor.isDestroyed) {
+    if (editor && !editor.isDestroyed && (editor as any).commandManager) {
       editor.commands.setContent(nextMd, { emitUpdate: false });
     }
   };
@@ -79,7 +79,7 @@ export function PostAttachmentsManager({
       .replace(/\n{3,}/g, "\n\n")
       .trim();
     onContentChange(nextMd);
-    if (editor && !editor.isDestroyed) {
+    if (editor && !editor.isDestroyed && (editor as any).commandManager) {
       editor.commands.setContent(nextMd, { emitUpdate: false });
     }
   };

@@ -14,7 +14,9 @@ export {
   SidePanelHeroCard,
   SidePanelTitleInput,
   SidePanelPillToggle,
+  GlassCheckbox,
 } from "./components/universal/UniversalLayout";
+export type { GlassCheckboxProps } from "./components/universal/UniversalLayout";
 export { VAULT_CHIP_CLASS } from "./shared-components/constants";
 export { StatTileCarousel } from "./hub-components/SharedCommandScreenLayout";
 
