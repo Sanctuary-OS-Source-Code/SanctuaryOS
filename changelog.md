@@ -23,5 +23,7 @@
   - Locked `TicketLogViewer` and `CodeSnippetSidebar` (`isDiagnosticMarkupOrLog`) so `.html` and `.xml` exception attachments never misclassify as key-value cards or JSON Visual Studio views and always render strictly inside inert plain-text cards or read-only Monaco (`readOnly: true`, `domReadOnly: true`) with zero DOM execution or remote image auto-loading.
 - **Non-Destructive Escalation Claimer Visibility Fix (`hubCommandCache.ts`, `SpellChecker.ts`):**
   - Separated intrinsic statutory Architect restrictions (`isIntrinsicallyArchitectRestrictedTicket`) from post-claim escalation markers (`isEscalatedAboveArchitectTicket`) in `routeSpokeTicketsForRole()`, restoring ticket visibility for the original Support Architect claimer and assigned specialists after non-destructive escalation while keeping uninvolved Architects and statutory DMCA/FCL queues isolated.
+- **macOS Universal Build Signing & Keychain Pre-Import Fix (`dev-build.yml`, `release.yml`):**
+  - Eliminated empty-string `APPLE_CERTIFICATE=""` / `APPLE_CERTIFICATE_PASSWORD=""` / `APPLE_ID=""` environment exports on `tauri-action` (which caused Tauri v2's `std::env::var_os` presence check to invoke `security import` on an empty buffer during ad-hoc fallback) and upgraded macOS signing to pre-import valid `.p12` certificates into an unlocked, partition-listed build keychain (`APPLE_SIGNING_IDENTITY` only) or cleanly fall back to ad-hoc (`-`) signing.
 
  

@@ -246,6 +246,8 @@ describe("Zero-Conflict Fork CLI, Schema Pull Safety & CI Workflows", () => {
       expect(wf).toContain("signing_identity=-");
       expect(wf).toContain("use_apple_cert");
       expect(wf).toContain("security import");
+      expect(wf).not.toContain("clean_apple_cert || ''");
+      expect(wf).not.toContain("secrets.APPLE_CERTIFICATE_PASSWORD || ''");
       expect(wf).not.toContain("Missing Apple Developer signing secrets on official Sanctuary OS build");
       expect(wf).toContain("Resolve release metadata safely");
       expect(wf).toContain("node scripts/configure-fork.mjs --apply-ephemeral-tauri-conf");

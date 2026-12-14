@@ -276,6 +276,7 @@ jobs:
         if: matrix.platform == 'macos-latest'
         shell: bash
         env:
+          PROJECT_DIR: ${{ steps.paths.outputs.dir }}
           REQUIRE_MACOS_SIGNING: ${{ vars.REQUIRE_MACOS_SIGNING }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -284,87 +285,142 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          REQUIRE_STRICT="$(echo "${REQUIRE_MACOS_SIGNING:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          set -euo pipefail
+          # Never export empty APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_ID strings into GITHUB_ENV:
+          # Tauri v2's Rust bundler checks std::env::var_os("APPLE_CERTIFICATE") presence (not non-empty!)
+          # and aborts with `security import: failed to import keychain certificate` when APPLE_CERTIFICATE="".
+          REQUIRE_STRICT="$(printf '%s' "${REQUIRE_MACOS_SIGNING:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          BUILD_KC="$RUNNER_TEMP/sanctuary-codesign.keychain-db"
+          TMP_P12="$RUNNER_TEMP/sanctuary-verify-cert.p12"
+
+          write_env_var() {
+            local KEY="$1"
+            local VAL="$2"
+            local EOF_TAG="SANCTUARY_ENV_$(uuidgen | tr -d '-')"
+            {
+              printf '%s<<%s\n' "$KEY" "$EOF_TAG"
+              printf '%s\n' "$VAL"
+              printf '%s\n' "$EOF_TAG"
+            } >> "$GITHUB_ENV"
+          }
+
+          set_tauri_signing_identity() {
+            local IDENT_VAL="$1"
+            SIGN_IDENT_TARGET="$IDENT_VAL" node << 'NODE_EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const proj = process.env.PROJECT_DIR || "./sanctuary-os";
+          const tauriPath = path.join(proj, "src-tauri/tauri.conf.json");
+          const tauri = JSON.parse(fs.readFileSync(tauriPath, "utf8"));
+          tauri.bundle = tauri.bundle || {};
+          tauri.bundle.macOS = tauri.bundle.macOS || {};
+          tauri.bundle.macOS.signingIdentity = process.env.SIGN_IDENT_TARGET || "-";
+          fs.writeFileSync(tauriPath, JSON.stringify(tauri, null, 2) + "\n");
+          NODE_EOF
+          }
+
           fallback_or_fail() {
             local MSG="$1"
+            rm -f "$TMP_P12"
+            security delete-keychain "$BUILD_KC" >/dev/null 2>&1 || true
             if [ "$REQUIRE_STRICT" = "true" ]; then
               echo "::error::${MSG} (REQUIRE_MACOS_SIGNING=true)"
               exit 1
             fi
             echo "::warning::${MSG} Falling back to ad-hoc macOS signing ('-')."
+            write_env_var "APPLE_SIGNING_IDENTITY" "-"
+            set_tauri_signing_identity "-"
             echo "use_apple_cert=false" >> "$GITHUB_OUTPUT"
-            echo "clean_apple_cert=" >> "$GITHUB_OUTPUT"
             echo "signing_identity=-" >> "$GITHUB_OUTPUT"
             exit 0
           }
 
-          # Normalize placeholders (e.g. '-', 'none', 'unused') as unset
           norm_secret() {
-            local VAL="$(printf '%s' "$1" | xargs)"
+            local VAL
+            VAL="$(printf '%s' "$1" | xargs)"
             case "$(printf '%s' "$VAL" | tr '[:upper:]' '[:lower:]')" in
               ""|"-"|"none"|"null"|"false"|"n/a"|"todo"|"changeme"|"placeholder") printf '' ;;
               *) printf '%s' "$VAL" ;;
             esac
           }
 
-          CERT_CLEAN="$(printf '%s' "$APPLE_CERTIFICATE" | sed '/^-----BEGIN /d; /^-----END /d' | tr -d ' \t\r\n')"
+          CERT_CLEAN="$(printf '%s' "${APPLE_CERTIFICATE:-}" | sed '/^-----BEGIN /d; /^-----END /d' | tr -d ' \t\r\n')"
           CERT_RAW="$(norm_secret "$CERT_CLEAN")"
-          PASS_RAW="$(printf '%s' "$APPLE_CERTIFICATE_PASSWORD")"
-          IDENT_RAW="$(norm_secret "$APPLE_SIGNING_IDENTITY")"
-          ID_RAW="$(norm_secret "$APPLE_ID")"
-          APP_PW_RAW="$(norm_secret "$APPLE_PASSWORD")"
-          TEAM_RAW="$(norm_secret "$APPLE_TEAM_ID")"
+          PASS_RAW="$(printf '%s' "${APPLE_CERTIFICATE_PASSWORD:-}")"
+          IDENT_RAW="$(norm_secret "${APPLE_SIGNING_IDENTITY:-}")"
+          ID_RAW="$(norm_secret "${APPLE_ID:-}")"
+          APP_PW_RAW="$(norm_secret "${APPLE_PASSWORD:-}")"
+          TEAM_RAW="$(norm_secret "${APPLE_TEAM_ID:-}")"
 
-          PRESENT=0
-          for v in "$CERT_RAW" "$PASS_RAW" "$IDENT_RAW" "$ID_RAW" "$APP_PW_RAW" "$TEAM_RAW"; do
-            if [ -n "$v" ]; then
-              PRESENT=$((PRESENT + 1))
-            fi
-          done
-
-          if [ "$PRESENT" -eq 0 ]; then
-            fallback_or_fail "Apple Developer signing secrets are not configured."
+          if [ -z "$CERT_RAW" ]; then
+            fallback_or_fail "Apple Developer certificate (APPLE_CERTIFICATE) is not configured."
           fi
-
-          if [ "$PRESENT" -lt 6 ]; then
-            fallback_or_fail "Incomplete Apple Developer signing secrets ($PRESENT/6 configured; provide all 6 APPLE_* secrets for notarized signing)."
-          fi
-
-          # Validate base64 PKCS#12 (.p12 / .pfx) payload & test `security import` in a disposable keychain
-          # so malformed/PEM/wrong-password secrets never abort `tauri build` after compiling Rust!
-          TMP_P12="$RUNNER_TEMP/sanctuary-verify-cert.p12"
-          TMP_KC="sanctuary-verify-$$.keychain-db"
-          TMP_KC_PW="$(uuidgen)"
-          cleanup_verify_kc() {
-            rm -f "$TMP_P12"
-            security delete-keychain "$TMP_KC" >/dev/null 2>&1 || true
-          }
-          trap cleanup_verify_kc EXIT
 
           if ! printf '%s' "$CERT_RAW" | base64 --decode > "$TMP_P12" 2>/dev/null || [ ! -s "$TMP_P12" ]; then
-            cleanup_verify_kc
             fallback_or_fail "APPLE_CERTIFICATE is not valid base64-encoded PKCS#12 (.p12) data."
           fi
 
           FIRST_HEX="$(xxd -p -l 1 "$TMP_P12" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
           if [ "$FIRST_HEX" != "30" ]; then
-            cleanup_verify_kc
-            fallback_or_fail "APPLE_CERTIFICATE decoded bytes do not start with an ASN.1 DER SEQUENCE (0x30) — ensure you exported a .p12 (PKCS#12) bundle with private key, not a .cer or raw text."
+            fallback_or_fail "APPLE_CERTIFICATE decoded bytes do not start with an ASN.1 DER SEQUENCE (0x30) — ensure you exported a .p12 (PKCS#12) bundle with private key."
           fi
 
-          security create-keychain -p "$TMP_KC_PW" "$TMP_KC" >/dev/null 2>&1
-          security unlock-keychain -p "$TMP_KC_PW" "$TMP_KC" >/dev/null 2>&1
-          if ! security import "$TMP_P12" -k "$TMP_KC" -P "$PASS_RAW" -T /usr/bin/codesign -f pkcs12 >/dev/null 2>&1; then
-            cleanup_verify_kc
-            fallback_or_fail "macOS 'security import' rejected APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD (SecKeychainItemImport failed — check .p12 export & password)."
-          fi
-          cleanup_verify_kc
-          trap - EXIT
+          KC_PW="$(uuidgen)"
+          security delete-keychain "$BUILD_KC" >/dev/null 2>&1 || true
+          security create-keychain -p "$KC_PW" "$BUILD_KC"
+          security set-keychain-settings -lut 21600 "$BUILD_KC"
+          security unlock-keychain -p "$KC_PW" "$BUILD_KC"
 
-          echo "Verified Apple Developer PKCS#12 certificate & password via macOS Keychain."
+          if ! security import "$TMP_P12" -k "$BUILD_KC" -P "$PASS_RAW" -A -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productbuild -f pkcs12 >/dev/null 2>&1; then
+            if ! security import "$TMP_P12" -k "$BUILD_KC" -P "$PASS_RAW" -A -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productbuild >/dev/null 2>&1; then
+              fallback_or_fail "macOS 'security import' rejected APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD (check .p12 export & password)."
+            fi
+          fi
+          rm -f "$TMP_P12"
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$BUILD_KC" >/dev/null 2>&1 || true
+
+          EXISTING_KCS=()
+          while IFS= read -r line; do
+            CLEAN_KC="$(printf '%s' "$line" | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+            if [ -n "$CLEAN_KC" ] && [ "$CLEAN_KC" != "$BUILD_KC" ]; then
+              EXISTING_KCS+=("$CLEAN_KC")
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$BUILD_KC" "${EXISTING_KCS[@]}"
+
+          DETECTED_IDENT="$(security find-identity -v -p codesigning "$BUILD_KC" 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+          if [ -z "$DETECTED_IDENT" ]; then
+            DETECTED_IDENT="$(security find-identity -v -p codesigning "$BUILD_KC" 2>/dev/null | sed -n 's/.*"\([^"]*\)".*/\1/p' | head -n 1)"
+          fi
+          if [ -z "$DETECTED_IDENT" ]; then
+            fallback_or_fail "Imported APPLE_CERTIFICATE does not contain a valid code-signing identity."
+          fi
+
+          FINAL_IDENT="${IDENT_RAW:-$DETECTED_IDENT}"
+          if ! security find-identity -v -p codesigning "$BUILD_KC" 2>/dev/null | grep -Fq "$FINAL_IDENT"; then
+            echo "::warning::APPLE_SIGNING_IDENTITY did not match imported certificate CN; using detected keychain identity '${DETECTED_IDENT}'."
+            FINAL_IDENT="$DETECTED_IDENT"
+          fi
+
+          # Export ONLY APPLE_SIGNING_IDENTITY (leaving APPLE_CERTIFICATE unset) so Tauri signs directly
+          # against our unlocked build keychain without re-running `security import`.
+          write_env_var "APPLE_SIGNING_IDENTITY" "$FINAL_IDENT"
+          set_tauri_signing_identity "$FINAL_IDENT"
+
+          if [ -n "$ID_RAW" ] && [ -n "$APP_PW_RAW" ] && [ -n "$TEAM_RAW" ]; then
+            write_env_var "APPLE_ID" "$ID_RAW"
+            write_env_var "APPLE_PASSWORD" "$APP_PW_RAW"
+            write_env_var "APPLE_TEAM_ID" "$TEAM_RAW"
+            echo "Verified Apple Developer code-signing identity & configured notarization via unlocked build keychain."
+          else
+            if [ "$REQUIRE_STRICT" = "true" ]; then
+              echo "::error::Incomplete Apple notarization secrets (APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID) while REQUIRE_MACOS_SIGNING=true."
+              exit 1
+            fi
+            echo "::warning::Apple notarization secrets (APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID) are not all set; signing macOS bundle without notarization."
+          fi
           echo "use_apple_cert=true" >> "$GITHUB_OUTPUT"
-          echo "clean_apple_cert=$CERT_RAW" >> "$GITHUB_OUTPUT"
-          echo "signing_identity=$IDENT_RAW" >> "$GITHUB_OUTPUT"
 
       - name: Run Rust unit tests
         run: cargo test
@@ -417,12 +473,6 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          APPLE_CERTIFICATE: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && steps.apple_sign.outputs.clean_apple_cert || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ steps.apple_sign.outputs.signing_identity || '-' }}
-          APPLE_ID: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_TEAM_ID || '' }}
           SANCTUARY_SKIP_SPOKE_PULL: "1"
           NO_STRIP: true
           NODE_OPTIONS: "--max-old-space-size=4096"
@@ -435,6 +485,13 @@ jobs:
           prerelease: false
           includeUpdaterJson: false
           args: ${{ matrix.args }}
+
+      - name: Cleanup temporary macOS signing keychain
+        if: always() && matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/sanctuary-verify-cert.p12"
+          security delete-keychain "$RUNNER_TEMP/sanctuary-codesign.keychain-db" >/dev/null 2>&1 || true
 
       - name: Cleanup temporary Windows signing artifacts
         if: always() && matrix.platform == 'windows-latest'
