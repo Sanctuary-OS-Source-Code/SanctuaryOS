@@ -327,10 +327,11 @@ export default function SupportHub({
     try {
       const selected = await open({
         multiple: false,
-        filters: [{ name: 'Logs', extensions: ['log', 'txt', 'json', 'md', 'xml'] }]
+        filters: [{ name: 'Logs', extensions: ['log', 'txt', 'html', 'htm', 'xml', 'json', 'md'] }]
       });
       if (selected && !Array.isArray(selected)) {
-        const fileName = selected.split(/[\\/]/).pop() || "log.txt";
+        const rawFileName = selected.split(/[\\/]/).pop() || "log.txt";
+        const fileName = scrubLogUserData(rawFileName);
         const text = await readTextFile(selected);
         if (supportStream === "community") {
           const store = useStore.getState();
@@ -349,7 +350,7 @@ export default function SupportHub({
             return;
           }
         }
-        const scrubbedText = scrubLogUserData(text);
+        const scrubbedText = scrubLogUserData(text).substring(0, 40000);
         const block = `--- TELEMETRY: Manual Attachment (${fileName}) ---\n${scrubbedText}`;
         setLogs(prev => prev ? `${prev}\n\n${block}` : block);
       }
@@ -568,7 +569,7 @@ export default function SupportHub({
             relativePattern: source.file_pattern,
           });
           if (text) {
-            bundle += `\n--- TELEMETRY: ${source.label} ---\n${scrubLogUserData(text.substring(0, 20000))}\n`;
+            bundle += `\n--- TELEMETRY: ${source.label} ---\n${scrubLogUserData(text).substring(0, 20000)}\n`;
           }
         }
       } catch {
@@ -870,7 +871,7 @@ export default function SupportHub({
                   ).replace("{0}", traceStr)
                 );
               }
-              const scrubbedTelemetry = scrubLogUserData(text.substring(0, 20000));
+              const scrubbedTelemetry = scrubLogUserData(text).substring(0, 20000);
               finalLogs += `\n--- TELEMETRY: ${source.label} ---\n` + scrubbedTelemetry + "\n";
             }
           }

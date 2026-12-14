@@ -74,8 +74,20 @@ export default function CodeSnippetSidebar({
     setWorkingContent(code || "");
   }, [code]);
 
-  const isLexiconSnippet = useMemo(() => {
+  const isDiagnosticMarkupOrLog = useMemo(() => {
     const lowerTitle = (title || "").toLowerCase();
+    const trimmed = safeCode.trimStart();
+    return (
+      trimmed.startsWith("<") ||
+      /\.(html?|xml|log|txt|cfg|ini|md)\)?$/i.test(lowerTitle)
+    );
+  }, [safeCode, title]);
+
+  const isLexiconSnippet = useMemo(() => {
+    if (isDiagnosticMarkupOrLog) return false;
+    const lowerTitle = (title || "").toLowerCase();
+    const trimmed = safeCode.trimStart();
+    if (!trimmed.startsWith("{")) return false;
     return Boolean(
       safeCode.includes('"_meta_lang"') ||
         safeCode.includes('"a_citizen"') ||
@@ -86,15 +98,18 @@ export default function CodeSnippetSidebar({
         lowerTitle.match(/^[a-z]{2}-.+\.json$/i) !== null ||
         lowerTitle === "simlish.json"
     );
-  }, [safeCode, title]);
+  }, [safeCode, title, isDiagnosticMarkupOrLog]);
 
   const isSchemaSnippet = useMemo(() => {
+    if (isDiagnosticMarkupOrLog) return false;
+    const trimmed = safeCode.trimStart();
     return Boolean(
       !isLexiconSnippet &&
+        trimmed.startsWith("{") &&
         safeCode.includes('"schema_version"') &&
         !safeCode.includes('"template_id"')
     );
-  }, [safeCode, isLexiconSnippet]);
+  }, [safeCode, isLexiconSnippet, isDiagnosticMarkupOrLog]);
 
   const hasVisualStudio = isLexiconSnippet || isSchemaSnippet;
   const [editorViewMode, setEditorViewMode] = useState<"visual" | "split" | "raw">("raw");
@@ -159,8 +174,7 @@ export default function CodeSnippetSidebar({
       return "json";
     }
     if (
-      lowerTitle.endsWith(".xml") ||
-      lowerTitle.endsWith(".html") ||
+      /\.(xml|html?)\)?$/i.test(lowerTitle) ||
       trimmed.startsWith("<")
     ) {
       return "xml";

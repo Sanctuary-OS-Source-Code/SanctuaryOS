@@ -2197,6 +2197,69 @@ export function StructuredPostSectionsBuilder({
                                         </button>
                                       )}
 
+                                      {Boolean(
+                                        card.subItems &&
+                                          card.subItems.some(
+                                            (s) =>
+                                              !s.title?.trim() &&
+                                              Boolean(s.body?.trim()) &&
+                                              (!s.subItems ||
+                                                s.subItems.length === 0)
+                                          )
+                                      ) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const existingSteps = (
+                                              card.steps || []
+                                            ).filter((st) => st.trim());
+                                            const promotedSteps: string[] = [];
+                                            const remainingSubs: ParsedReleaseSubItem[] =
+                                              [];
+                                            for (const s of card.subItems || []) {
+                                              if (
+                                                !s.title?.trim() &&
+                                                Boolean(s.body?.trim()) &&
+                                                (!s.subItems ||
+                                                  s.subItems.length === 0) &&
+                                                !s.codeBlock?.trim()
+                                              ) {
+                                                promotedSteps.push(
+                                                  s.body.trim()
+                                                );
+                                              } else {
+                                                remainingSubs.push(s);
+                                              }
+                                            }
+                                            handleUpdateCard(sIdx, cIdx, {
+                                              steps: [
+                                                ...existingSteps,
+                                                ...promotedSteps,
+                                              ],
+                                              subItems:
+                                                remainingSubs.length > 0
+                                                  ? remainingSubs
+                                                  : undefined,
+                                            });
+                                            setOpenActionMenuKey(null);
+                                          }}
+                                          className="w-full h-8 px-2.5 rounded-xl hover:bg-[rgba(var(--text-rgb),0.07)] text-xs font-bold text-[var(--text)] flex items-center gap-2 cursor-pointer text-left"
+                                        >
+                                          <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
+                                            {t(
+                                              "icon_checklist",
+                                              "checklist"
+                                            )}
+                                          </span>
+                                          <span>
+                                            {t(
+                                              "visual_merge_untitled_to_steps",
+                                              "Fold Untitled Items into Checklist"
+                                            )}
+                                          </span>
+                                        </button>
+                                      )}
+
                                       {!visibleCodeEditors[cardKey] &&
                                         !card.codeBlock?.trim() && (
                                           <button

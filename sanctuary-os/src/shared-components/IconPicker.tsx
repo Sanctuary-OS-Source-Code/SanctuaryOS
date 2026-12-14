@@ -1,7 +1,48 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useLexicon } from '../LexiconContext';
+import {
+  ALL_MATERIAL_SYMBOLS,
+  searchMaterialSymbols,
+} from './materialSymbolsCatalog';
 
 export const ICON_CATEGORIES = [
+  {
+    "name": "Tools, Modding & Security",
+    "icons": [
+      "hardware",
+      "gavel",
+      "handyman",
+      "construction",
+      "build",
+      "carpenter",
+      "home_repair_service",
+      "deployed_code",
+      "extension",
+      "package_2",
+      "folder_zip",
+      "terminal",
+      "code_blocks",
+      "data_object",
+      "shield",
+      "shield_lock",
+      "verified_user",
+      "passkey",
+      "gpp_maybe",
+      "gpp_bad",
+      "skull",
+      "coronavirus",
+      "phishing",
+      "bug_report",
+      "swords",
+      "crown",
+      "checklist",
+      "fact_check",
+      "rocket_launch",
+      "bolt",
+      "local_fire_department",
+      "wand_stars"
+    ]
+  },
   {
     "name": "UI Navigation",
     "icons": [
@@ -1578,9 +1619,21 @@ export const ICON_CATEGORIES = [
   }
 ];
 
+const CURATED_ICON_LIST: string[] = Array.from(
+  new Set(ICON_CATEGORIES.flatMap((c) => c.icons))
+);
+const CURATED_ICON_SET: Set<string> = new Set(CURATED_ICON_LIST);
+const EXTENDED_MATERIAL_SYMBOLS: string[] = ALL_MATERIAL_SYMBOLS.filter(
+  (g) => !CURATED_ICON_SET.has(g)
+);
+
 import { createPortal } from 'react-dom';
 import { HoverTooltip } from '../shared';
 import { useTooltipStore } from '../store/tooltipStore';
+
+const INITIAL_VISIBLE_SEARCH_RESULTS = 160;
+const INITIAL_VISIBLE_EXTENDED_CATALOG = 160;
+const SCROLL_BATCH_INCREMENT = 200;
 
 export default function IconPicker({
   onSelect,
@@ -1594,9 +1647,19 @@ export default function IconPicker({
   preferSidePlacement?: boolean;
 }) {
   const [search, setSearch] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_SEARCH_RESULTS);
+  const [extendedLimit, setExtendedLimit] = useState(INITIAL_VISIBLE_EXTENDED_CATALOG);
   const { t } = useLexicon();
   const anchorRef = React.useRef<HTMLDivElement>(null);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ top: number; left: number; maxHeight: number; isDropUp: boolean } | null>(null);
+
+  useEffect(() => {
+    setVisibleLimit(INITIAL_VISIBLE_SEARCH_RESULTS);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [search]);
 
   React.useEffect(() => {
     return () => {
@@ -1651,15 +1714,53 @@ export default function IconPicker({
     };
   }, [anchorElement, preferSidePlacement]);
 
-  const filteredCategories = useMemo(() => {
-    if (!search.trim()) return ICON_CATEGORIES;
-    const lowerSearch = search.toLowerCase();
+  const trimmedSearch = search.trim();
 
-    return ICON_CATEGORIES.map(cat => ({
-      name: cat.name,
-      icons: cat.icons.filter(icon => icon.toLowerCase().includes(lowerSearch) || cat.name.toLowerCase().includes(lowerSearch))
-    })).filter(cat => cat.icons.length > 0);
-  }, [search]);
+  const searchResults = useMemo(() => {
+    if (!trimmedSearch) return null;
+    const lowerSearch = trimmedSearch.toLowerCase();
+
+    // Combine ranked semantic + full 3,892-glyph Material Symbols search with any matching category icons
+    const rankedGlyphs = searchMaterialSymbols(trimmedSearch, CURATED_ICON_LIST);
+    const matchingCategoryIcons = ICON_CATEGORIES
+      .filter((cat) => cat.name.toLowerCase().includes(lowerSearch))
+      .flatMap((cat) => cat.icons);
+
+    if (matchingCategoryIcons.length === 0) {
+      return rankedGlyphs;
+    }
+    return Array.from(new Set([...rankedGlyphs, ...matchingCategoryIcons]));
+  }, [trimmedSearch]);
+
+  const handleScrollList = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
+      if (searchResults) {
+        if (visibleLimit < searchResults.length) {
+          setVisibleLimit((prev) => Math.min(searchResults.length, prev + SCROLL_BATCH_INCREMENT));
+        }
+      } else if (extendedLimit < EXTENDED_MATERIAL_SYMBOLS.length) {
+        setExtendedLimit((prev) => Math.min(EXTENDED_MATERIAL_SYMBOLS.length, prev + SCROLL_BATCH_INCREMENT));
+      }
+    }
+  };
+
+  const renderIconButton = (icon: string) => (
+    <button
+      key={icon}
+      type="button"
+      onClick={() => {
+        useTooltipStore.getState().clearTooltip();
+        onSelect(icon);
+      }}
+      className="relative w-full aspect-square flex items-center justify-center !rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:-translate-y-0.5 transition-all duration-200 cursor-pointer"
+    >
+      <span className="material-symbols-outlined !text-[18px]">
+        {t(`icon_${icon}`, icon)}
+      </span>
+      <HoverTooltip title={icon} noIcon delay={120} />
+    </button>
+  );
 
   const portalRoot = typeof document !== "undefined" ? (document.getElementById("sa-portals") || document.body) : null;
 
@@ -1717,14 +1818,47 @@ export default function IconPicker({
               </div>
             </div>
 
-            <div className="p-3.5 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-              {filteredCategories.length === 0 ? (
-                <div className="text-center text-[var(--subtext)] text-xs py-8 opacity-60">
-                  {t("no_icons", "No matching icons found")}
-                </div>
+            <div
+              ref={scrollRef}
+              onScroll={handleScrollList}
+              className="p-3.5 flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+            >
+              {searchResults ? (
+                searchResults.length === 0 ? (
+                  <div className="text-center text-[var(--subtext)] text-xs py-8 opacity-60">
+                    {t("no_icons", "No matching icons found")}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <h4 className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-70">
+                        {t("results", "Results")}
+                      </h4>
+                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-70">
+                        {searchResults.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-8 gap-1.5">
+                      {searchResults.slice(0, visibleLimit).map(renderIconButton)}
+                    </div>
+                    {visibleLimit < searchResults.length && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVisibleLimit((prev) =>
+                            Math.min(searchResults.length, prev + SCROLL_BATCH_INCREMENT)
+                          )
+                        }
+                        className="mt-1 h-8 w-full rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--accent)] cursor-pointer transition-all"
+                      >
+                        {t("show_more", "Show More")} ({searchResults.length - visibleLimit})
+                      </button>
+                    )}
+                  </div>
+                )
               ) : (
                 <div className="flex flex-col gap-4">
-                  {filteredCategories.map(cat => {
+                  {ICON_CATEGORIES.map((cat) => {
                     const catKey = `icon_cat_${cat.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
                     return (
                       <div key={cat.name} className="flex flex-col gap-2">
@@ -1732,26 +1866,42 @@ export default function IconPicker({
                           {t(catKey, cat.name)}
                         </h4>
                         <div className="grid grid-cols-8 gap-1.5">
-                          {cat.icons.map(icon => (
-                            <button
-                              key={icon}
-                              type="button"
-                              onClick={() => {
-                                useTooltipStore.getState().clearTooltip();
-                                onSelect(icon);
-                              }}
-                              className="relative w-full aspect-square flex items-center justify-center !rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:-translate-y-0.5 transition-all duration-200 cursor-pointer"
-                            >
-                              <span className="material-symbols-outlined !text-[18px]">
-                                {t(`icon_${icon}`, icon)}
-                              </span>
-                              <HoverTooltip title={icon} noIcon delay={120} />
-                            </button>
-                          ))}
+                          {cat.icons.map(renderIconButton)}
                         </div>
                       </div>
                     );
                   })}
+                  {EXTENDED_MATERIAL_SYMBOLS.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <h4 className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-70">
+                          {t("icon_cat_all_material_symbols", "Full Material Catalog")}
+                        </h4>
+                        <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-70">
+                          {ALL_MATERIAL_SYMBOLS.length}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-8 gap-1.5">
+                        {EXTENDED_MATERIAL_SYMBOLS.slice(0, extendedLimit).map(renderIconButton)}
+                      </div>
+                      {extendedLimit < EXTENDED_MATERIAL_SYMBOLS.length && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtendedLimit((prev) =>
+                              Math.min(
+                                EXTENDED_MATERIAL_SYMBOLS.length,
+                                prev + SCROLL_BATCH_INCREMENT
+                              )
+                            )
+                          }
+                          className="mt-1 h-8 w-full rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--accent)] cursor-pointer transition-all"
+                        >
+                          {t("show_more", "Show More")} ({EXTENDED_MATERIAL_SYMBOLS.length - extendedLimit})
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

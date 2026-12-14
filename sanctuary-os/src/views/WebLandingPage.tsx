@@ -41,8 +41,6 @@ import {
 } from '../utils/workspaceConfigMatch';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../utils/envUtils';
-import { isNativeLocalPasskeySupported } from '../utils/passkeyUtils';
-import { useModalStore } from '../store/modalStore';
 import packageJson from '../../package.json';
 import { usePwaInstall, isMobileDevice } from '../utils/pwaManager';
 import {
@@ -374,24 +372,26 @@ export default function WebLandingPage() {
   const handleManualLogUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const safeFileName = scrubLogUserData(file.name);
     const reader = new FileReader();
     reader.onload = (ev) => {
       const content = ev.target?.result as string;
       if (content) {
-        const scrubbed = scrubLogUserData(content);
+        const scrubbed = scrubLogUserData(content).substring(0, 40000);
         setFeedbackAutoLogs((prev) =>
           prev
-            ? `${prev}\n\n--- TELEMETRY: Manual Attachment (${file.name}) ---\n${scrubbed}`
-            : `--- TELEMETRY: Manual Attachment (${file.name}) ---\n${scrubbed}`
+            ? `${prev}\n\n--- TELEMETRY: Manual Attachment (${safeFileName}) ---\n${scrubbed}`
+            : `--- TELEMETRY: Manual Attachment (${safeFileName}) ---\n${scrubbed}`
         );
         pushToast(
           t('support_log_loaded', 'Loaded and scrubbed log file:') +
-            ` ${file.name}`,
+            ` ${safeFileName}`,
           'success'
         );
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   const fetchMyPlatformTickets = useCallback(async () => {
@@ -1422,23 +1422,6 @@ export default function WebLandingPage() {
           }
           onTitleClick={() => scrollToLandingSection('overview')}
         >
-          {session?.user?.id && isNativeLocalPasskeySupported() && (
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t('icon_phonelink_lock', 'phonelink_lock')}
-                tooltip={t(
-                  'auth_pair_rig_drawer_title',
-                  'Approve or Sign In Companion Rig'
-                )}
-                onClick={() => {
-                  useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
-                  window.dispatchEvent(
-                    new CustomEvent('sanctuary-open-passkey-handshake')
-                  );
-                }}
-              />
-            </PanelHeaderGroup>
-          )}
           {activeLandingTab !== 'overview' && (
             <ActionPill
               searchQuery={searchQuery}

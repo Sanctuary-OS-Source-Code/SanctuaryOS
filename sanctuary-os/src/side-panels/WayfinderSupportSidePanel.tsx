@@ -115,7 +115,7 @@ export default function WayfinderSupportSidePanel({
 
                 const text = await readTextFile(fullPath);
                 if (text) {
-                   finalLogs += `\n--- TELEMETRY: ${source.label} ---\n` + scrubLogUserData(text.substring(0, 10000)) + "\n";
+                   finalLogs += `\n--- TELEMETRY: ${source.label} ---\n` + scrubLogUserData(text).substring(0, 20000) + "\n";
                 }
             }
           } catch {}
@@ -176,11 +176,17 @@ export default function WayfinderSupportSidePanel({
 
   const attachLog = async () => {
     try {
-      const path = await open({ multiple: false, filters: [{ name: 'Log', extensions: ['txt', 'log'] }] });
+      const path = await open({
+        multiple: false,
+        filters: [{ name: 'Logs', extensions: ['log', 'txt', 'html', 'htm', 'xml', 'json', 'md'] }]
+      });
       if (path && typeof path === 'string') {
+        const rawFileName = path.split(/[\\/]/).pop() || "log.txt";
+        const fileName = scrubLogUserData(rawFileName);
         const text = await readTextFile(path);
-        const scrubbedText = scrubLogUserData(text.substring(0, 10000));
-        setLogs(prev => prev + "\n--- Log Attachment ---\n" + scrubbedText);
+        const scrubbedText = scrubLogUserData(text).substring(0, 40000);
+        const block = `--- TELEMETRY: Manual Attachment (${fileName}) ---\n${scrubbedText}`;
+        setLogs(prev => prev ? `${prev}\n\n${block}` : block);
       }
     } catch (err: any) {
       console.error(err);

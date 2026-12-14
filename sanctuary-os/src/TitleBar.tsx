@@ -13,6 +13,7 @@ import {
 import { SystemQueuesSidePanel } from './side-panels/SystemQueuesSidePanel';
 import { isDesktop } from "./utils/envUtils";
 import { isRootDomain } from "./utils/routingUtils";
+import { isNativeLocalPasskeySupported } from "./utils/passkeyUtils";
 import { HoverTooltip } from "./shared-components/alerts";
 import { getCommandHotkeys } from "./side-panels/GlobalCommandPalette";
 import { findWorkspaceByIdentifier, getActiveExternalWorkspace } from "./supabase";
@@ -28,6 +29,7 @@ export function TitleBar({
   const { t, osLogoUrl } = useLexicon();
 
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
+  const session = useStore((state) => state.session);
   const workspaces = useStore((state) => state.workspaces);
   const activeWorkspace = findWorkspaceByIdentifier(workspaces, activeWorkspaceId);
   const isConfigured = useStore((state) => state.isConfigured);
@@ -259,6 +261,12 @@ export function TitleBar({
 
   const notifCount = unreadNotificationCount || 0;
   const isToolbarToolsVisible = !isRoot && !isSideBrowserOpen && !isHubLockdownActive;
+  const isRootCompanionVisible =
+    isRoot &&
+    !isSideBrowserOpen &&
+    !isHubLockdownActive &&
+    Boolean(session?.user?.id) &&
+    isNativeLocalPasskeySupported();
   const shouldTuckCapsule =
     hasDomSidePanel ||
     isHubLockdownActive ||
@@ -385,6 +393,53 @@ export function TitleBar({
                       ? "success"
                       : "accent"
             }
+          />
+        </button>
+      )}
+
+      {/* Segment 2b (Root Hub / Web & Mobile PWA): Companion Rig Passkey Handshake */}
+      {isRootCompanionVisible && (
+        <button
+          type="button"
+          onClick={() => {
+            useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
+            window.dispatchEvent(
+              new CustomEvent("sanctuary-open-passkey-handshake")
+            );
+          }}
+          className={`h-full px-2.5 md:px-3 flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all ${
+            passkeyHandshakeCount > 0
+              ? "text-[var(--warning)]"
+              : "text-[var(--subtext)] hover:text-[var(--text)]"
+          } group/companion relative shrink-0`}
+        >
+          <span
+            className={`material-symbols-outlined !text-[17px] ${
+              passkeyHandshakeCount > 0
+                ? "opacity-100"
+                : "opacity-80 group-hover/companion:opacity-100 group-hover/companion:text-[var(--accent)]"
+            } transition-all shrink-0 pointer-events-none`}
+          >
+            {t("icon_phonelink_lock", "phonelink_lock")}
+          </span>
+          {passkeyHandshakeCount > 0 && (
+            <span className="text-[11px] font-black leading-none pointer-events-none">
+              {passkeyHandshakeCount}
+            </span>
+          )}
+          <HoverTooltip
+            title={
+              passkeyHandshakeCount > 0
+                ? `${passkeyHandshakeCount} ${t(
+                    "auth_pair_rig_drawer_title",
+                    "Approve or Sign In Companion Rig"
+                  )}`
+                : t(
+                    "auth_pair_rig_drawer_title",
+                    "Approve or Sign In Companion Rig"
+                  )
+            }
+            variant={passkeyHandshakeCount > 0 ? "warning" : "default"}
           />
         </button>
       )}

@@ -1,6 +1,10 @@
 import { SUPPORTED_LEXICON_LANGUAGES } from "../../utils/translationEngine";
 import IconPicker, { ICON_CATEGORIES } from "../../shared-components/IconPicker";
 import {
+  ALL_MATERIAL_SYMBOLS,
+  searchMaterialSymbols,
+} from "../../shared-components/materialSymbolsCatalog";
+import {
   ActionButton,
   CustomDropdown,
   DashboardStatTile,
@@ -554,10 +558,19 @@ export function LexiconTranslateAndSettingsTabs({
                   ...coreOsIcons,
                   ...overriddenIcons.map((o: any) => o.baseGlyph),
                   ...ICON_CATEGORIES.flatMap((c) => c.icons),
+                  ...ALL_MATERIAL_SYMBOLS,
                 ])
               );
 
-              const targetIconDropdownOptions = allKnownIcons.map((glyph) => ({
+              const dropdownPoolIcons = Array.from(
+                new Set([
+                  ...coreOsIcons,
+                  ...overriddenIcons.map((o: any) => o.baseGlyph),
+                  ...ICON_CATEGORIES.flatMap((c) => c.icons),
+                ])
+              );
+
+              const targetIconDropdownOptions = dropdownPoolIcons.map((glyph) => ({
                 id: `icon_${glyph}`,
                 label: `${humanizeKey(glyph)} (icon_${glyph})`,
                 searchText: `${glyph} ${humanizeKey(glyph)} icon_${glyph}`,
@@ -575,18 +588,23 @@ export function LexiconTranslateAndSettingsTabs({
                   label: cat.name,
                   icon: cat.icons[0] || "apps",
                 })),
+                {
+                  id: "__all_material__",
+                  label: t("icon_cat_all_material_symbols", "Full Material Catalog"),
+                  icon: t("icon_grid_view", "grid_view"),
+                },
               ];
 
               const baseCategoryIcons =
                 selectedIconCategory === "core_os"
                   ? Array.from(new Set([...overriddenIcons.map((o: any) => o.baseGlyph), ...coreOsIcons]))
-                  : ICON_CATEGORIES.find((c) => c.name === selectedIconCategory)?.icons ||
-                  coreOsIcons;
+                  : selectedIconCategory === "__all_material__"
+                    ? ALL_MATERIAL_SYMBOLS.slice(0, 240)
+                    : ICON_CATEGORIES.find((c) => c.name === selectedIconCategory)?.icons ||
+                      coreOsIcons;
 
               const visibleIcons = iconSearchQuery.trim()
-                ? allKnownIcons.filter((ic) =>
-                  ic.toLowerCase().includes(iconSearchQuery.trim().toLowerCase())
-                )
+                ? searchMaterialSymbols(iconSearchQuery, allKnownIcons).slice(0, 200)
                 : baseCategoryIcons;
 
               return (

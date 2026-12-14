@@ -950,13 +950,16 @@ export function ContextMenu() {
     return createPortal(
       <div
         ref={cardMenuRef}
+        data-sa-context-menu="card"
         style={{
           position: "fixed",
           left: clampedX,
           top: clampedY,
           zIndex: 120000,
+          pointerEvents: "auto",
         }}
-        className="flex flex-col w-[292px] animate-in fade-in zoom-in-95 duration-150"
+        className="flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -1155,17 +1158,24 @@ export function ContextMenu() {
   return createPortal(
     <div
       ref={menuRef}
+      data-sa-context-menu="input"
       style={{
         position: "fixed",
         top: position.y,
         left: position.x,
         zIndex: 9999999,
+        pointerEvents: "auto",
       }}
-      className="flex"
+      className="flex pointer-events-auto"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
     >
       <div
-        className="w-56 h-max glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
-        onContextMenu={(e) => e.preventDefault()}
+        className="w-56 h-max glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
       >
         {misspelledInfo && (
           <>
@@ -1179,8 +1189,10 @@ export function ContextMenu() {
               misspelledInfo.suggestions.map((suggestion) => (
                 <button
                   key={suggestion}
+                  type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     handleAction(`spell_correct:${suggestion}`);
                   }}
                   className={menuBtnClass}
@@ -1201,8 +1213,10 @@ export function ContextMenu() {
               </div>
             )}
             <button
+              type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 handleAction("spell_add_dict");
               }}
               className={menuBtnClass}
@@ -1221,8 +1235,10 @@ export function ContextMenu() {
         )}
         {!isReadOnly && (
           <button
+            type="button"
             onMouseDown={(e) => {
               e.preventDefault();
+              e.stopPropagation();
               handleAction("cut");
             }}
             className={menuBtnClass}
@@ -1238,8 +1254,10 @@ export function ContextMenu() {
           </button>
         )}
         <button
+          type="button"
           onMouseDown={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             handleAction("copy");
           }}
           className={menuBtnClass}
@@ -1256,8 +1274,10 @@ export function ContextMenu() {
         {!isReadOnly && (
           <>
             <button
+              type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 handleAction("paste");
               }}
               className={menuBtnClass}
@@ -1275,8 +1295,10 @@ export function ContextMenu() {
               <>
                 <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
                 <button
+                  type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setShowIconPicker(!showIconPicker);
                   }}
                   className={`${menuBtnClass} ${
@@ -1301,8 +1323,10 @@ export function ContextMenu() {
             )}
             <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
             <button
+              type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 handleAction("selectAll");
               }}
               className={menuBtnClass}

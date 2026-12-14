@@ -8,6 +8,8 @@ import { useStore } from "../store";
 
 export const REDACTED_TOKEN = "[REDACTED BY SANCTUARY]";
 export const REDACTED_HEX_SESSION_TOKEN = "000000000000000000000000";
+export const STRIPPED_RAM_DUMP_TOKEN = "[BINARY_RAM_DUMP_STRIPPED_BY_SANCTUARY]";
+export const STRIPPED_SCREENSHOT_TOKEN = "[BINARY_SCREENSHOT_STRIPPED_BY_SANCTUARY]";
 
 export interface ScrubbedRealLogFile {
   file_name: string;
@@ -28,6 +30,30 @@ export function scrubLogUserData(rawText?: string | null): string {
   if (!rawText) return "";
   let text = String(rawText);
 
+  // 0a. Strip XML binary process RAM / MiniDump blocks (both closed and truncated/unclosed tags)
+  text = text.replace(
+    /<(memdump|minidump|memorydump|coredump|heapdump)(?:\s[^>]*)?>[\s\S]*?(?:<\/\1>|$)/gi,
+    `<$1>${STRIPPED_RAM_DUMP_TOKEN}</$1>`
+  );
+
+  // 0b. Strip XML inline crash screenshot / frame blocks (both closed and truncated/unclosed tags)
+  text = text.replace(
+    /<(screenshot|crashscreenshot)(?:\s[^>]*)?>[\s\S]*?(?:<\/\1>|$)/gi,
+    `<$1>${STRIPPED_SCREENSHOT_TOKEN}</$1>`
+  );
+
+  // 0c. Strip inline Base64 image data URIs in HTML/JSON crash payloads
+  text = text.replace(
+    /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]{128,}/gi,
+    STRIPPED_SCREENSHOT_TOKEN
+  );
+
+  // 0d. Strip standalone Base64 zlib (eNr/eNo/eNp/eJ/eAE), gzip (H4sIA), or Windows MDMP (TURNUA) binary dumps
+  text = text.replace(
+    /(?<![A-Za-z0-9+/])(?:eN[A-Za-z0-9+/]|eJ[A-Za-z0-9+/]|eAE[A-Za-z0-9+/]|H4sIA|TURNUA)(?:[A-Za-z0-9+/]{120,}={0,2}|[A-Za-z0-9+/]{56,}(?:\r?\n[A-Za-z0-9+/]{56,})+\r?\n?[A-Za-z0-9+/]{0,76}={0,2})/g,
+    STRIPPED_RAM_DUMP_TOKEN
+  );
+
   // 1. Scrub GUID: <UUID/Hex> (e.g., GUID: BC7AFD5D-ECE9-11EF-BE02-E6D1369926EE&#13; &#10;</desyncdata></report>)
   text = text.replace(
     /\b(GUID\s*[:=]\s*)\{?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}?/gi,
@@ -44,9 +70,9 @@ export function scrubLogUserData(rawText?: string | null): string {
     `<$1>${REDACTED_HEX_SESSION_TOKEN}</$1>`
   );
 
-  // 2b. Scrub machine/user XML identifying tags (<guid>, <userid>, <machineid>, <computername>, <accountid>, <username>, <hostname>, <ip>, <ipaddress>, <macaddress>)
+  // 2b. Scrub machine/user XML identifying tags
   text = text.replace(
-    /<(guid|userid|machineid|computername|accountid|username|hostname|ip|ipaddress|macaddress)>([^<]*)<\/\1>/gi,
+    /<(guid|userid|machineid|computername|devicename|systemname|userdomain|accountid|username|hostname|ip|ipaddress|macaddress)>([^<]*)<\/\1>/gi,
     `<$1>${REDACTED_TOKEN}</$1>`
   );
 
@@ -81,10 +107,30 @@ export function scrubLogUserData(rawText?: string | null): string {
     `$1${REDACTED_TOKEN}`
   );
 
-  // 4. Scrub explicit user/machine/network key-value pairs in logs
+  // Matches Windows UNC machine shares \\<HostName>\<Share> (excluding \\?\, \\.\, \\localhost\, \\Users\)
   text = text.replace(
-    /\b(User\s*Name|Username|Computer\s*Name|Machine\s*Name|Host\s*Name|Hostname|Machine\s*Id|Hardware\s*Id|HWID|Device\s*Id|Account\s*Id|Steam\s*Id|EA\s*Id|Origin\s*Id|Session\s*Id|Client\s*IP|Remote\s*IP|Public\s*IP|Local\s*IP|IP\s*Address|MAC\s*Address)\s*([:=])\s*(?!\[REDACTED BY SANCTUARY\])([^\r\n,;<>]+)/gi,
+    /(^|[\s"'=(])(\\\\)(?!\[REDACTED BY SANCTUARY\]|\?\\|\.\\|localhost\\|users\\)([A-Za-z0-9._$-]{2,64})(\\)/gi,
+    `$1$2${REDACTED_TOKEN}$4`
+  );
+
+  // 4a. Scrub explicit user/machine/network/environment/token key-value pairs in config and diagnostic logs
+  text = text.replace(
+    /\b(User\s*Name|Username|OS\s*User|Current\s*User|Logged(?:\s*In)?\s*User|Registered\s*Owner|Registered\s*Organization|Account\s*Name|Profile\s*Name|Computer\s*Name|Machine\s*Name|Device\s*Name|System\s*Name|PC\s*Name|Node\s*Name|Host\s*Name|Hostname|Local\s*Host\s*Name|Bonjour\s*Name|Workstation(?:\s*Name)?|NetBIOS(?:\s*Name)?|User\s*Domain|USERDOMAIN|USERDNSDOMAIN|Logon\s*Server|LOGONSERVER|COMPUTERNAME|USERPROFILE|HOMEPATH|APPDATA|LOCALAPPDATA|Machine\s*Id|Hardware\s*Id|HWID|Device\s*Id|Account\s*Id|Steam\s*Id|EA\s*Id|Origin\s*Id|Epic\s*Id|GOG\s*Id|Discord\s*Id|Xbox\s*Id|PSN\s*Id|Session\s*Id|Access\s*Token|Refresh\s*Token|Auth\s*Token|Bearer\s*Token|Session\s*Token|Client\s*IP|Remote\s*IP|Public\s*IP|Local\s*IP|IP\s*Address|MAC\s*Address)\s*([:=])\s*(?!\[REDACTED BY SANCTUARY\])([^\r\n,;<>]+)/gi,
     `$1$2 ${REDACTED_TOKEN}`
+  );
+
+  // 4b. Scrub Windows auto-generated hostnames (DESKTOP-XXXXXXX, LAPTOP-XXXXXXX, WIN-XXXXXXX), macOS Bonjour hostnames, and possessive personal device names
+  text = text.replace(
+    /\b(?:DESKTOP|LAPTOP|WIN|MININT|WORKSTATION)-[A-Z0-9]{4,15}\b/g,
+    REDACTED_TOKEN
+  );
+  text = text.replace(
+    /\b[A-Za-z0-9._-]+-(?:MacBook(?:-Pro|-Air)?|iMac|Mac-mini|Mac-Studio|Mac-Pro)(?:\.local)?\b/gi,
+    REDACTED_TOKEN
+  );
+  text = text.replace(
+    /\b[A-Z][A-Za-z0-9_-]{1,30}(?:'s|’s)\s+(?:PC|Computer|Desktop|Laptop|Workstation|MacBook(?:\s+(?:Pro|Air))?|iMac|Mac(?:\s+(?:mini|Studio|Pro))?)\b/g,
+    REDACTED_TOKEN
   );
 
   // 5. Scrub Windows Security Identifiers (SIDs)

@@ -270,6 +270,9 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
       safeSetTipTapContent(editor, contentToSet);
+      if (contentToSet.includes("<!-- SANCTUARY_POST_BUILDER_JSON:")) {
+        setEditorMode("visual");
+      }
       setImageUrl(draft?.imageUrl ?? parsedImage);
     } else {
       setEditingPostId(null);
@@ -286,6 +289,9 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       setContent(contentToSet);
       safeSetTipTapContent(editor, contentToSet);
+      if (contentToSet.includes("<!-- SANCTUARY_POST_BUILDER_JSON:")) {
+        setEditorMode("visual");
+      }
       setImageUrl(draft?.imageUrl ?? "");
       setCodeSnippet(draft?.codeSnippet ?? "");
       setShowCodeInput(!!draft?.codeSnippet);

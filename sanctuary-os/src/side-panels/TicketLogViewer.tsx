@@ -471,7 +471,11 @@ export default function TicketLogViewer({ logs }: { logs: string }) {
     const lines = sec.content
       .split("\n")
       .filter((l) => l.trim() !== "" && !l.trim().startsWith("---"));
+    const isMarkupPayload =
+      /\.(html?|xml)\)?$/i.test(sec.title.trim()) ||
+      sec.content.trimStart().startsWith("<");
     const isKeyValue =
+      !isMarkupPayload &&
       sec.title !== "System Log History" &&
       lines.length > 0 &&
       lines.every((line) => {
@@ -796,7 +800,11 @@ export default function TicketLogViewer({ logs }: { logs: string }) {
     const lines = sec.content
       .split("\n")
       .filter((l) => l.trim() !== "" && !l.trim().startsWith("---"));
+    const isMarkupPayload =
+      /\.(html?|xml)\)?$/i.test(sec.title.trim()) ||
+      sec.content.trimStart().startsWith("<");
     const isKeyValue =
+      !isMarkupPayload &&
       sec.title !== "System Log History" &&
       lines.length > 0 &&
       lines.every((line) => {

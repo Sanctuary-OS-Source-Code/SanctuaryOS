@@ -10,7 +10,19 @@ class SpellChecker {
 
     constructor() {
         this.loadCustomWords();
-        if (typeof window !== 'undefined' && typeof fetch === 'function') {
+        const isAutomatedTestEnv =
+            typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.VITEST);
+        const hasHttpOrigin =
+            typeof window !== 'undefined' &&
+            typeof window.location?.origin === 'string' &&
+            /^https?:\/\//i.test(window.location.origin) &&
+            window.location.hostname !== 'localhost';
+        if (
+            typeof window !== 'undefined' &&
+            typeof fetch === 'function' &&
+            !isAutomatedTestEnv &&
+            (hasHttpOrigin || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined' || window.location?.port !== '')
+        ) {
             const schedule =
                 typeof (window as any).requestIdleCallback === 'function'
                     ? (cb: () => void) => (window as any).requestIdleCallback(cb, { timeout: 1500 })

@@ -1,5 +1,6 @@
 import { supabaseAuth, getBrandConfig } from '../../supabase';
 import { isDesktop } from '../../utils/envUtils';
+import { scrubLogUserData } from '../../utils/logScrubber';
 import packageJson from '../../../package.json';
 import { isClientOnDevBuildStream } from '../../utils/supporterManager';
 import {
@@ -200,18 +201,19 @@ export function useWebLandingSubmissionFlows({
 
       const brand = getBrandConfig();
       const appTitle = brand.appTitle || 'Sanctuary OS';
-      const combinedLogs =
+      const rawCombinedLogs =
         feedbackStream === 'Core Bug Report'
           ? feedbackAutoLogs.trim() || feedbackDiagnostics.trim()
           : feedbackDiagnostics.trim()
             ? `--- TELEMETRY: ${appTitle} Logs (OS) ---\nPlatform Summary: ${feedbackDiagnostics.trim()}\nPlatform Stream: ${feedbackPlatform} (${feedbackStream})\nCaptured At: ${new Date().toLocaleString()}`
             : '';
+      const combinedLogs = rawCombinedLogs ? scrubLogUserData(rawCombinedLogs) : '';
 
       const { error } = await supabaseAuth.from('keeper_tickets').insert({
         author_id: uid,
         ticket_type: ticketCategory,
-        title: `${prefixTag} ${feedbackTitle.trim()}`,
-        description: feedbackBody.trim(),
+        title: `${prefixTag} ${scrubLogUserData(feedbackTitle.trim())}`,
+        description: scrubLogUserData(feedbackBody.trim()),
         status: 'NEW',
         metadata: {
           logs: combinedLogs || null,

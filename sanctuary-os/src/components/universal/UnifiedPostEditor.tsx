@@ -43,9 +43,15 @@ export function safeSetTipTapContent(
   }
   try {
     const cleanMd = stripPostBuilderComment(markdownContent ?? "");
-    editor.commands.setContent(cleanMd, { emitUpdate: false });
+    (editor as any).__saProgrammaticSet = true;
+    try {
+      editor.commands.setContent(cleanMd, { emitUpdate: false });
+    } finally {
+      (editor as any).__saProgrammaticSet = false;
+    }
     return true;
   } catch {
+    (editor as any).__saProgrammaticSet = false;
     return false;
   }
 }
@@ -83,12 +89,34 @@ export function UnifiedPostBodyEditor({
   // Interactive Visual Builder state
   const lastSerializedRef = useRef<string>(content);
   const prevModeRef = useRef<PostEditorMode>(mode);
+  const wysiwygDirtyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const handleTransaction = ({ transaction }: { transaction: any }) => {
+      if (
+        mode === "wysiwyg" &&
+        transaction?.docChanged &&
+        !(editor as any).__saProgrammaticSet
+      ) {
+        wysiwygDirtyRef.current = true;
+      }
+    };
+    editor.on("transaction", handleTransaction);
+    return () => {
+      editor.off("transaction", handleTransaction);
+    };
+  }, [editor, mode]);
 
   useEffect(() => {
     const modeChangedToWysiwyg =
       mode === "wysiwyg" && prevModeRef.current !== "wysiwyg";
     prevModeRef.current = mode;
     const contentChanged = content !== lastSerializedRef.current;
+
+    if (modeChangedToWysiwyg) {
+      wysiwygDirtyRef.current = false;
+    }
 
     const pushIfDiffers = () => {
       if (
@@ -103,6 +131,7 @@ export function UnifiedPostBodyEditor({
         const cleanIncoming = stripPostBuilderComment(content);
         if (currentMd.trim() !== cleanIncoming.trim()) {
           safeSetTipTapContent(editor, cleanIncoming);
+          wysiwygDirtyRef.current = false;
         }
       }
     };
@@ -168,11 +197,13 @@ export function UnifiedPostBodyEditor({
   const flushLiveTipTapToMarkdown = () => {
     if (
       mode === "wysiwyg" &&
+      wysiwygDirtyRef.current &&
       editor &&
       !editor.isDestroyed
     ) {
       const liveMd = (editor.storage as any)?.markdown?.getMarkdown?.();
       const cleanExisting = stripPostBuilderComment(content);
+      wysiwygDirtyRef.current = false;
       if (typeof liveMd === "string" && liveMd.trim() !== cleanExisting.trim()) {
         onContentChange(liveMd);
       }

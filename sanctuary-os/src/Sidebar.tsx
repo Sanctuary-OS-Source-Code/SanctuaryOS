@@ -6,6 +6,7 @@ import { canAccessArchitectTab, canAccessOversightTab } from "./utils/roleScopes
 import { useStore } from './store';
 import { useModalStore } from './store/modalStore';
 import { isDesktop } from "./utils/envUtils";
+import { isNativeLocalPasskeySupported } from "./utils/passkeyUtils";
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from "./utils/routingUtils";
 import { openSanctuaryLogin } from "./AuthWrapper";
 import { isStandaloneOrExternalActive } from "./supabase";
@@ -74,6 +75,12 @@ export function Sidebar({
   handleQuickLaunch,
 }: any) {
   const { t, osLogoUrl } = useLexicon();
+  const pendingPasskeyHandshakes = useModalStore(
+    (state) => state.pendingPasskeyHandshakes
+  );
+  const passkeyHandshakeCount = Array.isArray(pendingPasskeyHandshakes)
+    ? pendingPasskeyHandshakes.length
+    : 0;
   const {
     session,
     view,
@@ -382,6 +389,26 @@ export function Sidebar({
                 isAccent={true}
                 setHoveredTooltip={setHoveredTooltip}
               />
+              {Boolean(session?.user?.id) && isNativeLocalPasskeySupported() && (
+                <NavButton
+                  active={false}
+                  onClick={() => {
+                    useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
+                    window.dispatchEvent(
+                      new CustomEvent("sanctuary-open-passkey-handshake")
+                    );
+                  }}
+                  icon={t("icon_phonelink_lock", "phonelink_lock")}
+                  label={t(
+                    "passkey_handshake_title",
+                    "Companion Passkey Handshake"
+                  )}
+                  badge={passkeyHandshakeCount}
+                  isCollapsed={isSidebarCollapsed}
+                  isAccent={true}
+                  setHoveredTooltip={setHoveredTooltip}
+                />
+              )}
               <NavButton
                 active={view === "settings"}
                 onClick={() => setView("settings")}

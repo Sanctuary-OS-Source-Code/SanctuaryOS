@@ -147,6 +147,17 @@ describe("Support Ticket Specialist Routing & Non-Destructive Escalation", () =>
     );
     expect(archView.map((t: any) => t.id)).toContain("tk-1");
 
+    // Uninvolved Support Architects do NOT see a ticket escalated above Architect tier
+    const otherArchView = routeSpokeTicketsForRole(
+      [tkEscalated],
+      [],
+      emptyLookup,
+      "architect",
+      "uninvolved-arch-uuid",
+      ["support"]
+    );
+    expect(otherArchView.map((t: any) => t.id)).not.toContain("tk-1");
+
     // Malware Oversight sees it because escalated_scope matches malware, while Compliance Oversight does not
     const malwareOversightView = routeSpokeTicketsForRole(
       [tkEscalated],

@@ -160,9 +160,12 @@ function serializeSubItemLines(
     outLines.push(`${pad}- ${sIconPrefix}${sBody}`);
   }
 
-  const cleanSteps = (sub.steps || []).map((st) => st.trim()).filter(Boolean);
-  for (const step of cleanSteps) {
-    outLines.push(`${pad}  - ${step}`);
+  const cleanSteps = (sub.steps || [])
+    .map((st) => st.replace(/\s*\n+\s*/g, " ").trim())
+    .filter(Boolean);
+  for (let sIdx = 0; sIdx < cleanSteps.length; sIdx++) {
+    const stepIndent = sTitle || sBody ? `${pad}  ` : pad;
+    outLines.push(`${stepIndent}${sIdx + 1}. ${cleanSteps[sIdx]}`);
   }
 
   if (sub.subItems && sub.subItems.length > 0) {
@@ -232,7 +235,7 @@ export function serializeReleaseSectionsToMarkdown(
         .map((p) => p.trim())
         .filter(Boolean);
       const cleanSteps = (card.steps || [])
-        .map((st) => st.trim())
+        .map((st) => st.replace(/\s*\n+\s*/g, " ").trim())
         .filter(Boolean);
       const hasSubs = Boolean(card.subItems && card.subItems.length > 0);
 
@@ -261,6 +264,7 @@ export function serializeReleaseSectionsToMarkdown(
         )
         .join(" ");
 
+      const hasParentBullet = Boolean(cardTitle || cardBody);
       if (cardTitle && cardBody) {
         bulletLines.push(`- **${cardIconPrefix}${cardTitle}:** ${cardBody}`);
       } else if (cardTitle) {
@@ -269,8 +273,9 @@ export function serializeReleaseSectionsToMarkdown(
         bulletLines.push(`- ${cardIconPrefix}${cardBody}`);
       }
 
-      for (const step of cleanSteps) {
-        bulletLines.push(`  - ${step}`);
+      for (let stIdx = 0; stIdx < cleanSteps.length; stIdx++) {
+        const stepIndent = hasParentBullet ? "  " : "";
+        bulletLines.push(`${stepIndent}${stIdx + 1}. ${cleanSteps[stIdx]}`);
       }
 
       if (card.subItems && card.subItems.length > 0) {
@@ -315,7 +320,7 @@ export function serializeReleaseSectionsToMarkdown(
 
   const _bodySig = computePostBuilderBodySig(cleanMarkdown);
   const encodedJson = JSON.stringify({
-    v: 2,
+    v: 3,
     _bodySig,
     doc,
   }).replace(/--!?>/g, "--\\u003e");

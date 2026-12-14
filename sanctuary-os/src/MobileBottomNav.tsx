@@ -4,6 +4,7 @@ import { useModalStore } from './store/modalStore';
 import { useLexicon } from './LexiconContext';
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from './utils/routingUtils';
 import { isDesktop } from './utils/envUtils';
+import { isNativeLocalPasskeySupported } from './utils/passkeyUtils';
 import { usePwaInstall, PwaInstallPrompt } from './utils/pwaManager';
 import { getActiveGameClient, isStandaloneOrExternalActive } from './supabase';
 import { canAccessArchitectTab, canAccessOversightTab } from './utils/roleScopes';
@@ -90,6 +91,10 @@ export function MobileBottomNav({
   const stagingDraftRemovedItems = useModalStore((state) => state.stagingDraftRemovedItems);
   const volatileSignatureQueue = useModalStore((state) => state.volatileSignatureQueue);
   const volatileSignatureQueues = useModalStore((state) => state.volatileSignatureQueues);
+  const pendingPasskeyHandshakes = useModalStore((state) => state.pendingPasskeyHandshakes);
+  const passkeyHandshakeCount = Array.isArray(pendingPasskeyHandshakes)
+    ? pendingPasskeyHandshakes.length
+    : 0;
   const masonActiveTab = useStore((state: any) => state.masonActiveTab);
   const setMasonActiveTab = useStore((state: any) => state.setMasonActiveTab);
   const architectActiveTab = useStore((state: any) => state.architectActiveTab);
@@ -457,6 +462,29 @@ export function MobileBottomNav({
                 icon={t("icon_terminal", "terminal")}
                 label={t("cmd_palette_title", "Command Palette")}
               />
+
+              {Boolean(session?.user?.id) && isNativeLocalPasskeySupported() && (
+                <MobileNavItem
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
+                    window.dispatchEvent(
+                      new CustomEvent("sanctuary-open-passkey-handshake")
+                    );
+                  }}
+                  icon={t("icon_phonelink_lock", "phonelink_lock")}
+                  label={t(
+                    "passkey_handshake_title",
+                    "Companion Passkey Handshake"
+                  )}
+                  iconColorClass={
+                    passkeyHandshakeCount > 0 ? "text-[var(--warning)]" : undefined
+                  }
+                  badge={
+                    passkeyHandshakeCount > 0 ? passkeyHandshakeCount : undefined
+                  }
+                />
+              )}
 
               {!isDesktop() && !isStandalone && (
                 <MobileNavItem

@@ -28,6 +28,10 @@ import {
   DispatchPollData,
 } from "../components/universal/DispatchPollAndMeta";
 import {
+  POST_BUILDER_COMMENT_PREFIX,
+  stripPostBuilderComment,
+} from "../components/release-notes/releaseMarkdownParser";
+import {
   CANONICAL_DIRECTIVES,
   CANONICAL_LEGAL_DOCS,
   DIRECTIVE_ORDER,
@@ -509,12 +513,14 @@ export default function KeepersWebDirectivesEditor({
 
   const updateTimeoutRef = useRef<any>(null);
   const suppressEditorUpdateRef = useRef<boolean>(false);
+  const isWysiwygDirtyRef = useRef<boolean>(false);
 
   const editor = useEditor({
     extensions: [StarterKit, Markdown, IconPlugin, Image],
-    content: content,
+    content: stripPostBuilderComment(content),
     onUpdate: ({ editor: ed }) => {
       if (!ed || ed.isDestroyed || suppressEditorUpdateRef.current) return;
+      isWysiwygDirtyRef.current = true;
       if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
       updateTimeoutRef.current = setTimeout(() => {
         if (suppressEditorUpdateRef.current || !ed || ed.isDestroyed || !(ed.storage as any)?.markdown) return;
@@ -537,7 +543,13 @@ export default function KeepersWebDirectivesEditor({
     if (!editor) return;
     if (updateTimeoutRef.current) clearTimeout(updateTimeoutRef.current);
     suppressEditorUpdateRef.current = true;
-    editor.commands.setContent(nextMarkdown, { emitUpdate: false });
+    isWysiwygDirtyRef.current = false;
+    (editor as any).__saProgrammaticSet = true;
+    try {
+      editor.commands.setContent(stripPostBuilderComment(nextMarkdown), { emitUpdate: false });
+    } finally {
+      (editor as any).__saProgrammaticSet = false;
+    }
     setTimeout(() => {
       suppressEditorUpdateRef.current = false;
     }, 450);
@@ -560,10 +572,15 @@ export default function KeepersWebDirectivesEditor({
         setEditorContentSilently(stripDirectiveBuilderComment(content));
       }
     } else if (editorMode === "wysiwyg" && editor && !editor.isDestroyed) {
-      const md = stripDirectiveBuilderComment(
-        getSafeEditorMarkdown(editor) || content
-      );
-      setContent(md);
+      const shouldFlushFromTipTap =
+        isWysiwygDirtyRef.current || !content.includes(POST_BUILDER_COMMENT_PREFIX);
+      const md = shouldFlushFromTipTap
+        ? stripDirectiveBuilderComment(getSafeEditorMarkdown(editor) || content)
+        : stripDirectiveBuilderComment(content);
+      isWysiwygDirtyRef.current = false;
+      if (shouldFlushFromTipTap) {
+        setContent(md);
+      }
       if (nextMode === "visual" && activeCanonicalSlug) {
         const parsed = parseMarkdownToDirectiveSchema(md, activeCanonicalSlug, t);
         if (parsed) {
@@ -1251,7 +1268,11 @@ export default function KeepersWebDirectivesEditor({
         setSelectedBuilderCardIdx(0);
       } else {
         setBuilderSchema(null);
-        setEditorMode("wysiwyg");
+        setEditorMode(
+          cleanMarkdown.includes(POST_BUILDER_COMMENT_PREFIX)
+            ? "visual"
+            : "wysiwyg"
+        );
       }
     } else {
       // Creating a new News post
@@ -1275,7 +1296,9 @@ export default function KeepersWebDirectivesEditor({
       setShowCodeInput(!!draft?.codeSnippet);
       setIsActive(draft?.isActive ?? true);
       setBuilderSchema(null);
-      setEditorMode("wysiwyg");
+      setEditorMode(
+        nextContent.includes(POST_BUILDER_COMMENT_PREFIX) ? "visual" : "wysiwyg"
+      );
     }
     setIsEditorOpen(true);
   };
@@ -1314,10 +1337,16 @@ export default function KeepersWebDirectivesEditor({
     pendingPublishIntentRef.current = publishLive;
 
     let finalMarkdownBody = stripDirectiveBuilderComment(content);
-    if (editor && !editor.isDestroyed && editorMode === "wysiwyg") {
+    if (
+      editor &&
+      !editor.isDestroyed &&
+      editorMode === "wysiwyg" &&
+      (isWysiwygDirtyRef.current || !content.includes(POST_BUILDER_COMMENT_PREFIX))
+    ) {
       finalMarkdownBody = stripDirectiveBuilderComment(
         getSafeEditorMarkdown(editor) || content
       );
+      isWysiwygDirtyRef.current = false;
       setContent(finalMarkdownBody);
     }
 

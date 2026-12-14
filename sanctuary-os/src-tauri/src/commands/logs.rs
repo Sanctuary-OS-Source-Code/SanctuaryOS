@@ -914,13 +914,14 @@ pub async fn read_workspace_telemetry_log(
             return Err("Blocked: File type is not permitted for telemetry attachment.".into());
         }
 
-        const MAX_TELEMETRY_LOG_BYTES: u64 = 32 * 1024;
+        const MAX_RAW_TELEMETRY_READ_BYTES: u64 = 5 * 1024 * 1024;
+        const MAX_SCRUBBED_TELEMETRY_LOG_BYTES: usize = 32 * 1024;
         let Ok(file) = fs::File::open(&resolved_file) else {
             return Ok(None);
         };
         let mut buf = Vec::new();
         if file
-            .take(MAX_TELEMETRY_LOG_BYTES)
+            .take(MAX_RAW_TELEMETRY_READ_BYTES)
             .read_to_end(&mut buf)
             .is_err()
         {
@@ -930,7 +931,14 @@ pub async fn read_workspace_telemetry_log(
             return Ok(None);
         }
         let raw = String::from_utf8_lossy(&buf);
-        let scrubbed = crate::utils::scrub_user_data_from_log(&raw);
+        let mut scrubbed = crate::utils::scrub_user_data_from_log(&raw);
+        if scrubbed.len() > MAX_SCRUBBED_TELEMETRY_LOG_BYTES {
+            let mut end = MAX_SCRUBBED_TELEMETRY_LOG_BYTES;
+            while end > 0 && !scrubbed.is_char_boundary(end) {
+                end -= 1;
+            }
+            scrubbed.truncate(end);
+        }
         Ok(Some(scrubbed))
     })
     .await

@@ -858,13 +858,24 @@ pub fn obscure_username(path: &str) -> String {
 
 pub const SANCTUARY_REDACTED_TOKEN: &str = "[REDACTED BY SANCTUARY]";
 pub const SANCTUARY_REDACTED_HEX_SESSION: &str = "000000000000000000000000";
+pub const SANCTUARY_STRIPPED_RAM_DUMP_TOKEN: &str = "[BINARY_RAM_DUMP_STRIPPED_BY_SANCTUARY]";
+pub const SANCTUARY_STRIPPED_SCREENSHOT_TOKEN: &str = "[BINARY_SCREENSHOT_STRIPPED_BY_SANCTUARY]";
 
 pub(super) struct LogScrubberRegexes {
+    memdump_xml_re: regex::Regex,
+    screenshot_xml_re: regex::Regex,
+    data_image_re: regex::Regex,
+    base64_dump_re: regex::Regex,
     guid_re: regex::Regex,
     hex_xml_re: regex::Regex,
     pii_xml_re: regex::Regex,
     user_path_re: regex::Regex,
     media_mount_re: regex::Regex,
+    unc_host_re: regex::Regex,
+    kv_pii_re: regex::Regex,
+    win_auto_host_re: regex::Regex,
+    mac_host_re: regex::Regex,
+    possessive_device_re: regex::Regex,
     sid_re: regex::Regex,
     mac_re: regex::Regex,
     email_re: regex::Regex,
@@ -876,6 +887,22 @@ pub(super) static LOG_SCRUBBER_REGEXES: std::sync::OnceLock<LogScrubberRegexes> 
 
 pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
     LOG_SCRUBBER_REGEXES.get_or_init(|| LogScrubberRegexes {
+        memdump_xml_re: regex::Regex::new(
+            r"(?is)<(memdump|minidump|memorydump|coredump|heapdump)(?:\s[^>]*)?>.*?(?:</(?:memdump|minidump|memorydump|coredump|heapdump)>|\z)",
+        )
+        .unwrap(),
+        screenshot_xml_re: regex::Regex::new(
+            r"(?is)<(screenshot|crashscreenshot)(?:\s[^>]*)?>.*?(?:</(?:screenshot|crashscreenshot)>|\z)",
+        )
+        .unwrap(),
+        data_image_re: regex::Regex::new(
+            r"(?i)data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]{128,}",
+        )
+        .unwrap(),
+        base64_dump_re: regex::Regex::new(
+            r"(?:eN[A-Za-z0-9+/]|eJ[A-Za-z0-9+/]|eAE[A-Za-z0-9+/]|H4sIA|TURNUA)(?:[A-Za-z0-9+/]{120,}={0,2}|[A-Za-z0-9+/]{56,}(?:\r?\n[A-Za-z0-9+/]{56,})+\r?\n?[A-Za-z0-9+/]{0,76}={0,2})",
+        )
+        .unwrap(),
         guid_re: regex::Regex::new(
             r"(?i)\b(guid[ \t]*[:=][ \t]*)(\{?[0-9a-f-]{8,}\}?)",
         )
@@ -885,7 +912,7 @@ pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
         )
         .unwrap(),
         pii_xml_re: regex::Regex::new(
-            r"(?i)<(guid|userid|machineid|computername|accountid|username|hostname|ip|ipaddress|macaddress)>[^<\r\n]+</(guid|userid|machineid|computername|accountid|username|hostname|ip|ipaddress|macaddress)>",
+            r"(?i)<(guid|userid|machineid|computername|devicename|systemname|userdomain|accountid|username|hostname|ip|ipaddress|macaddress)>[^<\r\n]+</(guid|userid|machineid|computername|devicename|systemname|userdomain|accountid|username|hostname|ip|ipaddress|macaddress)>",
         )
         .unwrap(),
         user_path_re: regex::Regex::new(
@@ -894,6 +921,26 @@ pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
         .unwrap(),
         media_mount_re: regex::Regex::new(
             r#"(?i)(/run/media/|/media/)([^\\/"'<>\r\n&|]+)"#,
+        )
+        .unwrap(),
+        unc_host_re: regex::Regex::new(
+            r#"(?im)(^|[\s"'=(])(\\\\)([A-Za-z0-9._$-]{2,64})(\\)"#,
+        )
+        .unwrap(),
+        kv_pii_re: regex::Regex::new(
+            r"(?i)\b(User\s*Name|Username|OS\s*User|Current\s*User|Logged(?:\s*In)?\s*User|Registered\s*Owner|Registered\s*Organization|Account\s*Name|Profile\s*Name|Computer\s*Name|Machine\s*Name|Device\s*Name|System\s*Name|PC\s*Name|Node\s*Name|Host\s*Name|Hostname|Local\s*Host\s*Name|Bonjour\s*Name|Workstation(?:\s*Name)?|NetBIOS(?:\s*Name)?|User\s*Domain|USERDOMAIN|USERDNSDOMAIN|Logon\s*Server|LOGONSERVER|COMPUTERNAME|USERPROFILE|HOMEPATH|APPDATA|LOCALAPPDATA|Machine\s*Id|Hardware\s*Id|HWID|Device\s*Id|Account\s*Id|Steam\s*Id|EA\s*Id|Origin\s*Id|Epic\s*Id|GOG\s*Id|Discord\s*Id|Xbox\s*Id|PSN\s*Id|Session\s*Id|Access\s*Token|Refresh\s*Token|Auth\s*Token|Bearer\s*Token|Session\s*Token|Client\s*IP|Remote\s*IP|Public\s*IP|Local\s*IP|IP\s*Address|MAC\s*Address)[ \t]*([:=])[ \t]*([^\r\n,;<>]+)",
+        )
+        .unwrap(),
+        win_auto_host_re: regex::Regex::new(
+            r"\b(?:DESKTOP|LAPTOP|WIN|MININT|WORKSTATION)-[A-Z0-9]{4,15}\b",
+        )
+        .unwrap(),
+        mac_host_re: regex::Regex::new(
+            r"(?i)\b[A-Za-z0-9._-]+-(?:MacBook(?:-Pro|-Air)?|iMac|Mac-mini|Mac-Studio|Mac-Pro)(?:\.local)?\b",
+        )
+        .unwrap(),
+        possessive_device_re: regex::Regex::new(
+            r"\b[A-Z][A-Za-z0-9_-]{1,30}(?:'s|’s)\s+(?:PC|Computer|Desktop|Laptop|Workstation|MacBook(?:\s+(?:Pro|Air))?|iMac|Mac(?:\s+(?:mini|Studio|Pro))?)\b",
         )
         .unwrap(),
         sid_re: regex::Regex::new(r"\bS-1-5-21-[0-9-]{4,}\b").unwrap(),
@@ -919,8 +966,46 @@ pub fn scrub_user_data_from_log(input: &str) -> String {
 
     let rx = get_log_scrubber_regexes();
 
+    // 0a. Strip XML binary process RAM / MiniDump blocks (closed or truncated) before running plaintext regexes
+    let d1 = rx.memdump_xml_re.replace_all(input, |caps: &regex::Captures| {
+        format!(
+            "<{}>{}</{}>",
+            &caps[1], SANCTUARY_STRIPPED_RAM_DUMP_TOKEN, &caps[1]
+        )
+    });
+
+    // 0b. Strip XML inline crash screenshot / frame blocks (closed or truncated)
+    let d2 = rx
+        .screenshot_xml_re
+        .replace_all(&d1, |caps: &regex::Captures| {
+            format!(
+                "<{}>{}</{}>",
+                &caps[1], SANCTUARY_STRIPPED_SCREENSHOT_TOKEN, &caps[1]
+            )
+        });
+
+    // 0c. Strip inline Base64 image data URIs
+    let d3 = rx
+        .data_image_re
+        .replace_all(&d2, SANCTUARY_STRIPPED_SCREENSHOT_TOKEN);
+
+    // 0d. Strip standalone Base64 zlib / gzip / Windows MDMP binary dumps
+    let d3_ref = d3.as_ref();
+    let d4 = rx
+        .base64_dump_re
+        .replace_all(d3_ref, |caps: &regex::Captures| {
+            let m = caps.get(0).unwrap();
+            if m.start() > 0 {
+                let prev = d3_ref.as_bytes()[m.start() - 1];
+                if prev.is_ascii_alphanumeric() || prev == b'+' || prev == b'/' {
+                    return caps[0].to_string();
+                }
+            }
+            SANCTUARY_STRIPPED_RAM_DUMP_TOKEN.to_string()
+        });
+
     // 1. Redact GUID: <UUID/Hex>
-    let s1 = rx.guid_re.replace_all(input, |caps: &regex::Captures| {
+    let s1 = rx.guid_re.replace_all(&d4, |caps: &regex::Captures| {
         format!("{}{}", &caps[1], SANCTUARY_REDACTED_TOKEN)
     });
 
@@ -971,7 +1056,42 @@ pub fn scrub_user_data_from_log(input: &str) -> String {
             }
         });
 
-    let mut text = s5.into_owned();
+    let s5_unc = rx
+        .unc_host_re
+        .replace_all(&s5, |caps: &regex::Captures| {
+            let host = &caps[3];
+            if host.eq_ignore_ascii_case(SANCTUARY_REDACTED_TOKEN)
+                || host.eq_ignore_ascii_case("localhost")
+                || host.eq_ignore_ascii_case("users")
+            {
+                caps[0].to_string()
+            } else {
+                format!("{}{}{}{}", &caps[1], &caps[2], SANCTUARY_REDACTED_TOKEN, &caps[4])
+            }
+        });
+
+    let s5_kv = rx
+        .kv_pii_re
+        .replace_all(&s5_unc, |caps: &regex::Captures| {
+            let val = caps[3].trim();
+            if val.starts_with(SANCTUARY_REDACTED_TOKEN) {
+                caps[0].to_string()
+            } else {
+                format!("{}{} {}", &caps[1], &caps[2], SANCTUARY_REDACTED_TOKEN)
+            }
+        });
+
+    let s5_win = rx
+        .win_auto_host_re
+        .replace_all(&s5_kv, SANCTUARY_REDACTED_TOKEN);
+    let s5_mac = rx
+        .mac_host_re
+        .replace_all(&s5_win, SANCTUARY_REDACTED_TOKEN);
+    let s5_pos = rx
+        .possessive_device_re
+        .replace_all(&s5_mac, SANCTUARY_REDACTED_TOKEN);
+
+    let mut text = s5_pos.into_owned();
 
     // 4. Redact literal OS USERNAME / USER / LOGNAME & COMPUTERNAME / HOSTNAME
     for env_key in ["USERNAME", "USER", "LOGNAME"] {
@@ -1278,5 +1398,45 @@ mod filename_limit_tests {
 
         assert!(is_safe_single_filename(&"a".repeat(255)));
         assert!(!is_safe_single_filename(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn strips_binary_ram_memdumps_screenshots_and_config_machine_pii() {
+        let fake_zlib_b64 = format!("eNrsPQDAvEfTe3dINY9xma3FKRaxE6zNxQLR{}", "A".repeat(240));
+        let xml_crash = format!(
+            "<report><version>2</version><sessionid>abcdef0123456789abcdef01</sessionid><buildsignature>Release</buildsignature><memdump>{}</memdump><screenshot>iVBORw0KGgoAAAANSUhEUgAAAAUA</screenshot></report>",
+            fake_zlib_b64
+        );
+        let scrubbed_xml = scrub_user_data_from_log(&xml_crash);
+        assert!(scrubbed_xml.contains("<memdump>[BINARY_RAM_DUMP_STRIPPED_BY_SANCTUARY]</memdump>"));
+        assert!(scrubbed_xml.contains("<screenshot>[BINARY_SCREENSHOT_STRIPPED_BY_SANCTUARY]</screenshot>"));
+        assert!(scrubbed_xml.contains("<sessionid>000000000000000000000000</sessionid>"));
+        assert!(!scrubbed_xml.contains("eNrsPQDA"));
+
+        // Truncated crash report missing closing </memdump>
+        let truncated_crash = format!("<report><stack>frame0</stack><memdump>{}", fake_zlib_b64);
+        let scrubbed_trunc = scrub_user_data_from_log(&truncated_crash);
+        assert_eq!(
+            scrubbed_trunc,
+            "<report><stack>frame0</stack><memdump>[BINARY_RAM_DUMP_STRIPPED_BY_SANCTUARY]</memdump>"
+        );
+
+        // Hardware / engine config log headers & environment blocks
+        let config_log = [
+            "=== Application info ===",
+            "Computer Name: DESKTOP-9X42ABC",
+            "Device Name: Alice's MacBook Pro",
+            "User Name: alice_dev",
+            "USERPROFILE=C:\\Users\\Alice\\Documents\\Studio\\Engine",
+            "LOGONSERVER=\\\\CORP-DC01\\netlogon",
+            "Name (driver): NVIDIA GeForce RTX 4080",
+        ]
+        .join("\n");
+        let scrubbed_cfg = scrub_user_data_from_log(&config_log);
+        assert!(!scrubbed_cfg.contains("DESKTOP-9X42ABC"));
+        assert!(!scrubbed_cfg.contains("Alice"));
+        assert!(!scrubbed_cfg.contains("alice_dev"));
+        assert!(!scrubbed_cfg.contains("CORP-DC01"));
+        assert!(scrubbed_cfg.contains("Name (driver): NVIDIA GeForce RTX 4080"));
     }
 }

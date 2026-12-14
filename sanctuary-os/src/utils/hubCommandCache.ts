@@ -211,7 +211,7 @@ export function normalizeSupportTicketDestination(
 const ARCHITECT_RESTRICTED_TICKET_REGEX =
   /\b(dmca|take\s*it\s*down|report\s*act|legal|copyright|512\(c\)|512\(g\)|223a|2258a|ncii|deepfake|compliance|fcl|malware|virus|security|exploit|harassment|doxx|report\s*a\s*user|user\s*report|ban\s*appeal|account\s*suspension|personnel|architect\s*application|mason\s*uuid|staff\s*application)\b/i;
 
-export function isArchitectRestrictedTicket(ticket: any, categoryRow?: any): boolean {
+export function isIntrinsicallyArchitectRestrictedTicket(ticket: any, categoryRow?: any): boolean {
   if (!ticket || typeof ticket !== "object") return false;
   const meta = ticket.metadata && typeof ticket.metadata === "object" ? ticket.metadata : {};
   if (
@@ -225,14 +225,6 @@ export function isArchitectRestrictedTicket(ticket: any, categoryRow?: any): boo
   ) {
     return true;
   }
-  const escalatedToRole = String(meta.escalated_to_role || "").trim().toLowerCase();
-  if (["oversight", "senior_architect", "wayfinder", "admin", "keeper"].includes(escalatedToRole)) {
-    return true;
-  }
-  const escalatedScope = String(ticket.escalated_scope || "").trim().toLowerCase();
-  if (["compliance", "malware", "identities", "audit"].includes(escalatedScope)) {
-    return true;
-  }
   if (categoryRow?.ticket_destination) {
     const normDest = normalizeSupportTicketDestination(categoryRow.ticket_destination);
     if (normDest === "oversight" || normDest === "wayfinder") {
@@ -244,6 +236,27 @@ export function isArchitectRestrictedTicket(ticket: any, categoryRow?: any): boo
     return true;
   }
   return false;
+}
+
+export function isEscalatedAboveArchitectTicket(ticket: any): boolean {
+  if (!ticket || typeof ticket !== "object") return false;
+  const meta = ticket.metadata && typeof ticket.metadata === "object" ? ticket.metadata : {};
+  const escalatedToRole = String(meta.escalated_to_role || "").trim().toLowerCase();
+  if (["oversight", "senior_architect", "wayfinder", "admin", "keeper"].includes(escalatedToRole)) {
+    return true;
+  }
+  const escalatedScope = String(ticket.escalated_scope || "").trim().toLowerCase();
+  if (["compliance", "malware", "identities", "audit"].includes(escalatedScope)) {
+    return true;
+  }
+  return false;
+}
+
+export function isArchitectRestrictedTicket(ticket: any, categoryRow?: any): boolean {
+  return (
+    isIntrinsicallyArchitectRestrictedTicket(ticket, categoryRow) ||
+    isEscalatedAboveArchitectTicket(ticket)
+  );
 }
 
 export function isComplianceEscalatedReport(report: {
@@ -390,8 +403,10 @@ export function routeSpokeTicketsForRole(
       const cat = categories?.find(
         (c: any) => c.category_name === typeStr || c.category_code === typeStr
       );
-      const restrictedFromArchitect = isArchitectRestrictedTicket(tk, cat);
-      if (userRole === "architect" && restrictedFromArchitect) return false;
+      const intrinsicallyRestrictedFromArchitect = isIntrinsicallyArchitectRestrictedTicket(tk, cat);
+      const restrictedFromArchitect =
+        intrinsicallyRestrictedFromArchitect || isEscalatedAboveArchitectTicket(tk);
+      if (userRole === "architect" && intrinsicallyRestrictedFromArchitect) return false;
 
       const rawTargetModId = tk.target_mod_id || tk.metadata?.target_mod_id;
       const resolvedModId = rawTargetModId
@@ -408,6 +423,8 @@ export function routeSpokeTicketsForRole(
       if (claimer && currentUserId && claimer === String(currentUserId).trim()) {
         return true;
       }
+
+      if (userRole === "architect" && restrictedFromArchitect) return false;
 
       if (
         tk.escalated_scope &&
