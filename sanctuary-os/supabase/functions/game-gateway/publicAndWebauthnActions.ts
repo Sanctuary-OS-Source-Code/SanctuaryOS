@@ -16,6 +16,7 @@ import {
   resolveGameWithServiceKey,
 } from './spokeAccessAndOwnership.ts'
 import {
+  handleInspectSpokeDmcaTarget,
   handleSearchSpokeDmcaTargets,
   handleSubmitDmcaOrLegalNotice,
 } from './dmcaComplianceActions.ts'
@@ -359,6 +360,15 @@ export async function handlePreAuthGatewayActions(ctx: {
 
     if (action === 'search_spoke_dmca_targets') {
       return await handleSearchSpokeDmcaTargets({
+        payload,
+        user,
+        supabaseAdmin,
+        corsHeaders,
+      })
+    }
+
+    if (action === 'inspect_spoke_dmca_target') {
+      return await handleInspectSpokeDmcaTarget({
         payload,
         user,
         supabaseAdmin,

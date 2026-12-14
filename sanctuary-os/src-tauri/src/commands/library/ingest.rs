@@ -119,7 +119,7 @@ pub(super) fn quarantine_detected_threat(
             "status": "QUARANTINED",
             "isLocalOverride": false,
             "isVirtual": false,
-            "compliance_tier": 6,
+            "compliance_tier": 8,
             "original_exists": manifest.original_exists,
             "original_shredded": manifest.original_shredded,
             "original_path": manifest.original_path,

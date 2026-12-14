@@ -247,6 +247,37 @@ export default function NotificationSidebar({
       return;
     }
 
+    if (
+      [
+        "dmca_claim_filed",
+        "dmca_claim_forwarded",
+        "dmca_takedown_notice",
+        "dmca_claim_restored",
+        "compliance_flag",
+        "compliance_flag_cleared",
+        "compliance_appeal_resolved",
+      ].includes(String(notif.type || ""))
+    ) {
+      const store = useStore.getState() as any;
+      if (typeof store.setMasonActiveTab === "function") {
+        store.setMasonActiveTab("command_center");
+      }
+      store.setView("Mason");
+      onClose();
+      return;
+    }
+
+    if (
+      notif.type === "dmca_counter_filed" ||
+      notif.type === "compliance_appeal_filed"
+    ) {
+      const store = useStore.getState() as any;
+      const roleLower = String(store.userRole || "").toLowerCase();
+      store.setView(roleLower === "wayfinder" ? "Wayfinder" : "Oversight");
+      onClose();
+      return;
+    }
+
     if (onOpenPost && notif.reference_id) {
       const targetSpokeClient =
         notif._spokeId && notif._spokeId !== "global"
@@ -336,6 +367,18 @@ export default function NotificationSidebar({
         return t("icon_support_agent", "support_agent");
       case "new_post":
         return t("icon_post_add", "post_add");
+      case "dmca_claim_filed":
+      case "dmca_claim_forwarded":
+      case "dmca_takedown_notice":
+      case "dmca_counter_filed":
+        return t("icon_gavel", "gavel");
+      case "compliance_flag":
+      case "compliance_appeal_filed":
+        return t("icon_policy", "policy");
+      case "dmca_claim_restored":
+      case "compliance_flag_cleared":
+      case "compliance_appeal_resolved":
+        return t("icon_verified", "verified");
       default:
         return t("icon_notifications", "notifications");
     }
@@ -351,7 +394,16 @@ export default function NotificationSidebar({
       case "alert_banner":
         return "--danger";
       case "system_broadcast":
+      case "dmca_claim_filed":
+      case "dmca_claim_forwarded":
+      case "dmca_takedown_notice":
+      case "compliance_flag":
+      case "compliance_appeal_filed":
         return "--warning";
+      case "dmca_claim_restored":
+      case "compliance_flag_cleared":
+      case "compliance_appeal_resolved":
+        return "--success";
       default:
         return "--accent";
     }
@@ -371,6 +423,17 @@ export default function NotificationSidebar({
         return t("notif_type_support", "Support");
       case "new_post":
         return t("post_broadcast", "New {Dispatch}");
+      case "dmca_claim_filed":
+      case "dmca_claim_forwarded":
+      case "dmca_takedown_notice":
+      case "dmca_claim_restored":
+      case "dmca_counter_filed":
+        return t("dmca_flow_takedown_label", "DMCA & Legal");
+      case "compliance_flag":
+      case "compliance_flag_cleared":
+      case "compliance_appeal_filed":
+      case "compliance_appeal_resolved":
+        return t("tab_compliance", "Compliance");
       default:
         return t("category_system", "System");
     }

@@ -203,7 +203,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_admin_panel_settings", "admin_panel_settings"),
                   title: g("6-Tier Clearance Hierarchy"),
                   desc: g(
-                    "Decouples Game Spoke roles ({Citizen}, Verified {Mason}, Architect, Oversight, Wayfinder) from Global Core OS Hub roles (Keeper) with Tier 1 Spoke-routed DMCA holds & Tiers 2–5 compliance gating."
+                    "Decouples Game Spoke roles ({Citizen}, Verified {Mason}, Architect, Oversight, Wayfinder) from Global Core OS Hub roles (Keeper) with Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h holds, Tiers 3–6 FCL gating, and Keepers Core Tier 7 REPORT Act preservation."
                   ),
                 },
                 {
@@ -227,7 +227,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_gpp_bad", "gpp_bad"),
                   title: g("Zero-Choice Lockdown & Bytecode Hound"),
                   desc: g(
-                    "Merges Core + Spoke heuristics with Zlib/Zstd decompression to halt launches on Tier 6 Malware and lock the OS shell until a {Citizen}-signed Secure Shred."
+                    "Merges Core + Spoke heuristics with Zlib/Zstd decompression to halt launches on Tier 8 Malware and lock the OS shell until a {Citizen}-signed Secure Shred."
                   ),
                 },
               ],

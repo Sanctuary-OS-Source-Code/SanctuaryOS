@@ -1,11 +1,12 @@
 import { useState, useEffect } from "react";
 import { useLexicon } from "../LexiconContext";
-import { EmptyState, InlineFilterGroup, ActionPill, HeaderActionPortal } from "../shared";
+import { ActionButton, EmptyState, InlineFilterGroup, ActionPill, HeaderActionPortal } from "../shared";
 import {
   SupportTicketCard,
   sortTicketsPriorityFirst,
   TicketSupporterFallback,
 } from "../components/universal/SupportTicketCard";
+import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
 import { supabaseAuth } from "../supabase";
 import { useStore } from "../store";
@@ -30,6 +31,7 @@ interface Ticket {
 interface WayfinderKeeperTicketsProps {
   userId?: string; // Optional: if provided, filter by specific user
   onSelectTicket?: (ticket: Ticket) => void;
+  onOpenCreateTicket?: () => void;
   isSidePanel?: boolean;
   embedded?: boolean;
   externalSearch?: string;
@@ -38,9 +40,28 @@ interface WayfinderKeeperTicketsProps {
   onTicketsLoaded?: (tickets: Ticket[]) => void;
 }
 
+function isLegalOrDmcaComplianceMirrorTicket(ticket: Ticket): boolean {
+  const typeStr = String(ticket.ticket_type || "").toLowerCase();
+  const catStr = String(ticket.metadata?.category || "").toLowerCase();
+  const titleStr = String(ticket.title || "").toLowerCase();
+  const descStr = String(ticket.description || "").toLowerCase();
+  if (ticket.metadata?.dmca_notice_id) return true;
+  if (typeStr.includes("legal & compliance") || catStr.includes("legal & compliance")) {
+    return true;
+  }
+  if (
+    (typeStr.includes("direct contact") || catStr.includes("direct contact")) &&
+    (descStr.includes("512(c)(3)") || descStr.includes("dmca") || titleStr.includes("dmca"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export default function WayfinderKeeperTickets({
   userId,
   onSelectTicket,
+  onOpenCreateTicket,
   isSidePanel = false,
   embedded = false,
   externalSearch,
@@ -90,12 +111,15 @@ export default function WayfinderKeeperTickets({
       const cache = window.__sanctuaryCache?.support;
       
       if (cache?.tickets && cache.tickets.length > 0) {
+        const cleanCached = (cache.tickets as Ticket[]).filter(
+          (tk) => !isLegalOrDmcaComplianceMirrorTicket(tk)
+        );
         if (performance.now() - cache.lastFetch < CACHE_TTL) {
-          setTickets(cache.tickets);
+          setTickets(cleanCached);
           setIsLoading(false);
           return;
         }
-        setTickets(cache.tickets);
+        setTickets(cleanCached);
       }
 
       if (!cache?.tickets || cache.tickets.length === 0) setIsLoading(true);
@@ -106,9 +130,12 @@ export default function WayfinderKeeperTickets({
         .order('created_at', { ascending: false });
 
       if (data && !error) {
-        setTickets(data as Ticket[]);
+        const cleanRows = (data as Ticket[]).filter(
+          (tk) => !isLegalOrDmcaComplianceMirrorTicket(tk)
+        );
+        setTickets(cleanRows);
         if (window.__sanctuaryCache) {
-          window.__sanctuaryCache.support.tickets = data;
+          window.__sanctuaryCache.support.tickets = cleanRows;
           window.__sanctuaryCache.support.lastFetch = performance.now();
         }
       }
@@ -195,8 +222,8 @@ export default function WayfinderKeeperTickets({
           isSidePanel
             ? "w-full grid grid-cols-1 sm:grid-cols-2 gap-4 content-start items-start auto-rows-max"
             : embedded
-              ? "w-full grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 pb-16"
-              : "w-full flex flex-col sm:grid sm:grid-cols-2 gap-4 px-6 md:px-8 overflow-y-auto custom-scrollbar flex-1 pb-20 content-start sm:items-start sm:auto-rows-max"
+              ? "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16"
+              : "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 px-6 md:px-8 overflow-y-auto custom-scrollbar flex-1 pb-20 content-start items-start auto-rows-max"
         }
       >
         {isLoading ? (
@@ -205,57 +232,98 @@ export default function WayfinderKeeperTickets({
             title={t("ui_btn_processing", "Processing...")}
             className="col-span-full"
           />
-        ) : sortedTickets.length === 0 ? (
-          <div className="col-span-full">
-            <EmptyState icon={t("icon_receipt_long", "receipt_long")} title={t("ticket_no_tickets", "No Active Tickets Found")} className="col-span-full py-16" />
-          </div>
         ) : (
-          sortedTickets.map((ticket) => {
-            const rawTargetModId = String(
-              (ticket as any).target_mod_id || ticket.metadata?.target_mod_id || ""
-            ).trim();
-            const localModMatch = rawTargetModId
-              ? modList.find(
-                  (m: any) =>
-                    m.dbId === rawTargetModId || m.id === rawTargetModId || m.hash === rawTargetModId
-                )
-              : null;
-            const resolvedModName = localModMatch
-              ? String(localModMatch.displayName || localModMatch.name || "").trim() || null
-              : null;
-            const replyCount = Array.isArray(ticket.metadata?.replies)
-              ? ticket.metadata.replies.length
-              : 0;
-
-            return (
-              <SupportTicketCard
-                key={ticket.id}
-                ticket={ticket}
-                t={t}
-                resolvedModName={resolvedModName}
-                supporterFallback={
-                  !userId || ticket.author_id === userId ? supporterFallback : undefined
-                }
-                replyCount={replyCount}
-                onClick={() => onSelectTicket && onSelectTicket(ticket)}
-                onContextMenu={(e) => {
-                  openSanctuaryContextMenu(e, [
-                    {
-                      label: t("view_ticket", "View Ticket"),
-                      icon: t("icon_confirmation_number", "confirmation_number"),
-                      onClick: () => onSelectTicket && onSelectTicket(ticket),
-                    },
-                    {
-                      divider: true,
-                      label: t("copy_title", "Copy Title"),
-                      icon: t("icon_content_copy", "content_copy"),
-                      onClick: () => navigator.clipboard?.writeText(ticket.title || ""),
-                    },
-                  ]);
-                }}
+          <>
+            {onOpenCreateTicket && !effectiveSearch.trim() && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t("icon_support_agent", "support_agent")}
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t("icon_admin_panel_settings", "admin_panel_settings")}
+                badgeLabel={t("wf_tab_keepers_support", "Keepers Support")}
+                overline={t("spoke_contact_keepers_sub", "Direct Line to Core OS")}
+                title={t("spoke_new_keeper_ticket_title", "Open Keepers Support Ticket")}
+                description={t(
+                  "spoke_new_keeper_ticket_desc",
+                  "Escalate platform bugs, Spoke gateway or schema questions, and hub infrastructure requests directly to Keepers Core."
+                )}
+                actionLabel={t("spoke_open_ticket_btn", "New Support Ticket")}
+                actionIcon={t("icon_add", "add")}
+                actionVariant="glass"
+                onAction={onOpenCreateTicket}
+                onClick={onOpenCreateTicket}
               />
-            );
-          })
+            )}
+
+            {sortedTickets.length === 0 && (!onOpenCreateTicket || Boolean(effectiveSearch.trim())) ? (
+              <div className="col-span-full">
+                <EmptyState
+                  icon={t("icon_receipt_long", "receipt_long")}
+                  title={t("ticket_no_tickets", "No Active Tickets Found")}
+                  action={
+                    onOpenCreateTicket ? (
+                      <ActionButton
+                        variant="accent"
+                        icon={t("icon_add", "add")}
+                        label={t("spoke_open_ticket_btn", "New Support Ticket")}
+                        onClick={onOpenCreateTicket}
+                      />
+                    ) : undefined
+                  }
+                  className="col-span-full py-16"
+                />
+              </div>
+            ) : (
+              sortedTickets.map((ticket) => {
+                const rawTargetModId = String(
+                  (ticket as any).target_mod_id || ticket.metadata?.target_mod_id || ""
+                ).trim();
+                const localModMatch = rawTargetModId
+                  ? modList.find(
+                      (m: any) =>
+                        m.dbId === rawTargetModId || m.id === rawTargetModId || m.hash === rawTargetModId
+                    )
+                  : null;
+                const resolvedModName = localModMatch
+                  ? String(localModMatch.displayName || localModMatch.name || "").trim() || null
+                  : null;
+                const replyCount = Array.isArray(ticket.metadata?.replies)
+                  ? ticket.metadata.replies.length
+                  : 0;
+
+                return (
+                  <SupportTicketCard
+                    key={ticket.id}
+                    ticket={ticket}
+                    t={t}
+                    resolvedModName={resolvedModName}
+                    supporterFallback={
+                      !userId || ticket.author_id === userId ? supporterFallback : undefined
+                    }
+                    replyCount={replyCount}
+                    onClick={() => onSelectTicket && onSelectTicket(ticket)}
+                    onContextMenu={(e) => {
+                      openSanctuaryContextMenu(e, [
+                        {
+                          label: t("view_ticket", "View Ticket"),
+                          icon: t("icon_confirmation_number", "confirmation_number"),
+                          onClick: () => onSelectTicket && onSelectTicket(ticket),
+                        },
+                        {
+                          divider: true,
+                          label: t("copy_title", "Copy Title"),
+                          icon: t("icon_content_copy", "content_copy"),
+                          onClick: () => navigator.clipboard?.writeText(ticket.title || ""),
+                        },
+                      ]);
+                    }}
+                  />
+                );
+              })
+            )}
+          </>
         )}
       </div>
     </div>

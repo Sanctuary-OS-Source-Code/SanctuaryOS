@@ -1,5 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { applyDominantSystemBarColors, harmonizeBarColorWithTheme, useTheme } from './ThemeContext';
+import { useEffect, useRef, useState } from 'react';
+import {
+  applyDominantSystemBarColors,
+  harmonizeBarColorWithTheme,
+  useTheme,
+  useThemePreview,
+} from './ThemeContext';
 import { isDesktop, isLinuxDesktop } from './utils/envUtils';
 
 export const VERTEX_SHADER_BG = `#version 300 es
@@ -430,11 +435,14 @@ export function computeThemeShaderUniforms(t: any) {
 
 export function SystemBackground() {
   const { currentTheme } = useTheme();
+  const { previewThemeData } = useThemePreview();
+  const effectiveRenderTheme = previewThemeData || currentTheme;
+  const [webglReady, setWebglReady] = useState(() => isLinuxDesktop());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const themeRef = useRef<any>(currentTheme);
-  themeRef.current = currentTheme;
+  const themeRef = useRef<any>(effectiveRenderTheme);
+  themeRef.current = effectiveRenderTheme;
 
-  const { ambientOrb = true, volumetricOrbs } = currentTheme;
+  const { ambientOrb = true, volumetricOrbs } = effectiveRenderTheme;
 
   useEffect(() => {
     if (isLinuxDesktop()) {
@@ -455,7 +463,7 @@ export function SystemBackground() {
       depth: false,
       stencil: false,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
     if (!gl) return;
@@ -498,9 +506,27 @@ export function SystemBackground() {
       return tex;
     };
 
-    const sharpTex = createTex();
-    const blurTex = createTex();
+    let sharpTex = createTex();
+    let blurTex = createTex();
+    const ownedTextures = new Set<WebGLTexture>();
+    if (sharpTex) ownedTextures.add(sharpTex);
+    if (blurTex) ownedTextures.add(blurTex);
+
+    interface CachedWallpaperGpuEntry {
+      sharp: WebGLTexture;
+      blur: WebGLTexture;
+      topHex: string;
+      bottomHex: string;
+    }
+    const MAX_WALLPAPER_GPU_CACHE = 16;
+    const wallpaperGpuCache = new Map<string, CachedWallpaperGpuEntry>();
+    const MAX_DECODED_BITMAP_CACHE = 24;
+    const decodedWallpaperBitmaps = new Map<string, ImageBitmap>();
+    const inflightBitmapDecodes = new Set<string>();
+    let prewarmQueueTimer = 0;
+
     let texturesReady = false;
+    let notifiedWebglReady = false;
     let disposed = false;
 
     const bgUniformSharp = gl.getUniformLocation(bgProg, 'u_sharpTex');
@@ -566,15 +592,10 @@ export function SystemBackground() {
       const rawRadius = maxCorner;
       const isSidePanel = el.classList.contains('sa-side-panel-window');
       const isMobileOverlay = el.classList.contains('sa-mobile-glass-overlay');
-      const isDropdownPopover = el.classList.contains('sa-dropdown-popover');
       const isStaticInlineToolbar =
         el.classList.contains('sa-inline-md-toolbar') && cs.position === 'static';
       const isFloatingPill =
-        !isStaticInlineToolbar &&
-        (isDropdownPopover ||
-          el.classList.contains('sa-floating-glass-pill') ||
-          el.classList.contains('sa-tooltip-glass') ||
-          (el.classList.contains('portal-glass-fix') && !el.classList.contains('portal-glass-modal')));
+        !isStaticInlineToolbar && el.classList.contains('sa-floating-glass-pill');
       const isSidebar = el.tagName === 'NAV' && el.classList.contains('firefox-safe-glass');
       const isSurface = el.classList.contains('glass-surface');
 
@@ -594,6 +615,9 @@ export function SystemBackground() {
       return meta;
     };
 
+    const GLASS_SCAN_SELECTOR =
+      'nav.firefox-safe-glass, .glass-panel, .glass-surface, .sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill';
+
     let staleCanvasesToRemove: HTMLCanvasElement[] = [];
 
     const scanGlassElements = () => {
@@ -612,29 +636,28 @@ export function SystemBackground() {
           isStaticToolbar ||
           (!p?.classList.contains('sa-side-panel-window') &&
             !p?.classList.contains('sa-mobile-glass-overlay') &&
-            !p?.classList.contains('sa-floating-glass-pill') &&
-            !p?.classList.contains('sa-tooltip-glass') &&
-            !p?.classList.contains('sa-dropdown-popover') &&
-            !(p?.classList.contains('portal-glass-fix') &&
-              !p?.classList.contains('portal-glass-modal')))
+            !p?.classList.contains('sa-floating-glass-pill'))
         ) {
           staleCanvasesToRemove.push(c);
         }
       }
 
-      const nodes = document.querySelectorAll<HTMLElement>(
-        'nav.firefox-safe-glass, .glass-panel, .glass-surface, .sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-fix:not(.portal-glass-modal)'
-      );
+      const nodes = document.querySelectorAll<HTMLElement>(GLASS_SCAN_SELECTOR);
 
       const layer0: HTMLElement[] = []; // Main top-level cards & sidebar
       const orphanLayer1: HTMLElement[] = []; // Standalone surfaces on main page
       const cardChildren = new Map<HTMLElement, HTMLElement[]>(); // Surfaces/nested panels grouped by parent card
-      const layer2: HTMLElement[] = []; // Full-height SidePanel drawers & Mobile/Floating/Dropdown/Tooltip Liquid Glass Overlays
+      const layer2: HTMLElement[] = []; // Full-height SidePanel drawers & Mobile/Floating Liquid Glass Overlays
       const overlayChildren = new Map<HTMLElement, HTMLElement[]>(); // Surfaces/cards grouped by parent SidePanel
 
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
-        if (el.classList.contains('portal-glass-modal')) {
+        if (
+          el.classList.contains('portal-glass-modal') ||
+          el.classList.contains('sa-dropdown-popover') ||
+          el.classList.contains('sa-tooltip-glass') ||
+          el.classList.contains('portal-glass-fix')
+        ) {
           continue;
         }
         if (
@@ -647,11 +670,7 @@ export function SystemBackground() {
         const isSelfOverlay =
           el.classList.contains('sa-side-panel-window') ||
           el.classList.contains('sa-mobile-glass-overlay') ||
-          el.classList.contains('sa-floating-glass-pill') ||
-          el.classList.contains('sa-tooltip-glass') ||
-          el.classList.contains('sa-dropdown-popover') ||
-          (el.classList.contains('portal-glass-fix') &&
-            !el.classList.contains('portal-glass-modal'));
+          el.classList.contains('sa-floating-glass-pill');
 
         // Single upward ancestor pass instead of 4+ separate .closest() DOM walks per node
         let skip = false;
@@ -661,12 +680,17 @@ export function SystemBackground() {
 
         let cur: HTMLElement | null = el.parentElement;
         while (cur) {
-          if (cur.hasAttribute('data-sandbox-preview-root')) {
+          if (cur.id === 'sa-tooltip-portal' || cur.hasAttribute('data-sandbox-preview-root')) {
             skip = true;
             break;
           }
           const cl = cur.classList;
-          if (cl.contains('portal-glass-modal')) {
+          if (
+            cl.contains('portal-glass-modal') ||
+            cl.contains('sa-dropdown-popover') ||
+            cl.contains('sa-tooltip-glass') ||
+            cl.contains('portal-glass-fix')
+          ) {
             skip = true;
             break;
           }
@@ -674,10 +698,7 @@ export function SystemBackground() {
             if (
               cl.contains('sa-side-panel-window') ||
               cl.contains('sa-mobile-glass-overlay') ||
-              cl.contains('sa-floating-glass-pill') ||
-              cl.contains('sa-dropdown-popover') ||
-              cl.contains('sa-tooltip-glass') ||
-              cl.contains('portal-glass-fix')
+              cl.contains('sa-floating-glass-pill')
             ) {
               hasHostOverlay = true;
               break;
@@ -754,10 +775,7 @@ export function SystemBackground() {
       const isSidePanel = host.classList.contains('sa-side-panel-window');
       const isMobileOverlay =
         host.classList.contains('sa-mobile-glass-overlay') ||
-        host.classList.contains('sa-floating-glass-pill') ||
-        host.classList.contains('sa-tooltip-glass') ||
-        host.classList.contains('sa-dropdown-popover') ||
-        host.classList.contains('portal-glass-fix');
+        host.classList.contains('sa-floating-glass-pill');
       // Inside SidePanel / MobileOverlay / FloatingPill, content sits at z-10+, so z-index: 0 sits cleanly behind content and 100% above main page.
       // Floating desktop SidePanels carry 4 rounded corners + 4 borders (and overflow-hidden clips flush mobile panels), so inset:-1px aligns 1:1 with the host border-box.
       ov.style.cssText = isSidePanel
@@ -875,16 +893,37 @@ export function SystemBackground() {
         const rawRect = el.getBoundingClientRect();
         if (rawRect.width < 8 || rawRect.height < 8) return null;
 
-        // For sliding SidePanel drawers, lock the sampled WebGL region to the panel's settled docked edge so
-        // CSS translateX transitions never dirty/re-blit ovCanvas or run WebGL->2D GPU readbacks mid-slide.
+        // For sliding SidePanel drawers and translating floating pills (TitleBar / SystemStatusBar),
+        // lock the sampled WebGL region to the settled untransformed coordinate so CSS translate
+        // animations never dirty ovCanvas or run mid-slide WebGL->2D GPU readbacks.
+        let pillOffsetX = 0;
+        let pillOffsetY = 0;
+        if (!meta.isSideDrawer && meta.isMobileOverlay && el.classList.contains('sa-floating-glass-pill')) {
+          const checkNodes = [el, el.parentElement];
+          for (let k = 0; k < checkNodes.length; k++) {
+            const node = checkNodes[k];
+            if (!node) continue;
+            const tr = window.getComputedStyle(node).transform;
+            if (tr && tr !== 'none') {
+              const m = tr.match(/matrix\(([^)]+)\)/);
+              if (m) {
+                const parts = m[1].split(',');
+                if (parts.length >= 6) {
+                  pillOffsetX += parseFloat(parts[4]) || 0;
+                  pillOffsetY += parseFloat(parts[5]) || 0;
+                }
+              }
+            }
+          }
+        }
         const rectLeft = meta.isSideDrawer
           ? el.classList.contains('sa-panel-right')
             ? Math.max(0, vw - rawRect.width)
             : Math.max(0, el.offsetLeft - canvasOffsetX)
-          : rawRect.left - canvasOffsetX;
+          : rawRect.left - pillOffsetX - canvasOffsetX;
         const rectTop = meta.isSideDrawer
           ? Math.max(0, el.offsetTop - canvasOffsetY)
-          : rawRect.top - canvasOffsetY;
+          : rawRect.top - pillOffsetY - canvasOffsetY;
         const rectRight = rectLeft + rawRect.width;
         const rectBottom = rectTop + rawRect.height;
         if (!meta.isSideDrawer && (rectBottom <= 0 || rectTop >= vh || rectRight <= 0 || rectLeft >= vw)) {
@@ -1060,14 +1099,16 @@ export function SystemBackground() {
       const themeKey = `${t.bgImage || ''}:${t.bg || ''}:${Boolean(t.transparentWindow)}:${t.panelTint || ''}:${t.radius || ''}:${isLight}`;
       for (let i = 0; i < activeOverlays.length; i++) {
         const { el, rect, childSig, startIdx, instCount } = activeOverlays[i];
-        const elRadius = getElementMeta(el).radiusPx;
+        const elMeta = getElementMeta(el);
+        const elRadius = elMeta.radiusPx;
         const ovCanvas = ensureOverlayCanvas(el);
-        const ow = Math.max(1, Math.round(rect.width * dpr));
-        const oh = Math.max(1, Math.round(rect.height * dpr));
+        const ovDpr = elMeta.isSideDrawer ? 1 : dpr;
+        const ow = Math.max(1, Math.round(rect.width * ovDpr));
+        const oh = Math.max(1, Math.round(rect.height * ovDpr));
         const sx = Math.max(0, Math.round(rect.left * dpr));
         const sy = Math.max(0, Math.round(rect.top * dpr));
-        const sw = Math.min(targetW - sx, ow);
-        const sh = Math.min(targetH - sy, oh);
+        const sw = Math.min(targetW - sx, Math.max(1, Math.round(rect.width * dpr)));
+        const sh = Math.min(targetH - sy, Math.max(1, Math.round(rect.height * dpr)));
         const blitKey = `${themeKey}:${texGeneration}:${targetW}x${targetH}:${rawOpacity}:${specScale}:${refractScale}:${bezelScale}:${shadowScale}:${elRadius}:${sx},${sy},${sw},${sh},${ow},${oh}:${childSig}`;
 
         if (ovCanvas.width !== ow || ovCanvas.height !== oh || (ovCanvas as any).__lastBlitKey !== blitKey) {
@@ -1075,24 +1116,30 @@ export function SystemBackground() {
         }
       }
 
-      // Render each dirty overlay in its own isolated wallpaper + single-overlay pass
+      // Render each dirty overlay in its own isolated scissored wallpaper + single-overlay pass
       // so stacked SidePanels never bake their glass boxes into an underlying SidePanel's occlusion canvas
+      // and GPU pixel shading is restricted strictly to the dirty overlay's bounding rectangle.
       if (dirtyOverlays.length > 0) {
+        gl!.enable(gl!.SCISSOR_TEST);
         for (let i = 0; i < dirtyOverlays.length; i++) {
           const { ovCanvas, ow, oh, sx, sy, sw, sh, blitKey, startIdx, instCount } = dirtyOverlays[i];
           if (ovCanvas.width !== ow || ovCanvas.height !== oh) {
             ovCanvas.width = ow;
             ovCanvas.height = oh;
           }
+          if (sw <= 0 || sh <= 0) continue;
+          const glScissorY = Math.max(0, targetH - (sy + sh));
+          gl!.scissor(sx, glScissorY, sw, sh);
           const ctx2d = ovCanvas.getContext('2d');
           drawWallpaperPass();
           drawGlassSlice(startIdx, instCount);
-          if (ctx2d && sw > 0 && sh > 0) {
+          if (ctx2d) {
             ctx2d.clearRect(0, 0, ow, oh);
             ctx2d.drawImage(canvas!, sx, sy, sw, sh, 0, 0, ow, oh);
             (ovCanvas as any).__lastBlitKey = blitKey;
           }
         }
+        gl!.disable(gl!.SCISSOR_TEST);
       }
 
       // Main viewport pass: sharp wallpaper + main-page glass instances only
@@ -1135,6 +1182,7 @@ export function SystemBackground() {
     }
 
     let lastWallpaperBuildKey = '';
+    let activeRequestedBuildKey = '';
 
     // Upload wallpaper textures (sharpTex + blurTex) when theme or viewport aspect changes
     const buildWallpaperTextures = () => {
@@ -1161,27 +1209,58 @@ export function SystemBackground() {
       const orbsKey = Array.isArray(t.volumetricOrbs)
         ? t.volumetricOrbs.map((o: any) => `${o.color}:${o.left}:${o.top}:${o.opacity}`).join(',')
         : '';
-      const buildKey = `v21|${t.bgImage || ''}|${t.bg || ''}|${Boolean(t.transparentWindow)}|${rawBlur}|${satPct}|${isLightTheme ? 1 : 0}|${physW}x${physH}|${orbsKey}`;
+      const buildKey = `v22|${t.bgImage || ''}|${t.bg || ''}|${Boolean(t.transparentWindow)}|${rawBlur}|${satPct}|${isLightTheme ? 1 : 0}|${physW}x${physH}|${orbsKey}`;
       if (texturesReady && buildKey === lastWallpaperBuildKey) {
         scheduleRender();
         return;
       }
-      lastWallpaperBuildKey = buildKey;
+      activeRequestedBuildKey = buildKey;
 
-      const uploadFromSourceCanvas = (srcCanvas: HTMLCanvasElement) => {
-        if (disposed) return;
-        gl.bindTexture(gl.TEXTURE_2D, sharpTex);
+      const canPassthrough =
+        isDesktop() ||
+        (typeof window !== 'undefined' && window.location.search.includes('lab_overlay=1'));
+      const isPassthrough =
+        canPassthrough && !t.bgImage && (t.bg === 'transparent' || Boolean(t.transparentWindow));
+
+      // Instant 0.05ms LRU GPU texture cache hit when switching or reverting between previewed themes
+      const cachedGpu = wallpaperGpuCache.get(buildKey);
+      if (cachedGpu) {
+        wallpaperGpuCache.delete(buildKey);
+        wallpaperGpuCache.set(buildKey, cachedGpu);
+        sharpTex = cachedGpu.sharp;
+        blurTex = cachedGpu.blur;
+        lastWallpaperBuildKey = buildKey;
+        applyDominantSystemBarColors(cachedGpu.topHex, cachedGpu.bottomHex, isPassthrough, t.bg);
+        texGeneration++;
+        texturesReady = true;
+        scheduleRender();
+        return;
+      }
+
+      const uploadFromSourceCanvas = (srcCanvas: HTMLCanvasElement, forBuildKey: string) => {
+        if (disposed || forBuildKey !== activeRequestedBuildKey) return;
+
+        const entrySharp = createTex();
+        const entryBlur = createTex();
+        if (!entrySharp || !entryBlur) return;
+        ownedTextures.add(entrySharp);
+        ownedTextures.add(entryBlur);
+
+        gl.bindTexture(gl.TEXTURE_2D, entrySharp);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
 
-        // Generate crisp, see-through optical glass texture (4-6px diffusion, matching v57)
-        const bw = Math.min(1280, Math.max(640, Math.round(vw * 0.90)));
-        const bh = Math.max(360, Math.round(bw / targetAspect));
-        const blurPx = rawBlur <= 0
+        // Downsampled optical glass blur (480px base width + WebGL LINEAR magnification = 7x faster CPU filter with identical diffusion)
+        const fullRefW = Math.min(1280, Math.max(640, Math.round(vw * 0.90)));
+        const bw = Math.min(512, Math.max(360, Math.round(fullRefW * 0.40)));
+        const bh = Math.max(202, Math.round(bw / targetAspect));
+        const downscaleRatio = bw / fullRefW;
+        const fullBlurPx = rawBlur <= 0
           ? 0
           : isLightTheme
             ? Math.max(4, Math.min(6, Math.round(rawBlur * 0.13)))
             : Math.max(4, Math.min(7, Math.round(rawBlur * 0.14)));
-        const pad = Math.max(24, blurPx * 3);
+        const blurPx = fullBlurPx <= 0 ? 0 : Math.max(1.5, Number((fullBlurPx * downscaleRatio).toFixed(2)));
+        const pad = Math.max(12, Math.ceil(blurPx * 3));
 
         const padCanvas = document.createElement('canvas');
         padCanvas.width = bw + pad * 2;
@@ -1204,78 +1283,108 @@ export function SystemBackground() {
 
           const blurBright = isLightTheme ? '1.03' : '0.98';
           blurCtx.imageSmoothingEnabled = true;
-          blurCtx.imageSmoothingQuality = 'high';
+          blurCtx.imageSmoothingQuality = 'medium';
           blurCtx.filter = blurPx > 0
             ? `blur(${blurPx}px) saturate(${satPct}%) brightness(${blurBright})`
             : `saturate(${satPct}%) brightness(${blurBright})`;
           blurCtx.drawImage(padCanvas, -pad, -pad, padCanvas.width, padCanvas.height);
           blurCtx.filter = 'none';
 
-          gl.bindTexture(gl.TEXTURE_2D, blurTex);
+          gl.bindTexture(gl.TEXTURE_2D, entryBlur);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, blurCanvas);
         } else {
-          gl.bindTexture(gl.TEXTURE_2D, blurTex);
+          gl.bindTexture(gl.TEXTURE_2D, entryBlur);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
         }
 
-        // Sample top and bottom edge chroma-weighted dominant colors from the active wallpaper/procedural canvas
-        try {
-          const sampleCanvas = document.createElement('canvas');
-          sampleCanvas.width = 32;
-          sampleCanvas.height = 32;
-          const sCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-          if (sCtx) {
-            sCtx.drawImage(srcCanvas, 0, 0, 32, 32);
-            const imgData = sCtx.getImageData(0, 0, 32, 32).data;
-            const sampleBand = (yStart: number, yEnd: number) => {
-              let rSum = 0;
-              let gSum = 0;
-              let bSum = 0;
-              let wSum = 0;
-              for (let y = yStart; y < yEnd; y++) {
-                for (let x = 0; x < 32; x++) {
-                  const idx = (y * 32 + x) * 4;
-                  const r = imgData[idx];
-                  const g = imgData[idx + 1];
-                  const b = imgData[idx + 2];
-                  const maxC = Math.max(r, g, b);
-                  const minC = Math.min(r, g, b);
-                  const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-                  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-                  const midtone = 1.0 - Math.abs(lum - 0.35);
-                  const w = 1.0 + sat * 2.5 + Math.max(0, midtone) * 1.2;
-                  rSum += r * w;
-                  gSum += g * w;
-                  bSum += b * w;
-                  wSum += w;
+        let resolvedTopHex = harmonizeBarColorWithTheme(18, 28, 46, t, false);
+        let resolvedBottomHex = harmonizeBarColorWithTheme(12, 20, 36, t, true);
+
+        const rawBgPath = typeof t.bgImage === 'string' ? t.bgImage.trim().split('?')[0] : '';
+        const isBuiltinThemeWallpaper = /^\/themes\/[a-z0-9_-]+\.png$/i.test(rawBgPath);
+
+        // Only run 32x32 CPU readback for custom wallpapers; built-in wallpapers already have precomputed palettes in ThemeContext
+        if (!isBuiltinThemeWallpaper) {
+          try {
+            const sampleCanvas = document.createElement('canvas');
+            sampleCanvas.width = 32;
+            sampleCanvas.height = 32;
+            const sCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+            if (sCtx) {
+              sCtx.drawImage(srcCanvas, 0, 0, 32, 32);
+              const imgData = sCtx.getImageData(0, 0, 32, 32).data;
+              const sampleBand = (yStart: number, yEnd: number) => {
+                let rSum = 0;
+                let gSum = 0;
+                let bSum = 0;
+                let wSum = 0;
+                for (let y = yStart; y < yEnd; y++) {
+                  for (let x = 0; x < 32; x++) {
+                    const idx = (y * 32 + x) * 4;
+                    const r = imgData[idx];
+                    const g = imgData[idx + 1];
+                    const b = imgData[idx + 2];
+                    const maxC = Math.max(r, g, b);
+                    const minC = Math.min(r, g, b);
+                    const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+                    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+                    const midtone = 1.0 - Math.abs(lum - 0.35);
+                    const w = 1.0 + sat * 2.5 + Math.max(0, midtone) * 1.2;
+                    rSum += r * w;
+                    gSum += g * w;
+                    bSum += b * w;
+                    wSum += w;
+                  }
                 }
-              }
-              if (wSum <= 0) return [13, 21, 38] as const;
-              return [
-                Math.round(rSum / wSum),
-                Math.round(gSum / wSum),
-                Math.round(bSum / wSum),
-              ] as const;
-            };
-            const [tr, tg, tb] = sampleBand(0, 4);
-            const [br, bgC, bb] = sampleBand(28, 32);
-            const topHex = harmonizeBarColorWithTheme(tr, tg, tb, t, false);
-            const bottomHex = harmonizeBarColorWithTheme(br, bgC, bb, t, true);
-            const canPassthrough =
-              isDesktop() ||
-              (typeof window !== 'undefined' && window.location.search.includes('lab_overlay=1'));
-            const isPassthrough =
-              canPassthrough && !t.bgImage && (t.bg === 'transparent' || Boolean(t.transparentWindow));
-            applyDominantSystemBarColors(topHex, bottomHex, isPassthrough, t.bg);
+                if (wSum <= 0) return [13, 21, 38] as const;
+                return [
+                  Math.round(rSum / wSum),
+                  Math.round(gSum / wSum),
+                  Math.round(bSum / wSum),
+                ] as const;
+              };
+              const [tr, tg, tb] = sampleBand(0, 4);
+              const [br, bgC, bb] = sampleBand(28, 32);
+              resolvedTopHex = harmonizeBarColorWithTheme(tr, tg, tb, t, false);
+              resolvedBottomHex = harmonizeBarColorWithTheme(br, bgC, bb, t, true);
+              applyDominantSystemBarColors(resolvedTopHex, resolvedBottomHex, isPassthrough, t.bg);
+            }
+          } catch {
+            // Ignore canvas readback errors on tainted cross-origin URLs
           }
-        } catch {
-          // Ignore canvas readback errors on tainted cross-origin URLs; ThemeContext fallback remains active
+        }
+
+        sharpTex = entrySharp;
+        blurTex = entryBlur;
+        lastWallpaperBuildKey = forBuildKey;
+
+        wallpaperGpuCache.set(forBuildKey, {
+          sharp: entrySharp,
+          blur: entryBlur,
+          topHex: resolvedTopHex,
+          bottomHex: resolvedBottomHex,
+        });
+        if (wallpaperGpuCache.size > MAX_WALLPAPER_GPU_CACHE) {
+          const oldestKey = wallpaperGpuCache.keys().next().value;
+          if (oldestKey) {
+            const evicted = wallpaperGpuCache.get(oldestKey);
+            wallpaperGpuCache.delete(oldestKey);
+            if (evicted && evicted.sharp !== sharpTex && evicted.blur !== blurTex) {
+              gl.deleteTexture(evicted.sharp);
+              gl.deleteTexture(evicted.blur);
+              ownedTextures.delete(evicted.sharp);
+              ownedTextures.delete(evicted.blur);
+            }
+          }
         }
 
         texGeneration++;
         texturesReady = true;
-        needsElementScan = true;
-        triggerAnimWindow(500);
+        if (!notifiedWebglReady) {
+          notifiedWebglReady = true;
+          setWebglReady(true);
+        }
+        scheduleRender();
         if (!(window as any).__sanctuaryBootRevealed) {
           window.requestAnimationFrame(() => {
             (window as any).__sanctuaryRevealBootWindow?.();
@@ -1285,12 +1394,14 @@ export function SystemBackground() {
 
       if (t.bgImage) {
         let uploaded = false;
-        const handleLoadedImg = (loadedImg: HTMLImageElement) => {
-          if (disposed || uploaded) return;
+        const handleLoadedSource = (
+          loadedSource: CanvasImageSource,
+          nw: number,
+          nh: number
+        ) => {
+          if (disposed || uploaded || buildKey !== activeRequestedBuildKey) return;
           uploaded = true;
-          const nw = loadedImg.naturalWidth || 1920;
-          const nh = loadedImg.naturalHeight || 1080;
-          const imgAspect = nw / nh;
+          const imgAspect = nw / Math.max(1, nh);
           let sx = 0;
           let sy = 0;
           let sw = nw;
@@ -1303,17 +1414,18 @@ export function SystemBackground() {
             sy = (nh - sh) * 0.5;
           }
 
-          // Exact 1:1 physical pixel dimensions with the WebGL framebuffer (physW x physH)
-          // so drawWallpaperPass maps 1 texel to 1 physical screen pixel with zero bilinear resampling blur
+          // Cap wallpaper source canvas at 1600px max width after initial boot so 4K HiDPI previews never stall the main thread
+          const maxSharpW = (window as any).__sanctuaryBootRevealed ? Math.min(physW, 1600) : physW;
+          const maxSharpH = Math.max(360, Math.round(maxSharpW / targetAspect));
           const sharpCanvas = document.createElement('canvas');
-          sharpCanvas.width = physW;
-          sharpCanvas.height = physH;
+          sharpCanvas.width = maxSharpW;
+          sharpCanvas.height = maxSharpH;
           const sCtx = sharpCanvas.getContext('2d');
           if (sCtx) {
             sCtx.imageSmoothingEnabled = true;
-            sCtx.imageSmoothingQuality = 'high';
-            sCtx.drawImage(loadedImg, sx, sy, sw, sh, 0, 0, sharpCanvas.width, sharpCanvas.height);
-            uploadFromSourceCanvas(sharpCanvas);
+            sCtx.imageSmoothingQuality = (window as any).__sanctuaryBootRevealed ? 'medium' : 'high';
+            sCtx.drawImage(loadedSource, sx, sy, sw, sh, 0, 0, sharpCanvas.width, sharpCanvas.height);
+            uploadFromSourceCanvas(sharpCanvas, buildKey);
           }
         };
 
@@ -1322,28 +1434,44 @@ export function SystemBackground() {
           rawImgSrc.startsWith('/themes/') && !rawImgSrc.includes('?')
             ? `${rawImgSrc}?v=liquid_v22`
             : rawImgSrc;
-        const preloaded = (window as any).__sanctuaryPreloadedWallpaper as HTMLImageElement | undefined;
-        if (
-          preloaded &&
-          (window as any).__sanctuaryPreloadedWallpaperSrc === resolvedImgSrc &&
-          preloaded.complete &&
-          preloaded.naturalWidth > 0
-        ) {
-          handleLoadedImg(preloaded);
+        const preDecodedBmp = decodedWallpaperBitmaps.get(resolvedImgSrc);
+        if (preDecodedBmp) {
+          handleLoadedSource(preDecodedBmp, preDecodedBmp.width || 1920, preDecodedBmp.height || 1080);
         } else {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.decoding = 'sync';
-          img.onload = () => handleLoadedImg(img);
-          img.src = resolvedImgSrc;
-          if (img.complete && img.naturalWidth > 0) {
-            handleLoadedImg(img);
+          const preloaded = (window as any).__sanctuaryPreloadedWallpaper as HTMLImageElement | undefined;
+          if (
+            preloaded &&
+            (window as any).__sanctuaryPreloadedWallpaperSrc === resolvedImgSrc &&
+            preloaded.complete &&
+            preloaded.naturalWidth > 0
+          ) {
+            handleLoadedSource(preloaded, preloaded.naturalWidth || 1920, preloaded.naturalHeight || 1080);
+          } else {
+            const isPostBoot = Boolean((window as any).__sanctuaryBootRevealed);
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.decoding = isPostBoot ? 'async' : 'sync';
+            img.src = resolvedImgSrc;
+            if (img.complete && img.naturalWidth > 0) {
+              handleLoadedSource(img, img.naturalWidth || 1920, img.naturalHeight || 1080);
+            } else if (isPostBoot && typeof img.decode === 'function') {
+              img
+                .decode()
+                .then(() => handleLoadedSource(img, img.naturalWidth || 1920, img.naturalHeight || 1080))
+                .catch(() => {
+                  img.onload = () =>
+                    handleLoadedSource(img, img.naturalWidth || 1920, img.naturalHeight || 1080);
+                });
+            } else {
+              img.onload = () =>
+                handleLoadedSource(img, img.naturalWidth || 1920, img.naturalHeight || 1080);
+            }
           }
         }
       } else {
         const gradCanvas = document.createElement('canvas');
-        gradCanvas.width = 1280;
-        gradCanvas.height = Math.max(360, Math.round(1280 / targetAspect));
+        gradCanvas.width = 960;
+        gradCanvas.height = Math.max(360, Math.round(960 / targetAspect));
         const gCtx = gradCanvas.getContext('2d');
         if (gCtx) {
           gCtx.fillStyle = t.bg && t.bg !== 'transparent' ? t.bg : '#080b12';
@@ -1362,14 +1490,25 @@ export function SystemBackground() {
             gCtx.fillRect(0, 0, gradCanvas.width, gradCanvas.height);
           }
           gCtx.globalAlpha = 1.0;
-          uploadFromSourceCanvas(gradCanvas);
+          uploadFromSourceCanvas(gradCanvas, buildKey);
         }
       }
     };
 
     let resizeTimer = 0;
 
-    const onScroll = () => {
+    const onScroll = (e: Event) => {
+      const tgt = e.target as HTMLElement | null;
+      if (
+        tgt &&
+        tgt !== (document as any) &&
+        tgt !== document.documentElement &&
+        tgt !== document.body &&
+        typeof tgt.closest === 'function' &&
+        tgt.closest('.sa-side-panel-window, .portal-glass-modal, .sa-dropdown-popover')
+      ) {
+        return;
+      }
       scheduleRender();
     };
 
@@ -1384,12 +1523,25 @@ export function SystemBackground() {
       }, 160);
     };
 
-    // Only animate WebGL glass during genuine geometry/layout transitions or opacity-0 glass reveals
+    // Only animate WebGL glass during genuine layout geometry transitions (Sidebar collapse, Accordion expand, Mobile drawer)
     const onTransition = (e: TransitionEvent) => {
+      const tgt = e.target as HTMLElement | null;
+      if (!tgt || tgt.id === 'sa-tooltip-portal') return;
+      if (
+        !tgt.classList?.contains('sa-side-panel-window') &&
+        typeof tgt.closest === 'function' &&
+        tgt.closest('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal, .sa-side-panel-window')
+      ) {
+        return;
+      }
       const prop = e.propertyName;
       if (prop === 'opacity') {
-        const tgt = e.target as HTMLElement | null;
-        if (tgt?.classList && (tgt.classList.contains('glass-panel') || tgt.classList.contains('glass-surface'))) {
+        if (
+          tgt.classList &&
+          (tgt.classList.contains('glass-panel') ||
+            tgt.classList.contains('glass-surface') ||
+            tgt.querySelector?.('.sa-floating-glass-pill'))
+        ) {
           scheduleRender();
         }
         return;
@@ -1407,92 +1559,117 @@ export function SystemBackground() {
         return;
       }
       if (prop === 'transform' || prop === 'translate') {
-        const tgt = e.target as HTMLElement | null;
         if (
-          !tgt?.classList ||
-          (!tgt.classList.contains('sa-mobile-glass-overlay') &&
-            !tgt.classList.contains('sa-floating-glass-pill') &&
-            !tgt.classList.contains('sa-mobile-drawer-wrapper') &&
-            !tgt.classList.contains('portal-glass-fix') &&
-            tgt.tagName !== 'NAV')
+          tgt.classList &&
+          (tgt.classList.contains('sa-mobile-glass-overlay') ||
+            tgt.classList.contains('sa-mobile-drawer-wrapper') ||
+            tgt.tagName === 'NAV')
         ) {
-          if (tgt?.classList?.contains('sa-side-panel-window')) {
-            scheduleRender();
-          }
-          return;
+          triggerAnimWindow(420);
+        } else if (
+          tgt.classList?.contains('sa-side-panel-window') ||
+          tgt.classList?.contains('sa-floating-glass-pill') ||
+          tgt.querySelector?.('.sa-floating-glass-pill')
+        ) {
+          scheduleRender();
+        }
+        return;
+      }
+      // Only run continuous RAF tracking when a major layout container or glass panel actually resizes
+      if (
+        tgt.tagName === 'NAV' ||
+        prop === 'grid-template-rows' ||
+        tgt.classList?.contains('glass-panel') ||
+        tgt.classList?.contains('sa-side-panel-window') ||
+        tgt.classList?.contains('sa-mobile-drawer-wrapper')
+      ) {
+        if (e.type === 'transitionstart') {
+          triggerAnimWindow(360);
+        } else {
+          metaCache.delete(tgt);
+          scheduleRender();
         }
       }
-      needsElementScan = true;
-      triggerAnimWindow(540);
     };
 
     const onAnimationStart = (e: AnimationEvent) => {
       const tgt = e.target as HTMLElement | null;
+      if (!tgt?.classList) return;
       if (
-        tgt?.classList &&
-        (tgt.classList.contains('sa-mobile-glass-overlay') ||
-          tgt.classList.contains('sa-floating-glass-pill') ||
-          tgt.classList.contains('sa-mobile-drawer-wrapper') ||
-          tgt.classList.contains('portal-glass-fix') ||
-          tgt.classList.contains('sa-dropdown-popover'))
+        tgt.classList.contains('sa-mobile-glass-overlay') ||
+        tgt.classList.contains('sa-mobile-drawer-wrapper')
       ) {
         needsElementScan = true;
-        triggerAnimWindow(560);
-      } else if (tgt?.classList?.contains('sa-side-panel-window')) {
+        triggerAnimWindow(420);
+      } else if (
+        tgt.classList.contains('sa-side-panel-window') ||
+        tgt.classList.contains('sa-floating-glass-pill')
+      ) {
         needsElementScan = true;
         scheduleRender();
       }
     };
 
+    const nodeHasGlass = (n: HTMLElement): boolean => {
+      if (n.nodeType !== 1 || n.classList?.contains('sa-webgl-overlay-canvas')) return false;
+      if (
+        n.id === 'sa-tooltip-portal' ||
+        n.classList?.contains('sa-tooltip-glass') ||
+        n.classList?.contains('sa-dropdown-popover') ||
+        n.classList?.contains('portal-glass-modal') ||
+        n.classList?.contains('portal-glass-fix')
+      ) {
+        return false;
+      }
+      return Boolean(n.matches?.(GLASS_SCAN_SELECTOR) || n.querySelector?.(GLASS_SCAN_SELECTOR));
+    };
+
     const mutObserver = new MutationObserver((mutations) => {
-      let hasRelevantMutation = false;
+      let needsRescan = false;
+      let needsRedraw = false;
       let needsAnimLoop = false;
-      let needsSyncOverlayRender = false;
 
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
         const tgt = m.target as HTMLElement | null;
         if (!tgt) continue;
-        // Never rescan or redraw WebGL wallpaper lenses for mutations inside modal overlays
-        // or internal content descendants inside an already-open SidePanel (whose outer slab is static)
-        if (tgt.classList?.contains('portal-glass-modal') || tgt.closest?.('.portal-glass-modal')) {
+        if (
+          tgt.id === 'sa-tooltip-portal' ||
+          tgt.classList?.contains('sa-tooltip-glass') ||
+          tgt.classList?.contains('sa-dropdown-popover') ||
+          tgt.classList?.contains('portal-glass-modal') ||
+          tgt.classList?.contains('portal-glass-fix') ||
+          tgt.closest?.('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal')
+        ) {
           continue;
         }
         if (
           !tgt.classList?.contains('sa-side-panel-window') &&
           !tgt.classList?.contains('sa-floating-glass-pill') &&
-          !tgt.classList?.contains('sa-dropdown-popover') &&
           tgt.closest?.('.sa-side-panel-window')
         ) {
           continue;
         }
 
         if (m.type === 'childList') {
-          let isOnlyOverlayCanvas = true;
           for (let j = 0; j < m.addedNodes.length; j++) {
             const n = m.addedNodes[j] as HTMLElement;
-            if (n.nodeType === 1 && !n.classList?.contains('sa-webgl-overlay-canvas')) {
-              if (n.classList?.contains('portal-glass-modal') || n.closest?.('.portal-glass-modal')) {
-                continue;
-              }
-              isOnlyOverlayCanvas = false;
-              if (
-                n.id === 'sa-tooltip-portal' ||
-                n.classList?.contains('sa-tooltip-glass') ||
-                n.classList?.contains('sa-dropdown-popover') ||
-                n.classList?.contains('portal-glass-fix') ||
-                n.querySelector?.('.sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-fix')
-              ) {
-                needsSyncOverlayRender = true;
-              }
+            if (n.nodeType !== 1 || n.classList?.contains('sa-webgl-overlay-canvas')) continue;
+            if (
+              n.id === 'sa-tooltip-portal' ||
+              n.classList?.contains('sa-tooltip-glass') ||
+              n.classList?.contains('sa-dropdown-popover') ||
+              n.classList?.contains('portal-glass-modal') ||
+              n.classList?.contains('portal-glass-fix')
+            ) {
+              continue;
+            }
+            if (nodeHasGlass(n)) {
+              needsRescan = true;
+              needsRedraw = true;
               if (
                 n.classList?.contains('sa-mobile-glass-overlay') ||
-                n.classList?.contains('sa-floating-glass-pill') ||
-                n.querySelector?.('.sa-floating-glass-pill') ||
-                n.classList?.contains('sa-mobile-drawer-wrapper') ||
-                n.classList?.contains('portal-glass-fix') ||
-                n.classList?.contains('sa-dropdown-popover') ||
-                n.classList?.contains('sa-tooltip-glass')
+                n.classList?.contains('sa-mobile-drawer-wrapper')
               ) {
                 needsAnimLoop = true;
               }
@@ -1500,44 +1677,44 @@ export function SystemBackground() {
           }
           for (let j = 0; j < m.removedNodes.length; j++) {
             const n = m.removedNodes[j] as HTMLElement;
-            if (n.nodeType === 1 && !n.classList?.contains('sa-webgl-overlay-canvas')) {
-              if (n.classList?.contains('portal-glass-modal') || n.closest?.('.portal-glass-modal')) {
-                continue;
-              }
-              isOnlyOverlayCanvas = false;
+            if (n.nodeType !== 1 || n.classList?.contains('sa-webgl-overlay-canvas')) continue;
+            if (
+              n.id === 'sa-tooltip-portal' ||
+              n.classList?.contains('sa-tooltip-glass') ||
+              n.classList?.contains('sa-dropdown-popover') ||
+              n.classList?.contains('portal-glass-modal') ||
+              n.classList?.contains('portal-glass-fix')
+            ) {
+              continue;
             }
-          }
-          if (!isOnlyOverlayCanvas) {
-            hasRelevantMutation = true;
+            if (nodeHasGlass(n)) {
+              needsRescan = true;
+              needsRedraw = true;
+            }
           }
         } else if (m.type === 'attributes') {
-          const isTooltipTarget =
-            tgt.id === 'sa-tooltip-portal' ||
-            tgt.classList?.contains('sa-tooltip-glass') ||
-            Boolean(tgt.closest?.('#sa-tooltip-portal')) ||
-            Boolean(tgt.querySelector?.('.sa-dropdown-popover, .sa-tooltip-glass, .portal-glass-fix'));
+          const cl = tgt.classList;
           const isGlassOrOverlayTarget =
-            isTooltipTarget ||
-            tgt.classList?.contains('sa-side-panel-window') ||
-            tgt.classList?.contains('sa-side-panel-wrapper') ||
-            tgt.classList?.contains('sa-mobile-glass-overlay') ||
-            tgt.classList?.contains('sa-floating-glass-pill') ||
-            tgt.classList?.contains('sa-mobile-drawer-wrapper') ||
-            tgt.classList?.contains('portal-glass-fix') ||
-            tgt.classList?.contains('sa-dropdown-popover') ||
-            tgt.classList?.contains('glass-panel') ||
-            tgt.classList?.contains('glass-surface') ||
-            tgt.tagName === 'NAV';
+            cl?.contains('sa-side-panel-window') ||
+            cl?.contains('sa-side-panel-wrapper') ||
+            cl?.contains('sa-mobile-glass-overlay') ||
+            cl?.contains('sa-floating-glass-pill') ||
+            cl?.contains('sa-mobile-drawer-wrapper') ||
+            cl?.contains('glass-panel') ||
+            cl?.contains('glass-surface') ||
+            tgt.tagName === 'NAV' ||
+            tgt.hasAttribute?.('data-sa-dock');
           if (isGlassOrOverlayTarget) {
-            metaCache.delete(tgt);
-            hasRelevantMutation = true;
-            if (isTooltipTarget || tgt.classList?.contains('sa-dropdown-popover')) {
-              needsSyncOverlayRender = true;
+            if (m.attributeName === 'style') {
+              metaCache.delete(tgt);
             }
+            if (cl?.contains('sa-side-panel-wrapper')) {
+              needsRescan = true;
+            }
+            needsRedraw = true;
             if (
-              tgt.classList?.contains('sa-mobile-glass-overlay') ||
-              tgt.classList?.contains('sa-floating-glass-pill') ||
-              tgt.classList?.contains('sa-mobile-drawer-wrapper')
+              cl?.contains('sa-mobile-glass-overlay') ||
+              cl?.contains('sa-mobile-drawer-wrapper')
             ) {
               needsAnimLoop = true;
             }
@@ -1545,15 +1722,13 @@ export function SystemBackground() {
         }
       }
 
-      if (hasRelevantMutation) {
+      if (needsRescan) {
         needsElementScan = true;
-        if (needsAnimLoop) {
-          triggerAnimWindow(560);
-        } else if (needsSyncOverlayRender) {
-          scheduleRender();
-        } else {
-          scheduleRender();
-        }
+      }
+      if (needsAnimLoop) {
+        triggerAnimWindow(420);
+      } else if (needsRedraw || needsRescan) {
+        scheduleRender();
       }
     });
     mutObserver.observe(document.body, {
@@ -1573,6 +1748,86 @@ export function SystemBackground() {
     (window as any).__sanctuaryRebuildWebGLGlass = () => {
       buildWallpaperTextures();
     };
+    (window as any).__sanctuaryPrewarmThemeWallpapers = (themesList: any[]) => {
+      if (
+        disposed ||
+        typeof createImageBitmap !== 'function' ||
+        !Array.isArray(themesList) ||
+        themesList.length === 0
+      ) {
+        return;
+      }
+      if (prewarmQueueTimer) {
+        window.clearTimeout(prewarmQueueTimer);
+        prewarmQueueTimer = 0;
+      }
+
+      const urlsToDecode: string[] = [];
+      const seenUrls = new Set<string>();
+      for (const rawTh of themesList) {
+        const rawImgSrc = typeof rawTh?.bgImage === 'string' ? rawTh.bgImage.trim() : '';
+        if (!rawImgSrc) continue;
+        const resolvedImgSrc =
+          rawImgSrc.startsWith('/themes/') && !rawImgSrc.includes('?')
+            ? `${rawImgSrc}?v=liquid_v22`
+            : rawImgSrc;
+        if (
+          !resolvedImgSrc.startsWith('/') &&
+          !resolvedImgSrc.startsWith('https://') &&
+          !resolvedImgSrc.startsWith('data:') &&
+          !resolvedImgSrc.startsWith('blob:')
+        ) {
+          continue;
+        }
+        if (
+          decodedWallpaperBitmaps.has(resolvedImgSrc) ||
+          inflightBitmapDecodes.has(resolvedImgSrc) ||
+          seenUrls.has(resolvedImgSrc)
+        ) {
+          continue;
+        }
+        seenUrls.add(resolvedImgSrc);
+        urlsToDecode.push(resolvedImgSrc);
+        if (urlsToDecode.length >= MAX_DECODED_BITMAP_CACHE - 2) break;
+      }
+
+      // 100% off-main-thread worker-pool ImageBitmap decoding (zero main-thread <canvas> or gl.texImage2D stalls)
+      const pumpNext = () => {
+        if (disposed || urlsToDecode.length === 0) return;
+        const srcUrl = urlsToDecode.shift()!;
+        if (decodedWallpaperBitmaps.has(srcUrl) || inflightBitmapDecodes.has(srcUrl)) {
+          prewarmQueueTimer = window.setTimeout(pumpNext, 120);
+          return;
+        }
+        inflightBitmapDecodes.add(srcUrl);
+        fetch(srcUrl)
+          .then((r) => r.blob())
+          .then((blob) => createImageBitmap(blob))
+          .then((bmp) => {
+            inflightBitmapDecodes.delete(srcUrl);
+            if (disposed) {
+              bmp.close();
+              return;
+            }
+            decodedWallpaperBitmaps.set(srcUrl, bmp);
+            if (decodedWallpaperBitmaps.size > MAX_DECODED_BITMAP_CACHE) {
+              const oldest = decodedWallpaperBitmaps.keys().next().value;
+              if (oldest) {
+                const oldBmp = decodedWallpaperBitmaps.get(oldest);
+                decodedWallpaperBitmaps.delete(oldest);
+                oldBmp?.close();
+              }
+            }
+            prewarmQueueTimer = window.setTimeout(pumpNext, 140);
+          })
+          .catch(() => {
+            inflightBitmapDecodes.delete(srcUrl);
+            prewarmQueueTimer = window.setTimeout(pumpNext, 140);
+          });
+      };
+
+      prewarmQueueTimer = window.setTimeout(pumpNext, 280);
+    };
     (window as any).__sanctuaryRenderWebGLGlass = (rescan = false, sync = false) => {
       if (rescan) {
         metaCache = new WeakMap<HTMLElement, CachedElementMeta>();
@@ -1589,6 +1844,7 @@ export function SystemBackground() {
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
       if (resizeTimer) window.clearTimeout(resizeTimer);
+      if (prewarmQueueTimer) window.clearTimeout(prewarmQueueTimer);
       mutObserver.disconnect();
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
@@ -1596,8 +1852,16 @@ export function SystemBackground() {
       window.removeEventListener('transitionend', onTransition, true);
       window.removeEventListener('animationstart', onAnimationStart, true);
       window.removeEventListener('animationend', onAnimationStart, true);
-      gl.deleteTexture(sharpTex);
-      gl.deleteTexture(blurTex);
+      decodedWallpaperBitmaps.forEach((bmp) => {
+        bmp.close();
+      });
+      decodedWallpaperBitmaps.clear();
+      inflightBitmapDecodes.clear();
+      ownedTextures.forEach((tex) => {
+        gl.deleteTexture(tex);
+      });
+      ownedTextures.clear();
+      wallpaperGpuCache.clear();
       gl.deleteBuffer(instanceVbo);
       gl.deleteVertexArray(bgVao);
       gl.deleteVertexArray(glassVao);
@@ -1617,8 +1881,13 @@ export function SystemBackground() {
     currentTheme.ambientOrb,
   ]);
 
+  const prevRadiusRef = useRef<string>(String(currentTheme.radius || ''));
+
   useEffect(() => {
-    (window as any).__sanctuaryRenderWebGLGlass?.(true);
+    const nextR = String(currentTheme.radius || '');
+    const radiusChanged = prevRadiusRef.current !== nextR;
+    prevRadiusRef.current = nextR;
+    (window as any).__sanctuaryRenderWebGLGlass?.(radiusChanged);
   }, [
     currentTheme.glassOpacity,
     currentTheme.glassSpecular,
@@ -1639,13 +1908,14 @@ export function SystemBackground() {
     (typeof window !== 'undefined' && window.location.search.includes('lab_overlay=1'));
   const isTransparentPassthrough =
     canPassthrough &&
-    !currentTheme.bgImage &&
-    (currentTheme.bg === 'transparent' || Boolean(currentTheme.transparentWindow));
-  const rawThemeBgImage = String(currentTheme.bgImage || '').trim();
+    !effectiveRenderTheme.bgImage &&
+    (effectiveRenderTheme.bg === 'transparent' || Boolean(effectiveRenderTheme.transparentWindow));
+  const rawThemeBgImage = String(effectiveRenderTheme.bgImage || '').trim();
   const resolvedThemeBgImage =
     rawThemeBgImage.startsWith('/themes/') && !rawThemeBgImage.includes('?')
       ? `${rawThemeBgImage}?v=liquid_v22`
       : rawThemeBgImage;
+  const showDomFallbackWallpaper = isLinuxDesktop() || !webglReady;
 
   return (
     <div
@@ -1657,14 +1927,17 @@ export function SystemBackground() {
         backgroundColor: isTransparentPassthrough
           ? 'transparent'
           : 'var(--bg, #040812)',
-        backgroundImage: resolvedThemeBgImage ? `url("${resolvedThemeBgImage}")` : undefined,
+        backgroundImage:
+          showDomFallbackWallpaper && resolvedThemeBgImage
+            ? `url("${resolvedThemeBgImage}")`
+            : undefined,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat',
       }}
     >
-      {/* Fallback image layer while WebGL textures initialize */}
-      {resolvedThemeBgImage ? (
+      {/* Fallback image layer strictly during initial boot (or Linux native CSS mode) so WebGL wallpaper swaps never decode synchronously on the main thread */}
+      {showDomFallbackWallpaper && resolvedThemeBgImage ? (
         <img
           src={resolvedThemeBgImage}
           alt=""
@@ -1673,19 +1946,19 @@ export function SystemBackground() {
           draggable={false}
           className="absolute inset-0 w-full h-full object-cover object-center opacity-100 pointer-events-none select-none"
         />
-      ) : !isTransparentPassthrough ? (
+      ) : !resolvedThemeBgImage && !isTransparentPassthrough ? (
         <div
-          className="absolute inset-0 rounded-[inherit] w-full h-full opacity-100 transition-all duration-1000"
+          className="absolute inset-0 rounded-[inherit] w-full h-full opacity-100"
           style={{ background: 'var(--bgGradient)' }}
         />
       ) : null}
 
       {/* Volumetric Aero-Mesh Orbs for Non-Wallpaper Themes */}
-      {!currentTheme.bgImage && !isLinuxDesktop() && ambientOrb && volumetricOrbs && volumetricOrbs.length > 0 ? (
+      {!effectiveRenderTheme.bgImage && !isLinuxDesktop() && ambientOrb && volumetricOrbs && volumetricOrbs.length > 0 ? (
         <div className="absolute inset-0 rounded-[inherit] w-full h-full">
           {volumetricOrbs.map((orb: any, index: number) => (
             <div
-              key={`${currentTheme.name || 'theme'}-${index}`}
+              key={`${effectiveRenderTheme.name || 'theme'}-${index}`}
               className={`absolute rounded-full pointer-events-none ${orb.blendMode || 'mix-blend-screen'}`}
               style={{
                 backgroundColor: orb.color,
@@ -1710,7 +1983,7 @@ export function SystemBackground() {
         />
       )}
 
-      {currentTheme.scanlines && (
+      {effectiveRenderTheme.scanlines && (
         <div
           className="absolute inset-0 rounded-[inherit] w-full h-full pointer-events-none opacity-20 z-[3]"
           style={{

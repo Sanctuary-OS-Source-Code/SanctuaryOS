@@ -54,8 +54,21 @@ import {
   partitionDmcaNoticesByLane,
   resolveActiveGatewayGameId,
   type DmcaLaneId,
+  type DmcaNoticeTypeFilter,
   type ResolvedDmcaTargetEntry,
 } from "./dmcaQueueHelpers";
+import {
+  fetchKeeperReportActPreservations,
+  ReportActPreservationCard,
+  ReportActPreservationSidePanel,
+  type ReportActPreservationRecord,
+} from "./ReportActPreservationSidePanel";
+import {
+  ComplianceQuickTemplatePicker,
+  getDmcaTriageTemplates,
+  getKeeperInfractionTemplates,
+  getTakeItDownTriageTemplates,
+} from "./complianceTemplates";
 
 export { fetchDmcaQueueNotices } from "./dmcaQueueHelpers";
 export type {
@@ -68,6 +81,7 @@ type DmcaTriageDecisionId =
   | "HOLD_VERIFY_AUTHORITY"
   | "ACCEPT_COUNTER_NOTICE"
   | "RESTORE_MATERIAL"
+  | "ESCALATE_REPORT_ACT_TIER7"
   | "REJECT_DEFECTIVE_ID"
   | "REJECT_NON_COPYRIGHT"
   | "REJECT_OTHER";
@@ -79,11 +93,13 @@ const DECISION_TO_BACKEND_ACTION: Record<
   | "REJECT_NOTICE"
   | "ACCEPT_COUNTER_NOTICE"
   | "RESTORE_MATERIAL"
+  | "ESCALATE_REPORT_ACT_TIER7"
 > = {
   VALIDATE_TAKEDOWN: "VALIDATE_TAKEDOWN",
   HOLD_VERIFY_AUTHORITY: "HOLD_VERIFY_AUTHORITY",
   ACCEPT_COUNTER_NOTICE: "ACCEPT_COUNTER_NOTICE",
   RESTORE_MATERIAL: "RESTORE_MATERIAL",
+  ESCALATE_REPORT_ACT_TIER7: "ESCALATE_REPORT_ACT_TIER7",
   REJECT_DEFECTIVE_ID: "REJECT_NOTICE",
   REJECT_NON_COPYRIGHT: "REJECT_NOTICE",
   REJECT_OTHER: "REJECT_NOTICE",
@@ -126,15 +142,20 @@ export function DmcaNoticeCard({
     notice?.metadata?.target_spoke_name ||
     gamesMap[sid]?.name ||
     t("dmca_scope_core", "Keepers Core");
-  const claimantName =
-    notice?.decrypted_contact?.full_legal_name ||
-    notice?.claimant_name_masked ||
-    `#${String(notice?.id || "").slice(0, 8)}`;
+  const shortNoticeRef = `#${String(notice?.id || "").slice(0, 8)}`;
+  const orgOrAgentLabel = String(
+    notice?.decrypted_contact?.company_or_agent || ""
+  ).trim();
 
-  const cardTitle = primaryResolved?.item?.title || claimantName;
-  const cardSubtitle = primaryResolved
-    ? `${claimantName} • ${scopeLabel}`
-    : [scopeLabel, notice?.reply_email_masked].filter(Boolean).join(" • ");
+  const cardTitle =
+    primaryResolved?.item?.title || `${typeLabel} ${shortNoticeRef}`;
+  const cardSubtitle = [
+    typeLabel,
+    orgOrAgentLabel || scopeLabel,
+    timerInfo.text || shortNoticeRef,
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
   return (
     <UniversalCard
@@ -158,28 +179,54 @@ export function DmcaNoticeCard({
         ) : undefined
       }
       imageOverlay={
-        <div className="absolute top-2.5 inset-x-3 flex items-center justify-between gap-1.5 z-30 pointer-events-none overflow-hidden">
-          <span className={`${VAULT_CHIP_CLASS} min-w-0 ${showScopeChip ? "max-w-[56%]" : "max-w-full"}`}>
-            <span className={`material-symbols-outlined !text-[12px] shrink-0 ${meta.iconColorClass}`}>
-              {meta.iconName}
-            </span>
-            <span className="truncate">{meta.label}</span>
+        <span className={`${VAULT_CHIP_CLASS} min-w-0 max-w-full`}>
+          <span className={`material-symbols-outlined !text-[12px] shrink-0 ${meta.iconColorClass}`}>
+            {meta.iconName}
           </span>
-          {showScopeChip && (
-            <span className={`${VAULT_CHIP_CLASS} ml-auto min-w-0 max-w-[40%]`}>
+          <span className={`truncate ${timerInfo.isDangerWindow ? "text-[var(--danger)]" : ""}`}>
+            {meta.label}
+          </span>
+        </span>
+      }
+      badges={
+        <>
+          {timerInfo.text && (
+            <span className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] shrink-0 ${
-                  isSpoke ? "text-[var(--accent)]" : "text-[var(--warning)]"
+                  timerInfo.isDangerWindow
+                    ? "text-[var(--danger)]"
+                    : timerInfo.kind === "settled"
+                      ? "text-[var(--success)]"
+                      : "text-[var(--warning)]"
                 }`}
               >
-                {isSpoke ? t("icon_dns", "dns") : t("icon_shield", "shield")}
+                {timerInfo.isDangerWindow
+                  ? t("icon_alarm", "alarm")
+                  : t("icon_schedule", "schedule")}
               </span>
-              <span className="truncate">
-                {isSpoke ? scopeLabel : t("dmca_scope_hub_short", "Hub")}
+              <span
+                className={
+                  timerInfo.isDangerWindow
+                    ? "text-[var(--danger)] font-black"
+                    : ""
+                }
+              >
+                {timerInfo.text}
               </span>
             </span>
           )}
-        </div>
+          {Boolean(notice?.metadata?.auto_purged_36h_at) && (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] shrink-0 text-[var(--danger)]">
+                {t("icon_bolt", "bolt")}
+              </span>
+              <span className="text-[var(--danger)]">
+                {t("take_it_down_36h_auto_purged_chip", "36h Auto-Purged")}
+              </span>
+            </span>
+          )}
+        </>
       }
       onClick={() => onSelect(notice)}
       className="w-full h-full"
@@ -215,6 +262,7 @@ interface DmcaLaneLeadCardProps {
   lane: DmcaLaneId;
   count: number;
   overdueCount?: number;
+  noticeTypeFilter?: DmcaNoticeTypeFilter;
   onClick: () => void;
   className?: string;
 }
@@ -223,18 +271,24 @@ export function DmcaLaneLeadCard({
   lane,
   count,
   overdueCount = 0,
+  noticeTypeFilter = "all",
   onClick,
   className = "",
 }: DmcaLaneLeadCardProps) {
   const { t } = useLexicon();
+  const isTakeItDown = noticeTypeFilter === "take_it_down_only";
 
   const tone =
     lane === "urgent"
-      ? overdueCount > 0
-        ? "danger"
-        : count > 0
-          ? "warning"
-          : "success"
+      ? overdueCount > 0 || isTakeItDown
+        ? overdueCount > 0
+          ? "danger"
+          : count > 0
+            ? "warning"
+            : isTakeItDown
+              ? "danger"
+              : "success"
+        : "success"
       : lane === "pending"
         ? "warning"
         : "success";
@@ -252,7 +306,9 @@ export function DmcaLaneLeadCard({
     lane === "urgent"
       ? overdueCount > 0
         ? t("icon_warning", "warning")
-        : t("icon_gavel", "gavel")
+        : isTakeItDown
+          ? t("icon_policy", "policy")
+          : t("icon_gavel", "gavel")
       : lane === "pending"
         ? t("icon_hourglass_top", "hourglass_top")
         : t("icon_task_alt", "task_alt");
@@ -268,37 +324,81 @@ export function DmcaLaneLeadCard({
         ? `${count} ${t("pending", "Pending")}`
         : `${count} ${t("dmca_lane_settled_short", "Settled")}`;
 
-  const overline =
-    lane === "urgent"
+  const overline = isTakeItDown
+    ? lane === "urgent"
+      ? t(
+          "take_it_down_lead_urgent_overline",
+          "47 U.S.C. § 223a • ~$53,088 FTC Statutory Window"
+        )
+      : lane === "pending"
+        ? t(
+            "take_it_down_lead_pending_overline",
+            "Tier 2 Holds & Representative Verification"
+          )
+        : t("take_it_down_lead_settled_overline", "Completed § 223a Record")
+    : lane === "urgent"
       ? t("dmca_lead_urgent_overline", "Statutory 48h SLA & Expiring Timers")
       : lane === "pending"
-        ? t("dmca_lead_pending_overline", "Tier 1 Holds & Authority Verification")
+        ? t("dmca_lead_t1_pending_overline", "Tier 1 Holds & Authority Verification")
         : t("dmca_lead_settled_overline", "Completed Compliance Record");
 
-  const title =
-    lane === "urgent"
+  const title = isTakeItDown
+    ? lane === "urgent"
+      ? t("take_it_down_lead_urgent_title", "48-Hour NCII & Duplicate-Hash Scrub")
+      : lane === "pending"
+        ? t("take_it_down_lead_pending_title", "Paused Authority & Guardian Checks")
+        : t("dmca_lead_settled_title", "Settled & Archived Notices")
+    : lane === "urgent"
       ? t("dmca_lead_urgent_title", "Urgent & New Notices")
       : lane === "pending"
         ? t("dmca_lead_pending_title", "Pending & Counter Windows")
         : t("dmca_lead_settled_title", "Settled & Archived Notices");
 
-  const callout =
-    lane === "urgent"
+  const callout = isTakeItDown
+    ? lane === "urgent"
+      ? t(
+          "take_it_down_lead_urgent_callout",
+          "Red Final-12h Countdown & Hour-36 Auto-Purge"
+        )
+      : lane === "pending"
+        ? t(
+            "take_it_down_lead_pending_callout",
+            "Victim Identity Sealed • Non-Counter-Noticeable"
+          )
+        : t(
+            "take_it_down_lead_settled_callout",
+            "Suppressed Tier 2 Hashes & Out-of-Scope Rejections"
+          )
+    : lane === "urgent"
       ? t("dmca_lead_urgent_callout", "Overdue & Soonest Expiring Timers Ranked First")
       : lane === "pending"
         ? t("dmca_lead_pending_callout", "10–14 Business Day Window & Paused Holds")
         : t("dmca_lead_settled_callout", "Restored Material & Rejected Deficient Notices");
 
-  const body =
-    lane === "urgent"
+  const body = isTakeItDown
+    ? lane === "urgent"
+      ? t(
+          "take_it_down_lead_urgent_body",
+          "Overdue duplicate hashes carry ~$53,088 FTC civil penalty exposure. Timers highlight red inside the final 12 hours and Keepers Core auto-purges matching SHA-256 hashes at Hour 36 if untouched."
+        )
+      : lane === "pending"
+        ? t(
+            "take_it_down_lead_pending_body",
+            "Active Tier 2 soft-hidden records paused while staff verify parent, legal guardian, or authorized representative standing under Pub. L. 119-12."
+          )
+        : t(
+            "take_it_down_lead_settled_body",
+            "Historical record of permanently suppressed Tier 2 NCII / AI deepfake hashes and rejected out-of-scope filings."
+          )
+    : lane === "urgent"
       ? t(
           "dmca_lead_urgent_body",
           "Prioritizes overdue 48-hour Spoke SLAs, newly filed takedowns, and any active window expiring within 48 hours."
         )
       : lane === "pending"
         ? t(
-            "dmca_lead_pending_body",
-            "Active Tier 1 soft-holds, counter-notice waiting windows, and filings paused pending claimant authority verification."
+            "dmca_lead_t1_pending_body",
+            "Active Tier 1 soft-holds, 10–14 business day counter-notice waiting windows, and filings paused pending claimant authority verification."
           )
         : t(
             "dmca_lead_settled_body",
@@ -420,6 +520,7 @@ interface DmcaAllNoticesSidePanelProps {
   onClose: () => void;
   initialLane?: DmcaLaneId;
   notices: any[];
+  noticeTypeFilter?: DmcaNoticeTypeFilter;
   resolvedTargetsMap?: Record<string, ResolvedDmcaTargetEntry>;
   gamesMap?: Record<string, any>;
   isKeepersView?: boolean;
@@ -433,6 +534,7 @@ export function DmcaAllNoticesSidePanel({
   onClose,
   initialLane = "urgent",
   notices,
+  noticeTypeFilter = "all",
   resolvedTargetsMap = {},
   gamesMap = {},
   isKeepersView = false,
@@ -474,10 +576,11 @@ export function DmcaAllNoticesSidePanel({
       filterDmcaNotices(notices, {
         searchQuery: drawerSearch,
         scopeFilter: isKeepersView ? scopeFilter : "all",
+        noticeTypeFilter,
         resolvedTargetsMap,
         gamesMap,
       }),
-    [notices, drawerSearch, isKeepersView, scopeFilter, resolvedTargetsMap, gamesMap]
+    [notices, drawerSearch, isKeepersView, scopeFilter, noticeTypeFilter, resolvedTargetsMap, gamesMap]
   );
 
   const lanes = useMemo(
@@ -661,6 +764,8 @@ export function DmcaNoticeReviewSidePanel({
   const [pushingWayfinderAlert, setPushingWayfinderAlert] = useState(false);
   const [recordingInfractionOnly, setRecordingInfractionOnly] = useState(false);
   const [resolvingInfractionId, setResolvingInfractionId] = useState<string | null>(null);
+  const [showSealedLegalPii, setShowSealedLegalPii] = useState(false);
+  const [isNotifyingMason, setIsNotifyingMason] = useState(false);
 
   const presetNotesByDecision: Partial<Record<DmcaTriageDecisionId, string>> = {
     REJECT_DEFECTIVE_ID: t(
@@ -673,7 +778,11 @@ export function DmcaNoticeReviewSidePanel({
     ),
     HOLD_VERIFY_AUTHORITY: t(
       "dmca_preset_verify_authority_note",
-      "Paused pending 17 U.S.C. § 512(c)(3)(A)(i)/(vi) authority verification: Claimant must verify corporate domain email or written authorization to act on behalf of the stated rights holder before content is removed."
+      "Paused pending 17 U.S.C. § 512(c)(3)(A)(i)/(vi) authority verification: Claimant must verify corporate domain email or written authorization to act on behalf of the stated rights holder before content is permanently suppressed."
+    ),
+    ESCALATE_REPORT_ACT_TIER7: t(
+      "dmca_preset_escalate_report_act_t7_note",
+      "Escalated to Keepers Core Tier 7 Federal REPORT Act (18 U.S.C. § 2258A) 1-Year Forensic Preservation Vault — zero tip-off enforced."
     ),
   };
 
@@ -693,6 +802,7 @@ export function DmcaNoticeReviewSidePanel({
     );
     setDossierTarget(null);
     setDirectiveNote("");
+    setShowSealedLegalPii(false);
     const nextTimer = getNoticeActiveTimerInfo(notice, t);
     setAlsoRecordInfraction(Boolean(nextTimer.isOverdue));
     setInfractionSeverity(nextTimer.isOverdue ? "strike" : "warning");
@@ -765,8 +875,9 @@ export function DmcaNoticeReviewSidePanel({
     setIsActing(true);
     try {
       const token = useStore.getState().session?.access_token || "";
-      const targetGameId =
-        notice.target_spoke_id || resolveActiveGatewayGameId();
+      const targetGameId = isSpokeTargetDmcaNotice(notice)
+        ? notice.target_spoke_id || resolveActiveGatewayGameId()
+        : null;
       const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body: {
@@ -787,15 +898,21 @@ export function DmcaNoticeReviewSidePanel({
       invalidateHubCommandCache("oversight");
       invalidateHubCommandCache("wayfinder");
       invalidateHubCommandCache("keeper");
+      invalidateHubCommandCache("mason");
 
       useStore
         .getState()
         .pushStatus(
           backendAction === "VALIDATE_TAKEDOWN"
-            ? t(
-                "dmca_triage_validated_toast",
-                "DMCA takedown validated — target soft-delisted (Tier 1) and public {Blueprint} hashes stripped."
-              )
+            ? notice.notice_type === "take_it_down_ncii"
+              ? t(
+                  "take_it_down_triage_validated_t2_toast",
+                  "TAKE IT DOWN removal validated — target and duplicate SHA-256 hashes suppressed at Tier 2."
+                )
+              : t(
+                  "dmca_triage_validated_toast",
+                  "DMCA takedown validated — target soft-delisted (Tier 1) and public {Blueprint} hashes stripped."
+                )
             : backendAction === "HOLD_VERIFY_AUTHORITY"
               ? t(
                   "dmca_triage_authority_hold_toast",
@@ -806,12 +923,17 @@ export function DmcaNoticeReviewSidePanel({
                     "dmca_triage_restored_toast",
                     "Material restored to public visibility (Tier 0) and strike adjusted."
                   )
-                : backendAction === "ACCEPT_COUNTER_NOTICE"
-                  ? t(
-                      "dmca_triage_counter_toast",
-                      "Counter-notice accepted — 10–14 business day statutory clock started."
-                    )
-                  : t("dmca_triage_rejected_toast", "DMCA notice rejected as incomplete/invalid."),
+                  : backendAction === "ACCEPT_COUNTER_NOTICE"
+                    ? t(
+                        "dmca_triage_counter_toast",
+                        "Counter-notice accepted — 10–14 business day statutory clock started."
+                      )
+                    : backendAction === "ESCALATE_REPORT_ACT_TIER7"
+                      ? t(
+                          "dmca_triage_report_act_t7_toast",
+                          "Escalated to Tier 7 REPORT Act Vault — 1-year forensic preservation sealed and uploader tip-offs suppressed."
+                        )
+                      : t("dmca_triage_rejected_toast", "DMCA notice rejected as incomplete/invalid."),
           "success"
         );
       onClose();
@@ -821,6 +943,67 @@ export function DmcaNoticeReviewSidePanel({
       useStore.getState().pushStatus(err?.message || String(err), "error");
     } finally {
       setIsActing(false);
+    }
+  };
+
+  const linkedMasonInfo = notice?.linked_mason || notice?.metadata?.linked_mason || null;
+  const linkedMasonProfileId: string | null =
+    linkedMasonInfo?.profile_id || notice?.affected_user_id || null;
+  const linkedMasonDisplay = linkedMasonInfo?.username
+    ? `@${linkedMasonInfo.username}${
+        linkedMasonInfo.mason_name &&
+        linkedMasonInfo.mason_name.toLowerCase() !==
+          String(linkedMasonInfo.username).toLowerCase()
+          ? ` (${linkedMasonInfo.mason_name})`
+          : ""
+      }`
+    : linkedMasonInfo?.mason_name || null;
+
+  const handleNotifyLinkedMason = async () => {
+    if (!notice || isReadOnlySpokeCopy || !linkedMasonProfileId || isNotifyingMason) return;
+    setIsNotifyingMason(true);
+    try {
+      const token = useStore.getState().session?.access_token || "";
+      const targetGameId = isSpokeTargetDmcaNotice(notice)
+        ? notice.target_spoke_id || resolveActiveGatewayGameId()
+        : null;
+      const noteForMason =
+        resolutionNotes.trim() ||
+        t(
+          "dmca_forward_to_mason_default_note",
+          "Forwarded for creator review and 17 U.S.C. § 512(g)(3) counter-notice eligibility."
+        );
+      const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: {
+          ...(targetGameId ? { game_id: targetGameId } : {}),
+          action: "execute_dmca_triage_action",
+          payload: {
+            notice_id: notice.id,
+            triage_action: "NOTIFY_LINKED_MASON",
+            resolution_notes: noteForMason,
+            caller_context: "spoke_oversight",
+          },
+        },
+      });
+      if (error || data?.error || data?.ok === false) {
+        throw new Error(error?.message || data?.error || "Failed to notify linked creator");
+      }
+      invalidateHubCommandCache("mason");
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "dmca_mason_notified_toast",
+            "DMCA notice forwarded to the linked {Mason} account for Workshop review."
+          ),
+          "success"
+        );
+      await onRefresh?.();
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setIsNotifyingMason(false);
     }
   };
 
@@ -991,19 +1174,23 @@ export function DmcaNoticeReviewSidePanel({
               icon={t("icon_copyright", "copyright")}
               overline={
                 isReadOnlySpokeCopy
-                  ? `${scopeLabel} • ${t("dmca_spoke_view_copy_badge", "View Copy")}`
-                  : scopeLabel
+                  ? `${scopeLabel} • #${String(notice.id).slice(0, 8)} • ${t("dmca_spoke_view_copy_badge", "View Copy")}`
+                  : `${scopeLabel} • #${String(notice.id).slice(0, 8)}`
               }
               title={
-                notice.decrypted_contact?.full_legal_name ||
-                notice.claimant_name_masked ||
-                notice.id
+                primaryResolvedTarget?.item?.title ||
+                `${typeLabel} #${String(notice.id).slice(0, 8)}`
+              }
+              description={
+                notice.decrypted_contact?.company_or_agent
+                  ? `${t("dmca_represented_by_prefix", "Filed on behalf of")} ${notice.decrypted_contact.company_or_agent}`
+                  : undefined
               }
               badge={statusMeta.label}
               badgeIcon={statusMeta.iconName}
               variant={statusMeta.variant}
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full">
                 <StatBox
                   label={t("dmca_request_type_label", "Request Type")}
                   value={typeLabel}
@@ -1020,104 +1207,184 @@ export function DmcaNoticeReviewSidePanel({
                   }
                   value={timerInfo.text || scopeLabel}
                   icon={
-                    timerInfo.isOverdue
+                    timerInfo.isDangerWindow
                       ? t("icon_warning", "warning")
                       : timerInfo.kind === "counter_window"
                         ? t("icon_hourglass_top", "hourglass_top")
                         : t("icon_schedule", "schedule")
                   }
                   iconColorClass={
-                    timerInfo.isOverdue
+                    timerInfo.isDangerWindow
                       ? "text-[var(--danger)]"
                       : timerInfo.kind === "settled"
                         ? "text-[var(--success)]"
                         : "text-[var(--warning)]"
                   }
                 />
+                <StatBox
+                  label={t("dmca_sworn_standing_stat", "Sworn Standing")}
+                  value={t("dmca_perjury_attested_short", "Perjury Attested")}
+                  icon={t("icon_verified_user", "verified_user")}
+                  iconColorClass="text-[var(--success)]"
+                />
               </div>
             </SidePanelHeroCard>
 
-            <UniversalGroup
-              title={t("dmca_admin_sec_contact", "Claimant Contact Information")}
-              icon={t("icon_badge", "badge")}
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                  <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
-                    {t("dmca_legal_name_label", "Full Legal Name")}
+            {notice.notice_type === "take_it_down_ncii" &&
+              (timerInfo.isDangerWindow || Boolean(notice.metadata?.auto_purged_36h_at)) && (
+                <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_34%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] flex items-start gap-3 no-text-case">
+                  <span className="material-symbols-outlined !text-[20px] text-[var(--danger)] shrink-0 mt-0.5">
+                    {t("icon_notification_important", "notification_important")}
                   </span>
-                  <div className="font-bold text-[var(--text)] mt-0.5 no-text-case">
-                    {notice.decrypted_contact?.full_legal_name ||
-                      notice.claimant_name_masked}
-                  </div>
-                </div>
-                <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                  <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
-                    {t("dmca_email_short_label", "Email Address")}
-                  </span>
-                  <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5 break-all">
-                    {notice.decrypted_contact?.email || notice.reply_email_masked}
-                  </div>
-                </div>
-                {notice.decrypted_contact?.company_or_agent && (
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                    <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
-                      {t("dmca_company_agent_label", "Company / Organization (Optional)")}
+                  <div className="flex flex-col gap-1 min-w-0 flex-1">
+                    <span className="text-xs font-black text-[var(--danger)]">
+                      {notice.metadata?.auto_purged_36h_at
+                        ? t(
+                            "take_it_down_36h_banner_title",
+                            "Hour-36 Keepers Core Duplicate-Hash Auto-Purge Executed"
+                          )
+                        : t(
+                            "take_it_down_final_12h_banner_title",
+                            "Final 12-Hour Federal TAKE IT DOWN Window (~$53,088 FTC Penalty Exposure)"
+                          )}
                     </span>
-                    <div className="font-bold text-[var(--text)] mt-0.5 no-text-case">
-                      {notice.decrypted_contact.company_or_agent}
-                    </div>
-                  </div>
-                )}
-                {notice.decrypted_contact?.phone && (
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                    <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
-                      {t("dmca_phone_label", "Phone Number")}
-                    </span>
-                    <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5">
-                      {notice.decrypted_contact.phone}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {notice.decrypted_contact?.physical_address && (
-                <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-xs">
-                  <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
-                    {t("dmca_physical_address_label", "Mailing Address")}
-                  </span>
-                  <div className="font-medium text-[var(--text)] whitespace-pre-wrap mt-0.5 no-text-case">
-                    {notice.decrypted_contact.physical_address}
+                    <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0">
+                      {notice.metadata?.auto_purged_36h_at
+                        ? t(
+                            "take_it_down_36h_banner_body",
+                            "Keepers Core automatically swept and soft-hidden all identical SHA-256 binary copies across this Partner Spoke at Hour 36 to prevent an overdue 48-hour FTC violation (~$53,088 statutory civil penalty). Complete human triage review immediately."
+                          )
+                        : t(
+                            "take_it_down_final_12h_banner_body",
+                            "Less than 12 hours remain on the 48-hour statutory removal window (47 U.S.C. § 223a). Validate removal to ensure all duplicate SHA-256 hashes across the Spoke remain scrubbed before Hour 48."
+                          )}
+                    </p>
                   </div>
                 </div>
               )}
 
-              <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-wrap items-center justify-between gap-2 text-xs no-text-case">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="material-symbols-outlined !text-[16px] text-[var(--success)] shrink-0">
-                    {t("icon_verified_user", "verified_user")}
-                  </span>
-                  <span className="font-semibold text-[var(--text)] no-text-case">
-                    {notice.notice_type === "dmca_counter"
-                      ? t(
-                          "dmca_signed_counter_summary",
-                          "Perjury Mistake & Jurisdiction Consent Attested"
-                        )
+            {/* Statutory Filing Verification & Sealed Contact Vault (Zero Unsolicited PII Disclosure) */}
+            <UniversalGroup
+              title={t(
+                "dmca_statutory_standing_heading",
+                "Statutory Standing & Sealed Contact Vault"
+              )}
+              icon={t("icon_shield_lock", "shield_lock")}
+              headerAction={
+                isKeepersView &&
+                Boolean(
+                  notice.decrypted_contact?.email ||
+                    notice.decrypted_contact?.full_legal_name
+                ) ? (
+                  <ActionButton
+                    variant="glass"
+                    icon={
+                      showSealedLegalPii
+                        ? t("icon_lock", "lock")
+                        : t("icon_lock_open", "lock_open")
+                    }
+                    onClick={() => setShowSealedLegalPii((prev) => !prev)}
+                    className="!h-8 !px-3 !text-[10px]"
+                  >
+                    {showSealedLegalPii
+                      ? t("dmca_reseal_contact_btn", "Re-Seal Contact PII")
                       : t(
-                          "dmca_signed_takedown_summary",
-                          "Good-Faith & Perjury / Authority Attested"
+                          "dmca_unseal_contact_btn",
+                          "Unseal Contact (Legal Service Only)"
                         )}
-                  </span>
-                </div>
-                {notice.electronic_signature && (
-                  <span className="text-[11px] font-mono font-bold text-[var(--subtext)] no-text-case">
-                    /s/ {notice.electronic_signature}
-                  </span>
-                )}
+                  </ActionButton>
+                ) : undefined
+              }
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                <StatBox
+                  label={t("dmca_claimant_entity_label", "Claimant Representation")}
+                  value={
+                    notice.decrypted_contact?.company_or_agent ||
+                    t("dmca_individual_sealed_label", "Individual Rights Holder (Sealed)")
+                  }
+                  icon={t("icon_domain", "domain")}
+                  iconColorClass="text-[var(--accent)]"
+                />
+                <StatBox
+                  label={t("dmca_contact_vault_status_label", "Contact & Address PII")}
+                  value={
+                    isKeepersView && showSealedLegalPii
+                      ? t("dmca_contact_unsealed_short", "Unsealed for Statutory Service")
+                      : t("dmca_contact_sealed_short", "Sealed Until Required by Law")
+                  }
+                  icon={
+                    isKeepersView && showSealedLegalPii
+                      ? t("icon_lock_open", "lock_open")
+                      : t("icon_lock", "lock")
+                  }
+                  iconColorClass={
+                    isKeepersView && showSealedLegalPii
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--success)]"
+                  }
+                />
               </div>
 
+              {isKeepersView && showSealedLegalPii ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
+                    <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
+                      {t("dmca_legal_name_label", "Full Legal Name")}
+                    </span>
+                    <div className="font-bold text-[var(--text)] mt-0.5 no-text-case">
+                      {notice.decrypted_contact?.full_legal_name ||
+                        notice.claimant_name_masked ||
+                        t("none", "None")}
+                    </div>
+                  </div>
+                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
+                    <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
+                      {t("dmca_email_short_label", "Email Address")}
+                    </span>
+                    <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5 break-all">
+                      {notice.decrypted_contact?.email ||
+                        notice.reply_email_masked ||
+                        t("none", "None")}
+                    </div>
+                  </div>
+                  {notice.decrypted_contact?.phone && (
+                    <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
+                      <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
+                        {t("dmca_phone_label", "Phone Number")}
+                      </span>
+                      <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5">
+                        {notice.decrypted_contact.phone}
+                      </div>
+                    </div>
+                  )}
+                  {notice.decrypted_contact?.physical_address && (
+                    <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
+                      <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
+                        {t("dmca_physical_address_label", "Mailing Address")}
+                      </span>
+                      <div className="font-medium text-[var(--text)] whitespace-pre-wrap mt-0.5 no-text-case">
+                        {notice.decrypted_contact.physical_address}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5 text-xs no-text-case">
+                  <span className="material-symbols-outlined !text-[17px] text-[var(--success)] shrink-0 mt-0.5">
+                    {t("icon_shield_lock", "shield_lock")}
+                  </span>
+                  <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
+                    {t(
+                      "dmca_sealed_pii_privacy_note",
+                      "Personal legal names, email addresses, telephone numbers, and physical street addresses are vaulted in Keepers Core and withheld from triage views unless statutory disclosure is required by law (valid 17 U.S.C. § 512(g) counter-notice service or subpoena)."
+                    )}
+                  </span>
+                </div>
+              )}
+
               {notice.authority_check_recommended && (
-                <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,transparent)] flex items-start gap-2.5">
+                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,transparent)] flex items-start gap-2.5">
                   <span className="material-symbols-outlined !text-[18px] text-[var(--warning)] shrink-0 mt-0.5">
                     {t("icon_warning", "warning")}
                   </span>
@@ -1126,19 +1393,29 @@ export function DmcaNoticeReviewSidePanel({
                       {t("dmca_authority_mismatch_title", "Authority Verification Recommended")}
                     </span>
                     <span className="text-[11px] text-[var(--subtext)] leading-relaxed no-text-case">
-                      {`${t("dmca_authority_mismatch_body", "Claimant listed an organization or agent while filing from consumer webmail")} (@${notice.claimant_email_domain || ""}). ${t("dmca_authority_mismatch_hint", "Pause with Hold — Verify Authority before acting unless authorization is confirmed.")}`}
+                      {t(
+                        "dmca_authority_mismatch_redacted_body",
+                        "Claimant listed an organization or studio agent while filing from a consumer webmail domain rather than a corporate domain. Pause with Hold — Verify Authority before acting unless authorization is confirmed."
+                      )}
                     </span>
                   </div>
                 </div>
               )}
             </UniversalGroup>
 
+            {/* Card-Based Reported Targets, Reference Work & Sworn Claim Statement */}
             <UniversalGroup
               title={t("dmca_admin_sec_targets", "Reported Content & Reference")}
               icon={t("icon_fingerprint", "fingerprint")}
             >
-              {identifiers.length > 0 && (
-                <div className="flex flex-col gap-2">
+              {(identifiers.length > 0 || Boolean(notice.work_url)) && (
+                <div
+                  className={`grid grid-cols-1 ${
+                    identifiers.length + (notice.work_url ? 1 : 0) > 1
+                      ? "sm:grid-cols-2"
+                      : ""
+                  } gap-4 w-full`}
+                >
                   {identifiers.map((idToken) => {
                     const resolvedEntry =
                       resolvedTargetsMap[makeTargetLookupKey(sid, idToken)];
@@ -1151,110 +1428,329 @@ export function DmcaNoticeReviewSidePanel({
                     };
                     const cardItem = resolvedEntry?.item || fallbackItem;
                     const isHashToken = /^[0-9a-f]{64}$/i.test(idToken);
+                    const tierNum = resolvedEntry?.preResolved?.complianceTier;
                     const cardSubtitle = resolvedEntry
                       ? [
                           resolvedEntry.item.subtitle
                             ? `${t("by_prefix", "By")} ${resolvedEntry.item.subtitle}`
                             : scopeLabel,
-                          typeof resolvedEntry.preResolved?.complianceTier === "number"
-                            ? `${t("stat_tier", "Tier")} ${resolvedEntry.preResolved.complianceTier}`
-                            : null,
                           `#${resolvedEntry.identifier.slice(0, 8)}`,
                         ]
                           .filter(Boolean)
                           .join(" • ")
                       : isHashToken
                         ? `SHA-256: ${idToken.slice(0, 12)}...${idToken.slice(-8)}`
-                        : `${scopeLabel} • ${idToken}`;
+                        : `${scopeLabel} • #${idToken.slice(0, 8)}`;
+
+                    const handleTargetClick = () => {
+                      if (isUrl) {
+                        openSafeReferenceUrl(idToken);
+                      } else {
+                        setDossierTarget({
+                          item: cardItem,
+                          spokeGame:
+                            resolvedEntry?.spokeGame || gamesMap[sid] || null,
+                          preResolved: resolvedEntry?.preResolved,
+                        });
+                      }
+                    };
 
                     return (
-                      <div
+                      <UniversalCard
                         key={idToken}
-                        className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 no-text-case"
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
-                            <span className="material-symbols-outlined !text-[18px]">
+                        layout="vertical-compact"
+                        icon={
+                          cardItem.kind === "blueprint"
+                            ? t("icon_layers", "layers")
+                            : t("icon_inventory_2", "inventory_2")
+                        }
+                        title={cardItem.title}
+                        subtitle={cardSubtitle}
+                        onClick={handleTargetClick}
+                        imageOverlay={
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                               {cardItem.kind === "blueprint"
                                 ? t("icon_layers", "layers")
-                                : t("icon_inventory_2", "inventory_2")}
+                                : t("icon_deployed_code", "deployed_code")}
+                            </span>
+                            <span>
+                              {typeof tierNum === "number"
+                                ? `${t("stat_tier", "Tier")} ${tierNum}`
+                                : t("reported_target_chip", "Reported Target")}
+                            </span>
+                          </span>
+                        }
+                        footer={
+                          <div className="flex items-center justify-between gap-2 w-full text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            <span className="truncate">{scopeLabel}</span>
+                            <span className="text-[var(--text)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                              <span>
+                                {isUrl
+                                  ? t("btn_open", "Open")
+                                  : t("view_dossier", "Inspect Dossier")}
+                              </span>
+                              <span className="material-symbols-outlined !text-sm">
+                                {isUrl
+                                  ? t("icon_open_in_new", "open_in_new")
+                                  : t("icon_arrow_forward", "arrow_forward")}
+                              </span>
                             </span>
                           </div>
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <span className="text-sm font-black text-[var(--text)] truncate no-text-case">
-                              {cardItem.title}
-                            </span>
-                            <span className="text-xs text-[var(--subtext)] truncate font-mono no-text-case">
-                              {cardSubtitle}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="ml-auto flex items-center gap-2 shrink-0">
-                          {isUrl ? (
-                            <ActionButton
-                              variant="glass"
-                              icon={t("icon_open_in_new", "open_in_new")}
-                              label={t("btn_open", "Open")}
-                              onClick={() => openSafeReferenceUrl(idToken)}
-                            />
-                          ) : (
-                            <ActionButton
-                              variant="glass"
-                              icon={t("icon_menu_book", "menu_book")}
-                              label={t("view_dossier", "View Dossier")}
-                              onClick={() =>
-                                setDossierTarget({
-                                  item: cardItem,
-                                  spokeGame:
-                                    resolvedEntry?.spokeGame || gamesMap[sid] || null,
-                                  preResolved: resolvedEntry?.preResolved,
-                                })
-                              }
-                            />
-                          )}
-                        </div>
-                      </div>
+                        }
+                      />
                     );
                   })}
-                </div>
-              )}
 
-              {notice.work_url && (
-                <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 no-text-case">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
-                      <span className="material-symbols-outlined !text-[18px]">
-                        {t("icon_link", "link")}
-                      </span>
-                    </div>
-                    <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                      <span className="text-[10px] font-black text-[var(--subtext)] uppercase tracking-widest">
-                        {t("dmca_work_url_opt_label", "Original Work / Reference URL")}
-                      </span>
-                      <span className="text-xs font-mono font-bold text-[var(--text)] truncate no-text-case">
-                        {notice.work_url}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="ml-auto flex items-center gap-2 shrink-0">
-                    <ActionButton
-                      variant="glass"
-                      icon={t("icon_open_in_new", "open_in_new")}
-                      label={t("dmca_open_reference_url", "Open Link")}
+                  {notice.work_url && (
+                    <UniversalCard
+                      layout="vertical-compact"
+                      icon={t("icon_link", "link")}
+                      title={
+                        notice.notice_type === "take_it_down_ncii"
+                          ? t(
+                              "take_it_down_submitted_context_url_title",
+                              "Direct Link or Context URL"
+                            )
+                          : t(
+                              "dmca_submitted_work_url_title",
+                              "Original Work / Reference URL"
+                            )
+                      }
+                      subtitle={String(notice.work_url).replace(/^https?:\/\//i, "")}
                       onClick={() => openSafeReferenceUrl(notice.work_url)}
+                      imageOverlay={
+                        <span className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_public", "public")}
+                          </span>
+                          <span>{t("dmca_external_ref_chip", "External Reference")}</span>
+                        </span>
+                      }
+                      footer={
+                        <div className="flex items-center justify-between gap-2 w-full text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                          <span className="font-mono truncate">
+                            {(() => {
+                              try {
+                                return new URL(
+                                  normalizeExternalUrl(notice.work_url) || notice.work_url
+                                ).hostname;
+                              } catch {
+                                return t("link", "Link");
+                              }
+                            })()}
+                          </span>
+                          <span className="text-[var(--text)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                            <span>{t("dmca_open_reference_url", "Open Link")}</span>
+                            <span className="material-symbols-outlined !text-sm">
+                              {t("icon_open_in_new", "open_in_new")}
+                            </span>
+                          </span>
+                        </div>
+                      }
                     />
-                  </div>
+                  )}
                 </div>
               )}
 
               {notice.work_description && (
-                <div className="text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] no-text-case">
-                  {notice.work_description}
+                <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-1.5 no-text-case">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                    {t("dmca_sworn_statement_label", "Sworn Claim & Infringement Statement")}
+                  </span>
+                  <p className="text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words m-0">
+                    {notice.work_description}
+                  </p>
                 </div>
               )}
             </UniversalGroup>
+
+            {/* Linked Mason Account, Auto-Filter Status & Counter-Notice Relay */}
+            {(notice.notice_type === "dmca_takedown" ||
+              notice.notice_type === "take_it_down_ncii") && (
+              <UniversalGroup
+                title={
+                  notice.notice_type === "take_it_down_ncii"
+                    ? t(
+                        "take_it_down_t2_visibility_group_title",
+                        "Statutory Tier 2 Soft-Hide, Hash Scrub & Victim Privacy Shield"
+                      )
+                    : t(
+                        "dmca_linked_mason_relay_heading",
+                        "Linked {Mason} & Counter-Notice Relay"
+                      )
+                }
+                icon={
+                  notice.notice_type === "take_it_down_ncii"
+                    ? t("icon_shield_lock", "shield_lock")
+                    : t("icon_architecture", "architecture")
+                }
+                headerAction={
+                  notice.metadata?.counter_notice_id ? (
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_gavel", "gavel")}
+                      </span>
+                      <span className="text-[var(--accent)]">
+                        {t("dmca_counter_filed_chip", "Counter-Notice Filed")}
+                      </span>
+                    </span>
+                  ) : notice.metadata?.mason_notified_at ? (
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t("icon_mark_email_read", "mark_email_read")}
+                      </span>
+                      <span className="text-[var(--success)]">
+                        {t("dmca_mason_notified_chip", "{Mason} Notified")}
+                      </span>
+                    </span>
+                  ) : undefined
+                }
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                  <StatBox
+                    label={t("dmca_linked_mason_stat", "Linked {Mason} Account")}
+                    value={
+                      linkedMasonProfileId
+                        ? linkedMasonDisplay ||
+                          `#${String(linkedMasonProfileId).slice(0, 8)}`
+                        : linkedMasonDisplay
+                          ? `${linkedMasonDisplay} (${t("status_unlinked", "Unlinked")})`
+                          : t("dmca_no_linked_mason", "No Linked {Mason} Account")
+                    }
+                    icon={
+                      linkedMasonProfileId
+                        ? t("icon_verified", "verified")
+                        : t("icon_person_off", "person_off")
+                    }
+                    iconColorClass={
+                      linkedMasonProfileId
+                        ? "text-[var(--success)]"
+                        : "text-[var(--subtext)]"
+                    }
+                  />
+                  <StatBox
+                    label={t("dmca_auto_filter_stat", "Public {Nexus} Visibility")}
+                    value={
+                      notice.relay_status === "ESCALATED_REPORT_ACT_TIER6" ||
+                      notice.relay_status === "ESCALATED_REPORT_ACT_TIER7"
+                        ? t(
+                            "dmca_visibility_tier7_lockdown",
+                            "Tier 7 Lockdown (REPORT Act § 2258A)"
+                          )
+                        : notice.relay_status === "REJECTED_INVALID" ||
+                            notice.relay_status === "RESTORED"
+                          ? t("dmca_visibility_live_tier0", "Live on {Nexus} (Tier 0)")
+                          : notice.relay_status === "VALIDATED_PERMANENT_SUPPRESSION"
+                            ? t(
+                                "dmca_visibility_take_it_down_t2_suppressed",
+                                "Suppressed (Tier 2 • TAKE IT DOWN)"
+                              )
+                            : notice.relay_status === "VALIDATED_HOLD" ||
+                                notice.relay_status === "COUNTER_NOTICE_PENDING_10_14D"
+                              ? t("dmca_visibility_tier1_hold", "Soft-Delisted (Tier 1 Hold)")
+                              : notice.notice_type === "take_it_down_ncii"
+                                ? t(
+                                    "take_it_down_visibility_auto_t2",
+                                    "Auto Soft-Hidden + Hash Scrub (Tier 2)"
+                                  )
+                                : t(
+                                    "dmca_visibility_auto_filtered",
+                                    "Auto Soft-Hidden (Tier 1)"
+                                  )
+                    }
+                    icon={
+                      notice.relay_status === "REJECTED_INVALID" ||
+                      notice.relay_status === "RESTORED"
+                        ? t("icon_public", "public")
+                        : t("icon_visibility_off", "visibility_off")
+                    }
+                    iconColorClass={
+                      notice.relay_status === "REJECTED_INVALID" ||
+                      notice.relay_status === "RESTORED"
+                        ? "text-[var(--success)]"
+                        : notice.relay_status === "ESCALATED_REPORT_ACT_TIER6" ||
+                          notice.relay_status === "ESCALATED_REPORT_ACT_TIER7"
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--warning)]"
+                    }
+                  />
+                </div>
+
+                {notice.notice_type === "take_it_down_ncii" && (
+                  <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_24%,transparent)] bg-[color-mix(in_srgb,var(--accent)_5%,transparent)] flex items-start gap-2.5 text-xs no-text-case">
+                    <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0 mt-0.5">
+                      {t("icon_shield_lock", "shield_lock")}
+                    </span>
+                    <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
+                      {t(
+                        "take_it_down_oversight_privacy_shield_note",
+                        "Federal TAKE IT DOWN Act (Pub. L. 119-12): Victim identity and contact details are strictly sealed and are never forwarded to the uploader. Validated 48-hour NCII / deepfake removals are not subject to § 512(g) counter-notice restoration."
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {notice.metadata?.counter_notice_statement && (
+                  <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col gap-1.5 no-text-case">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
+                      {t(
+                        "dmca_creator_counter_statement_label",
+                        "{Mason} § 512(g)(3) Counter-Notice Statement"
+                      )}
+                    </span>
+                    <p className="text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words m-0">
+                      {notice.metadata.counter_notice_statement}
+                    </p>
+                  </div>
+                )}
+
+                {!isReadOnlySpokeCopy &&
+                  notice.notice_type === "dmca_takedown" &&
+                  Boolean(linkedMasonProfileId) &&
+                  ![
+                    "REJECTED_INVALID",
+                    "RESTORED",
+                    "ESCALATED_REPORT_ACT_TIER6",
+                    "ESCALATED_REPORT_ACT_TIER7",
+                  ].includes(String(notice.relay_status || "").toUpperCase()) && (
+                    <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_24%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-col gap-0.5 min-w-0 no-text-case">
+                        <span className="text-xs font-black text-[var(--text)]">
+                          {t(
+                            "dmca_send_to_mason_card_title",
+                            "Forward Claim to Linked {Mason} Workshop"
+                          )}
+                        </span>
+                        <span className="text-[11px] text-[var(--subtext)] leading-relaxed">
+                          {t(
+                            "dmca_send_to_mason_card_desc",
+                            "Send an alert directly to the linked {Mason} so they can inspect this claim and submit an in-app § 512(g)(3) counter-notice."
+                          )}
+                        </span>
+                      </div>
+                      <ActionButton
+                        variant="accent"
+                        icon={
+                          isNotifyingMason
+                            ? t("icon_sync", "sync")
+                            : t("icon_forward_to_inbox", "forward_to_inbox")
+                        }
+                        disabled={isNotifyingMason || isActing}
+                        onClick={handleNotifyLinkedMason}
+                        className="shrink-0"
+                        label={
+                          isNotifyingMason
+                            ? t("ui_btn_processing", "Processing...")
+                            : notice.metadata?.mason_notified_at
+                              ? t("dmca_resend_to_mason_btn", "Re-Send to {Mason}")
+                              : t("dmca_send_to_mason_btn", "Send to {Mason}")
+                        }
+                      />
+                    </div>
+                  )}
+              </UniversalGroup>
+            )}
 
             {isReadOnlySpokeCopy ? (
               <>
@@ -1364,6 +1860,19 @@ export function DmcaNoticeReviewSidePanel({
                         </div>
                       </div>
 
+                      <ComplianceQuickTemplatePicker
+                        templates={getKeeperInfractionTemplates(
+                          t,
+                          notice.notice_type === "take_it_down_ncii"
+                        )}
+                        currentValue={directiveNote}
+                        onSelect={setDirectiveNote}
+                        label={t(
+                          "keeper_infraction_templates_label",
+                          "Escalation & Infraction Templates"
+                        )}
+                      />
+
                       <UniversalTextArea
                         label={t(
                           "dmca_keeper_directive_note_label",
@@ -1412,6 +1921,74 @@ export function DmcaNoticeReviewSidePanel({
                           }
                         />
                       </div>
+
+                      {notice.relay_status !== "ESCALATED_REPORT_ACT_TIER6" &&
+                        notice.relay_status !== "ESCALATED_REPORT_ACT_TIER7" && (
+                        <ActionButton
+                          variant="danger"
+                          icon={isActing ? t("icon_sync", "sync") : t("icon_gpp_bad", "gpp_bad")}
+                          disabled={isActing}
+                          className="w-full justify-center !py-2.5"
+                          onClick={async () => {
+                            if (isActing) return;
+                            setIsActing(true);
+                            try {
+                              const token = useStore.getState().session?.access_token || "";
+                              const { data, error } = await supabaseAuth.functions.invoke(
+                                "game-gateway",
+                                {
+                                  headers: token
+                                    ? { Authorization: `Bearer ${token}` }
+                                    : undefined,
+                                  body: {
+                                    game_id: notice.target_spoke_id,
+                                    action: "escalate_spoke_report_act",
+                                    payload: {
+                                      target_spoke_id: notice.target_spoke_id,
+                                      source_notice_id: notice.id,
+                                      target_identifiers: notice.target_identifiers || [],
+                                      work_url: notice.work_url || null,
+                                      notes:
+                                        directiveNote.trim() ||
+                                        "Emergency Keepers Core escalation to Tier 7 Federal REPORT Act (§ 2258A) 1-Year Preservation Vault.",
+                                    },
+                                  },
+                                }
+                              );
+                              if (error || data?.error || data?.ok === false) {
+                                throw new Error(
+                                  error?.message ||
+                                    data?.error ||
+                                    "Failed to escalate to REPORT Act Vault"
+                                );
+                              }
+                              invalidateHubCommandCache("keeper");
+                              invalidateHubCommandCache("oversight");
+                              useStore
+                                .getState()
+                                .pushStatus(
+                                  t(
+                                    "dmca_triage_report_act_t7_toast",
+                                    "Escalated to Tier 7 REPORT Act Vault — 1-year forensic preservation sealed and uploader tip-offs suppressed."
+                                  ),
+                                  "success"
+                                );
+                              onClose();
+                              await onRefresh?.();
+                            } catch (err: any) {
+                              useStore
+                                .getState()
+                                .pushStatus(err?.message || String(err), "error");
+                            } finally {
+                              setIsActing(false);
+                            }
+                          }}
+                          label={t(
+                            "dmca_keeper_emergency_report_act_t7_btn",
+                            "Emergency Tier 7 Lockdown — Seal 1-Year REPORT Act Capsule (§ 2258A)"
+                          )}
+                        />
+                      )}
                     </div>
 
                     <div className="flex flex-col gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
@@ -1529,19 +2106,39 @@ export function DmcaNoticeReviewSidePanel({
                     options={[
                       {
                         id: "VALIDATE_TAKEDOWN",
-                        label: t("dmca_btn_validate_hold", "Validate & Soft-Hide (Tier 1)"),
+                        label:
+                          notice.notice_type === "take_it_down_ncii"
+                            ? t(
+                                "take_it_down_btn_validate_t2_suppress",
+                                "Validate 48h TAKE IT DOWN Removal (Permanent Tier 2 + Duplicate Hash Scrub)"
+                              )
+                            : t("dmca_btn_validate_hold", "Validate & Soft-Hide (Tier 1)"),
                       },
                       {
                         id: "HOLD_VERIFY_AUTHORITY",
                         label: t("dmca_btn_hold_authority", "Hold — Verify Authority (Pause SLA)"),
                       },
-                      {
-                        id: "ACCEPT_COUNTER_NOTICE",
-                        label: t("dmca_btn_accept_counter", "Start 10–14d Counter Window"),
-                      },
+                      ...(notice.notice_type !== "take_it_down_ncii"
+                        ? [
+                            {
+                              id: "ACCEPT_COUNTER_NOTICE",
+                              label: t(
+                                "dmca_btn_accept_counter",
+                                "Start 10–14d Counter Window"
+                              ),
+                            },
+                          ]
+                        : []),
                       {
                         id: "RESTORE_MATERIAL",
                         label: t("dmca_btn_restore_material", "Restore Material (Tier 0)"),
+                      },
+                      {
+                        id: "ESCALATE_REPORT_ACT_TIER7",
+                        label: t(
+                          "dmca_btn_escalate_report_act_t7",
+                          "Escalate Tier 7 — Federal REPORT Act (§ 2258A / 1-Yr NCMEC Vault)"
+                        ),
                       },
                       {
                         id: "REJECT_DEFECTIVE_ID",
@@ -1559,6 +2156,16 @@ export function DmcaNoticeReviewSidePanel({
                   />
                 </div>
 
+                <ComplianceQuickTemplatePicker
+                  templates={
+                    notice.notice_type === "take_it_down_ncii"
+                      ? getTakeItDownTriageTemplates(t)
+                      : getDmcaTriageTemplates(t)
+                  }
+                  currentValue={resolutionNotes}
+                  onSelect={setResolutionNotes}
+                />
+
                 <UniversalTextArea
                   label={`${t("dmca_resolution_notes_label", "Triage Resolution / Audit Notes")} *`}
                   value={resolutionNotes}
@@ -1573,7 +2180,12 @@ export function DmcaNoticeReviewSidePanel({
                 <ActionButton
                   disabled={isActing || Boolean(missingTriageReason)}
                   onClick={handleApplyDecision}
-                  variant={decision === "VALIDATE_TAKEDOWN" ? "danger" : "primary"}
+                  variant={
+                    decision === "VALIDATE_TAKEDOWN" ||
+                    decision === "ESCALATE_REPORT_ACT_TIER7"
+                      ? "danger"
+                      : "primary"
+                  }
                   className="w-full"
                   icon={isActing ? t("icon_sync", "sync") : t("icon_check_circle", "check_circle")}
                   label={
@@ -1606,6 +2218,8 @@ interface DmcaOversightQueueSectionProps {
   searchQuery?: string;
   filterGameId?: string;
   scopeFilter?: string;
+  noticeTypeFilter?: DmcaNoticeTypeFilter;
+  includeReportActSection?: boolean;
   activityFilter?: "all" | "active" | "settled";
   isKeepersView?: boolean;
   onCountChange?: (activeCount: number) => void;
@@ -1617,6 +2231,8 @@ export default function DmcaOversightQueueSection({
   searchQuery = "",
   filterGameId,
   scopeFilter = "all",
+  noticeTypeFilter = "all",
+  includeReportActSection = false,
   activityFilter = "all",
   isKeepersView = false,
   onCountChange,
@@ -1625,25 +2241,39 @@ export default function DmcaOversightQueueSection({
 }: DmcaOversightQueueSectionProps) {
   const { t } = useLexicon();
   const [notices, setNotices] = useState<any[]>([]);
+  const [reportActRecords, setReportActRecords] = useState<
+    ReportActPreservationRecord[]
+  >([]);
   const [gamesMap, setGamesMap] = useState<Record<string, any>>({});
   const [resolvedTargetsMap, setResolvedTargetsMap] = useState<
     Record<string, ResolvedDmcaTargetEntry>
   >({});
   const [isLoading, setIsLoading] = useState(true);
   const [selectedNotice, setSelectedNotice] = useState<any | null>(null);
+  const [selectedPreservation, setSelectedPreservation] =
+    useState<ReportActPreservationRecord | null>(null);
   const [allDrawerLane, setAllDrawerLane] = useState<DmcaLaneId | null>(null);
 
   const loadQueue = async () => {
     setIsLoading(true);
     try {
-      const res = await fetchDmcaQueueNotices({
-        filterGameId,
-        isKeepersHub: Boolean(isKeepersView),
-      });
+      const [res, preservations] = await Promise.all([
+        fetchDmcaQueueNotices({
+          filterGameId,
+          isKeepersHub: Boolean(isKeepersView),
+        }),
+        isKeepersView
+          ? fetchKeeperReportActPreservations().catch(() => [])
+          : Promise.resolve([] as ReportActPreservationRecord[]),
+      ]);
       setNotices(res.notices);
+      setReportActRecords(preservations);
       setGamesMap(res.gamesMap);
       setResolvedTargetsMap(res.resolvedTargetsMap);
-      onCountChange?.(res.activeCount);
+      const pendingNcmecCount = preservations.filter(
+        (p) => p.preservation_status === "PENDING_NCMEC_REPORT"
+      ).length;
+      onCountChange?.(res.activeCount + pendingNcmecCount);
 
       if (onAvailableSpokesChange) {
         const spokeMap = new Map<string, string>();
@@ -1667,6 +2297,9 @@ export default function DmcaOversightQueueSection({
       setSelectedNotice((prev: any) =>
         prev ? res.notices.find((n: any) => n.id === prev.id) || null : null
       );
+      setSelectedPreservation((prev) =>
+        prev ? preservations.find((p) => p.id === prev.id) || null : null
+      );
     } catch (err: any) {
       useStore.getState().pushStatus(err?.message || String(err), "error");
     } finally {
@@ -1683,16 +2316,62 @@ export default function DmcaOversightQueueSection({
       filterDmcaNotices(notices, {
         searchQuery,
         scopeFilter: isKeepersView ? scopeFilter : "all",
+        noticeTypeFilter,
         resolvedTargetsMap,
         gamesMap,
       }),
-    [notices, searchQuery, isKeepersView, scopeFilter, resolvedTargetsMap, gamesMap]
+    [notices, searchQuery, isKeepersView, scopeFilter, noticeTypeFilter, resolvedTargetsMap, gamesMap]
   );
 
   const lanes = useMemo(
     () => partitionDmcaNoticesByLane(filteredNotices, t),
     [filteredNotices, t]
   );
+
+  const filteredReportActRecords = useMemo(() => {
+    if (!isKeepersView) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return reportActRecords.filter((rec) => {
+      if (scopeFilter === "hub" && rec.target_scope !== "hub") return false;
+      if (scopeFilter === "spokes" && rec.target_scope !== "spoke") return false;
+      if (
+        scopeFilter !== "all" &&
+        scopeFilter !== "hub" &&
+        scopeFilter !== "spokes" &&
+        String(rec.target_spoke_id || "") !== scopeFilter
+      ) {
+        return false;
+      }
+      if (activityFilter === "active") {
+        if (
+          rec.preservation_status === "DISMISSED_FALSE_POSITIVE" ||
+          rec.preservation_status === "RETENTION_EXPIRED_PURGED"
+        ) {
+          return false;
+        }
+      } else if (activityFilter === "settled") {
+        if (
+          rec.preservation_status !== "DISMISSED_FALSE_POSITIVE" &&
+          rec.preservation_status !== "RETENTION_EXPIRED_PURGED"
+        ) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const hay = [
+        rec.id,
+        rec.ncmec_report_id,
+        rec.report_category,
+        rec.target_spoke_name,
+        rec.forensic_summary?.report_narrative,
+        ...(rec.forensic_summary?.matched_artifacts || []).map((a) => a.name),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [isKeepersView, reportActRecords, scopeFilter, activityFilter, searchQuery]);
 
   if (isLoading) {
     return (
@@ -1703,13 +2382,42 @@ export default function DmcaOversightQueueSection({
     );
   }
 
-  const overdueCount = filteredNotices.filter((n) => Boolean(n?.is_sla_overdue)).length;
+  const overdueCount = filteredNotices.filter(
+    (n) => Boolean(n?.is_sla_overdue) || getNoticeActiveTimerInfo(n, t).isDangerWindow
+  ).length;
   const showActiveLanes = activityFilter === "all" || activityFilter === "active";
   const showSettledLane = activityFilter === "all" || activityFilter === "settled";
 
   return (
     <>
       <div className="flex flex-col gap-10 w-full">
+        {isKeepersView && includeReportActSection && filteredReportActRecords.length > 0 && (
+          <div className="flex flex-col gap-4 w-full">
+            <CommandScreenSectionHeading
+              icon={t("icon_gpp_bad", "gpp_bad")}
+              iconColorClass="text-[var(--danger)]"
+              title={t(
+                "report_act_vault_section_title",
+                "Federal REPORT Act & NCMEC 1-Year Preservation Vault"
+              )}
+              subtitle={t(
+                "report_act_vault_t7_section_sub",
+                "Tier 7 Lockdown • 18 U.S.C. § 2258A(h) Encrypted Forensic & Commingled Records • Zero Tip-Off"
+              )}
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+              {filteredReportActRecords.map((rec) => (
+                <ReportActPreservationCard
+                  key={rec.id}
+                  record={rec}
+                  gamesMap={gamesMap}
+                  onSelect={setSelectedPreservation}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
         {showActiveLanes && (
           <div className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
@@ -1734,6 +2442,7 @@ export default function DmcaOversightQueueSection({
                 lane="urgent"
                 count={lanes.urgent.length}
                 overdueCount={overdueCount}
+                noticeTypeFilter={noticeTypeFilter}
                 onClick={() => setAllDrawerLane("urgent")}
               />
               {lanes.urgent.slice(0, 2).map((notice) => (
@@ -1757,11 +2466,22 @@ export default function DmcaOversightQueueSection({
               iconColorClass={
                 lanes.pending.length > 0 ? "text-[var(--warning)]" : "text-[var(--accent)]"
               }
-              title={t("dmca_lead_pending_title", "Pending & Counter Windows")}
-              subtitle={t(
-                "dmca_lead_pending_callout",
-                "10–14 Business Day Window & Paused Holds"
-              )}
+              title={
+                noticeTypeFilter === "take_it_down_only"
+                  ? t("take_it_down_lead_pending_title", "Paused Authority & Guardian Checks")
+                  : t("dmca_lead_pending_title", "Pending & Counter Windows")
+              }
+              subtitle={
+                noticeTypeFilter === "take_it_down_only"
+                  ? t(
+                      "take_it_down_lead_pending_callout",
+                      "Victim Identity Sealed • Non-Counter-Noticeable"
+                    )
+                  : t(
+                      "dmca_lead_pending_callout",
+                      "10–14 Business Day Window & Paused Holds"
+                    )
+              }
               onJump={() => setAllDrawerLane("pending")}
               jumpTooltip={`${t("dmca_open_all_pending", "View All Pending")} (${lanes.pending.length})`}
             />
@@ -1769,6 +2489,7 @@ export default function DmcaOversightQueueSection({
               <DmcaLaneLeadCard
                 lane="pending"
                 count={lanes.pending.length}
+                noticeTypeFilter={noticeTypeFilter}
                 onClick={() => setAllDrawerLane("pending")}
               />
               {lanes.pending.slice(0, 2).map((notice) => (
@@ -1802,6 +2523,7 @@ export default function DmcaOversightQueueSection({
               <DmcaLaneLeadCard
                 lane="settled"
                 count={lanes.settled.length}
+                noticeTypeFilter={noticeTypeFilter}
                 onClick={() => setAllDrawerLane("settled")}
               />
               {lanes.settled.slice(0, 2).map((notice) => (
@@ -1824,6 +2546,7 @@ export default function DmcaOversightQueueSection({
         onClose={() => setAllDrawerLane(null)}
         initialLane={allDrawerLane || "urgent"}
         notices={notices}
+        noticeTypeFilter={noticeTypeFilter}
         resolvedTargetsMap={resolvedTargetsMap}
         gamesMap={gamesMap}
         isKeepersView={isKeepersView}
@@ -1842,6 +2565,16 @@ export default function DmcaOversightQueueSection({
         onRefresh={loadQueue}
         onTriageCompleted={onTriageCompleted}
       />
+
+      {isKeepersView && (
+        <ReportActPreservationSidePanel
+          record={selectedPreservation}
+          isOpen={Boolean(selectedPreservation)}
+          onClose={() => setSelectedPreservation(null)}
+          gamesMap={gamesMap}
+          onRefresh={loadQueue}
+        />
+      )}
     </>
   );
 }

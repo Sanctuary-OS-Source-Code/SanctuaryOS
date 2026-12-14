@@ -19,6 +19,7 @@ import LexiconVisualStudio from "./LexiconVisualStudio";
 import SchemaVisualStudio from "./SchemaVisualStudio";
 import KeepersTitleAreaStudio from "./KeepersTitleAreaStudio";
 import { SchemaLexiconGuideSidePanel } from "../side-panels/SchemaLexiconGuideSidePanel";
+import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
 
 export default function MasonEditorPanel({
   t,
@@ -252,7 +253,13 @@ export default function MasonEditorPanel({
           onAddMissing={addMissingStrings}
           onPurgeDeprecated={purgeDeprecatedStrings}
           isKeepers={isKeepers}
-          onOpenGuide={() => setIsStudioGuideOpen(true)}
+          onOpenGuide={() =>
+            openSanctuaryCodex({
+              domain: "guides",
+              doc: "schema_lexicon",
+              studioMode: "lexicon",
+            })
+          }
         />
       );
     }
@@ -263,7 +270,13 @@ export default function MasonEditorPanel({
           onChange={(val) => handleEditorChange && handleEditorChange(val)}
           fileName={activeFile.name}
           isKeepers={isKeepers}
-          onOpenGuide={() => setIsStudioGuideOpen(true)}
+          onOpenGuide={() =>
+            openSanctuaryCodex({
+              domain: "guides",
+              doc: "schema_lexicon",
+              studioMode: "schema",
+            })
+          }
         />
       );
     }
@@ -698,7 +711,7 @@ export default function MasonEditorPanel({
               )}
             </div>
 
-            {/* Floating / Docked 3D Liquid Glass Key Validator & Syntax Error Alert Bar */}
+            {/* Floating Chameleon-Themed Liquid Glass Key Validator & Syntax Error Pill */}
             {(problemsList.length > 0 ||
               (!isValidatorDismissed &&
                 validationStats &&
@@ -715,7 +728,7 @@ export default function MasonEditorPanel({
                     (isLexiconActive &&
                       effectiveViewMode !== "visual" &&
                       validationStats.missing > 0)) && (
-                    <div className="pointer-events-auto w-full md:w-fit max-w-full glass-panel sa-ide-alert-pill border border-[color-mix(in_srgb,var(--text)_12%,transparent)] !rounded-2xl px-3.5 py-2.5 md:px-4 md:py-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 md:gap-3.5 transition-all">
+                    <div className="pointer-events-auto w-full md:w-fit max-w-full glass-panel sa-dropdown-popover sa-ide-alert-pill !rounded-2xl px-3.5 py-2.5 md:px-4 md:py-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 md:gap-3.5 transition-all">
                       <div className="flex items-center justify-between gap-2.5 md:gap-3 min-w-0">
                         <div className="flex items-center gap-2.5 md:gap-3 min-w-0 flex-1">
                           <div className="w-8 h-8 md:w-10 md:h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center text-[var(--warning)] shrink-0">
@@ -760,7 +773,7 @@ export default function MasonEditorPanel({
                               </div>
                             </div>
 
-                            <p className="hidden md:block text-[11px] font-medium text-[var(--subtext)] leading-snug">
+                            <p className="hidden md:block text-[11px] font-medium text-[var(--subtext)] leading-snug m-0">
                               {validationStats.missing > 0 && validationStats.deprecated > 0
                                 ? (isLexiconActive
                                     ? t(
@@ -880,7 +893,7 @@ export default function MasonEditorPanel({
 
                 {problemsList.length > 0 && (
                   <div
-                    className="pointer-events-auto w-full md:w-fit max-w-full glass-panel sa-ide-alert-pill border border-[color-mix(in_srgb,var(--text)_12%,transparent)] !rounded-2xl px-3 py-2 md:px-4 md:py-3 flex items-center justify-between gap-2 md:gap-3.5 cursor-pointer transition-all group/problem"
+                    className="pointer-events-auto w-full md:w-fit max-w-full glass-panel sa-dropdown-popover sa-ide-alert-pill !rounded-2xl px-3 py-2 md:px-4 md:py-3 flex items-center justify-between gap-2 md:gap-3.5 cursor-pointer transition-all group/problem"
                     onClick={() => {
                       if (hasVisualStudio && effectiveViewMode === "visual") {
                         setEditorViewMode(isMobileViewport ? "raw" : "split");
@@ -930,7 +943,7 @@ export default function MasonEditorPanel({
                           </div>
                         </div>
 
-                        <p className="text-[11px] text-[var(--subtext)] font-mono truncate max-w-[460px]">
+                        <p className="text-[11px] text-[var(--subtext)] font-mono truncate max-w-[460px] m-0">
                           {problemsList[0]?.message}
                         </p>
                       </div>

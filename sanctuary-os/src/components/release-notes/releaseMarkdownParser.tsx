@@ -48,8 +48,26 @@ export function stripEmojiPrefix(text: string): string {
   return text.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\s]+/u, "").trim();
 }
 
+export const POST_BUILDER_COMMENT_PREFIX = "<!-- SANCTUARY_POST_BUILDER_JSON:";
+const POST_BUILDER_COMMENT_REGEX =
+  /\n*<!--\s*SANCTUARY_POST_BUILDER_JSON:\s*([\s\S]*?)\s*-->\s*$/i;
+
+export function stripPostBuilderComment(markdown: string): string {
+  return (markdown || "").replace(POST_BUILDER_COMMENT_REGEX, "").trim();
+}
+
+export function computePostBuilderBodySig(cleanBody: string): number {
+  const normalized = (cleanBody || "").replace(/\r\n/g, "\n").trim();
+  let hash = normalized.length;
+  for (let i = 0; i < normalized.length; i += 3) {
+    hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
 export function cleanPostBodyForViewer(markdown: string): string {
-  const lines = (markdown || "").split(/\r?\n/);
+  const withoutComments = (markdown || "").replace(/<!--[\s\S]*?-->/g, "");
+  const lines = withoutComments.split(/\r?\n/);
   const cleaned: string[] = [];
   let skippedTopHeading = false;
   let inTableOfContents = false;
@@ -122,15 +140,237 @@ export function cleanPostBodyForViewer(markdown: string): string {
   return cleaned.join("\n").replace(/^\s*---\s*\n/, "").trim();
 }
 
+function isLikelyEditorialProse(text: string): boolean {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return false;
+  if (trimmed.length >= 90) return true;
+  // Two or more sentence boundaries indicates prose rather than a terse bullet tag
+  const sentences = trimmed.split(/(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.length >= 2 && trimmed.length >= 55;
+}
+
+/**
+ * Formats markdown for `View • Broadcast` / `View • Post` (`MarkdownRenderer`) so posts authored
+ * in `View • Visual` (which serializes sections and 2-column cards as `- **Title:** Body...` and
+ * nested `  - **Sub-Card:** Body...`) render as clean editorial headings & paragraphs instead of
+ * giant nested `<ul><li>` bullet walls—while keeping genuine short bullet checklists intact.
+ */
+export function formatStructuredPostForBroadcastProse(markdown: string): string {
+  const cleaned = cleanPostBodyForViewer(markdown);
+  if (!cleaned) return "";
+
+  const lines = cleaned.split(/\r?\n/);
+  const output: string[] = [];
+  let inFence = false;
+  let idx = 0;
+
+  while (idx < lines.length) {
+    const line = lines[idx];
+    const trimmed = line.trim();
+
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      output.push(line);
+      idx++;
+      continue;
+    }
+
+    if (inFence) {
+      output.push(line);
+      idx++;
+      continue;
+    }
+
+    const isTopUnorderedBullet = /^\s{0,1}[*-]\s+/.test(line);
+    if (!isTopUnorderedBullet) {
+      output.push(line);
+      idx++;
+      continue;
+    }
+
+    // Collect a contiguous top-level unordered bullet group (including any indented sub-bullets / continuations)
+    const groupLines: string[] = [line];
+    idx++;
+    while (idx < lines.length) {
+      const nextLine = lines[idx];
+      const nextTrimmed = nextLine.trim();
+      if (/^```/.test(nextTrimmed)) break;
+
+      if (!nextTrimmed) {
+        let lookahead = "";
+        for (let j = idx + 1; j < lines.length; j++) {
+          if (lines[j].trim()) {
+            lookahead = lines[j];
+            break;
+          }
+        }
+        if (/^\s{2,}(?:[*-]|\d+\.)\s+/.test(lookahead)) {
+          idx++;
+          continue;
+        }
+        break;
+      }
+
+      if (/^\s{0,1}(?:[*-]|\d+\.)\s+/.test(nextLine) || /^\\?#{1,4}\s+/.test(nextTrimmed) || nextTrimmed === "---") {
+        break;
+      }
+
+      groupLines.push(nextLine);
+      idx++;
+    }
+
+    const mainExtracted = extractBulletTitleAndRest(groupLines[0]);
+    const hasSubBullets = groupLines.slice(1).some((l) => /^\s{2,}(?:[*-]|\d+\.)\s+/.test(l));
+
+    if (!mainExtracted) {
+      // Check if it's a long untitled prose bullet from Visual Builder (`- Long multi-sentence paragraph...`)
+      const strippedSingle = groupLines
+        .map((l) => l.replace(/^\s{0,1}[*-]\s+/, "").trim())
+        .join(" ")
+        .trim();
+      if (!hasSubBullets && strippedSingle.length >= 160) {
+        output.push("", strippedSingle, "");
+      } else {
+        output.push(...groupLines);
+      }
+      continue;
+    }
+
+    // Split groupLines into main continuation + indented sub-bullet groups
+    const mainCont: string[] = [];
+    const subGroups: string[][] = [];
+    let curSub: string[] | null = null;
+    for (let k = 1; k < groupLines.length; k++) {
+      const gl = groupLines[k];
+      if (/^\s{2,}(?:[*-]|\d+\.)\s+/.test(gl)) {
+        if (curSub) subGroups.push(curSub);
+        curSub = [gl];
+      } else if (curSub) {
+        curSub.push(gl);
+      } else {
+        mainCont.push(gl.trim());
+      }
+    }
+    if (curSub) subGroups.push(curSub);
+
+    const mainBody = [mainExtracted.rest, ...mainCont].filter(Boolean).join(" ").trim();
+    const parsedSubEntries = subGroups.map((sg) => {
+      const ext = extractBulletTitleAndRest(sg[0]);
+      const rawSubRest = ext
+        ? [ext.rest, ...sg.slice(1).map((s) => s.replace(/^\s*(?:[*-]|\d+\.)\s+/, "").trim())]
+            .filter(Boolean)
+            .join(" ")
+            .trim()
+        : sg
+            .map((s) => s.replace(/^\s*(?:[*-]|\d+\.)\s+/, "").trim())
+            .filter(Boolean)
+            .join(" ")
+            .trim();
+      return {
+        rawLines: sg,
+        title: ext?.title || "",
+        body: rawSubRest,
+      };
+    });
+
+    const subsHaveStructuredCards =
+      parsedSubEntries.length > 0 &&
+      parsedSubEntries.some(
+        (s) =>
+          (Boolean(s.title) && s.body.length >= 25) ||
+          isLikelyEditorialProse(s.body)
+      );
+
+    if (hasSubBullets && (subsHaveStructuredCards || isLikelyEditorialProse(mainBody))) {
+      // Render parent card as an editorial section heading + lead paragraph
+      if (mainExtracted.title) {
+        output.push("", `## ${mainExtracted.title}`, "");
+      }
+      if (mainBody) {
+        output.push(mainBody, "");
+      }
+
+      const subsAreLongArticleBlocks =
+        parsedSubEntries.length > 0 &&
+        parsedSubEntries.every(
+          (s) =>
+            (Boolean(s.title) && s.title.length <= 68 && s.body.length >= 120) ||
+            s.body.length >= 165
+        );
+
+      if (subsAreLongArticleBlocks) {
+        // Multi-sentence deep-dive sub-cards (e.g. "For players just looking to play the game")
+        for (const sub of parsedSubEntries) {
+          if (sub.title && sub.body) {
+            output.push(`### ${sub.title}`, "", sub.body, "");
+          } else if (sub.title) {
+            output.push(`### ${sub.title}`, "");
+          } else if (sub.body) {
+            output.push(sub.body, "");
+          }
+        }
+      } else {
+        // Callout / Q&A / Sanity-Check sub-items: render as crisp bold lead-in paragraphs (zero bullet dots, zero giant h3 headers!)
+        for (const sub of parsedSubEntries) {
+          if (sub.title && sub.body) {
+            const hasTerminalPunct = /[.!?:]$/.test(sub.title.trim());
+            const formattedLead = hasTerminalPunct
+              ? `**${sub.title.trim()}**`
+              : `**${sub.title.trim()} —**`;
+            output.push(`${formattedLead} ${sub.body.trim()}`, "");
+          } else if (sub.title) {
+            output.push(`**${sub.title.trim()}**`, "");
+          } else if (sub.body) {
+            output.push(sub.body.trim(), "");
+          }
+        }
+      }
+      continue;
+    }
+
+    if (!hasSubBullets && isLikelyEditorialProse(mainBody)) {
+      if (mainExtracted.title.length <= 65 && mainBody.length >= 150) {
+        output.push("", `### ${mainExtracted.title}`, "", mainBody, "");
+      } else {
+        const hasTerminalPunct = /[.!?:]$/.test(mainExtracted.title.trim());
+        const formattedLead = hasTerminalPunct
+          ? `**${mainExtracted.title.trim()}**`
+          : `**${mainExtracted.title.trim()} —**`;
+        output.push("", `${formattedLead} ${mainBody}`, "");
+      }
+      continue;
+    }
+
+    output.push(...groupLines);
+  }
+
+  return output
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export type VisualBlockSpan = "auto" | "full" | "half";
+export type VisualBlockVariant = "default" | "info" | "tip" | "warning" | "danger";
+
 export interface ParsedReleaseSubItem {
   title: string;
+  icon?: string;
   body: string;
+  span?: VisualBlockSpan;
+  variant?: VisualBlockVariant;
+  steps?: string[];
+  codeBlock?: string;
+  subItems?: ParsedReleaseSubItem[];
 }
 
 export interface ParsedReleaseCard {
   title: string;
   icon?: string;
   paragraphs: string[];
+  span?: VisualBlockSpan;
+  variant?: VisualBlockVariant;
+  steps?: string[];
   subItems?: ParsedReleaseSubItem[];
   imageUrl?: string;
   codeBlock?: string;
@@ -142,6 +382,152 @@ export interface ParsedReleaseSection {
   description?: string;
   cards: ParsedReleaseCard[];
   images?: string[];
+}
+
+export interface ParsedVisualPostDoc {
+  introTitle: string;
+  introIcon?: string;
+  intro: string;
+  introImages?: string[];
+  sections: ParsedReleaseSection[];
+}
+
+/**
+ * Shared 1:1 row-major column span resolver for both StructuredPostSectionsBuilder and StructuredReleaseNotesView.
+ * Explicit `span: "full"` or `span: "half"` ALWAYS wins over automatic heuristics.
+ */
+export function resolveOrderedCardSpans(cards: ParsedReleaseCard[]): boolean[] {
+  const naturalFullFlags = cards.map((card, idx) => {
+    if (card.span === "full") return true;
+    if (card.span === "half") return false;
+    const hasSubs = Boolean(card.subItems && card.subItems.length > 0);
+    const hasCode = Boolean(card.codeBlock && card.codeBlock.trim());
+    const isUntitledMultiPara =
+      !card.title?.trim() && (card.paragraphs?.length || 0) > 1;
+    const isStandaloneUntitledCard =
+      !card.title?.trim() &&
+      !card.icon &&
+      !hasSubs &&
+      idx > 0 &&
+      cards
+        .slice(0, idx)
+        .some(
+          (prev) =>
+            Boolean(prev.title?.trim()) || Boolean(prev.subItems?.length)
+        );
+    return (
+      hasSubs || hasCode || isUntitledMultiPara || isStandaloneUntitledCard
+    );
+  });
+
+  const resolved: boolean[] = [];
+  let colCursor = 0;
+  for (let idx = 0; idx < cards.length; idx++) {
+    const explicit = cards[idx]?.span;
+    if (explicit === "full") {
+      resolved.push(true);
+      colCursor = 0;
+      continue;
+    }
+    if (explicit === "half") {
+      resolved.push(false);
+      colCursor = (colCursor + 1) % 2;
+      continue;
+    }
+    if (naturalFullFlags[idx]) {
+      resolved.push(true);
+      colCursor = 0;
+    } else {
+      const nextIsFull =
+        idx + 1 < cards.length ? naturalFullFlags[idx + 1] : true;
+      const nextExplicitHalf =
+        idx + 1 < cards.length && cards[idx + 1]?.span === "half";
+      if (colCursor === 0 && nextIsFull && !nextExplicitHalf) {
+        resolved.push(true);
+        colCursor = 0;
+      } else {
+        resolved.push(false);
+        colCursor = (colCursor + 1) % 2;
+      }
+    }
+  }
+  return resolved;
+}
+
+function isNaturalFullWidthSubItem(
+  sub: ParsedReleaseSubItem,
+  allSiblings: ParsedReleaseSubItem[]
+): boolean {
+  if (sub.subItems && sub.subItems.length > 0) return true;
+  if (sub.codeBlock && sub.codeBlock.trim()) return true;
+  if (sub.steps && sub.steps.some((s) => s.trim())) return true;
+  if (sub.variant && sub.variant !== "default") return true;
+
+  const cleanTitle = (sub.title || "").trim();
+  // Untitled bullet/step lines inside a mixed group of titled explanations should stack cleanly full-width instead of pairing next to a 7-line titled block
+  if (!cleanTitle) {
+    const hasTitledSiblings = allSiblings.some((sib) =>
+      Boolean(sib.title?.trim())
+    );
+    if (hasTitledSiblings) return true;
+  }
+
+  if (
+    /^(?:hard rule|rule of thumb|warning|important|caution|critical|bottom line|key takeaway|takeaway|what actually happened)\b/i.test(
+      cleanTitle
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function resolveOrderedSubItemSpans(
+  subItems: ParsedReleaseSubItem[]
+): boolean[] {
+  if (!subItems || subItems.length === 0) return [];
+  if (subItems.length === 1) {
+    return [subItems[0]?.span !== "half"];
+  }
+  const naturalFullFlags = subItems.map((sub) => {
+    if (sub.span === "full") return true;
+    if (sub.span === "half") return false;
+    return isNaturalFullWidthSubItem(sub, subItems);
+  });
+
+  const resolved: boolean[] = [];
+  let colCursor = 0;
+  for (let idx = 0; idx < subItems.length; idx++) {
+    const explicit = subItems[idx]?.span;
+    if (explicit === "full") {
+      resolved.push(true);
+      colCursor = 0;
+      continue;
+    }
+    if (explicit === "half") {
+      resolved.push(false);
+      colCursor = (colCursor + 1) % 2;
+      continue;
+    }
+    if (naturalFullFlags[idx]) {
+      resolved.push(true);
+      colCursor = 0;
+    } else {
+      const nextIsFull =
+        idx + 1 < subItems.length ? naturalFullFlags[idx + 1] : true;
+      const nextExplicitHalf =
+        idx + 1 < subItems.length && subItems[idx + 1]?.span === "half";
+      if (colCursor === 0 && nextIsFull && !nextExplicitHalf) {
+        resolved.push(true);
+        colCursor = 0;
+      } else {
+        resolved.push(false);
+        colCursor = (colCursor + 1) % 2;
+      }
+    }
+  }
+  return resolved;
 }
 
 export function extractHeadingIconAndTitle(raw: string): {
@@ -162,8 +548,22 @@ export function extractHeadingIconAndTitle(raw: string): {
   };
 }
 
+export function decodeMarkdownHtmlEntities(raw: string): string {
+  return (raw || "")
+    .replace(/&rarr;/gi, "→")
+    .replace(/&larr;/gi, "←")
+    .replace(/&mdash;/gi, "—")
+    .replace(/&ndash;/gi, "–")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
 export function normalizeLatexArrows(text: string): string {
-  return (text || "")
+  return decodeMarkdownHtmlEntities(text || "")
     .replace(/\$*\\+rightleftarrows\$*/gi, "⇄")
     .replace(/\$*\\+leftrightarrow\$*/gi, "↔")
     .replace(/\$*\\+rightarrow\$*/gi, "→")
@@ -301,6 +701,20 @@ export function extractBulletTitleAndRest(rawLine: string): { title: string; res
     }
   }
 
+  // Standalone bold heading bullet or glued bold prefix (`- **Discord**Change password...`)
+  const gluedBoldPrefixMatch = stripped.match(
+    /^\*\*([^*]{2,60}?)\*\*\s*:?\s+([A-Z][\s\S]+)$/
+  ) || stripped.match(/^\*\*([^*]{2,40}?)\*\*([A-Z][\s\S]+)$/);
+  if (gluedBoldPrefixMatch) {
+    const candidate = cleanCardTitle(gluedBoldPrefixMatch[1]);
+    if (candidate && !/[.!?]$/.test(candidate)) {
+      return {
+        title: candidate,
+        rest: gluedBoldPrefixMatch[2].trim(),
+      };
+    }
+  }
+
   // Standalone bold heading bullet (e.g. `- **Physical Copies / True Ownership**` followed by sub-bullets)
   const standaloneBoldMatch = stripped.match(/^\*\*([^*]{2,120}?)\*\*:?\s*$/);
   if (standaloneBoldMatch) {
@@ -316,6 +730,388 @@ export function extractBulletTitleAndRest(rawLine: string): { title: string; res
   return null;
 }
 
+function parseSubBulletGroupRecursive(
+  group: string[],
+  depth = 1
+): ParsedReleaseSubItem | null {
+  if (!group || group.length === 0) return null;
+  const firstLine = group[0];
+  const baseIndentMatch = firstLine.match(/^(\s*)(?:[*-]|\d+\.)\s+/);
+  const baseIndent = baseIndentMatch ? baseIndentMatch[1].length : 2;
+
+  let minChildIndent = Infinity;
+  for (let i = 1; i < group.length; i++) {
+    const m = group[i].match(/^(\s+)(?:[*-]|\d+\.)\s+/);
+    if (m && m[1].length > baseIndent && m[1].length < minChildIndent) {
+      minChildIndent = m[1].length;
+    }
+  }
+
+  const continuation: string[] = [];
+  const childGroups: string[][] = [];
+  let curChild: string[] | null = null;
+
+  for (let i = 1; i < group.length; i++) {
+    const line = group[i];
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const childMatch = line.match(/^(\s+)(?:[*-]|\d+\.)\s+/);
+    if (childMatch && childMatch[1].length > baseIndent) {
+      if (depth < 2 && childMatch[1].length <= minChildIndent + 1) {
+        if (curChild) childGroups.push(curChild);
+        curChild = [line];
+      } else if (curChild) {
+        curChild.push(line);
+      } else {
+        continuation.push(trimmed.replace(/^(?:[*-]|\d+\.)\s+/, ""));
+      }
+    } else if (curChild) {
+      curChild.push(line);
+    } else {
+      continuation.push(trimmed);
+    }
+  }
+  if (curChild) childGroups.push(curChild);
+
+  const firstExtracted = extractBulletTitleAndRest(firstLine);
+  const joinedOwn = [firstLine.trim(), ...continuation].join(" ");
+  const joinedExtracted =
+    firstExtracted || childGroups.length > 0
+      ? null
+      : extractBulletTitleAndRest(joinedOwn);
+  const rawTitle = firstExtracted?.title || joinedExtracted?.title || "";
+  const parsedSubHeader = extractCardIconAndTitle(rawTitle);
+
+  const rawBodyText = firstExtracted
+    ? [firstExtracted.rest, ...continuation].filter(Boolean).join(" ").trim()
+    : joinedExtracted
+      ? joinedExtracted.rest
+      : [firstLine.replace(/^\s*(?:[*-]|\d+\.)\s+/, "").trim(), ...continuation]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+
+  const cleanedSubBody = cleanCardParagraph(rawBodyText);
+  const resolvedBody =
+    parsedSubHeader.title &&
+    cleanedSubBody.trim().toLowerCase() === parsedSubHeader.title.trim().toLowerCase()
+      ? ""
+      : cleanedSubBody;
+
+  const nestedChildren =
+    depth < 2 && childGroups.length > 0
+      ? childGroups
+          .map((cg) => parseSubBulletGroupRecursive(cg, depth + 1))
+          .filter((item): item is ParsedReleaseSubItem => Boolean(item))
+      : [];
+
+  if (!parsedSubHeader.title && !resolvedBody && nestedChildren.length === 0) {
+    return null;
+  }
+
+  const normTitle = parsedSubHeader.title
+    .replace(/[.:;!?—–-]+$/g, "")
+    .trim()
+    .toLowerCase();
+  const normBody = resolvedBody
+    .replace(/[.:;!?—–-]+$/g, "")
+    .trim()
+    .toLowerCase();
+
+  if (
+    nestedChildren.length === 0 &&
+    (!resolvedBody || normTitle === normBody)
+  ) {
+    return {
+      title: "",
+      icon: parsedSubHeader.icon,
+      body: (resolvedBody || parsedSubHeader.title).trim(),
+    };
+  }
+
+  if (nestedChildren.length === 0 && parsedSubHeader.title.trim().length > 95) {
+    return {
+      title: "",
+      icon: parsedSubHeader.icon,
+      body: `${parsedSubHeader.title.replace(/[.:]+$/, "").trim()}. ${resolvedBody.trim()}`,
+    };
+  }
+
+  const cleanSubTitle = parsedSubHeader.title.replace(/\.+$/, "").trim();
+  const inferredVariant: VisualBlockVariant | undefined =
+    /^(?:hard rule|critical|danger|never do this)\b/i.test(cleanSubTitle)
+      ? "danger"
+      : /^(?:warning|caution|watch out|important)\b/i.test(cleanSubTitle)
+        ? "warning"
+        : /^(?:tip|pro tip|rule of thumb)\b/i.test(cleanSubTitle)
+          ? "tip"
+          : undefined;
+
+  return {
+    title: cleanSubTitle,
+    icon: parsedSubHeader.icon,
+    body: resolvedBody.trim(),
+    ...(inferredVariant ? { variant: inferredVariant } : {}),
+    ...(nestedChildren.length > 0 ? { subItems: nestedChildren } : {}),
+  };
+}
+
+function normalizeVisualPostDocFlow(doc: ParsedVisualPostDoc): ParsedVisualPostDoc {
+  if (!doc || !Array.isArray(doc.sections) || doc.sections.length === 0) {
+    return doc;
+  }
+
+  // Repair glued bold-prefix subItems (e.g. `body: "DiscordChange password..."` or `**Discord**Change password...`) and escaped HTML entities
+  const repairSubItems = (items?: ParsedReleaseSubItem[]): ParsedReleaseSubItem[] | undefined => {
+    if (!items || items.length === 0) return items;
+    return items.map((sub) => {
+      let nextTitle = decodeMarkdownHtmlEntities(sub.title || "");
+      let nextBody = decodeMarkdownHtmlEntities(sub.body || "").replace(/:\.\s*$/, ".");
+      if (!nextTitle && nextBody) {
+        const glued = nextBody.match(
+          /^(\*\*([^*]{2,35})\*\*|(?:Discord|Steam|GitHub|Browser|Windows|PowerShell|Telegram|Reddit))([A-Z][a-z]+\s[\s\S]+)$/
+        );
+        if (glued) {
+          nextTitle = cleanCardTitle(glued[2] || glued[1]);
+          nextBody = glued[3].trim();
+        }
+      }
+      return {
+        ...sub,
+        title: nextTitle,
+        body: nextBody,
+        ...(sub.steps ? { steps: sub.steps.map(decodeMarkdownHtmlEntities) } : {}),
+        ...(sub.subItems ? { subItems: repairSubItems(sub.subItems) } : {}),
+      };
+    });
+  };
+
+  let nextIntro = decodeMarkdownHtmlEntities(doc.intro || "");
+  let nextSections: ParsedReleaseSection[] = doc.sections.map((sec) => ({
+    ...sec,
+    title: decodeMarkdownHtmlEntities(sec.title || ""),
+    description: sec.description ? decodeMarkdownHtmlEntities(sec.description) : sec.description,
+    cards: (sec.cards || []).map((card) => ({
+      ...card,
+      title: decodeMarkdownHtmlEntities(card.title || ""),
+      paragraphs: (card.paragraphs || []).map(decodeMarkdownHtmlEntities),
+      ...(card.steps ? { steps: card.steps.map(decodeMarkdownHtmlEntities) } : {}),
+      ...(card.subItems ? { subItems: repairSubItems(card.subItems) } : {}),
+    })),
+  }));
+
+  // If a single monolithic section wrapped multiple `Part N:` / `Phase N:` cards (from legacy heading consolidation),
+  // automatically promote those `Part N:` cards into top-level OS Sections (`UniversalGroup`) and deduplicate any leaked lead lines!
+  if (nextSections.length === 1) {
+    const onlySec = nextSections[0];
+    const partCardCount = onlySec.cards.filter(
+      (c) =>
+        /^(?:part|section|chapter)\s+\d+\b/i.test((c.title || "").trim()) &&
+        Boolean(c.subItems && c.subItems.length > 0)
+    ).length;
+
+    if (partCardCount >= 2) {
+      const partLeadFingerprints = new Set<string>();
+      for (const c of onlySec.cards) {
+        if (/^(?:part|section|chapter)\s+\d+\b/i.test((c.title || "").trim())) {
+          for (const p of c.paragraphs || []) {
+            const norm = p.trim().toLowerCase();
+            if (norm.length >= 25) partLeadFingerprints.add(norm);
+          }
+          for (const sub of c.subItems || []) {
+            const subNorm = (sub.body || "").trim().toLowerCase();
+            if (subNorm.length >= 25) partLeadFingerprints.add(subNorm);
+          }
+        }
+      }
+
+      const filterDuplicatedLeadLines = (prose?: string): string => {
+        if (!prose) return "";
+        return prose
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter((p) => p && !partLeadFingerprints.has(p.toLowerCase()))
+          .join("\n\n");
+      };
+
+      const cleanedSecDesc = filterDuplicatedLeadLines(onlySec.description);
+      nextIntro = filterDuplicatedLeadLines(nextIntro);
+
+      const promotedSections: ParsedReleaseSection[] = [];
+      let pendingNonPartCards: ParsedReleaseCard[] = [];
+
+      const flushPendingIntoOverview = () => {
+        if (pendingNonPartCards.length === 0 && !cleanedSecDesc) return;
+        promotedSections.push({
+          title: onlySec.title,
+          icon: onlySec.icon,
+          description: cleanedSecDesc || undefined,
+          cards: pendingNonPartCards,
+          images: onlySec.images,
+        });
+        pendingNonPartCards = [];
+      };
+
+      for (const card of onlySec.cards) {
+        const isPartCard =
+          /^(?:part|section|chapter)\s+\d+\b/i.test((card.title || "").trim()) &&
+          Boolean(card.subItems && card.subItems.length > 0);
+        if (!isPartCard) {
+          pendingNonPartCards.push(card);
+          continue;
+        }
+        if (promotedSections.length === 0 && (pendingNonPartCards.length > 0 || cleanedSecDesc)) {
+          flushPendingIntoOverview();
+        }
+        const promotedCards: ParsedReleaseCard[] = (card.subItems || []).map((sub) => ({
+          title: sub.title,
+          icon: sub.icon,
+          paragraphs: sub.body ? sub.body.split(/\n{2,}/).filter(Boolean) : [],
+          span: sub.span,
+          variant: sub.variant,
+          steps: sub.steps,
+          codeBlock: sub.codeBlock,
+          subItems: sub.subItems,
+        }));
+        promotedSections.push({
+          title: card.title,
+          icon: card.icon,
+          description: (card.paragraphs || []).filter(Boolean).join("\n\n") || undefined,
+          cards: promotedCards,
+        });
+      }
+
+      if (pendingNonPartCards.length > 0) {
+        for (const trailingCard of pendingNonPartCards) {
+          if (
+            trailingCard.title?.trim() &&
+            Boolean(trailingCard.subItems && trailingCard.subItems.length > 0)
+          ) {
+            const promotedTrailingCards: ParsedReleaseCard[] = (
+              trailingCard.subItems || []
+            ).map((sub) => ({
+              title: sub.title,
+              icon: sub.icon,
+              paragraphs: sub.body
+                ? sub.body.split(/\n{2,}/).filter(Boolean)
+                : [],
+              span: sub.span,
+              variant: sub.variant,
+              steps: sub.steps,
+              codeBlock: sub.codeBlock,
+              subItems: sub.subItems,
+            }));
+            promotedSections.push({
+              title: trailingCard.title,
+              icon: trailingCard.icon,
+              description:
+                (trailingCard.paragraphs || []).filter(Boolean).join("\n\n") ||
+                undefined,
+              cards: promotedTrailingCards,
+            });
+          } else if (promotedSections.length > 0) {
+            promotedSections[promotedSections.length - 1].cards.push(
+              trailingCard
+            );
+          } else {
+            promotedSections.push({
+              title: onlySec.title,
+              icon: onlySec.icon,
+              description: cleanedSecDesc || undefined,
+              cards: [trailingCard],
+            });
+          }
+        }
+        pendingNonPartCards = [];
+      }
+
+      if (promotedSections.length >= 2) {
+        nextSections = promotedSections;
+      }
+    }
+  }
+
+  // Across multi-section documents, strip any leaked later-section lead paragraphs from Section 0's summary / top intro
+  // (e.g. when an earlier consolidation pass copied a later section's lead sentence like "Before running any community binary..." into Section 0)
+  if (nextSections.length >= 2) {
+    const laterSectionLeads = new Set<string>();
+    const normalizeLeadKey = (s: string) =>
+      s
+        .trim()
+        .toLowerCase()
+        .replace(/[.!?:;—–-]+$/g, "")
+        .trim();
+
+    for (let sIdx = 1; sIdx < nextSections.length; sIdx++) {
+      const sec = nextSections[sIdx];
+      for (const p of (sec.description || "").split(/\n{2,}/)) {
+        const key = normalizeLeadKey(p);
+        if (key.length >= 24) laterSectionLeads.add(key);
+      }
+      for (const card of sec.cards || []) {
+        for (const p of card.paragraphs || []) {
+          const key = normalizeLeadKey(p);
+          if (key.length >= 24) laterSectionLeads.add(key);
+        }
+      }
+    }
+
+    if (laterSectionLeads.size > 0) {
+      const stripLeaked = (prose?: string): string => {
+        if (!prose) return "";
+        return prose
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter((p) => p && !laterSectionLeads.has(normalizeLeadKey(p)))
+          .join("\n\n");
+      };
+
+      nextIntro = stripLeaked(nextIntro);
+      if (nextSections[0]?.description) {
+        const cleanedFirstDesc = stripLeaked(nextSections[0].description);
+        nextSections[0] = {
+          ...nextSections[0],
+          description: cleanedFirstDesc || undefined,
+        };
+      }
+    }
+  }
+
+  return {
+    ...doc,
+    introTitle: decodeMarkdownHtmlEntities(doc.introTitle || ""),
+    intro: nextIntro,
+    sections: nextSections,
+  };
+}
+
+export function extractEmbeddedPostBuilderDoc(
+  markdown: string
+): ParsedVisualPostDoc | null {
+  if (!markdown) return null;
+  const match = markdown.match(POST_BUILDER_COMMENT_REGEX);
+  if (!match?.[1]) return null;
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (!parsed || typeof parsed !== "object" || !parsed.doc) return null;
+    const cleanBody = stripPostBuilderComment(markdown);
+    const actualSig = computePostBuilderBodySig(cleanBody);
+    if (typeof parsed._bodySig === "number" && parsed._bodySig !== actualSig) {
+      return null;
+    }
+    const doc = parsed.doc as ParsedVisualPostDoc;
+    if (!Array.isArray(doc.sections)) return null;
+    return normalizeVisualPostDocFlow({
+      introTitle: typeof doc.introTitle === "string" ? doc.introTitle : "",
+      introIcon: typeof doc.introIcon === "string" ? doc.introIcon : undefined,
+      intro: typeof doc.intro === "string" ? doc.intro : "",
+      introImages: Array.isArray(doc.introImages) ? doc.introImages : undefined,
+      sections: doc.sections,
+    });
+  } catch {
+    return null;
+  }
+}
 export function parseBulletGroupIntoCards(bulletLines: string[]): ParsedReleaseCard[] {
   if (bulletLines.length === 0) return [];
 
@@ -378,34 +1174,13 @@ export function parseBulletGroupIntoCards(bulletLines: string[]): ParsedReleaseC
       : rawCleanedMainBody;
 
   if (subBulletGroups.length > 0) {
-    const firstLinesParsed = subBulletGroups.map((group) => {
-      const firstExtracted = extractBulletTitleAndRest(group[0]);
-      const joinedAll = group.map((l) => l.trim()).join(" ");
-      const joinedExtracted = firstExtracted ? null : extractBulletTitleAndRest(joinedAll);
-      const resolvedTitle = firstExtracted?.title || joinedExtracted?.title || "";
-      const rawBodyText = firstExtracted
-        ? [
-            firstExtracted.rest,
-            ...group.slice(1).map((l) => l.replace(/^\s*(?:[*-]|\d+\.)\s+/, "").trim()),
-          ]
-            .filter(Boolean)
-            .join(" ")
-        : joinedExtracted
-          ? joinedExtracted.rest
-          : joinedAll;
-      const cleanedSubBody = cleanCardParagraph(rawBodyText);
-      return {
-        group,
-        title: resolvedTitle,
-        body:
-          resolvedTitle &&
-          cleanedSubBody.trim().toLowerCase() === resolvedTitle.trim().toLowerCase()
-            ? ""
-            : cleanedSubBody,
-      };
-    });
+    const recursiveSubItems = subBulletGroups
+      .map((group) => parseSubBulletGroupRecursive(group, 1))
+      .filter((item): item is ParsedReleaseSubItem => Boolean(item));
 
-    const allSubsHaveTitles = firstLinesParsed.every((s) => Boolean(s.title));
+    const allSubsHaveTitles =
+      recursiveSubItems.length > 0 &&
+      recursiveSubItems.every((s) => Boolean(s.title));
 
     // If the parent bullet is an untitled umbrella header with no body of its own and titled sub-bullets,
     // promote each sub-bullet group into its own card (recursively handling any 4-space sub-sub-bullets).
@@ -413,42 +1188,12 @@ export function parseBulletGroupIntoCards(bulletLines: string[]): ParsedReleaseC
       return subBulletGroups.flatMap(parseBulletGroupIntoCards);
     }
 
-    // Render sub-bullets as structured mini-cards inside the parent card so there is never a multi-paragraph wall of text.
-    const rawSubItems = firstLinesParsed
-      .filter((s) => s.title || s.body)
-      .flatMap((s) => {
-        const normTitle = s.title.replace(/[.:;!?—–-]+$/g, "").trim().toLowerCase();
-        const normBody = s.body.replace(/[.:;!?—–-]+$/g, "").trim().toLowerCase();
-
-        // If the sub-bullet was just a bolded sentence with no separate body, or title & body are identical, treat it as the body text
-        if (!s.body || normTitle === normBody) {
-          return [{ title: "", body: (s.body || s.title).trim() }];
-        }
-
-        // Only merge into body if the bold prefix is a full paragraph (> 95 chars)
-        if (s.title.trim().length > 95) {
-          return [
-            {
-              title: "",
-              body: `${s.title.replace(/[.:]+$/, "").trim()}. ${s.body.trim()}`,
-            },
-          ];
-        }
-
-        return [
-          {
-            title: s.title.replace(/\.+$/, "").trim(),
-            body: s.body.trim(),
-          },
-        ];
-      });
-
     return [
       {
         title: parsedMainHeader.title,
         icon: parsedMainHeader.icon,
         paragraphs: cleanedMainBody ? [cleanedMainBody.replace(/:\s*$/, ".")] : [],
-        subItems: rawSubItems,
+        subItems: recursiveSubItems,
       },
     ];
   }
@@ -464,13 +1209,12 @@ export function parseBulletGroupIntoCards(bulletLines: string[]): ParsedReleaseC
   ];
 }
 
-export function parseMarkdownIntoReleaseSections(markdown: string): {
-  introTitle: string;
-  introIcon?: string;
-  intro: string;
-  introImages?: string[];
-  sections: ParsedReleaseSection[];
-} {
+export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisualPostDoc {
+  const embeddedDoc = extractEmbeddedPostBuilderDoc(markdown);
+  if (embeddedDoc) {
+    return embeddedDoc;
+  }
+
   const cleaned = cleanPostBodyForViewer(
     (markdown || "").replace(/<!--[\s\S]*?-->/g, "")
   );
@@ -613,10 +1357,9 @@ export function parseMarkdownIntoReleaseSections(markdown: string): {
     if (introIcon) introIcon = undefined;
   }
 
-  // Fold a leading higher-level heading block that contains zero bullet items (e.g. a top-level ## overview heading above ### sections)
+  // Fold a leading top-level overview heading block (e.g. `# Overview` above `## Part 1`, `## Part 2` sections)
   // into the intro while preserving its heading title & icon. Do NOT fold peer sections at the same heading level.
   if (
-    !introLines.some((l) => l.trim().length > 0) &&
     blocks.length > 1 &&
     blocks[0].level < blocks[1].level &&
     !blocks[0].lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l))
@@ -629,9 +1372,51 @@ export function parseMarkdownIntoReleaseSections(markdown: string): {
     introLines.push(...firstBlock.lines);
   }
 
+  // Group clean leaf editorial subheadings (`### Card Title` + prose paragraphs) under their parent `## Section`
+  // ONLY when the subheading is a true leaf (not followed by deeper `####` child headings and not a peer of bullet-bearing sections).
+  const headingLevelsWithBullets = new Set(
+    blocks
+      .filter((b) => b.lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l)))
+      .map((b) => b.level)
+  );
+  const consolidatedBlocks: HeadingBlock[] = [];
+  for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+    const blk = blocks[bIdx];
+    const nextBlk = blocks[bIdx + 1];
+    const prevSection = consolidatedBlocks[consolidatedBlocks.length - 1];
+    const blkHasBullets = blk.lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l));
+    const blkHasFence = blk.lines.some((l) => /^```/.test(l.trim()));
+    const blkHasProse = blk.lines.some((l) => {
+      const t = l.trim();
+      return Boolean(t) && t !== "---";
+    });
+    const hasDeeperChildHeading = Boolean(nextBlk && nextBlk.level > blk.level);
+
+    if (
+      prevSection &&
+      blk.level > prevSection.level &&
+      !hasDeeperChildHeading &&
+      !headingLevelsWithBullets.has(blk.level) &&
+      blk.title &&
+      blkHasProse &&
+      !blkHasBullets &&
+      !blkHasFence
+    ) {
+      const proseParagraph = blk.lines
+        .map((l) => l.trim())
+        .filter((l) => Boolean(l) && l !== "---")
+        .join(" ");
+      const iconPrefix = blk.icon ? `[ICON:${blk.icon}] ` : "";
+      prevSection.lines.push(`- **${iconPrefix}${blk.title}:** ${proseParagraph}`);
+      continue;
+    }
+
+    consolidatedBlocks.push(blk);
+  }
+
   const sections: ParsedReleaseSection[] = [];
 
-  for (const block of blocks) {
+  for (const block of consolidatedBlocks) {
     const preBulletProseLines: string[] = [];
     const orderedEntries: Array<
       | { kind: "bullet"; lines: string[] }
@@ -800,12 +1585,12 @@ export function parseMarkdownIntoReleaseSections(markdown: string): {
     .replace(/^[\s\u200B\uFEFF#\\]+/, "")
     .trim();
 
-  return {
+  return normalizeVisualPostDocFlow({
     introTitle,
     introIcon,
     intro: cleanedIntro,
     introImages: introImages.length > 0 ? introImages : undefined,
     sections,
-  };
+  });
 }
 

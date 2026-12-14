@@ -18,7 +18,66 @@ import {
   normalizeSpokeTableRow,
   enforceArchitectSubmissionCompliance,
   computeLegacyStagingOwnerTag,
+  sanitizeScoutWriteRow,
+  stripScoutIdentityFields,
+  bindBlindScoutDedupToWriteRow,
 } from './spokeAccessAndOwnership.ts'
+import { writeSafeAuditLog } from './gatewayAuditLogger.ts'
+
+const ARCHITECT_RESTRICTED_TICKET_REGEX =
+  /\b(dmca|take\s*it\s*down|report\s*act|legal|copyright|512\(c\)|512\(g\)|223a|2258a|ncii|deepfake|compliance|fcl|malware|virus|security|exploit|harassment|doxx|report\s*a\s*user|user\s*report|ban\s*appeal|account\s*suspension|personnel|architect\s*application|mason\s*uuid|staff\s*application)\b/i
+
+function isArchitectRestrictedSpokeTicketRow(
+  ticket: any,
+  restrictedCategoryNames?: Set<string>
+): boolean {
+  if (!ticket || typeof ticket !== 'object') return false
+  const meta = ticket.metadata && typeof ticket.metadata === 'object' ? ticket.metadata : {}
+  if (
+    meta.dmca_notice_id ||
+    meta.dmca_meta ||
+    meta.notice_type ||
+    meta.compliance_appeal_meta ||
+    meta.report_act_id ||
+    meta.infraction_id ||
+    meta.contact_meta
+  ) {
+    return true
+  }
+  const escalatedToRole = String(meta.escalated_to_role || '').trim().toLowerCase()
+  if (['oversight', 'senior_architect', 'wayfinder', 'admin', 'keeper'].includes(escalatedToRole)) {
+    return true
+  }
+  const escalatedScope = String(ticket.escalated_scope || '').trim().toLowerCase()
+  if (['compliance', 'malware', 'identities', 'audit'].includes(escalatedScope)) {
+    return true
+  }
+  const rawType = String(ticket.ticket_type || ticket.category || '').trim()
+  if (rawType && restrictedCategoryNames?.has(rawType.toLowerCase())) {
+    return true
+  }
+  const combined = `${rawType} ${ticket.title || ''}`.trim()
+  return ARCHITECT_RESTRICTED_TICKET_REGEX.test(combined)
+}
+
+async function loadArchitectRestrictedCategorySet(gameDb: any): Promise<Set<string>> {
+  const out = new Set<string>()
+  try {
+    const { data: cats } = await gameDb
+      .from('sanctuary_support_categories')
+      .select('category_name, category_code, ticket_destination')
+    for (const c of cats || []) {
+      const dest = String(c?.ticket_destination || '').trim().toLowerCase()
+      if (['oversight', 'senior_architect', 'wayfinder', 'admin'].includes(dest)) {
+        if (c?.category_name) out.add(String(c.category_name).trim().toLowerCase())
+        if (c?.category_code) out.add(String(c.category_code).trim().toLowerCase())
+      }
+    }
+  } catch {
+    // Category lookup best-effort
+  }
+  return out
+}
 
 export async function handleSpokeQueryAction(ctx: {
   action: string;
@@ -110,6 +169,23 @@ export async function handleSpokeQueryAction(ctx: {
                 const filtered = res.data.filter((n: any) => allowedSet.has(String(n?.ticket_id || '')))
                 return { __spoke_query_v1: true, data: filtered, count: filtered.length }
               }
+              if (isArchitectOnlyStaff && Array.isArray(res.data) && res.data.length > 0) {
+                const restrictedCats = await loadArchitectRestrictedCategorySet(gameDb)
+                const tIds: string[] = Array.from(
+                  new Set<string>(res.data.map((n: any) => String(n?.ticket_id || '')).filter(Boolean))
+                )
+                const { data: noteTickets } = await gameDb
+                  .from('sanctuary_tickets')
+                  .select('id, ticket_type, title, escalated_scope, metadata')
+                  .in('id', tIds)
+                const restrictedTicketIds = new Set<string>(
+                  (noteTickets || [])
+                    .filter((t: any) => isArchitectRestrictedSpokeTicketRow(t, restrictedCats))
+                    .map((t: any) => String(t.id))
+                )
+                const filteredNotes = res.data.filter((n: any) => !restrictedTicketIds.has(String(n?.ticket_id || '')))
+                return { __spoke_query_v1: true, data: filteredNotes, count: filteredNotes.length }
+              }
               return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
             }
 
@@ -180,6 +256,73 @@ export async function handleSpokeQueryAction(ctx: {
               const res = await q
               if (res.error) throw res.error
               return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            }
+
+            if (cleanTable === 'sanctuary_tickets' && isArchitectOnlyStaff) {
+              const restrictedCats = await loadArchitectRestrictedCategorySet(gameDb)
+              let q = gameDb.from('sanctuary_tickets').select('*')
+              q = applySpokeQueryModifiers(q, { ...payload, singleMode: null })
+              const res = await q
+              if (res.error) throw res.error
+              const rawRows = Array.isArray(res.data) ? res.data : []
+
+              // Exclude any ticket targeting a non-Tier-0 mod
+              const targetModTokens: string[] = Array.from(
+                new Set<string>(
+                  rawRows
+                    .map((r: any) => String(r?.target_mod_id || r?.metadata?.target_mod_id || '').trim())
+                    .filter(Boolean)
+                )
+              )
+              const nonTier0ModTokens = new Set<string>()
+              if (targetModTokens.length > 0) {
+                const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+                const modUuids = targetModTokens.filter((tok) => uuidRegex.test(tok))
+                const modHashes = targetModTokens.filter((tok) => !uuidRegex.test(tok))
+                const hashToModId = new Map<string, string>()
+                if (modHashes.length > 0) {
+                  const { data: vers } = await gameDb
+                    .from('mod_versions')
+                    .select('mod_id, dna_hash')
+                    .in('dna_hash', modHashes)
+                  for (const v of vers || []) {
+                    if (v?.dna_hash && v?.mod_id) {
+                      hashToModId.set(String(v.dna_hash), String(v.mod_id))
+                      if (!modUuids.includes(String(v.mod_id))) modUuids.push(String(v.mod_id))
+                    }
+                  }
+                }
+                if (modUuids.length > 0) {
+                  const { data: modTiers } = await gameDb
+                    .from('mods')
+                    .select('id, compliance_tier')
+                    .in('id', modUuids)
+                  const nonT0Ids = new Set<string>(
+                    (modTiers || [])
+                      .filter((m: any) => Number(m?.compliance_tier ?? 0) > 0)
+                      .map((m: any) => String(m.id))
+                  )
+                  for (const id of nonT0Ids) nonTier0ModTokens.add(id)
+                  for (const [h, mId] of hashToModId.entries()) {
+                    if (nonT0Ids.has(mId)) nonTier0ModTokens.add(h)
+                  }
+                }
+              }
+
+              const rows = rawRows.filter((t: any) => {
+                if (!t) return false
+                if (isArchitectRestrictedSpokeTicketRow(t, restrictedCats)) return false
+                const tMod = String(t?.target_mod_id || t?.metadata?.target_mod_id || '').trim()
+                if (tMod && nonTier0ModTokens.has(tMod)) return false
+                return true
+              })
+              const finalData =
+                selectOpts?.head
+                  ? null
+                  : payload?.singleMode === 'single' || payload?.singleMode === 'maybeSingle'
+                    ? (rows[0] ?? null)
+                    : rows
+              return { __spoke_query_v1: true, data: finalData, count: rows.length }
             }
 
             if (cleanTable === 'sanctuary_tickets' && !isCallerStaff) {
@@ -307,7 +450,7 @@ export async function handleSpokeQueryAction(ctx: {
               const isPublicComplianceRow = (r: any) => {
                 if (!r || typeof r !== 'object') return false
                 const tier = Number(r.compliance_tier ?? 0)
-                return !(tier >= 1 && tier <= 5)
+                return !(tier >= 1 && tier <= 7)
               }
               if (Array.isArray(responseData)) {
                 const filtered = responseData.filter(isPublicComplianceRow)
@@ -343,7 +486,7 @@ export async function handleSpokeQueryAction(ctx: {
                     .in('id', chunk)
                   for (const m of modTiers || []) {
                     const tier = Number((m as any)?.compliance_tier ?? 0)
-                    if (tier >= 1 && tier <= 5) {
+                    if (tier >= 1 && tier <= 7) {
                       restrictedModIds.add(String((m as any).id))
                     }
                   }
@@ -355,7 +498,7 @@ export async function handleSpokeQueryAction(ctx: {
                 const joinedMod = Array.isArray(r?.mods) ? r.mods[0] : r?.mods
                 if (joinedMod && typeof joinedMod.compliance_tier === 'number') {
                   const t = Number(joinedMod.compliance_tier)
-                  if (t >= 1 && t <= 5) return false
+                  if (t >= 1 && t <= 7) return false
                 }
                 if (r.mod_id && restrictedModIds.has(String(r.mod_id))) return false
                 return true
@@ -424,6 +567,32 @@ export async function handleSpokeQueryAction(ctx: {
               responseData = Array.isArray(responseData)
                 ? responseData.map(sanitizeProfileRow)
                 : sanitizeProfileRow(responseData)
+            }
+
+            if (
+              isArchitectOnlyStaff &&
+              responseData !== null &&
+              ['nexus_reports', 'blueprint_reports', 'content_flags'].includes(cleanTable)
+            ) {
+              const isArchitectSafeReport = (r: any) => {
+                if (!r || typeof r !== 'object') return false
+                const reasonText = `${r.reason || ''} ${r.description || ''}`.trim()
+                return !/\b(dmca|take\s*it\s*down|report\s*act|legal|copyright|512\(c\)|512\(g\)|223a|2258a|ncii|deepfake|malware|piracy|nsfw|adult|paywall)\b|tier\s*[1-8]|^Nexus Compliance Audit:/i.test(
+                  reasonText
+                )
+              }
+              if (Array.isArray(responseData)) {
+                const filtered = responseData.filter(isArchitectSafeReport)
+                responseData = filtered
+                responseCount = filtered.length
+              } else if (!isArchitectSafeReport(responseData)) {
+                responseData = null
+                responseCount = 0
+              }
+            }
+
+            if (cleanTable === 'scout_suggestions' && responseData !== null) {
+              responseData = stripScoutIdentityFields(responseData)
             }
 
             return { __spoke_query_v1: true, data: responseData, count: responseCount }
@@ -627,7 +796,7 @@ export async function handleSpokeQueryAction(ctx: {
                   delete row.resolved_by
                   delete row.resolution_note
                 } else if (cleanTable === 'scout_suggestions') {
-                  row.submitter_id = null
+                  sanitizeScoutWriteRow(row, false)
                 } else if (cleanTable === 'notifications') {
                   if (row.user_id && String(row.user_id) !== v_user_id) {
                     throw new Error('Forbidden: Cannot create notification for another citizen')
@@ -677,6 +846,17 @@ export async function handleSpokeQueryAction(ctx: {
                   await assertOwnedCreatorChildRow(cleanTable, row, false)
                 }
                 await enforceArchitectSubmissionCompliance(gameDb, cleanTable, row, false)
+                if (cleanTable === 'scout_suggestions' && row.dna_hash && v_user_id) {
+                  const dedup = await bindBlindScoutDedupToWriteRow({
+                    gameDb,
+                    spokeId: String(_game?.id || _game?.schema_id || 'default'),
+                    row,
+                    userId: v_user_id,
+                  })
+                  if (dedup.existingPendingId) {
+                    row.__existing_blind_scout_id = dedup.existingPendingId
+                  }
+                }
               }
             } else {
               if (cleanTable === 'sanctuary_ticket_internal_notes') {
@@ -710,6 +890,9 @@ export async function handleSpokeQueryAction(ctx: {
                 })
               }
               for (const row of rows) {
+                if (cleanTable === 'scout_suggestions') {
+                  sanitizeScoutWriteRow(row, true)
+                }
                 await enforceArchitectSubmissionCompliance(gameDb, cleanTable, row, true)
               }
             }
@@ -717,7 +900,7 @@ export async function handleSpokeQueryAction(ctx: {
             if (isArchitectOnlyStaff && (cleanTable === 'mods' || cleanTable === 'collections')) {
               for (const row of rows) {
                 if (row && typeof row === 'object' && Number(row.compliance_tier || 0) >= 1) {
-                  row.compliance_tier = Math.min(5, Math.max(1, Math.round(Number(row.compliance_tier))))
+                  row.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(row.compliance_tier))))
                   row.status = 'pending'
                 }
               }
@@ -738,6 +921,64 @@ export async function handleSpokeQueryAction(ctx: {
               }
             }
 
+            if (
+              !isCallerStaff &&
+              cleanTable === 'scout_suggestions' &&
+              rows.some((r: any) => r && typeof r === 'object' && r.__existing_blind_scout_id)
+            ) {
+              const mergedResults: any[] = []
+              for (const row of rows) {
+                if (!row || typeof row !== 'object') continue
+                const existingId = row.__existing_blind_scout_id
+                const cleanRow: Record<string, any> = { ...row }
+                delete cleanRow.__existing_blind_scout_id
+                let rowData: any = null
+                let rowErr: any = null
+                for (let attempt = 0; attempt < 5; attempt++) {
+                  let q = existingId
+                    ? gameDb.from('scout_suggestions').update(cleanRow).eq('id', existingId)
+                    : op === 'upsert'
+                      ? gameDb.from('scout_suggestions').upsert(cleanRow, payload?.upsertOpts || undefined)
+                      : gameDb.from('scout_suggestions').insert(cleanRow)
+                  if (payload?.returnSelect !== null && payload?.returnSelect !== undefined) {
+                    q = q.select(payload.returnSelect || '*')
+                    if (payload?.singleMode === 'single') q = q.single()
+                    else if (payload?.singleMode === 'maybeSingle') q = q.maybeSingle()
+                  }
+                  const res = await q
+                  rowData = res.data
+                  rowErr = res.error
+                  if (!rowErr) break
+                  const missingCol = String(rowErr.message || '').match(/Could not find the '([^']+)' column/i)?.[1]
+                  if (missingCol && Object.prototype.hasOwnProperty.call(cleanRow, missingCol)) {
+                    delete cleanRow[missingCol]
+                    continue
+                  }
+                  break
+                }
+                if (rowErr) throw rowErr
+                if (Array.isArray(rowData)) mergedResults.push(...rowData)
+                else if (rowData !== null && rowData !== undefined) mergedResults.push(rowData)
+              }
+              const formattedOut =
+                payload?.returnSelect === null || payload?.returnSelect === undefined
+                  ? null
+                  : payload?.singleMode === 'single' || payload?.singleMode === 'maybeSingle'
+                    ? (mergedResults[0] ?? null)
+                    : mergedResults
+              return {
+                __spoke_query_v1: true,
+                data: stripScoutIdentityFields(formattedOut),
+                count: null,
+              }
+            }
+
+            for (const row of rows) {
+              if (row && typeof row === 'object') {
+                delete row.__existing_blind_scout_id
+              }
+            }
+
             let currentBody: any = isArr ? rows : rows[0]
             let resData: any = null
             let resErr: any = null
@@ -755,6 +996,16 @@ export async function handleSpokeQueryAction(ctx: {
               resData = res.data
               resErr = res.error
               if (!resErr) break
+              if (resErr.code === '23503' && cleanTable === 'audit_logs') {
+                if (Array.isArray(currentBody)) {
+                  currentBody = currentBody.map((r: any) =>
+                    r && typeof r === 'object' ? { ...r, actor_id: null } : r
+                  )
+                } else if (currentBody && typeof currentBody === 'object') {
+                  currentBody = { ...currentBody, actor_id: null }
+                }
+                continue
+              }
               const missingCol = String(resErr.message || '').match(/Could not find the '([^']+)' column/i)?.[1]
               if (missingCol) {
                 if (Array.isArray(currentBody)) {
@@ -778,6 +1029,34 @@ export async function handleSpokeQueryAction(ctx: {
               if (resErr.code === '23505' && cleanTable === 'mason_post_views') {
                 return { __spoke_query_v1: true, data: [currentBody], count: 1 }
               }
+              if (
+                resErr.code === '23505' &&
+                cleanTable === 'scout_suggestions' &&
+                !Array.isArray(currentBody) &&
+                currentBody?.dna_hash &&
+                currentBody?.dedup_blind_tag
+              ) {
+                const patchRow = { ...currentBody }
+                delete patchRow.id
+                let raceQ: any = gameDb
+                  .from('scout_suggestions')
+                  .update(patchRow)
+                  .eq('dna_hash', currentBody.dna_hash)
+                  .eq('dedup_blind_tag', currentBody.dedup_blind_tag)
+                  .eq('status', 'pending')
+                if (payload?.returnSelect !== null && payload?.returnSelect !== undefined) {
+                  raceQ = raceQ.select(payload.returnSelect || '*')
+                  if (payload?.singleMode === 'single') raceQ = raceQ.single()
+                  else if (payload?.singleMode === 'maybeSingle') raceQ = raceQ.maybeSingle()
+                }
+                const raceRes = await raceQ
+                if (raceRes.error) throw raceRes.error
+                return {
+                  __spoke_query_v1: true,
+                  data: stripScoutIdentityFields(raceRes.data),
+                  count: null,
+                }
+              }
               throw resErr
             }
             if (cleanTable === 'nexus_reports' || cleanTable === 'blueprint_reports' || cleanTable === 'content_flags') {
@@ -798,12 +1077,36 @@ export async function handleSpokeQueryAction(ctx: {
                           : 'mason_posts'
                     await gameDb.from(cTable).update({ has_pending_flag: true }).eq('id', insertedRow.content_id)
                   }
+                  await writeSafeAuditLog(gameDb, {
+                    action:
+                      cleanTable === 'content_flags'
+                        ? `Submitted Community Content Flag (${String(insertedRow.content_type || 'content')})`
+                        : cleanTable === 'blueprint_reports'
+                          ? 'Submitted Blueprint Report'
+                          : 'Submitted Nexus Asset Report',
+                    target_table: cleanTable,
+                    target_name: String(
+                      insertedRow.content_id ||
+                        insertedRow.blueprint_id ||
+                        insertedRow.asset_id ||
+                        cleanTable
+                    ),
+                    actor_id: v_user_id,
+                    reason: String(insertedRow.reason || 'Flagged for moderation review').slice(0, 500),
+                    changes: {
+                      status: { to: 'pending' },
+                    },
+                  })
                 } catch {
                   // Gracefully ignore if older Spoke schema does not yet have has_pending_flag
                 }
               }
             }
-            return { __spoke_query_v1: true, data: resData, count: null }
+            return {
+              __spoke_query_v1: true,
+              data: cleanTable === 'scout_suggestions' ? stripScoutIdentityFields(resData) : resData,
+              count: null,
+            }
           }
 
           if (op === 'update' || op === 'delete') {
@@ -819,11 +1122,15 @@ export async function handleSpokeQueryAction(ctx: {
               : {}
             if (op === 'update') {
               assertNoOversizedInlineImageBlobs(cleanTable, updateVals)
+              if (cleanTable === 'scout_suggestions') {
+                delete updateVals.submitter_id
+                delete updateVals.dedup_blind_tag
+              }
             }
 
             if (isArchitectOnlyStaff && op === 'update' && (cleanTable === 'mods' || cleanTable === 'collections')) {
               if (Number(updateVals.compliance_tier || 0) >= 1) {
-                updateVals.compliance_tier = Math.min(5, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
+                updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
                 updateVals.status = 'pending'
               }
             }
@@ -927,7 +1234,7 @@ export async function handleSpokeQueryAction(ctx: {
                 }
                 delete updateVals.is_official
                 if (Number(updateVals.compliance_tier || 0) >= 1) {
-                  updateVals.compliance_tier = Math.min(5, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
+                  updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
                   updateVals.status = 'pending'
                 }
               } else if (cleanTable === 'mods') {
@@ -935,7 +1242,7 @@ export async function handleSpokeQueryAction(ctx: {
                   delete updateVals.highlander_group_id
                 }
                 if (Number(updateVals.compliance_tier || 0) >= 1) {
-                  updateVals.compliance_tier = Math.min(5, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
+                  updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
                   updateVals.status = 'pending'
                 }
               } else if (cleanTable === 'mason_post_comments') {
@@ -982,6 +1289,20 @@ export async function handleSpokeQueryAction(ctx: {
                 if (!ownedMasonsCheck.has(String(updateVals.mason_id))) {
                   throw new Error(`Forbidden: ${cleanTable} mason_id must belong to your Creator profile`)
                 }
+              }
+            }
+
+            if (isArchitectOnlyStaff && cleanTable === 'sanctuary_tickets') {
+              const restrictedCats = await loadArchitectRestrictedCategorySet(gameDb)
+              const { data: candidateTickets } = await applySpokeQueryFilters(
+                gameDb.from('sanctuary_tickets').select('id, ticket_type, title, escalated_scope, metadata'),
+                payload?.filters || []
+              )
+              if (
+                Array.isArray(candidateTickets) &&
+                candidateTickets.some((t: any) => isArchitectRestrictedSpokeTicketRow(t, restrictedCats))
+              ) {
+                throw new Error('Forbidden: Architects cannot access or modify legal, DMCA, compliance, or security tickets')
               }
             }
 
@@ -1180,7 +1501,9 @@ export async function handleSpokeQueryAction(ctx: {
                 q = q.in('asset_id', ownedTargetIds)
               } else if (
                 cleanTable === 'content_flags' ||
-                cleanTable === 'malware_reports'
+                cleanTable === 'malware_reports' ||
+                cleanTable === 'scout_suggestions' ||
+                cleanTable === 'homestead_lab_logs'
               ) {
                 throw new Error(`Forbidden: Staff clearance required to ${op} ${cleanTable}`)
               }
@@ -1194,7 +1517,11 @@ export async function handleSpokeQueryAction(ctx: {
 
             const res = await q
             if (res.error) throw res.error
-            return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            return {
+              __spoke_query_v1: true,
+              data: cleanTable === 'scout_suggestions' ? stripScoutIdentityFields(res.data) : res.data,
+              count: res.count ?? null,
+            }
           }
 
           throw new Error(`Unsupported spoke_query op: ${op}`)

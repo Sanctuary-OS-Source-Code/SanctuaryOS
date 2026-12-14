@@ -7,6 +7,7 @@ import { PanelHeaderButton } from '../shared-components/buttons';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { extractDispatchMetadata, formatDispatchCategory } from '../components/universal/DispatchPollAndMeta';
 import { formatSanctuaryDate } from '../utils/dateUtils';
+import { formatCleanInfractionCardTitle } from '../side-panels/SpokeInfractionDossierSidePanel';
 
 export { DashboardStatTile };
 
@@ -291,15 +292,14 @@ export function CommandScreenMain({ children }: any) {
     );
 }
 
-export function CommandScreenSidebar({ title, subtitle, icon, children, metrics, metricsTitle, metricsSubtitle, metricsIcon }: any) {
+export function CommandScreenSidebar({ title, subtitle: _subtitle, icon, children, metrics, metricsTitle, metricsSubtitle, metricsIcon }: any) {
     const { t } = useLexicon();
     return (
         <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8">
             <div className="flex flex-col gap-4">
                 <CommandScreenSectionHeading
-                    title={title}
-                    subtitle={subtitle}
-                    icon={icon}
+                    title={title || t("command_operations", "Command Operations")}
+                    icon={icon || t("icon_bolt", "bolt")}
                 />
                 <div className="flex flex-col gap-4">
                     {children}
@@ -347,6 +347,12 @@ export function SystemBroadcastsGrid({ broadcasts, setViewingPost }: any) {
                 const authorName = post.masons?.name || t("author_sanctuary_team", "Sanctuary Foundry");
                 const formattedDate = formatSanctuaryDate(post.created_at, dateFormat);
                 const isPinned = post.is_pinned === true || String(post.is_pinned).toLowerCase() === "true";
+                const { cleanTitle, windowHint } = formatCleanInfractionCardTitle(post.title);
+                const subtitleParts = [
+                    `${t("by_author", "By")} ${authorName}`,
+                    formatDispatchCategory(post.category, t),
+                    windowHint,
+                ].filter(Boolean);
                 return (
                     <UniversalCard
                         key={post.id}
@@ -364,32 +370,21 @@ export function SystemBroadcastsGrid({ broadcasts, setViewingPost }: any) {
                                 ? "border-[color-mix(in_srgb,var(--danger)_32%,transparent)]"
                                 : undefined
                         }
-                        title={post.title}
-                        subtitle={`${t("by_author", "By")} ${authorName}`}
+                        title={cleanTitle || post.title}
+                        subtitle={subtitleParts.join(" • ")}
                         bannerTopLabel={`${t("by_author", "By")} ${authorName}`}
                         bannerTopRightLabel={formattedDate}
                         onClick={() => setViewingPost({ ...post, content: post.message, mason_id: 'system', views: 0, likes: 0, replies: 0 })}
                         className="w-full"
-                        badges={
-                            <>
-                                <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                                    <span className={`material-symbols-outlined !text-[12px] ${isPinned ? "text-[var(--danger)]" : "text-[var(--accent)]"}`}>
-                                        {isPinned ? t("icon_warning", "warning") : t("icon_satellite_alt", "satellite_alt")}
-                                    </span>
-                                    <span>{formatDispatchCategory(post.category, t)}</span>
-                                </div>
-                                {isPinned ? (
-                                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--danger)] flex items-center gap-1.5 shrink-0">
-                                        <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">{t("icon_priority_high", "priority_high")}</span>
-                                        <span>{t("urgent_alert", "Urgent Alert")}</span>
-                                    </div>
-                                ) : (
-                                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                                        <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">{t("icon_shield", "shield")}</span>
-                                        <span className="text-[var(--subtext)]">{t("category_system", "System")}</span>
-                                    </div>
-                                )}
-                            </>
+                        imageOverlay={
+                            <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                                <span className={`material-symbols-outlined !text-[12px] ${isPinned ? "text-[var(--danger)]" : "text-[var(--accent)]"}`}>
+                                    {isPinned ? t("icon_priority_high", "priority_high") : t("icon_satellite_alt", "satellite_alt")}
+                                </span>
+                                <span className={isPinned ? "text-[var(--danger)]" : ""}>
+                                    {isPinned ? t("urgent_alert", "Urgent Alert") : formatDispatchCategory(post.category, t)}
+                                </span>
+                            </div>
                         }
                         footer={
                             <div className="flex items-center justify-between w-full mt-2">

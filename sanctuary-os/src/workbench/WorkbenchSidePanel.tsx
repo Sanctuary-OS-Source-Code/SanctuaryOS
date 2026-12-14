@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLexicon } from '../LexiconContext';
+import { openSanctuaryCodex } from '../side-panels/SanctuaryCodexSidePanel';
 import { useStore } from '../store';
 import { SidePanel, CustomDropdown, ActionPill, PanelHeaderGroup, PanelHeaderButton, HoverTooltip, VAULT_CHIP_CLASS } from '../shared';
 import { WorkbenchRawEditor } from './WorkbenchRawEditor';
@@ -458,7 +459,7 @@ export function WorkbenchSidePanel({
                            <PanelHeaderButton
                               icon={t("icon_help", "help")}
                               tooltip={t("btn_info", "Template Guide")}
-                              onClick={() => layoutState.setIsTemplateGuideOpen(true)}
+                              onClick={() => openSanctuaryCodex({ domain: "guides", doc: "workbench" })}
                            />
                         </>
                      )}

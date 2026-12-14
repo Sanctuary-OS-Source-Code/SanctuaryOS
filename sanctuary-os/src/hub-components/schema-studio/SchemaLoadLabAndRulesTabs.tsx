@@ -49,7 +49,7 @@ export function SchemaLoadLabAndRulesTabs({
             }
           >
             <div className="flex flex-col gap-4 w-full">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-3.5">
                 <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2 min-w-0">
                   <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                     {t("schema_studio_lo_strategy", "Load Order Strategy")}

@@ -217,7 +217,7 @@ export const CANONICAL_DIRECTIVES: Record<
     slug: "master_protocols",
     title: "Master Protocol List & 6-Tier Clearance Matrix",
     summary:
-      "Interactive directory of all 30 Sanctuary OS operational protocols across 4 Domains, Florida Compliance Tiers 0–5, Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy.",
+      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tier 1 DMCA Safe Harbor, Tier 2 TAKE IT DOWN Act 48h, Tiers 3–6 FCL, Tier 7 REPORT Act § 2258A / 1-Yr NCMEC Vault, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy.",
     category: "Master Protocol List",
     file_path: "Master Protocol List.md",
     bundledContent: masterProtocolsRaw,
@@ -293,12 +293,20 @@ export function markLocalDocSyncedHash(slug: LocalDocSlug, content: string): voi
   writeJsonStorage(DOC_SYNC_HASHES_KEY, ledger);
 }
 
+export function stripSyncBuilderComments(txt: string): string {
+  return (txt || "")
+    .replace(/\n*<!--\s*SANCTUARY_(?:DIRECTIVE|POST)_BUILDER_JSON:[\s\S]*?-->\s*$/i, "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+}
+
 export async function syncPublishedToLocalFallbackIfSafe(params: {
   slug: LocalDocSlug;
   publishedContent: string;
   bundledBaseline: string;
   localSnapshot?: { content: string };
   forceOverwriteLocal?: boolean;
+  isSemanticallyEqual?: (published: string, local: string) => boolean;
 }): Promise<{
   localState: "synced" | "local_ahead" | "unavailable";
   localContent: string;
@@ -312,9 +320,23 @@ export async function syncPublishedToLocalFallbackIfSafe(params: {
   const ledger = readJsonStorage<SyncHashLedger>(DOC_SYNC_HASHES_KEY, {});
   const lastSynced = ledger[params.slug]?.lastSyncedPublishedHash;
 
-  if (pubHash === localHash) {
+  // Treat docs as synced when raw hashes match OR their human-authored markdown body matches
+  // (ignoring trailing SANCTUARY_DIRECTIVE_BUILDER_JSON metadata comments or header whitespace)
+  const humanBodyMatches =
+    pubHash === localHash ||
+    (pubContent.trim().length > 0 &&
+      localContent.trim().length > 0 &&
+      stripSyncBuilderComments(pubContent) === stripSyncBuilderComments(localContent)) ||
+    Boolean(
+      params.isSemanticallyEqual &&
+        pubContent.trim().length > 0 &&
+        localContent.trim().length > 0 &&
+        params.isSemanticallyEqual(pubContent, localContent)
+    );
+
+  if (humanBodyMatches) {
     ledger[params.slug] = {
-      lastSyncedPublishedHash: pubHash,
+      lastSyncedPublishedHash: localHash,
       updatedAtMs: Date.now(),
     };
     writeJsonStorage(DOC_SYNC_HASHES_KEY, ledger);
@@ -351,7 +373,7 @@ export function extractDirectiveMetaFromMarkdown(
 ): { title: string; summary: string } {
   if (!content) return { title: fallbackTitle, summary: fallbackSummary };
   const clean = content
-    .replace(/\n*<!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:[\s\S]*?-->\s*$/, "")
+    .replace(/\n*<!--\s*SANCTUARY_(?:DIRECTIVE|POST)_BUILDER_JSON:[\s\S]*?-->\s*$/i, "")
     .replace(/\r\n/g, "\n");
   const lines = clean.split("\n");
   let title = fallbackTitle;

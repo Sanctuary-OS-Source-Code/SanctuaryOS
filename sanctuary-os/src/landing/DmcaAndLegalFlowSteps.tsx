@@ -17,8 +17,16 @@ import {
 
 export type LegalNoticeSubType =
   | "dmca_takedown"
+  | "take_it_down_ncii"
+  | "report_act_csam"
   | "dmca_counter"
   | "privacy_general";
+
+export type ReportActSubCategory =
+  | "csam_2258a"
+  | "child_trafficking"
+  | "minor_enticement_coercion"
+  | "fosta_sesta";
 
 export interface LegalTargetItem {
   identifier: string;
@@ -47,6 +55,7 @@ export interface LegalComplianceDraft {
   jurisdictionAttested: boolean;
   forwardingAcknowledged: boolean;
   electronicSignature: string;
+  reportCategory?: ReportActSubCategory;
 }
 
 export const DEFAULT_LEGAL_COMPLIANCE_DRAFT: LegalComplianceDraft = {
@@ -68,6 +77,7 @@ export const DEFAULT_LEGAL_COMPLIANCE_DRAFT: LegalComplianceDraft = {
   jurisdictionAttested: false,
   forwardingAcknowledged: false,
   electronicSignature: "",
+  reportCategory: "csam_2258a",
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,10 +165,10 @@ export function collectAllLegalTargetIdentifiers(
 
 export function isValidTargetIdentifierToken(
   token: string,
-  targetScope: "hub" | "spoke" = "spoke"
+  _targetScope: "hub" | "spoke" = "spoke"
 ): boolean {
   if (!token || /\s/.test(token)) return false;
-  if (targetScope === "hub" && URL_REGEX.test(token)) return true;
+  if (URL_REGEX.test(token)) return true;
   return (
     UUID_REGEX.test(token) ||
     SHA256_REGEX.test(token) ||
@@ -192,6 +202,32 @@ export function getLegalComplianceMissingReasons(
     return missing;
   }
 
+  if (draft.subType === "report_act_csam") {
+    if (draft.targetScope === "spoke" && !UUID_REGEX.test(draft.targetSpokeId)) {
+      missing.push(t("dmca_missing_target_spoke", "Target game workspace"));
+    }
+    const repTokens = collectAllLegalTargetIdentifiers(draft);
+    const hasRepUrl = URL_REGEX.test(draft.workUrl.trim());
+    if (repTokens.length === 0 && !hasRepUrl) {
+      missing.push(
+        t(
+          "report_act_missing_target",
+          "Selected {Mod}, UUID / SHA-256 hash, or exact URL"
+        )
+      );
+    }
+    const repLen = draft.workDescription.trim().length;
+    if (repLen < 15) {
+      missing.push(
+        `${t("report_act_missing_desc_len", "Factual report details (15+ chars)")} (${repLen}/15)`
+      );
+    }
+    if (!draft.goodFaithAttested) {
+      missing.push(t("report_act_cb_good_faith_title", "Good-Faith Statutory Report"));
+    }
+    return missing;
+  }
+
   if (!isRealLegalEmail(replyEmail)) {
     missing.push(t("dmca_missing_valid_email", "Valid non-blinded email address"));
   }
@@ -204,11 +240,11 @@ export function getLegalComplianceMissingReasons(
     tokens.length > 0 &&
     tokens.every((tok) => isValidTargetIdentifierToken(tok, draft.targetScope));
 
-  if (draft.subType === "dmca_takedown") {
+  if (draft.subType === "dmca_takedown" || draft.subType === "take_it_down_ncii") {
     if (tokens.length === 0) {
       missing.push(
         draft.targetScope === "spoke"
-          ? t("dmca_missing_target_mod", "Selected {Mod} or manual UUID / SHA-256 hash")
+          ? t("dmca_missing_target_mod_or_url", "Selected {Mod} or Direct URL / SHA-256 hash / UUID")
           : t("dmca_missing_target_url", "Target page URL or content reference")
       );
     } else if (!hasAllValidTokens) {
@@ -250,14 +286,16 @@ export function getLegalComplianceMissingReasons(
   if (!isPlausibleLegalName(draft.fullLegalName)) {
     missing.push(t("dmca_missing_legal_name", "Full first and last legal name"));
   }
-  if (draft.phone.trim().length < 7) {
-    missing.push(t("dmca_missing_phone", "Valid phone number"));
-  }
-  if (!isPlausiblePhysicalAddress(draft.physicalAddress)) {
-    missing.push(t("dmca_missing_address", "Complete physical street address"));
+  if (draft.subType !== "take_it_down_ncii") {
+    if (draft.phone.trim().length < 7) {
+      missing.push(t("dmca_missing_phone", "Valid phone number"));
+    }
+    if (!isPlausiblePhysicalAddress(draft.physicalAddress)) {
+      missing.push(t("dmca_missing_address", "Complete physical street address"));
+    }
   }
 
-  if (draft.subType === "dmca_takedown") {
+  if (draft.subType === "dmca_takedown" || draft.subType === "take_it_down_ncii") {
     if (!draft.goodFaithAttested) {
       missing.push(t("dmca_cb_good_faith_title", "Good-Faith Belief"));
     }
@@ -385,7 +423,21 @@ export function DmcaSubTypeSelector({
         options={[
           {
             id: "dmca_takedown",
-            label: t("dmca_opt_takedown", "DMCA Takedown Notice"),
+            label: t("dmca_opt_takedown", "DMCA Takedown Notice (17 U.S.C. § 512)"),
+          },
+          {
+            id: "take_it_down_ncii",
+            label: t(
+              "take_it_down_opt_removal",
+              "TAKE IT DOWN Act Removal (48h NCII / AI Deepfake)"
+            ),
+          },
+          {
+            id: "report_act_csam",
+            label: t(
+              "report_act_opt_emergency",
+              "Federal REPORT Act Emergency (18 U.S.C. § 2258A Child Safety)"
+            ),
           },
           {
             id: "dmca_counter",
@@ -438,7 +490,11 @@ export function DmcaGuidedComplianceForm({
     activePublicSpokes.find(
       (g) => String(g.id) === String(draft.targetSpokeId)
     ) || null;
-  const minWorkDescChars = draft.subType === "dmca_takedown" ? 15 : 10;
+  const isTargetPickerFlow =
+    draft.subType === "dmca_takedown" ||
+    draft.subType === "take_it_down_ncii" ||
+    draft.subType === "report_act_csam";
+  const minWorkDescChars = isTargetPickerFlow ? 15 : 10;
   const workDescLen = draft.workDescription.trim().length;
   const scopeOptions = [
     {
@@ -522,7 +578,7 @@ export function DmcaGuidedComplianceForm({
 
   useEffect(() => {
     if (
-      draft.subType !== "dmca_takedown" ||
+      !isTargetPickerFlow ||
       draft.targetScope !== "spoke" ||
       !UUID_REGEX.test(draft.targetSpokeId)
     ) {
@@ -561,7 +617,7 @@ export function DmcaGuidedComplianceForm({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [draft.subType, draft.targetScope, draft.targetSpokeId, spokeSearchQuery]);
+  }, [isTargetPickerFlow, draft.targetScope, draft.targetSpokeId, spokeSearchQuery]);
 
   const selectOrToggleTarget = (item: LegalTargetItem) => {
     const exists = draft.selectedTargets.some(
@@ -677,7 +733,51 @@ export function DmcaGuidedComplianceForm({
           )}
         </div>
 
-        {draft.subType === "dmca_counter" && (
+        {draft.subType === "report_act_csam" && (
+        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_34%,transparent)] bg-[color-mix(in_srgb,var(--danger)_7%,transparent)] flex items-start gap-3">
+          <span className="material-symbols-outlined !text-[18px] text-[var(--danger)] shrink-0 mt-0.5">
+            {t("icon_shield_lock", "shield_lock")}
+          </span>
+          <div className="flex flex-col gap-1 no-text-case">
+            <span className="text-xs font-black text-[var(--danger)] no-text-case">
+              {t(
+                "report_act_tier7_banner_title",
+                "Federal REPORT Act (18 U.S.C. § 2258A) • Tier 7 Lockdown & 1-Year NCMEC Preservation"
+              )}
+            </span>
+            <p className="text-xs font-normal text-[var(--subtext)] leading-relaxed m-0 no-text-case">
+              {t(
+                "report_act_tier7_banner_body",
+                "Reports of apparent CSAM, child sexual exploitation, child trafficking, or online enticement of minors immediately quarantine the record at Tier 7, seal a 1-year encrypted forensic & commingled account capsule on Keepers Core for NCMEC CyberTipline submission, and strictly suppress all notifications to the uploader (zero suspect tip-off). Do not download or share illegal material."
+              )}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {draft.subType === "take_it_down_ncii" && (
+        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,transparent)] flex items-start gap-3">
+          <span className="material-symbols-outlined !text-[18px] text-[var(--warning)] shrink-0 mt-0.5">
+            {t("icon_policy", "policy")}
+          </span>
+          <div className="flex flex-col gap-1 no-text-case">
+            <span className="text-xs font-black text-[var(--warning)] no-text-case">
+              {t(
+                "take_it_down_tier2_banner_title",
+                "Federal TAKE IT DOWN Act (Pub. L. 119-12) — Immediate Tier 2 Soft-Hide & 48h Removal"
+              )}
+            </span>
+            <p className="text-xs font-normal text-[var(--subtext)] leading-relaxed m-0 no-text-case">
+              {t(
+                "take_it_down_tier2_banner_body",
+                "Non-consensual intimate depictions and AI digital forgeries are immediately soft-hidden at Tier 2 upon submission, scrubbed across known identical SHA-256 hashes within 48 hours, and protected from victim home-address disclosure."
+              )}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {draft.subType === "dmca_counter" && (
           <UniversalInput
             label={`${t("dmca_original_notice_id_label", "Original Takedown Notice ID (UUID)")} ${draft.targetScope === "spoke" ? "*" : ""}`}
             className="no-text-case font-mono"
@@ -687,7 +787,55 @@ export function DmcaGuidedComplianceForm({
           />
         )}
 
-        {draft.subType === "dmca_takedown" && draft.targetScope === "spoke" ? (
+        {draft.subType === "report_act_csam" && (
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest px-1 leading-tight">
+              {t("report_act_category_label", "Statutory Violation Category")}
+            </label>
+            <CustomDropdown
+              disableTint={true}
+              value={draft.reportCategory || "csam_2258a"}
+              onChange={(vals: string[]) =>
+                onChange({
+                  ...draft,
+                  reportCategory: (vals[0] || "csam_2258a") as ReportActSubCategory,
+                })
+              }
+              options={[
+                {
+                  id: "csam_2258a",
+                  label: t(
+                    "report_act_cat_csam",
+                    "CSAM / Child Sexual Exploitation (18 U.S.C. § 2258A)"
+                  ),
+                },
+                {
+                  id: "child_trafficking",
+                  label: t(
+                    "report_act_cat_trafficking",
+                    "Child Sex Trafficking (REPORT Act / 18 U.S.C. § 1591)"
+                  ),
+                },
+                {
+                  id: "minor_enticement_coercion",
+                  label: t(
+                    "report_act_cat_enticement",
+                    "Online Enticement or Coercion of a Minor (18 U.S.C. § 2422(b))"
+                  ),
+                },
+                {
+                  id: "fosta_sesta",
+                  label: t(
+                    "report_act_cat_fosta",
+                    "Sex Trafficking Facilitation (FOSTA-SESTA / 18 U.S.C. § 2421A)"
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        {isTargetPickerFlow && draft.targetScope === "spoke" ? (
           <div className="flex flex-col gap-2.5">
             {draft.selectedTargets.length > 0 && (
               <div className="flex flex-col gap-2">
@@ -915,20 +1063,20 @@ export function DmcaGuidedComplianceForm({
               {draft.showManualIdentifierInput
                 ? t("dmca_manual_id_hide", "Hide manual identifier entry")
                 : t(
-                    "dmca_manual_id_toggle",
-                    "Can't find an item? Enter a SHA-256 hash or UUID manually"
+                    "dmca_manual_url_id_toggle",
+                    "Can't find an item? Enter a Direct URL, SHA-256 hash, or UUID"
                   )}
             </button>
 
             {draft.showManualIdentifierInput && (
               <UniversalTextArea
-                label={t("dmca_manual_id_label", "Manual UUID, {Blueprint} Code, or SHA-256 Hash")}
+                label={t("dmca_manual_url_id_label", "Direct URL, SHA-256 Hash, UUID, or {Blueprint} Code")}
                 className="no-text-case font-mono min-h-[72px]"
                 value={draft.targetIdentifiersRaw}
                 onChange={(val) => onChange({ ...draft, targetIdentifiersRaw: val })}
                 placeholder={t(
-                  "dmca_manual_id_ph",
-                  "Optional: paste specific UUID(s), {Blueprint} code(s), or 64-character SHA-256 hash(es)..."
+                  "dmca_manual_url_id_ph",
+                  "Paste a direct https:// link, 64-character SHA-256 hash, UUID, or {Blueprint} code..."
                 )}
               />
             )}
@@ -968,7 +1116,11 @@ export function DmcaGuidedComplianceForm({
         title={
           draft.subType === "dmca_takedown"
             ? t("dmca_form_sec_work", "Original Copyrighted Work")
-            : t("dmca_form_sec_removed", "Removed Content & Explanation")
+            : draft.subType === "take_it_down_ncii"
+              ? t("take_it_down_form_sec_work", "Non-Consensual Intimate Depiction / AI Deepfake Details")
+              : draft.subType === "report_act_csam"
+                ? t("report_act_form_sec_details", "Factual Evidence & Context (Do Not Attach Contraband Files)")
+                : t("dmca_form_sec_removed", "Removed Content & Explanation")
         }
         icon={t("icon_description", "description")}
       >
@@ -978,10 +1130,14 @@ export function DmcaGuidedComplianceForm({
               {`${
                 draft.subType === "dmca_takedown"
                   ? t("dmca_work_description_label", "Description of Original Work")
-                  : t(
-                      "dmca_counter_work_desc_label",
-                      "Why Was the Content Removed by Mistake or Misidentification?"
-                    )
+                  : draft.subType === "take_it_down_ncii"
+                    ? t("take_it_down_desc_label", "Identification of Non-Consensual Depiction / Forgery")
+                    : draft.subType === "report_act_csam"
+                      ? t("report_act_desc_label", "Factual Description of Apparent Violation")
+                      : t(
+                          "dmca_counter_work_desc_label",
+                          "Why Was the Content Removed by Mistake or Misidentification?"
+                        )
               } *`}
             </label>
             <span
@@ -1004,22 +1160,38 @@ export function DmcaGuidedComplianceForm({
                     "dmca_work_description_ph",
                     "Describe the original copyrighted work allegedly infringed (minimum 15 characters)..."
                   )
-                : t(
-                    "dmca_counter_work_desc_ph",
-                    "Identify the removed item and explain why removal was a mistake or misidentification..."
-                  )
+                : draft.subType === "take_it_down_ncii"
+                  ? t(
+                      "take_it_down_desc_ph",
+                      "Describe the non-consensual intimate depiction or AI digital forgery and where it appears so staff can locate and scrub all identical copies..."
+                    )
+                  : draft.subType === "report_act_csam"
+                    ? t(
+                        "report_act_desc_ph",
+                        "Provide factual details (record title, external URL path, or context) without uploading or reproducing illegal imagery..."
+                      )
+                    : t(
+                        "dmca_counter_work_desc_ph",
+                        "Identify the removed item and explain why removal was a mistake or misidentification..."
+                      )
             }
           />
         </div>
 
-        {draft.subType === "dmca_takedown" && (
+        {isTargetPickerFlow && (
           <div className="flex flex-col gap-1">
             <UniversalInput
-              label={t("dmca_work_url_opt_label", "Original Work / Reference URL (Optional)")}
+              label={
+                draft.subType === "report_act_csam"
+                  ? t("report_act_url_label", "Exact External / Target URL (Optional if {Mod} selected)")
+                  : draft.subType === "take_it_down_ncii"
+                    ? t("take_it_down_context_url_opt_label", "Direct Link or Context URL (Optional)")
+                    : t("dmca_work_url_opt_label", "Original Work / Reference URL (Optional)")
+              }
               className="no-text-case"
               value={draft.workUrl}
               onChange={(val) => onChange({ ...draft, workUrl: val })}
-              placeholder="https://example.com/original-work"
+              placeholder="https://example.com/..."
             />
             {draft.workUrl.trim().length > 0 && !URL_REGEX.test(draft.workUrl.trim()) && (
               <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
@@ -1033,69 +1205,138 @@ export function DmcaGuidedComplianceForm({
         )}
       </UniversalGroup>
 
-      <UniversalGroup
-        title={t("dmca_form_sec_contact", "Contact Details")}
-        icon={t("icon_badge", "badge")}
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1">
+      {draft.subType !== "report_act_csam" ? (
+        <UniversalGroup
+          title={t("dmca_form_sec_contact", "Contact Details")}
+          icon={t("icon_badge", "badge")}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <UniversalInput
+                label={`${t("dmca_legal_name_label", "Full Legal Name")} *`}
+                value={draft.fullLegalName}
+                onChange={(val) => onChange({ ...draft, fullLegalName: val })}
+                placeholder={t("dmca_legal_name_ph", "Jane Doe")}
+              />
+              {draft.fullLegalName.trim().length > 0 && !isPlausibleLegalName(draft.fullLegalName) && (
+                <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
+                  {t(
+                    "dmca_invalid_legal_name_err",
+                    "Enter your full first and last legal name — aliases, screennames, and handles fail statutory compliance."
+                  )}
+                </span>
+              )}
+            </div>
             <UniversalInput
-              label={`${t("dmca_legal_name_label", "Full Legal Name")} *`}
-              value={draft.fullLegalName}
-              onChange={(val) => onChange({ ...draft, fullLegalName: val })}
-              placeholder={t("dmca_legal_name_ph", "Jane Doe")}
+              label={`${t("dmca_phone_label", "Phone Number")}${draft.subType === "take_it_down_ncii" ? ` (${t("optional", "Optional")})` : " *"}`}
+              className="no-text-case"
+              value={draft.phone}
+              onChange={(val) => onChange({ ...draft, phone: val })}
+              placeholder="+1 (555) 010-9900"
             />
-            {draft.fullLegalName.trim().length > 0 && !isPlausibleLegalName(draft.fullLegalName) && (
-              <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
-                {t(
-                  "dmca_invalid_legal_name_err",
-                  "Enter your full first and last legal name — aliases, screennames, and handles fail 17 U.S.C. § 512(c)(3)."
-                )}
-              </span>
-            )}
           </div>
           <UniversalInput
-            label={`${t("dmca_phone_label", "Phone Number")} *`}
-            className="no-text-case"
-            value={draft.phone}
-            onChange={(val) => onChange({ ...draft, phone: val })}
-            placeholder="+1 (555) 010-9900"
+            label={
+              draft.subType === "take_it_down_ncii"
+                ? t("take_it_down_rep_org_label", "Authorized Representative / Agency (Optional)")
+                : t("dmca_company_agent_label", "Company / Organization (Optional)")
+            }
+            value={draft.companyOrAgent}
+            onChange={(val) => onChange({ ...draft, companyOrAgent: val })}
+            placeholder={
+              draft.subType === "take_it_down_ncii"
+                ? t("take_it_down_rep_org_ph", "Parent, Legal Guardian, or Authorized Representative")
+                : t("dmca_company_agent_ph", "Rights holder or authorized agent")
+            }
           />
-        </div>
-        <UniversalInput
-          label={t("dmca_company_agent_label", "Company / Organization (Optional)")}
-          value={draft.companyOrAgent}
-          onChange={(val) => onChange({ ...draft, companyOrAgent: val })}
-          placeholder={t("dmca_company_agent_ph", "Rights holder or authorized agent")}
-        />
-        <div className="flex flex-col gap-1">
-          <UniversalTextArea
-            label={`${t("dmca_physical_address_label", "Mailing Address")} *`}
-            value={draft.physicalAddress}
-            onChange={(val) => onChange({ ...draft, physicalAddress: val })}
-            className="min-h-[72px] no-text-case"
-            placeholder={t(
-              "dmca_physical_address_ph",
-              "Street address, suite, city, state/province, postal code, and country..."
-            )}
-          />
-          {draft.physicalAddress.trim().length > 0 &&
-            !isPlausiblePhysicalAddress(draft.physicalAddress) && (
-              <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
-                {t(
-                  "dmca_invalid_address_err",
-                  "Enter a complete physical street mailing address (street number, city, and postal code)."
+          {draft.subType !== "take_it_down_ncii" && (
+            <div className="flex flex-col gap-1">
+              <UniversalTextArea
+                label={`${t("dmca_physical_address_label", "Mailing Address")} *`}
+                value={draft.physicalAddress}
+                onChange={(val) => onChange({ ...draft, physicalAddress: val })}
+                className="min-h-[72px] no-text-case"
+                placeholder={t(
+                  "dmca_physical_address_ph",
+                  "Street address, suite, city, state/province, postal code, and country..."
                 )}
-              </span>
-            )}
-        </div>
-      </UniversalGroup>
+              />
+              {draft.physicalAddress.trim().length > 0 &&
+                !isPlausiblePhysicalAddress(draft.physicalAddress) && (
+                  <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
+                    {t(
+                      "dmca_invalid_address_err",
+                      "Enter a complete physical street mailing address (street number, city, and postal code)."
+                    )}
+                  </span>
+                )}
+            </div>
+          )}
+        </UniversalGroup>
+      ) : (
+        <UniversalGroup
+          title={t("report_act_optional_contact_sec", "Reporter Contact (Optional • Never Disclosed to Suspect)")}
+          icon={t("icon_lock", "lock")}
+        >
+          <UniversalInput
+            label={t("report_act_reporter_name_opt", "Reporter Name or Law Enforcement / NGO Agency (Optional)")}
+            value={draft.fullLegalName}
+            onChange={(val) => onChange({ ...draft, fullLegalName: val })}
+            placeholder={t("optional", "Optional")}
+          />
+        </UniversalGroup>
+      )}
 
       <UniversalGroup
         title={t("dmca_form_sec_declarations", "Declarations & Signature")}
         icon={t("icon_verified_user", "verified_user")}
       >
-        {draft.subType === "dmca_takedown" ? (
+        {draft.subType === "report_act_csam" ? (
+          <div className="flex flex-col gap-2.5">
+            <StatutoryCheckboxCard
+              checked={draft.goodFaithAttested}
+              onToggle={() =>
+                onChange({ ...draft, goodFaithAttested: !draft.goodFaithAttested })
+              }
+              title={t("report_act_cb_good_faith_title", "Good-Faith Statutory Report")}
+              label={t(
+                "report_act_cb_good_faith_text",
+                "I am submitting this report in good faith regarding apparent child sexual exploitation/abuse, child trafficking, or minor enticement under 18 U.S.C. § 2258A (REPORT Act)."
+              )}
+            />
+          </div>
+        ) : draft.subType === "take_it_down_ncii" ? (
+          <div className="flex flex-col gap-2.5">
+            <StatutoryCheckboxCard
+              checked={draft.goodFaithAttested}
+              onToggle={() =>
+                onChange({ ...draft, goodFaithAttested: !draft.goodFaithAttested })
+              }
+              title={t("take_it_down_cb_nonconsent_title", "Good-Faith Non-Consent Belief")}
+              label={t(
+                "take_it_down_cb_nonconsent_text",
+                "I have a good-faith belief that the intimate visual depiction or digital forgery identified above depicts me (or the individual I am authorized to represent) and was published without consent (Pub. L. 119-12)."
+              )}
+            />
+            <StatutoryCheckboxCard
+              checked={draft.perjuryAuthorityAttested}
+              onToggle={() =>
+                onChange({
+                  ...draft,
+                  perjuryAuthorityAttested: !draft.perjuryAuthorityAttested,
+                })
+              }
+              title={t(
+                "take_it_down_cb_authority_title",
+                "Accuracy & Identity / Representative Authorization"
+              )}
+              label={t(
+                "take_it_down_cb_authority_text",
+                "I affirm that the information in this removal request is accurate and that I am the depicted individual or an authorized representative acting on their behalf."
+              )}
+            />
+          </div>
+        ) : draft.subType === "dmca_takedown" ? (
           <div className="flex flex-col gap-2.5">
             <StatutoryCheckboxCard
               checked={draft.goodFaithAttested}
@@ -1161,19 +1402,23 @@ export function DmcaGuidedComplianceForm({
           </div>
         )}
 
-        <UniversalInput
-          label={`${t("dmca_electronic_signature_label", "Electronic Signature (Type your Full Legal Name)")} *`}
-          value={draft.electronicSignature}
-          onChange={(val) => onChange({ ...draft, electronicSignature: val })}
-          placeholder={draft.fullLegalName || t("dmca_legal_name_ph", "Jane Doe")}
-        />
-        {draft.electronicSignature.trim() && !signatureMatches && (
-          <span className="text-[11px] font-bold text-[var(--danger)] px-1 no-text-case">
-            {t(
-              "dmca_signature_mismatch_err",
-              "Electronic signature must match your Full Legal Name above."
+        {draft.subType !== "report_act_csam" && (
+          <>
+            <UniversalInput
+              label={`${t("dmca_electronic_signature_label", "Electronic Signature (Type your Full Legal Name)")} *`}
+              value={draft.electronicSignature}
+              onChange={(val) => onChange({ ...draft, electronicSignature: val })}
+              placeholder={draft.fullLegalName || t("dmca_legal_name_ph", "Jane Doe")}
+            />
+            {draft.electronicSignature.trim() && !signatureMatches && (
+              <span className="text-[11px] font-bold text-[var(--danger)] px-1 no-text-case">
+                {t(
+                  "dmca_signature_mismatch_err",
+                  "Electronic signature must match your Full Legal Name above."
+                )}
+              </span>
             )}
-          </span>
+          </>
         )}
       </UniversalGroup>
 

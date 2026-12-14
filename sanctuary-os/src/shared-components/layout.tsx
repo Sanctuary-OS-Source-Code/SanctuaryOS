@@ -566,17 +566,26 @@ export function SidePanel({
       setShouldRender(true);
       setIsAnimatingOut(false);
       setIsAnimatingIn(true);
-      const timer = setTimeout(() => setIsAnimatingIn(false), 500); // Remove animation class after sliding in
+      const timer = setTimeout(() => setIsAnimatingIn(false), 270); // Remove animation class after sliding in
       return () => clearTimeout(timer);
     } else if (shouldRender && !keepMounted) {
       setIsAnimatingOut(true);
       const timer = setTimeout(() => {
         setShouldRender(false);
         setIsAnimatingOut(false);
-      }, 500); // Wait for the 0.5s slide-out animation
+      }, 250); // Wait for the slide-out animation
       return () => clearTimeout(timer);
     }
   }, [isOpen, shouldRender, keepMounted]);
+
+  const isPanelClosed = !isOpen || isAnimatingOut;
+
+  React.useLayoutEffect(() => {
+    window.dispatchEvent(new Event("sa-side-panel-state"));
+    return () => {
+      window.dispatchEvent(new Event("sa-side-panel-state"));
+    };
+  }, [isPanelClosed, shouldRender, passthroughBackdrop]);
 
   if (!shouldRender && !keepMounted) return null;
 
@@ -592,8 +601,6 @@ export function SidePanel({
     depth > 0
       ? Math.max(calculatedPanelZ, parsedPanelZ, finalBackdropZ + 1)
       : parsedPanelZ;
-
-  const isPanelClosed = !isOpen || isAnimatingOut;
 
   const panelContent = (
     <PanelDepthContext.Provider value={depth + 1}>
@@ -622,7 +629,7 @@ export function SidePanel({
             <div className="fixed inset-0 z-[100010] cursor-col-resize" />
           )}
           <div
-            className={`sa-side-panel-backdrop fixed inset-0 z-0 ${depth > 0 || noBackdropDim ? "bg-transparent" : ""} ${isPanelClosed || passthroughBackdrop ? "pointer-events-none" : ""} ${isAnimatingOut ? "animate-out fade-out opacity-0 duration-500" : "animate-in fade-in duration-500"}`}
+            className={`sa-side-panel-backdrop fixed inset-0 z-0 ${depth > 0 || noBackdropDim ? "bg-transparent" : ""} ${isPanelClosed || passthroughBackdrop ? "pointer-events-none" : ""} ${isAnimatingOut ? "animate-out fade-out opacity-0 duration-200" : "animate-in fade-in duration-200"}`}
             style={{
               zIndex: finalBackdropZ,
               pointerEvents: isPanelClosed || passthroughBackdrop ? "none" : "auto",
@@ -703,7 +710,7 @@ export function SidePanel({
 
             {!hideHeader && (
               <div
-                className={`px-4 pt-3.5 pb-2.5 max-md:pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] sm:px-6 sm:pt-4 sm:pb-3 md:px-7 md:pt-5 md:pb-3.5 shrink-0 relative z-30 ${coverImage ? "pt-36 sm:pt-48" : ""} flex flex-row items-center justify-between gap-3 md:gap-5 w-full`}
+                className={`px-3.5 pt-3 pb-2.5 max-md:pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] max-md:border-b max-md:border-[color-mix(in_srgb,var(--text)_10%,transparent)] max-md:bg-[color-mix(in_srgb,var(--glass-drawer-bg,rgba(15,23,42,0.45))_65%,transparent)] sm:px-6 sm:pt-4 sm:pb-3 md:px-7 md:pt-5 md:pb-3.5 shrink-0 relative z-30 ${coverImage ? "pt-36 sm:pt-48" : ""} flex flex-row items-center justify-between gap-2.5 sm:gap-3 md:gap-5 w-full`}
               >
                 {coverImage && (
                   <div className="absolute inset-0 overflow-hidden pointer-events-none z-[-1] rounded-tl-[inherit] rounded-tr-[inherit]">
@@ -758,7 +765,7 @@ export function SidePanel({
               </div>
             ) : (
               <div
-                className={`flex-1 min-h-0 relative z-10 overflow-x-hidden overflow-y-auto custom-scrollbar ${isResizing ? "pointer-events-none select-none overflow-hidden" : ""}`}
+                className={`sa-side-panel-scroll flex-1 min-h-0 relative z-10 overflow-x-hidden overflow-y-auto custom-scrollbar ${isResizing ? "pointer-events-none select-none overflow-hidden" : ""}`}
               >
                 <div
                   className={`min-h-full flex flex-col ${noPadding ? "" : "px-4 pt-3 pb-7 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.75rem)] sm:px-6 sm:pt-4 sm:pb-8 md:px-7 md:pt-5 md:pb-9"}`}

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../envUtils";
 import {
   supabaseAuth,
+  supabasePublicHub,
   supabase,
   isStandaloneFork,
   getReleaseRepoSlug,
@@ -408,7 +409,7 @@ export async function getKeepersPipelineConfig(
       const [broadcastRes, ghReleases] = await Promise.all([
         (async () => {
           try {
-            const client = supabaseAuth || supabase;
+            const client = supabasePublicHub || supabaseAuth || supabase;
             const { data } = await client
               .from("keeper_system_broadcasts")
               .select("*")

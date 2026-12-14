@@ -20,6 +20,8 @@ export function KeeperDocConflictBar({
   hasLocalMdChanges = false,
   localFileName,
   onImportLocalMd,
+  onPushLocalMdLive,
+  isPushingLocalMd = false,
   conflictInfo,
   onLoadLatestFromHub,
   onOverwriteWithMine,
@@ -29,6 +31,8 @@ export function KeeperDocConflictBar({
   hasLocalMdChanges?: boolean;
   localFileName?: string;
   onImportLocalMd?: () => void;
+  onPushLocalMdLive?: () => void;
+  isPushingLocalMd?: boolean;
   conflictInfo?: KeeperDocConflictInfo | null;
   onLoadLatestFromHub?: () => void;
   onOverwriteWithMine?: () => void;
@@ -240,38 +244,54 @@ export function KeeperDocConflictBar({
       )}
 
       {/* 3. Unimported Local Workspace .md Notice */}
-      {hasLocalMdChanges && !conflictInfo && onImportLocalMd && (
-        <div className="glass-panel rounded-2xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
+      {hasLocalMdChanges && !conflictInfo && (onImportLocalMd || onPushLocalMdLive) && (
+        <div className="glass-panel rounded-2xl px-4 py-3 border border-[color-mix(in_srgb,var(--warning)_32%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined !text-[16px] text-[var(--warning)]">
                 {t("icon_description", "description")}
               </span>
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="text-[11px] font-black text-[var(--text)] tracking-tight truncate">
+              <span className="text-[11px] font-black text-[var(--text)] tracking-tight break-words">
                 {t(
                   "keeper_local_md_ahead_title",
                   "Local workspace file ({0}) has unimported edits"
                 ).replace("{0}", localFileName || ".md")}
               </span>
-              <span className="text-[10px] text-[var(--subtext)] opacity-80 truncate">
+              <span className="text-[10px] text-[var(--subtext)] opacity-80 leading-snug">
                 {t(
                   "keeper_local_md_ahead_desc",
-                  "Protected from auto-overwrite. Import into your draft when ready to review and publish."
+                  "Protected from auto-overwrite. Import into your draft or push straight to Keepers Core."
                 )}
               </span>
             </div>
           </div>
 
-          <ActionButton
-            variant="warning"
-            icon={t("icon_upload_file", "upload_file")}
-            onClick={onImportLocalMd}
-            className="!px-3 !py-1.5 !text-[10px] !rounded-xl shrink-0"
-          >
-            {t("keeper_btn_import_local_md", "Import .md to Draft")}
-          </ActionButton>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+            {onImportLocalMd && (
+              <ActionButton
+                variant="glass"
+                icon={t("icon_upload_file", "upload_file")}
+                onClick={onImportLocalMd}
+                disabled={isPushingLocalMd}
+                className="!px-3 !py-1.5 !text-[10px] !rounded-xl flex-1 sm:flex-initial justify-center"
+              >
+                {t("keeper_btn_import_local_md", "Import .md to Draft")}
+              </ActionButton>
+            )}
+            {onPushLocalMdLive && (
+              <ActionButton
+                variant="warning"
+                icon={isPushingLocalMd ? t("icon_sync", "sync") : t("icon_publish", "publish")}
+                onClick={onPushLocalMdLive}
+                disabled={isPushingLocalMd}
+                className="!px-3 !py-1.5 !text-[10px] !rounded-xl flex-1 sm:flex-initial justify-center"
+              >
+                {t("keeper_btn_push_local_md_live", "Push .md Live")}
+              </ActionButton>
+            )}
+          </div>
         </div>
       )}
     </div>

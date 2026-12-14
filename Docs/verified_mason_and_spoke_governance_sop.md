@@ -12,7 +12,7 @@ Sanctuary OS grants **Open Mason Workshop** creator tools (Sandbox, IDE, 3-Tile 
 1. **Zero Government ID Collection:** Sanctuary OS **never collects, stores, or transmits passports, driver's licenses, selfies, or KYC documents**.
 2. **Cryptographic `18+` Attestation:** During Verified Mason application, the applicant executes an explicit signed declaration confirming they are at least **18 years of age** (or age of majority in their jurisdiction) and legally competent to publish mods and link independent third-party supporter accounts under [Terms of Service](../Terms%20of%20Service.md).
 3. **Mandatory Hardware-Backed Security (`Zero-Knowledge Seal`):** Applicant binds at least one **WebAuthn FIDO2 Passkey** (Windows Hello, Apple Touch ID, or YubiKey) or **TOTP authenticator** inside the Security Vault drawer before elevated tokens activate.
-4. **Portfolio & Original Authorship Check:** Spoke **Architect** / **Oversight** officers verify at least **two original public or Scout-verified artifacts**, matching creator URLs / `.sanctuary.manifest.sig` Ed25519 keys where applicable, and zero unresolved Tier `1` DMCA strikes or Tier `6` Malware incidents.
+4. **Portfolio & Original Authorship Check:** Spoke **Architect** / **Oversight** officers verify at least **two original public or Scout-verified artifacts**, matching creator URLs / `.sanctuary.manifest.sig` Ed25519 keys where applicable, and zero unresolved Tier `1` DMCA strikes, Tier `2` TAKE IT DOWN violations, Tier `7` REPORT Act violations, or Tier `8` Malware incidents.
 
 ### `0%`-Cut Creator Economics & Signing Best Practices
 - **Non-Custodial Supporter Links:** Masons connect external Patreon, Ko-fi, GitHub Sponsors, or Stripe/BuyMeACoffee links with **0% Sanctuary cut** (zero payment routing through Keepers Core).
@@ -36,12 +36,12 @@ Because every Partner Spoke community independently owns its Supabase database a
 
 ### A. Planned Succession (Voluntary Handoff)
 1. Existing **Wayfinder** promotes one or more trusted **Oversight** officers or peer creators to `wayfinder` inside the Spoke Identity Matrix (FIDO2 Passkey confirmation required).
-2. Outgoing Wayfinder optionally rotates `spk_gw_*` via **Rotate Gateway Token**, confirms billing ownership of the underlying Supabase project has transferred at the host layer, and demotes their own role cleanly.
+2. Outgoing Wayfinder optionally rotates `spk_gw_*` via **Rotate Gateway Token**, confirms billing ownership of the underlying Supabase project has transferred at the host layer, and demotes their own role cleanly (completing the mandatory **Demotion & Revocation Safeguard** reason & confirmation toggle logged in `audit_logs`).
 
 ### B. Unplanned Abandonment (`60+` Days Inactivity + Unresolved Trigger)
 A Partner Spoke enters **Abandoned Spoke Review** only if **ALL** of the following occur:
 - All listed `wayfinder` and `oversight` accounts show **zero governance activity for `>= 60` consecutive days**; AND
-- Either (i) an unresolved **Tier `1` DMCA notice** breaches the `48h` SLA, (ii) an active **Tier `6` Malware** incident remains unaddressed on the Spoke catalog, or (iii) at least **two** active Spoke **Architects** or `>50` active Citizens petition Keepers Core for continuity.
+- Either (i) an unresolved **Tier `1` DMCA** or **Tier `2` TAKE IT DOWN** notice breaches the `48h` SLA, (ii) an active **Tier `7` REPORT Act** or **Tier `8` Malware** incident remains unaddressed on the Spoke catalog, or (iii) at least **two** active Spoke **Architects** or `>50` active Citizens petition Keepers Core for continuity.
 
 ### Step-by-Step Resolution (Zero Data Seizure)
 1. **7-Day Direct Outreach Notice:** Keepers Core sends formal written notice via registered contacts (`sanctuary_games` metadata + `audit_logs` alert banner) granting **7 calendar days** for an existing Wayfinder to respond.

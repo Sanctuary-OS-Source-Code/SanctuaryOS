@@ -1,5 +1,6 @@
 import React, { useState, Suspense } from 'react';
 import { useLexicon } from '../LexiconContext';
+import { openSanctuaryCodex } from '../side-panels/SanctuaryCodexSidePanel';
 import { useStore } from '../store';
 import { canAccessOversightTab } from '../utils/roleScopes';
 import { ViewHeader, HoverTabDrawer, VerticalTabButton, SidebarFooterButton } from '../shared';
@@ -66,6 +67,12 @@ export default function Oversight({ userRole: _userRole, activeGameSchema: _acti
                 breadcrumb={activeTab !== "command_center" ? activeTab.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ') : undefined}
                 onTitleClick={() => setActiveTab("command_center")}
                 hubActions={[
+                    {
+                        id: "hub_guides_legal",
+                        icon: t("icon_menu_book", "menu_book") || "menu_book",
+                        label: t("codex_panel_title", "Guides & Legal") || "Guides & Legal",
+                        onClick: () => openSanctuaryCodex()
+                    },
                     {
                         id: "hub_verify_hash",
                         icon: t("icon_verified_user", "verified_user") || "verified_user",

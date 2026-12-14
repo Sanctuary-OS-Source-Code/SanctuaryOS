@@ -78,8 +78,20 @@ pub(crate) fn validate_archive_entry_path(raw_name: &str) -> Result<PathBuf, Str
     let mut clean = PathBuf::new();
     for comp in rel_candidate.components() {
         if let std::path::Component::Normal(seg) = comp {
+            let seg_bytes = seg.to_string_lossy().len();
+            if seg_bytes > MAX_SAFE_FILENAME_BYTES {
+                return Err(format!(
+                    "Archive rejected: path component exceeds {}-byte filesystem filename limit ({} bytes).",
+                    MAX_SAFE_FILENAME_BYTES, seg_bytes
+                ));
+            }
             clean.push(seg);
         }
+    }
+    if clean.to_string_lossy().len() > 1024 {
+        return Err(
+            "Archive rejected: relative entry path exceeds 1024-byte safety limit.".to_string(),
+        );
     }
     Ok(clean)
 }

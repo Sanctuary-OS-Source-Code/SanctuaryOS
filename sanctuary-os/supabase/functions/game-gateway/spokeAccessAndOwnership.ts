@@ -7,6 +7,12 @@ import {
   openSpokeEnvelope,
   createSpokeClient,
 } from './cryptoEnvelope.ts'
+export {
+  computeBlindScoutDedupTag,
+  sanitizeScoutWriteRow,
+  stripScoutIdentityFields,
+  bindBlindScoutDedupToWriteRow,
+} from './scoutPrivacy.ts'
 
 export const STAFF_ROLES = ['wayfinder', 'oversight', 'architect', 'senior_architect', 'admin'];
 export const CREATOR_OR_STAFF_ROLES = [...STAFF_ROLES, 'mason'];
@@ -402,7 +408,11 @@ export function assertNoOversizedInlineImageBlobs(table: string, row: any) {
 export function normalizeSpokeTableRow(table: string, row: any) {
   if (!row || typeof row !== 'object') return row;
   assertNoOversizedInlineImageBlobs(table, row);
-  return { ...row };
+  const copy = { ...row };
+  if (String(table || '').trim().toLowerCase() === 'scout_suggestions') {
+    delete copy.submitter_id;
+  }
+  return copy;
 }
 
 function decodeHexBytes(hexStr: string): Uint8Array | null {
@@ -697,11 +707,11 @@ export async function enforceArchitectSubmissionCompliance(
     }
   } else if (cleanTable === 'mods') {
     const tier = Number(row.compliance_tier || 0);
-    if (!Number.isFinite(tier) || tier < 0 || tier >= 6) {
-      throw new Error('Forbidden: Invalid compliance tier.');
+    if (!Number.isFinite(tier) || tier < 0 || tier > 5) {
+      throw new Error('Forbidden: Invalid creator compliance tier.');
     }
     if (tier >= 1 && tier <= 5) {
-      row.compliance_tier = Math.min(5, Math.max(1, Math.round(tier)));
+      row.compliance_tier = Math.min(5, Math.max(2, Math.round(tier)));
       row.status = 'pending';
     }
   } else if (cleanTable === 'mod_versions') {

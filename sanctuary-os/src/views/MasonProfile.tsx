@@ -314,7 +314,7 @@ export default function MasonProfile({
       const { data: postsData } = await supabase
         .from("mason_posts")
         .select(
-          "*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)"
+          "*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(count), views:mason_post_views(count)"
         )
         .eq("mason_id", masonId)
         .order("is_pinned", { ascending: false, nullsFirst: false })
@@ -1361,12 +1361,14 @@ export default function MasonProfile({
               icon={t("icon_verified", "verified")}
               headerColorClass="text-[var(--success)]"
               headerAction={
-                <ActionButton
-                  variant="danger"
-                  icon={t("icon_delete", "delete")}
-                  label={t("supporter_btn_unlink_bridge", "Remove Local Pass")}
-                  onClick={handleRemoveLocalBridge}
-                />
+                <PanelHeaderGroup>
+                  <PanelHeaderButton
+                    variant="danger"
+                    icon={t("icon_delete", "delete")}
+                    tooltip={t("supporter_btn_unlink_bridge", "Remove Local Pass")}
+                    onClick={handleRemoveLocalBridge}
+                  />
+                </PanelHeaderGroup>
               }
             >
               <div className="flex flex-col gap-3">

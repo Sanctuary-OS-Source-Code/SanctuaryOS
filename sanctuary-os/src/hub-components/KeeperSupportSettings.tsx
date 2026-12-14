@@ -39,6 +39,7 @@ interface SupportCategory {
 
 export interface KeeperSupportSettingsProps {
     embedded?: boolean;
+    inSidePanel?: boolean;
     externalSearch?: string;
     statusFilter?: "all" | "active" | "inactive";
     supportDomain?: "spoke" | "platform" | "compliance";
@@ -49,6 +50,7 @@ export interface KeeperSupportSettingsProps {
 
 export default function KeeperSupportSettings({
     embedded = false,
+    inSidePanel = false,
     externalSearch = "",
     statusFilter = "all",
     supportDomain,
@@ -311,13 +313,20 @@ export default function KeeperSupportSettings({
     if (embedded) {
         return (
             <>
-                <HubListGrid
-                    isEmpty={!loading && filteredCategories.length === 0}
-                    emptyIcon={t("icon_category", "category")}
-                    emptyTitle={t("support_no_cats", "No categories found")}
-                >
-                    {filteredCategories.map(renderCategoryCard)}
-                </HubListGrid>
+                {inSidePanel ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+                        {renderCategoryLeadCard()}
+                        {filteredCategories.map(renderCategoryCard)}
+                    </div>
+                ) : (
+                    <HubListGrid
+                        isEmpty={!loading && filteredCategories.length === 0}
+                        emptyIcon={t("icon_category", "category")}
+                        emptyTitle={t("support_no_cats", "No categories found")}
+                    >
+                        {filteredCategories.map(renderCategoryCard)}
+                    </HubListGrid>
+                )}
 
                 <CategoryEditorPanel
                     cat={editingCat}
@@ -497,8 +506,8 @@ function CategoryEditorPanel({ cat, isOpen, onClose, onSaved }: { cat: SupportCa
             icon={t("icon_category", "category")}
             iconColorClass="text-[var(--accent)]"
             widthClass="w-[90vw] md:w-[680px]"
-            backdropZ="z-[100]"
-            panelZ="z-[105]"
+            backdropZ="z-[100060]"
+            panelZ="z-[100061]"
             headerActions={
                 <PanelHeaderGroup>
                     {draft.id && (
@@ -564,7 +573,7 @@ function CategoryEditorPanel({ cat, isOpen, onClose, onSaved }: { cat: SupportCa
                             options={[
                                 { id: "spoke", label: t("keepers_tab_spoke_support", "Spoke Support") },
                                 { id: "platform", label: t("keepers_tab_platform_support", "Platform Support") },
-                                { id: "compliance", label: t("keepers_tab_compliance_contact", "Compliance & Contact") },
+                                { id: "compliance", label: t("keepers_tab_legal_compliance", "Legal & Compliance") },
                             ]}
                         />
                     </div>

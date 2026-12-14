@@ -82,7 +82,17 @@ export default function SASupportSettings({
             supabase.from('sanctuary_support_categories').select('*').order('category_name'),
             supabase.from('sanctuary_telemetry_sources').select('*').order('label')
         ]);
-        if (cats) setCategories(cats);
+        if (cats) {
+            setCategories(
+                cats.map((c: any) => ({
+                    ...c,
+                    ticket_destination:
+                        String(c.ticket_destination || "").toLowerCase() === "senior_architect"
+                            ? "oversight"
+                            : c.ticket_destination,
+                }))
+            );
+        }
         if (sources) setTelemetrySources(sources);
         setLoading(false);
     };

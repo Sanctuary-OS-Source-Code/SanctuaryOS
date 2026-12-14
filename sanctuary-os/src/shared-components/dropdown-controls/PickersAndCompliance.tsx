@@ -226,13 +226,12 @@ export function CustomDatePicker({
                         key={d}
                         type="button"
                         onClick={() => handleSelect(d)}
-                        className={`sa-dropdown-item h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-lg transition-all ${
-                          isSelected
+                        className={`sa-dropdown-item h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-lg transition-all ${isSelected
                             ? "is-selected font-extrabold"
                             : isToday
                               ? "text-[var(--accent)] font-bold"
                               : "font-semibold"
-                        }`}
+                          }`}
                       >
                         {d}
                       </button>
@@ -352,7 +351,7 @@ export function ModSearchDropdown({
           value={
             selectedItem
               ? selectedItem.displayName ||
-                formatDisplayName(selectedItem.name, t, activeGameSchema)
+              formatDisplayName(selectedItem.name, t, activeGameSchema)
               : query
           }
           onChange={(e) => {
@@ -506,25 +505,31 @@ export function CustomComplianceDropdown({
   value,
   onChange,
   minTier = 0,
-  maxTier = 5,
+  maxTier = 6,
+  allowedTiers,
 }: {
   value: number;
   onChange: (val: number) => void;
   minTier?: number;
   maxTier?: number;
+  allowedTiers?: number[];
 }) {
   const { t } = useLexicon();
   const allOptions = [
-    { id: 0, label: t("tier_0_label", "Clean / Public Safe (T0)") || "Clean / Public Safe (Tier 0)" },
-    { id: 1, label: t("tier_1_label", "Legal / DMCA Hold (T1)") || "Legal / DMCA Hold (Tier 1)" },
-    { id: 2, label: t("tier_2_label", "Explicit Content (T2)") || "Explicit Content (Tier 2)" },
-    { id: 3, label: t("tier_3_label", "Illicit / Substance (T3)") || "Illicit / Substance (Tier 3)" },
-    { id: 4, label: t("tier_4_label", "Extreme Violence (T4)") || "Extreme Violence (Tier 4)" },
-    { id: 5, label: t("tier_5_label", "Taboo / Prohibited (T5)") || "Taboo / Prohibited (Tier 5)" },
-    { id: 6, label: t("tier_6_label", "Malware / Security Threat (T6)") || "Malware / Security Threat (Tier 6)" },
+    { id: 0, label: t("tier_0_label", "Clean / Public Safe (T0)") },
+    { id: 1, label: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)") },
+    { id: 2, label: t("tier_2_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T2)") },
+    { id: 3, label: t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)") },
+    { id: 4, label: t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)") },
+    { id: 5, label: t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)") },
+    { id: 6, label: t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)") },
+    { id: 7, label: t("tier_7_report_act_label", "REPORT Act — 18 U.S.C. § 2258A / 1-Yr NCMEC Vault (T7)") },
+    { id: 8, label: t("tier_8_malware_label", "Confirmed Malware / Security Threat (T8)") },
   ];
 
-  const options = allOptions.filter((opt) => opt.id >= minTier && opt.id <= maxTier);
+  const options = Array.isArray(allowedTiers) && allowedTiers.length > 0
+    ? allOptions.filter((opt) => allowedTiers.includes(opt.id))
+    : allOptions.filter((opt) => opt.id >= minTier && opt.id <= maxTier);
 
   return (
     <div className="w-full">

@@ -10,9 +10,14 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 
 | Version | Migration Filename | Summary |
 | --- | --- | --- |
-| `1` | `0001_initial_baseline.sql` | Baseline 61-table Spoke (`schema.sql`) & 28-table Hub (`schema_os.sql`) tracking marker. |
-| `2` | `0002_scale_and_migrations.sql` | Section 10 million-citizen scale primitives (`counter_shards`, statement-level `pwa-web-push` queue batching, advisory-locked staging GC, Spoke-owned wallpaper Storage buckets). |
-| `3` | `0002_compliance_tiers_0_to_6_remapping.sql` / `0003_compliance_tiers_0_to_6_remapping` | Remaps canonical compliance tiers (`0` Clean, `1` Legal/DMCA Hold, `2` Explicit, `3` Illicit, `4` Extreme Violence, `5` Taboo, `6` Malware), updates `purge_flagged_hash_from_blueprints` & `NOT IN (1, 2, 3, 4, 5)` filters, and aligns `get_spoke_schema_version() = 3`. |
+| `1` | `0001_spoke_baseline` (`schema.sql`) | Baseline Spoke (`schema.sql`) & Hub (`schema_os.sql`) tracking marker. |
+| `2` | `0001_spoke_batched_push_sharded_counters_and_storage.sql` | Million-citizen scale primitives (`counter_shards`, statement-level `pwa-web-push` queue batching, advisory-locked staging GC, Spoke-owned wallpaper Storage buckets). |
+| `3` | `0002_compliance_tiers_0_to_6_remapping.sql` | Initial compliance tier remapping (`0` Clean, `1` Legal/DMCA Hold, `2–5` Restricted, `6` Malware) and `purge_flagged_hash_from_blueprints`. |
+| `4` | `0003_spoke_role_scopes_and_ticket_specialists.sql` | Granular `profiles.role_scopes`, multi-staff `sanctuary_tickets.specialist_ids`, RLS-isolated `sanctuary_ticket_internal_notes`, and `relink_spoke_profile_uuid`. |
+| `5` | `0004_spoke_schema_channels_and_test_roles.sql` | Cloud `Live (Stable)` vs. role-gated `Test (Beta)` `sanctuary_schemas.schema_slot` channels (`test_min_role`). |
+| `6` | `0005_compliance_tiers_0_to_7_and_report_act.sql` | Introduces Federal REPORT Act (`18 U.S.C. § 2258A`) lockdown tier and `get_quarantine_lockdown_hashes()` hash-only quarantine feed. |
+| `7` | `0006_compliance_tiers_0_to_8_take_it_down_split.sql` | Canonical **9-Tier Compliance Matrix (`0–8`)** splitting `Tier 1` DMCA (`17 U.S.C. § 512`) and `Tier 2` Federal TAKE IT DOWN Act (`47 U.S.C. § 223a` 48h NCII/Deepfake removal), shifting FCL to `Tiers 3–6`, REPORT Act to `Tier 7`, and Malware to `Tier 8` (`NOT IN (1, 2, 3, 4, 5, 6, 7)`). |
+| `8` | `0007_zero_tattle_scout_queue_privacy.sql` | Permanently drops `scout_suggestions.submitter_id` in favor of Keepers-Core-keyed per-hash blind HMAC deduplication (`dedup_blind_tag`), updates `relink_spoke_profile_uuid`, and adds DB-level `scrub_anonymous_report_identity` triggers. |
 
 ### Zero-Downtime Upgrade Checklist for Wayfinders & Standalone Forks
 1. **Snapshot First:** Create a manual Supabase database backup / point-in-time checkpoint in your Supabase Dashboard before running migrations.

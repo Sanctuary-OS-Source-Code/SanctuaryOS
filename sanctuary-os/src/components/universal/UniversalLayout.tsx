@@ -1,31 +1,247 @@
 import React from 'react';
-import { EmptyState } from '../../shared-components/layout';
+import { EmptyState, PanelHeaderGroup, SidePanelContext } from '../../shared-components/layout';
+import { PanelHeaderButton } from '../../shared-components/buttons';
 import { HoverTooltip } from '../../shared-components/alerts';
 import { VAULT_CHIP_CLASS } from '../../shared-components/constants';
 import { normalizeAllCapsForThemeCase, useLexicon } from '../../LexiconContext';
 
 // ==========================================
-// HUB OVERVIEW LANDING & SECTION (GOLD STANDARD)
+// HUB OVERVIEW LANDING & SECTION (MINI COMMAND SCREEN GOLD STANDARD)
 // ==========================================
+export interface HubOverviewQuickAction {
+  id?: string;
+  icon: string;
+  title: React.ReactNode;
+  subtitle: React.ReactNode;
+  onClick: () => void;
+  isAlert?: boolean;
+  isActive?: boolean;
+  iconColorClass?: string;
+}
+
+export function formatOverviewTabMeta(params: {
+  issueCount: number;
+  fallbackNumber?: string | number;
+  hasDanger?: boolean;
+  t: (k: string, f?: string) => string;
+}): {
+  icon: string;
+  number: string;
+  colorClass?: string;
+} {
+  const { issueCount, fallbackNumber, hasDanger = false, t } = params;
+  if (issueCount > 0) {
+    return {
+      icon: t("icon_notifications_active", "notifications_active"),
+      number: `${issueCount} ${
+        issueCount === 1
+          ? t("issue_singular", "Issue")
+          : t("issues_plural", "Issues")
+      }`,
+      colorClass: hasDanger ? "text-[var(--danger)]" : "text-[var(--warning)]",
+    };
+  }
+  return {
+    icon: t("icon_dashboard", "dashboard"),
+    number:
+      fallbackNumber !== undefined
+        ? String(fallbackNumber)
+        : t("status_healthy", "Healthy"),
+    colorClass:
+      fallbackNumber !== undefined ? undefined : "text-[var(--success)]",
+  };
+}
+
+function flattenRenderableNodes(node: React.ReactNode): React.ReactNode[] {
+  return React.Children.toArray(node).flatMap((child: any) => {
+    if (child === null || child === undefined || typeof child === 'boolean') {
+      return [];
+    }
+    if (React.isValidElement(child) && child.type === React.Fragment) {
+      return flattenRenderableNodes((child.props as any).children);
+    }
+    return [child];
+  });
+}
+
+function OverviewQuickActionButton({
+  icon,
+  title,
+  subtitle,
+  onClick,
+  iconColorClass = '',
+  isActive = false,
+  isAlert = false,
+}: HubOverviewQuickAction) {
+  const resolvedIconColor = isAlert
+    ? 'text-[var(--danger)]'
+    : iconColorClass
+      ? iconColorClass
+      : isActive
+        ? 'text-[var(--success)]'
+        : 'text-[var(--text)] group-hover:text-[var(--accent)]';
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full p-5 glass-panel rounded-2xl transition duration-500 text-left group relative min-h-24 h-auto cursor-pointer ${
+        isActive ? 'sa-card-selected' : ''
+      }`}
+    >
+      <div className="absolute inset-0 rounded-[inherit] opacity-0 group-hover:opacity-100 transition-opacity duration-700 pointer-events-none overflow-hidden bg-radial-[at_0%_0%] from-white/15 to-transparent" />
+      <div className="flex items-center gap-4 h-full relative z-10">
+        <div
+          className={`w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-all duration-500 group-hover:scale-105 ${resolvedIconColor}`}
+        >
+          <span
+            className={`material-symbols-outlined !text-[25px] opacity-85 group-hover:opacity-100 transition-all duration-300 ${
+              isAlert ? 'animate-pulse' : ''
+            }`}
+          >
+            {icon}
+          </span>
+        </div>
+        <div className="flex flex-col gap-1 flex-1 min-w-0 justify-center">
+          <h3
+            className={`text-[11px] font-[900] uppercase tracking-widest leading-snug break-words m-0 transition-colors duration-500 ${
+              isAlert
+                ? 'text-[var(--danger)] group-hover:brightness-125'
+                : 'text-[var(--text)] group-hover:brightness-125'
+            }`}
+          >
+            {title}
+          </h3>
+          <span
+            className={`text-[9px] capitalize font-bold opacity-75 group-hover:opacity-100 transition-opacity duration-500 tracking-widest leading-snug break-words flex items-center gap-2 ${
+              isAlert ? 'text-[var(--danger)]' : 'text-[var(--subtext)]'
+            }`}
+          >
+            {subtitle}
+          </span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
 export interface HubOverviewLandingProps {
   children: React.ReactNode;
   className?: string;
+  needsAttention?: React.ReactNode;
+  needsAttentionTitle?: React.ReactNode;
+  needsAttentionSubtitle?: React.ReactNode;
+  needsAttentionSeverity?: 'warning' | 'danger';
+  needsAttentionGridClassName?: string;
+  quickActions?: HubOverviewQuickAction[];
+  sidebar?: React.ReactNode;
 }
 
-export function HubOverviewLanding({ children, className = "" }: HubOverviewLandingProps) {
-  return (
-    <div className={`grid grid-cols-1 xl:grid-cols-2 gap-10 xl:gap-12 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500 ${className}`}>
+export function HubOverviewLanding({
+  children,
+  className = '',
+  needsAttention,
+  needsAttentionTitle,
+  needsAttentionSubtitle,
+  needsAttentionSeverity = 'warning',
+  needsAttentionGridClassName,
+  quickActions,
+  sidebar,
+}: HubOverviewLandingProps) {
+  const { t } = useLexicon();
+  const isInsideSidePanel = React.useContext(SidePanelContext);
+  const attentionItems = flattenRenderableNodes(needsAttention);
+  const hasQuickRail =
+    !isInsideSidePanel &&
+    (Boolean(sidebar) || Boolean(quickActions && quickActions.length > 0));
+
+  const mainColumn = (
+    <div className="flex-1 flex flex-col gap-10 min-w-0 min-h-0">
+      {attentionItems.length > 0 && (
+        <HubOverviewSection
+          icon={t('icon_notification_important', 'notification_important')}
+          iconColorClass={
+            needsAttentionSeverity === 'danger'
+              ? 'text-[var(--danger)]'
+              : 'text-[var(--warning)]'
+          }
+          title={
+            needsAttentionTitle ||
+            t('spoke_overview_needs_attention', 'Needs Attention')
+          }
+          subtitle={needsAttentionSubtitle}
+          gridClassName={
+            needsAttentionGridClassName ||
+            (isInsideSidePanel
+              ? 'grid grid-cols-1 md:grid-cols-2 gap-4 w-full'
+              : 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full')
+          }
+        >
+          {attentionItems}
+        </HubOverviewSection>
+      )}
       {children}
+    </div>
+  );
+
+  if (!hasQuickRail) {
+    return (
+      <div
+        className={`flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full ${className}`}
+      >
+        {mainColumn}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`flex flex-col lg:flex-row gap-8 xl:gap-10 w-full min-h-0 flex-1 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500 ${className}`}
+    >
+      {mainColumn}
+      <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8">
+        {sidebar ? (
+          sidebar
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-start w-full relative z-10 min-w-0 gap-4">
+              <div className="glass-panel rounded-xl flex items-stretch w-fit min-w-0 max-w-full overflow-hidden">
+                <div className="p-2 pr-3.5 md:p-2.5 md:pr-4 flex items-center gap-3 md:gap-3.5 min-w-0">
+                  <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg flex items-center justify-center shrink-0 glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))]">
+                    <span className="material-symbols-outlined !text-[17px] md:!text-[19px] text-[var(--accent)]">
+                      {t('icon_bolt', 'bolt')}
+                    </span>
+                  </div>
+                  <h2 className="text-sm sm:text-base font-black text-[var(--text)] capitalize tracking-tight leading-snug m-0 whitespace-normal break-words">
+                    {t('command_operations', 'Command Operations')}
+                  </h2>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-col gap-4">
+              {(quickActions || []).map((qa, idx) => (
+                <OverviewQuickActionButton
+                  key={qa.id || `qa-${idx}`}
+                  {...qa}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 export interface HubOverviewSectionProps {
   title: React.ReactNode;
+  subtitle?: React.ReactNode;
   icon?: string;
   iconColorClass?: string;
   badgeCount?: number;
   headerAction?: React.ReactNode;
+  onJump?: () => void;
+  jumpTooltip?: string;
   isEmpty?: boolean;
   emptyIcon?: string;
   emptyTitle?: string;
@@ -38,48 +254,97 @@ export interface HubOverviewSectionProps {
 
 export function HubOverviewSection({
   title,
+  subtitle,
   icon,
-  iconColorClass = "text-[var(--accent)]",
+  iconColorClass = 'text-[var(--accent)]',
   headerAction,
+  onJump,
+  jumpTooltip,
   isEmpty = false,
   emptyIcon,
   emptyTitle,
   emptySubtitle,
   emptyState,
-  gridClassName = "grid grid-cols-1 md:grid-cols-2 gap-6",
-  className = "",
-  children
+  gridClassName,
+  className = '',
+  children,
 }: HubOverviewSectionProps) {
   const { t } = useLexicon();
-  const resolvedIcon = icon === undefined ? t("icon_schedule", "schedule") : icon;
-  const resolvedEmptyIcon = emptyIcon ?? t("icon_inventory_2", "inventory_2");
+  const isInsideSidePanel = React.useContext(SidePanelContext);
+  const resolvedIcon = icon === undefined ? t('icon_schedule', 'schedule') : icon;
+  const resolvedEmptyIcon = emptyIcon ?? t('icon_inventory_2', 'inventory_2');
+  const resolvedGridClass =
+    gridClassName ||
+    (isInsideSidePanel
+      ? 'grid grid-cols-1 md:grid-cols-2 gap-4 w-full'
+      : 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full');
+
+  const resolvedHeaderAction =
+    headerAction ||
+    (onJump ? (
+      <PanelHeaderGroup>
+        <PanelHeaderButton
+          icon={t('icon_arrow_forward', 'arrow_forward')}
+          tooltip={
+            jumpTooltip || (typeof title === 'string' ? title : t('open', 'Open'))
+          }
+          onClick={onJump}
+        />
+      </PanelHeaderGroup>
+    ) : undefined);
+
   return (
-    <div className={`flex flex-col gap-4 ${className}`}>
+    <div className={`flex flex-col gap-4 w-full ${className}`}>
       <div className="flex items-center justify-start gap-4 w-full min-w-0">
         <div className="glass-panel rounded-xl flex items-stretch w-fit min-w-0 max-w-full overflow-hidden">
           <div className="p-2 pr-3.5 md:p-2.5 md:pr-4 flex items-center gap-3 md:gap-3.5 min-w-0">
             {resolvedIcon && (
               <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] flex items-center justify-center shrink-0">
-                <span className={`material-symbols-outlined !text-[17px] md:!text-[19px] opacity-90 ${iconColorClass}`}>{resolvedIcon}</span>
+                <span
+                  className={`material-symbols-outlined !text-[17px] md:!text-[19px] opacity-90 ${iconColorClass}`}
+                >
+                  {resolvedIcon}
+                </span>
               </div>
             )}
-            <h2 className="text-sm sm:text-base font-black text-[var(--text)] capitalize tracking-tight leading-snug min-w-0 max-w-full m-0 whitespace-normal break-words">
-              {title}
-            </h2>
+            <div className="flex flex-col gap-0.5 items-start justify-center text-left min-w-0 max-w-full">
+              <h2
+                onClick={onJump}
+                className={`text-sm sm:text-base font-black text-[var(--text)] capitalize tracking-tight leading-snug min-w-0 max-w-full m-0 whitespace-normal break-words ${
+                  onJump
+                    ? 'cursor-pointer hover:text-[var(--accent)] transition-colors'
+                    : ''
+                }`}
+              >
+                {title}
+              </h2>
+              {subtitle && (
+                <p className="font-medium tracking-wide text-[10px] opacity-80 m-0 text-[var(--subtext)] leading-snug break-words max-w-full">
+                  {subtitle}
+                </p>
+              )}
+            </div>
           </div>
-          {headerAction && (
+          {resolvedHeaderAction && (
             <div className="flex items-stretch self-stretch shrink-0 border-l border-[color-mix(in_srgb,var(--text)_8%,transparent)] divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-              {headerAction}
+              {resolvedHeaderAction}
             </div>
           )}
         </div>
       </div>
       {isEmpty ? (
-        emptyState ? <>{emptyState}</> : <EmptyState icon={resolvedEmptyIcon} title={emptyTitle} subtitle={emptySubtitle} className="py-8" />
+        emptyState ? (
+          <>{emptyState}</>
+        ) : (
+          <EmptyState
+            icon={resolvedEmptyIcon}
+            title={emptyTitle}
+            subtitle={emptySubtitle}
+            className="py-8"
+          />
+        )
       ) : (
-        <div className={gridClassName}>
-          {children}
-        </div>
+        <div className={resolvedGridClass}>{children}</div>
       )}
     </div>
   );
@@ -499,8 +764,8 @@ export function UniversalGroup({
       className={`glass-panel ![background-image:none] rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0 relative ${delayClass} ${className}`}
     >
       {heading && (
-        <div className="px-4 min-h-[52px] border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
-          <div className="py-2.5 sm:py-3 flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="px-3.5 sm:px-4 min-h-[52px] border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 sm:py-0">
+          <div className="py-1 sm:py-3 flex items-center gap-2.5 min-w-[min(100%,14rem)] flex-1">
             {icon && (
               <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined !text-[15px]">
@@ -524,13 +789,13 @@ export function UniversalGroup({
             )}
           </div>
           {resolvedHeaderAction && (
-            <div className="ml-auto flex flex-wrap items-center self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)]:border-l [&:has(.sa-panel-header-group)]:border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+            <div className="max-sm:w-full sm:ml-auto flex flex-wrap items-center justify-start sm:justify-end self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:!w-auto [&:has(.sa-panel-header-group)]:ml-auto [&:has(.sa-panel-header-group)]:-mr-3.5 sm:[&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)]:border-l [&:has(.sa-panel-header-group)]:border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
               {resolvedHeaderAction}
             </div>
           )}
         </div>
       )}
-      <div className={`p-4 ${innerClassName}`}>{children}</div>
+      <div className={`p-3.5 sm:p-4 ${innerClassName}`}>{children}</div>
     </div>
   );
 }

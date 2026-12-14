@@ -12,7 +12,13 @@ import {
   extractPostImage, getSafeEditorMarkdown, PanelHeaderGroup, PanelHeaderButton, LinkAssetSidePanel,
   SidePanelHeroCard, UniversalGroup
 } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import MasonPostCard from "./mason/MasonPostCard";
 import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
@@ -583,7 +589,12 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       const searchMatch = p.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (p.message || p.content)?.toLowerCase().includes(searchTerm.toLowerCase());
       const audienceMatch = filterAudience === "All" || (p.target_audience && p.target_audience.includes(filterAudience));
-      const categoryMatch = filterCategory === "All" || p.category === filterCategory || ((filterCategory === "Info" || filterCategory === "Information") && (p.category === "Info" || p.category === "Information"));
+      const categoryMatch =
+        filterCategory === "All" ||
+        p.category === filterCategory ||
+        (filterCategory === "Alert" && String(p.category || "").toLowerCase().includes("alert")) ||
+        ((filterCategory === "Info" || filterCategory === "Information") &&
+          (p.category === "Info" || p.category === "Information"));
       const statusMatch = filterStatus === "All" || filterStatus === "overview" || (filterStatus === "Active" ? p.is_active !== false : p.is_active === false);
       return searchMatch && audienceMatch && categoryMatch && statusMatch;
     });
@@ -639,29 +650,163 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
     );
   };
 
+  const activePosts = useMemo(() => posts.filter((p) => p.is_active !== false), [posts]);
+  const inactivePosts = useMemo(() => posts.filter((p) => p.is_active === false), [posts]);
+  const alertPosts = useMemo(
+    () => activePosts.filter((p) => isPostPinned(p) || String(p.category || "").toLowerCase().includes("alert")),
+    [activePosts]
+  );
+  const urgentAlertPosts = useMemo(
+    () => activePosts.filter((p) => isPostPinned(p)),
+    [activePosts]
+  );
+  const hasUnsavedNewDraft = Boolean(
+    wayfinderDrafts["new"] && !wayfinderDrafts["new"]?.builderSchema
+  );
+  const unsavedPostDrafts = useMemo(
+    () =>
+      posts.filter((p) =>
+        Boolean(wayfinderDrafts[p.id] && !wayfinderDrafts[p.id]?.builderSchema)
+      ),
+    [posts, draftKeysStr, wayfinderDrafts]
+  );
+
+  const overviewIssuePosts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: any[] = [];
+    for (const p of [...urgentAlertPosts, ...unsavedPostDrafts]) {
+      if (p?.id && !seen.has(String(p.id))) {
+        seen.add(String(p.id));
+        list.push(p);
+      }
+    }
+    return list;
+  }, [urgentAlertPosts, unsavedPostDrafts]);
+
+  const overviewIssueCount =
+    overviewIssuePosts.length + (hasUnsavedNewDraft ? 1 : 0);
+
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber: posts.length,
+    hasDanger: urgentAlertPosts.length > 0,
+    t,
+  });
+
   const renderLanding = () => {
-    const activePosts = posts.filter(p => p.is_active !== false);
-    const inactivePosts = posts.filter(p => p.is_active === false);
+    const attentionCards: React.ReactNode[] = [];
+    if (hasUnsavedNewDraft) {
+      attentionCards.push(
+        <React.Fragment key="draft-new-lead">
+          {renderNewDispatchLeadCard()}
+        </React.Fragment>
+      );
+    }
+    for (const p of overviewIssuePosts) {
+      if (attentionCards.length >= 3) break;
+      attentionCards.push(renderPostCard(p));
+    }
+
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "new_dispatch",
+        icon: t("icon_add_circle", "add_circle"),
+        iconColorClass: hasUnsavedNewDraft
+          ? "text-[var(--warning)]"
+          : "text-[var(--accent)]",
+        title: hasUnsavedNewDraft
+          ? t("action_unsaved_draft", "Resume Draft")
+          : t("post_broadcast", "New {Dispatch}"),
+        subtitle: t("composing_broadcast", "Create New {Dispatch}"),
+        onClick: () => openEditor(),
+      },
+      {
+        id: "active_broadcasts",
+        icon: t("icon_sensors", "sensors"),
+        iconColorClass: "text-[var(--success)]",
+        title: t("dispatch_qa_active", "Active Broadcasts"),
+        subtitle: `${activePosts.length} ${t("status_active", "Active")}`,
+        onClick: () => {
+          setFilterCategory("All");
+          setFilterStatus("Active");
+        },
+      },
+      {
+        id: "alerts_feed",
+        icon: t("icon_campaign", "campaign"),
+        iconColorClass:
+          urgentAlertPosts.length > 0
+            ? "text-[var(--danger)]"
+            : "text-[var(--warning)]",
+        isAlert: urgentAlertPosts.length > 0,
+        title: t("dispatch_qa_alerts", "System Alerts"),
+        subtitle: `${alertPosts.length} ${t("category_alert", "Alert")}`,
+        onClick: () => {
+          setFilterCategory("Alert");
+          setFilterStatus("Active");
+        },
+      },
+      {
+        id: "drafts_archive",
+        icon: t("icon_inventory_2", "inventory_2"),
+        iconColorClass: "text-[var(--warning)]",
+        title: t("dispatch_qa_archive", "Drafts & Archive"),
+        subtitle: `${inactivePosts.length} ${t("tab_inactive", "Inactive")}`,
+        onClick: () => {
+          setFilterCategory("All");
+          setFilterStatus("Inactive");
+        },
+      },
+    ];
+
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSeverity={
+          urgentAlertPosts.length > 0 ? "danger" : "warning"
+        }
+        needsAttentionSubtitle={t(
+          "dispatch_attention_subtitle",
+          "Active urgent global alerts and unsaved {dispatch} drafts requiring attention."
+        )}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
           icon={t("icon_check_circle", "check_circle")}
           iconColorClass="text-[var(--success)]"
-          title={t("status_active", "Active Dispatches")}
+          title={t("dispatch_active_section", "Active {Dispatches}")}
+          subtitle={t(
+            "dispatch_active_section_sub",
+            "Live broadcasts, announcements, and alerts currently visible across the network."
+          )}
+          onJump={() => {
+            setFilterCategory("All");
+            setFilterStatus("Active");
+          }}
+          jumpTooltip={t("status_active", "Active")}
           isEmpty={false}
         >
           {renderNewDispatchLeadCard()}
-          {activePosts.slice(0, 3).map(renderPostCard)}
+          {activePosts.slice(0, 2).map(renderPostCard)}
         </HubOverviewSection>
         <HubOverviewSection
           icon={t("icon_cancel", "cancel")}
           iconColorClass="text-[var(--warning)]"
-          title={t("tab_inactive", "Inactive Dispatches")}
+          title={t("dispatch_inactive_section", "Drafts & Archived {Dispatches}")}
+          subtitle={t(
+            "dispatch_inactive_section_sub",
+            "Unpublished {dispatches} and retired broadcasts hidden from active feeds."
+          )}
+          onJump={() => {
+            setFilterCategory("All");
+            setFilterStatus("Inactive");
+          }}
+          jumpTooltip={t("tab_inactive", "Inactive")}
           isEmpty={inactivePosts.length === 0}
           emptyIcon={t("icon_cell_tower", "cell_tower")}
           emptyTitle={t("no_transmissions", "No {Dispatches} Found")}
         >
-          {inactivePosts.slice(0, 4).map(renderPostCard)}
+          {inactivePosts.slice(0, 3).map(renderPostCard)}
         </HubOverviewSection>
       </HubOverviewLanding>
     );
@@ -679,9 +824,15 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
       searchPlaceholder={t("mason_search_placeholder", "Search {dispatches}...")}
       hideSearch={filterStatus === 'overview'}
       tabs={[
-        { id: "overview", label: t("overview", "Overview"), icon: t("icon_dashboard", "dashboard"), number: posts.length.toString() },
-        { id: "Active", label: t("status_active", "Active"), icon: t("icon_check_circle", "check_circle"), number: posts.filter(p => p.is_active !== false).length.toString() },
-        { id: "Inactive", label: t("tab_inactive", "Inactive"), icon: t("icon_cancel", "cancel"), number: posts.filter(p => p.is_active === false).length.toString() }
+        {
+          id: "overview",
+          label: t("overview", "Overview"),
+          icon: overviewTabMeta.icon,
+          number: overviewTabMeta.number,
+          colorClass: overviewTabMeta.colorClass,
+        },
+        { id: "Active", label: t("status_active", "Active"), icon: t("icon_check_circle", "check_circle"), number: activePosts.length.toString() },
+        { id: "Inactive", label: t("tab_inactive", "Inactive"), icon: t("icon_cancel", "cancel"), number: inactivePosts.length.toString() }
       ]}
       activeTab={filterStatus}
       onTabChange={setFilterStatus as any}

@@ -18,6 +18,8 @@ interface SchemaLexiconGuideSidePanelProps {
   isOpen: boolean;
   onClose: () => void;
   initialMode?: StudioGuideMode;
+  embedded?: boolean;
+  hideModeSwitcher?: boolean;
 }
 
 type SchemaGuideTab = "identity_paths" | "routing_ext" | "load_lab" | "rules_capsule";
@@ -90,6 +92,8 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
   isOpen,
   onClose,
   initialMode = "schema",
+  embedded = false,
+  hideModeSwitcher = false,
 }) => {
   const { t } = useLexicon();
   const [mode, setMode] = useState<StudioGuideMode>(initialMode);
@@ -732,44 +736,32 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
     },
   ];
 
-  return (
-    <SidePanel
-      isOpen={isOpen}
-      onClose={onClose}
-      title={
-        isSchema
-          ? t("schema_guide_title", "Master Schema Studio Guide")
-          : t("lexicon_guide_title", "{Lexicon} & Terminology Studio Guide")
-      }
-      subtitle={
-        isSchema
-          ? t("schema_guide_subtitle", "Multi-Game Engine Blueprint & Field-by-Field Reference")
-          : t("lexicon_guide_subtitle", "Dynamic {Glossary} Tokens, Field Reference & Pack Authoring")
-      }
-      icon={t(isSchema ? "icon_schema" : "icon_translate", isSchema ? "schema" : "translate")}
-      widthClass="w-[92vw] max-w-[1040px]"
-      backdropZ="z-[70000]"
-      panelZ="z-[70001]"
-      headerActions={
-        <PanelHeaderGroup>
-          <PanelHeaderButton
+  const bodyContent = (
+    <div className="flex flex-col gap-5 pb-10">
+      {embedded && !hideModeSwitcher && (
+        <SidePanelFilterBar className="grid-cols-2 gap-3">
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
             icon={t("icon_data_object", "data_object")}
-            onClick={() => setMode("schema")}
+            label={t("tab_schemas", "Master Schemas")}
+            value={t("schema_guide_btn", "Schema Guide")}
             isActive={isSchema}
-            tooltip={t("schema_guide_btn", "Schema Guide")}
+            onClick={() => setMode("schema")}
           />
-          <PanelHeaderButton
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
             icon={t("icon_translate", "translate")}
-            onClick={() => setMode("lexicon")}
+            label={t("term_lexicons", "{Lexicons}")}
+            value={t("lexicon_guide_btn", "{Lexicon} Guide")}
             isActive={!isSchema}
-            tooltip={t("lexicon_guide_btn", "{Lexicon} Guide")}
+            onClick={() => setMode("lexicon")}
           />
-        </PanelHeaderGroup>
-      }
-    >
-      <div className="flex flex-col gap-5 pb-10">
-        {/* Hero Card */}
-        <SidePanelHeroCard
+        </SidePanelFilterBar>
+      )}
+      {/* Hero Card */}
+      <SidePanelHeroCard
           icon={t(isSchema ? "icon_hub" : "icon_auto_awesome", isSchema ? "hub" : "auto_awesome")}
           overline={
             isSchema
@@ -1059,6 +1051,48 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
           </div>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return bodyContent;
+  }
+
+  return (
+    <SidePanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={
+        isSchema
+          ? t("schema_guide_title", "Master Schema Studio Guide")
+          : t("lexicon_guide_title", "{Lexicon} & Terminology Studio Guide")
+      }
+      subtitle={
+        isSchema
+          ? t("schema_guide_subtitle", "Multi-Game Engine Blueprint & Field-by-Field Reference")
+          : t("lexicon_guide_subtitle", "Dynamic {Glossary} Tokens, Field Reference & Pack Authoring")
+      }
+      icon={t(isSchema ? "icon_schema" : "icon_translate", isSchema ? "schema" : "translate")}
+      widthClass="w-[92vw] max-w-[1040px]"
+      backdropZ="z-[70000]"
+      panelZ="z-[70001]"
+      headerActions={
+        <PanelHeaderGroup>
+          <PanelHeaderButton
+            icon={t("icon_data_object", "data_object")}
+            onClick={() => setMode("schema")}
+            isActive={isSchema}
+            tooltip={t("schema_guide_btn", "Schema Guide")}
+          />
+          <PanelHeaderButton
+            icon={t("icon_translate", "translate")}
+            onClick={() => setMode("lexicon")}
+            isActive={!isSchema}
+            tooltip={t("lexicon_guide_btn", "{Lexicon} Guide")}
+          />
+        </PanelHeaderGroup>
+      }
+    >
+      {bodyContent}
     </SidePanel>
   );
 };

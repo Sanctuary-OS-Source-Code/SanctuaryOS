@@ -56,10 +56,10 @@ serve(async (req) => {
       const localRes = requireRemoteRevocationCheck
         ? { verified: false, user: null, shouldFallbackRemote: true }
         : await verifySupabaseJwtLocally({
-            token,
-            supabaseUrl,
-            jwtSecret: supabaseJwtSecret,
-          })
+          token,
+          supabaseUrl,
+          jwtSecret: supabaseJwtSecret,
+        })
       if (localRes.verified && localRes.user) {
         user = localRes.user
       } else if (localRes.shouldFallbackRemote) {
@@ -122,6 +122,8 @@ serve(async (req) => {
       'keeper_push_spoke_dmca_alert',
       'keeper_record_spoke_infraction',
       'keeper_update_spoke_infraction',
+      'keeper_list_report_act_preservations',
+      'keeper_update_report_act_preservation',
       'get_spoke_credential_status',
       'sever_spoke_cord',
     ])
@@ -279,7 +281,7 @@ serve(async (req) => {
     const isCallerBanned = Boolean(hubIsBanned || callerSpokeProfile?.is_banned)
 
     if (STAFF_ROLES.includes(callerSpokeRole)) {
-      syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, v_user_id, callerSpokeRole).catch(() => {})
+      syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, v_user_id, callerSpokeRole).catch(() => { })
     }
 
     if ((effectiveStage === 'hidden' || game.is_active === false) && hubRole !== 'keeper' && callerSpokeRole !== 'wayfinder') {
@@ -306,6 +308,9 @@ serve(async (req) => {
       action === 'spoke_query_batch' ||
       action === 'list_spoke_infractions' ||
       action === 'list_spoke_dmca_notices' ||
+      action === 'list_mason_dmca_notices' ||
+      action === 'list_mason_compliance_flags' ||
+      action === 'list_spoke_compliance_appeals' ||
       (action === 'spoke_query' && (!payload?.operation || payload.operation === 'select'))
     if (!isSpokeReadQuery) {
       await assertServerPasskeyClearance({

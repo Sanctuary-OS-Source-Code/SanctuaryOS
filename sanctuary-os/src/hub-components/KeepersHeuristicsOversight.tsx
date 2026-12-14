@@ -2,7 +2,12 @@ import { useState, useEffect, useMemo } from "react";
 import { supabase, supabaseAuth, isStandaloneFork } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+} from "../components/layouts/ElevatedHubLayout";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
@@ -688,35 +693,137 @@ export default function KeepersHeuristicsOversight() {
     />
   );
 
+  const pendingManifestGroups = useMemo(
+    () => groupedManifests.filter((g) => g.status === "pending"),
+    [groupedManifests]
+  );
+
+  const disabledCriticalSigs = useMemo(
+    () =>
+      signatures.filter(
+        (s) =>
+          s.enabled === false &&
+          ["malware", "critical", "high"].includes(
+            String(s.severity || "malware").toLowerCase()
+          )
+      ),
+    [signatures]
+  );
+
+  const overviewIssueCount =
+    pendingManifestGroups.length + disabledCriticalSigs.length;
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber: signatures.length + groupedManifests.length,
+    hasDanger: pendingManifestGroups.length > 0,
+    t,
+  });
+
   const renderLanding = () => (
-    <HubOverviewLanding>
+    <HubOverviewLanding
+      needsAttention={[
+        ...pendingManifestGroups.map(renderManifestCard),
+        ...disabledCriticalSigs.map(renderCard),
+      ].slice(0, 3)}
+      needsAttentionSeverity={
+        pendingManifestGroups.length > 0 ? "danger" : "warning"
+      }
+      needsAttentionSubtitle={t(
+        "keepers_heuristics_attention_sub",
+        "Escalated Partner Spoke threat reports and disabled critical Core OS rules."
+      )}
+      quickActions={[
+        {
+          id: "qa_add_global_rule",
+          icon: t("icon_add_circle", "add_circle"),
+          iconColorClass: "text-[var(--warning)]",
+          title: t("keepers_qa_add_global_rule", "Add Global Heuristic Rule"),
+          subtitle: t(
+            "heuristic_core_lead_desc",
+            "Register a global Core OS bytecode or archive heuristic signature."
+          ),
+          onClick: openNewEditor,
+        },
+        {
+          id: "qa_global_threat_ledger",
+          icon: t("icon_fingerprint", "fingerprint"),
+          iconColorClass: "text-[var(--accent)]",
+          title: t(
+            "keepers_qa_global_threat_ledger",
+            "Global Threat Hash Ledger"
+          ),
+          subtitle: `${groupedManifests.length} ${t(
+            "tab_malware_logs",
+            "Manifests"
+          )} • ${activeSigs.length} ${t("comp_enabled", "Enabled")}`,
+          onClick: () => {
+            setManifestSpokeFilter("ALL");
+            setManifestStatusFilter("ALL");
+            setActiveTab("manifests");
+          },
+        },
+        {
+          id: "qa_escalated_threat_reports",
+          icon: t("icon_threat_intelligence", "threat_intelligence"),
+          iconColorClass: "text-[var(--danger)]",
+          isAlert: pendingManifestGroups.length > 0,
+          title: t(
+            "keepers_qa_escalated_threats",
+            "Escalated Threat Reports"
+          ),
+          subtitle: `${pendingManifestGroups.length} ${t("pending", "Pending")}`,
+          onClick: () => {
+            setManifestSpokeFilter("ALL");
+            setManifestStatusFilter("pending");
+            setActiveTab("manifests");
+          },
+        },
+      ]}
+    >
       <HubOverviewSection
         title={t("recent_core_heuristics", "Active Core Heuristics")}
+        subtitle={t(
+          "keepers_heuristics_subtitle",
+          "System-Wide Elevated Threat Definitions"
+        )}
         icon={t("icon_shield_lock", "shield_lock")}
         iconColorClass="text-[var(--danger)]"
+        onJump={() => setActiveTab("active")}
+        jumpTooltip={t("comp_enabled", "Enabled")}
         isEmpty={false}
         emptyIcon={t("icon_shield_lock", "shield_lock")}
         emptyTitle={t("comp_no_alerts", "No Active Signatures")}
-        gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
       >
         {renderAddHeuristicLeadCard()}
-        {activeSigs.slice(0, 3).map(renderCard)}
+        {activeSigs.slice(0, 2).map(renderCard)}
       </HubOverviewSection>
 
       <HubOverviewSection
         title={t("keepers_ecosystem_manifests", "Ecosystem Threat Manifests")}
+        subtitle={t(
+          "keepers_ecosystem_manifests_sub",
+          "Aggregated SHA-256 threat detections and quarantine telemetry across Partner Spokes."
+        )}
         icon={t("icon_threat_intelligence", "threat_intelligence")}
         iconColorClass="text-[var(--warning)]"
+        onJump={() => {
+          setManifestStatusFilter("ALL");
+          setActiveTab("manifests");
+        }}
+        jumpTooltip={t("tab_malware_logs", "Manifests")}
         isEmpty={groupedManifests.length === 0}
-        emptyIcon={manifestsLoading ? t("icon_sync", "sync") : t("icon_verified_user", "verified_user")}
+        emptyIcon={
+          manifestsLoading
+            ? t("icon_sync", "sync")
+            : t("icon_verified_user", "verified_user")
+        }
         emptyTitle={
           manifestsLoading
             ? t("malware_scanning_reports", "Scanning Threat Reports...")
             : manifestsError || t("malware_empty_state", "No Malware Reports Found.")
         }
-        gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
       >
-        {groupedManifests.slice(0, 6).map(renderManifestCard)}
+        {groupedManifests.slice(0, 3).map(renderManifestCard)}
       </HubOverviewSection>
     </HubOverviewLanding>
   );
@@ -861,9 +968,7 @@ export default function KeepersHeuristicsOversight() {
           {
             id: "LANDING",
             label: t("overview", "Overview"),
-            icon: t("icon_dashboard", "dashboard"),
-            number: (signatures.length + groupedManifests.length).toString(),
-            colorClass: "text-[var(--accent)]",
+            ...overviewMeta,
           },
           {
             id: "active",

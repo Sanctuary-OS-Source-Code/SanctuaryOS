@@ -53,6 +53,7 @@ const KeepersCore = lazyWithRetry(() => import("../../views/KeepersCore"));
 const UpdateSidePanel = lazyWithRetry(() => import("../../side-panels/UpdateSidePanel").then((m) => ({ default: m.UpdateSidePanel })));
 const NexusUpdatesSidePanel = lazyWithRetry(() => import("../../side-panels/NexusUpdatesSidePanel").then((m) => ({ default: m.NexusUpdatesSidePanel })));
 const SupporterCelebrationSidePanel = lazyWithRetry(() => import("../../side-panels/SupporterCelebrationSidePanel").then((m) => ({ default: m.SupporterCelebrationSidePanel })));
+const SanctuaryCodexSidePanel = lazyWithRetry(() => import("../../side-panels/SanctuaryCodexSidePanel").then((m) => ({ default: m.SanctuaryCodexSidePanel })));
 const CitizensWorkbench = lazyWithRetry(() => import("../../views/CitizensWorkbench"));
 
 export function AppMainViewportRouter({
@@ -64,7 +65,6 @@ export function AppMainViewportRouter({
   restoreGameBackup,
   fetchBackups,
   deleteBackup,
-  subtitleIndex,
   getBackupSignature,
   backupProgress,
   userRole,
@@ -960,7 +960,6 @@ export function AppMainViewportRouter({
 export function AppGlobalOverlays({
   view,
   setView,
-  subtitleIndex,
   isGlobalConfigLoaded,
   t,
   currentTheme,
@@ -968,7 +967,7 @@ export function AppGlobalOverlays({
   const status = useStore((s) => s.status);
   return (
     <>
-      {!isDesktop() && <MobileBottomNav view={view} setView={setView} subtitleIndex={subtitleIndex} />}
+      {!isDesktop() && <MobileBottomNav view={view} setView={setView} />}
 
       {!isGlobalConfigLoaded && (() => {
         const portalRoot =
@@ -1088,6 +1087,9 @@ export function AppGlobalOverlays({
         );
       })()}
       <CompanionPasskeyHandshakeApprover />
+      <Suspense fallback={null}>
+        <SanctuaryCodexSidePanel />
+      </Suspense>
 
       {/* 
         Global SVG Noise Texture (Top Level)

@@ -6,10 +6,16 @@ import { useStore } from "../../store";
 import { useModalStore } from "../../store/modalStore";
 import {
   SidePanel, EmptyState, LinkAssetSidePanel, PanelHeaderGroup, PanelHeaderButton,
-  extractPostImage, getSafeEditorMarkdown, SidePanelPillToggle, UniversalGroup
+  extractPostImage, getSafeEditorMarkdown, SidePanelPillToggle, UniversalGroup, VAULT_CHIP_CLASS
 } from "../../shared";
-import { HubOverviewSection } from "../../components/universal/UniversalLayout";
-import { ElevatedHubLayout } from "../../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+} from "../../components/layouts/ElevatedHubLayout";
+import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
+import { UniversalCard } from "../../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../../components/BlueprintPatchReadiness";
 import MasonPostCard from "./MasonPostCard";
 import MasonPostViewer from "../../side-panels/MasonPostViewer";
@@ -478,40 +484,223 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
     />
   );
 
+  const activePosts = useMemo(
+    () => posts.filter((p) => p.is_active !== false),
+    [posts]
+  );
+  const inactivePosts = useMemo(
+    () => posts.filter((p) => p.is_active === false),
+    [posts]
+  );
+
+  const validDraftEntries = useMemo(() => {
+    if (!masonHubDrafts) return [];
+    return Object.entries(masonHubDrafts).filter(
+      ([, d]: [string, any]) =>
+        d &&
+        Number(d._draftVersion || 0) >= 4 &&
+        (Boolean(d.title?.trim()) || Boolean(d.content?.trim()))
+    );
+  }, [masonHubDrafts]);
+
+  const hasNewDraft = useMemo(
+    () => validDraftEntries.some(([id]) => id === "new"),
+    [validDraftEntries]
+  );
+
+  const draftEditIdSet = useMemo(
+    () =>
+      new Set(
+        validDraftEntries
+          .filter(([id]) => id !== "new")
+          .map(([id]) => id)
+      ),
+    [validDraftEntries]
+  );
+
+  const isPostFlagged = (p: any) =>
+    Boolean(p?.is_flagged || p?.has_pending_flag || p?.status === "flagged");
+
+  const attentionPosts = useMemo(
+    () =>
+      posts
+        .filter(
+          (p) => isPostFlagged(p) || draftEditIdSet.has(p.id) || p.is_active === false
+        )
+        .sort(
+          (a, b) =>
+            Number(isPostFlagged(b)) - Number(isPostFlagged(a)) ||
+            Number(draftEditIdSet.has(b.id)) - Number(draftEditIdSet.has(a.id))
+        ),
+    [posts, draftEditIdSet]
+  );
+
+  const totalDispatchIssues = (hasNewDraft ? 1 : 0) + attentionPosts.length;
+  const hasDispatchDanger = useMemo(
+    () => posts.some((p) => isPostFlagged(p)),
+    [posts]
+  );
+
   const renderLanding = () => {
-    const recentPosts = posts.slice(0, 3);
-    const draftSet = new Set(draftKeysStr.split(','));
+    const draftSet = new Set(draftKeysStr.split(",").filter(Boolean));
+    const newDraftObj = hasNewDraft ? (masonHubDrafts as any)?.new : null;
+
+    const attentionCards: React.ReactNode[] = [
+      ...(newDraftObj
+        ? [
+            <UniversalCard
+              key="attn_new_draft"
+              layout="vertical"
+              icon={t("icon_edit_note", "edit_note")}
+              title={
+                newDraftObj.title?.trim() ||
+                t("mason_untitled_dispatch_draft", "Untitled {Dispatch} Draft")
+              }
+              subtitle={t("ide_unsaved_files", "Unsaved Changes")}
+              onClick={() => openEditor()}
+              className="border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
+              imageOverlay={
+                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                  <div className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                      {t("icon_edit_note", "edit_note")}
+                    </span>
+                    <span>{t("btn_draft", "Draft")}</span>
+                  </div>
+                </div>
+              }
+              badges={
+                <div className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t("icon_cell_tower", "cell_tower")}
+                  </span>
+                  <span>{t("tab_posts", "{Dispatches}")}</span>
+                </div>
+              }
+              footer={
+                <div className="flex items-center justify-between w-full text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                  <span className="text-[var(--warning)]">
+                    {t("unsaved_changes", "Unsaved")}
+                  </span>
+                  <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1">
+                    {t("edit", "Edit")} <span className="text-base leading-none">&rarr;</span>
+                  </span>
+                </div>
+              }
+            >
+              <p className="text-xs text-[var(--subtext)] opacity-80 leading-relaxed line-clamp-2">
+                {newDraftObj.description?.trim() ||
+                  newDraftObj.content?.trim() ||
+                  t("mason_draft_continue_desc", "Click to continue editing and publish this {dispatch}.")}
+              </p>
+            </UniversalCard>,
+          ]
+        : []),
+      ...attentionPosts.slice(0, newDraftObj ? 2 : 3).map((post, index) => (
+        <MasonPostCard
+          key={`attn_post_${post.id}`}
+          layout="vertical"
+          post={post}
+          index={index}
+          onPostClick={openEditor}
+          onToggleLike={() => {}}
+          hasUnsavedEdits={draftSet.has(post.id)}
+        />
+      )),
+    ];
+
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "qa-new-dispatch",
+        icon: t("icon_add_circle", "add_circle"),
+        title: t("post_broadcast", "New {Dispatch}"),
+        subtitle: hasNewDraft
+          ? t("mason_qa_resume_draft_sub", "Resume unsaved {dispatch} draft")
+          : t("mason_qa_new_dispatch_sub", "Compose a new subscriber broadcast"),
+        onClick: () => openEditor(),
+        iconColorClass: "text-[var(--accent)]",
+      },
+      {
+        id: "qa-live-dispatches",
+        icon: t("icon_check_circle", "check_circle"),
+        title: t("mason_qa_live_dispatches_title", "Live {Dispatches}"),
+        subtitle: `${activePosts.length} ${t("tab_active", "Active")}`,
+        onClick: () => setActiveTab("active"),
+        iconColorClass: "text-[var(--success)]",
+      },
+      {
+        id: "qa-draft-dispatches",
+        icon: t("icon_edit_document", "edit_document"),
+        title: t("mason_qa_view_drafts_title", "Drafts & Hidden"),
+        subtitle: `${inactivePosts.length + (hasNewDraft ? 1 : 0)} ${t("tab_posts", "{Dispatches}")}`,
+        onClick: () => {
+          if (hasNewDraft && inactivePosts.length === 0) openEditor();
+          else setActiveTab("inactive");
+        },
+        iconColorClass: totalDispatchIssues > 0 ? "text-[var(--warning)]" : undefined,
+      },
+    ];
 
     return (
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSubtitle={t(
+          "mason_posts_attention_sub",
+          "Unpublished local drafts and hidden or flagged {dispatches}"
+        )}
+        needsAttentionSeverity={hasDispatchDanger ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
           title={t("title_recent_posts", "Recent {Dispatches}")}
-          icon={t("icon_history", "history")}
+          subtitle={t("mason_broadcasts_sub", "Platform Advisories & Creator Updates")}
+          icon={t("icon_cell_tower", "cell_tower")}
+          iconColorClass="text-[var(--accent)]"
+          onJump={() => setActiveTab("active")}
+          jumpTooltip={t("tab_active", "Active")}
           isEmpty={false}
-          gridClassName="grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-6"
         >
           {renderNewDispatchLeadCard()}
-          {recentPosts.map((post, index) => (
-            <div key={post.id} className="w-full">
-              <MasonPostCard layout="vertical"
-                post={post}
-                index={index}
-                onPostClick={openEditor}
-                onToggleLike={() => { }}
-                hasUnsavedEdits={draftSet.has(post.id)}
-              />
-            </div>
+          {activePosts.slice(0, 2).map((post, index) => (
+            <MasonPostCard
+              key={post.id}
+              layout="vertical"
+              post={post}
+              index={index}
+              onPostClick={openEditor}
+              onToggleLike={() => {}}
+              hasUnsavedEdits={draftSet.has(post.id)}
+            />
           ))}
         </HubOverviewSection>
 
         <HubOverviewSection
-          title={t("title_recent_replies", "Recent Replies")}
-          icon={t("icon_forum", "forum")}
-          isEmpty={true}
-          emptyIcon={t("icon_forum", "forum")}
-          emptyTitle={t("no_replies", "No recent replies")}
-        />
-      </div>
+          title={t("mason_inactive_dispatches_title", "Hidden & Draft {Dispatches}")}
+          subtitle={t(
+            "mason_inactive_dispatches_sub",
+            "Unpublished or archived {dispatches} hidden from your public feed"
+          )}
+          icon={t("icon_visibility_off", "visibility_off")}
+          iconColorClass="text-[var(--subtext)]"
+          onJump={() => setActiveTab("inactive")}
+          jumpTooltip={t("tab_inactive", "Inactive")}
+          isEmpty={inactivePosts.length === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("mason_no_inactive_dispatches", "No hidden {dispatches}")}
+        >
+          {inactivePosts.slice(0, 3).map((post, index) => (
+            <MasonPostCard
+              key={post.id}
+              layout="vertical"
+              post={post}
+              index={index}
+              onPostClick={openEditor}
+              onToggleLike={() => {}}
+              hasUnsavedEdits={draftSet.has(post.id)}
+            />
+          ))}
+        </HubOverviewSection>
+      </HubOverviewLanding>
     );
   };
 
@@ -519,19 +708,24 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard")
+      ...formatOverviewTabMeta({
+        issueCount: totalDispatchIssues,
+        fallbackNumber: posts.length,
+        hasDanger: hasDispatchDanger,
+        t,
+      }),
     },
     {
       id: "active",
       label: t("tab_active", "Active"),
       icon: t("icon_check_circle", "check_circle"),
-      number: posts.filter(p => p.is_active !== false).length.toString()
+      number: activePosts.length.toString()
     },
     {
       id: "inactive",
       label: t("tab_inactive", "Inactive"),
       icon: t("icon_cancel", "cancel"),
-      number: posts.filter(p => p.is_active === false).length.toString()
+      number: inactivePosts.length.toString()
     }
   ];
 

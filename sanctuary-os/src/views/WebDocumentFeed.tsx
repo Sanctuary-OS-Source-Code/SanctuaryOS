@@ -420,7 +420,7 @@ export default function WebDocumentFeed({
               directivesMap.master_protocols?.summary ||
               t(
                 "sd_card_proto_desc",
-                "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–6 (including Spoke-routed Legal/DMCA Tier 1 & Tier 6 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
+                "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–8 (Tier 1 DMCA, Tier 2 TAKE IT DOWN 48h, Tiers 3–6 FCL, Tier 7 REPORT Act, Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
               )
           ),
           icon: t("icon_policy", "policy"),
@@ -555,7 +555,7 @@ export default function WebDocumentFeed({
       directivesMap.master_protocols?.summary ||
       t(
         "sd_card_proto_desc",
-        "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–6 (including Spoke-routed Legal/DMCA Tier 1 & Tier 6 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
+        "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–8 (Tier 1 DMCA, Tier 2 TAKE IT DOWN 48h, Tiers 3–6 FCL, Tier 7 REPORT Act, Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
       ),
     "protocol clearance matrix governance security compliance"
   );
@@ -624,12 +624,12 @@ export default function WebDocumentFeed({
       },
       {
         id: "dmca_ownership_sop",
-        title: t("sd_wp_dmca_sop_title", "DMCA Safe Harbor & Ownership Dispute SOP (Tier 1)"),
+        title: t("sd_wp_dmca_sop_title", "DMCA Safe Harbor (Tier 1) & TAKE IT DOWN (Tier 2) SOP"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
-        subtitle: t("sd_wp_dmca_sop_sub", "Spoke-Routed § 512 Fulfillment & Core Audit Log"),
+        subtitle: t("sd_wp_dmca_sop_sub", "Spoke-Routed § 512 / 48h NCII Fulfillment & Core Audit Log"),
         summary: t(
           "sd_wp_dmca_sop_desc",
-          "Covers Tier 1 Legal/DMCA hold suppression, automated Partner Spoke forwarding under the 48h SLA, Keepers Core dmca_compliance_notices logging, and 10–14 business day counter-notices."
+          "Covers Tier 1 DMCA Safe Harbor & Tier 2 48h TAKE IT DOWN suppression, automated Partner Spoke forwarding under the 48h SLA, Hour-36 auto-purge safeguards, Keepers Core dmca_compliance_notices logging, and 10–14 business day counter-notices."
         ),
         icon: t("icon_gavel", "gavel"),
         content: docDmcaSop,
@@ -638,7 +638,7 @@ export default function WebDocumentFeed({
         id: "moderation_appeals_sop",
         title: t("sd_wp_appeals_sop_title", "Moderation Appeals & False-Positive Quarantine SOP"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
-        subtitle: t("sd_wp_appeals_sop_sub", "Tiers 1–5 Review & Tier 6 Heuristic Remediation"),
+        subtitle: t("sd_wp_appeals_sop_sub", "Tiers 1–6 Review & Tier 8 Heuristic Remediation"),
         summary: t(
           "sd_wp_appeals_sop_desc",
           "Step-by-step due-process escalation ladder (Architect, Oversight, Wayfinder, Keepers Core) for contested compliance flags and Bytecode Hound false-positive quarantines."
@@ -1015,7 +1015,7 @@ export default function WebDocumentFeed({
                 directivesMap.master_protocols?.summary ||
                 t(
                   "sd_card_proto_desc",
-                  "Interactive directory of all 30 Sanctuary OS operational protocols across 4 domains, Florida Compliance Tiers 0–5, Bytecode Hound Core + Spoke Heuristic Antivirus rules, and the 6-Tier Role Clearance Hierarchy."
+                  "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–8 (Tier 1 DMCA, Tier 2 TAKE IT DOWN 48h, Tiers 3–6 FCL, Tier 7 REPORT Act, Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
                 )
             )}
           </p>

@@ -57,7 +57,7 @@ export default function MarkdownRenderer({
         components={{
           h1: ({ node, ...props }) => (
             <h1
-              className={`text-3xl font-black capitalize tracking-tighter mt-6 mb-4 ${
+              className={`no-text-case text-2xl sm:text-3xl font-black tracking-tight mt-6 mb-3.5 leading-snug ${
                 isAlert ? "text-[var(--danger)]" : "text-[var(--text)]"
               }`}
               {...props}
@@ -65,24 +65,26 @@ export default function MarkdownRenderer({
           ),
           h2: ({ node, ...props }) => (
             <h2
-              className="text-2xl font-black capitalize tracking-tight mt-5 mb-3 text-[var(--text)]"
+              className="no-text-case text-lg sm:text-xl font-black tracking-tight mt-6 first:mt-1 mb-2.5 pb-2 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--text)] leading-snug"
               {...props}
             />
           ),
           h3: ({ node, ...props }) => (
             <h3
-              className="text-xl font-bold capitalize tracking-widest mt-4 mb-2 text-[var(--text)] opacity-90"
+              className="no-text-case text-[15px] sm:text-base font-extrabold tracking-tight mt-4 mb-1.5 text-[var(--text)] leading-snug"
               {...props}
             />
           ),
-          p: ({ node, ...props }) => <p className="mb-4 last:mb-0" {...props} />,
+          p: ({ node, ...props }) => (
+            <p className="mb-3.5 last:mb-0 text-[13.5px] sm:text-sm leading-relaxed text-[var(--text)]/90" {...props} />
+          ),
           ul: ({ node, ...props }) => (
-            <ul className="list-disc pl-5 mb-4 space-y-1" {...props} />
+            <ul className="list-disc pl-5 mb-4 space-y-2 text-[13.5px] sm:text-sm leading-relaxed" {...props} />
           ),
           ol: ({ node, ...props }) => (
-            <ol className="list-decimal pl-5 mb-4 space-y-1" {...props} />
+            <ol className="list-decimal pl-5 mb-4 space-y-2 text-[13.5px] sm:text-sm leading-relaxed" {...props} />
           ),
-          li: ({ node, ...props }) => <li className="pl-1" {...props} />,
+          li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
           blockquote: ({ node, ...props }) => (
             <blockquote
               className="border-l-4 border-[color-mix(in_srgb,var(--text)_25%,transparent)] pl-4 py-1 my-4 bg-[color-mix(in_srgb,var(--text)_5%,transparent)] rounded-r-lg italic opacity-80"

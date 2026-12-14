@@ -38,7 +38,7 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
 - **Universal Master Schema (27 Presets) (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.
 - **Deck Overdrive (Complete):** Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS {Chameleon} Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.
-- **Code-Switch (7,700+ Keys) (Complete):** Lexicon Engine V2 with automated 7,700+-key Standard English extraction (7,730 keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
+- **Code-Switch (8,500+ Keys) (Complete):** Lexicon Engine V2 with automated 8,500+-key Standard English extraction (`8,590` keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
 - **The Highlander Rule (Complete):** Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on {Vault} cards and Dossiers so rival {mods} never vanish silently.
 - **Echo Suppressor (Complete):** Zero-PII AES-256-GCM cross-device notification deduplication and per-Spoke alert muting across Windows, Steam Deck, and Mobile PWA, paired with 7-Domain {Settings} and the Per-Space {Chameleons} & {Lexicons} Matrix.
 - **Crash Autopsy (Complete):** Citizen-facing {Lab} Known Error showcase (Corrupted / Unstable / Unrelated) backed by SQLite <10ms exception correlation, Architect-pinned public.known_exception_rules, and instant crash-log paste decoding.
@@ -49,7 +49,7 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **Live-Wire Diff (Complete):** Lossless TOML/YAML/JSONC round-trip config preservation capturing live in-game .cfg/.ini/.json/.toml/.yaml/.xml edits intercepted by the Rust Config Watcher as [In-Game Engine Edit] snapshots.
 - **Ironclad Gauntlet (Complete):** CI-enforced Vitest + Cargo Test regression gauntlet (18+ Vitest suites & 90+ Rust tests across Load Order, Rosetta, Anarchy, CNSA 1.0 Crypto/Uplink, External Spokes, Wayfinder Alert Pipeline, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).
 - **Cloud-Sync Folder Sentinel (Complete):** Detects active OneDrive, Dropbox, iCloud Drive, and Google Drive sync locks on {Vault}, Staging, and target game directories before symlink/hardlink projection can corrupt data.
-- **Differential VFS, Scale Architecture & Compliance Tiers 0–6 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 31 Hub tables with versioned migrations, CNSA 1.0 ECDH P-384 Cross-Device Sign-In, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
+- **Differential VFS, Scale Architecture & Compliance Tiers 0–8 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (`v1..v8`), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (`0–8`: Tier 1 DMCA + § 512(g) Counter-Notice, Tier 2 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tiers 3–6 FCL + Mason Appeals, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
 
 ## PHASE 13 (V5.8) • OCTOBER 2026: Schema Forge, Bytecode Hound & Sovereign Covenants
 **Status:** `COMPLETED` | **Focus:** `Schema Forge • Lexicon Codex • Bytecode Hound • Edge Direct Push • Sovereign Covenants`
@@ -103,12 +103,12 @@ Launched the isolated Dev Sandbox & 'Sync to Network' creator pipeline, visual d
 ## PHASE 9 • MAY 8 – MAY 9, 2026: Infrastructure Finalization, Laboratory Diagnostics & Command Hubs
 **Status:** `COMPLETED` | **Focus:** `Proving Grounds Simulation, macOS Universal Pipeline & Command Hubs`
 
-Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–6.
+Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–8.
 
 - **Live Proving Grounds & macOS Pipeline (Complete):** Real-time crash log monitoring with 1-click conflict rule pushing in the Homestead Lab, plus signed macOS Universal (.dmg) GitHub Actions builds.
 - **Five Elevated Command Hubs (Complete):** Dedicated ElevatedHubLayout command centers for {Mason} Workshop, Architect Console, Oversight Command, Wayfinder Operations, and Keepers Core.
 - **Claimable Support Desk Ticket Dossiers (Complete):** Interactive ticket dossiers equipped with PII-scrubbed crash logs, response macros, and cross-tier escalation between Architects and Oversight.
-- **Compliance Tiers 0–6 Matrix (Complete):** Automated public feed scrubbing and Cloud {Blueprint} hash purge triggers protecting public discovery while preserving local {Vault} freedom.
+- **Compliance Tiers 0–8 Matrix (Complete):** Automated public feed scrubbing and Cloud {Blueprint} hash purge triggers protecting public discovery while preserving local {Vault} freedom.
 
 ## PHASE 8 • MAY 7 – MAY 8, 2026: Standardized Lexicons, Dynamic Engine Recognition & DEFCON Shield
 **Status:** `COMPLETED` | **Focus:** `Rust Rip Protocol, Auto-Sanitization Launch & DEFCON 1 Shield`
@@ -118,7 +118,7 @@ Engineered the Rust 'Rip Protocol' for dynamic engine version recognition, Auto-
 - **Rust 'Rip Protocol' & Auto-Sanitization (Complete):** Dynamic engine version recognition parsing config files and PE headers in Rust, plus pre-launch purging of stale crash logs and volatile cache files.
 - **Global Comm-Link Broadcast Feed (Complete):** Real-time community feed supporting WYSIWYG/Markdown dispatches, multi-level threaded replies, and dedicated Discover & Following tabs.
 - **DEFCON 1 Pre-Patch Network Shield (Complete):** Real-time network listener that intercepts game launches during breaking engine patches to prompt an emergency {Backups} backup.
-- **Tier 6 Malware Scanner & Secure Shred (Complete):** Byte-level heuristic malware scanner, {Citizen}-signed zero-fill Secure Shredding, and the offline-toggleable Nuclear Override.
+- **Tier 8 Malware Scanner & Secure Shred (Complete):** Byte-level heuristic malware scanner, {Citizen}-signed zero-fill Secure Shredding, and the offline-toggleable Nuclear Override.
 
 ## PHASE 7 • MAY 6, 2026: Core Architecture, {Backups} Compression & Windows MSI Pipeline
 **Status:** `COMPLETED` | **Focus:** `Nested {Vault} Taxonomy, 78 GB → 24 GB Engine Compression & Automated MSI Builds`
@@ -195,7 +195,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
   "slug": "phase_roadmap",
   "_schemaVersion": 88,
   "title": "Engineering Phase Roadmap (Phase 16 → Phase 1)",
-  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.15 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.",
+  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.16 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.",
   "tabs": [
     {
       "id": "all",
@@ -216,30 +216,34 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_16_m1",
               "icon": "verified_user",
-              "roadmapStatus": "planned",
               "title": "Reproducible Multi-OS Code Signing & Notarization",
-              "desc": "Production Windows Authenticode EV / Azure Trusted Signing, notarized Apple Universal .dmg binaries, and GPG-signed Linux AppImage/DEB releases with build provenance attestations."
+              "desc": "Production Windows Authenticode EV / Azure Trusted Signing, notarized Apple Universal .dmg binaries, and GPG-signed Linux AppImage/DEB releases with build provenance attestations.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_16_m2",
               "icon": "security",
-              "roadmapStatus": "planned",
               "title": "External Cryptography & VFS Security Audit",
-              "desc": "Independent third-party verification of Split-Custody HKDF-SHA256 / AES-256-GCM envelopes, Ed25519 manifests, WebAuthn FIDO2 gates, and Rust extraction/path-traversal sandboxing."
+              "desc": "Independent third-party verification of Split-Custody HKDF-SHA256 / AES-256-GCM envelopes, Ed25519 manifests, WebAuthn FIDO2 gates, and Rust extraction/path-traversal sandboxing.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_16_m3",
               "icon": "gavel",
-              "roadmapStatus": "planned",
               "title": "Partner Spoke SLA & Succession Automation",
-              "desc": "In-hub UI tooling for 48h Spoke DMCA compliance logs, automated Abandoned Spoke / Wayfinder Succession handoffs, and zero-downtime spoke schema migrations."
+              "desc": "In-hub UI tooling for 48h Spoke DMCA compliance logs, automated Abandoned Spoke / Wayfinder Succession handoffs, and zero-downtime spoke schema migrations.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_16_m4",
               "icon": "public",
-              "roadmapStatus": "planned",
               "title": "Global Lexicon Registry & V1.0 Stability Freeze",
-              "desc": "Public community translation pack index, frozen v1.0 sanctuary_schemas contract, and production multi-region Core Hub Federation SLA guarantees."
+              "desc": "Public community translation pack index, frozen v1.0 sanctuary_schemas contract, and production multi-region Core Hub Federation SLA guarantees.",
+              "pending": false,
+              "roadmapStatus": "planned"
             }
           ]
         },
@@ -256,30 +260,34 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_15_m1",
               "icon": "sports_esports",
-              "roadmapStatus": "planned",
               "title": "27-Preset Real-Game End-to-End Soak Suite",
-              "desc": "Cross-platform storefront verification (Steam, GOG, Epic, Xbox Store, Proton) testing real binary version ripping, hardlink/junction deployment, and runtime Overwrite capture."
+              "desc": "Cross-platform storefront verification (Steam, GOG, Epic, Xbox Store, Proton) testing real binary version ripping, hardlink/junction deployment, and runtime Overwrite capture.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_15_m2",
               "icon": "local_fire_department",
-              "roadmapStatus": "planned",
               "title": "Patch Fire Drill & Groundhog Bisect Polish",
-              "desc": "Automated pre-patch dry-run staging simulation and interactive 1-click binary search mod isolation sweeps inside Homestead Lab."
+              "desc": "Automated pre-patch dry-run staging simulation and interactive 1-click binary search mod isolation sweeps inside Homestead Lab.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_15_m3",
               "icon": "tune",
-              "roadmapStatus": "planned",
               "title": "Granular Opt-In Cloud Mirroring Controls",
-              "desc": "Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads."
+              "desc": "Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads.",
+              "pending": false,
+              "roadmapStatus": "planned"
             },
             {
               "id": "phase_15_m4",
               "icon": "speed",
-              "roadmapStatus": "planned",
               "title": "In-Hub Spoke Migrator & 60 FPS Scale Budgets",
-              "desc": "Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets."
+              "desc": "Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets.",
+              "pending": false,
+              "roadmapStatus": "planned"
             }
           ]
         },
@@ -287,7 +295,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
           "id": "phase_14",
           "icon": "science",
           "overline": "Phase 14 (V0.6.0-Dev.15) • November 2026 — Active Era",
-          "badge": "Active Phase",
+          "badge": "In Progress",
           "title": "Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive",
           "footerMeta": "Creator Airlock • Quartermaster • Zero-Copy Exodus • Rosetta Protocol • Save Doctor • 27 Presets • Differential VFS",
           "desc": "Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, The Quartermaster guided package wizard, Zero-Copy Exodus MO2/Vortex migration, The Rosetta Protocol modlist translation + lockfile hydration, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (7,300+ strings), Crash Autopsy, Conflict Radar 2.0 (multi-engine binary TOCs + LOOT), Differential Rayon VFS, Million-Citizen Cloud Scale, and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.",
@@ -298,35 +306,40 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
               "icon": "check_circle",
               "title": "Creator Airlock",
               "desc": "Launches external authoring, asset-editing, and modding tools inside a Save-Airgapped Homestead session with automatic post-exit save restoration—physically isolating primary saves during edits (distinct from the in-app Open Mason Workshop).",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m2",
               "icon": "check_circle",
               "title": "The Quartermaster",
               "desc": "Intercepts multi-variant .fomod (ModuleConfig.xml UTF-8/UTF-16LE, <gameDependency>/<fommDependency>) and BAIN archives on drop or download via a Guided Package Installer drawer with 1-click reconfiguration.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m3",
               "icon": "check_circle",
               "title": "Zero-Copy Exodus",
               "desc": "Zero-reinstall out-of-tree migration via Blueprints -> Migrate External Manager or Cartographer setup: auto-detects MO2, Vortex, and staging directories, screens with ByteHound, absorbs files via OS hardlinks, and reconstructs Blueprint profiles.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m4",
               "icon": "check_circle",
               "title": "The Rosetta Protocol & Lockfile Hydration",
               "desc": "Cross-platform modlist translator compiling .mrpack, CurseForge manifest.json, Nexus collection.json, and .wabbajack archives alongside 1-click parallel .sanctuary-blueprint.lock.json hydration and BSDiff/xdelta binary patching.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m5",
               "icon": "check_circle",
               "title": "Save Doctor",
-              "desc": "Pairs save activity with the deployed Blueprint DNA manifest (Vault/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json) and warns before launch if switching Blueprints removed artifacts required by existing saves.",
-              "pending": false
+              "desc": "Pairs save activity with the deployed Blueprint DNA manifest (Vault/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json), isolates per-Blueprint co-save slots outside live user-data folders via BlueprintSaveLockSidePanel with 1-click Save-Locked Fire Drill Clones, and warns before launch if switching Blueprints removed artifacts required by existing saves.",
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m6",
@@ -348,99 +361,113 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
               "id": "phase_14_m8",
               "icon": "check_circle",
               "title": "Universal Master Schema (27 Presets)",
-              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.",
-              "pending": false
+              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.",
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m9",
               "icon": "check_circle",
               "title": "Deck Overdrive",
               "desc": "Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS Chameleon Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m10",
               "icon": "check_circle",
-              "title": "Code-Switch (7,400+ Keys)",
-              "desc": "Lexicon Engine V2 with automated 7,400+-key Standard English extraction (7,409 keys), Sparse Delta Override packs, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with Glossary placeholder masking.",
-              "pending": false
+              "title": "Code-Switch (8,500+ Keys)",
+              "desc": "Lexicon Engine V2 with automated 8,500+-key Standard English extraction (8,590 keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with Glossary placeholder masking.",
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m11",
               "icon": "check_circle",
               "title": "The Highlander Rule",
               "desc": "Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on Vault cards and Dossiers so rival artifacts never vanish silently.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m12",
               "icon": "check_circle",
               "title": "Echo Suppressor",
               "desc": "Zero-PII AES-256-GCM cross-device notification deduplication and per-Spoke alert muting across Windows, Steam Deck, and Mobile PWA, paired with 7-Domain System Preferences and the Per-Space Chameleons & Lexicons Matrix.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m13",
               "icon": "check_circle",
               "title": "Crash Autopsy",
               "desc": "Citizen-facing Homestead Known Error showcase (Corrupted / Unstable / Unrelated) backed by SQLite <10ms exception correlation, Architect-pinned public.known_exception_rules, and instant crash-log paste decoding.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m14",
               "icon": "check_circle",
               "title": "Pocket Radar (Opt-In Companion)",
               "desc": "Mobile PWA and Web Vault Companion with strict opt-in OFF by default for encrypted active-Blueprint DNA sync, pairing with Beam to Rig transfers and responsive mobile filter pills.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m15",
               "icon": "check_circle",
               "title": "Browser Autoloader, Direct HTTPS & Deep Links",
               "desc": "Guided Update Queue (1 of N) in Side Panel Browser alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m16",
               "icon": "check_circle",
               "title": "Jump Gate",
               "desc": "Global Ctrl+K / Cmd+K Liquid Glass command palette across Desktop, Web, and Mobile PWA for jumping to installed Vault artifacts, toggling Blueprint items, navigating all OS views, switching Chameleons & Lexicons, and firing quick actions.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m17",
               "icon": "check_circle",
               "title": "Conflict Radar 2.0 & LOOT Compiler",
               "desc": "5-Tier Severity Matrix (S1–S5), external LOOT YAML/CRC32 rules, bidirectional DAG load ordering with 1-click 'Set Winner' resolution, and SQLite Conflict Radar key caching.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m18",
               "icon": "check_circle",
               "title": "Live-Wire Diff",
               "desc": "Lossless TOML/YAML/JSONC round-trip config preservation capturing live in-game .cfg/.ini/.json/.toml/.yaml/.xml edits intercepted by the Rust Config Watcher as [In-Game Engine Edit] snapshots.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m19",
               "icon": "check_circle",
               "title": "Ironclad Gauntlet",
-              "desc": "CI-enforced Vitest + Cargo Test regression gauntlet (15+ Vitest suites & 87+ Rust tests across Load Order, Rosetta, Anarchy, Crypto/Uplink, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).",
-              "pending": false
+              "desc": "CI-enforced Vitest + Cargo Test regression gauntlet (18+ Vitest suites & 90+ Rust tests across Load Order, Rosetta, Anarchy, CNSA 1.0 Crypto/Uplink, External Spokes, Wayfinder Alert Pipeline, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).",
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m20",
               "icon": "check_circle",
               "title": "Cloud-Sync Folder Sentinel",
               "desc": "Detects active OneDrive, Dropbox, iCloud Drive, and Google Drive sync locks on Vault, Staging, and target game directories before symlink/hardlink projection can corrupt data.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_14_m21",
               "icon": "check_circle",
-              "title": "Differential VFS, Scale Architecture & Compliance Tiers 0–6",
-              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Spoke-routed Tier 1 DMCA Hold + Tiers 2–5 Restricted + Tier 6 Malware, and 7 Governance SOPs.",
-              "pending": false
+              "title": "Differential VFS, Scale Architecture & Compliance Tiers 0–8",
+              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (v1..v8), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (0–8: Tier 1 DMCA + § 512(g) Counter-Notice, Tier 2 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tiers 3–6 FCL + Mason Appeals, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.",
+              "pending": false,
+              "roadmapStatus": "completed"
             }
           ]
         },
@@ -459,35 +486,40 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
               "icon": "check_circle",
               "title": "Schema Forge",
               "desc": "27 multi-game architecture presets, Windows (.exe) & macOS (.app) coordinate mapping, secondary install_routes, database-driven public.taxonomy Categories, and live config_extensions syncing.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_13_m2",
               "icon": "check_circle",
               "title": "Lexicon Codex",
               "desc": "Searchable Material Symbol override builder with Default → New glyph previews, themed checkboxes, parity validation bar, and interactive Schema & Lexicon Codex drawers.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_13_m3",
               "icon": "check_circle",
               "title": "Bytecode Hound",
               "desc": "In-memory Zlib/Zstd binary stream decompression, Base64/Hex deobfuscation, Move-mode source disposition tracking, and Zero-PII Threat Manifest reporting across Core and Spoke rules.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_13_m4",
               "icon": "check_circle",
               "title": "Edge Direct Push",
               "desc": "1-click OS Auto-Push for .sanctuary.manifest.json and multi-mod catalog.json files to GitHub, Gist, GitLab/Codeberg, Neocities, WebDAV, and Local Folders with automatic previous_hashes lineage rollover.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             },
             {
               "id": "phase_13_m5",
               "icon": "check_circle",
               "title": "Sovereign Covenants",
               "desc": "Mandatory Partners Agreement & Compliance Protocol review before Partner Spoke application, 0%-cut community donations, $5 = +30 Days Dev Builds, and Mirror Uplink bilateral sync.",
-              "pending": false
+              "pending": false,
+              "roadmapStatus": "completed"
             }
           ]
         },
@@ -654,7 +686,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
           "badge": "Completed",
           "title": "Infrastructure Finalization, Laboratory Diagnostics & Command Hubs",
           "footerMeta": "Proving Grounds Simulation, macOS Universal Pipeline & Command Hubs",
-          "desc": "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–6.",
+          "desc": "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–8.",
           "status": "completed",
           "subCards": [
             {
@@ -678,7 +710,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_9_m8",
               "icon": "check_circle",
-              "title": "Compliance Tiers 0–6 Matrix",
+              "title": "Compliance Tiers 0–8 Matrix",
               "desc": "Automated public feed scrubbing and Cloud Blueprint hash purge triggers protecting public discovery while preserving local Vault freedom."
             }
           ]
@@ -714,7 +746,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_8_m8",
               "icon": "check_circle",
-              "title": "Tier 6 Malware Scanner & Secure Shred",
+              "title": "Tier 8 Malware Scanner & Secure Shred",
               "desc": "Byte-level heuristic malware scanner, Citizen-signed zero-fill Secure Shredding, and the offline-toggleable Nuclear Override."
             }
           ]
@@ -974,7 +1006,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
       ]
     }
   ],
-  "isActive": true,
-  "_bodySig": 1500558467
+  "_bodySig": 4205955657,
+  "isActive": true
 }
 -->

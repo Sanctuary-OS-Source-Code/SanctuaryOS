@@ -906,6 +906,7 @@ pub struct LocalDirectiveSnapshot {
     pub modified_epoch_ms: u64,
 }
 
+#[cfg(debug_assertions)]
 fn resolve_directive_file_path(slug: &str) -> Result<PathBuf, String> {
     let filename = match slug {
         "citizen_guide" => "Citizen Guide.md",

@@ -3,6 +3,8 @@ import { supabase, supabaseAuth } from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { renderTextWithIcons } from "../../shared-components/stringUtils";
+import { PanelHeaderButton, PanelHeaderGroup } from "../../shared";
+import { VAULT_CHIP_CLASS } from "../../shared-components/Cards";
 import { StatBox } from "./UniversalLayout";
 import {
   extractOfficialPartnerSpokeNames,
@@ -364,29 +366,31 @@ export function DispatchPollBuilder({
 
   if (!pollData) {
     return (
-      <div className="flex items-center justify-between p-4 rounded-2xl glass-surface border border-dashed border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center text-[var(--accent)]">
+      <button
+        type="button"
+        onClick={handleEnablePoll}
+        className="w-full text-left flex items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl glass-surface border border-dashed border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all cursor-pointer group"
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center text-[var(--accent)] shrink-0">
             <span className="material-symbols-outlined !text-[18px]">{t("icon_poll", "poll")}</span>
           </div>
-          <div className="flex flex-col">
-            <span className="text-xs font-black tracking-widest uppercase text-[var(--text)]">
+          <div className="flex flex-col min-w-0 flex-1">
+            <span className="text-xs font-black tracking-widest uppercase text-[var(--text)] group-hover:text-[var(--accent)] transition-colors">
               {t("poll_section_title", "Community Poll")}
             </span>
-            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-70">
+            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-70 leading-snug">
               {t("poll_desc_single_choice", "Single Choice • Click an option to vote")}
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleEnablePoll}
-          className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:sa-glass-pill-active text-[var(--text)] transition-all flex items-center gap-1.5 cursor-pointer"
-        >
-          <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">{t("icon_add_circle", "add_circle")}</span>
-          {t("poll_btn_add_poll", "Add Poll")}
-        </button>
-      </div>
+        <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
+          <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+            {t("icon_add_circle", "add_circle")}
+          </span>
+          <span>{t("poll_btn_add_poll", "Add Poll")}</span>
+        </span>
+      </button>
     );
   }
 
@@ -421,41 +425,32 @@ export function DispatchPollBuilder({
 
   return (
     <div className="flex flex-col gap-4 p-5 rounded-2xl glass-surface border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] shadow-lg animate-in fade-in slide-in-from-top-2 duration-300">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)] pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="material-symbols-outlined !text-[20px] text-[var(--accent)]">{t("icon_poll", "poll")}</span>
-          <span className="text-xs font-black uppercase tracking-widest text-[var(--text)]">
+      <div className="flex items-center justify-between gap-3 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)] pb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="material-symbols-outlined !text-[20px] text-[var(--accent)] shrink-0">{t("icon_poll", "poll")}</span>
+          <span className="text-xs font-black uppercase tracking-widest text-[var(--text)] truncate">
             {t("poll_section_title", "Community Poll")}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleMultiple}
-            className={`px-3 py-1.5 rounded-xl glass-surface text-[10px] font-black uppercase tracking-widest border transition-all flex items-center gap-1.5 cursor-pointer ${
+        <PanelHeaderGroup>
+          <PanelHeaderButton
+            icon={
               pollData.allow_multiple
-                ? "sa-glass-pill-active text-[var(--text)]"
-                : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
-            }`}
-          >
-            <span className={`material-symbols-outlined !text-[14px] ${pollData.allow_multiple ? "text-[var(--accent)]" : "text-[var(--subtext)]"}`}>
-              {pollData.allow_multiple
                 ? t("icon_check_box", "check_box")
-                : t("icon_check_box_outline_blank", "check_box_outline_blank")}
-            </span>
-            {t("poll_lbl_allow_multiple", "Allow Multiple Selections")}
-          </button>
-
-          <button
-            type="button"
+                : t("icon_check_box_outline_blank", "check_box_outline_blank")
+            }
+            isActive={pollData.allow_multiple}
+            tooltip={t("poll_lbl_allow_multiple", "Allow Multiple Selections")}
+            onClick={toggleMultiple}
+          />
+          <PanelHeaderButton
+            variant="danger"
+            icon={t("icon_delete", "delete")}
+            tooltip={t("poll_btn_remove_poll", "Remove Poll")}
             onClick={() => onChange(null)}
-            className="px-3 py-1.5 rounded-xl glass-surface text-[10px] font-black uppercase tracking-widest text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] transition-all flex items-center gap-1 cursor-pointer"
-          >
-            <span className="material-symbols-outlined !text-[14px] text-[var(--danger)]">{t("icon_delete", "delete")}</span>
-            {t("poll_btn_remove_poll", "Remove Poll")}
-          </button>
-        </div>
+          />
+        </PanelHeaderGroup>
       </div>
 
       <div className="flex flex-col gap-2">

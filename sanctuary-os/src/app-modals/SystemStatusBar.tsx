@@ -38,18 +38,21 @@ export function SystemStatusBar({
       const lockdownPanels = document.querySelectorAll(
         '.sa-side-panel-wrapper.sa-panel-open[data-passthrough="true"]'
       );
-      setIsHubLockdownActive(lockdownPanels.length > 0);
+      const nextActive = lockdownPanels.length > 0;
+      setIsHubLockdownActive((prev) => (prev === nextActive ? prev : nextActive));
     };
     checkPanels();
+    window.addEventListener("sa-side-panel-state", checkPanels);
     const portalRoot = document.getElementById("sa-portals") || document.body;
     const observer = new MutationObserver(checkPanels);
     observer.observe(portalRoot, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class", "data-passthrough"],
+      subtree: false,
     });
-    return () => observer.disconnect();
+    return () => {
+      window.removeEventListener("sa-side-panel-state", checkPanels);
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {

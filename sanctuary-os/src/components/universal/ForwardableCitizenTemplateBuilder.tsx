@@ -1,5 +1,10 @@
 import { useLexicon } from "../../LexiconContext";
-import { ActionButton, CustomDropdown } from "../../shared";
+import {
+  ActionButton,
+  CustomDropdown,
+  PanelHeaderButton,
+  PanelHeaderGroup,
+} from "../../shared";
 import { UniversalGroup } from "./UniversalLayout";
 import type { ForwardableBroadcastTemplate } from "../../utils/wayfinderAlertPipeline";
 
@@ -23,14 +28,14 @@ export function ForwardableCitizenTemplateBuilder({
           "{Citizen} {Dispatch} Template (Wayfinder 1-Click Copy)"
         )}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl glass-surface border border-dashed border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all">
+        <div className="flex flex-col gap-3.5 p-4 rounded-2xl glass-surface border border-dashed border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all">
           <div className="flex items-start gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center text-[var(--accent)] shrink-0 mt-0.5">
               <span className="material-symbols-outlined !text-[18px]">
                 {t("icon_forward_to_inbox", "forward_to_inbox")}
               </span>
             </div>
-            <div className="flex flex-col gap-0.5 min-w-0">
+            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
               <span className="text-xs font-black tracking-wide text-[var(--text)]">
                 {t("keeper_attach_citizen_template_title", "Attach Clean {Citizen} Copy")}
               </span>
@@ -43,17 +48,19 @@ export function ForwardableCitizenTemplateBuilder({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
             <ActionButton
               variant="glass"
               icon={t("icon_content_paste_go", "content_paste_go")}
               label={t("prefill_from_dispatch_btn", "Prefill from {Dispatch}")}
+              className="w-full justify-center"
               onClick={() => onChange(onPrefillFromCurrent())}
             />
             <ActionButton
               variant="accent"
               icon={t("icon_add_circle", "add_circle")}
               label={t("add_citizen_template_btn", "Add Template")}
+              className="w-full justify-center"
               onClick={() =>
                 onChange({
                   title: "",
@@ -87,22 +94,19 @@ export function ForwardableCitizenTemplateBuilder({
         "{Citizen} {Dispatch} Template (Wayfinder 1-Click Copy)"
       )}
       headerAction={
-        <div className="flex items-center gap-2">
-          <ActionButton
-            variant="glass"
+        <PanelHeaderGroup>
+          <PanelHeaderButton
             icon={t("icon_sync", "sync")}
-            label={t("prefill_from_dispatch_btn", "Prefill from {Dispatch}")}
-            className="!px-3 !py-1 !text-[10px] !rounded-xl"
+            tooltip={t("prefill_from_dispatch_btn", "Prefill from {Dispatch}")}
             onClick={() => onChange(onPrefillFromCurrent())}
           />
-          <ActionButton
+          <PanelHeaderButton
             variant="danger"
             icon={t("icon_delete", "delete")}
-            label={t("remove", "Remove")}
-            className="!px-3 !py-1 !text-[10px] !rounded-xl"
+            tooltip={t("remove", "Remove")}
             onClick={() => onChange(null)}
           />
-        </div>
+        </PanelHeaderGroup>
       }
     >
       <div className="flex flex-col gap-3.5 w-full">

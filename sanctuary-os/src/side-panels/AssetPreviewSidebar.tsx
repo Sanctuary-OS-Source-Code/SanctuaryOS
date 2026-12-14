@@ -16,7 +16,7 @@ import {
   EmptyState,
 } from "../shared";
 import { VAULT_CHIP_CLASS } from "../shared-components/Cards";
-import { useTheme } from "../ThemeContext";
+import { useTheme, useThemePreview } from "../ThemeContext";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import { isDesktop } from "../utils/envUtils";
@@ -56,10 +56,10 @@ export default function AssetPreviewSidebar({
     importTheme,
     CORE_THEMES,
     customThemes,
-    previewThemeId,
     startThemePreview,
     stopThemePreview,
   } = useTheme();
+  const { previewThemeId } = useThemePreview();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

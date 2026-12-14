@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { ViewHeader, CustomDropdown, HoverTabDrawer, VerticalTabButton, ActionButton, openModDossier, fetchAllPaginated } from "../shared";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
+import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
 import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEditorSidePanel";
 import { ArchitectCommandScreen } from "../hub-components/command-screens/ArchitectCommandScreen";
 import { FileVerificationSidePanel } from "../side-panels/ArchitectSidePanels";
@@ -92,6 +93,12 @@ export default function ArchitectHub({ userRole: _userRole, equipPlaySet: _equip
         }
         onTitleClick={() => setActiveTab("command_center")}
         hubActions={[
+          {
+            id: "hub_guides_legal",
+            icon: t("icon_menu_book", "menu_book") || "menu_book",
+            label: t("codex_panel_title", "Guides & Legal") || "Guides & Legal",
+            onClick: () => openSanctuaryCodex(),
+          },
           {
             id: "hub_verify_hash",
             icon: t("icon_verified_user", "verified_user") || "verified_user",
@@ -244,6 +251,7 @@ export default function ArchitectHub({ userRole: _userRole, equipPlaySet: _equip
           )}
           {activeTab === "support_tickets" && (
             <ArchitectSupportTickets
+              userRole="architect"
               setStatus={setStatus}
               onEditMetadata={(hash) => {
                 setMetadataEditorInitialId(hash);

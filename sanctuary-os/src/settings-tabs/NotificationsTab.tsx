@@ -1,6 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLexicon } from '../LexiconContext';
-import { SettingsToggle, TabContainer, SettingsGrid, CustomSettingsDropdown } from './shared';
+import {
+  SettingsToggle,
+  TabContainer,
+  SettingsGrid,
+  SettingsBannerOverlay,
+  SettingsTelemetryBanner,
+  SettingsPickerCard,
+  type SettingsTone,
+} from './shared';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import {
   SidePanelHeroCard,
@@ -17,7 +25,6 @@ import {
   PanelHeaderGroup,
   PanelHeaderButton,
   EmptyState,
-  CustomDropdown,
   VAULT_CHIP_CLASS,
 } from '../shared';
 import { supabase, supabaseAuth } from '../supabase';
@@ -49,6 +56,15 @@ import {
   syncCrossDeviceNotificationState,
   getNotificationLastSyncedAt,
 } from '../utils/notificationHelper';
+
+interface CategoryCardDescriptor {
+  id: NotificationCategory;
+  title: string;
+  subtitle: string;
+  sectionLabel: string;
+  icon: string;
+  isGlobalOnly?: boolean;
+}
 
 export default function NotificationsTab() {
   const { t } = useLexicon();
@@ -88,9 +104,6 @@ export default function NotificationsTab() {
     readGlobalModes()
   );
 
-  const [notifyAuthorOnly, setNotifyAuthorOnly] = useState(
-    localStorage.getItem('sanctuary_notify_author_only') === 'true'
-  );
   const [permissionState, setPermissionState] = useState<SystemNotificationPermissionState>(() =>
     isDesktop() ||
     (typeof window !== 'undefined' &&
@@ -99,7 +112,25 @@ export default function NotificationsTab() {
       ? 'granted'
       : 'prompt'
   );
-  const [showMasonPanel, setShowMasonPanel] = useState(false);
+
+  // Lazy-mounted SidePanel states
+  const [systemPanelState, setSystemPanelState] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
+  const [bulkPanelState, setBulkPanelState] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
+  const [categoryPanelState, setCategoryPanelState] = useState<{
+    open: boolean;
+    mounted: boolean;
+    categoryId: NotificationCategory | null;
+  }>({ open: false, mounted: false, categoryId: null });
+  const [masonPanelState, setMasonPanelState] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
 
   const [masonAlerts, setMasonAlerts] = useState<Record<string, boolean>>(() =>
     JSON.parse(localStorage.getItem('sanctuary_mason_alerts') || '{}')
@@ -178,17 +209,6 @@ export default function NotificationsTab() {
     } finally {
       setIsSyncingCloud(false);
     }
-  };
-
-  const handleActiveSpokesForCategoryChange = (
-    category: NotificationCategory,
-    selectedActiveSpokeIds: string[]
-  ) => {
-    const allIds = availableSpokes.map((s) => s.schema_id);
-    const activeSet = new Set(selectedActiveSpokeIds.map((id) => String(id || '').trim()));
-    const nextMuted = allIds.filter((id) => !activeSet.has(id));
-    setMutedSpokesForCategory(category, nextMuted);
-    setMutedSpokesByCat((prev) => ({ ...prev, [category]: nextMuted }));
   };
 
   const fetchFollows = useCallback(async () => {
@@ -277,7 +297,7 @@ export default function NotificationsTab() {
 
   useEffect(() => {
     fetchFollows();
-  }, [fetchFollows, showMasonPanel]);
+  }, [fetchFollows, masonPanelState.open]);
 
   const filteredFollowedMasons = useMemo(() => {
     const q = masonSearchQuery.trim().toLowerCase();
@@ -413,18 +433,6 @@ export default function NotificationsTab() {
     await syncState();
   };
 
-  const toggleNotifyAuthorOnly = () => {
-    const newVal = !notifyAuthorOnly;
-    setNotifyAuthorOnly(newVal);
-    localStorage.setItem('sanctuary_notify_author_only', newVal.toString());
-  };
-
-  const deliveryOptions = [
-    { id: 'OS', label: t('notif_mode_os', 'System (OS)') },
-    { id: 'APP', label: t('notif_mode_app', 'In-App Only') },
-    { id: 'NONE', label: t('notif_mode_none', 'None (Muted)') },
-  ];
-
   const bulkModeValue = useMemo(() => {
     const uniqueModes = new Set(ALL_NOTIFICATION_CATEGORIES.map((cat) => modes[cat]));
     if (uniqueModes.size === 1) {
@@ -433,149 +441,65 @@ export default function NotificationsTab() {
     return 'CUSTOM';
   }, [modes]);
 
-  const bulkDeliveryOptions = useMemo(() => {
-    const base = [
-      { id: 'OS', label: t('notif_mode_os', 'System (OS)') },
-      { id: 'APP', label: t('notif_mode_app', 'In-App Only') },
-      { id: 'NONE', label: t('notif_mode_none', 'None (Muted)') },
-    ];
-    if (bulkModeValue === 'CUSTOM') {
-      base.push({
-        id: 'CUSTOM',
-        label: t('notif_mode_custom', 'Custom (Per-Category)'),
-      });
-    }
-    return base;
-  }, [bulkModeValue, t]);
+  const deliveryCards: Array<{
+    id: NotificationDeliveryMode;
+    title: string;
+    shortCode: string;
+    subtitle: string;
+    icon: string;
+  }> = [
+    {
+      id: 'OS',
+      title: t('notif_mode_os', 'System (OS)'),
+      shortCode: t('notif_short_os', 'OS'),
+      subtitle: t(
+        'notif_mode_os_card_desc',
+        'Delivers native desktop or device notifications plus in-app alerts (deduplicated across rigs).'
+      ),
+      icon: t('icon_notifications_active', 'notifications_active'),
+    },
+    {
+      id: 'APP',
+      title: t('notif_mode_app', 'In-App Only'),
+      shortCode: t('notif_short_app', 'APP'),
+      subtitle: t(
+        'notif_mode_app_card_desc',
+        'Shows notifications inside Sanctuary OS without triggering desktop or phone popups.'
+      ),
+      icon: t('icon_inbox', 'inbox'),
+    },
+    {
+      id: 'NONE',
+      title: t('notif_mode_none', 'None (Muted)'),
+      shortCode: t('off', 'OFF'),
+      subtitle: t(
+        'notif_mode_none_card_desc',
+        'Silences notifications for this alert type across all popups and feeds.'
+      ),
+      icon: t('icon_notifications_off', 'notifications_off'),
+    },
+  ];
 
-  const spokeOptions = useMemo(() => {
-    return availableSpokes.map((spoke) => {
-      const isCurrent =
-        spoke.schema_id === activeWorkspaceId || spoke.id === activeWorkspaceId;
-      return {
-        id: spoke.schema_id,
-        label: isCurrent
-          ? `${spoke.name} (${t('active', 'Active')})`
-          : spoke.name,
-      };
-    });
-  }, [availableSpokes, activeWorkspaceId, t]);
+  const getModeLabel = (mode: NotificationDeliveryMode | 'CUSTOM') => {
+    if (mode === 'OS') return t('notif_mode_os', 'System (OS)');
+    if (mode === 'APP') return t('notif_mode_app', 'In-App Only');
+    if (mode === 'NONE') return t('notif_mode_none', 'None (Muted)');
+    return t('notif_mode_custom', 'Custom (Per-Category)');
+  };
+
+  const getModeIcon = (mode: NotificationDeliveryMode | 'CUSTOM') => {
+    if (mode === 'OS') return t('icon_notifications_active', 'notifications_active');
+    if (mode === 'APP') return t('icon_inbox', 'inbox');
+    if (mode === 'NONE') return t('icon_notifications_off', 'notifications_off');
+    return t('icon_tune', 'tune');
+  };
 
   const isGranted = permissionState === 'granted';
   const isDenied = permissionState === 'denied';
   const enabledMasonCount = followedMasons.filter((m) => Boolean(masonAlerts[m.id])).length;
   const isCloudSyncReady = Boolean(session?.user?.id && !localOnly);
 
-  const renderCategoryCard = (card: {
-    id: NotificationCategory;
-    title: string;
-    subtitle: string;
-    icon: string;
-    isGlobalOnly?: boolean;
-    extraFooter?: React.ReactNode;
-  }) => {
-    const allSpokeIds = availableSpokes.map((s) => s.schema_id);
-    const mutedSet = new Set(mutedSpokesByCat[card.id] || []);
-    const activeSpokeIdsForCat = allSpokeIds.filter((id) => !mutedSet.has(id));
-    const mutedCount = allSpokeIds.length - activeSpokeIdsForCat.length;
-    const isMutedGlobally = modes[card.id] === 'NONE';
-    const showSpokeMuteSelector =
-      !card.isGlobalOnly && availableSpokes.length > 0 && !isMutedGlobally;
-
-    const spokeMuteDisplayLabel =
-      mutedCount === 0
-        ? t('notify_spokes_all_active', 'All Workspaces Active')
-        : activeSpokeIdsForCat.length === 0
-          ? t('notify_all_spokes_muted', 'All Workspaces Muted')
-          : `${activeSpokeIdsForCat.length} ${t('active', 'Active')} • ${mutedCount} ${t('notify_mode_muted', 'Muted')}`;
-
-    return (
-      <UniversalCard
-        key={card.id}
-        headerStyle="inline"
-        title={card.title}
-        subtitle={card.subtitle}
-        icon={card.icon}
-        isActive={!isMutedGlobally}
-        statusColor={
-          isMutedGlobally ||
-          (!card.isGlobalOnly && allSpokeIds.length > 0 && activeSpokeIdsForCat.length === 0)
-            ? 'warning'
-            : undefined
-        }
-        actions={
-          !card.isGlobalOnly && mutedCount > 0 ? (
-            <span className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[11px] text-[var(--warning)]">
-                {t('icon_notifications_paused', 'notifications_paused')}
-              </span>
-              <span>{`${mutedCount} ${t('notify_mode_muted', 'Muted')}`}</span>
-            </span>
-          ) : undefined
-        }
-        footer={
-          <div className="flex flex-col gap-2.5 w-full">
-            <CustomSettingsDropdown
-              value={modes[card.id]}
-              options={deliveryOptions}
-              onChange={(val: NotificationDeliveryMode) => handleModeChange(card.id, val)}
-            />
-
-            {!isMutedGlobally && card.extraFooter}
-
-            {showSpokeMuteSelector && (
-              <div
-                className="flex flex-col gap-1.5 pt-2 border-t border-[color-mix(in_srgb,var(--text)_7%,transparent)]"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] opacity-80 flex items-center gap-1">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {mutedCount > 0
-                        ? t('icon_notifications_paused', 'notifications_paused')
-                        : t('icon_workspaces', 'workspaces')}
-                    </span>
-                    {t('notify_enabled_workspaces_label', 'Enabled Workspaces')}
-                  </span>
-                  {mutedCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleActiveSpokesForCategoryChange(card.id, allSpokeIds)}
-                      className="text-[10px] font-bold text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      {t('notify_unmute_all_spokes', 'Unmute All')}
-                    </button>
-                  )}
-                </div>
-                <CustomDropdown
-                  multiSelect={true}
-                  disableTint={true}
-                  value={activeSpokeIdsForCat}
-                  options={spokeOptions}
-                  displayLabel={spokeMuteDisplayLabel}
-                  placeholder={t('notify_all_spokes_muted', 'All Workspaces Muted')}
-                  onChange={(vals: string[]) =>
-                    handleActiveSpokesForCategoryChange(
-                      card.id,
-                      Array.isArray(vals) ? vals : []
-                    )
-                  }
-                />
-              </div>
-            )}
-          </div>
-        }
-      />
-    );
-  };
-
-  const foundryCards: Array<{
-    id: NotificationCategory;
-    title: string;
-    subtitle: string;
-    icon: string;
-    isGlobalOnly?: boolean;
-  }> = [
+  const foundryCards: CategoryCardDescriptor[] = [
     {
       id: 'keepers_news',
       title: t('notify_keepers_news', 'Keepers News'),
@@ -583,6 +507,7 @@ export default function NotificationsTab() {
         'notify_keepers_news_desc',
         'Official news, announcements, and platform dispatches from Sanctuary Foundry.'
       ),
+      sectionLabel: t('notif_section_foundry', 'Sanctuary Foundry (Core OS)'),
       icon: t('icon_campaign', 'campaign'),
       isGlobalOnly: true,
     },
@@ -593,29 +518,254 @@ export default function NotificationsTab() {
         'notify_patch_update_logs_desc',
         'Sanctuary OS Public and Dev Build release notes and patch logs.'
       ),
+      sectionLabel: t('notif_section_foundry', 'Sanctuary Foundry (Core OS)'),
       icon: t('icon_new_releases', 'new_releases'),
       isGlobalOnly: true,
     },
   ];
+
+  const gameModCards: CategoryCardDescriptor[] = [
+    {
+      id: 'alert_banner',
+      title: t('notify_alert_banner', 'Global Alerts (Spoke Wayfinders)'),
+      subtitle: t(
+        'notify_alert_banner_desc',
+        'Urgent network-wide security advisories and pinned alerts broadcast by Spoke Wayfinders.'
+      ),
+      sectionLabel: t('notif_section_game_mod_alerts', 'Game & {Mod} Alerts'),
+      icon: t('icon_warning', 'warning'),
+    },
+    {
+      id: 'system_dispatch',
+      title: t('notify_system_dispatch', 'System Dispatches'),
+      subtitle: t(
+        'notify_system_dispatch_desc',
+        'Official community announcements, maintenance notices, and updates from Spoke Wayfinders.'
+      ),
+      sectionLabel: t('notif_section_game_mod_alerts', 'Game & {Mod} Alerts'),
+      icon: t('icon_admin_panel_settings', 'admin_panel_settings'),
+    },
+    {
+      id: 'defcon',
+      title: t('notify_defcon_title', 'Game Update & Lockdown Alerts'),
+      subtitle: t(
+        'notify_defcon_desc',
+        'Emergency alerts when a new game update is detected or a safety lockdown is triggered.'
+      ),
+      sectionLabel: t('notif_section_game_mod_alerts', 'Game & {Mod} Alerts'),
+      icon: t('icon_shield', 'shield'),
+    },
+    {
+      id: 'mod_alerts',
+      title: t('notify_mod_alerts_title', '{Mod} Alerts & Patch Casualties'),
+      subtitle: t(
+        'notify_mod_alerts_desc',
+        'Alerts when installed {mods} in your {Vault} or {Blueprints} have updates available, compatibility warnings, or patch casualties.'
+      ),
+      sectionLabel: t('notif_section_game_mod_alerts', 'Game & {Mod} Alerts'),
+      icon: t('icon_radar', 'radar'),
+    },
+  ];
+
+  const commLinkCards: CategoryCardDescriptor[] = [
+    {
+      id: 'new_posts',
+      title: t('btn_new_posts', 'Comm-Link Posts'),
+      subtitle: t('notify_new_posts_desc', 'Notify when followed {Masons} publish new posts.'),
+      sectionLabel: t('notif_section_commlink', 'Comm-Link & Support'),
+      icon: t('icon_post_add', 'post_add'),
+    },
+    {
+      id: 'support',
+      title: t('notify_support', 'Support Alerts'),
+      subtitle: t('notify_support_desc', 'Replies and updates on your support tickets.'),
+      sectionLabel: t('notif_section_commlink', 'Comm-Link & Support'),
+      icon: t('icon_contact_support', 'contact_support'),
+    },
+  ];
+
+  const allCategoryDescriptors = [...foundryCards, ...gameModCards, ...commLinkCards];
 
   const modAlertsScopeOptions = useMemo(() => {
     return [
       {
         id: 'ACTIVE',
         label: t('staging_desktop_bp_active_badge', 'Active {Blueprint}'),
+        subtitle: t(
+          'notify_bp_scope_active_desc',
+          'Only alert when {mods} inside your currently deployed {Blueprint} receive updates or warnings.'
+        ),
+        icon: t('icon_bolt', 'bolt'),
       },
       {
         id: 'ALL_VAULT',
         label: t('filter_all_vault_scope', 'All {Vault}'),
+        subtitle: t(
+          'notify_bp_scope_vault_desc',
+          'Monitor every installed {mod} across your entire {Vault}, including inactive items.'
+        ),
+        icon: t('icon_account_balance', 'account_balance'),
       },
       ...(Array.isArray(playSets)
-        ? playSets.map((ps: any) => ({
-            id: String(ps?.name || 'Blueprint'),
-            label: `${t('term_blueprint', '{Blueprint}')}: ${String(ps?.name || 'Blueprint')}`,
-          }))
+        ? playSets.map((ps: any) => {
+            const bpName = String(ps?.name || 'Blueprint');
+            return {
+              id: bpName,
+              label: `${t('term_blueprint', '{Blueprint}')}: ${bpName}`,
+              subtitle: t(
+                'notify_bp_scope_named_desc',
+                'Monitor updates and patch casualties strictly for {mods} assigned to this {Blueprint}.'
+              ),
+              icon: t('icon_map', 'map'),
+            };
+          })
         : []),
     ];
   }, [playSets, t]);
+
+  const openCategoryDrawer = (catId: NotificationCategory) => {
+    setCategoryPanelState({ open: true, mounted: true, categoryId: catId });
+  };
+
+  const activeCatDescriptor = categoryPanelState.categoryId
+    ? allCategoryDescriptors.find((c) => c.id === categoryPanelState.categoryId) || null
+    : null;
+
+  const handleSelectBulkMode = async (targetMode: NotificationDeliveryMode) => {
+    await handleSetAllModes(targetMode);
+    useStore
+      .getState()
+      .pushStatus(
+        `${t('notif_bulk_preset_title', 'Bulk Delivery Preset')}: ${getModeLabel(targetMode)}`,
+        'success'
+      );
+  };
+
+  const handleSelectCategoryMode = async (
+    catDescriptor: CategoryCardDescriptor,
+    nextMode: NotificationDeliveryMode
+  ) => {
+    if (modes[catDescriptor.id] === nextMode) return;
+    await handleModeChange(catDescriptor.id, nextMode);
+    useStore
+      .getState()
+      .pushStatus(`${catDescriptor.title}: ${getModeLabel(nextMode)}`, 'success');
+  };
+
+  const handleToggleCategorySpokeMute = (catId: NotificationCategory, spokeSchemaId: string) => {
+    const current = mutedSpokesByCat[catId] || [];
+    const next = current.includes(spokeSchemaId)
+      ? current.filter((id) => id !== spokeSchemaId)
+      : [...current, spokeSchemaId];
+    setMutedSpokesForCategory(catId, next);
+    setMutedSpokesByCat((prev) => ({ ...prev, [catId]: next }));
+  };
+
+  const handleSetAllCategorySpokesMuted = (
+    catId: NotificationCategory,
+    muteAll: boolean
+  ) => {
+    const next = muteAll ? availableSpokes.map((s) => s.schema_id) : [];
+    setMutedSpokesForCategory(catId, next);
+    setMutedSpokesByCat((prev) => ({ ...prev, [catId]: next }));
+  };
+
+  const handleSelectBlueprintScope = (nextScope: string) => {
+    if (nextScope === modAlertsBpScope) return;
+    setModAlertsBpScopeState(nextScope);
+    setModAlertsBlueprintScope(nextScope);
+  };
+
+  const getModeTone = (mode: NotificationDeliveryMode | 'CUSTOM'): SettingsTone => {
+    if (mode === 'OS') return 'success';
+    if (mode === 'APP') return 'accent';
+    if (mode === 'NONE') return 'warning';
+    return 'accent';
+  };
+
+  const renderCategoryCard = (card: CategoryCardDescriptor) => {
+    const allSpokeIds = availableSpokes.map((s) => s.schema_id);
+    const mutedSet = new Set(mutedSpokesByCat[card.id] || []);
+    const activeSpokeIdsForCat = allSpokeIds.filter((id) => !mutedSet.has(id));
+    const mutedCount = allSpokeIds.length - activeSpokeIdsForCat.length;
+    const currentMode = modes[card.id];
+    const isMutedGlobally = currentMode === 'NONE';
+    const allWorkspacesMuted =
+      !card.isGlobalOnly && allSpokeIds.length > 0 && activeSpokeIdsForCat.length === 0;
+    const cardTone: SettingsTone =
+      isMutedGlobally || allWorkspacesMuted ? 'warning' : getModeTone(currentMode);
+
+    const scopeSummaryLabel = card.isGlobalOnly
+      ? t('notify_scope_global_short', 'Global')
+      : allSpokeIds.length === 0 || mutedCount === 0
+        ? t('notify_spokes_all_active', 'All Workspaces Active')
+        : activeSpokeIdsForCat.length === 0
+          ? t('notify_all_spokes_muted', 'All Workspaces Muted')
+          : `${activeSpokeIdsForCat.length} ${t('active', 'Active')} • ${mutedCount} ${t('notify_mode_muted', 'Muted')}`;
+
+    const bpScopeLabel =
+      modAlertsScopeOptions.find((o) => o.id === modAlertsBpScope)?.label || modAlertsBpScope;
+
+    const secondaryRow =
+      card.id === 'mod_alerts'
+        ? {
+            label: t('term_blueprint', 'Play Set'),
+            value: bpScopeLabel,
+          }
+        : card.id === 'new_posts'
+          ? {
+              label: t('term_masons', 'Creators'),
+              value: `${enabledMasonCount}/${followedMasons.length}`,
+              mono: true,
+            }
+          : {
+                label: t('scope', 'Scope'),
+                value: scopeSummaryLabel,
+                tone: mutedCount > 0 && !card.isGlobalOnly ? ('warning' as SettingsTone) : undefined,
+              };
+
+    return (
+      <UniversalCard
+        key={card.id}
+        title={card.title}
+        subtitle={card.subtitle}
+        isActive={!isMutedGlobally && !allWorkspacesMuted}
+        statusColor={isMutedGlobally || allWorkspacesMuted ? 'warning' : undefined}
+        onClick={() => openCategoryDrawer(card.id)}
+        customIcon={
+          <SettingsTelemetryBanner
+            icon={card.icon}
+            tone={cardTone}
+            tileValue={
+              currentMode === 'OS'
+                ? t('notif_short_os', 'OS')
+                : currentMode === 'APP'
+                  ? t('notif_short_app', 'APP')
+                  : t('off', 'OFF')
+            }
+            rows={[
+              {
+                label: t('notify_delivery_channel_group', 'Delivery Channel'),
+                value: getModeLabel(currentMode),
+                tone: cardTone,
+              },
+              secondaryRow,
+            ]}
+          />
+        }
+        imageOverlay={
+          <SettingsBannerOverlay
+            tone={cardTone}
+            statusIcon={getModeIcon(currentMode)}
+            statusLabel={getModeLabel(currentMode)}
+            actionIcon={t('icon_open_in_new', 'open_in_new')}
+            actionTooltip={card.title}
+            onActionClick={() => openCategoryDrawer(card.id)}
+          />
+        }
+      />
+    );
+  };
 
   return (
     <div className="flex flex-col gap-12 w-full pb-32">
@@ -623,75 +773,44 @@ export default function NotificationsTab() {
       <TabContainer
         title={t('notif_section_setup_sync', 'Notification Setup & Sync')}
         icon={t('icon_notifications_active', 'notifications_active')}
+        actions={
+          isCloudSyncReady ? (
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_sync', 'sync')}
+                tooltip={t('notify_btn_sync_now', 'Sync Alert State Now')}
+                disabled={isSyncingCloud}
+                onClick={() => void handleManualCloudSync()}
+              />
+            </PanelHeaderGroup>
+          ) : undefined
+        }
       >
         <SettingsGrid>
-          <LiquidGlassAlertCard
-            isAlertCard={true}
-            tintedBorder={true}
-            icon={
-              isDenied
-                ? t('icon_notifications_off', 'notifications_off')
-                : t('icon_cloud_done', 'cloud_done')
-            }
-            accentVar={isDenied ? 'var(--danger)' : 'var(--warning)'}
-            iconColorClass={isDenied ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}
-            badgeIcon={
-              isCloudSyncReady
-                ? t('icon_enhanced_encryption', 'enhanced_encryption')
-                : t('icon_devices', 'devices')
-            }
-            badgeLabel={
-              isCloudSyncReady
-                ? t('notify_zero_pii_synced_badge', 'Zero-PII Synced')
-                : t('notify_local_device_badge', 'Local Device')
-            }
-            overline={t('notify_sync_guide_overline', 'Cross-Device Deduplication')}
-            title={
-              isDenied
-                ? t('notif_os_status_blocked', 'Permission Blocked')
-                : t('notify_sync_guide_title', 'Once Per Alert Across All Rigs')
-            }
-            description={t(
-              'notify_sync_clean_desc',
-              'Seen or dismissed alerts—including the Command Center Global Alert Tile—sync automatically across Desktop, Steam Deck, Web, and Mobile with zero-PII encryption so each alert notifies you at most once.'
-            )}
-            actionLabel={
-              isCloudSyncReady
-                ? isSyncingCloud
-                  ? t('loading', 'Loading')
-                  : t('notify_btn_sync_now', 'Sync Alert State Now')
-                : !isGranted
-                  ? t('notif_os_btn_enable', 'Enable System Notifications')
-                  : undefined
-            }
-            actionIcon={
-              isCloudSyncReady
-                ? t('icon_sync', 'sync')
-                : t('icon_notifications_active', 'notifications_active')
-            }
-            actionVariant={isDenied ? 'danger' : 'glass'}
-            onAction={
-              isCloudSyncReady
-                ? handleManualCloudSync
-                : !isGranted
-                  ? handleEnableSystemNotifications
-                  : undefined
-            }
-          >
-            {lastSyncedAt && isCloudSyncReady && (
-              <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                  {t('icon_check_circle', 'check_circle')}
-                </span>
-                <span>
-                  {`${t('notify_last_synced_prefix', 'Last synced')}: ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
-                </span>
-              </div>
-            )}
-          </LiquidGlassAlertCard>
+          {isDenied && (
+            <LiquidGlassAlertCard
+              isAlertCard={true}
+              tintedBorder={true}
+              icon={t('icon_notifications_off', 'notifications_off')}
+              accentVar="var(--danger)"
+              iconColorClass="text-[var(--danger)]"
+              badgeIcon={t('icon_block', 'block')}
+              badgeLabel={t('notif_os_status_blocked', 'Permission Blocked')}
+              overline={t('notif_section_setup_sync', 'Notification Setup & Sync')}
+              title={t('notif_os_status_blocked', 'Permission Blocked')}
+              description={t(
+                'notif_os_banner_desc_denied',
+                'System notifications are blocked by your browser or device settings. Enable notification permissions in your OS or browser to use System (OS) alerts.'
+              )}
+              actionLabel={t('notif_os_btn_enable', 'Enable System Notifications')}
+              actionIcon={t('icon_notifications_active', 'notifications_active')}
+              actionVariant="danger"
+              onAction={handleEnableSystemNotifications}
+            />
+          )}
 
+          {/* Card 1: System & PWA Notifications + Cross-Device Sync */}
           <UniversalCard
-            headerStyle="inline"
             title={t('notif_os_banner_title', 'System & PWA Notifications')}
             subtitle={
               isGranted
@@ -709,103 +828,146 @@ export default function NotificationsTab() {
                       'Opt in to receive real desktop or phone notifications for Game Updates, Creator Posts, Support Replies, and Global Alerts.'
                     )
             }
-            icon={
-              isGranted
-                ? t('icon_notifications_active', 'notifications_active')
-                : isDenied
-                  ? t('icon_notifications_off', 'notifications_off')
-                  : t('icon_notifications', 'notifications')
-            }
             isActive={isGranted}
             statusColor={isDenied ? 'danger' : undefined}
-            actions={
-              <span className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[11px] ${
-                    isGranted
-                      ? 'text-[var(--success)]'
+            onClick={() => setSystemPanelState({ open: true, mounted: true })}
+            customIcon={
+              <SettingsTelemetryBanner
+                icon={
+                  isGranted
+                    ? t('icon_notifications_active', 'notifications_active')
+                    : isDenied
+                      ? t('icon_notifications_off', 'notifications_off')
+                      : t('icon_notifications', 'notifications')
+                }
+                tone={isGranted ? 'success' : isDenied ? 'danger' : 'accent'}
+                rows={[
+                  {
+                    label: t('permission', 'Permission'),
+                    value: isGranted
+                      ? t('active', 'Active')
                       : isDenied
-                        ? 'text-[var(--danger)]'
-                        : 'text-[var(--accent)]'
-                  }`}
-                >
-                  {isGranted
+                        ? t('notif_os_status_blocked', 'Permission Blocked')
+                        : t('status', 'Status'),
+                    tone: isGranted ? 'success' : isDenied ? 'danger' : 'accent',
+                  },
+                  {
+                    label: t('sync', 'Deduplication'),
+                    value: isCloudSyncReady
+                      ? t('notify_zero_pii_synced_badge', 'Zero-PII Synced')
+                      : t('notify_local_device_badge', 'Local Device'),
+                  },
+                ]}
+              />
+            }
+            imageOverlay={
+              <SettingsBannerOverlay
+                tone={isGranted ? 'success' : isDenied ? 'danger' : 'accent'}
+                statusIcon={
+                  isGranted
                     ? t('icon_check_circle', 'check_circle')
                     : isDenied
                       ? t('icon_block', 'block')
-                      : t('icon_notifications', 'notifications')}
-                </span>
-                <span>
-                  {isGranted
+                      : t('icon_notifications', 'notifications')
+                }
+                statusLabel={
+                  isGranted
                     ? t('active', 'Active')
                     : isDenied
                       ? t('notif_os_status_blocked', 'Permission Blocked')
-                      : t('status', 'Status')}
-                </span>
-              </span>
-            }
-            footer={
-              <div className="flex flex-col gap-2 w-full">
-                {!isGranted && (
-                  <ActionButton
-                    variant={isDenied ? 'danger' : 'accent'}
-                    icon={
-                      isDenied
-                        ? t('icon_notifications_off', 'notifications_off')
-                        : t('icon_notifications_active', 'notifications_active')
-                    }
-                    label={
-                      isDenied
-                        ? t('notif_os_status_blocked', 'Permission Blocked')
-                        : t('notif_os_btn_enable', 'Enable System Notifications')
-                    }
-                    onClick={handleEnableSystemNotifications}
-                    className="w-full justify-center"
-                  />
-                )}
-                <ActionButton
-                  variant="glass"
-                  icon={t('icon_send', 'send')}
-                  label={t('notif_os_btn_test', 'Send Test Notification')}
-                  onClick={handleSendTestNotification}
-                  className="w-full justify-center"
-                />
-              </div>
+                      : t('status', 'Status')
+                }
+                actionIcon={t('icon_open_in_new', 'open_in_new')}
+                actionTooltip={t('notif_os_banner_title', 'System & PWA Notifications')}
+                onActionClick={() => setSystemPanelState({ open: true, mounted: true })}
+              />
             }
           />
 
+          {/* Card 2: Bulk Delivery Preset */}
           <UniversalCard
-            headerStyle="inline"
             title={t('notif_bulk_preset_title', 'Bulk Delivery Preset')}
             subtitle={t(
               'notif_bulk_preset_clean_desc',
               'Quickly switch every alert category below to System (OS), In-App Only, or Muted all at once.'
             )}
-            icon={t('icon_done_all', 'done_all')}
-            footer={
-              <CustomSettingsDropdown
-                value={bulkModeValue}
-                options={bulkDeliveryOptions}
-                onChange={(val: string) => {
-                  if (val === 'OS' || val === 'APP' || val === 'NONE') {
-                    handleSetAllModes(val);
-                  }
-                }}
+            onClick={() => setBulkPanelState({ open: true, mounted: true })}
+            customIcon={
+              <SettingsTelemetryBanner
+                icon={t('icon_done_all', 'done_all')}
+                tone={getModeTone(bulkModeValue)}
+                tileValue={`${ALL_NOTIFICATION_CATEGORIES.length}`}
+                rows={[
+                  {
+                    label: t('mode', 'Preset'),
+                    value: getModeLabel(bulkModeValue),
+                    tone: getModeTone(bulkModeValue),
+                  },
+                  {
+                    label: t('categories', 'Categories'),
+                    value: `${ALL_NOTIFICATION_CATEGORIES.length}`,
+                    mono: true,
+                  },
+                ]}
+              />
+            }
+            imageOverlay={
+              <SettingsBannerOverlay
+                tone={getModeTone(bulkModeValue)}
+                statusIcon={getModeIcon(bulkModeValue)}
+                statusLabel={getModeLabel(bulkModeValue)}
+                actionIcon={t('icon_open_in_new', 'open_in_new')}
+                actionTooltip={t('notif_bulk_preset_title', 'Bulk Delivery Preset')}
+                onActionClick={() => setBulkPanelState({ open: true, mounted: true })}
               />
             }
           />
 
+          {/* Card 3: Background Workspace Alerts */}
           <UniversalCard
-            headerStyle="inline"
             title={t('notify_background_workspaces_title', 'Background Workspace Alerts')}
             subtitle={t(
-              'notify_background_workspaces_desc',
-              'ON: Delivers alerts from your other unmuted game workspaces in the background.\nOFF: Only delivers alerts for your currently active workspace.'
+              'notify_background_workspaces_clean_desc',
+              'Delivers notifications from your other unmuted game workspaces in the background even when another space is currently open.'
             )}
-            icon={t('icon_workspaces', 'workspaces')}
             isActive={crossWorkspaceEnabled}
             onClick={toggleCrossWorkspace}
-            actions={<SettingsToggle checked={crossWorkspaceEnabled} />}
+            customIcon={
+              <SettingsTelemetryBanner
+                icon={t('icon_workspaces', 'workspaces')}
+                tone={crossWorkspaceEnabled ? 'success' : 'neutral'}
+                tileValue={crossWorkspaceEnabled ? t('on', 'ON') : t('off', 'OFF')}
+                rows={[
+                  {
+                    label: t('scope', 'Scope'),
+                    value: crossWorkspaceEnabled
+                      ? t('notify_spokes_all_active', 'All Workspaces Active')
+                      : t('scope_workspace', 'Active Space Only'),
+                    tone: crossWorkspaceEnabled ? 'success' : 'neutral',
+                  },
+                  {
+                    label: t('status', 'Status'),
+                    value: crossWorkspaceEnabled
+                      ? t('enabled', 'Enabled')
+                      : t('disabled', 'Disabled'),
+                  },
+                ]}
+              />
+            }
+            imageOverlay={
+              <SettingsBannerOverlay
+                tone={crossWorkspaceEnabled ? 'success' : 'neutral'}
+                statusIcon={
+                  crossWorkspaceEnabled
+                    ? t('icon_workspaces', 'workspaces')
+                    : t('icon_filter_center_focus', 'filter_center_focus')
+                }
+                statusLabel={
+                  crossWorkspaceEnabled ? t('enabled', 'Enabled') : t('disabled', 'Disabled')
+                }
+                toggleChecked={crossWorkspaceEnabled}
+              />
+            }
           />
         </SettingsGrid>
       </TabContainer>
@@ -815,24 +977,7 @@ export default function NotificationsTab() {
         title={t('notif_section_foundry', 'Sanctuary Foundry (Core OS)')}
         icon={t('icon_shield', 'shield')}
       >
-        <SettingsGrid>
-          <LiquidGlassAlertCard
-            isAlertCard={true}
-            tintedBorder={true}
-            icon={t('icon_shield', 'shield')}
-            accentVar="var(--warning)"
-            iconColorClass="text-[var(--warning)]"
-            badgeIcon={t('icon_public', 'public')}
-            badgeLabel={t('notify_scope_global_short', 'Global')}
-            overline={t('notify_foundry_guide_overline', 'Keepers Core Broadcasts')}
-            title={t('notify_foundry_guide_title', 'Platform News & OS Build Logs')}
-            description={t(
-              'notify_foundry_guide_desc',
-              'Keepers Core dispatches apply across the entire Sanctuary OS ecosystem—covering official platform announcements, security updates, and Public or Dev Build release notes.'
-            )}
-          />
-          {foundryCards.map((card) => renderCategoryCard(card))}
-        </SettingsGrid>
+        <SettingsGrid>{foundryCards.map((card) => renderCategoryCard(card))}</SettingsGrid>
       </TabContainer>
 
       {/* SECTION 3: Game & Mod Alerts */}
@@ -840,325 +985,643 @@ export default function NotificationsTab() {
         title={t('notif_section_game_mod_alerts', 'Game & {Mod} Alerts')}
         icon={t('icon_warning', 'warning')}
       >
-        <SettingsGrid>
-          <LiquidGlassAlertCard
-            isAlertCard={true}
-            tintedBorder={true}
-            icon={t('icon_notifications_paused', 'notifications_paused')}
-            accentVar="var(--warning)"
-            iconColorClass="text-[var(--warning)]"
-            badgeIcon={t('icon_workspaces', 'workspaces')}
-            badgeLabel={`${availableSpokes.length || 1} ${t('workspaces', 'Workspaces')}`}
-            overline={t('notify_spoke_guide_overline', 'Per-Alert Workspace Filtering')}
-            title={t('notify_spoke_guide_title', 'Mute Secondary Workspaces Per Alert Type')}
-            description={t(
-              'notify_spoke_clean_desc',
-              'Each alert type below lets you pick how it notifies you and which game workspaces are enabled—so you can keep urgent advisories active everywhere while muting {Mod} updates on secondary games.'
-            )}
-          />
-
-          {renderCategoryCard({
-            id: 'alert_banner',
-            title: t('notify_alert_banner', 'Global Alerts (Spoke Wayfinders)'),
-            subtitle: t(
-              'notify_alert_banner_desc',
-              'Urgent network-wide security advisories and pinned alerts broadcast by Spoke Wayfinders.'
-            ),
-            icon: t('icon_warning', 'warning'),
-          })}
-
-          {renderCategoryCard({
-            id: 'system_dispatch',
-            title: t('notify_system_dispatch', 'System Dispatches'),
-            subtitle: t(
-              'notify_system_dispatch_desc',
-              'Official community announcements, maintenance notices, and updates from Spoke Wayfinders.'
-            ),
-            icon: t('icon_admin_panel_settings', 'admin_panel_settings'),
-          })}
-
-          {renderCategoryCard({
-            id: 'defcon',
-            title: t('notify_defcon_title', 'Game Update & Lockdown Alerts'),
-            subtitle: t(
-              'notify_defcon_desc',
-              'Emergency alerts when a new game update is detected or a safety lockdown is triggered.'
-            ),
-            icon: t('icon_shield', 'shield'),
-          })}
-
-          {renderCategoryCard({
-            id: 'mod_alerts',
-            title: t('notify_mod_alerts_title', '{Mod} Alerts & Patch Casualties'),
-            subtitle: t(
-              'notify_mod_alerts_desc',
-              'Alerts when installed {mods} in your {Vault} or {Blueprints} have updates available, compatibility warnings, or patch casualties.'
-            ),
-            icon: t('icon_radar', 'radar'),
-            extraFooter: (
-              <div
-                className="flex flex-col gap-1.5 pt-2 border-t border-[color-mix(in_srgb,var(--text)_7%,transparent)]"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] opacity-80 px-0.5 flex items-center gap-1">
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_map', 'map')}
-                  </span>
-                  {t('notify_mod_alerts_scope_short', 'Monitored {Mods}')}
-                </span>
-                <CustomSettingsDropdown
-                  value={modAlertsBpScope}
-                  options={modAlertsScopeOptions}
-                  onChange={(val: string) => {
-                    setModAlertsBpScopeState(val);
-                    setModAlertsBlueprintScope(val);
-                  }}
-                />
-              </div>
-            ),
-          })}
-        </SettingsGrid>
+        <SettingsGrid>{gameModCards.map((card) => renderCategoryCard(card))}</SettingsGrid>
       </TabContainer>
 
-      {/* SECTION 4: Comm-Link & Support (Single Cohesive Row — Sub-options Folded Into Parent Cards) */}
+      {/* SECTION 4: Comm-Link & Support */}
       <TabContainer
         title={t('notif_section_commlink', 'Comm-Link & Support')}
         icon={t('icon_forum', 'forum')}
       >
-        <SettingsGrid>
-          <LiquidGlassAlertCard
-            isAlertCard={true}
-            tintedBorder={true}
-            icon={t('icon_forum', 'forum')}
-            accentVar="var(--warning)"
-            iconColorClass="text-[var(--warning)]"
-            badgeIcon={t('icon_notifications_active', 'notifications_active')}
-            badgeLabel={`${enabledMasonCount}/${followedMasons.length} ${t('term_masons', '{Masons}')}`}
-            overline={t('notify_commlink_guide_overline', 'Creator & Ticket Subscriptions')}
-            title={t('notify_commlink_guide_title', 'Followed {Masons}, Replies & Support')}
-            description={t(
-              'notify_commlink_guide_desc',
-              'Manage notifications for new {Mason} {dispatches}, thread replies, and Support Ticket updates—with per-workspace mute controls and granular per-{Mason} opt-in.'
-            )}
-            actionLabel={t('notif_per_mason_btn', 'Manage {Mason} Alerts')}
-            actionIcon={t('icon_tune', 'tune')}
-            actionVariant="glass"
-            onAction={() => setShowMasonPanel(true)}
-          />
-
-          {renderCategoryCard({
-            id: 'new_posts',
-            title: t('btn_new_posts', 'Comm-Link Posts'),
-            subtitle: t('notify_new_posts_desc', 'Notify when followed {Masons} publish new posts.'),
-            icon: t('icon_post_add', 'post_add'),
-            extraFooter: (
-              <div
-                className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_7%,transparent)] w-full"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ActionButton
-                  variant="glass"
-                  icon={t('icon_tune', 'tune')}
-                  label={`${t('notif_per_mason_btn', 'Manage {Mason} Alerts')} (${enabledMasonCount}/${followedMasons.length})`}
-                  onClick={() => setShowMasonPanel(true)}
-                  className="w-full justify-center"
-                />
-              </div>
-            ),
-          })}
-
-          {renderCategoryCard({
-            id: 'replies',
-            title: t('ui.replies', 'Comm-Link Replies'),
-            subtitle: t('notify_replies_desc', 'Direct replies and responses on Comm-Link threads.'),
-            icon: t('icon_chat_bubble', 'chat_bubble'),
-            extraFooter: (
-              <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleNotifyAuthorOnly();
-                }}
-                className="flex items-center justify-between gap-2 px-3 py-2.5 mt-0.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] cursor-pointer transition-all"
-              >
-                <span className="text-[11px] font-bold text-[var(--text)] leading-snug">
-                  {t('notify_author_only', 'Creator Replies Only')}
-                </span>
-                <SettingsToggle checked={notifyAuthorOnly} />
-              </div>
-            ),
-          })}
-
-          {renderCategoryCard({
-            id: 'support',
-            title: t('notify_support', 'Support Alerts'),
-            subtitle: t('notify_support_desc', 'Replies and updates on your support tickets.'),
-            icon: t('icon_contact_support', 'contact_support'),
-          })}
-        </SettingsGrid>
+        <SettingsGrid>{commLinkCards.map((card) => renderCategoryCard(card))}</SettingsGrid>
       </TabContainer>
 
-      <SidePanel
-        isOpen={showMasonPanel}
-        onClose={() => setShowMasonPanel(false)}
-        title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
-        subtitle={t('notif_per_mason_desc', 'Enable specific post alerts for {Masons} you follow.')}
-        icon={t('icon_notifications_active', 'notifications_active')}
-        iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[760px]"
-        headerActions={
-          followedMasons.length > 0 ? (
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t('icon_notifications_active', 'notifications_active')}
-                tooltip={t('notif_per_mason_enable_all', 'Enable All')}
-                onClick={() => setAllMasonAlerts(true)}
-              />
-              <PanelHeaderButton
-                icon={t('icon_notifications_off', 'notifications_off')}
-                tooltip={t('notif_per_mason_disable_all', 'Mute All')}
-                onClick={() => setAllMasonAlerts(false)}
-              />
-            </PanelHeaderGroup>
-          ) : undefined
-        }
-      >
-        <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t('icon_notifications_active', 'notifications_active')}
-            overline={t('tab_notifs', 'Notifications')}
-            title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
-            description={t(
-              'notif_per_mason_desc',
-              'Enable specific post alerts for {Masons} you follow.'
-            )}
-            badge={`${enabledMasonCount} / ${followedMasons.length}`}
-            variant="accent"
-          >
-            <div className="grid grid-cols-2 gap-3">
-              <StatBox
-                icon={t('icon_group', 'group')}
-                iconColorClass="text-[var(--accent)]"
-                label={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
-                value={followedMasons.length}
-              />
-              <StatBox
-                icon={t('icon_notifications_active', 'notifications_active')}
-                iconColorClass="text-[var(--success)]"
-                label={t('comp_enabled', 'Alerts Enabled')}
-                value={enabledMasonCount}
-              />
-            </div>
-          </SidePanelHeroCard>
-
-          <ActionPill
-            searchQuery={masonSearchQuery}
-            setSearchQuery={setMasonSearchQuery}
-            searchPlaceholder={t('nav_search', 'Search...')}
-            primaryPopover={{
-              icon: t('icon_tune', 'tune'),
-              label: t('filters', 'Filters'),
-              content: (
-                <div className="flex flex-col gap-4 w-[280px] p-3">
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
-                      {t('status', 'Status')}
-                    </span>
-                    <InlineFilterGroup
-                      value={masonAlertFilter}
-                      onChange={(v: string) => setMasonAlertFilter(v as any)}
-                      options={[
-                        { id: 'all', label: t('filter_all', 'All') },
-                        { id: 'enabled', label: t('comp_enabled', 'Enabled') },
-                        { id: 'disabled', label: t('comp_disabled', 'Disabled') },
-                      ]}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
-                      {t('verified', 'Verified')}
-                    </span>
-                    <InlineFilterGroup
-                      value={masonVerifiedFilter}
-                      onChange={(v: string) => setMasonVerifiedFilter(v as any)}
-                      options={[
-                        { id: 'all', label: t('filter_all', 'All') },
-                        { id: 'verified', label: t('verified', 'Verified') },
-                        {
-                          id: 'standard',
-                          label: t('status_standard_clearance', 'Standard Clearance'),
-                        },
-                      ]}
-                    />
-                  </div>
-                </div>
-              ),
-            }}
-          />
-
-          <UniversalGroup
-            title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
-            icon={t('icon_group', 'group')}
-            headerAction={
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-transparent border border-[color-mix(in_srgb,var(--text)_18%,transparent)] text-[var(--subtext)]">
-                {filteredFollowedMasons.length}
-              </span>
-            }
-          >
-            {filteredFollowedMasons.length === 0 ? (
-              <div className="py-6">
-                <EmptyState
-                  icon={t('icon_person_search', 'person_search')}
-                  title={t('settings_no_masons', 'No {Masons} Followed')}
-                  subtitle={t(
-                    'notif_per_mason_desc',
-                    'Enable specific post alerts for {Masons} you follow.'
-                  )}
+      {/* SIDEPANEL 1: SYSTEM & PWA NOTIFICATIONS + CROSS-DEVICE SYNC */}
+      {systemPanelState.mounted && (
+        <SidePanel
+          isOpen={systemPanelState.open}
+          onClose={() => setSystemPanelState((prev) => ({ ...prev, open: false }))}
+          title={t('notif_os_banner_title', 'System & PWA Notifications')}
+          subtitle={t('notif_section_setup_sync', 'Notification Setup & Sync')}
+          icon={t('icon_notifications_active', 'notifications_active')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[640px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <SidePanelHeroCard
+              icon={
+                isGranted
+                  ? t('icon_notifications_active', 'notifications_active')
+                  : isDenied
+                    ? t('icon_notifications_off', 'notifications_off')
+                    : t('icon_notifications', 'notifications')
+              }
+              overline={t('notify_sync_guide_overline', 'Cross-Device Deduplication')}
+              title={
+                isGranted
+                  ? t('notify_sync_guide_title', 'Once Per Alert Across All Rigs')
+                  : isDenied
+                    ? t('notif_os_status_blocked', 'Permission Blocked')
+                    : t('notif_os_banner_title', 'System & PWA Notifications')
+              }
+              description={t(
+                'notify_sync_clean_desc',
+                'Seen or dismissed alerts—including the Command Center Global Alert Tile—sync automatically across Desktop, Steam Deck, Web, and Mobile with zero-PII encryption so each alert notifies you at most once.'
+              )}
+              badge={
+                isGranted
+                  ? t('active', 'Active')
+                  : isDenied
+                    ? t('notif_os_status_blocked', 'Permission Blocked')
+                    : t('status', 'Status')
+              }
+              badgeIcon={
+                isGranted
+                  ? t('icon_check_circle', 'check_circle')
+                  : isDenied
+                    ? t('icon_block', 'block')
+                    : t('icon_notifications', 'notifications')
+              }
+              variant={isDenied ? 'danger' : isGranted ? 'success' : 'accent'}
+            >
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                {!isGranted && (
+                  <ActionButton
+                    variant={isDenied ? 'danger' : 'primary'}
+                    icon={t('icon_notifications_active', 'notifications_active')}
+                    label={t('notif_os_btn_enable', 'Enable System Notifications')}
+                    onClick={() => void handleEnableSystemNotifications()}
+                  />
+                )}
+                <ActionButton
+                  variant="glass"
+                  icon={t('icon_send', 'send')}
+                  label={t('notif_os_btn_test', 'Send Test Notification')}
+                  onClick={() => void handleSendTestNotification()}
                 />
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
-                {filteredFollowedMasons.map((m) => {
-                  const isAlertEnabled = Boolean(masonAlerts[m.id]);
+            </SidePanelHeroCard>
+
+            <UniversalGroup
+              title={t('notify_sync_guide_overline', 'Cross-Device Deduplication')}
+              icon={t('icon_cloud_done', 'cloud_done')}
+            >
+              <UniversalCard
+                layout="vertical-compact"
+                isActive={isCloudSyncReady}
+                title={
+                  isCloudSyncReady
+                    ? t('notify_zero_pii_synced_badge', 'Zero-PII Synced')
+                    : t('notify_local_device_badge', 'Local Device')
+                }
+                subtitle={t(
+                  'notify_sync_clean_desc',
+                  'Seen or dismissed alerts—including the Command Center Global Alert Tile—sync automatically across Desktop, Steam Deck, Web, and Mobile with zero-PII encryption so each alert notifies you at most once.'
+                )}
+                onClick={isCloudSyncReady ? () => void handleManualCloudSync() : undefined}
+                customIcon={
+                  <SettingsTelemetryBanner
+                    compact={true}
+                    icon={
+                      isCloudSyncReady
+                        ? t('icon_enhanced_encryption', 'enhanced_encryption')
+                        : t('icon_devices', 'devices')
+                    }
+                    tone={isCloudSyncReady ? 'success' : 'neutral'}
+                    rows={[
+                      {
+                        label: t('status', 'Status'),
+                        value: isCloudSyncReady
+                          ? isSyncingCloud
+                            ? t('loading', 'Loading')
+                            : t('active', 'Active')
+                          : t('notify_local_device_badge', 'Local Device'),
+                        tone: isCloudSyncReady ? 'success' : 'neutral',
+                      },
+                      {
+                        label: t('notify_last_synced_prefix', 'Last synced'),
+                        value:
+                          lastSyncedAt && isCloudSyncReady
+                            ? new Date(lastSyncedAt).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : '—',
+                        mono: true,
+                      },
+                    ]}
+                  />
+                }
+                imageOverlay={
+                  <SettingsBannerOverlay
+                    tone={isCloudSyncReady ? 'success' : 'neutral'}
+                    statusIcon={
+                      isCloudSyncReady
+                        ? t('icon_sync', 'sync')
+                        : t('icon_devices', 'devices')
+                    }
+                    statusLabel={
+                      isCloudSyncReady
+                        ? isSyncingCloud
+                          ? t('loading', 'Loading')
+                          : t('notify_btn_sync_now', 'Sync Alert State Now')
+                        : t('notify_local_device_badge', 'Local Device')
+                    }
+                  />
+                }
+              />
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
+
+      {/* SIDEPANEL 2: BULK DELIVERY PRESET */}
+      {bulkPanelState.mounted && (
+        <SidePanel
+          isOpen={bulkPanelState.open}
+          onClose={() => setBulkPanelState((prev) => ({ ...prev, open: false }))}
+          title={t('notif_bulk_preset_title', 'Bulk Delivery Preset')}
+          subtitle={t(
+            'notif_bulk_preset_clean_desc',
+            'Quickly switch every alert category below to System (OS), In-App Only, or Muted all at once.'
+          )}
+          icon={t('icon_done_all', 'done_all')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[680px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t('notif_bulk_preset_title', 'Bulk Delivery Preset')}
+              icon={t('icon_notifications', 'notifications')}
+              count={`${ALL_NOTIFICATION_CATEGORIES.length} ${t('categories', 'Categories')}`}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {deliveryCards.map((opt) => {
+                  const isSelected = bulkModeValue === opt.id;
+                  const optTone = getModeTone(opt.id);
                   return (
-                    <UniversalCard
-                      key={m.id}
-                      image={m.avatar_url || undefined}
-                      icon={t('icon_person', 'person')}
-                      isActive={isAlertEnabled}
-                      title={
-                        <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
-                          <span className="truncate">{m.name}</span>
-                          {m.is_verified && (
-                            <span className="relative inline-flex items-center shrink-0 cursor-default">
-                              <span className="material-symbols-outlined !text-[16px] text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.45)]">
-                                {t('icon_verified_user', 'verified_user')}
-                              </span>
-                              <HoverTooltip
-                                title={t('verified', 'Verified')}
-                                icon={t('icon_verified_user', 'verified_user')}
-                                variant="success"
-                              />
-                            </span>
-                          )}
-                        </span>
-                      }
-                      subtitle={
-                        m.tagline ||
-                        t(
-                          'notif_per_mason_card_fallback_sub',
-                          'Receive notifications when this {mason} publishes new {dispatches} or updates.'
-                        )
-                      }
-                      onClick={() => toggleMasonAlert(m.id)}
-                      actions={<SettingsToggle checked={isAlertEnabled} />}
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={opt.icon}
+                      isSelected={isSelected}
+                      tone={optTone}
+                      chipLabel={opt.shortCode}
+                      tileValue={opt.shortCode}
+                      rows={[
+                        {
+                          label: t('notify_delivery_channel_group', 'Delivery Channel'),
+                          value: opt.shortCode,
+                          tone: isSelected ? optTone : 'neutral',
+                        },
+                        {
+                          label: t('categories', 'Categories'),
+                          value: `${ALL_NOTIFICATION_CATEGORIES.length}`,
+                          mono: true,
+                        },
+                      ]}
+                      onClick={() => void handleSelectBulkMode(opt.id)}
                     />
                   );
                 })}
               </div>
-            )}
-          </UniversalGroup>
-        </div>
-      </SidePanel>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
+
+      {/* SIDEPANEL 3: PER-CATEGORY NOTIFICATION ROUTING & WORKSPACE CARDS */}
+      {categoryPanelState.mounted && activeCatDescriptor && (() => {
+        const activeCatId = activeCatDescriptor.id;
+        const activeCatMode = modes[activeCatId];
+        const activeCatMutedSpokes = mutedSpokesByCat[activeCatId] || [];
+        return (
+          <SidePanel
+            isOpen={categoryPanelState.open}
+            onClose={() => setCategoryPanelState((prev) => ({ ...prev, open: false }))}
+            title={activeCatDescriptor.title}
+            subtitle={activeCatDescriptor.subtitle}
+            icon={activeCatDescriptor.icon}
+            iconColorClass="text-[var(--accent)]"
+            widthClass="w-full md:w-[740px]"
+          >
+            <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+              {/* Group 1: Delivery Mode Cards */}
+              <UniversalGroup
+                title={t('notify_delivery_channel_group', 'Delivery Channel')}
+                icon={t('icon_notifications', 'notifications')}
+                count={getModeLabel(activeCatMode)}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                  {deliveryCards.map((opt) => {
+                    const isSelected = activeCatMode === opt.id;
+                    const optTone = getModeTone(opt.id);
+                    return (
+                      <SettingsPickerCard
+                        key={opt.id}
+                        title={opt.title}
+                        subtitle={opt.subtitle}
+                        icon={opt.icon}
+                        isSelected={isSelected}
+                        tone={optTone}
+                        chipLabel={opt.shortCode}
+                        tileValue={opt.shortCode}
+                        rows={[
+                          {
+                            label: t('notify_delivery_channel_group', 'Delivery Channel'),
+                            value: opt.shortCode,
+                            tone: isSelected ? optTone : 'neutral',
+                          },
+                          {
+                            label: t('scope', 'Scope'),
+                            value: activeCatDescriptor.isGlobalOnly
+                              ? t('notify_scope_global_short', 'Global')
+                              : t('term_workspaces', 'Workspaces'),
+                          },
+                        ]}
+                        onClick={() => void handleSelectCategoryMode(activeCatDescriptor, opt.id)}
+                      />
+                    );
+                  })}
+                </div>
+              </UniversalGroup>
+
+              {/* Category-Specific Group: Monitored Mods Blueprint Cards */}
+              {activeCatId === 'mod_alerts' && activeCatMode !== 'NONE' && (
+                <UniversalGroup
+                  title={t('notify_mod_alerts_scope_short', 'Monitored {Mods}')}
+                  icon={t('icon_map', 'map')}
+                  count={modAlertsScopeOptions.length}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                    {modAlertsScopeOptions.map((opt) => {
+                      const isSelected = modAlertsBpScope === opt.id;
+                      return (
+                        <SettingsPickerCard
+                          key={opt.id}
+                          title={opt.label}
+                          subtitle={opt.subtitle}
+                          icon={opt.icon}
+                          isSelected={isSelected}
+                          chipLabel={
+                            opt.id === 'ACTIVE'
+                              ? t('active', 'Active')
+                              : opt.id === 'ALL_VAULT'
+                                ? t('term_vault', 'Library')
+                                : t('term_blueprint', 'Play Set')
+                          }
+                          rows={[
+                            {
+                              label: t('scope', 'Scope'),
+                              value: opt.label,
+                              tone: isSelected ? 'accent' : 'neutral',
+                            },
+                            {
+                              label: t('status', 'Status'),
+                              value: isSelected
+                                ? t('selected', 'Selected')
+                                : t('available', 'Available'),
+                            },
+                          ]}
+                          onClick={() => handleSelectBlueprintScope(opt.id)}
+                        />
+                      );
+                    })}
+                  </div>
+                </UniversalGroup>
+              )}
+
+              {/* Category-Specific Group: Followed Masons Launcher Card (Opens Stacked Child Drawer) */}
+              {activeCatId === 'new_posts' && activeCatMode !== 'NONE' && (
+                <UniversalGroup
+                  title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
+                  icon={t('icon_group', 'group')}
+                >
+                  <UniversalCard
+                    layout="vertical-compact"
+                    isActive={enabledMasonCount > 0}
+                    title={t('notif_per_mason_btn', 'Manage {Mason} Alerts')}
+                    subtitle={t(
+                      'notif_per_mason_desc',
+                      'Enable specific post alerts for {Masons} you follow.'
+                    )}
+                    onClick={() => setMasonPanelState({ open: true, mounted: true })}
+                    customIcon={
+                      <SettingsTelemetryBanner
+                        compact={true}
+                        icon={t('icon_notifications_active', 'notifications_active')}
+                        tone={enabledMasonCount > 0 ? 'success' : 'accent'}
+                        tileValue={`${enabledMasonCount}/${followedMasons.length}`}
+                        rows={[
+                          {
+                            label: t('term_masons', 'Creators'),
+                            value: `${followedMasons.length}`,
+                            mono: true,
+                          },
+                          {
+                            label: t('comp_enabled', 'Alerts Enabled'),
+                            value: `${enabledMasonCount}`,
+                            mono: true,
+                            tone: enabledMasonCount > 0 ? 'success' : 'neutral',
+                          },
+                        ]}
+                      />
+                    }
+                    imageOverlay={
+                      <SettingsBannerOverlay
+                        tone={enabledMasonCount > 0 ? 'success' : 'accent'}
+                        statusIcon={t('icon_group', 'group')}
+                        statusLabel={`${enabledMasonCount} / ${followedMasons.length}`}
+                        actionIcon={t('icon_open_in_new', 'open_in_new')}
+                        actionTooltip={t('notif_per_mason_btn', 'Manage {Mason} Alerts')}
+                        onActionClick={() => setMasonPanelState({ open: true, mounted: true })}
+                      />
+                    }
+                  />
+                </UniversalGroup>
+              )}
+
+              {/* Group 3: Enabled Workspaces Visual Cards */}
+              {!activeCatDescriptor.isGlobalOnly &&
+                availableSpokes.length > 0 &&
+                activeCatMode !== 'NONE' && (
+                  <UniversalGroup
+                    title={t('notify_enabled_workspaces_label', 'Enabled Workspaces')}
+                    icon={t('icon_workspaces', 'workspaces')}
+                    count={`${
+                      availableSpokes.length - activeCatMutedSpokes.length
+                    }/${availableSpokes.length}`}
+                    headerAction={
+                      <div className="flex items-center gap-1.5">
+                        {activeCatMutedSpokes.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetAllCategorySpokesMuted(activeCatId, false)}
+                            className={`${VAULT_CHIP_CLASS} cursor-pointer bg-transparent hover:text-[var(--accent)]`}
+                          >
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                              {t('icon_done_all', 'done_all')}
+                            </span>
+                            <span>{t('notify_unmute_all_spokes', 'Unmute All')}</span>
+                          </button>
+                        )}
+                        {activeCatMutedSpokes.length < availableSpokes.length && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetAllCategorySpokesMuted(activeCatId, true)}
+                            className={`${VAULT_CHIP_CLASS} cursor-pointer bg-transparent hover:text-[var(--warning)]`}
+                          >
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                              {t('icon_notifications_paused', 'notifications_paused')}
+                            </span>
+                            <span>{t('notif_per_mason_disable_all', 'Mute All')}</span>
+                          </button>
+                        )}
+                      </div>
+                    }
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                      {availableSpokes.map((spoke) => {
+                        const isMuted = activeCatMutedSpokes.includes(spoke.schema_id);
+                        const isCurrent =
+                          spoke.schema_id === activeWorkspaceId || spoke.id === activeWorkspaceId;
+                        return (
+                          <UniversalCard
+                            key={spoke.schema_id}
+                            layout="vertical-compact"
+                            isActive={!isMuted}
+                            statusColor={isMuted ? 'warning' : undefined}
+                            title={spoke.name}
+                            subtitle={
+                              isCurrent
+                                ? t('active', 'Active')
+                                : !isMuted
+                                  ? t('enabled', 'Enabled')
+                                  : t('notify_mode_muted', 'Muted')
+                            }
+                            onClick={() =>
+                              handleToggleCategorySpokeMute(activeCatId, spoke.schema_id)
+                            }
+                            customIcon={
+                              <SettingsTelemetryBanner
+                                compact={true}
+                                icon={spoke.icon || t('icon_sports_esports', 'sports_esports')}
+                                tone={isMuted ? 'warning' : 'success'}
+                                tileValue={isMuted ? t('off', 'OFF') : t('on', 'ON')}
+                                rows={[
+                                  {
+                                    label: t('scope_workspace', 'Workspace'),
+                                    value: isCurrent
+                                      ? t('active', 'Active')
+                                      : t('installed', 'Installed'),
+                                  },
+                                  {
+                                    label: t('status', 'Status'),
+                                    value: isMuted
+                                      ? t('notify_mode_muted', 'Muted')
+                                      : t('enabled', 'Enabled'),
+                                    tone: isMuted ? 'warning' : 'success',
+                                  },
+                                ]}
+                              />
+                            }
+                            imageOverlay={
+                              <SettingsBannerOverlay
+                                tone={isMuted ? 'warning' : 'success'}
+                                statusIcon={
+                                  isMuted
+                                    ? t('icon_notifications_paused', 'notifications_paused')
+                                    : t('icon_notifications_active', 'notifications_active')
+                                }
+                                statusLabel={
+                                  isMuted
+                                    ? t('notify_mode_muted', 'Muted')
+                                    : t('enabled', 'Enabled')
+                                }
+                                toggleChecked={!isMuted}
+                              />
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </UniversalGroup>
+                )}
+            </div>
+          </SidePanel>
+        );
+      })()}
+
+      {/* OVERLAPPING STACKED CHILD SIDEPANEL: PER-MASON POST ALERTS */}
+      {masonPanelState.mounted && (
+        <SidePanel
+          isOpen={masonPanelState.open}
+          onClose={() => setMasonPanelState((prev) => ({ ...prev, open: false }))}
+          title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
+          subtitle={t('notif_per_mason_desc', 'Enable specific post alerts for {Masons} you follow.')}
+          icon={t('icon_notifications_active', 'notifications_active')}
+          iconColorClass="theme-text-accent"
+          widthClass="w-[90vw] md:w-[680px]"
+          headerActions={
+            <PanelHeaderGroup>
+              {followedMasons.length > 0 && (
+                <>
+                  <PanelHeaderButton
+                    icon={t('icon_notifications_active', 'notifications_active')}
+                    tooltip={t('notif_per_mason_enable_all', 'Enable All')}
+                    onClick={() => setAllMasonAlerts(true)}
+                  />
+                  <PanelHeaderButton
+                    icon={t('icon_notifications_off', 'notifications_off')}
+                    tooltip={t('notif_per_mason_disable_all', 'Mute All')}
+                    onClick={() => setAllMasonAlerts(false)}
+                  />
+                </>
+              )}
+              <PanelHeaderButton
+                icon={t('icon_check', 'check')}
+                tooltip={t('done', 'Done')}
+                variant="success"
+                onClick={() => setMasonPanelState((prev) => ({ ...prev, open: false }))}
+              />
+            </PanelHeaderGroup>
+          }
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <SidePanelHeroCard
+              icon={t('icon_notifications_active', 'notifications_active')}
+              overline={t('btn_new_posts', 'Comm-Link Posts')}
+              title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
+              description={t(
+                'notif_per_mason_desc',
+                'Enable specific post alerts for {Masons} you follow.'
+              )}
+              badge={`${enabledMasonCount} / ${followedMasons.length}`}
+              variant="accent"
+            >
+              <div className="grid grid-cols-2 gap-3">
+                <StatBox
+                  icon={t('icon_group', 'group')}
+                  iconColorClass="text-[var(--accent)]"
+                  label={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
+                  value={followedMasons.length}
+                />
+                <StatBox
+                  icon={t('icon_notifications_active', 'notifications_active')}
+                  iconColorClass="text-[var(--success)]"
+                  label={t('comp_enabled', 'Alerts Enabled')}
+                  value={enabledMasonCount}
+                />
+              </div>
+            </SidePanelHeroCard>
+
+            <ActionPill
+              searchQuery={masonSearchQuery}
+              setSearchQuery={setMasonSearchQuery}
+              searchPlaceholder={t('nav_search', 'Search...')}
+              primaryPopover={{
+                icon: t('icon_tune', 'tune'),
+                label: t('filters', 'Filters'),
+                content: (
+                  <div className="flex flex-col gap-4 w-[280px] p-3">
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
+                        {t('status', 'Status')}
+                      </span>
+                      <InlineFilterGroup
+                        value={masonAlertFilter}
+                        onChange={(v: string) => setMasonAlertFilter(v as any)}
+                        options={[
+                          { id: 'all', label: t('filter_all', 'All') },
+                          { id: 'enabled', label: t('comp_enabled', 'Enabled') },
+                          { id: 'disabled', label: t('comp_disabled', 'Disabled') },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 px-1">
+                        {t('verified', 'Verified')}
+                      </span>
+                      <InlineFilterGroup
+                        value={masonVerifiedFilter}
+                        onChange={(v: string) => setMasonVerifiedFilter(v as any)}
+                        options={[
+                          { id: 'all', label: t('filter_all', 'All') },
+                          { id: 'verified', label: t('verified', 'Verified') },
+                          {
+                            id: 'standard',
+                            label: t('status_standard_clearance', 'Standard Clearance'),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                ),
+              }}
+            />
+
+            <UniversalGroup
+              title={t('notif_per_mason', 'Per-{Mason} Post Alerts')}
+              icon={t('icon_group', 'group')}
+              count={filteredFollowedMasons.length}
+            >
+              {filteredFollowedMasons.length === 0 ? (
+                <div className="py-6">
+                  <EmptyState
+                    icon={t('icon_person_search', 'person_search')}
+                    title={t('settings_no_masons', 'No {Masons} Followed')}
+                    subtitle={t(
+                      'notif_per_mason_desc',
+                      'Enable specific post alerts for {Masons} you follow.'
+                    )}
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                  {filteredFollowedMasons.map((m) => {
+                    const isAlertEnabled = Boolean(masonAlerts[m.id]);
+                    return (
+                      <UniversalCard
+                        key={m.id}
+                        image={m.avatar_url || undefined}
+                        icon={t('icon_person', 'person')}
+                        isActive={isAlertEnabled}
+                        title={
+                          <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                            <span className="truncate">{m.name}</span>
+                            {m.is_verified && (
+                              <span className="relative inline-flex items-center shrink-0 cursor-default">
+                                <span className="material-symbols-outlined !text-[16px] text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.45)]">
+                                  {t('icon_verified_user', 'verified_user')}
+                                </span>
+                                <HoverTooltip
+                                  title={t('verified', 'Verified')}
+                                  icon={t('icon_verified_user', 'verified_user')}
+                                  variant="success"
+                                />
+                              </span>
+                            )}
+                          </span>
+                        }
+                        subtitle={
+                          m.tagline ||
+                          t(
+                            'notif_per_mason_card_fallback_sub',
+                            'Receive notifications when this {mason} publishes new {dispatches} or updates.'
+                          )
+                        }
+                        onClick={() => toggleMasonAlert(m.id)}
+                        actions={<SettingsToggle checked={isAlertEnabled} />}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
     </div>
   );
 }

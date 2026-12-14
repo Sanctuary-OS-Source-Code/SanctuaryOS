@@ -7,6 +7,7 @@ export {
   HubOverviewLanding,
   HubOverviewSection,
   HubListGrid,
+  formatOverviewTabMeta,
   SidePanelHeroCard, SidePanelTitleInput,
   SidePanelPillToggle,
   UniversalGroup,
@@ -14,6 +15,7 @@ export {
   UniversalTextArea,
   UniversalToggle
 } from '../universal/UniversalLayout';
+export type { HubOverviewQuickAction } from '../universal/UniversalLayout';
 
 export interface HubTab {
   id: string;

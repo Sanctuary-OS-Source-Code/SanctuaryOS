@@ -259,7 +259,9 @@ export function LandingSupportDrawers({
   ]);
 
   const contactDefaultBtnLabel = isStrictDmcaFlow
-    ? t('dmca_submit_short_btn', 'Submit Notice')
+    ? legalDraft.subType === 'report_act_csam'
+      ? t('report_act_submit_short_btn', 'Submit REPORT Act Escalation')
+      : t('dmca_submit_short_btn', 'Submit Notice')
     : t('landing_contact_send_short_btn', 'Send Inquiry');
   const contactSubmitTooltipTitle =
     contactMissingReasons.length > 0
@@ -880,7 +882,9 @@ export function LandingSupportDrawers({
               <UniversalInput
                 label={
                   isStrictDmcaFlow
-                    ? `${t('dmca_email_short_label', 'Email Address')} *`
+                    ? legalDraft.subType === 'report_act_csam'
+                      ? t('report_act_email_opt_label', 'Email Address (Optional)')
+                      : `${t('dmca_email_short_label', 'Email Address')} *`
                     : `${t('landing_contact_form_reply_to', 'Reply Email or Handle')} *`
                 }
                 type={isStrictDmcaFlow ? 'email' : 'text'}
@@ -889,7 +893,9 @@ export function LandingSupportDrawers({
                 onChange={setContactReplyTo}
                 placeholder={
                   isStrictDmcaFlow
-                    ? 'legal@company.com'
+                    ? legalDraft.subType === 'report_act_csam'
+                      ? t('report_act_email_opt_ph', 'Optional contact email (never shared with uploader)')
+                      : 'legal@company.com'
                     : t(
                       'landing_contact_form_reply_to_ph',
                       'you@example.com or @handle...'
@@ -897,23 +903,30 @@ export function LandingSupportDrawers({
                 }
               />
               {isStrictDmcaFlow &&
+                legalDraft.subType !== 'report_act_csam' &&
                 Boolean(sessionEmail) &&
                 BLINDED_EMAIL_REGEX.test(String(sessionEmail)) &&
                 !contactReplyTo.trim() && (
                   <span className="text-[11px] font-medium text-[var(--subtext)] px-1 no-text-case">
-                    {t(
-                      'dmca_blinded_autofill_suppressed',
-                      'Blinded email autofill was withheld because DMCA notices require a standard email address.'
-                    )}
+                    {legalDraft.subType === 'take_it_down_ncii'
+                      ? t(
+                          'take_it_down_blinded_autofill_suppressed',
+                          'Blinded Email autofill was withheld: 47 U.S.C. § 223a (Pub. L. 119-12) requires a real, non-blinded email address for tracking and removal confirmation.'
+                        )
+                      : t(
+                          'dmca_512_blinded_autofill_suppressed',
+                          'Blinded Email autofill was withheld: 17 U.S.C. § 512 requires a real, non-blinded email address.'
+                        )}
                   </span>
                 )}
               {isStrictDmcaFlow &&
+                legalDraft.subType !== 'report_act_csam' &&
                 effectiveContactReply.trim().length > 0 &&
                 !isRealLegalEmail(effectiveContactReply) && (
                   <span className="text-[11px] font-bold text-[var(--warning)] px-1 no-text-case">
                     {t(
                       'dmca_strict_email_validation_err',
-                      'A valid, non-blinded email address is required for DMCA takedown and counter-notice filings.'
+                      'A valid, non-blinded email address is required for statutory takedown and counter-notice filings.'
                     )}
                   </span>
                 )}
@@ -963,19 +976,63 @@ export function LandingSupportDrawers({
                 <span className="text-xs font-black text-[var(--warning)] leading-snug no-text-case">
                   {t(
                     'dmca_deterrent_banner_title',
-                    'Human Review • Full Legal Identity Forwarded to Accused {Mason}'
+                    'Immediate Tier 1 Soft-Hide • Full Legal Identity Forwarded to Accused {Mason}'
                   )}
                 </span>
                 <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
                   {t(
                     'dmca_deterrent_forwarding_body',
-                    'Every notice is reviewed by human staff—never automated takedown bots. If validated, your Full Legal Name, Physical Mailing Address, and Email Address are forwarded directly to the accused {Mason} so they may contest the claim or file a § 512(g) counter-notice.'
+                    'Sworn notices immediately soft-hide reported {Mods} at Tier 1 pending human staff audit—never automated permanent deletions. If validated, your Full Legal Name, Physical Mailing Address, and Email Address are forwarded directly to the accused {Mason} so they may contest the claim or file a § 512(g) counter-notice.'
                   )}
                 </p>
                 <p className="text-[11px] text-[var(--subtext)] leading-relaxed m-0 no-text-case">
                   {t(
                     'dmca_deterrent_scope_liability_body',
                     'Claims over {mod} ideas, gameplay mechanics, names, or personal drama are not copyrightable (17 U.S.C. § 102(b)) and are rejected outright, as are aliases or fake addresses. Knowingly misrepresenting infringement carries federal liability for damages and attorneys’ fees under 17 U.S.C. § 512(f).'
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isStrictDmcaFlow && legalDraft.subType === 'take_it_down_ncii' && (
+            <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)] flex items-start gap-3">
+              <span className="material-symbols-outlined !text-[20px] text-[var(--accent)] shrink-0 mt-0.5">
+                {t('icon_shield_lock', 'shield_lock')}
+              </span>
+              <div className="flex flex-col gap-1.5 min-w-0 flex-1 no-text-case">
+                <span className="text-xs font-black text-[var(--accent)] leading-snug no-text-case">
+                  {t(
+                    'take_it_down_tier2_privacy_banner_title',
+                    'Federal TAKE IT DOWN Act (Pub. L. 119-12) • Immediate Tier 2 Soft-Hide & Victim Privacy Shield'
+                  )}
+                </span>
+                <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
+                  {t(
+                    'take_it_down_tier2_privacy_banner_body',
+                    'Reported authentic or AI-generated non-consensual intimate depictions are immediately soft-hidden at Tier 2 and scrubbed across identical SHA-256 hashes within the mandatory 48-hour statutory window. Your identity and contact information remain sealed in Keepers Core and are never disclosed to the uploader.'
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isStrictDmcaFlow && legalDraft.subType === 'report_act_csam' && (
+            <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] flex items-start gap-3">
+              <span className="material-symbols-outlined !text-[20px] text-[var(--danger)] shrink-0 mt-0.5">
+                {t('icon_gpp_bad', 'gpp_bad')}
+              </span>
+              <div className="flex flex-col gap-1.5 min-w-0 flex-1 no-text-case">
+                <span className="text-xs font-black text-[var(--danger)] leading-snug no-text-case">
+                  {t(
+                    'report_act_tier7_shield_banner_title',
+                    'Federal REPORT Act (18 U.S.C. § 2258A) • Immediate Tier 7 Lockdown & Zero Tip-Off'
+                  )}
+                </span>
+                <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
+                  {t(
+                    'report_act_tier7_shield_banner_body',
+                    'Filing triggers immediate Tier 7 lockdown across public catalogs and {Blueprints}, strictly suppresses all uploader notifications and counter-notices to prevent spoliation of evidence, and seals forensic metadata and commingled account records for 1 year in Keepers Core for NCMEC CyberTipline and law enforcement review.'
                   )}
                 </p>
               </div>

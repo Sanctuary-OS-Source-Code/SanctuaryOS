@@ -81,6 +81,7 @@ interface ReleaseNotesEditorDrawerProps {
   setConflictServerInfo: (info: KeeperDocConflictInfo | null) => void;
   pendingPublishRef: React.MutableRefObject<boolean>;
   handleImportLocalReleaseMd: () => void;
+  handlePushLocalReleaseMdLive: () => void;
   handleSaveKeepersPost: (publishLive?: boolean, forceOverwrite?: boolean) => void;
   handleLoadLatestReleaseFromHub: () => void;
   handleStartNewVersionDraft: () => void;
@@ -130,6 +131,7 @@ export default function ReleaseNotesEditorDrawer({
   setConflictServerInfo,
   pendingPublishRef,
   handleImportLocalReleaseMd,
+  handlePushLocalReleaseMdLive,
   handleSaveKeepersPost,
   handleLoadLatestReleaseFromHub,
   handleStartNewVersionDraft,
@@ -175,24 +177,37 @@ export default function ReleaseNotesEditorDrawer({
     }
   }, [editor, editorSyncSeq, draftBody]);
 
+  const isDevChannel = editorChannel === "dev";
+
   return (
     <>
       <SidePanel
         isOpen={isEditorOpen}
         onClose={onClose}
-        icon={t("icon_cell_tower", "cell_tower")}
-        widthClass="w-[800px]"
+        icon={
+          isDevChannel
+            ? t("icon_bolt", "bolt")
+            : t("icon_verified", "verified")
+        }
+        iconColorClass={
+          isDevChannel ? "text-[var(--warning)]" : "theme-text-accent"
+        }
+        widthClass="w-[94vw] sm:w-[90vw] md:w-[820px]"
         backdropZ="z-[60000]"
         panelZ="z-[60001]"
-        title={t("update_transmission", "Update {Dispatch}")}
+        title={
+          isDevChannel
+            ? t("release_notes_edit_dev_title", "Dev Build Release Editor")
+            : t("release_notes_edit_public_title", "Public Release Editor")
+        }
         subtitle={
-          editorChannel === "dev"
-            ? `${t("release_notes_dev_post_label", "Dev Channel Post")} • ${
+          isDevChannel
+            ? `${t("release_notes_dev_channel_badge", "Dev Build")} • ${
                 editorDocType === "changelog"
                   ? t("release_notes_tile_changelog", "Changelog")
                   : t("btn_post", "Post")
               }`
-            : `${t("release_notes_public_post_label", "Public Channel Post")} • ${
+            : `${t("release_notes_stable_channel_badge", "Stable Release")} • ${
                 editorDocType === "changelog"
                   ? t("release_notes_tile_changelog", "Changelog")
                   : t("btn_post", "Post")
@@ -276,6 +291,8 @@ export default function ReleaseNotesEditorDrawer({
             )}
             localFileName={localMdBySlot[`${editorChannel}:${editorDocType}`]?.fileName}
             onImportLocalMd={handleImportLocalReleaseMd}
+            onPushLocalMdLive={handlePushLocalReleaseMdLive}
+            isPushingLocalMd={isSaving || isPublishing}
             conflictInfo={conflictServerInfo}
             onLoadLatestFromHub={handleLoadLatestReleaseFromHub}
             onOverwriteWithMine={() =>
@@ -284,19 +301,28 @@ export default function ReleaseNotesEditorDrawer({
             onDismissConflict={() => setConflictServerInfo(null)}
           />
 
-          <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-3">
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
             <DashboardStatTile
               variant="filter"
               className="!w-full"
               icon={
                 <span className="material-symbols-outlined">
-                  {t("icon_verified", "verified")}
+                  {isDevChannel
+                    ? t("icon_bolt", "bolt")
+                    : t("icon_verified", "verified")}
                 </span>
               }
-              label={t("release_notes_meta_channel_public", "Public")}
+              colorClass={
+                isDevChannel ? "text-[var(--warning)]" : "text-[var(--accent)]"
+              }
+              label={
+                isDevChannel
+                  ? t("release_notes_dev_channel_badge", "Dev Build")
+                  : t("release_notes_stable_channel_badge", "Stable Release")
+              }
               number={t("btn_post", "Post")}
-              isActive={editorChannel === "stable" && editorDocType === "post"}
-              onClick={() => populateDraftForChannel("stable", "post")}
+              isActive={editorDocType === "post"}
+              onClick={() => populateDraftForChannel(editorChannel, "post")}
             />
             <DashboardStatTile
               variant="filter"
@@ -306,36 +332,17 @@ export default function ReleaseNotesEditorDrawer({
                   {t("icon_terminal", "terminal")}
                 </span>
               }
-              label={t("release_notes_meta_channel_public", "Public")}
-              number={t("release_notes_tile_changelog", "Changelog")}
-              isActive={editorChannel === "stable" && editorDocType === "changelog"}
-              onClick={() => populateDraftForChannel("stable", "changelog")}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={
-                <span className="material-symbols-outlined">
-                  {t("icon_bolt", "bolt")}
-                </span>
+              colorClass={
+                isDevChannel ? "text-[var(--warning)]" : "text-[var(--accent)]"
               }
-              label={t("release_notes_meta_channel_dev", "Dev")}
-              number={t("btn_post", "Post")}
-              isActive={editorChannel === "dev" && editorDocType === "post"}
-              onClick={() => populateDraftForChannel("dev", "post")}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={
-                <span className="material-symbols-outlined">
-                  {t("icon_terminal", "terminal")}
-                </span>
+              label={
+                isDevChannel
+                  ? t("release_notes_dev_channel_badge", "Dev Build")
+                  : t("release_notes_stable_channel_badge", "Stable Release")
               }
-              label={t("release_notes_meta_channel_dev", "Dev")}
               number={t("release_notes_tile_changelog", "Changelog")}
-              isActive={editorChannel === "dev" && editorDocType === "changelog"}
-              onClick={() => populateDraftForChannel("dev", "changelog")}
+              isActive={editorDocType === "changelog"}
+              onClick={() => populateDraftForChannel(editorChannel, "changelog")}
             />
           </SidePanelFilterBar>
 

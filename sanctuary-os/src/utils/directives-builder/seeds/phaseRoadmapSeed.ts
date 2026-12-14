@@ -312,9 +312,9 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_14_m21",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Differential VFS, Scale Architecture & Compliance Tiers 0–6"),
+            title: g("Differential VFS, Scale Architecture & Compliance Tiers 0–8"),
             desc: g(
-              "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Spoke-routed Tier 1 DMCA Hold + Tiers 2–5 Restricted + Tier 6 Malware, and 7 Governance SOPs."
+              "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Spoke-routed Tier 1 DMCA & Tier 2 48h TAKE IT DOWN + Tiers 3–6 FCL + Tier 7 REPORT Act Vault + Tier 8 Malware, and 7 Governance SOPs."
             ),
             pending: false,
           },
@@ -609,7 +609,7 @@ export function buildPhaseRoadmapSchema(
           "Proving Grounds Simulation, macOS Universal Pipeline & Command Hubs"
         ),
         desc: g(
-          "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–6."
+          "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–8."
         ),
         status: "completed",
         subCards: [
@@ -640,7 +640,7 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_9_m8",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Compliance Tiers 0–6 Matrix"),
+            title: g("Compliance Tiers 0–8 Matrix"),
             desc: g(
               "Automated public feed scrubbing and Cloud {Blueprint} hash purge triggers protecting public discovery while preserving local {Vault} freedom."
             ),
@@ -690,7 +690,7 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_8_m8",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Tier 6 Malware Scanner & Secure Shred"),
+            title: g("Tier 8 Malware Scanner & Secure Shred"),
             desc: g(
               "Byte-level heuristic malware scanner, {Citizen}-signed zero-fill Secure Shredding, and the offline-toggleable Nuclear Override."
             ),

@@ -4,13 +4,17 @@ import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { ActionButton, SidePanel, VAULT_CHIP_CLASS } from "../../shared";
 import { UniversalCard } from "../../components/universal/UniversalCard";
-import { SidePanelHeroCard, UniversalGroup } from "../../components/universal/UniversalLayout";
+import { UniversalGroup } from "../../components/universal/UniversalLayout";
+import { SettingsBannerOverlay, SettingsTelemetryBanner } from "../shared";
 
 type ByoProvider = "nexus" | "curseforge" | "modrinth";
 
 export function ByoApiKeyBrokerCard() {
   const { t } = useLexicon();
-  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [panelState, setPanelState] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
   const [statusMap, setStatusMap] = useState<Record<string, boolean>>({
     nexus: false,
     curseforge: false,
@@ -90,74 +94,70 @@ export function ByoApiKeyBrokerCard() {
   return (
     <>
       <UniversalCard
-        headerStyle="inline"
+        title={t("byo_broker_title", "Local Encrypted BYO API Key Broker")}
+        subtitle={t(
+          "byo_broker_desc",
+          "Optional hardware-sealed personal API keys stay strictly on this device and unlock zero-touch nxm:// & CDN batch downloads."
+        )}
+        isActive={configuredCount > 0}
+        onClick={() => setPanelState({ open: true, mounted: true })}
+        customIcon={
+          <SettingsTelemetryBanner
+            icon={t("icon_vpn_key", "vpn_key")}
+            tone={configuredCount > 0 ? "success" : "accent"}
+            tileValue={`${configuredCount}/3`}
+            rows={[
+              {
+                label: t("storage", "Storage"),
+                value: t("byo_local_vault_chip", "Device-Sealed"),
+                icon: t("icon_encrypted", "encrypted"),
+                tone: configuredCount > 0 ? "success" : "accent",
+              },
+              {
+                label: t("status", "Status"),
+                value:
+                  configuredCount > 0
+                    ? t("status_configured", "Configured")
+                    : t("lab_optional_label", "Optional"),
+              },
+            ]}
+          />
+        }
+        imageOverlay={
+          <SettingsBannerOverlay
+            tone={configuredCount > 0 ? "success" : "neutral"}
+            statusIcon={
+              configuredCount > 0
+                ? t("icon_verified_user", "verified_user")
+                : t("icon_lock", "lock")
+            }
+            statusLabel={
+              configuredCount > 0
+                ? `${configuredCount}/3 ${t("status_configured", "Configured")}`
+                : t("lab_optional_label", "Optional")
+            }
+            actionIcon={t("icon_open_in_new", "open_in_new")}
+            actionTooltip={t("byo_broker_title", "Local Encrypted BYO API Key Broker")}
+            onActionClick={() => setPanelState({ open: true, mounted: true })}
+          />
+        }
+      />
+
+      {panelState.mounted && (
+      <SidePanel
+        isOpen={panelState.open}
+        onClose={() => setPanelState((prev) => ({ ...prev, open: false }))}
         title={t("byo_broker_title", "Local Encrypted BYO API Key Broker")}
         subtitle={t(
           "byo_broker_desc",
           "Optional hardware-sealed personal API keys stay strictly on this device and unlock zero-touch nxm:// & CDN batch downloads."
         )}
         icon={t("icon_vpn_key", "vpn_key")}
-        isActive={configuredCount > 0}
-        onClick={() => setIsPanelOpen(true)}
-        actions={
-          <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
-            <span
-              className={`material-symbols-outlined !text-[12px] ${
-                configuredCount > 0 ? "text-[var(--success)]" : "text-[var(--subtext)]"
-              }`}
-            >
-              {configuredCount > 0
-                ? t("icon_verified_user", "verified_user")
-                : t("icon_lock", "lock")}
-            </span>
-            <span className={configuredCount > 0 ? "text-[var(--success)]" : "text-[var(--subtext)]"}>
-              {configuredCount > 0 ? `${configuredCount}/3` : t("lab_optional_label", "Optional")}
-            </span>
-          </span>
-        }
-        footer={
-          <ActionButton
-            variant="glass"
-            icon={t("icon_vpn_key", "vpn_key")}
-            label={t("byo_manage_keys_btn", "Manage Personal API Keys")}
-            onClick={() => setIsPanelOpen(true)}
-            className="w-full justify-center"
-          />
-        }
-      />
-
-      <SidePanel
-        isOpen={isPanelOpen}
-        onClose={() => setIsPanelOpen(false)}
-        title={t("byo_broker_title", "Local Encrypted BYO API Key Broker")}
-        subtitle={t("settings_browser_controls_section", "Browser & Controls")}
-        icon={t("icon_vpn_key", "vpn_key")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[620px]"
+        widthClass="w-[90vw] md:w-[660px]"
         position="right"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t("icon_vpn_key", "vpn_key")}
-            overline={t("settings_browser_controls_section", "Browser & Controls")}
-            title={t("byo_broker_title", "Local Encrypted BYO API Key Broker")}
-            description={t(
-              "byo_broker_desc",
-              "Optional hardware-sealed personal API keys stay strictly on this device and unlock zero-touch nxm:// & CDN batch downloads."
-            )}
-            badge={
-              configuredCount > 0
-                ? `${configuredCount} / 3`
-                : t("lab_optional_label", "Optional")
-            }
-            badgeIcon={
-              configuredCount > 0
-                ? t("icon_verified_user", "verified_user")
-                : t("icon_lock", "lock")
-            }
-            variant={configuredCount > 0 ? "success" : "accent"}
-          />
-
           {providers.map((p) => {
             const isConfigured = Boolean(statusMap[p.id]);
             const isBusy = busyProvider === p.id;
@@ -217,21 +217,7 @@ export function ByoApiKeyBrokerCard() {
                     className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-mono no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                   />
 
-                  <div
-                    className={
-                      isConfigured
-                        ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-                        : "flex flex-col"
-                    }
-                  >
-                    <ActionButton
-                      type="submit"
-                      variant="glass"
-                      disabled={isBusy || !drafts[p.id].trim()}
-                      icon={t("icon_save", "save")}
-                      label={t("save", "Save Changes")}
-                      className="w-full justify-center"
-                    />
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     {isConfigured && (
                       <ActionButton
                         type="button"
@@ -240,9 +226,15 @@ export function ByoApiKeyBrokerCard() {
                         icon={t("icon_delete", "delete")}
                         label={t("clear", "Clear")}
                         onClick={() => void handleClear(p.id)}
-                        className="w-full justify-center"
                       />
                     )}
+                    <ActionButton
+                      type="submit"
+                      variant="primary"
+                      disabled={isBusy || !drafts[p.id].trim()}
+                      icon={t("icon_check", "check")}
+                      label={t("save", "Save Changes")}
+                    />
                   </div>
                 </form>
               </UniversalGroup>
@@ -250,6 +242,7 @@ export function ByoApiKeyBrokerCard() {
           })}
         </div>
       </SidePanel>
+      )}
     </>
   );
 }

@@ -26,6 +26,8 @@ export function useDirectivesCardRenderers({
   openEditor,
   handlePublishDirectiveCard,
   handlePublishLegalCard,
+  handlePushLocalDirectiveMdLive,
+  handlePushLocalLegalMdLive,
 }: any) {
   const renderCanonicalDirectiveCard = (post: any) => {
     const slug = (post.slug ||
@@ -97,53 +99,30 @@ export function useDirectivesCardRenderers({
         image={extractedImage || undefined}
         icon={t(iconMeta.key, iconMeta.fallback)}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-            {hasUnsavedEdits ? (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_edit", "edit")}
-                </span>
-                <span>{t("action_unsaved_draft", "Draft")}</span>
-              </span>
-            ) : hasUnpublishedSync ? (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_pending_actions", "pending_actions")}
-                </span>
-                <span>
-                  {t("dir_status_staged_sync", "Synced • Unpushed")}
-                </span>
-              </span>
-            ) : (
-              <span className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    isLive ? "text-[var(--success)]" : "text-[var(--subtext)]"
-                  }`}
-                >
-                  {isLive
-                    ? t("icon_cell_tower", "cell_tower")
-                    : t("icon_portable_wifi_off", "portable_wifi_off")}
-                </span>
-                <span>
-                  {isLive
-                    ? t("status_live", "Live")
-                    : t("status_not_live", "Not Live")}
-                </span>
-              </span>
-            )}
-          </div>
-        }
-        title={effectiveSchema.title || post.title}
-        subtitle={`${t("by_author", "BY")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`}
-        badges={
-          <>
+          hasLocalMdChanges ? (
             <span className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t(iconMeta.key, iconMeta.fallback)}
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_description", "description")}
               </span>
-              <span>{post.category}</span>
+              <span className="text-[var(--warning)]">
+                {t("keeper_badge_local_md_ahead", "Local .md Modified")}
+              </span>
             </span>
+          ) : hasUnsavedEdits ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_edit", "edit")}
+              </span>
+              <span>{t("action_unsaved_draft", "Draft")}</span>
+            </span>
+          ) : hasUnpublishedSync ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_pending_actions", "pending_actions")}
+              </span>
+              <span>{t("dir_status_staged_sync", "Synced • Unpushed")}</span>
+            </span>
+          ) : (
             <span className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] ${
@@ -160,50 +139,35 @@ export function useDirectivesCardRenderers({
                   : t("status_not_live", "Not Live")}
               </span>
             </span>
-            {hasUnpublishedSync && (
-              <span className={`${VAULT_CHIP_CLASS} !border-[var(--warning)]/40 !text-[var(--warning)]`}>
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_pending_actions", "pending_actions")}
-                </span>
-                <span>
-                  {t("dir_status_staged_sync", "Synced • Unpushed")}
-                </span>
-              </span>
-            )}
-            {hasLocalMdChanges && (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_description", "description")}
-                </span>
-                <span>
-                  {t("keeper_badge_local_md_ahead", "Local .md Modified")}
-                </span>
-              </span>
-            )}
-            {peerList.map((peer: any) => (
-              <span key={peer.sessionId} className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    peer.hasUnsavedChanges
-                      ? "text-[var(--warning)]"
-                      : "text-[var(--accent)]"
-                  }`}
-                >
-                  {peer.hasUnsavedChanges
-                    ? t("icon_edit_note", "edit_note")
-                    : t("icon_visibility", "visibility")}
-                </span>
-                <span>@{peer.username}</span>
-              </span>
-            ))}
-          </>
+          )
         }
+        title={effectiveSchema.title || post.title}
+        subtitle={[
+          `${t("by_author", "By")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`,
+          post.category,
+          peerList.length > 0 ? peerList.map((p: any) => `@${p.username}`).join(", ") : null,
+        ]
+          .filter(Boolean)
+          .join(" • ")}
         footer={
           <div className="flex items-center justify-between gap-2 w-full">
             <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 uppercase tracking-wider truncate">
               {`${totalTabs} ${t("dir_builder_tabs_lbl", "Tabs")} • ${totalCards} ${t("dir_builder_cards_lbl", "Cards")}`}
             </span>
             <div className="flex items-center gap-2 shrink-0">
+              {hasLocalMdChanges && handlePushLocalDirectiveMdLive && (
+                <button
+                  type="button"
+                  onClick={(e) => handlePushLocalDirectiveMdLive(post, e)}
+                  disabled={isSubmitting || isSyncing}
+                  className="px-2 py-0.5 rounded-md border border-[var(--warning)]/40 bg-transparent text-[9px] font-black uppercase tracking-wider text-[var(--warning)] hover:border-[var(--warning)] transition-colors flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[11px]">
+                    {t("icon_publish", "publish")}
+                  </span>
+                  <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
+                </button>
+              )}
               {hasUnpublishedSync && (
                 <button
                   type="button"
@@ -279,7 +243,14 @@ export function useDirectivesCardRenderers({
         bannerTopLabel={`${t("by_author", "By")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`}
         bannerTopRightLabel={dateStr}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+          hasUnsavedEdits ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_edit", "edit")}
+              </span>
+              <span>{t("action_unsaved_draft", "Draft")}</span>
+            </span>
+          ) : (
             <span className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] ${
@@ -296,50 +267,17 @@ export function useDirectivesCardRenderers({
                   : t("status_not_live", "Not Live")}
               </span>
             </span>
-          </div>
+          )
         }
         title={post.title}
-        subtitle={`${t("by_author", "BY")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`}
-        badges={
-          <>
-            <span className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_category", "category")}
-              </span>
-              <span>{post.category || t("cat_announcement", "Announcement")}</span>
-            </span>
-            <span className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_public", "public")}
-              </span>
-              <span>{t("audience_global", "Global")}</span>
-            </span>
-            {hasUnsavedEdits && (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_edit", "edit")}
-                </span>
-                <span>{t("action_unsaved_draft", "Draft")}</span>
-              </span>
-            )}
-            {peerList.map((peer: any) => (
-              <span key={peer.sessionId} className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    peer.hasUnsavedChanges
-                      ? "text-[var(--warning)]"
-                      : "text-[var(--accent)]"
-                  }`}
-                >
-                  {peer.hasUnsavedChanges
-                    ? t("icon_edit_note", "edit_note")
-                    : t("icon_visibility", "visibility")}
-                </span>
-                <span>@{peer.username}</span>
-              </span>
-            ))}
-          </>
-        }
+        subtitle={[
+          `${t("by_author", "By")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`,
+          post.category || t("cat_announcement", "Announcement"),
+          t("audience_global", "Global"),
+          peerList.length > 0 ? peerList.map((p: any) => `@${p.username}`).join(", ") : null,
+        ]
+          .filter(Boolean)
+          .join(" • ")}
         footer={
           <div className="flex items-center justify-between gap-2 w-full">
             <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 uppercase tracking-wider">
@@ -431,93 +369,69 @@ export function useDirectivesCardRenderers({
         }}
         icon={def.icon}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-            {hasUnsavedEdits ? (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_edit", "edit")}
-                </span>
-                <span>{t("action_unsaved_draft", "Draft")}</span>
+          hasLocalMdChanges ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_description", "description")}
               </span>
-            ) : hasUnpublishedSync ? (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_pending_actions", "pending_actions")}
-                </span>
-                <span>
-                  {t("dir_status_staged_sync", "Synced • Unpushed")}
-                </span>
+              <span className="text-[var(--warning)]">
+                {t("keeper_badge_local_md_ahead", "Local .md Modified")}
               </span>
-            ) : (
-              <span className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    doc ? "text-[var(--success)]" : "text-[var(--subtext)]"
-                  }`}
-                >
-                  {doc
-                    ? t("icon_check_circle", "check_circle")
-                    : t("icon_gavel", "gavel")}
-                </span>
-                <span>{doc ? t("status_active", "Published") : def.shortBadge}</span>
+            </span>
+          ) : hasUnsavedEdits ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_edit", "edit")}
               </span>
-            )}
-          </div>
+              <span>{t("action_unsaved_draft", "Draft")}</span>
+            </span>
+          ) : hasUnpublishedSync ? (
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_pending_actions", "pending_actions")}
+              </span>
+              <span>{t("dir_status_staged_sync", "Synced • Unpushed")}</span>
+            </span>
+          ) : (
+            <span className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  doc ? "text-[var(--success)]" : "text-[var(--subtext)]"
+                }`}
+              >
+                {doc
+                  ? t("icon_check_circle", "check_circle")
+                  : t("icon_gavel", "gavel")}
+              </span>
+              <span>{doc ? t("status_active", "Published") : def.shortBadge}</span>
+            </span>
+          )
         }
         title={doc?.title || def.label}
-        subtitle={`${t("by_author", "BY")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`}
-        badges={
-          <>
-            <span className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {def.icon}
-              </span>
-              <span>{def.shortBadge}</span>
-            </span>
-            {hasUnpublishedSync && (
-              <span className={`${VAULT_CHIP_CLASS} !border-[var(--warning)]/40 !text-[var(--warning)]`}>
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_pending_actions", "pending_actions")}
-                </span>
-                <span>
-                  {t("dir_status_staged_sync", "Synced • Unpushed")}
-                </span>
-              </span>
-            )}
-            {hasLocalMdChanges && (
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_description", "description")}
-                </span>
-                <span>
-                  {t("keeper_badge_local_md_ahead", "Local .md Modified")}
-                </span>
-              </span>
-            )}
-            {peerList.map((peer: any) => (
-              <span key={peer.sessionId} className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    peer.hasUnsavedChanges
-                      ? "text-[var(--warning)]"
-                      : "text-[var(--accent)]"
-                  }`}
-                >
-                  {peer.hasUnsavedChanges
-                    ? t("icon_edit_note", "edit_note")
-                    : t("icon_visibility", "visibility")}
-                </span>
-                <span>@{peer.username}</span>
-              </span>
-            ))}
-          </>
-        }
+        subtitle={[
+          `${t("by_author", "By")} ${t("author_sanctuary_team", "Sanctuary Foundry")}`,
+          def.shortBadge,
+          peerList.length > 0 ? peerList.map((p: any) => `@${p.username}`).join(", ") : null,
+        ]
+          .filter(Boolean)
+          .join(" • ")}
         footer={
           <div className="flex items-center justify-between gap-2 w-full">
             <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 uppercase tracking-wider truncate">
               {`${t("updated_date", "Updated")}: ${lastUpdated}`}
             </span>
             <div className="flex items-center gap-2 shrink-0">
+              {hasLocalMdChanges && handlePushLocalLegalMdLive && (
+                <ActionButton
+                  variant="warning"
+                  className="!px-2 !py-0.5 !text-[9px]"
+                  icon={t("icon_publish", "publish")}
+                  onClick={(e) => handlePushLocalLegalMdLive(legalCat, doc, e)}
+                  disabled={isSubmitting || isSyncing}
+                >
+                  {t("keeper_btn_push_local_md_live", "Push .md Live")}
+                </ActionButton>
+              )}
               {hasUnpublishedSync && (
                 <ActionButton
                   variant="warning"

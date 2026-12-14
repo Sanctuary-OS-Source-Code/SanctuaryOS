@@ -7,9 +7,10 @@ import { useStore } from '../store';
 interface WorkbenchTemplateGuideProps {
   isOpen: boolean;
   onClose: () => void;
+  embedded?: boolean;
 }
 
-export const WorkbenchTemplateGuide: React.FC<WorkbenchTemplateGuideProps> = ({ isOpen, onClose }) => {
+export const WorkbenchTemplateGuide: React.FC<WorkbenchTemplateGuideProps> = ({ isOpen, onClose, embedded = false }) => {
   const { t } = useLexicon();
   const pushStatus = useStore(state => state.pushStatus);
 
@@ -99,28 +100,15 @@ export const WorkbenchTemplateGuide: React.FC<WorkbenchTemplateGuideProps> = ({ 
   ]
 }`;
 
-  return (
-    <SidePanel
-      isOpen={isOpen}
-      onClose={onClose}
-      title={t("btn_info", "Template Guide")}
-      subtitle={t("guide_subtitle", "Schema v2 Reference")}
-      icon={t("icon_help", "help")}
-      iconColorClass="theme-text-accent"
-      defaultWidth={800}
-      backdropZ="z-[50000]"
-      panelZ="z-[50001]"
-    >
-      <div className="flex flex-col gap-6 text-[var(--text)] pb-8">
-        <SidePanelHeroCard
-          title={t("author_guide_intro", "Workbench Template Schema")}
-          subtitle={t("author_guide_fields_desc", "Define interactive visual controls for configuration files.")}
-          label={t("guide_subtitle", "Schema v2 Reference")}
-          badge={t("guide_subtitle", "Schema v2 Reference")}
-          badgeIcon={t("icon_data_object", "data_object")}
-          icon={t("icon_help", "help")}
-          variant="accent"
-        >
+  const bodyContent = (
+    <div className="flex flex-col gap-6 text-[var(--text)] pb-8">
+      <SidePanelHeroCard
+        title={t("author_guide_intro", "Workbench Template Schema")}
+        subtitle={t("author_guide_fields_desc", "Define interactive visual controls for configuration files.")}
+        label={t("guide_subtitle", "Schema v2 Reference")}
+        icon={t("icon_help", "help")}
+        variant="accent"
+      >
           <div className="glass-surface p-4 rounded-xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 text-[12px] opacity-90 leading-relaxed font-mono">
             <div className="flex flex-wrap items-center gap-2">
               <span className={VAULT_CHIP_CLASS}>
@@ -161,6 +149,25 @@ export const WorkbenchTemplateGuide: React.FC<WorkbenchTemplateGuideProps> = ({ 
           </div>
         </UniversalGroup>
       </div>
+  );
+
+  if (embedded) {
+    return bodyContent;
+  }
+
+  return (
+    <SidePanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t("btn_info", "Template Guide")}
+      subtitle={t("guide_subtitle", "Schema v2 Reference")}
+      icon={t("icon_help", "help")}
+      iconColorClass="theme-text-accent"
+      defaultWidth={800}
+      backdropZ="z-[50000]"
+      panelZ="z-[50001]"
+    >
+      {bodyContent}
     </SidePanel>
   );
 };

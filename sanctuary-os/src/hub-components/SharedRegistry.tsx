@@ -24,6 +24,8 @@ import {
   HubOverviewLanding,
   HubOverviewSection,
   SidePanelPillToggle,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
 } from "../components/layouts/ElevatedHubLayout";
 import { ArtifactWorkspace, StudioTabId } from "../components/ArtifactStudioTabs";
 import { fetchAllTableRows, buildFamilyHierarchy } from "../components/artifact-studio/artifactStudioUtils";
@@ -520,7 +522,7 @@ export function ArchitectRegistry({
         originalMod && originalMod.id === activeMod.id
           ? originalMod
           : cloudMods.find((m) => m.id === activeMod.id) || null;
-      const targetTier = Math.min(4, Math.max(0, Number(activeMod.compliance_tier || 0)));
+      const targetTier = Math.min(6, Math.max(0, Number(activeMod.compliance_tier || 0)));
       const isComplianceFlagged = targetTier >= 1;
       const rawReason = String(activeMod.status_reason || "").trim();
       const cleanedReason =
@@ -612,21 +614,136 @@ export function ArchitectRegistry({
     setActiveMod(JSON.parse(JSON.stringify(full)));
   };
 
+  const stableMods = useMemo(
+    () => baseGroupedMods.filter((m) => isStableModStatus(m.status)),
+    [baseGroupedMods]
+  );
+  const underReviewMods = useMemo(
+    () => baseGroupedMods.filter((m) => isUnderReviewModStatus(m.status)),
+    [baseGroupedMods]
+  );
+  const pendingMods = useMemo(
+    () => baseGroupedMods.filter((m) => isPendingModStatus(m.status)),
+    [baseGroupedMods]
+  );
+  const anomalyMods = useMemo(
+    () => baseGroupedMods.filter((m) => isAnomalyModStatus(m.status)),
+    [baseGroupedMods]
+  );
+  const uncategorizedMods = useMemo(
+    () =>
+      baseGroupedMods.filter((m) => {
+        const cat = String(m.category_override || "").trim().toLowerCase();
+        return !cat || cat === "unknown" || cat === "uncategorized";
+      }),
+    [baseGroupedMods]
+  );
+  const registryAttentionMods = useMemo(() => {
+    const map = new Map<string, any>();
+    [...anomalyMods, ...underReviewMods, ...pendingMods, ...uncategorizedMods].forEach((m) => {
+      if (m?.id && !map.has(m.id)) map.set(m.id, m);
+    });
+    return Array.from(map.values());
+  }, [anomalyMods, underReviewMods, pendingMods, uncategorizedMods]);
+
   const renderLanding = () => {
     const issuesList = displayCloudMods.filter(
-      (m) => isAnomalyModStatus(m.status) || isUnderReviewModStatus(m.status)
+      (m) =>
+        isAnomalyModStatus(m.status) ||
+        isUnderReviewModStatus(m.status) ||
+        isPendingModStatus(m.status)
     );
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "index_pending",
+        icon: t("icon_playlist_add_check", "playlist_add_check"),
+        title: t("registry_qa_index_title", "Index Pending {Mods}"),
+        subtitle: `${pendingMods.length} ${t("registry_qa_index_sub", "Pending {Mods} awaiting indexing")}`,
+        isAlert: pendingMods.length > 0,
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          setStatusFilter("ALL");
+          setActiveTab("pending");
+        },
+      },
+      {
+        id: "under_review_queue",
+        icon: t("icon_policy", "policy"),
+        title: t("status_dd_review", "Under Review"),
+        subtitle: `${underReviewMods.length} ${t("registry_qa_review_sub", "{Mods} in review queue")}`,
+        isAlert: underReviewMods.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => {
+          setStatusFilter("ALL");
+          setActiveTab("under_review");
+        },
+      },
+      {
+        id: "broken_corrupted_filter",
+        icon: t("icon_warning", "warning"),
+        title: t("broken_artifacts", "Corrupted {Mods}"),
+        subtitle: `${anomalyMods.length} ${t("registry_qa_broken_sub", "Unstable or corrupted {Mods}")}`,
+        isAlert: anomalyMods.length > 0,
+        iconColorClass: "text-[var(--danger)]",
+        onClick: () => {
+          setStatusFilter("ALL");
+          setActiveTab("unstable_corrupted");
+        },
+      },
+      {
+        id: "verified_catalog",
+        icon: t("icon_verified", "verified"),
+        title: t("status_stable", "Stable"),
+        subtitle: `${stableMods.length} ${t("registry_qa_stable_sub", "Verified {Nexus} catalog {Mods}")}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => {
+          setStatusFilter("ALL");
+          setActiveTab("stable");
+        },
+      },
+      {
+        id: "register_mason",
+        icon: t("icon_person_add", "person_add"),
+        title: t("create_title", "New {Mason}"),
+        subtitle: `${masonsList.length} ${t("registry_qa_masons_sub", "Registered {Masons} in directory")}`,
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => setIsMasonPanelOpen(true),
+      },
+    ];
+
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={registryAttentionMods.slice(0, 3).map((mod: any) => (
+          <ArtifactCard
+            key={mod.id}
+            mod={mod}
+            activeModId={activeMod?.id}
+            masonsList={masonsList}
+            onClick={() => openArchitectMod(mod)}
+          />
+        ))}
+        needsAttentionSubtitle={t(
+          "registry_overview_attention_sub",
+          "Corrupted, unstable, or pending {Mods} requiring Architect review"
+        )}
+        needsAttentionSeverity={anomalyMods.length > 0 ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
           icon={t("icon_schedule", "schedule")}
           iconColorClass="text-[var(--accent)]"
           title={t("title_recent_artifacts", "Recent {Mods}")}
+          subtitle={t(
+            "registry_overview_recent_sub",
+            "Latest verified {Mods} indexed in the {Nexus} catalog"
+          )}
+          onJump={() => setActiveTab("stable")}
+          jumpTooltip={t("status_stable", "Stable")}
           isEmpty={displayCloudMods.length === 0}
           emptyIcon={t("icon_deployed_code", "deployed_code")}
           emptyTitle={t("no_artifacts", "Creator No {Mods}")}
         >
-          {displayCloudMods.slice(0, 4).map((mod: any) => (
+          {displayCloudMods.slice(0, 3).map((mod: any) => (
             <ArtifactCard
               key={mod.id}
               mod={mod}
@@ -641,11 +758,25 @@ export function ArchitectRegistry({
           icon={t("icon_warning", "warning")}
           iconColorClass="text-[var(--warning)]"
           title={t("title_issues", "Issues")}
+          subtitle={t(
+            "registry_overview_issues_sub",
+            "{Mods} flagged unstable, corrupted, or awaiting metadata verification"
+          )}
+          onJump={() =>
+            setActiveTab(
+              anomalyMods.length > 0
+                ? "unstable_corrupted"
+                : underReviewMods.length > 0
+                  ? "under_review"
+                  : "pending"
+            )
+          }
+          jumpTooltip={t("title_issues", "Issues")}
           isEmpty={issuesList.length === 0}
           emptyIcon={t("icon_check_circle", "check_circle")}
           emptyTitle={t("no_issues", "No Issues")}
         >
-          {issuesList.slice(0, 4).map((mod: any) => (
+          {issuesList.slice(0, 3).map((mod: any) => (
             <ArtifactCard
               key={mod.id}
               mod={mod}
@@ -719,32 +850,36 @@ export function ArchitectRegistry({
           {
             id: "overview",
             label: t("overview", "Overview"),
-            icon: t("icon_dashboard", "dashboard"),
-            number: baseGroupedMods.length.toString(),
+            ...formatOverviewTabMeta({
+              issueCount: registryAttentionMods.length,
+              fallbackNumber: baseGroupedMods.length,
+              hasDanger: anomalyMods.length > 0,
+              t,
+            }),
           },
           {
             id: "stable",
             label: t("status_stable", "STABLE"),
             icon: t("icon_verified", "verified"),
-            number: baseGroupedMods.filter((m) => isStableModStatus(m.status)).length.toString(),
+            number: stableMods.length.toString(),
           },
           {
             id: "under_review",
             label: t("status_dd_review", "Under Review"),
             icon: t("icon_policy", "policy"),
-            number: baseGroupedMods.filter((m) => isUnderReviewModStatus(m.status)).length.toString(),
+            number: underReviewMods.length.toString(),
           },
           {
             id: "pending",
             label: t("pending", "Pending"),
             icon: t("icon_schedule", "schedule"),
-            number: baseGroupedMods.filter((m) => isPendingModStatus(m.status)).length.toString(),
+            number: pendingMods.length.toString(),
           },
           {
             id: "unstable_corrupted",
             label: t("label_unstable", "Unstable"),
             icon: t("icon_warning", "warning"),
-            number: baseGroupedMods.filter((m) => isAnomalyModStatus(m.status)).length.toString(),
+            number: anomalyMods.length.toString(),
           },
         ]}
         activeTab={activeTab}
@@ -1123,7 +1258,7 @@ export function ArchitectRegistry({
                   <CustomComplianceDropdown
                     value={activeMod.compliance_tier || 0}
                     onChange={(newTier: number) => setActiveMod({ ...activeMod, compliance_tier: newTier })}
-                    maxTier={5}
+                    allowedTiers={[0, 3, 4, 5, 6]}
                   />
                 </div>
               </div>

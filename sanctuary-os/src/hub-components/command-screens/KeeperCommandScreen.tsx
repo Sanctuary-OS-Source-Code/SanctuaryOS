@@ -305,11 +305,11 @@ export function KeeperCommandScreen({
 
   const {
     stats,
-    broadcasts,
-    urgentBroadcast,
-    spokeNodes,
-    recentPartnerApps,
-    recentSupport,
+    broadcasts = [],
+    urgentBroadcast = null,
+    spokeNodes = [],
+    recentPartnerApps = [],
+    recentSupport = [],
   } = snapshot;
 
   const dmcaLanes = partitionDmcaNoticesByLane(snapshot.dmcaNotices || [], t);
@@ -422,8 +422,8 @@ export function KeeperCommandScreen({
                 "keepers_dmca_sub",
                 "Global § 512 takedowns, counter-notices, and Spoke 48h SLA escalation notices"
               )}
-              onJump={() => setTab("compliance_contact")}
-              jumpTooltip={`${t("dmca_tab_label", "DMCA & Legal")} (${stats.dmcaActive || 0})`}
+              onJump={() => setTab("legal_compliance")}
+              jumpTooltip={`${t("keepers_tab_legal_compliance", "Legal & Compliance")} (${stats.dmcaActive || 0})`}
             />
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
               <DmcaLaneLeadCard
@@ -803,6 +803,25 @@ export function KeeperCommandScreen({
             title={t("audit_logs", "Core Audit Logs")}
             subtitle={t("open_core_audit_drawer_sub", "Open Keepers Core Ledger Drawer")}
             onClick={() => setIsAuditDrawerOpen(true)}
+          />
+          <CommandScreenQuickLink
+            icon={t("icon_gavel", "gavel")}
+            title={t("keepers_tab_legal_compliance", "Legal & Compliance")}
+            subtitle={t(
+              "keepers_legal_jump_sub",
+              "REPORT Act, TAKE IT DOWN, DMCA & Spoke Infractions"
+            )}
+            isAlert={(stats.dmcaOverdue || 0) > 0}
+            onClick={() => setTab("legal_compliance")}
+          />
+          <CommandScreenQuickLink
+            icon={t("icon_mail", "mail")}
+            title={t("keepers_tab_email_relay", "Email Relay")}
+            subtitle={t(
+              "keepers_email_threads_subtitle",
+              "Two-way inbound & outbound correspondence via Sanctuary Foundry Relay"
+            )}
+            onClick={() => setTab("keepers_email")}
           />
           <CommandScreenQuickLink
             icon={t("icon_shield_lock", "shield_lock")}

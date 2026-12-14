@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   SidePanel,
   EmptyState,
@@ -11,6 +11,8 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
 } from "../components/layouts/ElevatedHubLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
@@ -263,20 +265,35 @@ export function WayfinderChameleons({
   };
 
   const initialEditSnapshotRef = useRef<any>(null);
+  const coreSyncTimerRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (coreSyncTimerRef.current) {
+        window.clearTimeout(coreSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleUpdateTheme = (updates: any) => {
     setHasChanges(true);
-    setActiveEditingTheme((prev: any) => ({ ...prev, ...updates }));
-
-    if (editingThemeId && livePreview) {
-      setCoreThemes((prevCore: any) => {
-        const baseTheme = prevCore[editingThemeId] || activeEditingTheme;
-        return {
-          ...prevCore,
-          [editingThemeId]: { ...baseTheme, ...updates },
-        };
-      });
-    }
+    setActiveEditingTheme((prev: any) => {
+      const next = { ...prev, ...updates };
+      if (editingThemeId && livePreview) {
+        if (coreSyncTimerRef.current) {
+          window.clearTimeout(coreSyncTimerRef.current);
+        }
+        const targetId = editingThemeId;
+        coreSyncTimerRef.current = window.setTimeout(() => {
+          coreSyncTimerRef.current = 0;
+          setCoreThemes((prevCore: any) => ({
+            ...prevCore,
+            [targetId]: next,
+          }));
+        }, 220);
+      }
+      return next;
+    });
   };
 
   const saveToCloud = async () => {
@@ -710,11 +727,75 @@ export function WayfinderChameleons({
   };
 
   const allThemeEntries = Object.entries(cloudThemes);
-  const unsavedLexicons = (lexiconFiles || []).filter(
-    (f: any) =>
-      hasIdeCachedDraft(f.path) ||
-      (openFiles || []).some((o: any) => o.path === f.path && o.content !== o.originalContent)
+  const referenceLexBaseline: Record<string, any> =
+    referenceData && Object.keys(referenceData).length > 50
+      ? referenceData
+      : (enDefault as Record<string, any>);
+
+  const lexiconDiagnostics = (lexiconFiles || []).map((f: any) => {
+    const openMatch = (openFiles || []).find((o: any) => o.path === f.path);
+    const cachedDraft = getIdeCachedDraft(f.path);
+    const isUnsaved =
+      Boolean(cachedDraft) ||
+      Boolean(openMatch && openMatch.content !== openMatch.originalContent);
+    const rawText = openMatch?.content ?? cachedDraft ?? null;
+    let hasInvalidJson = false;
+    let parsedObj: any = f.lexicon_data || null;
+    if (typeof rawText === "string") {
+      try {
+        parsedObj = JSON.parse(rawText);
+      } catch {
+        hasInvalidJson = true;
+      }
+    }
+    let missing = 0;
+    let deprecated = 0;
+    const isBaseline = String(f.name || "").toLowerCase().includes("en-default");
+    if (!hasInvalidJson && !isBaseline && parsedObj && typeof parsedObj === "object") {
+      try {
+        const cmp = deepCompare(referenceLexBaseline, parsedObj, true);
+        missing = cmp.missing || 0;
+        deprecated = cmp.deprecated || 0;
+      } catch {
+        // ignore compare error
+      }
+    }
+    return {
+      file: f,
+      isUnsaved,
+      hasInvalidJson,
+      missing,
+      deprecated,
+      hasIssue: isUnsaved || hasInvalidJson || missing > 0 || deprecated > 0,
+    };
+  });
+
+  const problematicLexiconDiagnostics = lexiconDiagnostics.filter((d) => d.hasIssue);
+
+  const titleAreaOpenFile = (openFiles || []).find(
+    (o: any) => o.path === "cloud://core-title-area"
   );
+  const titleAreaCachedDraft = canManageTitleArea
+    ? getIdeCachedDraft("cloud://core-title-area")
+    : null;
+  const titleAreaDirty =
+    canManageTitleArea &&
+    (Boolean(titleAreaCachedDraft) ||
+      Boolean(
+        titleAreaOpenFile &&
+          titleAreaOpenFile.content !== titleAreaOpenFile.originalContent
+      ));
+  let titleAreaInvalidJson = false;
+  if (canManageTitleArea && (titleAreaOpenFile?.content || titleAreaCachedDraft)) {
+    try {
+      JSON.parse(String(titleAreaOpenFile?.content ?? titleAreaCachedDraft));
+    } catch {
+      titleAreaInvalidJson = true;
+    }
+  }
+
+  const dirtyEditingTheme = Boolean(hasChanges && editingThemeId && activeEditingTheme);
+
   const uniqueLexiconLanguages = Array.from(
     new Set(
       (lexiconFiles || [])
@@ -731,14 +812,33 @@ export function WayfinderChameleons({
   ) as string[];
   const inactiveThemeEntries = allThemeEntries.filter(([, th]: any) => th.is_active === false);
 
+  const overviewIssueCount =
+    problematicLexiconDiagnostics.length +
+    (titleAreaDirty || titleAreaInvalidJson ? 1 : 0) +
+    (dirtyEditingTheme ? 1 : 0) +
+    inactiveThemeEntries.length +
+    (mason.fetchError ? 1 : 0);
+
+  const overviewHasDanger =
+    problematicLexiconDiagnostics.some((d) => d.hasInvalidJson) ||
+    titleAreaInvalidJson ||
+    Boolean(mason.fetchError);
+
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber:
+      allThemeEntries.length + (lexiconFiles?.length || 0) + (canManageTitleArea ? 2 : 0),
+    hasDanger: overviewHasDanger,
+    t,
+  });
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: String(
-        allThemeEntries.length + (lexiconFiles?.length || 0) + (isKeepers ? 2 : 0)
-      ),
+      icon: overviewTabMeta.icon,
+      number: overviewTabMeta.number,
+      colorClass: overviewTabMeta.colorClass,
     },
     {
       id: "lexicons",
@@ -776,32 +876,6 @@ export function WayfinderChameleons({
       setHasChanges(true);
     }
   };
-
-  const renderOverviewLeadCard = () => (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      badgeIcon={t("icon_palette", "palette")}
-      badgeLabel={t("new", "New")}
-      overline={isKeepers ? t("keepers_tab_core_aesthetics", "Core Aesthetics") : t("wf_tab_spoke_aesthetics", "Spoke Aesthetics")}
-      title={t("tab_aesthetics", "Aesthetics")}
-      description={t(
-        "aesthetics_overview_lead_desc",
-        "Create a new {chameleon} theme or {lexicon} language pack."
-      )}
-      actionLabel={t("term_chameleon", "{Chameleon}")}
-      actionIcon={t("icon_palette", "palette")}
-      actionVariant="glass"
-      onAction={createNewTheme}
-      secondaryActionLabel={t("term_lexicon", "{Lexicon}")}
-      secondaryActionIcon={t("icon_translate", "translate")}
-      onSecondaryAction={() => setIsCreateLexiconOpen(true)}
-      onClick={createNewTheme}
-    />
-  );
 
   const renderThemeLeadCard = () => (
     <LiquidGlassAlertCard
@@ -855,27 +929,324 @@ export function WayfinderChameleons({
     />
   );
 
-  const renderOverview = () => {
-    const recentThemes = allThemeEntries.slice(0, 2);
-    const lexiconSliceLimit =
-      recentThemes.length === 0 ? 3 : recentThemes.length === 1 ? 2 : 1;
-    const recentLexicons = (lexiconFiles || []).slice(0, lexiconSliceLimit);
-    const hasAnomalies =
-      unsavedLexicons.length > 0 ||
-      inactiveThemeEntries.length > 0 ||
-      Boolean(mason.fetchError);
+  const renderLexiconOverviewCard = (
+    file: any,
+    diag?: {
+      isUnsaved: boolean;
+      hasInvalidJson: boolean;
+      missing: number;
+      deprecated: number;
+    },
+    keyPrefix = ""
+  ) => {
+    const isUnsaved =
+      diag?.isUnsaved ??
+      (hasIdeCachedDraft(file.path) ||
+        (openFiles || []).some(
+          (o: any) => o.path === file.path && o.content !== o.originalContent
+        ));
+    const hasInvalidJson = Boolean(diag?.hasInvalidJson);
+    const missingCount = diag?.missing || 0;
+    const deprecatedCount = diag?.deprecated || 0;
+    const hasParityIssue = missingCount > 0 || deprecatedCount > 0;
+    const rawBaseName = file.name.replace(/\.json$/i, "");
+    const displayName = file.displayName || rawBaseName;
+    const issueSummary = hasInvalidJson
+      ? t("ide_invalid_json", "Invalid JSON")
+      : isUnsaved
+        ? t("ide_unsaved_files", "Unsaved Changes")
+        : missingCount > 0
+          ? `${missingCount} ${t("flag_res_missing_keys", "Missing Keys")}`
+          : deprecatedCount > 0
+            ? `${deprecatedCount} ${t("flag_res_deprecated_keys", "Deprecated Keys")}`
+            : null;
+    const displaySub =
+      issueSummary ||
+      (file.author
+        ? `${file.author} • ${file.name}`
+        : t("auto_lexicon_pack", "{Lexicon} Pack"));
+
+    const openLexiconInIde = () => {
+      setActiveTab("lexicons");
+      openFile(file);
+    };
 
     return (
-      <HubOverviewLanding>
+      <UniversalCard
+        key={`${keyPrefix}${file.path}`}
+        layout="vertical"
+        customIcon={<DynamicLexiconPreviewBanner data={file} heightClass="h-full" />}
+        title={displayName}
+        subtitle={displaySub}
+        onClick={openLexiconInIde}
+        onContextMenu={(e) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t("open_editor", "Open in Editor"),
+              icon: t("icon_code", "code"),
+              onClick: openLexiconInIde,
+            },
+            {
+              divider: true,
+              label: t("copy_title", "Copy Title"),
+              icon: t("icon_content_copy", "content_copy"),
+              onClick: () => navigator.clipboard?.writeText(displayName || ""),
+            },
+          ]);
+        }}
+        className={
+          hasInvalidJson
+            ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)]"
+            : isUnsaved || hasParityIssue
+              ? "border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
+              : ""
+        }
+        imageOverlay={
+          <div className="absolute top-2.5 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+            <div className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  hasInvalidJson
+                    ? "text-[var(--danger)]"
+                    : isUnsaved || hasParityIssue
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--accent)]"
+                }`}
+              >
+                {hasInvalidJson
+                  ? t("icon_error", "error")
+                  : isUnsaved || hasParityIssue
+                    ? t("icon_warning", "warning")
+                    : t("icon_cloud_done", "cloud_done")}
+              </span>
+              <span>
+                {hasInvalidJson
+                  ? t("ide_invalid_json", "Invalid JSON")
+                  : isUnsaved
+                    ? t("unsaved_changes", "Unsaved")
+                    : hasParityIssue
+                      ? issueSummary
+                      : t("synced", "Synced")}
+              </span>
+            </div>
+          </div>
+        }
+        badges={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {file.community && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {file.isOfficialCore
+                    ? t("icon_verified", "verified")
+                    : t("icon_public", "public")}
+                </span>
+                <span>{file.community}</span>
+              </div>
+            )}
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                {file.language
+                  ? t("icon_language", "language")
+                  : t("icon_translate", "translate")}
+              </span>
+              <span>{file.language || t("auto_lexicon_pack", "{Lexicon} Pack")}</span>
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between w-full gap-2">
+            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 truncate font-mono">
+              {file.name}
+            </span>
+            <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+              {t("edit", "Edit")} <span className="text-base leading-none">&rarr;</span>
+            </span>
+          </div>
+        }
+      />
+    );
+  };
+
+  const renderOverview = () => {
+    const attentionCards: ReactNode[] = [];
+
+    if (mason.fetchError) {
+      attentionCards.push(
+        <UniversalCard
+          key="lex_fetch_err"
+          layout="vertical"
+          icon={t("icon_error", "error")}
+          title={t("tab_lexicons", "{Lexicons}")}
+          subtitle={mason.fetchError}
+          onClick={() => setActiveTab("lexicons")}
+          className="border-[color-mix(in_srgb,var(--danger)_40%,transparent)]"
+          badges={
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                {t("icon_error", "error")}
+              </span>
+              <span>{t("status_error", "Error")}</span>
+            </div>
+          }
+        />
+      );
+    }
+
+    if (dirtyEditingTheme && editingThemeId && activeEditingTheme && attentionCards.length < 3) {
+      attentionCards.push(
+        <ThemeCard
+          key={`dirty_theme_${editingThemeId}`}
+          id={editingThemeId}
+          data={activeEditingTheme}
+          theme={activeEditingTheme}
+          activeThemeId={activeThemeId}
+          isCloud={true}
+          onClick={() => setActiveTab("chameleons")}
+          handleExportTheme={handleExportCloudTheme}
+        />
+      );
+    }
+
+    if ((titleAreaDirty || titleAreaInvalidJson) && attentionCards.length < 3) {
+      attentionCards.push(
+        <UniversalCard
+          key="title_area_dirty"
+          layout="vertical"
+          icon={t("icon_branding_watermark", "branding_watermark")}
+          title={t("keepers_tab_title_area", "Title Area")}
+          subtitle={
+            titleAreaInvalidJson
+              ? t("ide_invalid_json", "Invalid JSON")
+              : t("ide_unsaved_files", "Unsaved Changes")
+          }
+          onClick={() => {
+            setActiveTab("title_area");
+            openTitleAreaIde();
+          }}
+          className={
+            titleAreaInvalidJson
+              ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)]"
+              : "border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
+          }
+          badges={
+            <div className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  titleAreaInvalidJson ? "text-[var(--danger)]" : "text-[var(--warning)]"
+                }`}
+              >
+                {titleAreaInvalidJson
+                  ? t("icon_error", "error")
+                  : t("icon_warning", "warning")}
+              </span>
+              <span>
+                {titleAreaInvalidJson
+                  ? t("ide_invalid_json", "Invalid JSON")
+                  : t("unsaved_changes", "Unsaved")}
+              </span>
+            </div>
+          }
+        />
+      );
+    }
+
+    for (const diag of problematicLexiconDiagnostics) {
+      if (attentionCards.length >= 3) break;
+      attentionCards.push(renderLexiconOverviewCard(diag.file, diag, "attn_"));
+    }
+
+    for (const [id, theme] of inactiveThemeEntries) {
+      if (attentionCards.length >= 3) break;
+      attentionCards.push(
+        <ThemeCard
+          key={`inactive_${id}`}
+          id={id}
+          data={theme}
+          theme={theme}
+          activeThemeId={activeThemeId}
+          isCloud={true}
+          onClick={() => openEditor(id)}
+          deleteTheme={!DEFAULT_CORE_THEMES[id] ? deleteCloudTheme : undefined}
+          onDelete={!DEFAULT_CORE_THEMES[id] ? deleteCloudTheme : undefined}
+          confirmDelete={confirmDelete}
+          setConfirmDelete={setConfirmDelete}
+        />
+      );
+    }
+
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "new_chameleon",
+        icon: t("icon_add_circle", "add_circle"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("chameleons_btn_new_theme", "New {Chameleon}"),
+        subtitle: t(
+          "chameleon_qa_new_sub",
+          "Author a visual theme signature in Theme Forge."
+        ),
+        onClick: () => {
+          setActiveTab("chameleons");
+          createNewTheme();
+        },
+      },
+      {
+        id: "new_lexicon",
+        icon: t("icon_translate", "translate"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("chameleons_btn_new_lexicon", "New {Lexicon}"),
+        subtitle: t(
+          "lexicon_qa_new_sub",
+          "Create a sparse delta {lexicon} dictionary pack."
+        ),
+        onClick: () => setIsCreateLexiconOpen(true),
+      },
+      {
+        id: "browse_chameleons",
+        icon: t("icon_palette", "palette"),
+        iconColorClass: "text-[var(--success)]",
+        title: t("chameleons_qa_browse_themes", "Browse {Chameleons}"),
+        subtitle: `${allThemeEntries.length} ${t("ui_chameleons", "{Chameleons}")}`,
+        onClick: () => setActiveTab("chameleons"),
+      },
+      {
+        id: "browse_lexicons",
+        icon: t("icon_menu_book", "menu_book"),
+        iconColorClass:
+          problematicLexiconDiagnostics.length > 0
+            ? "text-[var(--warning)]"
+            : "text-[var(--success)]",
+        isAlert: problematicLexiconDiagnostics.some((d) => d.hasInvalidJson),
+        title: t("chameleons_qa_browse_lexicons", "Browse {Lexicons}"),
+        subtitle: `${lexiconFiles?.length || 0} ${t("tab_lexicons", "{Lexicons}")}`,
+        onClick: () => setActiveTab("lexicons"),
+      },
+    ];
+
+    return (
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSeverity={overviewHasDanger ? "danger" : "warning"}
+        needsAttentionSubtitle={t(
+          "aesthetics_attention_subtitle",
+          "Unsaved IDE drafts, {lexicon} key diagnostics, or inactive {chameleons} requiring review."
+        )}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
-          icon={t("icon_schedule", "schedule")}
+          icon={t("icon_palette", "palette")}
           iconColorClass="text-[var(--accent)]"
-          title={t("chameleons_overview_recent", "Recent")}
-          isEmpty={false}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
+          title={t("ui_chameleons", "{Chameleons}")}
+          subtitle={t(
+            "chameleons_section_subtitle",
+            "Active visual signatures, glass surfaces, and custom {chameleon} presets."
+          )}
+          onJump={() => setActiveTab("chameleons")}
+          jumpTooltip={t("ui_chameleons", "{Chameleons}")}
+          isEmpty={allThemeEntries.length === 0}
+          emptyIcon={t("icon_palette", "palette")}
+          emptyTitle={t("no_themes_found", "No {Chameleons} Found")}
         >
-          {renderOverviewLeadCard()}
-          {recentThemes.map(([id, theme]: any) => (
+          {allThemeEntries.slice(0, 3).map(([id, theme]: any) => (
             <ThemeCard
               key={id}
               id={id}
@@ -891,189 +1262,25 @@ export function WayfinderChameleons({
               setConfirmDelete={setConfirmDelete}
             />
           ))}
-          {recentLexicons.map((file: any) => {
-            const isUnsaved =
-              hasIdeCachedDraft(file.path) ||
-              (openFiles || []).some(
-                (o: any) => o.path === file.path && o.content !== o.originalContent
-              );
-            const rawBaseName = file.name.replace(/\.json$/i, "");
-            const displayName = file.displayName || rawBaseName;
-            const displaySub = file.author
-              ? `${file.author} • ${file.name}`
-              : t("auto_lexicon_pack", "Lexicon Pack");
-            return (
-              <UniversalCard
-                key={file.path}
-                layout="vertical"
-                customIcon={<DynamicLexiconPreviewBanner data={file} heightClass="h-full" />}
-                title={displayName}
-                subtitle={displaySub}
-                onClick={() => openFile(file)}
-                onContextMenu={(e) => {
-                  openSanctuaryContextMenu(e, [
-                    {
-                      label: t("open_editor", "Open in Editor"),
-                      icon: t("icon_code", "code"),
-                      onClick: () => openFile(file),
-                    },
-                    {
-                      divider: true,
-                      label: t("copy_title", "Copy Title"),
-                      icon: t("icon_content_copy", "content_copy"),
-                      onClick: () => navigator.clipboard?.writeText(displayName || ""),
-                    },
-                  ]);
-                }}
-                className={
-                  isUnsaved ? "border-[color-mix(in_srgb,var(--warning)_40%,transparent)]" : ""
-                }
-                imageOverlay={
-                  <div className="absolute top-2.5 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                      <span
-                        className={`material-symbols-outlined !text-[12px] ${isUnsaved ? "text-[var(--warning)]" : "text-[var(--accent)]"
-                          }`}
-                      >
-                        {isUnsaved
-                          ? t("icon_warning", "warning")
-                          : t("icon_cloud_done", "cloud_done")}
-                      </span>
-                      <span>
-                        {isUnsaved ? t("unsaved_changes", "Unsaved") : t("synced", "Synced")}
-                      </span>
-                    </div>
-                  </div>
-                }
-                badges={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {file.community && (
-                      <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                          {file.isOfficialCore
-                            ? t("icon_verified", "verified")
-                            : t("icon_public", "public")}
-                        </span>
-                        <span>{file.community}</span>
-                      </div>
-                    )}
-                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {file.language
-                          ? t("icon_language", "language")
-                          : t("icon_translate", "translate")}
-                      </span>
-                      <span>{file.language || t("auto_lexicon_pack", "Lexicon Pack")}</span>
-                    </div>
-                  </div>
-                }
-                footer={
-                  <div className="flex items-center justify-between w-full gap-2">
-                    <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 truncate font-mono">
-                      {file.name}
-                    </span>
-                  </div>
-                }
-              />
-            );
-          })}
         </HubOverviewSection>
 
         <HubOverviewSection
-          icon={t("icon_warning", "warning")}
-          iconColorClass="text-[var(--warning)]"
-          title={t("chameleons_overview_anomalies", "Anomalies")}
-          isEmpty={!hasAnomalies}
-          emptyIcon={t("icon_check_circle", "check_circle")}
-          emptyTitle={t("no_issues", "No issues detected")}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
-        >
-          {unsavedLexicons.map((file: any) => (
-            <UniversalCard
-              key={`unsaved_${file.path}`}
-              layout="vertical"
-              customIcon={<DynamicLexiconPreviewBanner data={file} heightClass="h-full" />}
-              title={file.displayName || file.name.replace(/\.json$/i, "")}
-              subtitle={t("ide_unsaved_files", "Unsaved Changes")}
-              onClick={() => openFile(file)}
-              onContextMenu={(e) => {
-                openSanctuaryContextMenu(e, [
-                  {
-                    label: t("open_editor", "Open in Editor"),
-                    icon: t("icon_code", "code"),
-                    onClick: () => openFile(file),
-                  },
-                  {
-                    divider: true,
-                    label: t("copy_title", "Copy Title"),
-                    icon: t("icon_content_copy", "content_copy"),
-                    onClick: () => navigator.clipboard?.writeText(file.displayName || file.name || ""),
-                  },
-                ]);
-              }}
-              className="border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
-              imageOverlay={
-                <div className="absolute top-2.5 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                      {t("icon_warning", "warning")}
-                    </span>
-                    <span>{t("unsaved_changes", "Unsaved")}</span>
-                  </div>
-                </div>
-              }
-              badges={
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_translate", "translate")}
-                    </span>
-                    <span>{file.language || t("auto_lexicon_pack", "Lexicon Pack")}</span>
-                  </div>
-                </div>
-              }
-              footer={
-                <div className="flex items-center justify-between w-full gap-2">
-                  <span className="text-[10px] font-bold text-[var(--subtext)] opacity-60 truncate font-mono">
-                    {file.name}
-                  </span>
-                </div>
-              }
-            />
-          ))}
-          {inactiveThemeEntries.slice(0, 4).map(([id, theme]: any) => (
-            <ThemeCard
-              key={`inactive_${id}`}
-              id={id}
-              data={theme}
-              theme={theme}
-              activeThemeId={activeThemeId}
-              isCloud={true}
-              onClick={() => openEditor(id)}
-              deleteTheme={!DEFAULT_CORE_THEMES[id] ? deleteCloudTheme : undefined}
-              onDelete={!DEFAULT_CORE_THEMES[id] ? deleteCloudTheme : undefined}
-              confirmDelete={confirmDelete}
-              setConfirmDelete={setConfirmDelete}
-            />
-          ))}
-          {mason.fetchError && (
-            <UniversalCard
-              key="lex_fetch_err"
-              layout="vertical"
-              icon={t("icon_error", "error")}
-              title={t("tab_lexicons", "Lexicons")}
-              subtitle={mason.fetchError}
-              className="border-[color-mix(in_srgb,var(--danger)_40%,transparent)]"
-              badges={
-                <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                    {t("icon_error", "error")}
-                  </span>
-                  <span>{t("status_error", "Error")}</span>
-                </div>
-              }
-            />
+          icon={t("icon_translate", "translate")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("tab_lexicons", "{Lexicons}")}
+          subtitle={t(
+            "lexicons_section_subtitle",
+            "Language packs and thematic sparse delta {lexicon} overrides."
           )}
+          onJump={() => setActiveTab("lexicons")}
+          jumpTooltip={t("tab_lexicons", "{Lexicons}")}
+          isEmpty={lexiconDiagnostics.length === 0}
+          emptyIcon={t("icon_translate", "translate")}
+          emptyTitle={t("no_lexicons_found", "No {Lexicons} Found")}
+        >
+          {lexiconDiagnostics
+            .slice(0, 3)
+            .map((diag) => renderLexiconOverviewCard(diag.file, diag))}
         </HubOverviewSection>
       </HubOverviewLanding>
     );

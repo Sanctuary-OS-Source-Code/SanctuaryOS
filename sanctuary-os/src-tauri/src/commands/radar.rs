@@ -38,6 +38,7 @@ struct RadarFileEval {
     binary_hits: Vec<(String, Vec<String>)>,
     json_hits: Vec<(String, String, Vec<String>)>,
     cache_misses: Vec<(String, String, u64, u64, Vec<String>)>,
+    #[cfg_attr(not(test), allow(dead_code))]
     cache_hits_count: usize,
 }
 

@@ -12,14 +12,14 @@ import {
   EmptyState,
   extractPostImage,
   getSafeEditorMarkdown,
-  PanelHeaderGroup,
-  PanelHeaderButton,
 } from "../shared";
 import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
 } from "../components/layouts/ElevatedHubLayout";
+import { isDesktop } from "../utils/envUtils";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { ReleaseNotesShowcase } from "../components/ReleaseNotesShowcase";
 import { logArchitectAction, computeAuditDiff } from "../lib/audit";
@@ -1667,6 +1667,9 @@ export default function KeepersWebDirectivesEditor({
   const {
     handleDiscardChanges,
     handleImportLocalMdToDraft,
+    handlePushLocalDirectiveMdLive,
+    handlePushLocalLegalMdLive,
+    handlePushActiveLocalMdLive,
     handleLoadLatestFromHub,
     handleOverwriteHubWithMine,
     handleResetBuilderToDefault,
@@ -1787,6 +1790,77 @@ export default function KeepersWebDirectivesEditor({
     openEditor,
     handlePublishDirectiveCard,
     handlePublishLegalCard,
+    handlePushLocalDirectiveMdLive,
+    handlePushLocalLegalMdLive,
+  });
+
+  const canCheckLocalMd = isDesktop() || import.meta.env.DEV;
+
+  const attentionDirectives = useMemo(() => {
+    return directivePosts.filter((post) => {
+      const slug = (post.slug ||
+        CATEGORY_TO_SLUG[post.category] ||
+        "citizen_guide") as DirectiveSlug;
+      const scopedKey = getScopedDraftKey(getDocKey("directive", slug));
+      const draftEntry = (wayfinderDrafts[scopedKey] ||
+        wayfinderDrafts[post.id]) as any;
+      const hasDraft = Boolean(
+        draftEntry &&
+          !isStaleCanonicalDraft(scopedKey, draftEntry) &&
+          draftEntry.isDirty &&
+          draftEntry.userModified
+      );
+      return (
+        (canCheckLocalMd && Boolean(post.has_local_md_changes)) ||
+        Boolean(post.has_unpublished_changes) ||
+        hasDraft
+      );
+    });
+  }, [directivePosts, wayfinderDrafts, currentUserId, canCheckLocalMd]);
+
+  const attentionLegalDefs = useMemo(() => {
+    return legalDefinitions.filter((def) => {
+      const legalCat = def.id as LegalDocCategory;
+      const doc = legalDocsMap[legalCat];
+      const scopedKey = getScopedDraftKey(getDocKey("legal", legalCat));
+      const hasDraft = Boolean((wayfinderDrafts[scopedKey] as any)?.isDirty);
+      return (
+        (canCheckLocalMd && Boolean(doc?.has_local_md_changes)) ||
+        Boolean(doc?.has_unpublished_changes) ||
+        hasDraft
+      );
+    });
+  }, [legalDefinitions, legalDocsMap, wayfinderDrafts, currentUserId, canCheckLocalMd]);
+
+  const attentionNewsPosts = useMemo(() => {
+    return newsPosts.filter((post) => {
+      const scopedKey = getScopedDraftKey(getDocKey("news", undefined, post.id));
+      return Boolean(
+        (wayfinderDrafts[scopedKey] as any)?.isDirty ||
+          (wayfinderDrafts[post.id] as any)?.isDirty
+      );
+    });
+  }, [newsPosts, wayfinderDrafts, currentUserId]);
+
+  const releaseDraftKeys = useMemo(() => {
+    const prefix = `${currentUserId || "anon"}::release:`;
+    return Object.keys(wayfinderDrafts).filter(
+      (k) => k.startsWith(prefix) && Boolean((wayfinderDrafts[k] as any)?.isDirty)
+    );
+  }, [wayfinderDrafts, currentUserId]);
+
+  const overviewIssueCount =
+    attentionDirectives.length +
+    attentionLegalDefs.length +
+    attentionNewsPosts.length +
+    releaseDraftKeys.length;
+
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber:
+      directivePosts.length + legalDefinitions.length + newsPosts.length,
+    hasDanger: false,
+    t,
   });
 
   // Top 4 StatTiles requested by the user:
@@ -1798,8 +1872,7 @@ export default function KeepersWebDirectivesEditor({
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: t("web_landing_stat_overview", "Recent Edits"),
+      ...overviewMeta,
     },
     {
       id: "news",
@@ -1945,16 +2018,100 @@ export default function KeepersWebDirectivesEditor({
       ]}
     >
       {activeViewTab === "overview" && (
-        <HubOverviewLanding>
-          {/* Full-Width Top Section: Update Post System (Public Stable Release & Dev Build) */}
+        <HubOverviewLanding
+          needsAttention={[
+            ...attentionDirectives.map(renderCanonicalDirectiveCard),
+            ...attentionLegalDefs.map(renderLegalCard),
+            ...attentionNewsPosts.map(renderNewsCard),
+          ].slice(0, 3)}
+          needsAttentionSeverity="warning"
+          needsAttentionSubtitle={t(
+            "keepers_web_landing_attention_sub",
+            "Local .md modifications, staged drafts, and unpushed hub updates awaiting publication."
+          )}
+          quickActions={[
+            {
+              id: "qa_release_notes",
+              icon: t("icon_new_releases", "new_releases"),
+              iconColorClass: "text-[var(--accent)]",
+              title: t("release_notes_title", "Release Notes"),
+              subtitle: `${newsPosts.length} ${t("landing_news_short", "News")}${
+                releaseDraftKeys.length > 0
+                  ? ` • ${releaseDraftKeys.length} ${t("action_unsaved_draft", "Draft")}`
+                  : ""
+              }`,
+              onClick: () => {
+                setActiveViewTab("news");
+                setFilterCategory("All");
+              },
+            },
+            {
+              id: "qa_system_directives",
+              icon: t("icon_folder_special", "folder_special"),
+              iconColorClass: "text-[var(--accent)]",
+              title: t("web_landing_tab_directives", "Directives"),
+              subtitle: `${directivePosts.length} ${t(
+                "web_landing_tab_directives",
+                "Directives"
+              )}${
+                attentionDirectives.length > 0
+                  ? ` • ${attentionDirectives.length} ${t("unsaved_changes", "Unsaved")}`
+                  : ""
+              }`,
+              onClick: () => {
+                setActiveViewTab("directives");
+                setFilterCategory("All");
+              },
+            },
+            {
+              id: "qa_legal_covenants",
+              icon: t("icon_gavel", "gavel"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t("keepers_qa_legal_covenants", "Legal & Covenants"),
+              subtitle: `${legalDefinitions.length} ${t(
+                "web_landing_tab_legal",
+                "Legal"
+              )}${
+                attentionLegalDefs.length > 0
+                  ? ` • ${attentionLegalDefs.length} ${t("unsaved_changes", "Unsaved")}`
+                  : ""
+              }`,
+              onClick: () => {
+                setActiveViewTab("legal");
+                setFilterCategory("All");
+              },
+            },
+            {
+              id: "qa_sync_md",
+              icon: t("icon_system_update_alt", "system_update_alt"),
+              iconColorClass: "text-[var(--success)]",
+              title: t("dir_sync_btn_pull_published", "Pull Published → .md"),
+              subtitle: isSyncing
+                ? t("ui_btn_processing", "Processing...")
+                : t(
+                    "keepers_qa_sync_md_sub",
+                    "Sync published hub records and refresh local .md files"
+                  ),
+              onClick: () => {
+                void handlePullPublishedToCodebase();
+              },
+            },
+          ]}
+        >
+          {/* Release Notes & Build Changelogs (Public Stable & Dev Build) */}
           <HubOverviewSection
-            className="xl:col-span-2"
             icon={t("icon_new_releases", "new_releases")}
             iconColorClass="text-[var(--accent)]"
             title={t(
               "release_notes_keepers_section_title",
               "Current Build Release Posts (Public & Dev)"
             )}
+            subtitle={t(
+              "keepers_release_posts_sub",
+              "Public stable and supporter dev build changelogs and {dispatches}."
+            )}
+            onJump={() => setActiveViewTab("news")}
+            jumpTooltip={t("landing_news_short", "News")}
             gridClassName="flex flex-col w-full"
           >
             <ReleaseNotesShowcase
@@ -1964,53 +2121,40 @@ export default function KeepersWebDirectivesEditor({
             />
           </HubOverviewSection>
 
-          {/* Column 1 (2x2): Recent Edits */}
+          {/* System Directives */}
           <HubOverviewSection
-            icon={t("icon_edit_note", "edit_note")}
+            icon={t("icon_folder_special", "folder_special")}
             iconColorClass="text-[var(--accent)]"
-            title={t("web_landing_sec_recent_edits", "Recent Edits")}
-            headerAction={
-              <PanelHeaderGroup>
-                <PanelHeaderButton
-                  icon={t("icon_arrow_forward", "arrow_forward")}
-                  tooltip={t("web_landing_tab_directives", "Directives")}
-                  onClick={() => setActiveViewTab("directives")}
-                />
-              </PanelHeaderGroup>
-            }
-            gridClassName="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            title={t("web_landing_tab_directives", "Directives")}
+            subtitle={t(
+              "keepers_directives_overview_sub",
+              "Canonical {citizen} guides, architecture manuals, and phase roadmaps."
+            )}
+            onJump={() => setActiveViewTab("directives")}
+            jumpTooltip={t("web_landing_tab_directives", "Directives")}
+            isEmpty={filteredDirectives.length === 0}
+            emptyIcon={t("icon_folder_special", "folder_special")}
+            emptyTitle={t("no_transmissions", "No {Dispatches} Found")}
           >
-            {[
-              ...filteredDirectives.slice(0, 2).map(renderCanonicalDirectiveCard),
-              ...filteredLegalDefs.slice(0, 2).map(renderLegalCard),
-            ].slice(0, 4)}
+            {filteredDirectives.slice(0, 3).map(renderCanonicalDirectiveCard)}
           </HubOverviewSection>
 
-          {/* Column 2 (2x2): Recently Added */}
+          {/* Legal & Covenants */}
           <HubOverviewSection
-            icon={t("icon_newspaper", "newspaper")}
-            iconColorClass="text-[var(--accent)]"
-            title={t("web_landing_sec_recent_added", "Recently Added")}
-            headerAction={
-              <PanelHeaderGroup>
-                <PanelHeaderButton
-                  icon={t("icon_arrow_forward", "arrow_forward")}
-                  tooltip={t("landing_news_short", "News")}
-                  onClick={() => setActiveViewTab("news")}
-                />
-              </PanelHeaderGroup>
-            }
-            gridClassName="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            icon={t("icon_gavel", "gavel")}
+            iconColorClass="text-[var(--warning)]"
+            title={t("keepers_qa_legal_covenants", "Legal & Covenants")}
+            subtitle={t(
+              "keepers_legal_overview_sub",
+              "Platform terms, privacy policies, and bilateral Partner Spoke agreements."
+            )}
+            onJump={() => setActiveViewTab("legal")}
+            jumpTooltip={t("web_landing_tab_legal", "Legal")}
+            isEmpty={filteredLegalDefs.length === 0}
+            emptyIcon={t("icon_gavel", "gavel")}
+            emptyTitle={t("no_matches", "No matches found")}
           >
-            {(filteredNews.length > 0
-              ? [
-                ...filteredNews.slice(0, 2).map(renderNewsCard),
-                ...filteredDirectives
-                  .slice(2, 4)
-                  .map(renderCanonicalDirectiveCard),
-              ]
-              : filteredDirectives.slice(0, 4).map(renderCanonicalDirectiveCard)
-            ).slice(0, 4)}
+            {filteredLegalDefs.slice(0, 3).map(renderLegalCard)}
           </HubOverviewSection>
         </HubOverviewLanding>
       )}
@@ -2165,6 +2309,7 @@ export default function KeepersWebDirectivesEditor({
         closeEditor={closeEditor}
         handleDiscardChanges={handleDiscardChanges}
         handleImportLocalMdToDraft={handleImportLocalMdToDraft}
+        handlePushActiveLocalMdLive={handlePushActiveLocalMdLive}
         handleLoadLatestFromHub={handleLoadLatestFromHub}
         handleOverwriteHubWithMine={handleOverwriteHubWithMine}
         handleResetBuilderToDefault={handleResetBuilderToDefault}

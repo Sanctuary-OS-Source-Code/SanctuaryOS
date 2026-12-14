@@ -198,6 +198,54 @@ export function isTicketVisibleToStaff(
   return false;
 }
 
+export function normalizeSupportTicketDestination(
+  rawDest: string | null | undefined
+): "mod_author" | "architect" | "oversight" | "wayfinder" {
+  const clean = String(rawDest || "").trim().toLowerCase();
+  if (clean === "mod_author" || clean === "mason") return "mod_author";
+  if (clean === "wayfinder" || clean === "admin") return "wayfinder";
+  if (clean === "oversight" || clean === "senior_architect") return "oversight";
+  return "architect";
+}
+
+const ARCHITECT_RESTRICTED_TICKET_REGEX =
+  /\b(dmca|take\s*it\s*down|report\s*act|legal|copyright|512\(c\)|512\(g\)|223a|2258a|ncii|deepfake|compliance|fcl|malware|virus|security|exploit|harassment|doxx|report\s*a\s*user|user\s*report|ban\s*appeal|account\s*suspension|personnel|architect\s*application|mason\s*uuid|staff\s*application)\b/i;
+
+export function isArchitectRestrictedTicket(ticket: any, categoryRow?: any): boolean {
+  if (!ticket || typeof ticket !== "object") return false;
+  const meta = ticket.metadata && typeof ticket.metadata === "object" ? ticket.metadata : {};
+  if (
+    meta.dmca_notice_id ||
+    meta.dmca_meta ||
+    meta.notice_type ||
+    meta.compliance_appeal_meta ||
+    meta.report_act_id ||
+    meta.infraction_id ||
+    meta.contact_meta
+  ) {
+    return true;
+  }
+  const escalatedToRole = String(meta.escalated_to_role || "").trim().toLowerCase();
+  if (["oversight", "senior_architect", "wayfinder", "admin", "keeper"].includes(escalatedToRole)) {
+    return true;
+  }
+  const escalatedScope = String(ticket.escalated_scope || "").trim().toLowerCase();
+  if (["compliance", "malware", "identities", "audit"].includes(escalatedScope)) {
+    return true;
+  }
+  if (categoryRow?.ticket_destination) {
+    const normDest = normalizeSupportTicketDestination(categoryRow.ticket_destination);
+    if (normDest === "oversight" || normDest === "wayfinder") {
+      return true;
+    }
+  }
+  const combinedLabel = `${ticket.ticket_type || ""} ${ticket.category || ""} ${ticket.title || ""}`.trim();
+  if (ARCHITECT_RESTRICTED_TICKET_REGEX.test(combinedLabel)) {
+    return true;
+  }
+  return false;
+}
+
 export function isComplianceEscalatedReport(report: {
   source?: string;
   reason?: string;
@@ -218,13 +266,15 @@ export function isComplianceEscalatedReport(report: {
     report.violations.some(
       (v: any) =>
         (typeof v?.tier === "number" && v.tier >= 1) ||
-        /^Tier\s+[1-5]/i.test(String(v?.reason || ""))
+        /^Tier\s+[1-8]/i.test(String(v?.reason || ""))
     )
   ) {
     return true;
   }
   if (
-    /tier\s*[1-5]|non-tier-0|compliance|piracy|nsfw|adult|paywall|malware/i.test(reasonText)
+    /tier\s*[1-8]|dmca|take\s*it\s*down|report\s*act|512\(c\)|512\(g\)|223a|2258a|copyright|ncii|deepfake|legal|non-tier-0|compliance|piracy|nsfw|adult|paywall|malware/i.test(
+      reasonText
+    )
   ) {
     return true;
   }
@@ -336,7 +386,12 @@ export function routeSpokeTicketsForRole(
 
   return tickets
     .filter((tk) => {
-      if (!isTicketVisibleToStaff(tk, currentUserId, userRole, userRoleScopes)) return false;
+      const typeStr = tk.ticket_type || tk.category || "";
+      const cat = categories?.find(
+        (c: any) => c.category_name === typeStr || c.category_code === typeStr
+      );
+      const restrictedFromArchitect = isArchitectRestrictedTicket(tk, cat);
+      if (userRole === "architect" && restrictedFromArchitect) return false;
 
       const rawTargetModId = tk.target_mod_id || tk.metadata?.target_mod_id;
       const resolvedModId = rawTargetModId
@@ -344,6 +399,8 @@ export function routeSpokeTicketsForRole(
         : null;
       const targetModTier = resolvedModId ? Number(lookup.tierByModId[resolvedModId] || 0) : 0;
       if (userRole === "architect" && targetModTier > 0) return false;
+
+      if (!isTicketVisibleToStaff(tk, currentUserId, userRole, userRoleScopes)) return false;
 
       if (isTicketSpecialist(tk, currentUserId)) return true;
 
@@ -360,22 +417,25 @@ export function routeSpokeTicketsForRole(
       }
 
       const claimedRole = tk.metadata?.claimed_role
-        ? String(tk.metadata.claimed_role).toLowerCase()
+        ? normalizeSupportTicketDestination(tk.metadata.claimed_role)
         : "";
       const isEscalated = String(tk.status || "").toUpperCase() === "ESCALATED";
       if (claimer && claimedRole && !isEscalated) {
         return claimedRole === userRole;
       }
 
-      const typeStr = tk.ticket_type || tk.category || "";
-      const cat = categories?.find(
-        (c: any) => c.category_name === typeStr || c.category_code === typeStr
-      );
-      let baseDest = cat?.ticket_destination || "architect";
-      if (
-        typeStr === "BUG_MOD" ||
-        typeStr.toLowerCase().includes("bug_mod") ||
-        typeStr.toLowerCase().includes("artifact")
+      let baseDest = cat?.ticket_destination
+        ? normalizeSupportTicketDestination(cat.ticket_destination)
+        : restrictedFromArchitect
+          ? "oversight"
+          : "architect";
+      if (restrictedFromArchitect && (baseDest === "architect" || baseDest === "mod_author")) {
+        baseDest = "oversight";
+      } else if (
+        !restrictedFromArchitect &&
+        (typeStr === "BUG_MOD" ||
+          typeStr.toLowerCase().includes("bug_mod") ||
+          typeStr.toLowerCase().includes("artifact"))
       ) {
         baseDest = "mod_author";
       }

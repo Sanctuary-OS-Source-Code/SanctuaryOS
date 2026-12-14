@@ -6,10 +6,16 @@ import { useStore } from "../store";
 import {
   SidePanel, CustomDropdown, GameVersionMultiSelect, ModSearchDropdown, EmptyState,
   fetchAllPaginated, PanelHeaderGroup, PanelHeaderButton, ActionButton, VAULT_CHIP_CLASS,
-  isVersionMatch, formatVersionRangesLabel, SidePanelPillToggle,
+  isVersionMatch, compareVersions, formatVersionRangesLabel, SidePanelPillToggle,
   AccordionDrawer, HoverTooltip, openModDossier, stripMarkdown,
 } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { UniversalGroup, UniversalTextArea, SidePanelHeroCard, StatBox } from "../components/universal/UniversalLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
@@ -41,6 +47,7 @@ export function MassUpdateOversight() {
   const [loading, setLoading] = useState(true);
   const [visibleCount, setVisibleCount] = useState(100);
   const [recentChanges, setRecentChanges] = useState<any[]>([]);
+  const [latestGameVersion, setLatestGameVersion] = useState<string>("");
   const lastClickedIndexRef = useRef<number | null>(null);
   const [expandedFamilyId, setExpandedFamilyId] = useState<string | null>(null);
 
@@ -113,7 +120,7 @@ export function MassUpdateOversight() {
 
   const loadData = async () => {
     setLoading(true);
-    const [modsRes, relRes, masonsRes, auditRes] = await Promise.all([
+    const [modsRes, relRes, masonsRes, auditRes, versionsRes] = await Promise.all([
       fetchAllPaginated(() =>
         spokeOversightFrom('mods')
           .select('id, name, status, status_reason, category_override, sub_type, file_extension, compliance_tier, compatible_versions, latest_version, description, is_paid, is_early_access, created_at, updated_at, master_author, mason_id, image_url')
@@ -138,11 +145,22 @@ export function MassUpdateOversight() {
         .ilike('action', 'Mass Updated%')
         .order('created_at', { ascending: false })
         .limit(50),
+      supabase
+        .from('game_versions')
+        .select('version')
+        .order('version', { ascending: false }),
     ]);
-    if (modsRes.data) setMods(modsRes.data.filter((m: any) => Number(m?.compliance_tier || 0) < 6));
+    if (modsRes.data) setMods(modsRes.data.filter((m: any) => Number(m?.compliance_tier || 0) < 7));
     if (relRes.data) setModRelationships(relRes.data);
     if (masonsRes.data) setMasonsList(masonsRes.data);
     if (auditRes.data) setRecentChanges(auditRes.data);
+    if (Array.isArray(versionsRes.data)) {
+      const sortedVers = versionsRes.data
+        .map((v: any) => String(v?.version || "").trim())
+        .filter(Boolean)
+        .sort((a, b) => compareVersions(b, a));
+      setLatestGameVersion(sortedVers[0] || "");
+    }
 
     setLoading(false);
   };
@@ -543,8 +561,65 @@ export function MassUpdateOversight() {
 
   const hasAnyAction = queuedFieldCount > 0;
 
+  const {
+    outdatedOrBrokenMods,
+    corruptedCount,
+    brokenOrUnstableCount,
+    trailingLatestCount,
+  } = useMemo(() => {
+    let corrupted = 0;
+    let brokenOrUnstable = 0;
+    let trailing = 0;
+    const list: { mod: any; rank: number }[] = [];
+
+    for (const m of baseDisplayMods) {
+      const stKey = normalizeModStatusKey(m.status);
+      const isCorrupted = stKey === "corrupted";
+      const isUnstable = stKey === "unstable";
+      if (isCorrupted) corrupted += 1;
+      if (isCorrupted || isUnstable) brokenOrUnstable += 1;
+
+      const rawVers = Array.isArray(m.compatible_versions)
+        ? m.compatible_versions
+        : [];
+      const isTrailing =
+        Boolean(latestGameVersion) &&
+        !(
+          rawVers.includes(latestGameVersion) ||
+          isVersionMatch(rawVers, latestGameVersion)
+        );
+      if (isTrailing) trailing += 1;
+
+      if (isCorrupted || isUnstable || isTrailing) {
+        const rank = isCorrupted ? 0 : isUnstable ? 1 : 2;
+        list.push({ mod: m, rank });
+      }
+    }
+
+    list.sort((a, b) => a.rank - b.rank);
+    return {
+      outdatedOrBrokenMods: list.map((x) => x.mod),
+      corruptedCount: corrupted,
+      brokenOrUnstableCount: brokenOrUnstable,
+      trailingLatestCount: trailing,
+    };
+  }, [baseDisplayMods, latestGameVersion]);
+
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: outdatedOrBrokenMods.length,
+    fallbackNumber: baseDisplayMods.length,
+    hasDanger: corruptedCount > 0,
+    t,
+  });
+
   const tabs = [
-    { id: "overview", label: t("overview", "Overview"), icon: t("icon_dashboard", "dashboard"), number: baseDisplayMods.length.toString() },
+    {
+      id: "overview",
+      label: t("overview", "Overview"),
+      icon: overviewTabMeta.icon,
+      number: overviewTabMeta.number,
+      colorClass: overviewTabMeta.colorClass,
+    },
     { id: "mass_select", label: t("mass_update_apply", "Mass Select"), icon: t("icon_checklist", "checklist"), number: massSelectMods.length.toString() },
     {
       id: "selected",
@@ -720,23 +795,23 @@ export function MassUpdateOversight() {
               },
               ...(childMods.length > 0
                 ? [
-                    {
-                      label: isFamilyExpanded
-                        ? t("collapse_family", "Collapse Family")
-                        : `${t("expand_family", "Expand Family")} (${childMods.length})`,
-                      icon: t("icon_account_tree", "account_tree"),
-                      onClick: () => setExpandedFamilyId((prev) => (prev === m.id ? null : m.id)),
-                    },
-                  ]
+                  {
+                    label: isFamilyExpanded
+                      ? t("collapse_family", "Collapse Family")
+                      : `${t("expand_family", "Expand Family")} (${childMods.length})`,
+                    icon: t("icon_account_tree", "account_tree"),
+                    onClick: () => setExpandedFamilyId((prev) => (prev === m.id ? null : m.id)),
+                  },
+                ]
                 : []),
               ...(selectedIds.size > 0
                 ? [
-                    {
-                      label: `${t("tab_mass_update", "Mass Update")} (${effectiveTargetIds.size})`,
-                      icon: t("icon_tune", "tune"),
-                      onClick: () => setIsActionPanelOpen(true),
-                    },
-                  ]
+                  {
+                    label: `${t("tab_mass_update", "Mass Update")} (${effectiveTargetIds.size})`,
+                    icon: t("icon_tune", "tune"),
+                    onClick: () => setIsActionPanelOpen(true),
+                  },
+                ]
                 : []),
               {
                 divider: true,
@@ -768,11 +843,10 @@ export function MassUpdateOversight() {
                 <span>{statusMeta.label}</span>
               </div>
               <div
-                className={`w-6 h-6 rounded-lg glass-surface border flex items-center justify-center transition-all shrink-0 ${
-                  isSelected
+                className={`w-6 h-6 rounded-lg glass-surface border flex items-center justify-center transition-all shrink-0 ${isSelected
                     ? "bg-[color-mix(in_srgb,var(--text)_12%,transparent)] border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--accent)]"
                     : "border-[color-mix(in_srgb,var(--text)_18%,transparent)] text-transparent"
-                }`}
+                  }`}
               >
                 <span className="material-symbols-outlined !text-[14px] font-black">
                   {t("icon_check", "check")}
@@ -822,11 +896,10 @@ export function MassUpdateOversight() {
                     e.stopPropagation();
                     setExpandedFamilyId((prev) => (prev === m.id ? null : m.id));
                   }}
-                  className={`ml-auto h-6 px-2.5 -my-0.5 rounded-full glass-surface border text-[9px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0 transition-all cursor-pointer pointer-events-auto shadow-sm ${
-                    isFamilyExpanded
+                  className={`ml-auto h-6 px-2.5 -my-0.5 rounded-full glass-surface border text-[9px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0 transition-all cursor-pointer pointer-events-auto shadow-sm ${isFamilyExpanded
                       ? "sa-glass-pill-active border-[color-mix(in_srgb,var(--text)_36%,transparent)] text-[var(--text)]"
                       : "sa-glass-pill-hover bg-[color-mix(in_srgb,var(--text)_8%,transparent)] border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_36%,transparent)]"
-                  }`}
+                    }`}
                 >
                   <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
                     {isFamilyExpanded
@@ -837,11 +910,10 @@ export function MassUpdateOversight() {
                     +{childMods.length} {t("badge_modules_count", "Modules")}
                   </span>
                   <span
-                    className={`material-symbols-outlined !text-[14px] transition-transform duration-300 ${
-                      isFamilyExpanded
+                    className={`material-symbols-outlined !text-[14px] transition-transform duration-300 ${isFamilyExpanded
                         ? "rotate-180 text-[var(--text)]"
                         : "text-[var(--subtext)]"
-                    }`}
+                      }`}
                   >
                     {t("icon_expand_more", "expand_more")}
                   </span>
@@ -1136,14 +1208,16 @@ export function MassUpdateOversight() {
                   { id: "2", label: "T2" },
                   { id: "3", label: "T3" },
                   { id: "4", label: "T4" },
+                  { id: "5", label: "T5" },
+                  { id: "6", label: "T6" },
+                  { id: "8", label: "T8" },
                 ].map((tr) => (
                   <button
                     key={tr.id || "all"}
                     type="button"
                     onClick={() => setFilterTier(tr.id)}
-                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${
-                      filterTier === tr.id ? "is-active" : ""
-                    }`}
+                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${filterTier === tr.id ? "is-active" : ""
+                      }`}
                   >
                     {tr.label}
                   </button>
@@ -1166,9 +1240,8 @@ export function MassUpdateOversight() {
                     key={st.id || "all"}
                     type="button"
                     onClick={() => setFilterStatus(st.id)}
-                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${
-                      filterStatus === st.id ? "is-active" : ""
-                    }`}
+                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${filterStatus === st.id ? "is-active" : ""
+                      }`}
                   >
                     {st.label}
                   </button>
@@ -1187,9 +1260,8 @@ export function MassUpdateOversight() {
                     key={vm.id}
                     type="button"
                     onClick={() => setVersionFilterMode(vm.id)}
-                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${
-                      versionFilterMode === vm.id ? "is-active" : ""
-                    }`}
+                    className={`sa-dropdown-filter-tab px-2.5 h-7 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer truncate ${versionFilterMode === vm.id ? "is-active" : ""
+                      }`}
                   >
                     {vm.label}
                   </button>
@@ -1208,36 +1280,151 @@ export function MassUpdateOversight() {
             title={t("loading_registry", "Loading Registry...")}
           />
         ) : activeTab === 'overview' ? (
-          <HubOverviewLanding>
-            <HubOverviewSection
-              icon={t("icon_inventory_2", "inventory_2")}
-              iconColorClass="text-[var(--accent)]"
-              title={t("term_mods", "Artifact Registry")}
-              isEmpty={baseDisplayMods.length === 0}
-              emptyIcon={t("icon_inventory_2", "inventory_2")}
-              emptyTitle={t("no_artifacts", "Creator No {Mods}")}
-            >
-              {baseDisplayMods.slice(0, 4).map(mod => (
-                <React.Fragment key={mod.id}>
-                  {renderModCard(mod, () => {
-                    handleToggle(mod.id);
-                    setActiveTab('mass_select');
-                  })}
-                  {renderFamilyDrawer(mod)}
-                </React.Fragment>
-              ))}
-            </HubOverviewSection>
-            <HubOverviewSection
-              icon={t("icon_history", "history")}
-              iconColorClass="text-[var(--success)]"
-              title={t("recent_activity", "Recent Batch Updates")}
-              isEmpty={recentChanges.length === 0}
-              emptyIcon={t("icon_history", "history")}
-              emptyTitle={t("mass_update_no_recent", "No recent mass updates recorded yet.")}
-            >
-              {recentChanges.slice(0, 4).map(renderBatchLogCard)}
-            </HubOverviewSection>
-          </HubOverviewLanding>
+          (() => {
+            const quickActions: HubOverviewQuickAction[] = [
+              {
+                id: "open_mass_select",
+                icon: t("icon_checklist", "checklist"),
+                iconColorClass: "text-[var(--accent)]",
+                title: t("mass_update_apply", "Mass Select"),
+                subtitle: `${baseDisplayMods.length} ${t("mods", "{Mods}")}`,
+                onClick: () => {
+                  setFilterStatus("");
+                  setFilterGameVersions([]);
+                  setActiveTab("mass_select");
+                },
+              },
+              ...(latestGameVersion
+                ? [
+                    {
+                      id: "trailing_latest_patch",
+                      icon: t("icon_update_disabled", "update_disabled"),
+                      isAlert: trailingLatestCount > 0,
+                      iconColorClass: "text-[var(--warning)]",
+                      title: t("mass_qa_trailing_patch", "Trailing Latest Patch"),
+                      subtitle: `${trailingLatestCount} ${t("mods", "{Mods}")} • ${latestGameVersion}`,
+                      onClick: () => {
+                        setFilterStatus("");
+                        setVersionFilterMode("missing");
+                        setFilterGameVersions([latestGameVersion]);
+                        setActiveTab("mass_select");
+                      },
+                    },
+                  ]
+                : []),
+              {
+                id: "broken_unstable_mods",
+                icon: t("icon_gpp_maybe", "gpp_maybe"),
+                isAlert: corruptedCount > 0,
+                iconColorClass:
+                  brokenOrUnstableCount > 0
+                    ? "text-[var(--danger)]"
+                    : "text-[var(--warning)]",
+                title: t("mass_qa_broken_unstable", "Corrupted & Unstable"),
+                subtitle: `${brokenOrUnstableCount} ${t("mods", "{Mods}")}`,
+                onClick: () => {
+                  setFilterGameVersions([]);
+                  setFilterStatus(
+                    corruptedCount > 0
+                      ? "corrupted"
+                      : brokenOrUnstableCount > 0
+                        ? "unstable"
+                        : ""
+                  );
+                  setActiveTab("mass_select");
+                },
+              },
+              ...(selectedIds.size > 0
+                ? [
+                    {
+                      id: "open_batch_drawer",
+                      icon: t("icon_batch_prediction", "batch_prediction"),
+                      iconColorClass: "text-[var(--success)]",
+                      title: t("mass_qa_open_batch_drawer", "Execute Batch Update"),
+                      subtitle: `${effectiveTargetIds.size} ${t("artifacts_selected", "{Mods} Selected")}`,
+                      onClick: () => setIsActionPanelOpen(true),
+                    },
+                  ]
+                : []),
+              {
+                id: "recent_batch_history",
+                icon: t("icon_history", "history"),
+                iconColorClass: "text-[var(--success)]",
+                title: t("tab_recent", "Recent Changes"),
+                subtitle: `${recentChanges.length} ${t("events", "Events")}`,
+                onClick: () => setActiveTab("recent"),
+              },
+            ];
+
+            return (
+              <HubOverviewLanding
+                needsAttention={outdatedOrBrokenMods
+                  .slice(0, 3)
+                  .map((mod) =>
+                    renderModCard(mod, () => {
+                      handleToggle(mod.id);
+                      setActiveTab("mass_select");
+                    })
+                  )}
+                needsAttentionSeverity={
+                  corruptedCount > 0 ? "danger" : "warning"
+                }
+                needsAttentionSubtitle={
+                  latestGameVersion
+                    ? `${t(
+                        "mass_attention_subtitle",
+                        "Corrupted, unstable, or outdated {mods} trailing the latest engine version"
+                      )} (${latestGameVersion}).`
+                    : t(
+                        "mass_attention_subtitle_status",
+                        "Corrupted or unstable {mods} flagged for batch compatibility triage."
+                      )
+                }
+                quickActions={quickActions}
+              >
+                <HubOverviewSection
+                  icon={t("icon_inventory_2", "inventory_2")}
+                  iconColorClass="text-[var(--accent)]"
+                  title={t("mass_overview_registry_title", "{Mod} Registry")}
+                  subtitle={t(
+                    "mass_overview_registry_sub",
+                    "Select {mods} and family trees to queue batch version or metadata updates."
+                  )}
+                  onJump={() => setActiveTab("mass_select")}
+                  jumpTooltip={t("mass_update_apply", "Mass Select")}
+                  isEmpty={baseDisplayMods.length === 0}
+                  emptyIcon={t("icon_inventory_2", "inventory_2")}
+                  emptyTitle={t("sa_no_artifacts", "No {mods} found.")}
+                >
+                  {baseDisplayMods.slice(0, 3).map((mod) =>
+                    renderModCard(mod, () => {
+                      handleToggle(mod.id);
+                      setActiveTab("mass_select");
+                    })
+                  )}
+                </HubOverviewSection>
+                <HubOverviewSection
+                  icon={t("icon_history", "history")}
+                  iconColorClass="text-[var(--success)]"
+                  title={t("recent_activity", "Recent Batch Updates")}
+                  subtitle={t(
+                    "mass_overview_recent_sub",
+                    "Recorded batch status, category, and compatibility operations."
+                  )}
+                  onJump={() => setActiveTab("recent")}
+                  jumpTooltip={t("tab_recent", "Recent Changes")}
+                  isEmpty={recentChanges.length === 0}
+                  emptyIcon={t("icon_history", "history")}
+                  emptyTitle={t(
+                    "mass_update_no_recent",
+                    "No recent mass updates recorded yet."
+                  )}
+                >
+                  {recentChanges.slice(0, 3).map(renderBatchLogCard)}
+                </HubOverviewSection>
+              </HubOverviewLanding>
+            );
+          })()
         ) : activeTab === 'recent' ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
             {recentChanges.map(renderBatchLogCard)}
@@ -1369,12 +1556,13 @@ export function MassUpdateOversight() {
                   options={[
                     { id: "", label: t("no_change", "No Change") },
                     { id: "0", label: t("tier_0_label", "Clean / Public Safe (T0)") },
-                    { id: "1", label: t("tier_1_label", "Legal / DMCA Hold (T1)") },
-                    { id: "2", label: t("tier_2_label", "Explicit Content (T2)") },
-                    { id: "3", label: t("tier_3_label", "Illicit / Substance (T3)") },
-                    { id: "4", label: t("tier_4_label", "Extreme Violence (T4)") },
-                    { id: "5", label: t("tier_5_label", "Taboo / Prohibited (T5)") },
-                    { id: "6", label: t("tier_6_label", "Malware / Security Threat (T6)") }
+                    { id: "1", label: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)") },
+                    { id: "2", label: t("tier_2_label", "Federal TAKE IT DOWN Act — 48h NCII / AI Deepfake (T2)") },
+                    { id: "3", label: t("tier_3_label", "FCL — Explicit / Mature Content (T3)") },
+                    { id: "4", label: t("tier_4_label", "FCL — Illicit / Substance (T4)") },
+                    { id: "5", label: t("tier_5_label", "FCL — Extreme Violence (T5)") },
+                    { id: "6", label: t("tier_6_label", "FCL — Taboo / Prohibited (T6)") },
+                    { id: "8", label: t("tier_8_label", "Confirmed Malware / Security Threat (T8)") }
                   ]}
                 />
               </div>
@@ -1426,9 +1614,8 @@ export function MassUpdateOversight() {
                     key={vm.id}
                     type="button"
                     onClick={() => setVersionMode(vm.id)}
-                    className={`sa-dropdown-filter-tab px-3 h-9 rounded-xl glass-surface border text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all truncate ${
-                      versionMode === vm.id ? "is-active" : ""
-                    }`}
+                    className={`sa-dropdown-filter-tab px-3 h-9 rounded-xl glass-surface border text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all truncate ${versionMode === vm.id ? "is-active" : ""
+                      }`}
                   >
                     {vm.label}
                   </button>

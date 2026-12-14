@@ -755,23 +755,23 @@ export function UpdateSidePanel() {
           </SidePanelHeroCard>
 
           {/* Structured Card-Based Release Notes Body */}
-          <UniversalGroup
-            title={activeGroupTitle}
-            icon={
-              activeView === "changelog"
-                ? t("icon_terminal", "terminal")
-                : t("icon_menu_book", "menu_book")
-            }
-          >
-            {activeMarkdownContent ? (
-              <StructuredReleaseNotesView content={activeMarkdownContent} />
-            ) : (
+          {activeMarkdownContent ? (
+            <StructuredReleaseNotesView content={activeMarkdownContent} />
+          ) : (
+            <UniversalGroup
+              title={activeGroupTitle}
+              icon={
+                activeView === "changelog"
+                  ? t("icon_terminal", "terminal")
+                  : t("icon_menu_book", "menu_book")
+              }
+            >
               <EmptyState
                 icon={t("icon_visibility_off", "visibility_off")}
                 title={t("update_panel_no_notes", "No Release Notes Provided")}
               />
-            )}
-          </UniversalGroup>
+            </UniversalGroup>
+          )}
 
           {activeView === "post" && activePostRecord.codeSnippet && (
             <UniversalGroup

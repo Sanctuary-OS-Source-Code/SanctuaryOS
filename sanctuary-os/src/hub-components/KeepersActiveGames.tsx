@@ -17,6 +17,7 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
 } from "../components/layouts/ElevatedHubLayout";
 import MasonFileBrowser from "./MasonFileBrowser";
 import MasonEditorPanel from "./MasonEditorPanel";
@@ -52,6 +53,7 @@ export default function KeepersActiveGames({
   const [strikesBySpoke, setStrikesBySpoke] = useState<Record<string, number>>({});
   const [partnerApps, setPartnerApps] = useState<any[]>([]);
   const [selectedPartnerApp, setSelectedPartnerApp] = useState<any | null>(null);
+  const [credsMetaLoaded, setCredsMetaLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [auditLogsCount, setAuditLogsCount] = useState<number>(0);
@@ -238,6 +240,7 @@ export default function KeepersActiveGames({
         fetchSpokeComplianceInfractions({ isKeepersHub: true }).catch(() => null),
       ]);
     const credMap: Record<string, any> = credsMetaRes?.data?.credentials || {};
+    setCredsMetaLoaded(Boolean(credsMetaRes?.data?.credentials));
     if (dmcaMetaRes?.data?.overdue_spoke_counts) {
       setOverdueDmcaBySpoke(dmcaMetaRes.data.overdue_spoke_counts);
     }
@@ -895,12 +898,62 @@ export default function KeepersActiveGames({
     }
   };
 
+  const pendingPartnerApps = partnerApps.filter(
+    (app) =>
+      !["RESOLVED", "REJECTED", "CLOSED"].includes(
+        String(app.status || "NEW").toUpperCase()
+      )
+  );
+
+  const attentionSpokes = games.filter((g) => {
+    const gid = String(g.id);
+    const hasOverdueDmca = Number(overdueDmcaBySpoke[gid] || 0) > 0;
+    const hasOpenInfraction = Number(openInfractionsBySpoke[gid] || 0) > 0;
+    const missingCreds =
+      !g.supabase_url ||
+      !g.supabase_anon_key ||
+      (credsMetaLoaded && g.is_active !== false && !g.has_credential);
+    return hasOverdueDmca || hasOpenInfraction || missingCreds;
+  });
+
+  const dirtyOrInvalidSchemas = (schemaFiles || []).filter((f: any) => {
+    if (f.hasUnsavedDraft) return true;
+    const openMatch = openFiles.find((of: any) => of.path === f.path);
+    if (openMatch) {
+      if (openMatch.content !== openMatch.originalContent) return true;
+      try {
+        JSON.parse(openMatch.content);
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  const hasSpokeDanger = games.some((g) => {
+    const gid = String(g.id);
+    return (
+      Number(overdueDmcaBySpoke[gid] || 0) > 0 ||
+      Number(openInfractionsBySpoke[gid] || 0) > 0 ||
+      Number(strikesBySpoke[gid] || 0) > 0
+    );
+  });
+
+  const overviewIssueCount =
+    pendingPartnerApps.length + attentionSpokes.length + dirtyOrInvalidSchemas.length;
+
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber: games.length + (schemaFiles?.length || 0),
+    hasDanger: hasSpokeDanger,
+    t,
+  });
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: String(games.length + (schemaFiles?.length || 0)),
+      ...overviewMeta,
     },
     {
       id: "workspaces",
@@ -1283,6 +1336,190 @@ export default function KeepersActiveGames({
     );
   };
 
+  const renderPartnerAppCard = (app: any) => {
+    const meta = app.metadata?.partner_application || {};
+    const statusUpper = String(app.status || "NEW").toUpperCase();
+    const isResolved = statusUpper === "RESOLVED";
+    return (
+      <UniversalCard
+        key={`partner-app-${app.id}`}
+        layout="vertical"
+        onClick={() => setSelectedPartnerApp(app)}
+        onContextMenu={(e) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t("dossier_subtitle", "Ticket Dossier"),
+              icon: t("icon_handshake", "handshake"),
+              onClick: () => setSelectedPartnerApp(app),
+            },
+            {
+              divider: true,
+              label: t("copy_title", "Copy Title"),
+              icon: t("icon_content_copy", "content_copy"),
+              onClick: () =>
+                navigator.clipboard?.writeText(meta.game_title || app.title || ""),
+            },
+          ]);
+        }}
+        icon={t("icon_handshake", "handshake")}
+        title={
+          meta.game_title ||
+          app.title ||
+          t("keepers_partner_app_fallback", "Partner Spoke Application")
+        }
+        subtitle={
+          meta.lead_contact
+            ? maskEmailsInText(meta.lead_contact)
+            : new Date(app.created_at).toLocaleDateString()
+        }
+        badges={
+          <>
+            <div className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  isResolved ? "text-[var(--success)]" : "text-[var(--accent)]"
+                }`}
+              >
+                {isResolved
+                  ? t("icon_check_circle", "check_circle")
+                  : t("icon_schedule", "schedule")}
+              </span>
+              <span>{statusUpper}</span>
+            </div>
+            {meta.primary_extensions && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_extension", "extension")}
+                </span>
+                <span>{meta.primary_extensions}</span>
+              </div>
+            )}
+            {meta.team_size && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                  {t("icon_groups", "groups")}
+                </span>
+                <span>{meta.team_size}</span>
+              </div>
+            )}
+          </>
+        }
+        footer={
+          <div className="flex justify-between items-center w-full">
+            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+              {meta.infra_readiness || new Date(app.created_at).toLocaleDateString()}
+            </span>
+            <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1 shrink-0">
+              {t("dossier_subtitle", "Ticket Dossier")} &rarr;
+            </span>
+          </div>
+        }
+      >
+        <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed mt-1">
+          {meta.vision_summary || app.description}
+        </p>
+      </UniversalCard>
+    );
+  };
+
+  const renderSchemaFileCard = (file: any, keyPrefix = "") => {
+    const updatedDateStr = file.updated_at
+      ? new Date(file.updated_at).toLocaleDateString()
+      : undefined;
+    const openMatch = openFiles.find((of: any) => of.path === file.path);
+    const hasUnsaved =
+      Boolean(file.hasUnsavedDraft) ||
+      Boolean(openMatch && openMatch.content !== openMatch.originalContent);
+    return (
+      <UniversalCard
+        key={`${keyPrefix}${file.path}`}
+        layout="vertical"
+        onClick={() => openFile(file)}
+        onContextMenu={(e) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t("open_editor", "Open in Editor"),
+              icon: t("icon_code", "code"),
+              onClick: () => openFile(file),
+            },
+            {
+              divider: true,
+              label: t("copy_title", "Copy Title"),
+              icon: t("icon_content_copy", "content_copy"),
+              onClick: () =>
+                navigator.clipboard?.writeText(file.displayTitle || file.name || ""),
+            },
+          ]);
+        }}
+        icon={t("icon_data_object", "data_object")}
+        title={file.displayTitle || file.name.replace(/\.json$/i, "")}
+        subtitle={
+          updatedDateStr
+            ? `${t("wf_recent_last_updated", "Last Updated")}: ${updatedDateStr}`
+            : `${t("author", "Author")}: ${
+                file.author || t("core_os_badge", "Core OS")
+              }`
+        }
+        imageOverlay={
+          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+            <div className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  hasUnsaved ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                }`}
+              >
+                {hasUnsaved
+                  ? t("icon_warning", "warning")
+                  : t("icon_cloud_done", "cloud_done")}
+              </span>
+              <span>
+                {hasUnsaved
+                  ? t("unsaved_changes", "Unsaved")
+                  : t("synced", "Synced")}
+              </span>
+            </div>
+          </div>
+        }
+        badges={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                {t("icon_data_object", "data_object")}
+              </span>
+              <span>{t("tab_schemas", "Master Schemas")}</span>
+            </div>
+            {file.version !== undefined && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_history", "history")}
+                </span>
+                <span>v{file.version}</span>
+              </div>
+            )}
+            {updatedDateStr && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                  {t("icon_schedule", "schedule")}
+                </span>
+                <span>{updatedDateStr}</span>
+              </div>
+            )}
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-60 truncate">
+              {file.name}
+            </span>
+            <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+              {t("edit", "Edit")} <span className="text-base leading-none">&rarr;</span>
+            </span>
+          </div>
+        }
+      />
+    );
+  };
+
   const auditFilterOptions = [
     { id: "ALL", label: t("all_logs", "All Logs") },
     { id: "MALWARE", label: t("filter_malware_edits", "Malware Edits") },
@@ -1469,271 +1706,131 @@ export default function KeepersActiveGames({
     >
 
       {activeTab === "overview" ? (
-        <HubOverviewLanding>
+        <HubOverviewLanding
+          needsAttention={[
+            ...attentionSpokes.map(renderGameCard),
+            ...pendingPartnerApps.map(renderPartnerAppCard),
+            ...dirtyOrInvalidSchemas.map((file: any) =>
+              renderSchemaFileCard(file, "attn-")
+            ),
+          ].slice(0, 3)}
+          needsAttentionSeverity={hasSpokeDanger ? "danger" : "warning"}
+          needsAttentionSubtitle={t(
+            "keepers_spokes_attention_sub",
+            "Pending Partner Spoke applications, compliance infractions, and unsaved master schema drafts."
+          )}
+          quickActions={[
+            {
+              id: "qa_provision_spoke",
+              icon: t("icon_add_circle", "add_circle"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t(
+                "keepers_qa_provision_spoke",
+                "Provision New Partner Spoke"
+              ),
+              subtitle: t(
+                "keepers_qa_provision_spoke_sub",
+                "Register a new Partner Spoke database and verify gateway handshake"
+              ),
+              onClick: openRegisterGamePanel,
+            },
+            {
+              id: "qa_partner_apps",
+              icon: t("icon_handshake", "handshake"),
+              iconColorClass: "text-[var(--success)]",
+              isAlert: pendingPartnerApps.length > 0,
+              title: t("keepers_tab_partner_apps", "Partner Applications"),
+              subtitle: `${pendingPartnerApps.length} ${t("pending", "Pending")} • ${
+                partnerApps.length
+              } ${t("all", "All")}`,
+              onClick: () => setActiveTab("applications"),
+            },
+            {
+              id: "qa_master_schemas",
+              icon: t("icon_data_object", "data_object"),
+              iconColorClass: "text-[var(--accent)]",
+              title: t("keepers_sec_default_schemas", "Default Master Schemas"),
+              subtitle: `${schemaFiles.length} ${t("tab_schemas", "Master Schemas")}${
+                dirtyOrInvalidSchemas.length > 0
+                  ? ` • ${dirtyOrInvalidSchemas.length} ${t(
+                      "unsaved_changes",
+                      "Unsaved"
+                    )}`
+                  : ""
+              }`,
+              onClick: () => setActiveTab("schemas"),
+            },
+            {
+              id: "qa_audit_logs",
+              icon: t("icon_history", "history"),
+              iconColorClass: "text-[var(--subtext)]",
+              title: t(
+                "keepers_qa_hub_spoke_audit",
+                "Hub & Spoke Audit Logs"
+              ),
+              subtitle: `${auditLogsCount} ${t("audit_logs", "Audit Logs")}`,
+              onClick: () => setActiveTab("audit_logs"),
+            },
+          ]}
+        >
           <HubOverviewSection
-            icon={t("icon_schedule", "schedule")}
+            icon={t("icon_dns", "dns")}
             iconColorClass="text-[var(--accent)]"
-            title={t("chameleons_overview_recent", "Recent")}
+            title={t("keepers_tab_partner_spokes", "Partner Spokes")}
+            subtitle={t(
+              "ui_active_games_subtitle",
+              "Manage Sanctuary game databases and FDW connections."
+            )}
+            onJump={() => setActiveTab("workspaces")}
+            jumpTooltip={t("keepers_tab_partner_spokes", "Partner Spokes")}
             isEmpty={false}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
           >
             {renderRegisterGameLeadCard()}
             {games.slice(0, 2).map(renderGameCard)}
-            {[...(schemaFiles || [])]
-              .sort((a: any, b: any) => {
-                const tA = a.updated_at ? new Date(a.updated_at).getTime() : 0;
-                const tB = b.updated_at ? new Date(b.updated_at).getTime() : 0;
-                return tB - tA;
-              })
-              .slice(0, games.length === 0 ? 3 : games.length === 1 ? 2 : 1)
-              .map((file: any) => {
-                const updatedDateStr = file.updated_at
-                  ? new Date(file.updated_at).toLocaleDateString()
-                  : undefined;
-                return (
-                  <UniversalCard
-                    key={file.path}
-                    layout="vertical"
-                    onClick={() => openFile(file)}
-                    onContextMenu={(e) => {
-                      openSanctuaryContextMenu(e, [
-                        {
-                          label: t("open_editor", "Open in Editor"),
-                          icon: t("icon_code", "code"),
-                          onClick: () => openFile(file),
-                        },
-                        {
-                          divider: true,
-                          label: t("copy_title", "Copy Title"),
-                          icon: t("icon_content_copy", "content_copy"),
-                          onClick: () => navigator.clipboard?.writeText(file.displayTitle || file.name || ""),
-                        },
-                      ]);
-                    }}
-                    icon={t("icon_data_object", "data_object")}
-                    title={file.displayTitle || file.name.replace(/\.json$/i, "")}
-                    subtitle={
-                      updatedDateStr
-                        ? `${t("wf_recent_last_updated", "Last Updated")}: ${updatedDateStr}`
-                        : `${t("author", "Author")}: ${file.author || "Sanctuary Core"}`
-                    }
-                    imageOverlay={
-                      <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span
-                            className={`material-symbols-outlined !text-[12px] ${
-                              file.hasUnsavedDraft
-                                ? "text-[var(--warning)]"
-                                : "text-[var(--accent)]"
-                            }`}
-                          >
-                            {file.hasUnsavedDraft
-                              ? t("icon_warning", "warning")
-                              : t("icon_cloud_done", "cloud_done")}
-                          </span>
-                          <span>
-                            {file.hasUnsavedDraft
-                              ? t("unsaved_changes", "Unsaved")
-                              : t("synced", "Synced")}
-                          </span>
-                        </div>
-                      </div>
-                    }
-                    badges={
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                            {t("icon_data_object", "data_object")}
-                          </span>
-                          <span>{t("tab_schemas", "Master Schemas")}</span>
-                        </div>
-                        {file.version !== undefined && (
-                          <div className={VAULT_CHIP_CLASS}>
-                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                              {t("icon_history", "history")}
-                            </span>
-                            <span>v{file.version}</span>
-                          </div>
-                        )}
-                        {updatedDateStr && (
-                          <div className={VAULT_CHIP_CLASS}>
-                            <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                              {t("icon_schedule", "schedule")}
-                            </span>
-                            <span>{updatedDateStr}</span>
-                          </div>
-                        )}
-                      </div>
-                    }
-                    footer={
-                      <div className="flex items-center justify-between w-full">
-                        <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-60 truncate">
-                          {file.name}
-                        </span>
-                        <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                          {t("icon_edit", "Edit")}{" "}
-                          <span className="text-base leading-none">&rarr;</span>
-                        </span>
-                      </div>
-                    }
-                  />
-                );
-              })}
           </HubOverviewSection>
 
           <HubOverviewSection
             icon={t("icon_handshake", "handshake")}
             iconColorClass="text-[var(--success)]"
             title={t("keepers_tab_partner_apps", "Partner Applications")}
+            subtitle={t(
+              "keepers_partner_apps_overview_sub",
+              "Community founder dossiers applying to launch sovereign Partner Spokes."
+            )}
+            onJump={() => setActiveTab("applications")}
+            jumpTooltip={t("keepers_tab_partner_apps", "Partner Applications")}
             isEmpty={partnerApps.length === 0 && !loading}
             emptyIcon={t("icon_handshake", "handshake")}
-            emptyTitle={t("keepers_no_partner_apps", "No Partner Spoke Applications Yet")}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
+            emptyTitle={t(
+              "keepers_no_partner_apps",
+              "No Partner Spoke Applications Yet"
+            )}
           >
-            {partnerApps.slice(0, 4).map((app) => {
-              const meta = app.metadata?.partner_application || {};
-              const statusUpper = String(app.status || "NEW").toUpperCase();
-              const isResolved = statusUpper === "RESOLVED";
-              return (
-                <UniversalCard
-                  key={app.id}
-                  layout="vertical"
-                  onClick={() => setSelectedPartnerApp(app)}
-                  onContextMenu={(e) => {
-                    openSanctuaryContextMenu(e, [
-                      {
-                        label: t("dossier_subtitle", "Ticket Dossier"),
-                        icon: t("icon_handshake", "handshake"),
-                        onClick: () => setSelectedPartnerApp(app),
-                      },
-                      {
-                        divider: true,
-                        label: t("copy_title", "Copy Title"),
-                        icon: t("icon_content_copy", "content_copy"),
-                        onClick: () => navigator.clipboard?.writeText(meta.game_title || app.title || ""),
-                      },
-                    ]);
-                  }}
-                  icon={t("icon_handshake", "handshake")}
-                  title={meta.game_title || app.title || "Partner Spoke Application"}
-                  subtitle={
-                    meta.lead_contact
-                      ? maskEmailsInText(meta.lead_contact)
-                      : new Date(app.created_at).toLocaleDateString()
-                  }
-                  badges={
-                    <>
-                      <div className={VAULT_CHIP_CLASS}>
-                        <span
-                          className={`material-symbols-outlined !text-[12px] ${
-                            isResolved ? "text-[var(--success)]" : "text-[var(--accent)]"
-                          }`}
-                        >
-                          {isResolved
-                            ? t("icon_check_circle", "check_circle")
-                            : t("icon_schedule", "schedule")}
-                        </span>
-                        <span>{statusUpper}</span>
-                      </div>
-                      {meta.primary_extensions && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                            {t("icon_extension", "extension")}
-                          </span>
-                          <span>{meta.primary_extensions}</span>
-                        </div>
-                      )}
-                      {meta.team_size && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                            {t("icon_groups", "groups")}
-                          </span>
-                          <span>{meta.team_size}</span>
-                        </div>
-                      )}
-                    </>
-                  }
-                  footer={
-                    <div className="flex justify-between items-center w-full">
-                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                        {meta.infra_readiness || new Date(app.created_at).toLocaleDateString()}
-                      </span>
-                      <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1 shrink-0">
-                        {t("dossier_subtitle", "Ticket Dossier")} &rarr;
-                      </span>
-                    </div>
-                  }
-                >
-                  <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed mt-1">
-                    {meta.vision_summary || app.description}
-                  </p>
-                </UniversalCard>
-              );
-            })}
+            {partnerApps.slice(0, 3).map(renderPartnerAppCard)}
           </HubOverviewSection>
 
           <HubOverviewSection
-            icon={t("icon_warning", "warning")}
-            iconColorClass="text-[var(--warning)]"
-            title={t("chameleons_overview_anomalies", "Anomalies")}
-            isEmpty={
-              games.filter(
-                (g) => g.is_active === false || !g.supabase_url
-              ).length === 0 &&
-              (schemaFiles || []).filter((f: any) => f.hasUnsavedDraft).length === 0 &&
-              !loading
-            }
-            emptyIcon={t("icon_check_circle", "check_circle")}
-            emptyTitle={t("no_issues", "No issues detected")}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
+            icon={t("icon_data_object", "data_object")}
+            iconColorClass="text-[var(--accent)]"
+            title={t("keepers_sec_default_schemas", "Default Master Schemas")}
+            subtitle={t(
+              "keepers_default_schemas_sub",
+              "Universal baseline engine schema definitions synced across Keepers Core."
+            )}
+            onJump={() => setActiveTab("schemas")}
+            jumpTooltip={t("tab_schemas", "Master Schemas")}
+            isEmpty={(schemaFiles || []).length === 0 && !loading}
+            emptyIcon={t("icon_data_object", "data_object")}
+            emptyTitle={t("no_files", "No Schema Files Found")}
           >
-            {games
-              .filter((g) => g.is_active === false || !g.supabase_url)
-              .slice(0, 4)
-              .map(renderGameCard)}
-            {(schemaFiles || [])
-              .filter((f: any) => f.hasUnsavedDraft)
-              .slice(0, 2)
-              .map((file: any) => (
-                <UniversalCard
-                  key={`anomaly_${file.path}`}
-                  layout="vertical"
-                  onClick={() => openFile(file)}
-                  icon={t("icon_data_object", "data_object")}
-                  title={file.displayTitle || file.name.replace(/\.json$/i, "")}
-                  subtitle={file.name}
-                  statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-                  imageOverlay={
-                    <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                      <div className={VAULT_CHIP_CLASS}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                          {t("icon_warning", "warning")}
-                        </span>
-                        <span>{t("unsaved_changes", "Unsaved")}</span>
-                      </div>
-                    </div>
-                  }
-                  badges={
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_data_object", "data_object")}
-                      </span>
-                      <span>{t("tab_schemas", "Master Schemas")}</span>
-                    </div>
-                  }
-                  footer={
-                    <div className="flex items-center justify-between w-full">
-                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-60 truncate">
-                        {file.name}
-                      </span>
-                      <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                        {t("icon_edit", "Edit")}{" "}
-                        <span className="text-base leading-none">&rarr;</span>
-                      </span>
-                    </div>
-                  }
-                />
-              ))}
+            {[...(schemaFiles || [])]
+              .sort((a: any, b: any) => {
+                const tA = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+                const tB = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+                return tB - tA;
+              })
+              .slice(0, 3)
+              .map((file: any) => renderSchemaFileCard(file))}
           </HubOverviewSection>
         </HubOverviewLanding>
       ) : activeTab === "workspaces" ? (

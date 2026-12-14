@@ -3,9 +3,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { useLexicon } from '../LexiconContext';
 import { useStore } from '../store';
 import { useModalStore } from '../store/modalStore';
-import { ActionButton, VAULT_CHIP_CLASS } from '../shared';
+import {
+  PanelHeaderButton,
+  PanelHeaderGroup,
+  SidePanel,
+  UniversalGroup,
+  VAULT_CHIP_CLASS,
+} from '../shared';
 import { isDesktop } from '../utils/envUtils';
-import { TabContainer, CustomSettingsDropdown, SettingsGrid, SettingsToggle } from './shared';
+import {
+  TabContainer,
+  SettingsGrid,
+  SettingsBannerOverlay,
+  SettingsTelemetryBanner,
+  SettingsPickerCard,
+} from './shared';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import { SchemaChannelPreferenceCard } from '../components/SchemaChannelPreferenceCard';
@@ -66,7 +78,12 @@ export default function EngineTab({
       return false;
     });
   };
-  const isDefconDisabled = Number(config?.engine_agency_level ?? 2) === 0;
+
+  const currentAgencyLevel = Number(config?.engine_agency_level ?? 2);
+  const currentBackupTarget = Number(config?.defcon_backup_target ?? 0);
+  const currentEngineRetention = Number(config?.engine_retention_cycles ?? 5) || 5;
+  const currentWorldRetention = Number(config?.world_retention_cycles ?? 5) || 5;
+  const isDefconDisabled = currentAgencyLevel === 0;
   const capacityGb = Number(config?.vault_capacity_gb ?? 0);
 
   const [postLaunchAction, setPostLaunchAction] = useState<string>(() => {
@@ -79,6 +96,24 @@ export default function EngineTab({
     return getCloudSessionCleanMods(activeWorkspaceId);
   });
   const [detectingPaths, setDetectingPaths] = useState(false);
+
+  // Lazy-mounted SidePanel states
+  const [postLaunchPanel, setPostLaunchPanel] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
+  const [patchShieldPanel, setPatchShieldPanel] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
+  const [retentionPanel, setRetentionPanel] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
+  const [capacityPanel, setCapacityPanel] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
 
   useEffect(() => {
     const syncCleanMods = () => {
@@ -156,12 +191,276 @@ export default function EngineTab({
     (dir: any) => !dir?.value || !String(dir.value).trim() || dir.value === 'web'
   ).length;
 
-  const postLaunchBadgeLabel =
-    postLaunchAction === 'minimize'
+  const getPostLaunchLabel = (val: string) =>
+    val === 'minimize'
       ? t('settings_post_launch_minimize_short', 'Minimize')
-      : postLaunchAction === 'close'
+      : val === 'close'
         ? t('close', 'Close')
         : t('settings_post_launch_keep_short', 'Stay Open');
+
+  const postLaunchBadgeLabel = getPostLaunchLabel(postLaunchAction);
+
+  const getAgencyChip = (lvl: number) =>
+    lvl === 2
+      ? t('active', 'Active')
+      : lvl === 1
+        ? t('agency_basic', 'Alert Only')
+        : t('disabled', 'Disabled');
+
+  const getTargetLabel = (tgt: number) =>
+    tgt === 1
+      ? t('target_world', 'Save Files Only')
+      : tgt === 2
+        ? t('target_engine', 'Game Files Only')
+        : t('target_both_short', 'Both');
+
+  const formatRetentionChip = (cycles: number) =>
+    cycles >= 999 ? t('capacity_unlimited', 'Unlimited') : `${cycles}x`;
+
+  const formatCapacityChip = (gb: number) =>
+    gb > 0 ? `${gb} GB` : t('capacity_unlimited', 'Unlimited');
+
+  const postLaunchOptions = [
+    {
+      id: 'keep_open',
+      title: t('settings_post_launch_keep', 'Stay Open (Default)'),
+      subtitle: t(
+        'settings_post_launch_keep_card_desc',
+        'Keeps Sanctuary OS visible on your desktop for live diagnostics, {Mod} notes, and post-session logs.'
+      ),
+      icon: t('icon_desktop_windows', 'desktop_windows'),
+    },
+    {
+      id: 'minimize',
+      title: t('settings_post_launch_minimize', 'Minimize Window on Launch'),
+      subtitle: t(
+        'settings_post_launch_minimize_card_desc',
+        'Minimizes Sanctuary OS cleanly to your taskbar as soon as Quick Launch hands off to your game.'
+      ),
+      icon: t('icon_minimize', 'minimize'),
+    },
+    {
+      id: 'close',
+      title: t('settings_post_launch_close', 'Close Sanctuary OS on Launch'),
+      subtitle: t(
+        'settings_post_launch_close_card_desc',
+        'Exits Sanctuary OS after launching your game to free all desktop window resources.'
+      ),
+      icon: t('icon_power_settings_new', 'power_settings_new'),
+    },
+  ];
+
+  const agencyOptions = [
+    {
+      id: 2,
+      title: t('agency_adv', 'Auto Backup (Recommended)'),
+      subtitle: t(
+        'agency_adv_card_desc',
+        'Automatically seals a Copy-on-Write snapshot before game patches modify your binaries or save data.'
+      ),
+      icon: t('icon_bolt', 'bolt'),
+    },
+    {
+      id: 1,
+      title: t('agency_basic', 'Alert Only'),
+      subtitle: t(
+        'agency_basic_card_desc',
+        'Notifies you when an upstream game update is detected without running automatic snapshots.'
+      ),
+      icon: t('icon_notifications_active', 'notifications_active'),
+    },
+    {
+      id: 0,
+      title: t('agency_none', 'Lone Wolf (No Alerts)'),
+      subtitle: t(
+        'agency_none_card_desc',
+        'Disables automatic patch interception and pre-patch snapshots; manual {Backups} remain available.'
+      ),
+      icon: t('icon_shield_question', 'shield_question'),
+    },
+  ];
+
+  const targetOptions = [
+    {
+      id: 0,
+      title: t('target_both', 'Both (Recommended)'),
+      subtitle: t(
+        'target_both_card_desc',
+        'Protects both Save Files and Game Engine binaries together in one atomic snapshot.'
+      ),
+      icon: t('icon_verified_user', 'verified_user'),
+    },
+    {
+      id: 1,
+      title: t('target_world', 'Save Files Only'),
+      subtitle: t(
+        'target_world_card_desc',
+        'Snapshots only user save data and configuration folders during emergency patch lockdowns.'
+      ),
+      icon: t('icon_save', 'save'),
+    },
+    {
+      id: 2,
+      title: t('target_engine', 'Game Files Only'),
+      subtitle: t(
+        'target_engine_card_desc',
+        'Snapshots only game installation binaries so you can roll back an incompatible engine update.'
+      ),
+      icon: t('icon_memory', 'memory'),
+    },
+  ];
+
+  const retentionChoices = [
+    {
+      id: 1,
+      title: t('keep_1', 'Keep Last 1'),
+      subtitle: t(
+        'retention_keep_1_desc',
+        'Minimal footprint — retains only the latest verified snapshot.'
+      ),
+      barPercent: 18,
+    },
+    {
+      id: 3,
+      title: t('keep_3', 'Keep Last 3'),
+      subtitle: t(
+        'retention_keep_3_desc',
+        'Compact 3-snapshot rollback window for lighter disk budgets.'
+      ),
+      barPercent: 36,
+    },
+    {
+      id: 5,
+      title: t('keep_5', 'Keep Last 5 (Default)'),
+      subtitle: t(
+        'retention_keep_5_desc',
+        'Balanced 5-snapshot safety net across recent updates and sessions.'
+      ),
+      barPercent: 56,
+    },
+    {
+      id: 10,
+      title: t('keep_10', 'Keep Last 10'),
+      subtitle: t(
+        'retention_keep_10_desc',
+        'Extended 10-snapshot archive for frequent patching and testing.'
+      ),
+      barPercent: 80,
+    },
+    {
+      id: 999,
+      title: t('keep_all', 'Never Auto-Purge'),
+      subtitle: t(
+        'retention_keep_all_desc',
+        'Preserves every snapshot indefinitely without automatic rotation.'
+      ),
+      barPercent: 100,
+    },
+  ];
+
+  const capacityChoices = [
+    {
+      id: 0,
+      title: t('capacity_unlimited', 'Unlimited'),
+      subtitle: t(
+        'capacity_unlimited_card_desc',
+        'No fixed disk cap; snapshot rotation is governed purely by your Save and Game retention counts.'
+      ),
+      barPercent: 100,
+    },
+    {
+      id: 10,
+      title: t('capacity_10_gb', '10 GB'),
+      subtitle: t(
+        'capacity_10_gb_card_desc',
+        'Compact delta budget suited for lightweight games and handheld storage.'
+      ),
+      barPercent: 20,
+    },
+    {
+      id: 25,
+      title: t('capacity_25_gb', '25 GB'),
+      subtitle: t(
+        'capacity_25_gb_card_desc',
+        'Balanced {Backups} budget for medium-sized installations and frequent save snapshots.'
+      ),
+      barPercent: 42,
+    },
+    {
+      id: 50,
+      title: t('capacity_50_gb', '50 GB'),
+      subtitle: t(
+        'capacity_50_gb_card_desc',
+        'Generous delta capacity for multi-build engine rollbacks and large save histories.'
+      ),
+      barPercent: 68,
+    },
+    {
+      id: 100,
+      title: t('capacity_100_gb', '100 GB'),
+      subtitle: t(
+        'capacity_100_gb_card_desc',
+        'Archival delta capacity for full AAA engine binary rollbacks.'
+      ),
+      barPercent: 88,
+    },
+  ];
+
+  const handleSelectPostLaunch = (nextAction: string) => {
+    if (nextAction === postLaunchAction) return;
+    handlePostLaunchActionChange(nextAction);
+    useStore.getState().pushStatus(
+      `${t('settings_post_launch_title', 'Post-Launch Window Behavior')}: ${getPostLaunchLabel(
+        nextAction
+      )}`,
+      'success'
+    );
+  };
+
+  const handleSelectAgencyLevel = (nextLevel: number) => {
+    if (nextLevel === currentAgencyLevel) return;
+    updateConfig('engine_agency_level', nextLevel);
+    useStore.getState().pushStatus(
+      `${t('engine_agency', 'Emergency Backup Level')}: ${getAgencyChip(nextLevel)}`,
+      'success'
+    );
+  };
+
+  const handleSelectBackupTarget = (nextTarget: number) => {
+    if (nextTarget === currentBackupTarget) return;
+    updateConfig('defcon_backup_target', nextTarget);
+    useStore.getState().pushStatus(
+      `${t('defcon_target', 'Emergency Backup Target')}: ${getTargetLabel(nextTarget)}`,
+      'success'
+    );
+  };
+
+  const handleSelectEngineRetention = (nextCycles: number) => {
+    if (nextCycles === currentEngineRetention) return;
+    updateConfig('engine_retention_cycles', nextCycles);
+    useStore.getState().pushStatus(
+      `${t('engine_retention', 'Game Files Retention Policy')}: ${formatRetentionChip(nextCycles)}`,
+      'success'
+    );
+  };
+
+  const handleSelectWorldRetention = (nextCycles: number) => {
+    if (nextCycles === currentWorldRetention) return;
+    updateConfig('world_retention_cycles', nextCycles);
+    useStore.getState().pushStatus(
+      `${t('world_retention', 'Save Files Retention Policy')}: ${formatRetentionChip(nextCycles)}`,
+      'success'
+    );
+  };
+
+  const handleSelectCapacity = (nextGb: number) => {
+    if (nextGb === capacityGb) return;
+    updateConfig('vault_capacity_gb', nextGb);
+    useStore.getState().pushStatus(
+      `${t('vault_capacity', '{Backups} Limit')}: ${formatCapacityChip(nextGb)}`,
+      'success'
+    );
+  };
 
   return (
     <div className="flex flex-col gap-12 w-full pb-32">
@@ -174,43 +473,39 @@ export default function EngineTab({
               : t('settings_game_paths_section', 'Game Paths')
           }
           icon={t('icon_folder_managed', 'folder_managed')}
+          actions={
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={detectingPaths ? t('icon_sync', 'sync') : t('icon_troubleshoot', 'troubleshoot')}
+                tooltip={t('auto_detect', 'Auto Detect')}
+                disabled={detectingPaths}
+                onClick={() => void handleAutoDetectGamePaths()}
+              />
+            </PanelHeaderGroup>
+          }
         >
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={
-                missingGamePathsCount > 0
-                  ? t('icon_folder_off', 'folder_off')
-                  : t('icon_sports_esports', 'sports_esports')
-              }
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={
-                missingGamePathsCount > 0
-                  ? t('icon_warning', 'warning')
-                  : t('icon_check_circle', 'check_circle')
-              }
-              badgeLabel={
-                missingGamePathsCount > 0
-                  ? `${missingGamePathsCount} ${unsetLabel}`
-                  : t('workspace_badge_configured', 'Configured')
-              }
-              overline={activeSpokeName || t('scope_workspace', 'Workspace Scope')}
-              title={
-                missingGamePathsCount > 0
-                  ? t('settings_coords_missing_title', 'Workspace Paths Incomplete')
-                  : t('settings_game_paths_ready_title', 'Game Executable, {Mods} & Saves Linked')
-              }
-              description={t(
-                'settings_game_paths_guide_desc',
-                'These folders bind strictly to the active game workspace so Quick Launch, {Blueprint} deployment, and {Backups} target the right installation. Auto Detect scans schema locations for this game without altering your OS-wide Master {Vault} Path.'
-              )}
-              actionLabel={t('auto_detect', 'Auto Detect')}
-              actionIcon={t('icon_troubleshoot', 'troubleshoot')}
-              actionVariant={missingGamePathsCount > 0 ? 'warning' : 'glass'}
-              onAction={handleAutoDetectGamePaths}
-            />
+            {missingGamePathsCount > 0 && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t('icon_folder_off', 'folder_off')}
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t('icon_warning', 'warning')}
+                badgeLabel={`${missingGamePathsCount} ${unsetLabel}`}
+                overline={activeSpokeName || t('scope_workspace', 'Workspace Scope')}
+                title={t('settings_coords_missing_title', 'Workspace Paths Incomplete')}
+                description={t(
+                  'settings_game_paths_guide_desc',
+                  'These folders bind strictly to the active game workspace so Quick Launch, {Blueprint} deployment, and {Backups} target the right installation. Auto Detect scans schema locations for this game without altering your OS-wide Master {Vault} Path.'
+                )}
+                actionLabel={t('auto_detect', 'Auto Detect')}
+                actionIcon={t('icon_troubleshoot', 'troubleshoot')}
+                actionVariant="warning"
+                onAction={handleAutoDetectGamePaths}
+              />
+            )}
 
             {unconsentedEngineFindings.length > 0 && (
               <LiquidGlassAlertCard
@@ -244,79 +539,74 @@ export default function EngineTab({
               const isDirCloudUnconsented = Boolean(
                 dirCloudFinding && !isCloudSyncFindingConsented(dirCloudFinding)
               );
+              const maskedPath = obfuscatePath(dir.value, unsetLabel);
+              const pathTone = isUnset || isDirCloudUnconsented ? 'warning' : 'success';
               return (
                 <UniversalCard
                   key={dir.rustKey}
-                  headerStyle="inline"
                   title={dir.label}
                   subtitle={dir.description}
+                  isActive={!isUnset && !isDirCloudUnconsented}
                   statusColor={isUnset || isDirCloudUnconsented ? 'warning' : undefined}
-                  icon={dir.icon || t('icon_folder', 'folder')}
-                  actions={
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      {dirCloudFinding && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openCloudSyncGuard();
-                          }}
-                          className={`${VAULT_CHIP_CLASS} cursor-pointer bg-transparent`}
-                        >
-                          <span
-                            className={`material-symbols-outlined !text-[12px] ${
-                              isDirCloudUnconsented
-                                ? 'text-[var(--warning)]'
-                                : 'text-[var(--success)]'
-                            }`}
-                          >
-                            {t('icon_cloud_sync', 'cloud_sync')}
-                          </span>
-                          <span
-                            className={
-                              isDirCloudUnconsented
-                                ? 'text-[var(--warning)]'
-                                : 'text-[var(--success)]'
-                            }
-                          >
-                            {dirCloudFinding.provider}
-                          </span>
-                        </button>
-                      )}
-                      <span className={VAULT_CHIP_CLASS}>
-                        <span
-                          className={`material-symbols-outlined !text-[12px] ${
-                            isUnset ? 'text-[var(--warning)]' : 'text-[var(--accent)]'
-                          }`}
-                        >
-                          {t('icon_workspaces', 'workspaces')}
-                        </span>
-                        <span className="truncate max-w-[140px]">
-                          {activeSpokeName || t('scope_workspace', 'Workspace Scope')}
-                        </span>
-                      </span>
-                    </div>
-                  }
                   onClick={() => pickPath(dir.rustKey, dir.label)}
-                  footer={
-                    <ActionButton
-                      variant="glass"
-                      icon={t('icon_folder_open', 'folder_open')}
-                      label={t('btn_calibrate', 'Select Folder')}
-                      className="w-full justify-center pointer-events-none"
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      icon={dir.icon || t('icon_folder', 'folder')}
+                      tone={pathTone}
+                      pathLabel={activeSpokeName || t('scope_workspace', 'Workspace')}
+                      pathValue={maskedPath}
                     />
                   }
-                >
-                  <div
-                    className={`px-3 py-2 rounded-lg glass-surface border font-mono text-[11px] break-all leading-snug ${
-                      isUnset
-                        ? 'border-[color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--warning)]'
-                        : 'border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--text)] opacity-90'
-                    }`}
-                  >
-                    {obfuscatePath(dir.value, unsetLabel)}
-                  </div>
-                </UniversalCard>
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone={pathTone}
+                      statusIcon={
+                        isUnset
+                          ? t('icon_warning', 'warning')
+                          : t('icon_check_circle', 'check_circle')
+                      }
+                      statusLabel={
+                        isUnset
+                          ? unsetLabel
+                          : t('workspace_badge_configured', 'Configured')
+                      }
+                      extraChip={
+                        dirCloudFinding ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCloudSyncGuard();
+                            }}
+                            className={`${VAULT_CHIP_CLASS} cursor-pointer bg-transparent`}
+                          >
+                            <span
+                              className={`material-symbols-outlined !text-[12px] ${
+                                isDirCloudUnconsented
+                                  ? 'text-[var(--warning)]'
+                                  : 'text-[var(--success)]'
+                              }`}
+                            >
+                              {t('icon_cloud_sync', 'cloud_sync')}
+                            </span>
+                            <span
+                              className={
+                                isDirCloudUnconsented
+                                  ? 'text-[var(--warning)]'
+                                  : 'text-[var(--success)]'
+                              }
+                            >
+                              {dirCloudFinding.provider}
+                            </span>
+                          </button>
+                        ) : undefined
+                      }
+                      actionIcon={t('icon_folder_open', 'folder_open')}
+                      actionTooltip={t('btn_calibrate', 'Select Folder')}
+                      onActionClick={() => pickPath(dir.rustKey, dir.label)}
+                    />
+                  }
+                />
               );
             })}
             <SchemaChannelPreferenceCard />
@@ -331,84 +621,138 @@ export default function EngineTab({
           icon={t('icon_rocket_launch', 'rocket_launch')}
         >
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={t('icon_rocket_launch', 'rocket_launch')}
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={t('icon_check_circle', 'check_circle')}
-              badgeLabel={postLaunchBadgeLabel}
-              overline={t('settings_launch_guide_overline', 'Game Startup')}
-              title={t('settings_launch_guide_title', 'Window & Cache Startup Behavior')}
-              description={t(
-                'settings_launch_guide_desc',
-                'Control what happens to the Sanctuary OS window after Quick Launch starts your game and whether temporary game cache files are automatically cleared beforehand so newly equipped {mods} load cleanly.'
-              )}
-            />
-
             <UniversalCard
-              headerStyle="inline"
               title={t('settings_post_launch_title', 'Post-Launch Window Behavior')}
               subtitle={t(
                 'settings_post_launch_desc',
                 'Choose whether Sanctuary OS stays open, minimizes to the taskbar, or closes automatically after Quick Launch starts your game.'
               )}
-              icon={t('icon_rocket_launch', 'rocket_launch')}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_rocket_launch', 'rocket_launch')}
-                  </span>
-                  <span>{postLaunchBadgeLabel}</span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={postLaunchAction}
-                  onChange={handlePostLaunchActionChange}
-                  options={[
+              onClick={() => setPostLaunchPanel({ open: true, mounted: true })}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={
+                    postLaunchAction === 'minimize'
+                      ? t('icon_minimize', 'minimize')
+                      : postLaunchAction === 'close'
+                        ? t('icon_power_settings_new', 'power_settings_new')
+                        : t('icon_desktop_windows', 'desktop_windows')
+                  }
+                  tone="accent"
+                  rows={[
                     {
-                      id: 'keep_open',
-                      label: t('settings_post_launch_keep', 'Stay Open (Default)'),
+                      label: t('settings_quick_launch_section', 'Quick Launch'),
+                      value: postLaunchBadgeLabel,
+                      tone: 'accent',
                     },
                     {
-                      id: 'minimize',
-                      label: t('settings_post_launch_minimize', 'Minimize Window on Launch'),
-                    },
-                    {
-                      id: 'close',
-                      label: t('settings_post_launch_close', 'Close Sanctuary OS on Launch'),
+                      label: t('window', 'Window'),
+                      value:
+                        postLaunchOptions.find((o) => o.id === postLaunchAction)?.title ||
+                        postLaunchBadgeLabel,
                     },
                   ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone="accent"
+                  statusIcon={t('icon_rocket_launch', 'rocket_launch')}
+                  statusLabel={postLaunchBadgeLabel}
+                  actionIcon={t('icon_open_in_new', 'open_in_new')}
+                  actionTooltip={t('settings_post_launch_title', 'Post-Launch Window Behavior')}
+                  onActionClick={() => setPostLaunchPanel({ open: true, mounted: true })}
                 />
               }
             />
 
             <UniversalCard
-              headerStyle="inline"
               title={t('settings_auto_purge_cache_title', 'Purge Stale Game Caches on Launch')}
               subtitle={t(
-                'settings_auto_purge_cache_desc',
-                'ON: Clears temporary game cache files before launching so updated {mods} load cleanly.\nOFF: Leaves existing game cache files untouched.'
+                'settings_auto_purge_cache_clean_desc',
+                'Automatically clears temporary game cache files right before Quick Launch starts so updated {mods} load cleanly without stale cache data.'
               )}
-              icon={t('icon_cleaning_services', 'cleaning_services')}
               isActive={autoPurgeCachesOnLaunch}
               onClick={handleToggleAutoPurgeCaches}
-              actions={<SettingsToggle checked={autoPurgeCachesOnLaunch} />}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_cleaning_services', 'cleaning_services')}
+                  tone={autoPurgeCachesOnLaunch ? 'success' : 'neutral'}
+                  tileValue={autoPurgeCachesOnLaunch ? t('on', 'ON') : t('off', 'OFF')}
+                  rows={[
+                    {
+                      label: t('trigger', 'Trigger'),
+                      value: t('settings_quick_launch_section', 'Quick Launch'),
+                    },
+                    {
+                      label: t('status', 'Status'),
+                      value: autoPurgeCachesOnLaunch
+                        ? t('enabled', 'Enabled')
+                        : t('disabled', 'Disabled'),
+                      tone: autoPurgeCachesOnLaunch ? 'success' : 'neutral',
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={autoPurgeCachesOnLaunch ? 'success' : 'neutral'}
+                  statusIcon={
+                    autoPurgeCachesOnLaunch
+                      ? t('icon_cleaning_services', 'cleaning_services')
+                      : t('icon_block', 'block')
+                  }
+                  statusLabel={
+                    autoPurgeCachesOnLaunch ? t('enabled', 'Enabled') : t('disabled', 'Disabled')
+                  }
+                  toggleChecked={autoPurgeCachesOnLaunch}
+                />
+              }
             />
 
             <UniversalCard
-              headerStyle="inline"
               title={t('settings_session_clean_mods_title', 'Clean {Mods} Symlinks When Game Closes')}
               subtitle={t(
-                'settings_session_clean_mods_desc',
-                'ON: Automatically removes deployed {Blueprint} symlinks from {Mods} after your game exits so cloud-sync clients (Google Drive, OneDrive, iCloud) stay clear at rest.\nOFF: Leaves {Blueprint} symlinks deployed between sessions.'
+                'settings_session_clean_mods_clean_desc',
+                'Removes deployed {Blueprint} symlinks after your game exits so cloud-sync folders stay clear at rest, then redeploys cleanly on next launch.'
               )}
-              icon={t('icon_auto_delete', 'auto_delete')}
               isActive={sessionCleanModsOnExit}
               onClick={handleToggleSessionCleanMods}
-              actions={<SettingsToggle checked={sessionCleanModsOnExit} />}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_auto_delete', 'auto_delete')}
+                  tone={sessionCleanModsOnExit ? 'success' : 'neutral'}
+                  tileValue={sessionCleanModsOnExit ? t('on', 'ON') : t('off', 'OFF')}
+                  rows={[
+                    {
+                      label: t('cloud_guard_panel_title', 'Cloud Guard'),
+                      value: sessionCleanModsOnExit
+                        ? t('active', 'Active')
+                        : t('disabled', 'Disabled'),
+                      tone: sessionCleanModsOnExit ? 'success' : 'neutral',
+                    },
+                    {
+                      label: t('term_blueprints', 'Play Sets'),
+                      value: sessionCleanModsOnExit
+                        ? t('settings_session_clean_short', 'Clean On Exit')
+                        : t('settings_session_persist_short', 'Keep Deployed'),
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={sessionCleanModsOnExit ? 'success' : 'neutral'}
+                  statusIcon={
+                    sessionCleanModsOnExit
+                      ? t('icon_cloud_done', 'cloud_done')
+                      : t('icon_link', 'link')
+                  }
+                  statusLabel={
+                    sessionCleanModsOnExit ? t('enabled', 'Enabled') : t('disabled', 'Disabled')
+                  }
+                  toggleChecked={sessionCleanModsOnExit}
+                />
+              }
             />
           </SettingsGrid>
         </TabContainer>
@@ -425,229 +769,449 @@ export default function EngineTab({
           icon={t('icon_history', 'history')}
         >
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={
-                isDefconDisabled
-                  ? t('icon_shield_question', 'shield_question')
-                  : t('icon_verified_user', 'verified_user')
-              }
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={t('icon_inventory_2', 'inventory_2')}
-              badgeLabel={
-                capacityGb > 0
-                  ? `${capacityGb} GB`
-                  : t('capacity_unlimited', 'Unlimited')
-              }
-              overline={t('settings_backups_guide_overline', 'Copy-on-Write Protection')}
-              title={
-                isDefconDisabled
-                  ? t('settings_backups_manual_title', 'Autonomous Patch Backups Disabled')
-                  : t('settings_backups_armed_title', 'Zero-Bloat {Backups} & Patch Shield')
-              }
-              description={t(
-                'settings_backups_guide_desc',
-                '{Backups} seals Copy-on-Write / hardlinked snapshots of your Save Files and Game Engine binaries—only changed files consume new disk space. Storage limits and retention counts automatically prune older snapshots while always preserving your newest baseline.'
-              )}
-              actionLabel={
-                isDefconDisabled
-                  ? t('settings_enable_auto_backup', 'Enable Auto Backup')
-                  : undefined
-              }
-              actionIcon={t('icon_bolt', 'bolt')}
-              actionVariant="warning"
-              onAction={
-                isDefconDisabled
-                  ? () => updateConfig('engine_agency_level', 2)
-                  : undefined
-              }
-            />
+            {isDefconDisabled && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t('icon_shield_question', 'shield_question')}
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t('icon_warning', 'warning')}
+                badgeLabel={t('disabled', 'Disabled')}
+                overline={t('settings_backups_guide_overline', 'Copy-on-Write Protection')}
+                title={t('settings_backups_manual_title', 'Autonomous Patch Backups Disabled')}
+                description={t(
+                  'settings_backups_guide_desc',
+                  '{Backups} seals Copy-on-Write / hardlinked snapshots of your Save Files and Game Engine binaries—only changed files consume new disk space. Storage limits and retention counts automatically prune older snapshots while always preserving your newest baseline.'
+                )}
+                actionLabel={t('settings_enable_auto_backup', 'Enable Auto Backup')}
+                actionIcon={t('icon_bolt', 'bolt')}
+                actionVariant="warning"
+                onAction={() => updateConfig('engine_agency_level', 2)}
+              />
+            )}
 
+            {/* Card 1: Emergency Patch Shield (Level + Target) */}
             <UniversalCard
-              headerStyle="inline"
-              title={t('vault_capacity', '{Backups} Limit')}
-              subtitle={t(
-                'vault_capacity_v2_desc',
-                'Maximum physical delta storage allocated to {Backups} snapshots in this workspace before auto-pruning oldest backups.'
-              )}
-              icon={t('icon_inventory_2', 'inventory_2')}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_storage', 'storage')}
-                  </span>
-                  <span>
-                    {capacityGb > 0
-                      ? `${capacityGb} GB`
-                      : t('capacity_unlimited', 'Unlimited')}
-                  </span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={config?.vault_capacity_gb ?? 0}
-                  onChange={(val: any) => updateConfig('vault_capacity_gb', val)}
-                  options={[
-                    { id: 0, label: t('capacity_unlimited', 'Unlimited') },
-                    { id: 10, label: t('capacity_10_gb', '10 GB') },
-                    { id: 25, label: t('capacity_25_gb', '25 GB') },
-                    { id: 50, label: t('capacity_50_gb', '50 GB') },
-                    { id: 100, label: t('capacity_100_gb', '100 GB') },
-                  ]}
-                />
-              }
-            />
-
-            <UniversalCard
-              headerStyle="inline"
               title={t('engine_agency', 'Emergency Backup Level')}
               subtitle={t(
                 'engine_agency_desc',
                 'How Sanctuary OS responds on Desktop open or live DEFCON when a game patch is detected.'
               )}
-              icon={t('icon_memory', 'memory')}
+              isActive={!isDefconDisabled}
               statusColor={isDefconDisabled ? 'warning' : undefined}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span
-                    className={`material-symbols-outlined !text-[12px] ${
-                      isDefconDisabled ? 'text-[var(--warning)]' : 'text-[var(--success)]'
-                    }`}
-                  >
-                    {isDefconDisabled
+              onClick={() => setPatchShieldPanel({ open: true, mounted: true })}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_security', 'security')}
+                  tone={isDefconDisabled ? 'warning' : 'success'}
+                  rows={[
+                    {
+                      label: t('mode', 'Response'),
+                      value: getAgencyChip(currentAgencyLevel),
+                      tone: isDefconDisabled ? 'warning' : 'success',
+                    },
+                    {
+                      label: t('target', 'Target'),
+                      value: getTargetLabel(currentBackupTarget),
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={isDefconDisabled ? 'warning' : 'success'}
+                  statusIcon={
+                    isDefconDisabled
                       ? t('icon_warning', 'warning')
-                      : t('icon_bolt', 'bolt')}
-                  </span>
-                  <span>
-                    {Number(config?.engine_agency_level ?? 2) === 2
-                      ? t('active', 'Active')
-                      : Number(config?.engine_agency_level ?? 2) === 1
-                        ? t('agency_basic', 'Alert Only')
-                        : t('disabled', 'Disabled')}
-                  </span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={config?.engine_agency_level ?? 2}
-                  onChange={(val: any) => updateConfig('engine_agency_level', val)}
-                  options={[
-                    { id: 2, label: t('agency_adv', 'Auto Backup (Recommended)') },
-                    { id: 1, label: t('agency_basic', 'Alert Only') },
-                    { id: 0, label: t('agency_none', 'Lone Wolf (No Alerts)') },
-                  ]}
+                      : t('icon_bolt', 'bolt')
+                  }
+                  statusLabel={getAgencyChip(currentAgencyLevel)}
+                  actionIcon={t('icon_open_in_new', 'open_in_new')}
+                  actionTooltip={t('engine_agency', 'Emergency Backup Level')}
+                  onActionClick={() => setPatchShieldPanel({ open: true, mounted: true })}
                 />
               }
             />
 
+            {/* Card 2: Snapshot Retention Policy (Game Files + Save Files) */}
             <UniversalCard
-              headerStyle="inline"
-              title={t('defcon_target', 'Emergency Backup Target')}
+              title={t('settings_snapshot_retention_card_title', 'Snapshot Retention Policy')}
               subtitle={t(
-                'defcon_target_v2_desc',
-                'Choose whether emergency pre-patch {Backups} seal your Save Files, Game Engine binaries, or both.'
+                'settings_snapshot_retention_card_desc',
+                'Choose how many Game Engine binary and Save File snapshots {Backups} retains before rotating older copies.'
               )}
-              icon={t('icon_security', 'security')}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_security', 'security')}
-                  </span>
-                  <span>
-                    {Number(config?.defcon_backup_target ?? 0) === 1
-                      ? t('target_world', 'Save Files Only')
-                      : Number(config?.defcon_backup_target ?? 0) === 2
-                        ? t('target_engine', 'Game Files Only')
-                        : t('target_both_short', 'Both')}
-                  </span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={config?.defcon_backup_target ?? 0}
-                  onChange={(val: any) => updateConfig('defcon_backup_target', val)}
-                  options={[
-                    { id: 0, label: t('target_both', 'Both (Recommended)') },
-                    { id: 1, label: t('target_world', 'Save Files Only') },
-                    { id: 2, label: t('target_engine', 'Game Files Only') },
+              onClick={() => setRetentionPanel({ open: true, mounted: true })}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_history', 'history')}
+                  tone="accent"
+                  rows={[
+                    {
+                      label: t('target_engine', 'Game Files Only'),
+                      value: formatRetentionChip(currentEngineRetention),
+                      icon: t('icon_memory', 'memory'),
+                      mono: true,
+                      tone: 'accent',
+                    },
+                    {
+                      label: t('target_world', 'Save Files Only'),
+                      value: formatRetentionChip(currentWorldRetention),
+                      icon: t('icon_save', 'save'),
+                      mono: true,
+                      tone: 'accent',
+                    },
                   ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone="accent"
+                  statusIcon={t('icon_history', 'history')}
+                  statusLabel={`${formatRetentionChip(currentEngineRetention)} / ${formatRetentionChip(
+                    currentWorldRetention
+                  )}`}
+                  actionIcon={t('icon_open_in_new', 'open_in_new')}
+                  actionTooltip={t('settings_snapshot_retention_card_title', 'Snapshot Retention Policy')}
+                  onActionClick={() => setRetentionPanel({ open: true, mounted: true })}
                 />
               }
             />
 
+            {/* Card 3: Backups Storage Limit */}
             <UniversalCard
-              headerStyle="inline"
-              title={t('engine_retention', 'Game Files Retention Policy')}
+              title={t('vault_capacity', '{Backups} Limit')}
               subtitle={t(
-                'engine_retention_v2_desc',
-                'Number of Game Engine binary snapshots retained in {Backups} for version rollback before purging older builds.'
+                'vault_capacity_v2_desc',
+                'Maximum physical delta storage allocated to {Backups} snapshots in this workspace before auto-pruning oldest backups.'
               )}
-              icon={t('icon_storage', 'storage')}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_history', 'history')}
-                  </span>
-                  <span>
-                    {Number(config?.engine_retention_cycles ?? 5) >= 999
-                      ? t('capacity_unlimited', 'Unlimited')
-                      : `${config?.engine_retention_cycles ?? 5}x`}
-                  </span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={config?.engine_retention_cycles ?? 5}
-                  onChange={(val: any) => updateConfig('engine_retention_cycles', val)}
-                  options={[
-                    { id: 1, label: t('keep_1', 'Keep Last 1') },
-                    { id: 3, label: t('keep_3', 'Keep Last 3') },
-                    { id: 5, label: t('keep_5', 'Keep Last 5 (Default)') },
-                    { id: 10, label: t('keep_10', 'Keep Last 10') },
-                    { id: 999, label: t('keep_all', 'Never Auto-Purge') },
+              onClick={() => setCapacityPanel({ open: true, mounted: true })}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_inventory_2', 'inventory_2')}
+                  tone="accent"
+                  tileValue={capacityGb > 0 ? `${capacityGb}G` : '∞'}
+                  rows={[
+                    {
+                      label: t('vault_capacity', '{Backups} Limit'),
+                      value: formatCapacityChip(capacityGb),
+                      mono: true,
+                      tone: 'accent',
+                    },
+                    {
+                      label: t('storage', 'Storage'),
+                      value: t('settings_cow_short', 'Copy-on-Write'),
+                    },
                   ]}
                 />
               }
-            />
-
-            <UniversalCard
-              headerStyle="inline"
-              title={t('world_retention', 'Save Files Retention Policy')}
-              subtitle={t(
-                'world_retention_v2_desc',
-                'Number of Save File & User Data snapshots retained in {Backups} before rotating the oldest snapshot.'
-              )}
-              icon={t('icon_public', 'public')}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t('icon_save', 'save')}
-                  </span>
-                  <span>
-                    {Number(config?.world_retention_cycles ?? 5) >= 999
-                      ? t('capacity_unlimited', 'Unlimited')
-                      : `${config?.world_retention_cycles ?? 5}x`}
-                  </span>
-                </span>
-              }
-              footer={
-                <CustomSettingsDropdown
-                  value={config?.world_retention_cycles ?? 5}
-                  onChange={(val: any) => updateConfig('world_retention_cycles', val)}
-                  options={[
-                    { id: 1, label: t('keep_1', 'Keep Last 1') },
-                    { id: 3, label: t('keep_3', 'Keep Last 3') },
-                    { id: 5, label: t('keep_5', 'Keep Last 5 (Default)') },
-                    { id: 10, label: t('keep_10', 'Keep Last 10') },
-                    { id: 999, label: t('keep_all', 'Never Auto-Purge') },
-                  ]}
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone="accent"
+                  statusIcon={t('icon_storage', 'storage')}
+                  statusLabel={formatCapacityChip(capacityGb)}
+                  actionIcon={t('icon_open_in_new', 'open_in_new')}
+                  actionTooltip={t('vault_capacity', '{Backups} Limit')}
+                  onActionClick={() => setCapacityPanel({ open: true, mounted: true })}
                 />
               }
             />
           </SettingsGrid>
         </TabContainer>
+      )}
+
+      {/* SIDEPANEL 1: POST-LAUNCH WINDOW BEHAVIOR */}
+      {postLaunchPanel.mounted && (
+        <SidePanel
+          isOpen={postLaunchPanel.open}
+          onClose={() => setPostLaunchPanel((prev) => ({ ...prev, open: false }))}
+          title={t('settings_post_launch_title', 'Post-Launch Window Behavior')}
+          subtitle={t('settings_quick_launch_section', 'Quick Launch')}
+          icon={t('icon_rocket_launch', 'rocket_launch')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[660px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t('settings_post_launch_title', 'Post-Launch Window Behavior')}
+              icon={t('icon_desktop_windows', 'desktop_windows')}
+              count={postLaunchOptions.length}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {postLaunchOptions.map((opt) => {
+                  const isSelected = postLaunchAction === opt.id;
+                  const shortLabel = getPostLaunchLabel(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={opt.icon}
+                      isSelected={isSelected}
+                      chipLabel={shortLabel}
+                      rows={[
+                        {
+                          label: t('window', 'Window'),
+                          value: shortLabel,
+                          tone: isSelected ? 'accent' : 'neutral',
+                        },
+                        {
+                          label: t('trigger', 'Trigger'),
+                          value: t('settings_quick_launch_section', 'Quick Launch'),
+                        },
+                      ]}
+                      onClick={() => handleSelectPostLaunch(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
+
+      {/* SIDEPANEL 2: EMERGENCY PATCH SHIELD (AGENCY LEVEL + TARGET) */}
+      {patchShieldPanel.mounted && (
+        <SidePanel
+          isOpen={patchShieldPanel.open}
+          onClose={() => setPatchShieldPanel((prev) => ({ ...prev, open: false }))}
+          title={t('engine_agency', 'Emergency Backup Level')}
+          subtitle={t('term_backups', 'Backups')}
+          icon={t('icon_security', 'security')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[680px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t('engine_agency', 'Emergency Backup Level')}
+              icon={t('icon_bolt', 'bolt')}
+              count={agencyOptions.length}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {agencyOptions.map((opt) => {
+                  const isSelected = currentAgencyLevel === opt.id;
+                  const chip = getAgencyChip(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={opt.icon}
+                      isSelected={isSelected}
+                      tone={opt.id === 0 ? 'warning' : opt.id === 2 ? 'success' : 'accent'}
+                      chipLabel={chip}
+                      rows={[
+                        {
+                          label: t('mode', 'Response'),
+                          value: chip,
+                          tone: isSelected
+                            ? opt.id === 0
+                              ? 'warning'
+                              : opt.id === 2
+                                ? 'success'
+                                : 'accent'
+                            : 'neutral',
+                        },
+                        {
+                          label: t('term_backups', 'Backups'),
+                          value:
+                            opt.id === 2
+                              ? t('settings_cow_short', 'Copy-on-Write')
+                              : opt.id === 1
+                                ? t('agency_basic', 'Alert Only')
+                                : t('manual', 'Manual'),
+                        },
+                      ]}
+                      onClick={() => handleSelectAgencyLevel(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+
+            <UniversalGroup
+              title={t('defcon_target', 'Emergency Backup Target')}
+              icon={t('icon_shield', 'shield')}
+              count={targetOptions.length}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {targetOptions.map((opt) => {
+                  const isSelected = currentBackupTarget === opt.id;
+                  const tgtLabel = getTargetLabel(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={opt.icon}
+                      isSelected={isSelected}
+                      chipLabel={tgtLabel}
+                      rows={[
+                        {
+                          label: t('target', 'Target'),
+                          value: tgtLabel,
+                          tone: isSelected ? 'accent' : 'neutral',
+                        },
+                        {
+                          label: t('storage', 'Storage'),
+                          value: t('settings_cow_short', 'Copy-on-Write'),
+                        },
+                      ]}
+                      onClick={() => handleSelectBackupTarget(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
+
+      {/* SIDEPANEL 3: SNAPSHOT RETENTION POLICY (GAME FILES + SAVE FILES) */}
+      {retentionPanel.mounted && (
+        <SidePanel
+          isOpen={retentionPanel.open}
+          onClose={() => setRetentionPanel((prev) => ({ ...prev, open: false }))}
+          title={t('settings_snapshot_retention_card_title', 'Snapshot Retention Policy')}
+          subtitle={t(
+            'settings_snapshot_retention_card_desc',
+            'Choose how many Game Engine binary and Save File snapshots {Backups} retains before rotating older copies.'
+          )}
+          icon={t('icon_history', 'history')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[700px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t('engine_retention', 'Game Files Retention Policy')}
+              icon={t('icon_memory', 'memory')}
+              count={formatRetentionChip(currentEngineRetention)}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {retentionChoices.map((opt) => {
+                  const isSelected = currentEngineRetention === opt.id;
+                  const chip = formatRetentionChip(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={t('icon_memory', 'memory')}
+                      isSelected={isSelected}
+                      chipLabel={chip}
+                      tileValue={opt.id >= 999 ? '∞' : `${opt.id}x`}
+                      rows={[
+                        {
+                          label: t('depth', 'Depth'),
+                          value: chip,
+                          barPercent: opt.barPercent,
+                          tone: isSelected ? 'accent' : 'neutral',
+                        },
+                        {
+                          label: t('target', 'Target'),
+                          value: t('target_engine', 'Game Files Only'),
+                        },
+                      ]}
+                      onClick={() => handleSelectEngineRetention(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+
+            <UniversalGroup
+              title={t('world_retention', 'Save Files Retention Policy')}
+              icon={t('icon_save', 'save')}
+              count={formatRetentionChip(currentWorldRetention)}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {retentionChoices.map((opt) => {
+                  const isSelected = currentWorldRetention === opt.id;
+                  const chip = formatRetentionChip(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={t('icon_save', 'save')}
+                      isSelected={isSelected}
+                      chipLabel={chip}
+                      tileValue={opt.id >= 999 ? '∞' : `${opt.id}x`}
+                      rows={[
+                        {
+                          label: t('depth', 'Depth'),
+                          value: chip,
+                          barPercent: opt.barPercent,
+                          tone: isSelected ? 'accent' : 'neutral',
+                        },
+                        {
+                          label: t('target', 'Target'),
+                          value: t('target_world', 'Save Files Only'),
+                        },
+                      ]}
+                      onClick={() => handleSelectWorldRetention(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
+
+      {/* SIDEPANEL 4: BACKUPS STORAGE LIMIT */}
+      {capacityPanel.mounted && (
+        <SidePanel
+          isOpen={capacityPanel.open}
+          onClose={() => setCapacityPanel((prev) => ({ ...prev, open: false }))}
+          title={t('vault_capacity', '{Backups} Limit')}
+          subtitle={t(
+            'vault_capacity_v2_desc',
+            'Maximum physical delta storage allocated to {Backups} snapshots in this workspace before auto-pruning oldest backups.'
+          )}
+          icon={t('icon_inventory_2', 'inventory_2')}
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[680px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t('vault_capacity', '{Backups} Limit')}
+              icon={t('icon_storage', 'storage')}
+              count={formatCapacityChip(capacityGb)}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {capacityChoices.map((opt) => {
+                  const isSelected = capacityGb === opt.id;
+                  const chip = formatCapacityChip(opt.id);
+                  return (
+                    <SettingsPickerCard
+                      key={opt.id}
+                      title={opt.title}
+                      subtitle={opt.subtitle}
+                      icon={t('icon_hard_drive', 'hard_drive')}
+                      isSelected={isSelected}
+                      chipLabel={chip}
+                      tileValue={opt.id > 0 ? `${opt.id}G` : '∞'}
+                      rows={[
+                        {
+                          label: t('vault_capacity', '{Backups} Limit'),
+                          value: chip,
+                          barPercent: opt.barPercent,
+                          tone: isSelected ? 'accent' : 'neutral',
+                        },
+                        {
+                          label: t('storage', 'Storage'),
+                          value: t('settings_cow_short', 'Copy-on-Write'),
+                        },
+                      ]}
+                      onClick={() => handleSelectCapacity(opt.id)}
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
       )}
     </div>
   );

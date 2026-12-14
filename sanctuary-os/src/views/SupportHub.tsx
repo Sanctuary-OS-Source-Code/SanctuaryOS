@@ -1654,37 +1654,32 @@ export default function SupportHub({
               icon={t("icon_terminal", "terminal")}
               className={isFormDisabled ? "opacity-40 pointer-events-none select-none" : undefined}
               headerAction={
-                (supportStream === "os_bug" || String(activeCategory?.show_logs_box) !== "false") && (
-                  <div className="flex flex-wrap items-center gap-2 py-2">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                (supportStream === "os_bug" || String(activeCategory?.show_logs_box) !== "false") ? (
+                  <PanelHeaderGroup>
+                    <PanelHeaderButton
+                      icon={t("icon_upload_file", "upload_file")}
+                      tooltip={t("attach_logs", "Attach Logs")}
+                      onClick={() => {
                         attachLog();
                       }}
-                      className="px-2.5 py-1.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-all"
-                    >
-                      <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
-                        {t("icon_upload_file", "upload_file")}
-                      </span>
-                      <span>{t("attach_logs", "Attach Logs")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingRawTelemetry((prev) => !prev)}
-                      className="px-2.5 py-1.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[10px] font-black uppercase tracking-wider text-[var(--accent)] flex items-center gap-1 cursor-pointer transition-all"
-                    >
-                      <span className="material-symbols-outlined !text-[14px]">
-                        {isEditingRawTelemetry ? t("icon_check", "check") : t("icon_edit", "edit")}
-                      </span>
-                      <span>
-                        {isEditingRawTelemetry
+                    />
+                    <PanelHeaderButton
+                      icon={
+                        isEditingRawTelemetry
+                          ? t("icon_check", "check")
+                          : t("icon_edit", "edit")
+                      }
+                      isActive={isEditingRawTelemetry}
+                      variant={isEditingRawTelemetry ? "accent" : "default"}
+                      tooltip={
+                        isEditingRawTelemetry
                           ? t("done", "Done")
-                          : t("landing_bug_btn_edit_telemetry", "Edit Details")}
-                      </span>
-                    </button>
-                  </div>
-                )
+                          : t("landing_bug_btn_edit_telemetry", "Edit Details")
+                      }
+                      onClick={() => setIsEditingRawTelemetry((prev) => !prev)}
+                    />
+                  </PanelHeaderGroup>
+                ) : undefined
               }
             >
               {effectiveTelemetrySources.length > 0 && (

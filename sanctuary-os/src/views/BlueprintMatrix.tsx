@@ -987,7 +987,7 @@ export default function BlueprintMatrix({
             <p className="text-xs font-semibold text-[var(--subtext)] leading-relaxed">
               {t(
                 "matrix_rig_transfer_desc",
-                "Bypass public Tier 0 restrictions using Zero-PII AES-256-GCM encryption. Sends all {mods} in this {Blueprint} (including Tier 1–5, Unknown/Local {mods}, and Load Order rules) directly to your personal Signature Queue on your Steam Deck or other rigs."
+                "Bypass public Tier 0 restrictions using Zero-PII AES-256-GCM encryption. Sends all {mods} in this {Blueprint} (including Tier 1–6, Unknown/Local {mods}, and Load Order rules) directly to your personal Signature Queue on your Steam Deck or other rigs."
               )}
             </p>
             <ActionButton
@@ -1431,7 +1431,7 @@ export default function BlueprintMatrix({
               title={`${blockedMods.length.toLocaleString()} ${t("flagged", "Flagged")} ${t("mods", "{Mods}")}`}
               description={t(
                 "nexus_flag_tier0_desc",
-                "Only verified Tier 0 {mods} are permitted in {Nexus} {Blueprints}. Remove Tier 1–6 or unknown {mods} below and re-upload to restore your {Blueprint} listing."
+                "Only verified Tier 0 {mods} are permitted in {Nexus} {Blueprints}. Remove Tier 1–8 or unknown {mods} below and re-upload to restore your {Blueprint} listing."
               )}
               variant="danger"
             >

@@ -10,8 +10,16 @@ import {
   PanelHeaderButton,
   DashboardStatTile,
   CustomDropdown,
+  EmptyState,
   VAULT_CHIP_CLASS,
 } from "../../shared";
+import {
+  type SpokeComplianceInfraction,
+} from "../../utils/spokeInfractionsClient";
+import {
+  SpokeInfractionCard,
+  SpokeInfractionDossierSidePanel,
+} from "../../side-panels/SpokeInfractionDossierSidePanel";
 import {
   normalizeSchemaSlot,
   normalizeTestMinRole,
@@ -27,6 +35,7 @@ import { cleanPostBodyForViewer } from "../../components/release-notes/releaseMa
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
 import WayfinderSupportSidePanel from "../../side-panels/WayfinderSupportSidePanel";
 import { WayfinderDonationSetupSidePanel } from "../../side-panels/WayfinderSidePanels";
+import { openSanctuaryCodex } from "../../side-panels/SanctuaryCodexSidePanel";
 
 export function WayfinderSchemasSidePanels({
   t,
@@ -37,6 +46,8 @@ export function WayfinderSchemasSidePanels({
   activeWs,
   activeSpokePanel,
   setActiveSpokePanel,
+  isSeverPanelOpen = false,
+  setIsSeverPanelOpen,
   uplinkUrl,
   setUplinkUrl,
   uplinkAnonKey,
@@ -145,7 +156,16 @@ export function WayfinderSchemasSidePanels({
   addMissingStrings,
   purgeDeprecatedStrings,
   jumpToNextEmpty,
+  spokeInfractions = [],
+  loadingInfractions = false,
+  acknowledgingInfractionId = null,
+  onRefreshInfractions,
+  onAcknowledgeInfraction,
 }: any) {
+  const [infractionFilter, setInfractionFilter] = useState<"all" | "active" | "resolved">("all");
+  const [selectedInfraction, setSelectedInfraction] =
+    useState<SpokeComplianceInfraction | null>(null);
+  const [isStackedForkingOpen, setIsStackedForkingOpen] = useState(false);
   const [selectedLiveId, setSelectedLiveId] = useState("");
   const [selectedTestId, setSelectedTestId] = useState("");
   const [selectedTestMinRole, setSelectedTestMinRole] =
@@ -241,6 +261,11 @@ export function WayfinderSchemasSidePanels({
         widthClass="w-[90vw] md:w-[680px]"
         headerActions={
           <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t("icon_menu_book", "menu_book")}
+              tooltip={t("codex_panel_title", "Guides & Legal")}
+              onClick={() => openSanctuaryCodex({ domain: "guides", doc: "forking" })}
+            />
             <PanelHeaderButton
               icon={t("icon_content_copy", "content_copy")}
               tooltip={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
@@ -547,6 +572,37 @@ export function WayfinderSchemasSidePanels({
               </ActionButton>
             </div>
           </UniversalGroup>
+
+          <UniversalGroup
+            title={t("spoke_danger_zone_title", "Danger Zone — Bilateral Sovereignty")}
+            icon={t("icon_link_off", "link_off")}
+            headerColorClass="text-[var(--danger)]"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="text-xs font-black text-[var(--text)]">
+                  {t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")}
+                </span>
+                <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                  {t(
+                    "spoke_danger_zone_sever_sub",
+                    "Unilaterally sever this community's Spoke database from the Sanctuary Hub while retaining 100% of your PostgreSQL tables."
+                  )}
+                </p>
+              </div>
+              <ActionButton
+                variant="danger"
+                icon={t("icon_link_off", "link_off")}
+                onClick={() => {
+                  if (setIsSeverPanelOpen) setIsSeverPanelOpen(true);
+                  else setActiveSpokePanel("sever");
+                }}
+                className="shrink-0 justify-center !px-4 !py-2.5"
+              >
+                {t("btn_inspect", "Inspect")}
+              </ActionButton>
+            </div>
+          </UniversalGroup>
         </div>
       </SidePanel>
 
@@ -713,21 +769,32 @@ export function WayfinderSchemasSidePanels({
         </div>
       </SidePanel>
 
-      {/* SidePanel 2: Spoke Sever (Cut the Cord) */}
+      {/* Stacked SidePanel: Spoke Sever (Cut the Cord) — Opens on top of Spoke Setup & Maintenance */}
       <SidePanel
-        isOpen={activeSpokePanel === "sever"}
+        isOpen={Boolean(isSeverPanelOpen || activeSpokePanel === "sever")}
         onClose={() => {
           setConfirmSever(false);
           setSeverConfirmText("");
-          setActiveSpokePanel(null);
+          if (setIsSeverPanelOpen) setIsSeverPanelOpen(false);
+          if (activeSpokePanel === "sever") setActiveSpokePanel(null);
         }}
+        backdropZ="z-[100060]"
+        panelZ="z-[100061]"
         title={t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")}
         subtitle={t("wf_badge_sovereign", "Bilateral Sovereignty")}
         icon={t("icon_link_off", "link_off")}
         iconColorClass="text-[var(--danger)]"
-        widthClass="w-[90vw] md:w-[680px]"
+        widthClass="w-[90vw] md:w-[640px]"
         headerActions={
           <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t("icon_handshake", "handshake")}
+              tooltip={t("partner_agreement_title", "Partners Agreement")}
+              onClick={() => {
+                setCovenantDocTab("partners_agreement");
+                setIsCovenantPanelOpen(true);
+              }}
+            />
             <PanelHeaderButton
               icon={t("icon_content_copy", "content_copy")}
               tooltip={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
@@ -922,10 +989,15 @@ export function WayfinderSchemasSidePanels({
         </div>
       </SidePanel>
 
-      {/* SidePanel 3: Forking Help & Walkthrough */}
+      {/* SidePanel 3: Forking Help, SQL Schemas & Covenants Reference */}
       <SidePanel
-        isOpen={activeSpokePanel === "forking"}
-        onClose={() => setActiveSpokePanel(null)}
+        isOpen={Boolean(isStackedForkingOpen || activeSpokePanel === "forking")}
+        onClose={() => {
+          setIsStackedForkingOpen(false);
+          if (activeSpokePanel === "forking") setActiveSpokePanel(null);
+        }}
+        backdropZ="z-[100040]"
+        panelZ="z-[100041]"
         title={t("wf_tab_forking_help", "Forking Help & Walkthrough")}
         subtitle={td(syncedForkingSchema.title)}
         icon={t("icon_menu_book", "menu_book")}
@@ -933,6 +1005,14 @@ export function WayfinderSchemasSidePanels({
         widthClass="w-[90vw] md:w-[820px]"
         headerActions={
           <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t("icon_handshake", "handshake")}
+              tooltip={t("spoke_covenants_quick_title", "Partners Agreement & Protocol")}
+              onClick={() => {
+                setCovenantDocTab("partners_agreement");
+                setIsCovenantPanelOpen(true);
+              }}
+            />
             <PanelHeaderButton
               icon={t("icon_dashboard", "dashboard")}
               tooltip={t("tab_visual", "Visual")}
@@ -1383,6 +1463,244 @@ export function WayfinderSchemasSidePanels({
           </UniversalGroup>
         </div>
       </SidePanel>
+
+      {/* SidePanel: Partner Spoke Compliance & Infractions Ledger */}
+      <SidePanel
+        isOpen={activeSpokePanel === "infractions"}
+        onClose={() => setActiveSpokePanel(null)}
+        title={t("wf_card_spoke_infractions_title", "Compliance & Infractions")}
+        subtitle={activeWs?.name || activeWs?.schema_id || "SPOKE"}
+        icon={t("icon_gavel", "gavel")}
+        iconColorClass={
+          spokeInfractions.some(
+            (i: SpokeComplianceInfraction) =>
+              i.status !== "resolved" &&
+              (i.severity === "strike" || i.severity === "critical")
+          )
+            ? "text-[var(--danger)]"
+            : spokeInfractions.some(
+                  (i: SpokeComplianceInfraction) => i.status !== "resolved"
+                )
+              ? "text-[var(--warning)]"
+              : "text-[var(--success)]"
+        }
+        widthClass="w-[94vw] md:w-[820px]"
+        headerActions={
+          <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t("icon_handshake", "handshake")}
+              tooltip={t("codex_panel_title", "Guides & Legal")}
+              onClick={() =>
+                openSanctuaryCodex({
+                  domain: "legal",
+                  doc: "ComplianceProtocol",
+                })
+              }
+            />
+            <PanelHeaderButton
+              icon={t("icon_refresh", "refresh")}
+              tooltip={t("refresh", "Refresh")}
+              disabled={loadingInfractions}
+              className={loadingInfractions ? "animate-spin" : ""}
+              onClick={() => onRefreshInfractions?.()}
+            />
+          </PanelHeaderGroup>
+        }
+      >
+        {(() => {
+          const allItems = (Array.isArray(spokeInfractions)
+            ? spokeInfractions
+            : []) as SpokeComplianceInfraction[];
+          const openCount = allItems.filter((i) => i.status === "open").length;
+          const activeCount = allItems.filter((i) => i.status !== "resolved").length;
+          const resolvedCount = allItems.filter((i) => i.status === "resolved").length;
+          const activeStrikeCount = allItems.filter(
+            (i) =>
+              i.status !== "resolved" &&
+              (i.severity === "strike" || i.severity === "critical")
+          ).length;
+          const activeWarningCount = allItems.filter(
+            (i) => i.status !== "resolved" && i.severity === "warning"
+          ).length;
+
+          const filteredItems = allItems.filter((i) => {
+            if (infractionFilter === "active") return i.status !== "resolved";
+            if (infractionFilter === "resolved") return i.status === "resolved";
+            return true;
+          });
+
+          const heroVariant =
+            activeStrikeCount > 0
+              ? "danger"
+              : activeCount > 0
+                ? "warning"
+                : "success";
+
+          return (
+            <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+              <SidePanelFilterBar className="grid-cols-3 gap-3">
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t("icon_fact_check", "fact_check")}
+                  label={t("all", "All")}
+                  number={String(allItems.length)}
+                  colorClass="text-[var(--accent)]"
+                  isActive={infractionFilter === "all"}
+                  onClick={() => setInfractionFilter("all")}
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t("icon_warning", "warning")}
+                  label={t("spoke_status_unresolved", "Unresolved")}
+                  number={String(activeCount)}
+                  colorClass={
+                    activeCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"
+                  }
+                  isActive={infractionFilter === "active"}
+                  onClick={() => setInfractionFilter("active")}
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t("icon_check_circle", "check_circle")}
+                  label={t("status_resolved", "Resolved")}
+                  number={String(resolvedCount)}
+                  colorClass="text-[var(--success)]"
+                  isActive={infractionFilter === "resolved"}
+                  onClick={() => setInfractionFilter("resolved")}
+                />
+              </SidePanelFilterBar>
+
+              <SidePanelHeroCard
+                icon={
+                  activeStrikeCount > 0
+                    ? t("icon_gpp_bad", "gpp_bad")
+                    : activeCount > 0
+                      ? t("icon_warning", "warning")
+                      : t("icon_verified_user", "verified_user")
+                }
+                overline={t("spoke_48h_sla_ledger_short", "48h SLA Ledger")}
+                title={
+                  activeCount > 0
+                    ? t(
+                        "spoke_infractions_attention_heading",
+                        "Compliance Notices Requiring Wayfinder Attention"
+                      )
+                    : t("spoke_standing_good", "Good Standing")
+                }
+                description={t(
+                  "wf_card_spoke_infractions_desc",
+                  "Review statutory 48h DMCA SLA warnings, Covenant strikes, and Keepers Core compliance notices, and submit official Wayfinder acknowledgments."
+                )}
+                badge={
+                  openCount > 0
+                    ? t("spoke_infractions_open_chip", "{0} Open").replace(
+                        "{0}",
+                        String(openCount)
+                      )
+                    : activeCount > 0
+                      ? t("spoke_infractions_unresolved_chip", "{0} Unresolved").replace(
+                          "{0}",
+                          String(activeCount)
+                        )
+                      : t("spoke_zero_active_violations", "0 Active Violations")
+                }
+                badgeIcon={
+                  activeCount > 0
+                    ? t("icon_warning", "warning")
+                    : t("icon_check_circle", "check_circle")
+                }
+                variant={heroVariant}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <StatBox
+                    label={t("infraction_sev_warning", "Warnings")}
+                    value={String(activeWarningCount)}
+                    icon={t("icon_warning", "warning")}
+                    iconColorClass={
+                      activeWarningCount > 0
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--subtext)]"
+                    }
+                  />
+                  <StatBox
+                    label={t("spoke_strikes_short", "Strikes")}
+                    value={String(activeStrikeCount)}
+                    icon={t("icon_gavel", "gavel")}
+                    iconColorClass={
+                      activeStrikeCount > 0
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--subtext)]"
+                    }
+                  />
+                  <StatBox
+                    label={t("status_resolved", "Resolved")}
+                    value={String(resolvedCount)}
+                    icon={t("icon_check_circle", "check_circle")}
+                    iconColorClass="text-[var(--success)]"
+                  />
+                </div>
+              </SidePanelHeroCard>
+
+              <UniversalGroup
+                title={t("spoke_infractions_history_group", "Recorded Infractions & Warnings")}
+                icon={t("icon_gavel", "gavel")}
+                count={filteredItems.length}
+              >
+                {loadingInfractions ? (
+                  <div className="py-8 text-center text-xs font-bold text-[var(--subtext)]">
+                    {t("loading", "Loading...")}
+                  </div>
+                ) : filteredItems.length === 0 ? (
+                  <EmptyState
+                    icon={t("icon_verified_user", "verified_user")}
+                    title={t("spoke_standing_good", "Good Standing")}
+                    subtitle={t(
+                      "spoke_zero_infractions_desc",
+                      "Zero compliance infractions or SLA violations recorded for this Partner Spoke."
+                    )}
+                    className="py-8"
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+                    {filteredItems.map((inf) => (
+                      <SpokeInfractionCard
+                        key={inf.id}
+                        infraction={inf}
+                        compact={true}
+                        onSelect={setSelectedInfraction}
+                      />
+                    ))}
+                  </div>
+                )}
+              </UniversalGroup>
+            </div>
+          );
+        })()}
+      </SidePanel>
+
+      <SpokeInfractionDossierSidePanel
+        infraction={
+          selectedInfraction
+            ? (spokeInfractions as SpokeComplianceInfraction[]).find(
+                (i) => i.id === selectedInfraction.id
+              ) || selectedInfraction
+            : null
+        }
+        isOpen={Boolean(selectedInfraction)}
+        onClose={() => setSelectedInfraction(null)}
+        onAcknowledge={
+          onAcknowledgeInfraction
+            ? async (inf, note) => {
+                await onAcknowledgeInfraction(inf, note);
+              }
+            : undefined
+        }
+        acknowledgingId={acknowledgingInfractionId}
+        onDmcaTriageCompleted={() => onRefreshInfractions?.()}
+      />
     </>
   );
 }

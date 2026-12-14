@@ -7,6 +7,7 @@ import {
   normalizeTestMinRole,
   type SchemaSlot,
 } from "../../utils/schemaChannel";
+import type { SpokeComplianceInfraction } from "../../utils/spokeInfractionsClient";
 
 export function useWayfinderOverviewCards({
   t,
@@ -39,6 +40,7 @@ export function useWayfinderOverviewCards({
   handleCopySpokeSql,
   handleQuickSetSchemaSlot,
   onOpenSchemaChannelsPanel,
+  spokeInfractions = [],
 }: any) {
   const renderSpokeSetupCard = () => {
     const isConnected = Boolean(activeWs?.supabase_url || uplinkUrl);
@@ -64,45 +66,32 @@ export function useWayfinderOverviewCards({
         icon={t("icon_router", "router")}
         title={t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")}
         subtitle={
-          activeWs?.supabase_url ||
-          uplinkUrl ||
-          t("wf_uplink_node_telemetry", "Spoke Node Telemetry")
+          [
+            activeWs?.schema_id || activeWorkspaceId || null,
+            activeWs?.supabase_url ||
+              uplinkUrl ||
+              t("wf_uplink_node_telemetry", "Spoke Node Telemetry"),
+          ]
+            .filter(Boolean)
+            .join(" • ")
         }
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-            <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  isConnected ? "text-[var(--success)]" : "text-[var(--warning)]"
-                }`}
-              >
-                {isConnected
-                  ? t("icon_check_circle", "check_circle")
-                  : t("icon_warning", "warning")}
-              </span>
-              <span>
-                {isConnected
-                  ? t("auto_synchronized", "SYNCHRONIZED")
-                  : t("status_pending", "Pending")}
-              </span>
-            </div>
+          <div className={VAULT_CHIP_CLASS}>
+            <span
+              className={`material-symbols-outlined !text-[12px] ${
+                isConnected ? "text-[var(--success)]" : "text-[var(--warning)]"
+              }`}
+            >
+              {isConnected
+                ? t("icon_check_circle", "check_circle")
+                : t("icon_warning", "warning")}
+            </span>
+            <span>
+              {isConnected
+                ? t("auto_synchronized", "SYNCHRONIZED")
+                : t("status_pending", "Pending")}
+            </span>
           </div>
-        }
-        badges={
-          <>
-            <div className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_fingerprint", "fingerprint")}
-              </span>
-              <span>{activeWs?.schema_id || activeWorkspaceId || "SPOKE"}</span>
-            </div>
-            <div className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_vpn_key", "vpn_key")}
-              </span>
-              <span>{t("wf_uplink_key_rotation_title", "Key Rotation")}</span>
-            </div>
-          </>
         }
         actions={
           <button
@@ -122,9 +111,9 @@ export function useWayfinderOverviewCards({
           <div className="flex items-center justify-between w-full">
             <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
               <span className="material-symbols-outlined !text-[12px] opacity-70">
-                {t("icon_settings_ethernet", "settings_ethernet")}
+                {t("icon_vpn_key", "vpn_key")}
               </span>
-              {t("spoke_copy_uplink_bundle", "SANCTUARY-UPLINK://")}
+              {t("wf_uplink_key_rotation_short", "Key Rotation")}
             </span>
             <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
               {t("configure", "Configure")} <span className="text-base leading-none">&rarr;</span>
@@ -159,41 +148,23 @@ export function useWayfinderOverviewCards({
       }}
       icon={t("icon_link_off", "link_off")}
       title={t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")}
-      subtitle={t("wf_badge_sovereign", "Bilateral Sovereignty")}
+      subtitle={`${t("wf_badge_sovereign", "Bilateral Sovereignty")} • ${t("wf_badge_100_data", "100% Data Retained")}`}
       statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-              {t("icon_link_off", "link_off")}
-            </span>
-            <span>{t("wf_badge_sovereign", "Bilateral Sovereignty")}</span>
-          </div>
+        <div className={VAULT_CHIP_CLASS}>
+          <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+            {t("icon_shield", "shield")}
+          </span>
+          <span>{t("wf_footer_double_click_guard", "Double-Click Safeguard")}</span>
         </div>
-      }
-      badges={
-        <>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_database", "database")}
-            </span>
-            <span>{t("wf_badge_100_data", "100% Data Retained")}</span>
-          </div>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-              {t("icon_security", "security")}
-            </span>
-            <span>{t("wf_sever_key_custody_val", "Revoked & Purged on Sever")}</span>
-          </div>
-        </>
       }
       footer={
         <div className="flex items-center justify-between w-full">
           <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
             <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-              {t("icon_shield", "shield")}
+              {t("icon_link_off", "link_off")}
             </span>
-            {t("wf_footer_double_click_guard", "Double-Click Safeguard")}
+            {t("wf_sever_tokens_purged_short", "Tokens Purged")}
           </span>
           <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--danger)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
             {t("btn_inspect", "Inspect")} <span className="text-base leading-none">&rarr;</span>
@@ -209,6 +180,115 @@ export function useWayfinderOverviewCards({
       </p>
     </UniversalCard>
   );
+
+  const renderSpokeInfractionsCard = () => {
+    const list = (Array.isArray(spokeInfractions)
+      ? spokeInfractions
+      : []) as SpokeComplianceInfraction[];
+    const openItems = list.filter((i) => i.status === "open");
+    const activeItems = list.filter((i) => i.status !== "resolved");
+    const strikeItems = activeItems.filter(
+      (i) => i.severity === "strike" || i.severity === "critical"
+    );
+    const hasCriticalOrStrike = strikeItems.length > 0;
+    const hasOpenOrAck = activeItems.length > 0;
+
+    const topChipColor = hasCriticalOrStrike
+      ? "text-[var(--danger)]"
+      : hasOpenOrAck
+        ? "text-[var(--warning)]"
+        : "text-[var(--success)]";
+    const topChipIcon = hasCriticalOrStrike
+      ? t("icon_gpp_bad", "gpp_bad")
+      : hasOpenOrAck
+        ? t("icon_warning", "warning")
+        : t("icon_verified_user", "verified_user");
+    const topChipLabel = hasOpenOrAck
+      ? openItems.length > 0
+        ? t("spoke_infractions_open_chip", "{0} Open").replace(
+            "{0}",
+            String(openItems.length)
+          )
+        : t("spoke_infractions_active_chip", "{0} Active").replace(
+            "{0}",
+            String(activeItems.length)
+          )
+      : t("spoke_standing_good", "Good Standing");
+
+    const loggedCountLabel = t("spoke_infractions_total_logged", "{0} Logged").replace(
+      "{0}",
+      String(list.length)
+    );
+    const subtitleText = hasOpenOrAck
+      ? `${activeItems.length} ${t("spoke_status_unresolved", "Unresolved")} • ${strikeItems.length} ${t(
+          "spoke_strikes_short",
+          "Strikes"
+        )} • ${loggedCountLabel}`
+      : `${t("spoke_zero_active_violations", "0 Active Violations")} • ${loggedCountLabel}`;
+
+    return (
+      <UniversalCard
+        key="spoke_op_infractions"
+        layout="vertical"
+        onClick={() => setActiveSpokePanel("infractions")}
+        onContextMenu={(e) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t("btn_inspect", "Inspect"),
+              icon: t("icon_gavel", "gavel"),
+              onClick: () => setActiveSpokePanel("infractions"),
+            },
+          ]);
+        }}
+        icon={t("icon_gavel", "gavel")}
+        statusColor={
+          hasCriticalOrStrike
+            ? "danger"
+            : hasOpenOrAck
+              ? "warning"
+              : undefined
+        }
+        title={t("wf_card_spoke_infractions_title", "Compliance & Infractions")}
+        subtitle={subtitleText}
+        imageOverlay={
+          <div className={VAULT_CHIP_CLASS}>
+            <span className={`material-symbols-outlined !text-[12px] ${topChipColor}`}>
+              {topChipIcon}
+            </span>
+            <span className={topChipColor}>{topChipLabel}</span>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
+              <span className="material-symbols-outlined !text-[12px] opacity-70">
+                {t("icon_schedule", "schedule")}
+              </span>
+              {t("spoke_48h_sla_ledger_short", "48h SLA Ledger")}
+            </span>
+            <span
+              className={`text-[10px] font-black text-[var(--text)] ${
+                hasCriticalOrStrike
+                  ? "group-hover:text-[var(--danger)]"
+                  : hasOpenOrAck
+                    ? "group-hover:text-[var(--warning)]"
+                    : "group-hover:text-[var(--accent)]"
+              } uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0`}
+            >
+              {t("btn_inspect", "Inspect")} <span className="text-base leading-none">&rarr;</span>
+            </span>
+          </div>
+        }
+      >
+        <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
+          {t(
+            "wf_card_spoke_infractions_desc",
+            "Review statutory 48h DMCA SLA warnings, Covenant strikes, and Keepers Core compliance notices, and submit official Wayfinder acknowledgments."
+          )}
+        </p>
+      </UniversalCard>
+    );
+  };
 
   const renderForkingHelpCard = () => (
     <UniversalCard
@@ -231,32 +311,14 @@ export function useWayfinderOverviewCards({
       }}
       icon={t("icon_menu_book", "menu_book")}
       title={t("wf_tab_forking_help", "Forking Help & Walkthrough")}
-      subtitle={td(syncedForkingSchema.title)}
+      subtitle={`${td(syncedForkingSchema.title)} • ${t("dir_fk_t2_val", "Standalone & Hub")}`}
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_call_split", "call_split")}
-            </span>
-            <span>{CANONICAL_DIRECTIVES.forking_guide.category}</span>
-          </div>
+        <div className={VAULT_CHIP_CLASS}>
+          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+            {t("icon_call_split", "call_split")}
+          </span>
+          <span>{CANONICAL_DIRECTIVES.forking_guide.category}</span>
         </div>
-      }
-      badges={
-        <>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_storage", "storage")}
-            </span>
-            <span>{t("dir_fork_sql_spoke_val", "schema.sql (52 Tables)")}</span>
-          </div>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_code", "code")}
-            </span>
-            <span>{t("dir_fk_t2_val", "Standalone & Hub")}</span>
-          </div>
-        </>
       }
       actions={
         <button
@@ -310,40 +372,22 @@ export function useWayfinderOverviewCards({
         }}
         icon={t("icon_volunteer_activism", "volunteer_activism")}
         title={t("wf_donation_panel_title", "Non-Custodial Community Donations")}
-        subtitle={
+        subtitle={`${t("wf_badge_zero_cut", "0% Sanctuary Cut")} • ${
           hasLink ? donationUrl : t("wf_donation_no_link", "No Checkout Link Set")
-        }
+        }`}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-            <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  hasLink ? "text-[var(--success)]" : "text-[var(--warning)]"
-                }`}
-              >
-                {hasLink
-                  ? t("icon_check_circle", "check_circle")
-                  : t("icon_info", "info")}
-              </span>
-              <span>{processor}</span>
-            </div>
+          <div className={VAULT_CHIP_CLASS}>
+            <span
+              className={`material-symbols-outlined !text-[12px] ${
+                hasLink ? "text-[var(--success)]" : "text-[var(--warning)]"
+              }`}
+            >
+              {hasLink
+                ? t("icon_check_circle", "check_circle")
+                : t("icon_info", "info")}
+            </span>
+            <span>{hasLink ? t("status_live", "Live") : t("status_not_live", "Not Live")}</span>
           </div>
-        }
-        badges={
-          <>
-            <div className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                {t("icon_verified", "verified")}
-              </span>
-              <span>{t("wf_badge_zero_cut", "0% Sanctuary Cut")}</span>
-            </div>
-            <div className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_bolt", "bolt")}
-              </span>
-              <span>{hasLink ? t("status_live", "Live") : t("status_not_live", "Not Live")}</span>
-            </div>
-          </>
         }
         footer={
           <div className="flex items-center justify-between w-full">
@@ -382,32 +426,14 @@ export function useWayfinderOverviewCards({
         "wf_card_sql_schemas_title",
         "Spoke & Hub SQL Schemas (schema.sql)"
       )}
-      subtitle={t("dir_fork_sql_spoke_val", "schema.sql (52 Tables)")}
+      subtitle={`${t("dir_fork_sql_spoke_val", "schema.sql (52 Tables)")} • ${t("dir_fork_sql_hub_val", "schema_os.sql (22 Tables)")}`}
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_storage", "storage")}
-            </span>
-            <span>{t("dir_fork_sql_spoke_val", "schema.sql (52 Tables)")}</span>
-          </div>
+        <div className={VAULT_CHIP_CLASS}>
+          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+            {t("icon_storage", "storage")}
+          </span>
+          <span>{t("sql_schema_badge_short", "PostgreSQL")}</span>
         </div>
-      }
-      badges={
-        <>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_hub", "hub")}
-            </span>
-            <span>{t("dir_fork_sql_hub_val", "schema_os.sql (22 Tables)")}</span>
-          </div>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_passkey", "passkey")}
-            </span>
-            <span>{t("wf_badge_100_data", "100% Data Retained")}</span>
-          </div>
-        </>
       }
       actions={
         <button
@@ -457,40 +483,22 @@ export function useWayfinderOverviewCards({
       }}
       icon={t("icon_handshake", "handshake")}
       title={t("partner_agreement_title", "Partners Agreement")}
-      subtitle={`V${stableVersion} • ${t("partner_agreement_badge", "Spoke Charter")}`}
+      subtitle={`${t("partner_agreement_badge", "Spoke Charter")} • ${t("wf_badge_zero_cut", "0% Sanctuary Cut")}`}
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_handshake", "handshake")}
-            </span>
-            <span>{`V${stableVersion} • ${t("partner_agreement_badge", "Spoke Charter")}`}</span>
-          </div>
+        <div className={VAULT_CHIP_CLASS}>
+          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+            {t("icon_handshake", "handshake")}
+          </span>
+          <span>{`v${stableVersion}`}</span>
         </div>
-      }
-      badges={
-        <>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_verified", "verified")}
-            </span>
-            <span>{t("wf_badge_zero_cut", "0% Sanctuary Cut")}</span>
-          </div>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_link_off", "link_off")}
-            </span>
-            <span>{t("wf_badge_sovereign", "Bilateral Sovereignty")}</span>
-          </div>
-        </>
       }
       footer={
         <div className="flex items-center justify-between w-full">
           <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
             <span className="material-symbols-outlined !text-[12px] opacity-70">
-              {t("icon_gavel", "gavel")}
+              {t("icon_link_off", "link_off")}
             </span>
-            {t("partner_agreement_badge", "Spoke Charter")}
+            {t("wf_badge_sovereign", "Bilateral Sovereignty")}
           </span>
           <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
             {t("btn_inspect", "Inspect")}{" "}
@@ -518,32 +526,14 @@ export function useWayfinderOverviewCards({
       }}
       icon={t("icon_shield", "shield")}
       title={t("compliance_protocol_title", "Compliance Protocol")}
-      subtitle={`V${stableVersion} • ${t("compliance_protocol_badge", "Safety & Privacy")}`}
+      subtitle={`${t("compliance_protocol_badge", "Safety & Privacy")} • ${t("spoke_48h_sla_ledger_short", "48h SLA Ledger")}`}
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_shield", "shield")}
-            </span>
-            <span>{`V${stableVersion} • ${t("compliance_protocol_badge", "Safety & Privacy")}`}</span>
-          </div>
+        <div className={VAULT_CHIP_CLASS}>
+          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+            {t("icon_shield", "shield")}
+          </span>
+          <span>{`v${stableVersion}`}</span>
         </div>
-      }
-      badges={
-        <>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-              {t("icon_security", "security")}
-            </span>
-            <span>{t("compliance_protocol_badge", "Safety & Privacy")}</span>
-          </div>
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_gavel", "gavel")}
-            </span>
-            <span>{t("partner_covenants_title", "Partners Agreement & Compliance Protocol")}</span>
-          </div>
-        </>
       }
       footer={
         <div className="flex items-center justify-between w-full">
@@ -664,70 +654,43 @@ export function useWayfinderOverviewCards({
         }}
         icon={t("icon_data_object", "data_object")}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[85%] z-30 pointer-events-none">
-            {slot === "live" && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                  {t("icon_verified", "verified")}
-                </span>
-                <span className="text-[var(--success)]">
-                  {t("schema_slot_live_chip", "Live • Stable")}
-                </span>
-              </div>
-            )}
-            {slot === "test" && (
-              <>
-                <div className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                    {t("icon_science", "science")}
-                  </span>
-                  <span className="text-[var(--warning)]">
-                    {t("schema_slot_test_chip", "Test • Beta")}
-                  </span>
-                </div>
-                <div className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                    {t("icon_shield_person", "shield_person")}
-                  </span>
-                  <span className="text-[var(--warning)]">{minRoleBadgeLabel}</span>
-                </div>
-              </>
-            )}
-            {slot === "draft" && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                  {t("icon_draft", "draft")}
-                </span>
-                <span className="text-[var(--subtext)]">
-                  {t("draft", "Draft")}
-                </span>
-              </div>
-            )}
+          hasUnsaved ? (
             <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  hasUnsaved
-                    ? "text-[var(--warning)]"
-                    : isOpen
-                      ? "text-[var(--accent)]"
-                      : "text-[var(--accent)]"
-                }`}
-              >
-                {hasUnsaved
-                  ? t("icon_warning", "warning")
-                  : isOpen
-                    ? t("icon_edit", "edit")
-                    : t("icon_cloud_done", "cloud_done")}
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_warning", "warning")}
               </span>
-              <span>
-                {hasUnsaved
-                  ? t("unsaved_changes", "Unsaved")
-                  : isOpen
-                    ? t("editing", "Editing")
-                    : t("synced", "Synced")}
+              <span className="text-[var(--warning)]">
+                {t("unsaved_changes", "Unsaved")}
               </span>
             </div>
-          </div>
+          ) : slot === "live" ? (
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                {t("icon_verified", "verified")}
+              </span>
+              <span className="text-[var(--success)]">
+                {t("schema_slot_live_chip", "Live • Stable")}
+              </span>
+            </div>
+          ) : slot === "test" ? (
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_science", "science")}
+              </span>
+              <span className="text-[var(--warning)]">
+                {t("schema_slot_test_chip", "Test • Beta")}
+              </span>
+            </div>
+          ) : (
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                {t("icon_draft", "draft")}
+              </span>
+              <span className="text-[var(--subtext)]">
+                {t("draft", "Draft")}
+              </span>
+            </div>
+          )
         }
         title={
           renamingFile === file.path ? (
@@ -784,35 +747,15 @@ export function useWayfinderOverviewCards({
         subtitle={
           renamingFile === file.path
             ? undefined
-            : updatedDateStr
-              ? `${t("wf_recent_last_updated", "Last Updated")}: ${updatedDateStr}`
-              : `${t("author", "Author")}: ${file.author || activeWs?.name || displayTitle}`
-        }
-        badges={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className={VAULT_CHIP_CLASS}>
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {t("icon_data_object", "data_object")}
-              </span>
-              <span>{t("tab_schemas", "Master Schemas")}</span>
-            </div>
-            {file.version !== undefined && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_history", "history")}
-                </span>
-                <span>v{file.version}</span>
-              </div>
-            )}
-            {updatedDateStr && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                  {t("icon_schedule", "schedule")}
-                </span>
-                <span>{updatedDateStr}</span>
-              </div>
-            )}
-          </div>
+            : [
+                file.version !== undefined ? `v${file.version}` : null,
+                slot === "test" ? minRoleBadgeLabel : null,
+                updatedDateStr
+                  ? `${t("wf_recent_last_updated", "Last Updated")}: ${updatedDateStr}`
+                  : `${t("author", "Author")}: ${file.author || activeWs?.name || displayTitle}`,
+              ]
+                .filter(Boolean)
+                .join(" • ")
         }
         footer={
           renamingFile !== file.path ? (
@@ -901,7 +844,7 @@ export function useWayfinderOverviewCards({
         layout="vertical"
         icon={t("icon_confirmation_number", "confirmation_number")}
         title={ticket.title}
-        subtitle={`#${ticket.id.slice(0, 8)}`}
+        subtitle={`#${ticket.id.slice(0, 8)} • ${t("wf_tab_keepers_support", "Keepers Support")}`}
         onClick={() => setSelectedTicket(ticket)}
         onContextMenu={(e) => {
           openSanctuaryContextMenu(e, [
@@ -919,31 +862,21 @@ export function useWayfinderOverviewCards({
           ]);
         }}
         imageOverlay={
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-            <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  isEscalated ? "text-[var(--danger)]" : "text-[var(--warning)]"
-                }`}
-              >
-                {isEscalated
-                  ? t("icon_priority_high", "priority_high")
-                  : t("icon_confirmation_number", "confirmation_number")}
-              </span>
-              <span>
-                {isEscalated
-                  ? t("ticket_status_escalated", "Escalated")
-                  : t("ticket_status_open", "Open")}
-              </span>
-            </div>
-          </div>
-        }
-        badges={
           <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_admin_panel_settings", "admin_panel_settings")}
+            <span
+              className={`material-symbols-outlined !text-[12px] ${
+                isEscalated ? "text-[var(--danger)]" : "text-[var(--warning)]"
+              }`}
+            >
+              {isEscalated
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_confirmation_number", "confirmation_number")}
             </span>
-            <span>{t("wf_tab_keepers_support", "Keepers Support")}</span>
+            <span>
+              {isEscalated
+                ? t("ticket_status_escalated", "Escalated")
+                : t("ticket_status_open", "Open")}
+            </span>
           </div>
         }
         footer={
@@ -970,6 +903,7 @@ export function useWayfinderOverviewCards({
   return {
     renderSpokeSetupCard,
     renderSpokeSeverCard,
+    renderSpokeInfractionsCard,
     renderForkingHelpCard,
     renderDonationsCard,
     renderSqlSchemasCard,

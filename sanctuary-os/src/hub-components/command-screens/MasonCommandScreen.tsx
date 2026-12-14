@@ -4,6 +4,20 @@ import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { SanctuaryAlertsSidePanel } from "../../side-panels/SanctuaryAlertsSidePanel";
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
+import {
+  MasonDmcaClaimCard,
+  MasonDmcaDisputeSidePanel,
+  fetchMasonDmcaNotices,
+  isMasonDmcaNoticeActive,
+  type MasonDmcaNoticeRecord,
+} from "../../side-panels/MasonDmcaDisputeSidePanel";
+import {
+  MasonComplianceAppealSidePanel,
+  MasonComplianceFlagCard,
+  fetchMasonComplianceFlags,
+  isMasonComplianceFlagActive,
+  type MasonComplianceFlagRecord,
+} from "../../side-panels/MasonComplianceAppealSidePanel";
 import { stripMarkdown, EmptyState, openModDossier, VAULT_CHIP_CLASS } from "../../shared";
 import {
   CommandScreenLayout,
@@ -53,8 +67,10 @@ interface MasonCommandSnapshot {
   hasActiveUrgentAlert?: boolean;
   recentBugs: any[];
   recentArtifacts: any[];
-  recentReplies: any[];
+  recentPosts: any[];
   recentStudioAssets: any[];
+  dmcaNotices?: MasonDmcaNoticeRecord[];
+  complianceFlags?: MasonComplianceFlagRecord[];
 }
 
 const DEFAULT_MASON_SNAPSHOT: MasonCommandSnapshot = {
@@ -76,9 +92,32 @@ const DEFAULT_MASON_SNAPSHOT: MasonCommandSnapshot = {
   urgentBroadcast: null,
   recentBugs: [],
   recentArtifacts: [],
-  recentReplies: [],
+  recentPosts: [],
   recentStudioAssets: [],
+  dmcaNotices: [],
+  complianceFlags: [],
 };
+
+function normalizeMasonSnapshot(
+  raw?: Partial<MasonCommandSnapshot> | null
+): MasonCommandSnapshot {
+  if (!raw || typeof raw !== "object") return DEFAULT_MASON_SNAPSHOT;
+  return {
+    ...DEFAULT_MASON_SNAPSHOT,
+    ...raw,
+    stats: {
+      ...DEFAULT_MASON_SNAPSHOT.stats,
+      ...(raw.stats && typeof raw.stats === "object" ? raw.stats : {}),
+    },
+    broadcasts: Array.isArray(raw.broadcasts) ? raw.broadcasts : [],
+    recentBugs: Array.isArray(raw.recentBugs) ? raw.recentBugs : [],
+    recentArtifacts: Array.isArray(raw.recentArtifacts) ? raw.recentArtifacts : [],
+    recentPosts: Array.isArray(raw.recentPosts) ? raw.recentPosts : [],
+    recentStudioAssets: Array.isArray(raw.recentStudioAssets) ? raw.recentStudioAssets : [],
+    dmcaNotices: Array.isArray(raw.dmcaNotices) ? raw.dmcaNotices : [],
+    complianceFlags: Array.isArray(raw.complianceFlags) ? raw.complianceFlags : [],
+  };
+}
 
 export function MasonCommandScreen({
   onNavigate,
@@ -102,11 +141,15 @@ export function MasonCommandScreen({
   const userId = session?.user?.id || "";
   const cacheScope = `${activeWorkspaceId || "global"}:${userId}:${masonId || "local"}:${isVerifiedMason ? "v" : "u"}`;
 
-  const [snapshot, setSnapshot] = useState<MasonCommandSnapshot>(
-    () => getHubCommandCache<MasonCommandSnapshot>("mason", cacheScope) || DEFAULT_MASON_SNAPSHOT
+  const [snapshot, setSnapshot] = useState<MasonCommandSnapshot>(() =>
+    normalizeMasonSnapshot(getHubCommandCache<MasonCommandSnapshot>("mason", cacheScope))
   );
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
   const [selectedBugTicket, setSelectedBugTicket] = useState<any | null>(null);
+  const [selectedDmcaNotice, setSelectedDmcaNotice] =
+    useState<MasonDmcaNoticeRecord | null>(null);
+  const [selectedComplianceFlag, setSelectedComplianceFlag] =
+    useState<MasonComplianceFlagRecord | null>(null);
 
   const localSandboxCount = Array.isArray(modList) ? modList.length : 0;
 
@@ -132,6 +175,8 @@ export function MasonCommandScreen({
       collectionsRes,
       postsRes,
       followersRes,
+      masonDmcaNotices,
+      masonComplianceFlags,
     ] = await Promise.all([
       supabase
         .from("system_broadcasts")
@@ -201,6 +246,12 @@ export function MasonCommandScreen({
             .select("*", { count: "exact", head: true })
             .eq("mason_id", masonId)
         : Promise.resolve({ count: 0 } as any),
+      userId
+        ? fetchMasonDmcaNotices().catch(() => [] as MasonDmcaNoticeRecord[])
+        : Promise.resolve([] as MasonDmcaNoticeRecord[]),
+      userId
+        ? fetchMasonComplianceFlags().catch(() => [] as MasonComplianceFlagRecord[])
+        : Promise.resolve([] as MasonComplianceFlagRecord[]),
     ]);
 
     const matchesMasonAudience = (post: any) => {
@@ -249,29 +300,8 @@ export function MasonCommandScreen({
         })
       : [];
 
-    // Fetch comments strictly on THIS Mason's posts (never entire Spoke!)
     const creatorPosts = postsRes?.data || [];
-    const creatorPostIds = creatorPosts.map((p: any) => p.id).filter(Boolean);
-    const postTitleMap: Record<string, string> = {};
-    creatorPosts.forEach((p: any) => {
-      postTitleMap[p.id] = p.title;
-    });
-
-    let repliesCount = 0;
-    let recentReplies: any[] = [];
-    if (isVerifiedMason && creatorPostIds.length > 0) {
-      const { data: commentsData, count: commentsCount } = await supabase
-        .from("mason_post_comments")
-        .select("*", { count: "exact" })
-        .in("post_id", creatorPostIds)
-        .order("created_at", { ascending: false })
-        .limit(6);
-      repliesCount = commentsCount ?? (commentsData?.length || 0);
-      recentReplies = (commentsData || []).slice(0, 3).map((rep: any) => ({
-        ...rep,
-        post_title: postTitleMap[rep.post_id] || t("tab_posts", "{Dispatch}"),
-      }));
-    }
+    const recentPosts = creatorPosts.slice(0, 3);
 
     const nexusAssets = nexusAssetsRes?.data || [];
     const chameleons = nexusAssets.filter(
@@ -332,12 +362,19 @@ export function MasonCommandScreen({
       }),
     ].slice(0, 3);
 
+    const activeDmcaCount = (masonDmcaNotices || []).filter(
+      isMasonDmcaNoticeActive
+    ).length;
+    const activeComplianceFlagCount = (masonComplianceFlags || []).filter(
+      isMasonComplianceFlagActive
+    ).length;
+
     const nextSnapshot: MasonCommandSnapshot = {
       stats: {
         artifacts: modsRes?.count ?? creatorMods.length,
         collections: collectionsRes?.count ?? (collectionsRes?.data?.length || 0),
         posts: postsRes?.count ?? creatorPosts.length,
-        replies: repliesCount,
+        replies: 0,
         bugs: openCreatorBugs.length,
         support: citizenSupportCount,
         followers: followersRes?.count || 0,
@@ -345,15 +382,21 @@ export function MasonCommandScreen({
         chameleons: chameleons.length,
         lexicons: lexicons.length,
         templates: templates.length,
-        flaggedAssets: brokenOrFlaggedMods + outdatedNexus,
+        flaggedAssets:
+          brokenOrFlaggedMods +
+          outdatedNexus +
+          activeDmcaCount +
+          activeComplianceFlagCount,
       },
       broadcasts,
       urgentBroadcast,
       hasActiveUrgentAlert: Boolean(activeUrgentBroadcast),
       recentBugs: openCreatorBugs.slice(0, 3),
       recentArtifacts: creatorMods.slice(0, 3),
-      recentReplies,
+      recentPosts,
       recentStudioAssets: studioCards,
+      dmcaNotices: masonDmcaNotices || [],
+      complianceFlags: masonComplianceFlags || [],
     };
 
     setSnapshot(nextSnapshot);
@@ -362,7 +405,7 @@ export function MasonCommandScreen({
 
   useEffect(() => {
     const cached = getHubCommandCache<MasonCommandSnapshot>("mason", cacheScope);
-    if (cached) setSnapshot(cached);
+    if (cached) setSnapshot(normalizeMasonSnapshot(cached));
     refreshMasonDashboard();
   }, [cacheScope, refreshMasonDashboard]);
 
@@ -378,20 +421,25 @@ export function MasonCommandScreen({
     };
   }, [refreshMasonDashboard]);
 
-  const handleOpenReplyInPostViewer = async (rep: any) => {
-    if (!rep?.post_id || !setViewingPost) return;
-    const { data } = await supabase
-      .from("mason_posts")
-      .select("*")
-      .eq("id", rep.post_id)
-      .maybeSingle();
-    if (data) {
-      setViewingPost({ ...data, scrollToCommentId: rep.id });
-    }
-  };
-
-  const { stats, broadcasts, urgentBroadcast, recentBugs, recentArtifacts, recentReplies, recentStudioAssets } =
-    snapshot;
+  const {
+    stats = DEFAULT_MASON_SNAPSHOT.stats,
+    broadcasts = [],
+    urgentBroadcast = null,
+    recentBugs = [],
+    recentArtifacts = [],
+    recentPosts = [],
+    recentStudioAssets = [],
+  } = snapshot || DEFAULT_MASON_SNAPSHOT;
+  const dmcaNotices = snapshot.dmcaNotices || [];
+  const activeDmcaNotices = dmcaNotices.filter(isMasonDmcaNoticeActive);
+  const visibleDmcaNotices = (
+    activeDmcaNotices.length > 0 ? activeDmcaNotices : dmcaNotices
+  ).slice(0, 3);
+  const complianceFlags = snapshot.complianceFlags || [];
+  const activeComplianceFlags = complianceFlags.filter(isMasonComplianceFlagActive);
+  const visibleComplianceFlags = (
+    activeComplianceFlags.length > 0 ? activeComplianceFlags : complianceFlags
+  ).slice(0, 3);
   const totalNexusAndAesthetics =
     stats.blueprints + stats.chameleons + stats.lexicons + stats.templates;
 
@@ -452,12 +500,12 @@ export function MasonCommandScreen({
               }}
             />
             <DashboardStatTile
-              key="mason-replies"
-              icon={t("icon_forum", "forum")}
-              value={stats.replies}
-              label={t("mason_replies_label", "Replies")}
+              key="mason-posts"
+              icon={t("icon_edit_document", "edit_document")}
+              value={stats.posts}
+              label={t("tab_posts", "{Dispatches}")}
               colorClass="theme-text-accent"
-              onClick={() => onOpenRecentReplies && onOpenRecentReplies()}
+              onClick={() => onNavigate("posts")}
             />
             <DashboardStatTile
               key="mason-nexus"
@@ -517,6 +565,68 @@ export function MasonCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
+          {/* Active / Recent Compliance Flags & Appeals on Linked Mason Assets */}
+          {visibleComplianceFlags.length > 0 && (
+            <div className="flex flex-col gap-4">
+              <CommandScreenSectionHeading
+                icon={t("icon_policy", "policy")}
+                iconColorClass={
+                  activeComplianceFlags.length > 0
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--success)]"
+                }
+                title={t(
+                  "mason_compliance_flags_heading",
+                  "Compliance Flags & Appeals"
+                )}
+                subtitle={t(
+                  "mason_compliance_flags_sub",
+                  "Inspect compliance flags on your linked {Mods} or submit an appeal directly to Oversight"
+                )}
+              />
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                {visibleComplianceFlags.map((flagItem) => (
+                  <MasonComplianceFlagCard
+                    key={flagItem.mod_id}
+                    item={flagItem}
+                    onSelect={setSelectedComplianceFlag}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Active / Recent DMCA & Copyright Claims on Linked Mason Assets */}
+          {visibleDmcaNotices.length > 0 && (
+            <div className="flex flex-col gap-4">
+              <CommandScreenSectionHeading
+                icon={t("icon_gavel", "gavel")}
+                iconColorClass={
+                  activeDmcaNotices.length > 0
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--success)]"
+                }
+                title={t(
+                  "mason_dmca_section_heading",
+                  "DMCA & Copyright Claims"
+                )}
+                subtitle={t(
+                  "mason_dmca_section_sub",
+                  "Inspect statutory copyright claims on your {Mods} or file an in-app 17 U.S.C. § 512(g)(3) counter-notice"
+                )}
+              />
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                {visibleDmcaNotices.map((dmcaItem) => (
+                  <MasonDmcaClaimCard
+                    key={dmcaItem.id}
+                    notice={dmcaItem}
+                    onSelect={setSelectedDmcaNotice}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* System Broadcasts */}
           <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
@@ -732,43 +842,38 @@ export function MasonCommandScreen({
             </div>
           )}
 
-          {/* Verified Mason: Recent Replies & {Dispatches} -> Opens MasonPostViewer Focused on Comment */}
+          {/* Verified Mason: Recent {Dispatches} -> Opens MasonPostViewer Directly */}
           {isVerifiedMason && (
             <div className="flex flex-col gap-4">
               <CommandScreenSectionHeading
-                icon={t("icon_forum", "forum")}
-                title={t("recent_replies_dispatches", "Recent Replies & {Dispatches}")}
-                subtitle={t("mason_replies_sub", "Click any reply to open the thread focused on that comment")}
+                icon={t("icon_edit_document", "edit_document")}
+                title={t("mason_recent_dispatches_heading", "Recent {Dispatches}")}
+                subtitle={t(
+                  "mason_recent_dispatches_sub",
+                  "One-way creator updates & release broadcasts — {Citizen} issues route through Support Tickets"
+                )}
                 onJump={() => onNavigate("posts")}
-                jumpTooltip={`${t("tab_posts", "{Dispatches}")} (${stats.replies})`}
+                jumpTooltip={`${t("tab_posts", "{Dispatches}")} (${stats.posts})`}
               />
-              {recentReplies.length > 0 ? (
+              {recentPosts.length > 0 ? (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-                  {recentReplies.map((rep: any) => (
+                  {recentPosts.map((postItem: any) => (
                     <UniversalCard
-                      key={rep.id}
+                      key={postItem.id}
                       layout="vertical"
-                      icon={t("icon_chat", "chat")}
-                      title={rep.author_name || t("citizen", "{Citizen}")}
-                      subtitle={rep.post_title}
-                      bannerTopLabel={t("reply", "Reply")}
-                      bannerTopRightLabel={formatSanctuaryDate(rep.created_at, dateFormat)}
-                      onClick={() => handleOpenReplyInPostViewer(rep)}
-                      badges={
-                        <span className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                            {t("icon_edit_document", "edit_document")}
-                          </span>
-                          <span className="truncate max-w-[180px]">{rep.post_title}</span>
-                        </span>
-                      }
+                      icon={t("icon_cell_tower", "cell_tower")}
+                      title={postItem.title || t("tab_posts", "{Dispatch}")}
+                      subtitle={postItem.category || t("comm_link", "Comm-Link")}
+                      bannerTopLabel={postItem.category || t("comm_link", "Comm-Link")}
+                      bannerTopRightLabel={formatSanctuaryDate(postItem.created_at, dateFormat)}
+                      onClick={() => setViewingPost && setViewingPost(postItem)}
                       footer={
                         <div className="flex items-center justify-between w-full">
                           <span className="text-[10px] font-black text-[var(--subtext)] opacity-60">
-                            {formatSanctuaryDate(rep.created_at, dateFormat)}
+                            {formatSanctuaryDate(postItem.created_at, dateFormat)}
                           </span>
                           <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            {t("open_thread", "Open Thread")}
+                            {t("btn_view", "View")}
                             <span className="material-symbols-outlined !text-[12px]">
                               {t("icon_arrow_forward", "arrow_forward")}
                             </span>
@@ -777,15 +882,15 @@ export function MasonCommandScreen({
                       }
                     >
                       <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
-                        {stripMarkdown(rep.content || "")}
+                        {stripMarkdown(postItem.description || postItem.content || "")}
                       </p>
                     </UniversalCard>
                   ))}
                 </div>
               ) : (
                 <EmptyState
-                  icon={t("icon_forum", "forum")}
-                  title={t("no_recent_replies", "No Recent Replies on Your {Dispatches}")}
+                  icon={t("icon_edit_document", "edit_document")}
+                  title={t("no_posts", "No Community Posts Found")}
                 />
               )}
             </div>
@@ -1077,12 +1182,30 @@ export function MasonCommandScreen({
               onClick={onOpenNotepad}
             />
           )}
-          {isVerifiedMason && onOpenRecentReplies && (
+          {visibleComplianceFlags.length > 0 && (
             <CommandScreenQuickLink
-              icon={t("icon_forum", "forum")}
-              title={t("recent_replies_drawer", "Recent Replies")}
-              subtitle={`${stats.replies} ${t("comments_on_dispatches", "Comments on Your {Dispatches}")}`}
-              onClick={onOpenRecentReplies}
+              icon={t("icon_policy", "policy")}
+              title={t("mason_compliance_flags_heading", "Compliance Flags & Appeals")}
+              subtitle={
+                activeComplianceFlags.length > 0
+                  ? `${activeComplianceFlags.length} ${t("comp_appeal_review_cta", "Review & Appeal")}`
+                  : t("resolved", "Resolved")
+              }
+              isAlert={activeComplianceFlags.length > 0}
+              onClick={() => setSelectedComplianceFlag(visibleComplianceFlags[0])}
+            />
+          )}
+          {visibleDmcaNotices.length > 0 && (
+            <CommandScreenQuickLink
+              icon={t("icon_gavel", "gavel")}
+              title={t("mason_dmca_section_heading", "DMCA & Copyright Claims")}
+              subtitle={
+                activeDmcaNotices.length > 0
+                  ? `${activeDmcaNotices.length} ${t("mason_dmca_eligible_to_dispute", "Eligible to Contest")}`
+                  : t("resolved", "Resolved")
+              }
+              isAlert={activeDmcaNotices.length > 0}
+              onClick={() => setSelectedDmcaNotice(visibleDmcaNotices[0])}
             />
           )}
           {onOpenSupportDesk && (
@@ -1116,6 +1239,20 @@ export function MasonCommandScreen({
       <SanctuaryAlertsSidePanel
         isOpen={isAlertsOpen}
         onClose={() => setIsAlertsOpen(false)}
+      />
+
+      <MasonDmcaDisputeSidePanel
+        notice={selectedDmcaNotice}
+        isOpen={Boolean(selectedDmcaNotice)}
+        onClose={() => setSelectedDmcaNotice(null)}
+        onCounterSubmitted={() => refreshMasonDashboard()}
+      />
+
+      <MasonComplianceAppealSidePanel
+        item={selectedComplianceFlag}
+        isOpen={Boolean(selectedComplianceFlag)}
+        onClose={() => setSelectedComplianceFlag(null)}
+        onAppealSubmitted={() => refreshMasonDashboard()}
       />
 
       <TicketDossierSidePanel

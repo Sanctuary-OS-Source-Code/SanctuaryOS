@@ -1,7 +1,10 @@
 import { useMemo } from "react";
 import { Editor } from "@tiptap/react";
 import { useLexicon } from "../../../LexiconContext";
-import { ActionButton } from "../../../shared-components/buttons";
+import {
+  PanelHeaderButton,
+  PanelHeaderGroup,
+} from "../../../shared";
 import { HoverTooltip } from "../../../shared-components/alerts";
 import { UniversalGroup } from "../UniversalLayout";
 import { DispatchPollBuilder, DispatchPollData } from "../DispatchPollAndMeta";
@@ -120,42 +123,45 @@ export function PostAttachmentsManager({
       icon={t("icon_attach_file", "attach_file")}
       title={t("resources", "Resources")}
       headerAction={
-        <div className="flex items-center gap-2">
-          {onOpenAssetLinker && (
-            <ActionButton
-              variant="accent"
-              icon={t("icon_add_link", "add_link")}
-              onClick={onOpenAssetLinker}
-              className="!px-3 !py-1 !text-[10px] !rounded-xl"
-            >
-              {t("btn_select_assets", "Select Assets")}
-              {linkedAssets.length > 0 ? ` (${linkedAssets.length})` : ""}
-            </ActionButton>
-          )}
-          {onCodeSnippetChange && onToggleCodeInput && (
-            <ActionButton
-              variant={hasCode ? "danger" : "glass"}
-              icon={
-                hasCode
-                  ? t("icon_delete", "delete")
-                  : t("icon_terminal", "terminal")
-              }
-              onClick={() => {
-                if (hasCode) {
-                  onCodeSnippetChange("");
-                  onToggleCodeInput(false);
-                } else {
-                  onToggleCodeInput(true);
+        onOpenAssetLinker || (onCodeSnippetChange && onToggleCodeInput) ? (
+          <PanelHeaderGroup>
+            {onOpenAssetLinker && (
+              <PanelHeaderButton
+                variant="accent"
+                icon={t("icon_add_link", "add_link")}
+                tooltip={
+                  linkedAssets.length > 0
+                    ? `${t("btn_select_assets", "Select Assets")} (${linkedAssets.length})`
+                    : t("btn_select_assets", "Select Assets")
                 }
-              }}
-              className="!px-3 !py-1 !text-[10px] !rounded-xl"
-            >
-              {hasCode
-                ? t("clear", "Clear")
-                : t("btn_view_code", "View Code Snippet")}
-            </ActionButton>
-          )}
-        </div>
+                onClick={onOpenAssetLinker}
+              />
+            )}
+            {onCodeSnippetChange && onToggleCodeInput && (
+              <PanelHeaderButton
+                variant={hasCode ? "danger" : "default"}
+                icon={
+                  hasCode
+                    ? t("icon_delete", "delete")
+                    : t("icon_terminal", "terminal")
+                }
+                tooltip={
+                  hasCode
+                    ? t("clear", "Clear")
+                    : t("btn_view_code", "View Code Snippet")
+                }
+                onClick={() => {
+                  if (hasCode) {
+                    onCodeSnippetChange("");
+                    onToggleCodeInput(false);
+                  } else {
+                    onToggleCodeInput(true);
+                  }
+                }}
+              />
+            )}
+          </PanelHeaderGroup>
+        ) : undefined
       }
     >
       <div className="flex flex-col gap-3 w-full">

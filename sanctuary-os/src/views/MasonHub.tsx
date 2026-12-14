@@ -3,9 +3,9 @@ import { ActionButton, ViewHeader, CustomDropdown, HoverTabDrawer, VerticalTabBu
 import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
+import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
 import { isDesktop } from "../utils/envUtils";
 import MasonNotepadSidePanel from "../side-panels/MasonNotepadSidePanel";
-import MasonRecentRepliesSidePanel from "../side-panels/MasonRecentRepliesSidePanel";
 import CitizenTicketsSidePanel from "../side-panels/CitizenTicketsSidePanel";
 import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEditorSidePanel";
 import { useStore } from "../store";
@@ -51,7 +51,6 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
   const [loading, setLoading] = useState(initialCachedProfile === undefined);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotepadOpen, setIsNotepadOpen] = useState(false);
-  const [isRecentRepliesOpen, setIsRecentRepliesOpen] = useState(false);
   const [isSupportDeskOpen, setIsSupportDeskOpen] = useState(false);
   const [supportTicketInitialId, setSupportTicketInitialId] = useState<string | undefined>(undefined);
   const [isMetadataEditorOpen, setIsMetadataEditorOpen] = useState(false);
@@ -179,6 +178,12 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
               onClick: () => handleOpenMasonProfile && handleOpenMasonProfile(masonProfile.id)
             }] : []),
             {
+              id: "mason_guides_legal",
+              icon: t("icon_menu_book", "menu_book") || "menu_book",
+              label: t("codex_panel_title", "Guides & Legal") || "Guides & Legal",
+              onClick: () => openSanctuaryCodex()
+            },
+            {
               id: "mason_notepad",
               icon: t("icon_description", "description") || "description",
               label: t("ui_btn_notepad", "Notepad") || "Notepad",
@@ -254,7 +259,6 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
               masonName={masonProfile.name}
               isVerifiedMason={isVerifiedMason}
               session={session}
-              onOpenRecentReplies={() => setIsRecentRepliesOpen(true)}
               onOpenSupportDesk={() => {
                 setSupportTicketInitialId(undefined);
                 setIsSupportDeskOpen(true);
@@ -338,20 +342,6 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
         )}
 
         <MasonNotepadSidePanel isOpen={isNotepadOpen} onClose={() => setIsNotepadOpen(false)} />
-        {isVerifiedMason && (
-          <MasonRecentRepliesSidePanel
-            isOpen={isRecentRepliesOpen}
-            onClose={() => setIsRecentRepliesOpen(false)}
-            masonId={masonProfile.id}
-            userProfileId={session?.user?.id}
-            onReplyClick={async (postId, replyId) => {
-              const { data } = await supabase.from("mason_posts").select("*").eq("id", postId).single();
-              if (data) {
-                setViewingPost({ ...data, scrollToCommentId: replyId });
-              }
-            }}
-          />
-        )}
         {session?.user?.id && (
           <CitizenTicketsSidePanel
             isOpen={isSupportDeskOpen}

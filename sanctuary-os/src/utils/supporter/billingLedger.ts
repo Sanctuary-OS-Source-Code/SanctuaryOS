@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../envUtils";
-import { supabaseAuth, supabase } from "../../supabase";
+import { supabaseAuth, supabasePublicHub, supabase } from "../../supabase";
 import { useStore } from "../../store";
 import { fnv1aHashHex } from "../../lib/cryptoUtils";
 import { lastCloudSupporterPullByUser, NONCE_STORAGE_KEY, estimateStripeFeeCents, formatCycleMonthLabel, hasDevBuildAccessClearance, MONTHLY_SERVER_POOL_STORAGE_KEY, getCurrentMonthKey, formatCentsToUsdString, readFallbackVault, writeFallbackVault, getLocalPartnerDonationOverride, type KeepersPipelineConfig, type SpokeCostBreakdown, type TransparentCostReportLineItem, type TransparentGoalStatus, type LocalMasonSupporter, type LocalSpokeSupporter, type LocalDevBuildStatus, type LocalSupporterStatePayload } from "./typesAndHelpers";
@@ -325,7 +325,7 @@ export async function syncMonthlyDonationLedgersFromCloud(force = false): Promis
   inFlightLedgerSync = (async () => {
     try {
       const monthKey = getCurrentMonthKey();
-      const client = supabaseAuth || supabase;
+      const client = supabasePublicHub || supabaseAuth || supabase;
       let summaryList: Array<{
         month_key?: string;
         target_id?: string;

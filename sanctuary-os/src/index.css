@@ -102,33 +102,45 @@ html[data-sa-light-mode="true"] textarea::selection {
 }
 
 @keyframes panel-slide-in-right {
-  from { transform: translateX(100%); opacity: 0; }
-  to { opacity: 1; }
+  from { transform: translate3d(100%, 0, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 @keyframes panel-slide-in-left {
-  from { transform: translateX(-100%); opacity: 0; }
-  to { opacity: 1; }
+  from { transform: translate3d(-100%, 0, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 @keyframes panel-slide-out-right {
-  from { opacity: 1; }
-  to { transform: translateX(100%); opacity: 0; }
+  from { transform: translate3d(0, 0, 0); opacity: 1; }
+  to { transform: translate3d(100%, 0, 0); opacity: 0; }
 }
 @keyframes panel-slide-out-left {
-  from { opacity: 1; }
-  to { transform: translateX(-100%); opacity: 0; }
+  from { transform: translate3d(0, 0, 0); opacity: 1; }
+  to { transform: translate3d(-100%, 0, 0); opacity: 0; }
 }
 
 .sa-panel-slide-right {
-  animation: panel-slide-in-right 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: panel-slide-in-right 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .sa-panel-slide-left {
-  animation: panel-slide-in-left 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: panel-slide-in-left 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .sa-panel-slide-out-right {
-  animation: panel-slide-out-right 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: panel-slide-out-right 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .sa-panel-slide-out-left {
-  animation: panel-slide-out-left 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: panel-slide-out-left 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Disable 250-300ms CPU box-shadow/color transition storms across hundreds of glass nodes during theme switches */
+html[data-sa-theme-switching="true"] *,
+html[data-sa-theme-switching="true"] *::before,
+html[data-sa-theme-switching="true"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
 }
 
 

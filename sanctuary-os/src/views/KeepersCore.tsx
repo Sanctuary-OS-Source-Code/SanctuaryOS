@@ -1,5 +1,6 @@
 import React, { useState, Suspense } from 'react';
 import { useLexicon } from '../LexiconContext';
+import { openSanctuaryCodex } from '../side-panels/SanctuaryCodexSidePanel';
 import { useStore } from '../store';
 import { ViewHeader, HoverTabDrawer, VerticalTabButton, SidebarFooterButton } from '../shared';
 import { KeeperCommandScreen } from "../hub-components/command-screens/KeeperCommandScreen";
@@ -16,6 +17,7 @@ const KeepersActiveGames = React.lazy(() => import('../hub-components/KeepersAct
 const KeepersSpokeSupportView = React.lazy(() => import('../hub-components/keepers-support/KeepersSpokeSupportView'));
 const KeepersPlatformSupportView = React.lazy(() => import('../hub-components/keepers-support/KeepersPlatformSupportView'));
 const KeepersComplianceContactView = React.lazy(() => import('../hub-components/keepers-support/KeepersComplianceContactView'));
+const KeepersEmailRelayView = React.lazy(() => import('../hub-components/keepers-support/KeepersEmailRelayView'));
 const KeepersDispatchEditor = React.lazy(() =>
   import('../hub-components/KeepersDispatchEditor').then((m) => ({ default: m.KeepersDispatchEditor }))
 );
@@ -47,9 +49,12 @@ export default function KeepersCore() {
     heuristics: t("core_heuristics_tab", "Core Heuristics"),
     spoke_support: t("keepers_tab_spoke_support", "Spoke Support"),
     platform_support: t("keepers_tab_platform_support", "Platform Support"),
-    compliance_contact: t("keepers_tab_compliance_contact", "Compliance & Contact"),
+    direct_contact: t("keepers_tab_platform_support", "Platform Support"),
+    legal_compliance: t("keepers_tab_legal_compliance", "Legal & Compliance"),
+    compliance_contact: t("keepers_tab_legal_compliance", "Legal & Compliance"),
+    keepers_email: t("keepers_tab_email_relay", "Email Relay"),
     support: t("keepers_tab_platform_support", "Platform Support"),
-    support_dmca: t("keepers_tab_compliance_contact", "Compliance & Contact"),
+    support_dmca: t("keepers_tab_legal_compliance", "Legal & Compliance"),
     support_settings: t("keepers_tab_platform_support", "Platform Support"),
     chameleons: t("keepers_tab_core_aesthetics", "Core Aesthetics"),
   };
@@ -73,6 +78,12 @@ export default function KeepersCore() {
         breadcrumb={breadcrumbText}
         onTitleClick={() => setActiveTab("command_center")}
         hubActions={[
+          {
+            id: "hub_guides_legal",
+            icon: t("icon_menu_book", "menu_book"),
+            label: t("codex_panel_title", "Guides & Legal"),
+            onClick: () => openSanctuaryCodex()
+          },
           {
             id: "hub_screenshot_tour",
             icon: t("icon_photo_camera", "photo_camera"),
@@ -111,8 +122,9 @@ export default function KeepersCore() {
           <VerticalTabButton id="identities" icon={t("icon_group", "group")} label={t("citizen_oversight", "{Citizen} Management")} activeTab={activeTab} setTab={setActiveTab} />
           <VerticalTabButton id="heuristics" icon={t("icon_shield_lock", "shield_lock")} label={t("core_heuristics_tab", "Core Heuristics")} activeTab={activeTab} setTab={setActiveTab} />
           <VerticalTabButton id="spoke_support" icon={t("icon_hub", "hub")} label={t("keepers_tab_spoke_support", "Spoke Support")} activeTab={activeTab} setTab={setActiveTab} />
-          <VerticalTabButton id="platform_support" icon={t("icon_bug_report", "bug_report")} label={t("keepers_tab_platform_support", "Platform Support")} activeTab={activeTab === "support" || activeTab === "support_settings" ? "platform_support" : activeTab} setTab={setActiveTab} />
-          <VerticalTabButton id="compliance_contact" icon={t("icon_gavel", "gavel")} label={t("keepers_tab_compliance_contact", "Compliance & Contact")} activeTab={activeTab === "support_dmca" ? "compliance_contact" : activeTab} setTab={setActiveTab} />
+          <VerticalTabButton id="platform_support" icon={t("icon_bug_report", "bug_report")} label={t("keepers_tab_platform_support", "Platform Support")} activeTab={["support", "support_settings", "direct_contact"].includes(activeTab) ? "platform_support" : activeTab} setTab={setActiveTab} />
+          <VerticalTabButton id="legal_compliance" icon={t("icon_gavel", "gavel")} label={t("keepers_tab_legal_compliance", "Legal & Compliance")} activeTab={["legal_compliance", "compliance_contact", "support_dmca"].includes(activeTab) ? "legal_compliance" : activeTab} setTab={setActiveTab} />
+          <VerticalTabButton id="keepers_email" icon={t("icon_mail", "mail")} label={t("keepers_tab_email_relay", "Email Relay")} activeTab={activeTab} setTab={setActiveTab} />
           <VerticalTabButton id="chameleons" icon={t("icon_palette", "palette")} label={t("keepers_tab_core_aesthetics", "Core Aesthetics")} activeTab={activeTab} setTab={setActiveTab} />
         </HoverTabDrawer>
       </div>
@@ -161,14 +173,15 @@ export default function KeepersCore() {
           )}
           {activeTab === "heuristics" && <KeepersHeuristicsOversight />}
           {activeTab === "spoke_support" && <KeepersSpokeSupportView />}
-          {(activeTab === "platform_support" || activeTab === "support" || activeTab === "support_settings") && (
+          {(activeTab === "platform_support" || activeTab === "support" || activeTab === "support_settings" || activeTab === "direct_contact") && (
             <KeepersPlatformSupportView
               initialTab={activeTab === "support_settings" ? "settings" : undefined}
             />
           )}
-          {(activeTab === "compliance_contact" || activeTab === "support_dmca") && (
+          {(activeTab === "legal_compliance" || activeTab === "compliance_contact" || activeTab === "support_dmca") && (
             <KeepersComplianceContactView />
           )}
+          {activeTab === "keepers_email" && <KeepersEmailRelayView />}
           {activeTab === "chameleons" && <WayfinderChameleons isKeepers={true} />}
         </Suspense>
       </div>

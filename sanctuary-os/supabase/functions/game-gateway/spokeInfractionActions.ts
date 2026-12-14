@@ -1,10 +1,30 @@
 /// <reference path="../deno.d.ts" />
 import { UUID_REGEX, createSpokeClient } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
+import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+
+async function resolveSpokeDbForAudit(supabaseAdmin: any, spokeId?: string | null) {
+  const clean = String(spokeId || '').trim()
+  if (!UUID_REGEX.test(clean)) return null
+  try {
+    const resolved = await resolveGameWithServiceKey(supabaseAdmin, clean)
+    if (!resolved?.game?.supabase_url || !resolved?.serviceKey) return null
+    return createSpokeClient(
+      resolved.game.supabase_url,
+      resolved.game.supabase_anon_key || '',
+      resolved.serviceKey
+    )
+  } catch {
+    return null
+  }
+}
 
 const VALID_INFRACTION_TYPES = new Set([
   'dmca_sla_overdue',
   'dmca_counter_overdue',
+  'take_it_down_sla_overdue',
+  'take_it_down_36h_auto_purge',
+  'report_act_escalation',
   'malware_sla',
   'compliance_covenant',
   'other',
@@ -186,8 +206,8 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
   const overdueSummary = String(payload?.overdue_summary || '').trim()
 
   const defaultTitle = noticeRef
-    ? `Urgent Compliance Directive — DMCA Notice ${noticeRef}${overdueSummary ? ` (${overdueSummary})` : ''}`
-    : `Urgent Compliance Directive — ${spokeName}`
+    ? `DMCA Escalation — Notice ${noticeRef}`
+    : `Compliance Directive — ${spokeName}`
 
   const alertTitle = String(payload?.title || defaultTitle).trim().slice(0, 180)
   const alertDescription = String(
@@ -199,21 +219,42 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
     .trim()
     .slice(0, 250)
 
+  const humanizeRelayStatus = (rawStatus?: string | null): string => {
+    const up = String(rawStatus || '').trim().toUpperCase()
+    if (up === 'COUNTER_NOTICE_PENDING_10_14D') return 'Counter-Notice Window (10–14 Business Days)'
+    if (up === 'SPOKE_PENDING_SLA') return 'Pending 48h Spoke SLA'
+    if (up === 'HUB_PENDING_TRIAGE') return 'Pending Triage'
+    if (up === 'AUTHORITY_HOLD') return 'Paused — Authority Verification'
+    if (up === 'VALIDATED_TIER1_HOLD' || up === 'VALIDATED_TAKEDOWN' || up === 'VALIDATED_HOLD') return 'Validated — Soft-Hidden (Tier 1 • DMCA)'
+    if (up === 'VALIDATED_PERMANENT_SUPPRESSION') return 'Validated — Permanent Suppression (Tier 2 • TAKE IT DOWN)'
+    if (up === 'ESCALATED_REPORT_ACT_TIER7' || up === 'ESCALATED_REPORT_ACT_TIER6') return 'Escalated — Tier 7 REPORT Act Vault'
+    if (up === 'RESTORED') return 'Restored (Tier 0)'
+    if (up === 'REJECTED') return 'Rejected'
+    return String(rawStatus || '').replace(/_/g, ' ').trim()
+  }
+
+  const formattedTargetRefs = Array.isArray(notice?.target_identifiers)
+    ? notice.target_identifiers
+        .map((tok: any) => {
+          const s = String(tok || '').trim()
+          return UUID_REGEX.test(s) ? `#${s.slice(0, 8)}` : s
+        })
+        .filter(Boolean)
+    : []
+
   const bodyLines = [
     `## Partner Spoke Compliance Escalation${noticeRef ? ` (${noticeRef})` : ''}`,
     '',
     `Sanctuary Foundry Keepers Core requires immediate Wayfinder / Oversight action on **${spokeName}**.`,
     '',
-    noticeRef ? `- **Notice Reference:** \`${noticeRef}\`` : null,
+    noticeRef ? `- **Notice Reference:** ${noticeRef}` : null,
     targetLabel ? `- **Reported Target:** ${targetLabel}` : null,
-    notice?.relay_status ? `- **Current Queue Status:** \`${notice.relay_status}\`` : null,
-    overdueSummary ? `- **Statutory Window Status:** **${overdueSummary}**` : null,
-    Array.isArray(notice?.target_identifiers) && notice.target_identifiers.length > 0
-      ? `- **Target Identifiers:** \`${notice.target_identifiers.join(', ')}\``
+    notice?.relay_status ? `- **Current Queue Status:** ${humanizeRelayStatus(notice.relay_status)}` : null,
+    overdueSummary ? `- **Statutory Window Status:** ${overdueSummary}` : null,
+    !targetLabel && formattedTargetRefs.length > 0
+      ? `- **Target Reference:** ${formattedTargetRefs.join(', ')}`
       : null,
-    '',
-    customNote ? `### Keeper Directive\n${customNote}\n` : null,
-    'Open **Wayfinder Operations → Command → DMCA & Legal** to complete statutory triage immediately.',
+    customNote ? `- **Keeper Directive:** ${customNote}` : null,
   ].filter((line) => line !== null)
 
   const finalMessage =
@@ -310,18 +351,29 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
     message: `Sanctuary Foundry Keepers pushed an Urgent Compliance Alert: ${alertTitle}`,
   })
 
-  try {
-    await supabaseAdmin.from('audit_logs').insert({
-      action: createdInfraction
-        ? `Pushed Spoke DMCA Alert & Logged Infraction (${createdInfraction.severity})`
-        : 'Pushed Urgent Spoke DMCA Wayfinder Alert',
-      target_table: 'keeper_system_broadcasts',
-      target_name: `${spokeName}${noticeRef ? ` • ${noticeRef}` : ''}`,
-      actor_id: v_user_id,
-      reason: customNote || alertDescription,
-      game_name: spokeName,
-    })
-  } catch {}
+  const alertSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, targetSpokeId)
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb: alertSpokeDb,
+    gameName: spokeName,
+    actorId: v_user_id,
+    action: createdInfraction
+      ? `Pushed Spoke DMCA Alert & Logged Infraction (${createdInfraction.severity})`
+      : 'Pushed Urgent Spoke DMCA Wayfinder Alert',
+    hubTable: createdInfraction ? 'spoke_compliance_infractions' : 'keeper_system_broadcasts',
+    spokeTable: 'spoke_compliance_infractions',
+    hubTargetName: `${spokeName}${noticeRef ? ` • ${noticeRef}` : ''}`,
+    spokeTargetName: noticeRef || alertTitle,
+    reason: customNote || alertDescription,
+    changes: createdInfraction
+      ? {
+          severity: { to: createdInfraction.severity },
+          status: { to: 'open' },
+        }
+      : {
+          alert_status: { to: 'active' },
+        },
+  })
 
   return {
     ok: true,
@@ -432,16 +484,24 @@ export async function handleKeeperRecordSpokeInfraction(ctx: {
     .single()
   if (infErr) throw infErr
 
-  try {
-    await supabaseAdmin.from('audit_logs').insert({
-      action: `Recorded Spoke Compliance Infraction (${severity})`,
-      target_table: 'spoke_compliance_infractions',
-      target_name: `${spokeName} • ${cleanTitle}`,
-      actor_id: v_user_id,
-      reason: cleanReason,
-      game_name: spokeName,
-    })
-  } catch {}
+  const infSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, targetSpokeId)
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb: infSpokeDb,
+    gameName: spokeName,
+    actorId: v_user_id,
+    action: `Recorded Spoke Compliance Infraction (${severity})`,
+    hubTable: 'spoke_compliance_infractions',
+    spokeTable: 'spoke_compliance_infractions',
+    hubTargetName: `${spokeName} • ${cleanTitle}`,
+    spokeTargetName: cleanTitle,
+    reason: cleanReason,
+    changes: {
+      infraction_type: { to: infractionType },
+      severity: { to: severity },
+      status: { to: 'open' },
+    },
+  })
 
   return {
     ok: true,
@@ -497,16 +557,22 @@ export async function handleKeeperUpdateSpokeInfraction(ctx: {
     .single()
   if (error) throw error
 
-  try {
-    await supabaseAdmin.from('audit_logs').insert({
-      action: `Updated Spoke Infraction Status (${nextStatus})`,
-      target_table: 'spoke_compliance_infractions',
-      target_name: `${updated.spoke_name} • ${updated.title}`,
-      actor_id: v_user_id,
-      reason: resolutionNotes || `Marked ${nextStatus}`,
-      game_name: updated.spoke_name || 'Keepers Core',
-    })
-  } catch {}
+  const updSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, updated.spoke_id)
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb: updSpokeDb,
+    gameName: updated.spoke_name || 'Keepers Core',
+    actorId: v_user_id,
+    action: `Updated Spoke Infraction Status (${nextStatus})`,
+    hubTable: 'spoke_compliance_infractions',
+    spokeTable: 'spoke_compliance_infractions',
+    hubTargetName: `${updated.spoke_name} • ${updated.title}`,
+    spokeTargetName: updated.title,
+    reason: resolutionNotes || `Marked ${nextStatus}`,
+    changes: {
+      status: { to: nextStatus },
+    },
+  })
 
   return { ok: true, infraction: updated }
 }
@@ -561,26 +627,21 @@ export async function handleWayfinderAcknowledgeSpokeInfraction(ctx: {
     .single()
   if (updErr) throw updErr
 
-  try {
-    await gameDb.from('audit_logs').insert({
-      action: 'Wayfinder Acknowledged Keepers Compliance Infraction',
-      target_table: 'spoke_compliance_infractions',
-      target_name: updated.title,
-      actor_id: v_user_id,
-      reason: note || 'Acknowledged compliance infraction',
-    })
-  } catch {}
-
-  try {
-    await supabaseAdmin.from('audit_logs').insert({
-      action: 'Wayfinder Acknowledged Spoke Compliance Infraction',
-      target_table: 'spoke_compliance_infractions',
-      target_name: `${updated.spoke_name} • ${updated.title}`,
-      actor_id: v_user_id,
-      reason: note || 'Acknowledged by Spoke Wayfinder',
-      game_name: updated.spoke_name || game.name || 'Partner Spoke',
-    })
-  } catch {}
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb,
+    gameName: updated.spoke_name || game.name || 'Partner Spoke',
+    actorId: v_user_id,
+    action: 'Wayfinder Acknowledged Spoke Compliance Infraction',
+    hubTable: 'spoke_compliance_infractions',
+    spokeTable: 'spoke_compliance_infractions',
+    hubTargetName: `${updated.spoke_name} • ${updated.title}`,
+    spokeTargetName: updated.title,
+    reason: note || 'Acknowledged by Spoke Wayfinder',
+    changes: {
+      status: { from: existing.status, to: 'acknowledged' },
+    },
+  })
 
   return { ok: true, infraction: updated }
 }

@@ -573,6 +573,7 @@ fn discover_via_macos_applications(schema: &Option<GameSchema>, s: &GameSchema) 
     None
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn parse_microsoft_game_config_matches(
     xml: &str,
     store_ids: &[String],

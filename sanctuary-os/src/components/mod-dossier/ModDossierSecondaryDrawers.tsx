@@ -1,19 +1,18 @@
 import { isDesktop } from "../../utils/envUtils";
 import { useStore } from "../../store";
 import {
-  CustomComplianceDropdown,
   formatVersionRangesLabel,
   getFileLabel,
   getModIcon,
   mapDlcCode,
   formatDisplayName,
   SidePanel,
+  SidePanelFilterBar,
   SidePanelHeroCard,
   UniversalGroup,
   StatBox,
   ActionButton,
   DashboardStatTile,
-  SidePanelFilterBar,
   getModFallbackUrl,
   handleOpenUrl,
   PanelHeaderGroup,
@@ -24,7 +23,6 @@ import {
 } from "../../shared";
 import { formatCleanModTitle } from "../../side-panels/CommandIncompatiblePanel";
 import { ModVersionHistorySidePanel } from "../../side-panels/VaultSidePanels";
-import { UniversalTextArea } from "../universal/UniversalLayout";
 import {
   getComplianceTierDisplay,
   isPlaceholderVersionStr,
@@ -32,6 +30,7 @@ import {
   DossierFilterSection,
 } from "../../mod-dossier/dossierHelpersAndFetch";
 import { DossierModuleCard } from "../../mod-dossier/DossierModuleCard";
+import { ModDossierFlagSidePanel } from "./ModDossierFlagSidePanel";
 
 export function ModDossierSecondaryDrawers({
   onOpenMasonProfile,
@@ -84,6 +83,11 @@ export function ModDossierSecondaryDrawers({
   setFlagReasonNotes,
   isSubmittingFlag,
   handleFlagMod,
+  flagTargetMod,
+  setFlagTargetMod,
+  readOnlyPreview = false,
+  isBanned = false,
+  onStatutoryFilingSubmitted,
   cleanArtifactTitle,
   resolvedVersion,
 }: any) {
@@ -290,6 +294,26 @@ export function ModDossierSecondaryDrawers({
                 ? t("label_unstable", "Unstable")
                 : t("status_stable", "Stable");
 
+          const canFlagKid = Boolean(
+            !readOnlyPreview &&
+              !isBanned &&
+              Number(kidToRender?.compliance_tier || 0) < 7 &&
+              !String(kidToRender?.hash || "").startsWith("dev_sandbox_") &&
+              (Boolean(
+                kidToRender?.dbId ||
+                  kidToRender?.id ||
+                  mod?.dbId ||
+                  mod?.id
+              ) ||
+                /^[0-9a-f]{64}$/i.test(String(kidToRender?.hash || "").trim()) ||
+                (Array.isArray(kidToRender?._groupedMods) &&
+                  kidToRender._groupedMods.some(
+                    (gm: any) =>
+                      Boolean(gm?.dbId || gm?.id) ||
+                      /^[0-9a-f]{64}$/i.test(String(gm?.hash || "").trim())
+                  )))
+          );
+
           return (
             <SidePanel
               isOpen={!!selectedKid}
@@ -303,7 +327,7 @@ export function ModDossierSecondaryDrawers({
               panelZ="z-[120005]"
               headerActions={(() => {
                 const hasKidEquip = !isNexusView && kidEquippableNames.length > 0;
-                if (!hasKidEquip) return undefined;
+                if (!hasKidEquip && !canFlagKid) return undefined;
                 return (
                   <PanelHeaderGroup>
                     {hasKidEquip && (
@@ -322,6 +346,17 @@ export function ModDossierSecondaryDrawers({
                         onClick={() => {
                           safeToggleGroup(kidToRender);
                           if (!isKidEquipped) setSelectedKid(null);
+                        }}
+                      />
+                    )}
+                    {canFlagKid && (
+                      <PanelHeaderButton
+                        icon={t("icon_flag", "flag")}
+                        tooltip={t("btn_flag", "Flag {Mod}")}
+                        variant="warning"
+                        onClick={() => {
+                          setFlagTargetMod?.(kidToRender);
+                          setShowFlagModal(true);
                         }}
                       />
                     )}
@@ -427,6 +462,17 @@ export function ModDossierSecondaryDrawers({
                         handleOpenUrl(url);
                       }}
                     />
+                    {canFlagKid && (
+                      <ActionButton
+                        variant="glass"
+                        icon={t("icon_flag", "flag")}
+                        label={t("flag_title", "Flag {Mod}")}
+                        onClick={() => {
+                          setFlagTargetMod?.(kidToRender);
+                          setShowFlagModal(true);
+                        }}
+                      />
+                    )}
                   </div>
                 </SidePanelHeroCard>
 
@@ -686,100 +732,24 @@ export function ModDossierSecondaryDrawers({
         parentTitle={cleanArtifactTitle}
       />
 
-      {showFlagModal && (
-        <SidePanel
-          isOpen={showFlagModal}
-          onClose={() => setShowFlagModal(false)}
-          title={t("flag_title", "Flag {Mod}")}
-          subtitle={t("flag_desc", "Route {Mod} compliance or metadata issues for review.")}
-          icon={t("icon_flag", "flag")}
-          iconColorClass="text-[var(--warning)]"
-          widthClass="w-[520px] max-w-[100vw]"
-          backdropZ="z-[120008]"
-          panelZ="z-[120009]"
-        >
-          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-            <SidePanelHeroCard
-              icon={t("icon_flag", "flag")}
-              overline={t("flag_title", "Flag {Mod}")}
-              title={cleanArtifactTitle}
-              description={t(
-                "nexus_compliance_flag_desc",
-                "Tier 1–5 compliance flags route directly to Oversight Compliance as Pending until verified by Oversight or Wayfinder staff."
-              )}
-              variant="warning"
-            />
-
-            <UniversalGroup
-              title={t("compliance_tier", "Compliance Tier (Tier 1–5)")}
-              icon={t("icon_policy", "policy")}
-            >
-              <div className="space-y-3">
-                <CustomComplianceDropdown
-                  value={Math.min(5, Math.max(1, Number(flagComplianceTier || 1)))}
-                  onChange={(val) => setFlagComplianceTier(val)}
-                  minTier={1}
-                  maxTier={5}
-                />
-                <UniversalTextArea
-                  label={t("reason", "Reason")}
-                  value={flagReasonNotes}
-                  onChange={(val) => setFlagReasonNotes(val)}
-                  placeholder={t(
-                    "placeholder_provide_specific_details_or_context",
-                    "Provide specific details or context..."
-                  )}
-                  rows={3}
-                />
-                <ActionButton
-                  variant="warning"
-                  icon={t("icon_policy", "policy")}
-                  label={
-                    isSubmittingFlag
-                      ? t("submitting", "Submitting...")
-                      : t("submit_compliance_flag_btn", "Submit to Oversight Compliance")
-                  }
-                  disabled={isSubmittingFlag}
-                  onClick={() => handleFlagMod("compliance", flagComplianceTier)}
-                  className="!w-full !h-11 !justify-center"
-                />
-              </div>
-            </UniversalGroup>
-
-            <UniversalGroup
-              title={t("metadata_and_security", "Metadata & Security")}
-              icon={t("icon_edit_note", "edit_note")}
-            >
-              <div className="flex flex-col gap-2.5">
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_history", "history")}
-                  label={t("dossier_flag_outdated", "Outdated Information")}
-                  disabled={isSubmittingFlag}
-                  onClick={() => handleFlagMod("Outdated Information")}
-                  className="!w-full !h-11 !justify-start !px-4"
-                />
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_edit_note", "edit_note")}
-                  label={t("flag_inaccurate", "Inaccurate Information")}
-                  disabled={isSubmittingFlag}
-                  onClick={() => handleFlagMod("Inaccurate Information")}
-                  className="!w-full !h-11 !justify-start !px-4"
-                />
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_gpp_bad", "gpp_bad")}
-                  label={t("flag_malware", "Suspected Malware")}
-                  disabled={isSubmittingFlag}
-                  onClick={() => handleFlagMod("Suspected Malware")}
-                  className="!w-full !h-11 !justify-start !px-4 !text-[var(--danger)]"
-                />
-              </div>
-            </UniversalGroup>
-          </div>
-        </SidePanel>
-      )}
+      <ModDossierFlagSidePanel
+        isOpen={Boolean(showFlagModal)}
+        onClose={() => {
+          setShowFlagModal(false);
+          setFlagTargetMod?.(null);
+        }}
+        t={t}
+        targetMod={flagTargetMod || mod}
+        parentMod={mod}
+        isNexusView={isNexusView}
+        flagComplianceTier={flagComplianceTier}
+        setFlagComplianceTier={setFlagComplianceTier}
+        flagReasonNotes={flagReasonNotes}
+        setFlagReasonNotes={setFlagReasonNotes}
+        isSubmittingFlag={isSubmittingFlag}
+        onSubmitCommunityFlag={handleFlagMod}
+        onStatutoryFilingSubmitted={onStatutoryFilingSubmitted}
+      />
 
       {dossierAlertPending &&
         (() => {

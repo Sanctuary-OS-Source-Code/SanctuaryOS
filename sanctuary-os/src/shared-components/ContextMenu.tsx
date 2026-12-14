@@ -85,6 +85,260 @@ export function closeSanctuaryContextMenu() {
   }
 }
 
+type MisspelledTargetInfo =
+  | {
+      kind: "input";
+      word: string;
+      suggestions: string[];
+      start: number;
+      end: number;
+    }
+  | {
+      kind: "range";
+      word: string;
+      suggestions: string[];
+      range: Range;
+    }
+  | {
+      kind: "monaco";
+      word: string;
+      suggestions: string[];
+      monacoRange: {
+        startLineNumber: number;
+        endLineNumber: number;
+        startColumn: number;
+        endColumn: number;
+      };
+    };
+
+const NON_SPELLCHECK_INPUT_TYPES = new Set([
+  "password",
+  "checkbox",
+  "radio",
+  "range",
+  "color",
+  "file",
+  "date",
+  "datetime-local",
+  "month",
+  "week",
+  "time",
+  "number",
+  "hidden",
+  "button",
+  "submit",
+  "reset",
+  "image",
+]);
+
+function extractWordBoundsAtOffset(
+  text: string,
+  rawOffset: number
+): { word: string; start: number; end: number } | null {
+  if (!text) return null;
+  const isWordChar = (ch: string | undefined) => Boolean(ch && /[a-zA-Z'’‘]/.test(ch));
+  let idx = Math.max(0, Math.min(rawOffset, text.length));
+  if (!isWordChar(text[idx]) && idx > 0 && isWordChar(text[idx - 1])) {
+    idx = idx - 1;
+  }
+  if (!isWordChar(text[idx])) return null;
+
+  let start = idx;
+  let end = idx;
+  while (start > 0 && isWordChar(text[start - 1])) start--;
+  while (end < text.length && isWordChar(text[end])) end++;
+  while (start < end && /['’‘]/.test(text[start])) start++;
+  while (end > start && /['’‘]/.test(text[end - 1])) end--;
+
+  if (end - start < 2) return null;
+  return { word: text.slice(start, end), start, end };
+}
+
+function getCaretRangeAtClientPoint(clientX: number, clientY: number): Range | null {
+  const docAny = document as any;
+  if (typeof docAny.caretRangeFromPoint === "function") {
+    try {
+      return docAny.caretRangeFromPoint(clientX, clientY) as Range | null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof docAny.caretPositionFromPoint === "function") {
+    try {
+      const pos = docAny.caretPositionFromPoint(clientX, clientY);
+      if (pos?.offsetNode) {
+        const r = document.createRange();
+        r.setStart(pos.offsetNode, pos.offset || 0);
+        r.collapse(true);
+        return r;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function resolveInputWordAtPoint(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  clientX: number,
+  clientY: number
+): { word: string; start: number; end: number } | null {
+  const val = el.value || "";
+  if (!val.trim()) return null;
+
+  if (el.tagName === "INPUT") {
+    const inputType = String((el as HTMLInputElement).type || "text").toLowerCase();
+    if (NON_SPELLCHECK_INPUT_TYPES.has(inputType)) return null;
+  }
+
+  // 1. If the user explicitly highlighted a single word in the control, prefer that selection
+  const selStart = typeof el.selectionStart === "number" ? el.selectionStart : null;
+  const selEnd = typeof el.selectionEnd === "number" ? el.selectionEnd : null;
+  if (selStart !== null && selEnd !== null && selEnd > selStart && selEnd - selStart <= 48) {
+    const rawSlice = val.slice(selStart, selEnd);
+    const trimmed = rawSlice.trim();
+    if (/^[a-zA-Z'’‘]{2,}$/.test(trimmed)) {
+      const lead = rawSlice.indexOf(trimmed);
+      const exactStart = selStart + lead;
+      const exactEnd = exactStart + trimmed.length;
+      const cleaned = extractWordBoundsAtOffset(val, exactStart);
+      if (cleaned && cleaned.start >= exactStart && cleaned.end <= exactEnd) {
+        return cleaned;
+      }
+    }
+  }
+
+  // 2. Hit-test exact character index at (clientX, clientY) using a temporary typography-matched mirror node
+  const rect = el.getBoundingClientRect();
+  if (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    clientX >= rect.left - 4 &&
+    clientX <= rect.right + 4 &&
+    clientY >= rect.top - 4 &&
+    clientY <= rect.bottom + 4
+  ) {
+    const cs = window.getComputedStyle(el);
+    const mirror = document.createElement("div");
+    const inner = document.createElement("div");
+    const textNode = document.createTextNode(val);
+
+    mirror.style.position = "fixed";
+    mirror.style.left = `${rect.left}px`;
+    mirror.style.top = `${rect.top}px`;
+    mirror.style.width = `${rect.width}px`;
+    mirror.style.height = `${rect.height}px`;
+    mirror.style.boxSizing = cs.boxSizing || "border-box";
+    mirror.style.paddingTop = cs.paddingTop;
+    mirror.style.paddingRight = cs.paddingRight;
+    mirror.style.paddingBottom = cs.paddingBottom;
+    mirror.style.paddingLeft = cs.paddingLeft;
+    mirror.style.borderTopWidth = cs.borderTopWidth;
+    mirror.style.borderRightWidth = cs.borderRightWidth;
+    mirror.style.borderBottomWidth = cs.borderBottomWidth;
+    mirror.style.borderLeftWidth = cs.borderLeftWidth;
+    mirror.style.borderStyle = "solid";
+    mirror.style.borderColor = "transparent";
+    mirror.style.overflow = "hidden";
+    mirror.style.opacity = "0";
+    mirror.style.zIndex = "2147483646";
+    mirror.style.pointerEvents = "auto";
+    mirror.style.userSelect = "text";
+
+    inner.style.fontFamily = cs.fontFamily;
+    inner.style.fontSize = cs.fontSize;
+    inner.style.fontWeight = cs.fontWeight;
+    inner.style.fontStyle = cs.fontStyle;
+    inner.style.letterSpacing = cs.letterSpacing;
+    inner.style.wordSpacing = cs.wordSpacing;
+    inner.style.textTransform = cs.textTransform;
+    inner.style.textIndent = cs.textIndent;
+    inner.style.textAlign = cs.textAlign;
+    inner.style.direction = cs.direction;
+    inner.style.tabSize = (cs as any).tabSize || "4";
+
+    if (el.tagName === "INPUT") {
+      inner.style.whiteSpace = "pre";
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      const bdrT = parseFloat(cs.borderTopWidth) || 0;
+      const bdrB = parseFloat(cs.borderBottomWidth) || 0;
+      const innerH = Math.max(12, rect.height - padT - padB - bdrT - bdrB);
+      inner.style.lineHeight = `${innerH}px`;
+    } else {
+      inner.style.whiteSpace = cs.whiteSpace || "pre-wrap";
+      inner.style.wordBreak = cs.wordBreak || "normal";
+      inner.style.overflowWrap = cs.overflowWrap || "break-word";
+      inner.style.lineHeight = cs.lineHeight;
+    }
+
+    const scrollLeft = el.scrollLeft || 0;
+    const scrollTop = el.scrollTop || 0;
+    if (scrollLeft || scrollTop) {
+      inner.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
+    }
+
+    inner.appendChild(textNode);
+    mirror.appendChild(inner);
+    document.body.appendChild(mirror);
+    try {
+      const hitRange = getCaretRangeAtClientPoint(clientX, clientY);
+      if (hitRange && hitRange.startContainer === textNode) {
+        const found = extractWordBoundsAtOffset(val, hitRange.startOffset);
+        if (found) return found;
+      }
+    } finally {
+      mirror.remove();
+    }
+  }
+
+  // 3. Fallback to caret offset inside the input/textarea
+  if (selStart !== null) {
+    return extractWordBoundsAtOffset(val, selStart);
+  }
+  return null;
+}
+
+function resolveContentEditableWordAtPoint(
+  clientX: number,
+  clientY: number,
+  fallbackSelection: Selection | null
+): { word: string; range: Range } | null {
+  const candidates: Range[] = [];
+  const pointRange = getCaretRangeAtClientPoint(clientX, clientY);
+  if (pointRange) candidates.push(pointRange);
+  if (fallbackSelection && fallbackSelection.rangeCount > 0) {
+    candidates.push(fallbackSelection.getRangeAt(0));
+  }
+
+  for (const r of candidates) {
+    let textNode: Node | null = null;
+    let offset = 0;
+    if (r.startContainer.nodeType === Node.TEXT_NODE) {
+      textNode = r.startContainer;
+      offset = r.startOffset;
+    } else if (r.startContainer.nodeType === Node.ELEMENT_NODE) {
+      const children = r.startContainer.childNodes;
+      const candidateChild =
+        children[r.startOffset] || (r.startOffset > 0 ? children[r.startOffset - 1] : null);
+      if (candidateChild?.nodeType === Node.TEXT_NODE) {
+        textNode = candidateChild;
+        offset = candidateChild === children[r.startOffset] ? 0 : (candidateChild.textContent || "").length;
+      }
+    }
+    if (!textNode) continue;
+    const text = textNode.textContent || "";
+    const bounds = extractWordBoundsAtOffset(text, offset);
+    if (!bounds) continue;
+    const wordRange = document.createRange();
+    wordRange.setStart(textNode, bounds.start);
+    wordRange.setEnd(textNode, bounds.end);
+    return { word: bounds.word, range: wordRange };
+  }
+  return null;
+}
+
 export function ContextMenu() {
   const { t } = useLexicon();
   const pushStatus = useStore((state) => state.pushStatus);
@@ -98,9 +352,10 @@ export function ContextMenu() {
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [supportsIcons, setSupportsIcons] = useState(false);
   const [savedRange, setSavedRange] = useState<Range | null>(null);
-  const [misspelledInfo, setMisspelledInfo] = useState<{ word: string, suggestions: string[], range: Range } | null>(null);
+  const [misspelledInfo, setMisspelledInfo] = useState<MisspelledTargetInfo | null>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
   const cardMenuRef = React.useRef<HTMLDivElement>(null);
+  const spellReqIdRef = React.useRef(0);
 
   useEffect(() => {
     globalOpenCardMenu = (x, y, config) => {
@@ -130,71 +385,111 @@ export function ContextMenu() {
       setCardMenu(null);
       setActiveSubmenuIdx(null);
       
+      const editableControl = (target.closest?.(
+        'input, textarea, [contenteditable="true"], [contenteditable=""]'
+      ) as HTMLElement | null) || (target.isContentEditable ? target : null);
+      const effectiveTarget = editableControl || target;
+      const isNativeTextControl =
+        effectiveTarget.tagName === "INPUT" || effectiveTarget.tagName === "TEXTAREA";
+      const isControlReadOnlyOrDisabled =
+        isNativeTextControl &&
+        Boolean(
+          (effectiveTarget as HTMLInputElement | HTMLTextAreaElement).readOnly ||
+            (effectiveTarget as HTMLInputElement | HTMLTextAreaElement).disabled
+        );
       const isInput =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable;
+        (isNativeTextControl && !isControlReadOnlyOrDisabled) ||
+        effectiveTarget.isContentEditable;
 
       const selection = window.getSelection();
-      const hasSelection = selection ? selection.toString().length > 0 : false;
+      const hasNativeInputSelection =
+        isNativeTextControl &&
+        typeof (effectiveTarget as HTMLInputElement | HTMLTextAreaElement).selectionStart === "number" &&
+        typeof (effectiveTarget as HTMLInputElement | HTMLTextAreaElement).selectionEnd === "number" &&
+        ((effectiveTarget as HTMLInputElement | HTMLTextAreaElement).selectionEnd || 0) >
+          ((effectiveTarget as HTMLInputElement | HTMLTextAreaElement).selectionStart || 0);
+      const hasSelection =
+        hasNativeInputSelection || (selection ? selection.toString().length > 0 : false);
 
-      if (isInput || hasSelection) {
+      if (isInput || isNativeTextControl || hasSelection) {
         e.preventDefault();
-        setTargetElement(target);
+        setTargetElement(effectiveTarget);
         setIsReadOnly(!isInput);
         setIsMonacoTarget(false);
-        
+
         let x = e.clientX;
         let y = e.clientY;
-        const menuWidth = 228;
-        const menuHeight = isInput ? 190 : 72;
+        const menuWidth = 236;
+        const menuHeight = isInput ? 196 : 76;
 
-        if (x + menuWidth > window.innerWidth) x -= menuWidth;
-        if (y + menuHeight > window.innerHeight) y -= menuHeight;
+        if (x + menuWidth > window.innerWidth) x = Math.max(12, x - menuWidth);
+        if (y + menuHeight > window.innerHeight) y = Math.max(12, y - menuHeight);
 
         setPosition({ x, y });
         setIsVisible(true);
         setShowIconPicker(false);
         setMisspelledInfo(null);
-        
-        spellChecker.initialize();
-        let currentMisspelledInfo = null;
+
+        const reqId = ++spellReqIdRef.current;
         if (isInput) {
-            const docAny = document as any;
-            const range = docAny.caretRangeFromPoint ? docAny.caretRangeFromPoint(e.clientX, e.clientY) : null;
-            if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
-                const text = range.startContainer.textContent || '';
-                const offset = range.startOffset;
-                let start = offset;
-                let end = offset;
-                while (start > 0 && /[a-zA-Z']/.test(text[start - 1])) start--;
-                while (end < text.length && /[a-zA-Z']/.test(text[end])) end++;
-                if (start !== end) {
-                    const word = text.substring(start, end);
-                    if (!spellChecker.isCorrect(word)) {
-                        const suggestions = spellChecker.suggest(word).slice(0, 5);
-                        if (suggestions.length > 0) {
-                            const wordRange = document.createRange();
-                            wordRange.setStart(range.startContainer, start);
-                            wordRange.setEnd(range.startContainer, end);
-                            currentMisspelledInfo = { word, suggestions, range: wordRange };
-                        }
-                    }
-                }
+          const detectedInputHit = isNativeTextControl
+            ? resolveInputWordAtPoint(
+                effectiveTarget as HTMLInputElement | HTMLTextAreaElement,
+                e.clientX,
+                e.clientY
+              )
+            : null;
+          const detectedEditableHit =
+            !isNativeTextControl && effectiveTarget.isContentEditable
+              ? resolveContentEditableWordAtPoint(e.clientX, e.clientY, selection)
+              : null;
+
+          const evaluateSpellHit = () => {
+            if (spellReqIdRef.current !== reqId) return;
+            if (detectedInputHit) {
+              if (!spellChecker.isCorrect(detectedInputHit.word)) {
+                const suggestions = spellChecker.suggest(detectedInputHit.word).slice(0, 5);
+                setMisspelledInfo({
+                  kind: "input",
+                  word: detectedInputHit.word,
+                  suggestions,
+                  start: detectedInputHit.start,
+                  end: detectedInputHit.end,
+                });
+                return;
+              }
+            } else if (detectedEditableHit) {
+              if (!spellChecker.isCorrect(detectedEditableHit.word)) {
+                const suggestions = spellChecker.suggest(detectedEditableHit.word).slice(0, 5);
+                setMisspelledInfo({
+                  kind: "range",
+                  word: detectedEditableHit.word,
+                  suggestions,
+                  range: detectedEditableHit.range,
+                });
+                return;
+              }
             }
+            setMisspelledInfo(null);
+          };
+
+          if (spellChecker.initialized) {
+            evaluateSpellHit();
+          } else {
+            spellChecker.initialize().then(evaluateSpellHit).catch(() => {});
+          }
         }
-        setMisspelledInfo(currentMisspelledInfo);
-        
+
         if (selection && selection.rangeCount > 0) {
-           setSavedRange(selection.getRangeAt(0));
+          setSavedRange(selection.getRangeAt(0));
         } else {
-           setSavedRange(null);
+          setSavedRange(null);
         }
-        
-        if (target.tagName === "TEXTAREA" || target.isContentEditable) {
-           setSupportsIcons(true);
+
+        if (effectiveTarget.tagName === "TEXTAREA" || effectiveTarget.isContentEditable) {
+          setSupportsIcons(true);
         } else {
-           setSupportsIcons(false);
+          setSupportsIcons(false);
         }
       } else {
         const isMonaco = target.closest('.monaco-wrapper') !== null || target.closest('.monaco-editor') !== null || e.composedPath().some((el: any) => el.classList && (el.classList.contains('monaco-editor') || el.classList.contains('monaco-wrapper')));
@@ -242,23 +537,68 @@ export function ContextMenu() {
 
     const handleCustomMonacoContextMenu = (e: any) => {
       const target = e.detail.target as HTMLElement;
-      
-      setTargetElement(target);
-      setIsReadOnly(e.detail.isReadOnly === true);
-      setIsMonacoTarget(true);
-      
-      let x = e.detail.x || 0;
-      let y = e.detail.y || 0;
-      const menuWidth = 200;
-      const menuHeight = 160;
+      const readOnlyMonaco = e.detail.isReadOnly === true;
 
-      if (x + menuWidth > window.innerWidth) x -= menuWidth;
-      if (y + menuHeight > window.innerHeight) y -= menuHeight;
+      setTargetElement(target);
+      setIsReadOnly(readOnlyMonaco);
+      setIsMonacoTarget(true);
+
+      const rawX = e.detail.x || 0;
+      const rawY = e.detail.y || 0;
+      let x = rawX;
+      let y = rawY;
+      const menuWidth = 236;
+      const menuHeight = 180;
+
+      if (x + menuWidth > window.innerWidth) x = Math.max(12, x - menuWidth);
+      if (y + menuHeight > window.innerHeight) y = Math.max(12, y - menuHeight);
 
       setPosition({ x, y });
       setIsVisible(true);
       setShowIconPicker(false);
       setSupportsIcons(true);
+      setMisspelledInfo(null);
+
+      const reqId = ++spellReqIdRef.current;
+      if (!readOnlyMonaco && (window as any).monaco) {
+        const evaluateMonacoSpell = () => {
+          if (spellReqIdRef.current !== reqId) return;
+          try {
+            const monaco = (window as any).monaco;
+            const activeEditor =
+              monaco.editor.getEditors().find((ed: any) => ed.hasTextFocus() || ed.hasWidgetFocus()) ||
+              monaco.editor.getEditors()[0];
+            const model = activeEditor?.getModel?.();
+            if (!activeEditor || !model) return;
+            const targetAtPoint = activeEditor.getTargetAtClientPoint?.(rawX, rawY);
+            const pos = targetAtPoint?.position || activeEditor.getPosition?.();
+            if (!pos) return;
+            const wordAtPos = model.getWordAtPosition?.(pos);
+            if (!wordAtPos?.word || wordAtPos.word.length < 2) return;
+            if (!spellChecker.isCorrect(wordAtPos.word)) {
+              const suggestions = spellChecker.suggest(wordAtPos.word).slice(0, 5);
+              setMisspelledInfo({
+                kind: "monaco",
+                word: wordAtPos.word,
+                suggestions,
+                monacoRange: {
+                  startLineNumber: pos.lineNumber,
+                  endLineNumber: pos.lineNumber,
+                  startColumn: wordAtPos.startColumn,
+                  endColumn: wordAtPos.endColumn,
+                },
+              });
+            }
+          } catch {
+            // Ignore Monaco word lookup errors
+          }
+        };
+        if (spellChecker.initialized) {
+          evaluateMonacoSpell();
+        } else {
+          spellChecker.initialize().then(evaluateMonacoSpell).catch(() => {});
+        }
+      }
     };
 
     const handleWebviewContextMenu = (e: any) => {
@@ -305,29 +645,99 @@ export function ContextMenu() {
     };
   }, [isVisible, cardMenu]);
 
+  React.useLayoutEffect(() => {
+    if (!isVisible || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    let nextX = position.x;
+    let nextY = position.y;
+    if (rect.right > window.innerWidth - 10) {
+      nextX = Math.max(10, window.innerWidth - rect.width - 10);
+    }
+    if (rect.bottom > window.innerHeight - 10) {
+      nextY = Math.max(10, window.innerHeight - rect.height - 10);
+    }
+    if (nextX !== position.x || nextY !== position.y) {
+      setPosition({ x: nextX, y: nextY });
+    }
+  }, [isVisible, misspelledInfo, showIconPicker, position.x, position.y]);
+
   const handleAction = (action: string) => {
     setIsVisible(false);
     setShowIconPicker(false);
-    
+
+    if (action === "spell_add_dict") {
+      if (misspelledInfo?.word) {
+        spellChecker.addWord(misspelledInfo.word);
+        setMisspelledInfo(null);
+      }
+      return;
+    }
+
     if (action.startsWith("spell_correct:")) {
-        const suggestion = action.split(":")[1];
-        if (misspelledInfo && targetElement) {
-            let finalTarget = targetElement;
-            const monacoContainer = targetElement.closest('.monaco-editor');
-            if (monacoContainer) {
-               const inputArea = monacoContainer.querySelector('.inputarea') as HTMLElement;
-               if (inputArea) finalTarget = inputArea;
+      const suggestion = action.slice("spell_correct:".length);
+      if (misspelledInfo) {
+        if (misspelledInfo.kind === "input" && targetElement) {
+          const el = targetElement as HTMLInputElement | HTMLTextAreaElement;
+          el.focus();
+          const currentVal = el.value || "";
+          const safeStart = Math.max(0, Math.min(misspelledInfo.start, currentVal.length));
+          const safeEnd = Math.max(safeStart, Math.min(misspelledInfo.end, currentVal.length));
+          const newVal = currentVal.slice(0, safeStart) + suggestion + currentVal.slice(safeEnd);
+
+          const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            "value"
+          )?.set;
+          const nativeTextAreaValueSetter = Object.getOwnPropertyDescriptor(
+            window.HTMLTextAreaElement.prototype,
+            "value"
+          )?.set;
+
+          if (el.tagName === "INPUT" && nativeInputValueSetter) {
+            nativeInputValueSetter.call(el, newVal);
+          } else if (el.tagName === "TEXTAREA" && nativeTextAreaValueSetter) {
+            nativeTextAreaValueSetter.call(el, newVal);
+          } else {
+            el.value = newVal;
+          }
+
+          const nextCaret = safeStart + suggestion.length;
+          try {
+            el.setSelectionRange(nextCaret, nextCaret);
+          } catch {}
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (misspelledInfo.kind === "monaco" && (window as any).monaco) {
+          const monaco = (window as any).monaco;
+          const activeEditor =
+            monaco.editor.getEditors().find((ed: any) => ed.hasTextFocus() || ed.hasWidgetFocus()) ||
+            monaco.editor.getEditors()[0];
+          if (activeEditor) {
+            activeEditor.focus();
+            activeEditor.executeEdits("spell-correct", [
+              {
+                range: misspelledInfo.monacoRange,
+                text: suggestion,
+                forceMoveMarkers: true,
+              },
+            ]);
+          }
+        } else if (misspelledInfo.kind === "range" && targetElement) {
+          targetElement.focus();
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(misspelledInfo.range);
+            const ok = document.execCommand("insertText", false, suggestion);
+            if (!ok) {
+              misspelledInfo.range.deleteContents();
+              misspelledInfo.range.insertNode(document.createTextNode(suggestion));
+              targetElement.dispatchEvent(new Event("input", { bubbles: true }));
             }
-            finalTarget.focus();
-            
-            const sel = window.getSelection();
-            if (sel) {
-                sel.removeAllRanges();
-                sel.addRange(misspelledInfo.range);
-                document.execCommand('insertText', false, suggestion);
-            }
+          }
         }
-        return;
+      }
+      return;
     }
     
     if ((window as any)._activeWebviewLabel && !targetElement && !isMonacoTarget) {
@@ -759,28 +1169,53 @@ export function ContextMenu() {
       >
         {misspelledInfo && (
           <>
-            <div className="px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-70">
-              {t("spell_suggest", "Spelling Suggestions")}
+            <div className="px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-70 flex items-center justify-between gap-2">
+              <span className="truncate">{t("spell_suggest", "Spelling Suggestions")}</span>
+              <span className="font-mono normal-case text-[var(--warning)] truncate max-w-[96px]">
+                {misspelledInfo.word}
+              </span>
             </div>
-            {misspelledInfo.suggestions.map((suggestion) => (
-              <button
-                key={suggestion}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  handleAction(`spell_correct:${suggestion}`);
-                }}
-                className={menuBtnClass}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`${iconWellClass} text-[var(--accent)]`}>
-                    <span className="material-symbols-outlined !text-[15px]">
-                      {t("icon_spellcheck", "spellcheck")}
-                    </span>
+            {misspelledInfo.suggestions.length > 0 ? (
+              misspelledInfo.suggestions.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleAction(`spell_correct:${suggestion}`);
+                  }}
+                  className={menuBtnClass}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`${iconWellClass} text-[var(--accent)]`}>
+                      <span className="material-symbols-outlined !text-[15px]">
+                        {t("icon_spellcheck", "spellcheck")}
+                      </span>
+                    </div>
+                    <span className="truncate">{suggestion}</span>
                   </div>
-                  <span className="truncate">{suggestion}</span>
+                </button>
+              ))
+            ) : (
+              <div className="px-2.5 py-1.5 text-[11px] font-semibold text-[var(--subtext)] opacity-75">
+                {t("spell_no_suggestions", "No suggestions found")}
+              </div>
+            )}
+            <button
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleAction("spell_add_dict");
+              }}
+              className={menuBtnClass}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`${iconWellClass} text-[var(--success)]`}>
+                  <span className="material-symbols-outlined !text-[15px]">
+                    {t("icon_library_add", "library_add")}
+                  </span>
                 </div>
-              </button>
-            ))}
+                <span className="truncate">{t("spell_add_to_dictionary", "Add to Dictionary")}</span>
+              </div>
+            </button>
             <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
           </>
         )}

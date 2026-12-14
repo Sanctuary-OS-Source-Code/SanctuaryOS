@@ -222,7 +222,7 @@ export function WebArchitectureView({
         ),
         summary: t(
           "dir_arch_p4_summary",
-          "Enforces strict separation between Spoke and Core Hub clearances, hardware-backed WebAuthn Passkey gates, and full-OS Tier 6 Malware quarantine."
+          "Enforces strict separation between Spoke and Core Hub clearances, hardware-backed WebAuthn Passkey gates, Tier 7 Federal REPORT Act preservation, and full-OS Tier 8 Malware quarantine."
         ),
         cards: [
           {
@@ -266,7 +266,7 @@ export function WebArchitectureView({
             ),
             desc: t(
               "dir_arch_p4_c4_desc",
-              "Merges Bytecode Hound Core + Spoke rules with Zlib/Zstd decompression to lock the OS shell on Tier 6 Malware and enforce a {Citizen}-signed Secure Shred."
+              "Merges Bytecode Hound Core + Spoke rules with Zlib/Zstd decompression to lock the OS shell on Tier 8 Malware and enforce a {Citizen}-signed Secure Shred."
             ),
           },
         ],
@@ -435,11 +435,11 @@ export function WebProtocolsView({
         icon: t("icon_check_circle", "check_circle"),
       },
       {
-        badge: t("sd_proto_tier1_badge", "TIER 1 • LEGAL / DMCA HOLD"),
-        title: t("sd_proto_tier1_title", "Statutory IP & Spoke-Routed DMCA Safe Harbor"),
+        badge: t("sd_proto_tier1_badge", "TIER 1 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
+        title: t("sd_proto_tier1_title", "DMCA Copyright Takedown Soft-Hide & 10–14d Counter-Notice"),
         desc: t(
           "sd_proto_tier1_desc",
-          "Applied upon valid 17 U.S.C. § 512 takedown notices or verified creator ownership disputes. Immediately suppresses public Nexus visibility and routes the notice directly to the sovereign Partner Spoke Hub (48h SLA) while Keepers Core appends a minimal compliance audit record (public.dmca_compliance_notices). Never deletes files from {Citizen} drives; counter-notices follow the 10–14 business day § 512(g)(3) restoration window."
+          "Sworn 17 U.S.C. § 512(c)(3) DMCA notices immediately auto-soft-hide targets (and linked twin/suite modules) at compliance_tier = 1, strip public {Blueprint} hashes, and forward to the Partner Spoke Hub (48h SLA) while Keepers Core logs an encrypted compliance record (public.dmca_compliance_notices). Claimant legal identity is forwarded upon validation for 10–14 business day § 512(g) counter-notices. Never deletes local {Citizen} files."
         ),
         colorClass:
           "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
@@ -447,10 +447,22 @@ export function WebProtocolsView({
         icon: t("icon_gavel", "gavel"),
       },
       {
-        badge: t("sd_proto_tier23_badge", "TIERS 2–3 • EXPLICIT / ILLICIT"),
+        badge: t("sd_proto_tier2_tid_badge", "TIER 2 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
+        title: t("sd_proto_tier2_tid_title", "48h NCII / AI Deepfake Removal, Hash Scrub & Hour-36 Safeguard"),
+        desc: t(
+          "sd_proto_tier2_tid_desc",
+          "Federal TAKE IT DOWN Act (Pub. L. 119-12) filings immediately auto-soft-hide targets and scrub known identical SHA-256 hashes at compliance_tier = 2 within 48 hours (backed by a Keepers Core Hour-36 auto-purge watchdog), keeping victim identity sealed in Keepers Core without § 512(g) counter-notice exposure."
+        ),
+        colorClass:
+          "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
+        textColor: "text-[var(--warning)]",
+        icon: t("icon_policy", "policy"),
+      },
+      {
+        badge: t("sd_proto_tier23_badge", "TIERS 3–4 • FCL EXPLICIT / ILLICIT"),
         title: t(
           "sd_proto_tier23_title",
-          "Explicit (T2) & Illicit Content (T3) — Local Allowed, Public Scrubbed"
+          "Explicit (T3) & Illicit Content (T4) — Local Allowed, Public Scrubbed"
         ),
         desc: t("sd_proto_tier23_desc", "Permitted in local Vaults, Personal Rig transfers, and decentralized Static Edge manifests. Automatically scrubbed from public Nexus feeds and stripped from confirmed Cloud {Blueprints} (trg_purge_flagged_hash_from_blueprints). Equipping in the active {Blueprint} engages a non-destructive Support Lock on Community {Mod} Support with 1-click active-{Blueprint} unequip while Keeper OS Bug Reports remain open."),
         colorClass:
@@ -459,23 +471,38 @@ export function WebProtocolsView({
         icon: t("icon_visibility_off", "visibility_off"),
       },
       {
-        badge: t("sd_proto_tier45_badge", "TIERS 4–5 • SEVERE / PROHIBITED"),
-        title: t("sd_proto_tier45_title", "Extreme Violence (T4) & Taboo / Prohibited (T5) — Support Lock"),
-        desc: t("sd_proto_tier45_desc", "Permitted strictly within isolated local Vaults. Scrubbed from all public feeds and confirmed Cloud {Blueprints}. Equipping any Tier 1–5 or Unknown {mod} inside the active {Blueprint} engages a non-destructive Support Lock on Community {Mod} Support (1-click active-{Blueprint} unequip without deleting {Vault} files), while Keeper OS Bug Reports remain accessible with zero {mod} telemetry."),
+        badge: t("sd_proto_tier45_badge", "TIERS 5–6 • FCL SEVERE / PROHIBITED"),
+        title: t("sd_proto_tier45_title", "Extreme Violence (T5) & Taboo / Prohibited (T6) — Support Lock"),
+        desc: t("sd_proto_tier45_desc", "Permitted strictly within isolated local Vaults. Scrubbed from all public feeds and confirmed Cloud {Blueprints}. Equipping any Tier 1–6 or Unknown {mod} inside the active {Blueprint} engages a non-destructive Support Lock on Community {Mod} Support (1-click active-{Blueprint} unequip without deleting {Vault} files), while Keeper OS Bug Reports remain accessible with zero {mod} telemetry."),
         colorClass:
           "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)]",
         textColor: "text-[var(--danger)]",
         icon: t("icon_lock", "lock"),
       },
       {
-        badge: t("sd_proto_tier6_badge", "TIER 6 • CONFIRMED MALWARE"),
+        badge: t("sd_proto_tier6_report_act_badge", "TIER 7 • FEDERAL REPORT ACT (§ 2258A)"),
         title: t(
-          "sd_proto_tier6_title",
+          "sd_proto_tier6_report_act_title",
+          "Zero Tip-Off Lockdown, 1-Year Forensic Vault & NCMEC Reporting"
+        ),
+        desc: t(
+          "sd_proto_tier6_report_act_desc",
+          "Zero-tolerance child-safety lockdown under 18 U.S.C. §§ 2258A–2258C (REPORT Act, Pub. L. 118-59) & FOSTA-SESTA (18 U.S.C. § 2421A). Immediately blacklists targets at compliance_tier = 7 across cloud & local quarantine hashes without leaking metadata, suppresses all uploader tip-offs and counter-notices, and seals commingled forensic evidence for 1 year (enc:rep1:) in Keepers Core (public.report_act_preservations) for NCMEC CyberTipline submission."
+        ),
+        colorClass:
+          "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)]",
+        textColor: "text-[var(--danger)]",
+        icon: t("icon_shield_lock", "shield_lock"),
+      },
+      {
+        badge: t("sd_proto_tier7_badge", "TIER 8 • CONFIRMED MALWARE"),
+        title: t(
+          "sd_proto_tier7_title",
           "Zero-Choice OS Lockdown & Destructive Secure Shred"
         ),
         desc: t(
-          "sd_proto_tier6_desc",
-          "Malicious payloads, webhook exfiltrators, credential stealers, or unauthorized executables (compliance_tier = 6) detected via SHA-256 DNA or Dual-Tier Rust Heuristics. Immediately halts game launch, isolates the file in Quarantine, locks the OS shell, and requires a {Citizen}-signed Secure Shred."
+          "sd_proto_tier7_desc",
+          "Malicious payloads, webhook exfiltrators, credential stealers, or unauthorized executables (compliance_tier = 8) detected via SHA-256 DNA or Dual-Tier Rust Heuristics. Immediately halts game launch, isolates the file in Quarantine, locks the OS shell, and requires a {Citizen}-signed Secure Shred."
         ),
         colorClass:
           "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)]",
@@ -804,7 +831,7 @@ export function WebProtocolsView({
         ),
         desc: t(
           "sd_proto_d4_desc",
-          "Hardware WebAuthn FIDO2 gates, Echo Suppressor alert sync, Dual-Tier Rust Heuristics, Tier 6 Malware Lockdown, Spoke-routed Tier 1 DMCA Safe Harbor, Tiers 2–5 isolation, DEFCON 1 pre-patch shield, and bidirectional Nuclear Override."
+          "Hardware WebAuthn FIDO2 gates, Echo Suppressor alert sync, Dual-Tier Rust Heuristics, Tier 8 Malware Lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 2 TAKE IT DOWN 48h hash scrub, Spoke-routed Tier 1 DMCA Safe Harbor, Tiers 3–6 FCL isolation, DEFCON 1 pre-patch shield, and bidirectional Nuclear Override."
         ),
         rules: [
           {
@@ -834,17 +861,17 @@ export function WebProtocolsView({
             icon: t("icon_gpp_bad", "gpp_bad"),
             title: t(
               "sd_proto_d4_r5_title",
-              "Zero-Choice Lockdown & Secure Shred (Tier 6)"
+              "Zero-Choice Lockdown & Secure Shred (Tier 8)"
             ),
-            desc: t("sd_proto_d4_r5_desc", "Confirmed Tier 6 Malware locks the OS shell, displays Triggered By & Detection Source attribution, and requires a {Citizen} signature for multi-pass Secure Shredding."),
+            desc: t("sd_proto_d4_r5_desc", "Confirmed Tier 8 Malware (and confirmed Tier 7 Lockdown hashes) locks the OS shell, displays Triggered By & Detection Source attribution, and requires a {Citizen} signature for multi-pass Secure Shredding."),
           },
           {
             icon: t("icon_visibility_off", "visibility_off"),
             title: t(
               "sd_proto_d4_r6_title",
-              "Compliance Tiers 1–5 Surface Isolation & Support Lock"
+              "Compliance Tiers 1–6 Surface Isolation & Support Lock"
             ),
-            desc: t("sd_proto_d4_r6_desc", "Permits Tiers 2–5 in local Vaults while stripping Tiers 1–5 from public Nexus feeds and Cloud {Blueprints}, and applies non-destructive Community {Mod} Support Lock."),
+            desc: t("sd_proto_d4_r6_desc", "Permits FCL Tiers 3–6 in local Vaults while stripping Tiers 1–8 from public Nexus feeds and Cloud {Blueprints}, and applies non-destructive Community {Mod} Support Lock."),
           },
           {
             icon: t("icon_cell_tower", "cell_tower"),
@@ -856,8 +883,8 @@ export function WebProtocolsView({
           },
           {
             icon: t("icon_gavel", "gavel"),
-            title: t("sd_proto_d4_r8_title", "Spoke-Routed DMCA Safe Harbor (Tier 1)"),
-            desc: t("sd_proto_d4_r8_desc", "Immediately suppresses public visibility on valid 17 U.S.C. § 512 notices (Tier 1) and routes notice resolution to the sovereign Partner Spoke under a 48h SLA while logging minimal statutory compliance records in Keepers Core (public.dmca_compliance_notices)."),
+            title: t("sd_proto_d4_r8_title", "Statutory Tier 1 DMCA, Tier 2 TAKE IT DOWN & Tier 7 REPORT Act Vault"),
+            desc: t("sd_proto_d4_r8_desc", "Sworn 17 U.S.C. § 512 DMCA (Tier 1) and 48h TAKE IT DOWN Act (Tier 2 + Hour-36 hash scrub) filings immediately auto-soft-hide suites under a 48h Spoke SLA, while Tier 7 REPORT Act (§ 2258A) escalations enforce zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core."),
           },
         ],
       },
@@ -960,7 +987,7 @@ export function WebProtocolsView({
             label={
               customProtoCompTab?.label
                 ? td(customProtoCompTab.label)
-                : t("dir_pr_t2_lbl", "TIERS 0–6")
+                : t("dir_pr_t2_lbl", "TIERS 0–8")
             }
             number={
               customProtoCompTab?.value
@@ -1185,7 +1212,7 @@ export function WebProtocolsView({
           </div>
         )}
 
-        {/* Tab 2: Compliance Tiers 0–6 & Heuristics Defense Matrix (Single-Column Stacked Cards: Unselected Compact & Dimmed, Selected Expands In-Place) */}
+        {/* Tab 2: Compliance Tiers 0–8 & Heuristics Defense Matrix (Single-Column Stacked Cards: Unselected Compact & Dimmed, Selected Expands In-Place) */}
         {protoTab === "compliance" && (
           <div className="flex flex-col gap-3.5 w-full">
             {effectiveComplianceTiers.map((tier: any, cIdx: any) => {

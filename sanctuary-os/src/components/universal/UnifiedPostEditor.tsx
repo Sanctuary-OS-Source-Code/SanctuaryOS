@@ -15,6 +15,8 @@ import {
   type PostEditorMode,
   PostEditorModeTiles,
 } from "./post-editor/postEditorPrimitives";
+import { stripPostBuilderComment } from "../release-notes/releaseMarkdownParser";
+import { StructuredReleaseNotesView } from "../release-notes/ReleaseMarkdownViewer";
 import { StructuredPostSectionsBuilder } from "./post-editor/StructuredPostSectionsBuilder";
 
 export {
@@ -40,7 +42,8 @@ export function safeSetTipTapContent(
     return false;
   }
   try {
-    editor.commands.setContent(markdownContent ?? "", { emitUpdate: false });
+    const cleanMd = stripPostBuilderComment(markdownContent ?? "");
+    editor.commands.setContent(cleanMd, { emitUpdate: false });
     return true;
   } catch {
     return false;
@@ -74,6 +77,7 @@ export function UnifiedPostBodyEditor({
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [inlineImgUrl, setInlineImgUrl] = useState("");
   const [showEmotePicker, setShowEmotePicker] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const emoteBtnRef = useRef<HTMLButtonElement>(null);
 
   // Interactive Visual Builder state
@@ -96,8 +100,9 @@ export function UnifiedPostBodyEditor({
       ) {
         const currentMd =
           (editor.storage as any)?.markdown?.getMarkdown?.() ?? "";
-        if (currentMd !== content) {
-          safeSetTipTapContent(editor, content);
+        const cleanIncoming = stripPostBuilderComment(content);
+        if (currentMd.trim() !== cleanIncoming.trim()) {
+          safeSetTipTapContent(editor, cleanIncoming);
         }
       }
     };
@@ -140,19 +145,19 @@ export function UnifiedPostBodyEditor({
     icon: string;
     title: string;
   }) => (
-    <div className="relative group flex items-center justify-center">
+    <div className="relative group flex items-center justify-center shrink-0">
       <button
         type="button"
         onMouseDown={(e) => {
           e.preventDefault();
           onClick();
         }}
-        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${active
-          ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--text)_18%,transparent)] scale-105"
-          : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.06)] border border-transparent"
+        className={`w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl flex items-center justify-center transition-all cursor-pointer ${active
+          ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]"
+          : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.07)] border border-transparent"
           }`}
       >
-        <span className="material-symbols-outlined !text-[16px] leading-none pointer-events-none">
+        <span className="material-symbols-outlined !text-[15px] sm:!text-[16px] leading-none pointer-events-none">
           {icon}
         </span>
       </button>
@@ -160,56 +165,82 @@ export function UnifiedPostBodyEditor({
     </div>
   );
 
-  const handleModeSwitch = (nextMode: PostEditorMode) => {
+  const flushLiveTipTapToMarkdown = () => {
     if (
       mode === "wysiwyg" &&
-      nextMode !== "wysiwyg" &&
       editor &&
       !editor.isDestroyed
     ) {
       const liveMd = (editor.storage as any)?.markdown?.getMarkdown?.();
-      if (typeof liveMd === "string" && liveMd !== content) {
+      const cleanExisting = stripPostBuilderComment(content);
+      if (typeof liveMd === "string" && liveMd.trim() !== cleanExisting.trim()) {
         onContentChange(liveMd);
       }
     }
+  };
+
+  const handleModeSwitch = (nextMode: PostEditorMode) => {
+    setIsPreviewOpen(false);
+    if (nextMode !== "wysiwyg") {
+      flushLiveTipTapToMarkdown();
+    }
     onModeChange(nextMode);
+  };
+
+  const handleTogglePreview = () => {
+    if (!isPreviewOpen) {
+      flushLiveTipTapToMarkdown();
+      setIsPreviewOpen(true);
+    }
   };
 
   return (
     <div
       className={`flex flex-col gap-4 w-full ${
-        mode === "markdown" ? "flex-1 min-h-0" : ""
+        !isPreviewOpen && mode === "markdown" ? "flex-1 min-h-0" : ""
       }`}
     >
-      {/* 1x3 DashboardStatTile Mode Switcher (No PillTabs) */}
+      {/* 1x4 DashboardStatTile Mode Switcher (Visual | Editor | Raw | Preview — Zero Floating Preview Bar!) */}
       {!hideModeTiles && (
-        <PostEditorModeTiles mode={mode} onModeChange={handleModeSwitch} />
+        <PostEditorModeTiles
+          mode={mode}
+          onModeChange={handleModeSwitch}
+          isPreviewActive={isPreviewOpen}
+          onTogglePreview={handleTogglePreview}
+        />
       )}
 
       {/* =====================================================================
-          MODE 1: INTERACTIVE IN-PLACE VISUAL UI BUILDER
+          CLEAN FULL-BLEED PUBLISHED PREVIEW (ZERO STICKY FLOATING BAR!)
          ===================================================================== */}
-      {mode === "visual" && (
-        <StructuredPostSectionsBuilder
-          content={content}
-          onContentChange={onContentChange}
-          placeholder={placeholder}
-        />
-      )}
-      {/* =====================================================================
-          MODE 2: RICH TEXT (TIPTAP WYSIWYG)
-         ===================================================================== */}
-      {mode === "wysiwyg" && (
+      {isPreviewOpen ? (
+        <StructuredReleaseNotesView content={content} />
+      ) : (
+        <>
+          {/* =====================================================================
+              MODE 1: INTERACTIVE IN-PLACE VISUAL UI BUILDER
+             ===================================================================== */}
+          {mode === "visual" && (
+            <StructuredPostSectionsBuilder
+              content={content}
+              onContentChange={onContentChange}
+              placeholder={placeholder}
+            />
+          )}
+          {/* =====================================================================
+              MODE 2: RICH TEXT (TIPTAP WYSIWYG)
+             ===================================================================== */}
+          {mode === "wysiwyg" && (
         <div
           className={`w-full glass-panel rounded-2xl transition-all duration-300 flex flex-col relative !overflow-visible ${minHeightClass}`}
           style={{ overflow: "visible" }}
         >
           {editor && (
             <div
-              className="!sticky top-2 !z-40 mx-auto mt-3 mb-1 w-full max-w-[96%] flex flex-col items-center gap-2 !overflow-visible"
+              className="!sticky top-2 !z-40 mx-auto mt-3 mb-1 w-full px-2 sm:px-3 flex flex-col items-center gap-2 !overflow-visible"
               style={{ position: "sticky", top: "0.5rem", zIndex: 40, overflow: "visible" }}
             >
-              <div className="sa-sticky-editor-pill px-2.5 py-1 rounded-full flex items-center gap-0.5 flex-wrap justify-center max-w-full !overflow-visible">
+              <div className="sa-sticky-editor-pill px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-2xl flex items-center gap-0.5 sm:gap-1 flex-nowrap justify-center w-auto max-w-full !overflow-visible">
                 <ToolbarBtn
                   onClick={() => editor.chain().focus().toggleBold().run()}
                   active={editor.isActive("bold")}
@@ -222,7 +253,7 @@ export function UnifiedPostBodyEditor({
                   icon={t("icon_format_italic", "format_italic")}
                   title={t("italic", "Italic")}
                 />
-                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <div className="hidden sm:block w-px h-4 bg-[color-mix(in_srgb,var(--text)_14%,transparent)] mx-1 shrink-0" />
                 <ToolbarBtn
                   onClick={() =>
                     editor.chain().focus().toggleHeading({ level: 1 }).run()
@@ -239,7 +270,7 @@ export function UnifiedPostBodyEditor({
                   icon={t("icon_format_h2", "format_h2")}
                   title={t("heading_2", "Heading 2")}
                 />
-                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <div className="hidden sm:block w-px h-4 bg-[color-mix(in_srgb,var(--text)_14%,transparent)] mx-1 shrink-0" />
                 <ToolbarBtn
                   onClick={() => editor.chain().focus().toggleBulletList().run()}
                   active={editor.isActive("bulletList")}
@@ -258,7 +289,7 @@ export function UnifiedPostBodyEditor({
                   icon={t("icon_format_quote", "format_quote")}
                   title={t("quote", "Quote")}
                 />
-                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
+                <div className="hidden sm:block w-px h-4 bg-[color-mix(in_srgb,var(--text)_14%,transparent)] mx-1 shrink-0" />
                 <ToolbarBtn
                   onClick={() => setShowImagePrompt(!showImagePrompt)}
                   active={showImagePrompt}
@@ -286,8 +317,8 @@ export function UnifiedPostBodyEditor({
                   icon={t("icon_horizontal_rule", "horizontal_rule")}
                   title={t("divider", "Divider")}
                 />
-                <div className="w-px h-4 bg-[var(--border)] opacity-50 mx-1" />
-                <div className="relative flex items-center justify-center">
+                <div className="hidden sm:block w-px h-4 bg-[color-mix(in_srgb,var(--text)_14%,transparent)] mx-1 shrink-0" />
+                <div className="relative flex items-center justify-center shrink-0">
                   <div className="relative group flex items-center justify-center">
                     <button
                       ref={emoteBtnRef}
@@ -296,12 +327,12 @@ export function UnifiedPostBodyEditor({
                         e.preventDefault();
                         setShowEmotePicker(!showEmotePicker);
                       }}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showEmotePicker
-                        ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] scale-105"
-                        : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.06)] border border-transparent"
+                      className={`w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl flex items-center justify-center transition-all cursor-pointer ${showEmotePicker
+                        ? "glass-surface text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]"
+                        : "text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[rgba(var(--text-rgb),0.07)] border border-transparent"
                         }`}
                     >
-                      <span className="material-symbols-outlined !text-[16px] leading-none pointer-events-none">
+                      <span className="material-symbols-outlined !text-[15px] sm:!text-[16px] leading-none pointer-events-none">
                         {t("icon_sentiment_satisfied", "sentiment_satisfied")}
                       </span>
                     </button>
@@ -414,7 +445,7 @@ export function UnifiedPostBodyEditor({
                 {t("post_editor_markdown_source", "Markdown Source")}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-transparent border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[10px] font-mono font-bold text-[var(--subtext)] tabular-nums shrink-0">
-                {content ? content.split("\n").length : 0}{" "}
+                {content ? stripPostBuilderComment(content).split("\n").length : 0}{" "}
                 {t("editor_lines_label", "lines")}
               </span>
             </div>
@@ -439,8 +470,13 @@ export function UnifiedPostBodyEditor({
                 height="100%"
                 width="100%"
                 language="markdown"
-                value={content}
-                onChange={(val) => syncMarkdown(val ?? "")}
+                value={stripPostBuilderComment(content)}
+                onChange={(val) => {
+                  const nextRaw = val ?? "";
+                  if (nextRaw !== stripPostBuilderComment(content)) {
+                    syncMarkdown(nextRaw);
+                  }
+                }}
                 theme={isLightMode ? "sanctuary-glass-light" : "sanctuary-glass-dark"}
                 beforeMount={(monacoInstance) =>
                   defineSanctuaryMonacoThemes(monacoInstance, currentTheme)
@@ -486,6 +522,8 @@ export function UnifiedPostBodyEditor({
             </div>
           </div>
         </div>
+          )}
+        </>
       )}
     </div>
   );

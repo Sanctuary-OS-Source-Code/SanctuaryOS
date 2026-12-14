@@ -8,6 +8,7 @@ import { useStore } from "../store";
 export type SpokeInfractionType =
   | "dmca_sla_overdue"
   | "dmca_counter_overdue"
+  | "take_it_down_36h_auto_purge"
   | "malware_sla"
   | "compliance_covenant"
   | "other";
@@ -205,6 +206,8 @@ export function formatInfractionTypeLabel(
       return t("infraction_type_dmca_sla", "48h DMCA SLA Overdue");
     case "dmca_counter_overdue":
       return t("infraction_type_dmca_counter", "Counter-Notice Window Overdue");
+    case "take_it_down_36h_auto_purge":
+      return t("infraction_type_tid_36h", "Hour-36 TAKE IT DOWN Auto-Purge");
     case "malware_sla":
       return t("infraction_type_malware_sla", "Malware Triage SLA Violation");
     case "compliance_covenant":

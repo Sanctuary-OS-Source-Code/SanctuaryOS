@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useLexicon } from "../LexiconContext";
-import { useTheme } from "../ThemeContext";
+import { useTheme, useThemePreview } from "../ThemeContext";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import {
@@ -558,10 +558,9 @@ export function SystemLogModal({
     stopLexiconPreview,
   } = useLexicon() as any;
   const {
-    previewThemeId,
-    previewThemeName,
     stopThemePreview,
   } = useTheme() as any;
+  const { previewThemeId, previewThemeName } = useThemePreview();
 
   const status = useStore((s) => s.status);
   const setView = useStore((s) => s.setView);

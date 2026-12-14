@@ -343,46 +343,19 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
     formattedCategory && formattedCategory.toLowerCase() !== cleanTitle.toLowerCase()
       ? formattedCategory
       : null;
-  const subtitle = [authorText, categorySubtitle || parsed.channelBadge].filter(Boolean).join(" • ") || shortId;
-
-  const targetModDisplay =
-    resolvedModName ||
-    ticket?.target_mod_name ||
-    ticket?.metadata?.target_mod_name ||
-    null;
-  const rawTargetModId = ticket?.target_mod_id || ticket?.metadata?.target_mod_id;
-  const modLineLabel =
-    targetModDisplay || (rawTargetModId ? `#${String(rawTargetModId).slice(0, 8)}` : null);
-
-  let supporterBadge: React.ReactNode = null;
+  let supporterText: string | null = null;
   if (flags.isMasonSupporter) {
-    supporterBadge = (
-      <span className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-          {t("icon_bolt", "bolt")}
-        </span>
-        <span>{t("priority", "Priority")}</span>
-      </span>
-    );
+    supporterText = t("priority", "Priority");
   } else if (flags.isSpokeSupporter) {
-    supporterBadge = (
-      <span className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-          {t("icon_favorite", "favorite")}
-        </span>
-        <span>{t("ticket_badge_spoke_supporter", "Spoke Supporter")}</span>
-      </span>
-    );
+    supporterText = t("ticket_badge_spoke_supporter", "Spoke Supporter");
   } else if (flags.isFoundryPatron) {
-    supporterBadge = (
-      <span className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-          {t("icon_workspace_premium", "workspace_premium")}
-        </span>
-        <span>{t("supporter_patron_badge_label", "Foundry Supporter")}</span>
-      </span>
-    );
+    supporterText = t("supporter_patron_badge_label", "Foundry Supporter");
   }
+
+  const subtitleWithTier =
+    [authorText, categorySubtitle || parsed.channelBadge, supporterText]
+      .filter(Boolean)
+      .join(" • ") || shortId;
 
   const totalReplies =
     typeof replyCount === "number"
@@ -405,15 +378,8 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
         parsed.channelBadge || formattedCategory || t("support_ticket", "Support Ticket")
       }
       bannerTopRightLabel={shortId || undefined}
-      bannerBottomLabel={
-        modLineLabel ||
-        parsed.dmca?.targetScope ||
-        authorText ||
-        formattedCategory ||
-        undefined
-      }
       title={cleanTitle}
-      subtitle={subtitle}
+      subtitle={subtitleWithTier}
       className="w-full h-full"
       description={
         hasDistinctDesc ? (
@@ -423,15 +389,12 @@ export const SupportTicketCard: React.FC<SupportTicketCardProps> = ({
         ) : undefined
       }
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[calc(100%-1.5rem)] z-30 pointer-events-none">
-          <span className={VAULT_CHIP_CLASS}>
-            <span className={`material-symbols-outlined !text-[12px] ${statusIconColor}`}>
-              {statusIcon}
-            </span>
-            <span>{statusLabel}</span>
+        <span className={VAULT_CHIP_CLASS}>
+          <span className={`material-symbols-outlined !text-[12px] ${statusIconColor}`}>
+            {statusIcon}
           </span>
-          {supporterBadge}
-        </div>
+          <span>{statusLabel}</span>
+        </span>
       }
       footer={
         <div className="flex justify-between items-center gap-2 w-full">

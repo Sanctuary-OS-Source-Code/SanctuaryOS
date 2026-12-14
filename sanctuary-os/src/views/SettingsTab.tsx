@@ -9,6 +9,7 @@ import { StatTileCarousel } from '../hub-components/SharedCommandScreenLayout';
 import { useStore } from '../store';
 import { supabase } from '../supabase';
 import { openSanctuaryLogin } from '../AuthWrapper';
+import { openSanctuaryCodex } from '../side-panels/SanctuaryCodexSidePanel';
 
 import CoreTab from '../settings-tabs/CoreTab';
 import VaultStorageTab from '../settings-tabs/VaultStorageTab';
@@ -776,8 +777,14 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
               </span>
             ) : undefined
           }
-          actions={
-            session?.user?.id
+          actions={[
+            {
+              id: 'guides_legal',
+              icon: t('icon_menu_book', 'menu_book'),
+              label: t('codex_panel_title', 'Guides & Legal'),
+              onClick: () => openSanctuaryCodex(),
+            },
+            ...(session?.user?.id
               ? [
                   {
                     id: 'logout',
@@ -802,8 +809,8 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
                     label: t('btn_sign_in', 'Sign In'),
                     onClick: () => openSanctuaryLogin(),
                   },
-                ]
-          }
+                ]),
+          ]}
         />
       </ViewHeader>
 

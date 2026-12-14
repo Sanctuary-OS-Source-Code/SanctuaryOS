@@ -42,6 +42,7 @@ export function buildModDossierHeaderActions({
   handleClose,
   isSaving,
   setShowFlagModal,
+  onOpenFlagModal,
   isNexusView,
   targetDbId,
   isBanned,
@@ -55,7 +56,13 @@ export function buildModDossierHeaderActions({
   canReconfigureInstaller,
   isReconfiguringInstaller,
   handleReconfigureInstaller,
+  readOnlyPreview,
+  extraHeaderAction,
 }: any) {
+          if (readOnlyPreview) {
+            if (!extraHeaderAction && !onOpenMasonProfile) return undefined;
+            return <PanelHeaderGroup>{extraHeaderAction}</PanelHeaderGroup>;
+          }
           if (editMode) {
             return (
               <PanelHeaderGroup>
@@ -134,17 +141,24 @@ export function buildModDossierHeaderActions({
           );
           const canEditDesktop = Boolean(isDesktop());
           const canShredMalware = Boolean(
-            userRole === "oversight" && mod.compliance_tier === 6
+            userRole === "oversight" && Number(mod.compliance_tier || 0) >= 7
           );
           const validLocalSha256 = /^[0-9a-f]{64}$/i.test(
             String(mod?.hash || "").trim()
           );
+          const hasFlavorIdentifier = Boolean(
+            Array.isArray(mod?.flavors) &&
+              mod.flavors.some(
+                (fl: any) =>
+                  Boolean(fl?.dbId || fl?.id) ||
+                  /^[0-9a-f]{64}$/i.test(String(fl?.hash || "").trim())
+              )
+          );
           const canFlagMod = Boolean(
-            !(Number(mod.compliance_tier || 0) >= 1 && Number(mod.compliance_tier || 0) <= 5) &&
-            (targetDbId || validLocalSha256) &&
-            !mod?.isVirtual &&
+            Number(mod.compliance_tier || 0) < 7 &&
+            (targetDbId || validLocalSha256 || hasFlavorIdentifier) &&
+            !mod?.name?.startsWith("LOCAL_SET_") &&
             !String(mod?.hash || "").startsWith("dev_sandbox_") &&
-            session &&
             !isBanned
           );
 
@@ -259,7 +273,10 @@ export function buildModDossierHeaderActions({
                   icon={t("icon_flag", "flag")}
                   tooltip={t("btn_flag", "Flag {Mod}")}
                   variant="warning"
-                  onClick={() => setShowFlagModal(true)}
+                  onClick={() => {
+                    if (onOpenFlagModal) onOpenFlagModal(null);
+                    else setShowFlagModal(true);
+                  }}
                 />
               )}
             </PanelHeaderGroup>

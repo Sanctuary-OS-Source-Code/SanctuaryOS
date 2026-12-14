@@ -8,6 +8,7 @@ import { useModalStore } from '../store/modalStore';
 import { FileVerificationSidePanel } from '../side-panels/ArchitectSidePanels';
 import ComplianceManualFlagSidePanel from '../side-panels/ComplianceManualFlagSidePanel';
 import { SharedMetadataEditorSidePanel } from '../side-panels/SharedMetadataEditorSidePanel';
+import { openSanctuaryCodex } from '../side-panels/SanctuaryCodexSidePanel';
 
 const ArchitectSupportTickets = React.lazy(() => import('../hub-components/ArchitectSupportTickets'));
 const WayfinderMasterSchemas = React.lazy(() => import('../hub-components/WayfinderMasterSchemas'));
@@ -69,6 +70,7 @@ export default function WayfinderHub({ onOpenMasonProfile }: { onOpenMasonProfil
     audit_logs: t("wf_tab_spoke_control", "Spoke Control"),
     spoke_setup: t("wf_tab_spoke_control", "Spoke Control"),
     spoke_sever: t("wf_tab_spoke_control", "Spoke Control"),
+    spoke_infractions: t("wf_tab_spoke_control", "Spoke Control"),
     forking_help: t("wf_tab_spoke_control", "Spoke Control"),
     donations: t("wf_tab_spoke_control", "Spoke Control"),
     keepers_support: t("wf_tab_spoke_control", "Spoke Control"),
@@ -94,6 +96,12 @@ export default function WayfinderHub({ onOpenMasonProfile }: { onOpenMasonProfil
         onTitleClick={() => setActiveTab("command_center")}
         hubActions={[
           {
+            id: "hub_guides_legal",
+            icon: t("icon_menu_book", "menu_book") || "menu_book",
+            label: t("codex_panel_title", "Guides & Legal") || "Guides & Legal",
+            onClick: () => openSanctuaryCodex()
+          },
+          {
             id: "hub_verify_hash",
             icon: t("icon_verified_user", "verified_user") || "verified_user",
             label: t("wf_hub_verify", "Verify Hash") || "Check Hash",
@@ -110,6 +118,13 @@ export default function WayfinderHub({ onOpenMasonProfile }: { onOpenMasonProfil
           hideMobilePills={true}
           footer={
             <>
+              <SidebarFooterButton
+                icon={t("icon_menu_book", "menu_book")}
+                label={t("codex_panel_title", "Guides & Legal")}
+                variant="glass"
+                className="w-full"
+                onClick={() => openSanctuaryCodex()}
+              />
               <SidebarFooterButton
                 icon={t("icon_verified_user", "verified_user")}
                 label={t("wf_hub_verify", "Verify Hash")}
@@ -136,7 +151,7 @@ export default function WayfinderHub({ onOpenMasonProfile }: { onOpenMasonProfil
           <VerticalTabButton id="malware_oversight" icon={t("icon_coronavirus", "coronavirus")} label={t("rating_malware", "Malware")} activeTab={activeTab === "oversight_reports" ? "malware_oversight" : activeTab} setTab={(id: string) => { setComplianceFilter('overview'); setActiveTab(id); }} />
           <VerticalTabButton id="reports" icon={t("icon_flag", "flag")} label={t("stat_bugs", "Reports")} activeTab={activeTab} setTab={setActiveTab} />
           <VerticalTabButton id="game_versions" icon={t("icon_settings", "settings")} label={t("tab_game_versions", "Management")} activeTab={activeTab} setTab={setActiveTab} />
-          <VerticalTabButton id="ide" icon={t("icon_data_object", "data_object")} label={t("wf_tab_spoke_control", "Spoke Control")} activeTab={["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "forking_help", "donations", "keepers_support"].includes(activeTab) ? "ide" : activeTab} setTab={setActiveTab} />
+          <VerticalTabButton id="ide" icon={t("icon_data_object", "data_object")} label={t("wf_tab_spoke_control", "Spoke Control")} activeTab={["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "spoke_infractions", "forking_help", "donations", "keepers_support"].includes(activeTab) ? "ide" : activeTab} setTab={setActiveTab} />
           <VerticalTabButton id="chameleons" icon={t("icon_palette", "palette")} label={t("wf_tab_spoke_aesthetics", "Spoke Aesthetics")} activeTab={activeTab} setTab={setActiveTab} />
         </HoverTabDrawer>
       </div>
@@ -201,29 +216,33 @@ export default function WayfinderHub({ onOpenMasonProfile }: { onOpenMasonProfil
               }}
             />
           )}
-          {["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "forking_help", "donations", "keepers_support"].includes(activeTab) && (
+          {["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "spoke_infractions", "forking_help", "donations", "keepers_support"].includes(activeTab) && (
             <WayfinderMasterSchemas
               initialTab={
                 activeTab === "audit_logs"
                   ? "audit_logs"
-                  : activeTab === "spoke_setup"
-                    ? "spoke_setup"
-                    : activeTab === "spoke_sever"
-                      ? "spoke_sever"
-                      : activeTab === "forking_help"
-                        ? "forking_help"
-                        : activeTab === "donations"
-                          ? "donations"
-                          : activeTab === "keepers_support"
-                            ? "keepers_support"
-                            : "overview"
+                  : activeTab === "schemas"
+                    ? "schemas"
+                    : activeTab === "spoke_setup"
+                      ? "spoke_setup"
+                      : activeTab === "spoke_sever"
+                        ? "spoke_sever"
+                        : activeTab === "spoke_infractions"
+                          ? "spoke_infractions"
+                          : activeTab === "forking_help"
+                            ? "forking_help"
+                            : activeTab === "donations"
+                              ? "donations"
+                              : activeTab === "keepers_support"
+                                ? "keepers_support"
+                                : "overview"
               }
             />
           )}
           {activeTab === "game_versions" && <GameManagementOversight />}
           {activeTab === "chameleons" && <WayfinderChameleons />}
         </Suspense>
-        {activeTab !== "command_center" && activeTab !== "wf_comms_title" && activeTab !== "identities" && activeTab !== "linker" && activeTab !== "compliance" && activeTab !== "malware_oversight" && activeTab !== "reports" && activeTab !== "oversight_reports" && activeTab !== "sanctuary_tickets" && activeTab !== "support_settings" && activeTab !== "game_versions" && !["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "forking_help", "donations", "keepers_support"].includes(activeTab) && activeTab !== "chameleons" && (
+        {activeTab !== "command_center" && activeTab !== "wf_comms_title" && activeTab !== "identities" && activeTab !== "linker" && activeTab !== "compliance" && activeTab !== "malware_oversight" && activeTab !== "reports" && activeTab !== "oversight_reports" && activeTab !== "sanctuary_tickets" && activeTab !== "support_settings" && activeTab !== "game_versions" && !["ide", "schemas", "audit_logs", "spoke_setup", "spoke_sever", "spoke_infractions", "forking_help", "donations", "keepers_support"].includes(activeTab) && activeTab !== "chameleons" && (
           <EmptyState icon={t("icon_construction", "construction")} title={t("wf_under_construction", "Section Under Construction")} className="col-span-full py-16" />
         )}
       </div>

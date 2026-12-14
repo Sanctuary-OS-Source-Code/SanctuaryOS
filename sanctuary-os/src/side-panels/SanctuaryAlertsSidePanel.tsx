@@ -23,6 +23,7 @@ import {
 } from "../components/universal/DispatchPollAndMeta";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { formatSanctuaryDate } from "../utils/dateUtils";
+import { formatCleanInfractionCardTitle } from "./SpokeInfractionDossierSidePanel";
 import {
   WAYFINDER_ALERT_CATEGORIES,
   copyKeeperTemplateToWayfinderPost,
@@ -343,6 +344,7 @@ export function SanctuaryAlertsSidePanel({
                   const authorName =
                     post.masons?.name || t("author_sanctuary_team", "Sanctuary Foundry");
                   const formattedDate = formatSanctuaryDate(post.created_at, dateFormat);
+                  const { cleanTitle, windowHint } = formatCleanInfractionCardTitle(post.title);
 
                   return (
                     <UniversalCard
@@ -357,8 +359,12 @@ export function SanctuaryAlertsSidePanel({
                             : t("icon_podcasts", "podcasts")
                           : undefined
                       }
-                      title={post.title}
-                      subtitle={`${t("by_author", "By")} ${authorName}`}
+                      title={cleanTitle || post.title}
+                      subtitle={
+                        windowHint
+                          ? `${t("by_author", "By")} ${authorName} • ${windowHint}`
+                          : `${t("by_author", "By")} ${authorName}`
+                      }
                       bannerTopLabel={`${t("by_author", "By")} ${authorName}`}
                       bannerTopRightLabel={formattedDate}
                       statusColor={
@@ -367,7 +373,7 @@ export function SanctuaryAlertsSidePanel({
                           : undefined
                       }
                       imageOverlay={
-                        <div className="absolute top-3 inset-x-3 flex flex-wrap gap-1.5 z-30 pointer-events-none">
+                        <div className="flex flex-wrap gap-1.5 pointer-events-none">
                           <span className={VAULT_CHIP_CLASS}>
                             <span
                               className={`material-symbols-outlined !text-[12px] shrink-0 ${

@@ -1,7 +1,6 @@
 import { useStore } from "../../store";
 import { isStandaloneFork, isStandaloneOrExternalActive } from "../../supabase";
 import {
-  SidePanelHeroCard,
   SidePanelTitleInput,
   UniversalGroup,
 } from "../../components/universal/UniversalLayout";
@@ -9,11 +8,15 @@ import {
   SidePanel,
   SidePanelFilterBar,
   ActionButton,
-  PanelHeaderGroup,
-  PanelHeaderButton,
   DashboardStatTile,
   VAULT_CHIP_CLASS,
 } from "../../shared";
+import { UniversalCard } from "../../components/universal/UniversalCard";
+import {
+  SettingsBannerOverlay,
+  SettingsPickerCard,
+  SettingsTelemetryBanner,
+} from "../shared";
 import {
   isNativeLocalPasskeySupported,
   maskEmailAddress,
@@ -95,56 +98,109 @@ export function CoreSecuritySidePanels({
         isOpen={activePanel === "email"}
         onClose={handleClosePanel}
         title={t("auth_email", "Update Email")}
-        subtitle={t("settings_auth_title", "Identity & Security")}
+        subtitle={t(
+          "auth_email_update_desc",
+          "Update the email address associated with your Sanctuary account."
+        )}
         icon={t("icon_mail", "mail")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[600px]"
-        headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_save", "save")}
-              tooltip={t("btn_update", "Update")}
-              disabled={
-                authLoading ||
-                !currentPasswordInput ||
-                (!emailInput.trim() && (isCurrentEmailBlinded || !blindEmailOnSave))
-              }
-              onClick={() => updateAuth("email")}
-            />
-          </PanelHeaderGroup>
-        }
+        widthClass="w-[90vw] md:w-[680px]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={
-              isCurrentEmailBlinded
-                ? t("icon_visibility_off", "visibility_off")
-                : t("icon_verified_user", "verified_user")
-            }
-            overline={
-              isCurrentEmailBlinded
-                ? t("auth_blind_email_active_badge", "Blinded Email Alias")
-                : t("auth_email_current_label", "Current Bound Email")
-            }
-            title={maskEmailAddress(session?.user?.email) || t("path_not_set", "Not Set")}
-            description={t(
-              "auth_email_update_desc",
-              "Update the email address associated with your Sanctuary account."
-            )}
-            variant={isCurrentEmailBlinded ? "success" : "accent"}
-          />
-
           <UniversalGroup
-            title={t("auth_email", "Update Email")}
-            icon={t("icon_mail", "mail")}
+            title={t("auth_email_privacy_mode_group", "Email Privacy Mode")}
+            icon={t("icon_shield", "shield")}
             headerAction={
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_shield", "shield")}
+              <span className={`${VAULT_CHIP_CLASS} font-mono no-text-case`}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    isCurrentEmailBlinded ? "text-[var(--success)]" : "text-[var(--accent)]"
+                  }`}
+                >
+                  {isCurrentEmailBlinded
+                    ? t("icon_visibility_off", "visibility_off")
+                    : t("icon_mail", "mail")}
                 </span>
-                <span>{t("auth_blind_email_badge", "Blinded Email Alias")}</span>
+                <span className="truncate max-w-[220px]">
+                  {maskEmailAddress(session?.user?.email) || t("path_not_set", "Not Set")}
+                </span>
               </span>
             }
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              <SettingsPickerCard
+                title={t("auth_blind_email_badge", "Blinded Email Alias")}
+                subtitle={t(
+                  "auth_blind_email_toggle_desc",
+                  "Deterministically derives a blinded alias on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission so no plaintext email is stored in the database."
+                )}
+                icon={t("icon_visibility_off", "visibility_off")}
+                isSelected={Boolean(blindEmailOnSave)}
+                tone="success"
+                chipLabel={t("settings_zero_pii_badge", "Zero-PII")}
+                rows={[
+                  {
+                    label: t("storage", "Server Record"),
+                    value: t("auth_blind_short", "Blinded"),
+                    tone: blindEmailOnSave ? "success" : "neutral",
+                  },
+                  {
+                    label: t("preview", "Preview"),
+                    value:
+                      blindEmailOnSave && blindEmailPreview
+                        ? maskEmailAddress(blindEmailPreview)
+                        : t("auth_pbkdf2_short", "PBKDF2"),
+                    mono: true,
+                  },
+                ]}
+                onClick={() => setBlindEmailOnSave(true)}
+              />
+
+              <SettingsPickerCard
+                title={t("auth_standard_email_mode_title", "Standard Email")}
+                subtitle={t(
+                  "auth_blind_email_plaintext_warn",
+                  "Standard Email Mode: Your plaintext email address will be stored on the authentication server to allow traditional password reset emails."
+                )}
+                icon={t("icon_mail", "mail")}
+                isSelected={!blindEmailOnSave}
+                tone="accent"
+                chipLabel={t("standard", "Standard")}
+                rows={[
+                  {
+                    label: t("storage", "Server Record"),
+                    value: t("email", "Address"),
+                    tone: !blindEmailOnSave ? "accent" : "neutral",
+                  },
+                  {
+                    label: t("recovery", "Reset Links"),
+                    value: t("enabled", "Enabled"),
+                  },
+                ]}
+                onClick={() => setBlindEmailOnSave(false)}
+              />
+            </div>
+
+            {blindEmailOnSave && (
+              <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[var(--warning)] flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="material-symbols-outlined !text-[15px]">
+                    {t("icon_warning", "warning")}
+                  </span>
+                </div>
+                <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                  {t(
+                    "auth_blind_email_no_recovery_warn",
+                    "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
+                  )}
+                </p>
+              </div>
+            )}
+          </UniversalGroup>
+
+          <UniversalGroup
+            title={t("auth_credentials_group", "Credentials & Verification")}
+            icon={t("icon_lock", "lock")}
           >
             <form
               onSubmit={(e) => {
@@ -153,77 +209,6 @@ export function CoreSecuritySidePanels({
               }}
               className="flex flex-col gap-3.5"
             >
-              <div
-                onClick={() => setBlindEmailOnSave((v: any) => !v)}
-                className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col gap-2.5 cursor-pointer transition-all"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <div className="w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_visibility_off", "visibility_off")}
-                      </span>
-                    </div>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-xs font-black text-[var(--text)]">
-                        {t("auth_blind_email_toggle_title", "Blinded Email Alias (No Plaintext Email Stored)")}
-                      </span>
-                      <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
-                        {t(
-                          "auth_blind_email_toggle_desc",
-                          "Deterministically derives a blinded alias on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission so no plaintext email is stored in the database."
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={blindEmailOnSave}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setBlindEmailOnSave((v: any) => !v);
-                    }}
-                    className={`sa-glass-toggle shrink-0 ${blindEmailOnSave ? "is-on" : ""}`}
-                  >
-                    <span className="sa-glass-toggle-thumb" />
-                  </button>
-                </div>
-
-                {blindEmailOnSave && blindEmailPreview && (
-                  <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                      {t("auth_blind_email_active_badge", "Blinded Email Alias")}
-                    </span>
-                    <span className="text-[11px] font-mono font-bold text-[var(--accent)] truncate">
-                      {maskEmailAddress(blindEmailPreview)}
-                    </span>
-                  </div>
-                )}
-
-                <div
-                  className={`pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-start gap-2 text-[11px] font-medium leading-relaxed ${blindEmailOnSave ? "text-[var(--warning)]" : "text-[var(--subtext)]"
-                    }`}
-                >
-                  <span className="material-symbols-outlined !text-[15px] shrink-0 mt-0.5">
-                    {blindEmailOnSave
-                      ? t("icon_warning", "warning")
-                      : t("icon_info", "info")}
-                  </span>
-                  <span>
-                    {blindEmailOnSave
-                      ? t(
-                        "auth_blind_email_no_recovery_warn",
-                        "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
-                      )
-                      : t(
-                        "auth_blind_email_plaintext_warn",
-                        "Standard Email Mode: Your plaintext email address will be stored on the authentication server to allow traditional password reset emails."
-                      )}
-                  </span>
-                </div>
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
@@ -239,7 +224,7 @@ export function CoreSecuritySidePanels({
                         ? maskEmailAddress(session.user.email)
                         : t("auth_email_placeholder", "name@example.com")
                     }
-                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                   />
                 </div>
 
@@ -253,31 +238,33 @@ export function CoreSecuritySidePanels({
                     onChange={(e) => setCurrentPasswordInput(e.target.value)}
                     placeholder={t("auth_current_password_ph", "Enter your current password to verify...")}
                     autoComplete="current-password"
-                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                   />
                 </div>
               </div>
 
-              <ActionButton
-                type="submit"
-                disabled={
-                  authLoading ||
-                  !currentPasswordInput ||
-                  (!emailInput.trim() && (isCurrentEmailBlinded || !blindEmailOnSave))
-                }
-                variant="glass"
-                icon={
-                  !emailInput.trim() && !isCurrentEmailBlinded && blindEmailOnSave
-                    ? t("icon_visibility_off", "visibility_off")
-                    : t("icon_save", "save")
-                }
-                label={
-                  !emailInput.trim() && !isCurrentEmailBlinded && blindEmailOnSave
-                    ? t("auth_blind_email_btn_convert", "Blind & Shred Server Email")
-                    : t("btn_update", "Update")
-                }
-                className="w-full"
-              />
+              <div className="flex items-center justify-end pt-1">
+                <ActionButton
+                  type="submit"
+                  disabled={
+                    authLoading ||
+                    !currentPasswordInput ||
+                    (!emailInput.trim() && (isCurrentEmailBlinded || !blindEmailOnSave))
+                  }
+                  variant="primary"
+                  icon={
+                    !emailInput.trim() && !isCurrentEmailBlinded && blindEmailOnSave
+                      ? t("icon_visibility_off", "visibility_off")
+                      : t("icon_check", "check")
+                  }
+                  label={
+                    !emailInput.trim() && !isCurrentEmailBlinded && blindEmailOnSave
+                      ? t("auth_blind_email_btn_convert", "Blind & Shred Server Email")
+                      : t("btn_update", "Update")
+                  }
+                  className="w-full sm:w-auto"
+                />
+              </div>
             </form>
           </UniversalGroup>
         </div>
@@ -288,48 +275,77 @@ export function CoreSecuritySidePanels({
         isOpen={activePanel === "password"}
         onClose={handleClosePanel}
         title={t("auth_password", "Update Password")}
-        subtitle={t("settings_auth_title", "Identity & Security")}
+        subtitle={t(
+          "auth_zk_password_active_desc",
+          "Passwords are stretched on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission and bcrypt-hashed by the server—your plaintext password is never transmitted."
+        )}
         icon={t("icon_key", "key")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[600px]"
-        headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_save", "save")}
-              tooltip={t("btn_update", "Update")}
-              disabled={authLoading || passwordInput.length < 8 || !confirmPasswordInput || !currentPasswordInput}
-              onClick={() => updateAuth("password")}
-            />
-          </PanelHeaderGroup>
-        }
+        widthClass="w-[90vw] md:w-[660px]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t("icon_lock", "lock")}
-            overline={t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt")}
-            title={t("auth_password", "Update Password")}
-            description={t(
-              "auth_zk_password_active_desc",
-              "Passwords are stretched on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission and bcrypt-hashed by the server—your plaintext password is never transmitted."
-            )}
-            variant="accent"
-          />
-
           <UniversalGroup
-            title={t("auth_password", "Update Password")}
-            icon={t("icon_key", "key")}
+            title={t("auth_sovereign_key_title", "256-Bit Sovereign Recovery Key")}
+            icon={t("icon_vpn_key", "vpn_key")}
             headerAction={
-              <button
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_enhanced_encryption", "enhanced_encryption")}
+                </span>
+                <span>{t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt")}</span>
+              </span>
+            }
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 flex-1">
+                {t(
+                  "auth_sovereign_key_helper_desc",
+                  "Optionally generate a cryptographic 256-bit recovery key directly into the password fields below and copy it to your clipboard."
+                )}
+              </p>
+              <ActionButton
                 type="button"
                 onClick={handleGenerateSovereignKey}
-                className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] cursor-pointer transition-all`}
-              >
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_vpn_key", "vpn_key")}
-                </span>
-                <span>{t("auth_sovereign_key_btn_generate", "Generate 256-Bit Key & Copy")}</span>
-              </button>
-            }
+                variant="glass"
+                icon={t("icon_vpn_key", "vpn_key")}
+                label={t("auth_sovereign_key_btn_generate", "Generate 256-Bit Key & Copy")}
+                className="w-full sm:w-auto shrink-0"
+              />
+            </div>
+
+            {generatedKeyPreview && (
+              <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex items-center justify-between gap-2.5 animate-in fade-in duration-200">
+                <div className="flex flex-col min-w-0 flex-1">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
+                    {t("auth_sovereign_key_title", "256-Bit Sovereign Recovery Key")}
+                  </span>
+                  <span className="text-xs font-mono font-bold no-text-case text-[var(--text)] truncate select-all">
+                    {generatedKeyPreview}
+                  </span>
+                </div>
+                <ActionButton
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(generatedKeyPreview);
+                    useStore
+                      .getState()
+                      .pushStatus(
+                        t("auto_copied_to_clipboard_45", "Copied to clipboard!"),
+                        "success"
+                      );
+                  }}
+                  variant="glass"
+                  icon={t("icon_content_copy", "content_copy")}
+                  label={t("btn_copy_key", "Copy Key")}
+                  className="!px-3 !py-1.5 !text-[10px] shrink-0"
+                />
+              </div>
+            )}
+          </UniversalGroup>
+
+          <UniversalGroup
+            title={t("auth_credentials_group", "Credentials & Verification")}
+            icon={t("icon_key", "key")}
           >
             <form
               onSubmit={(e) => {
@@ -338,35 +354,6 @@ export function CoreSecuritySidePanels({
               }}
               className="flex flex-col gap-3.5"
             >
-              {generatedKeyPreview && (
-                <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex items-center justify-between gap-2.5 animate-in fade-in duration-200">
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
-                      {t("auth_sovereign_key_title", "256-Bit Sovereign Recovery Key")}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-[var(--text)] truncate select-all">
-                      {generatedKeyPreview}
-                    </span>
-                  </div>
-                  <ActionButton
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(generatedKeyPreview);
-                      useStore
-                        .getState()
-                        .pushStatus(
-                          t("auto_copied_to_clipboard_45", "Copied to clipboard!"),
-                          "success"
-                        );
-                    }}
-                    variant="glass"
-                    icon={t("icon_content_copy", "content_copy")}
-                    label={t("btn_copy_key", "Copy Key")}
-                    className="!px-3 !py-1.5 !text-[10px] shrink-0"
-                  />
-                </div>
-              )}
-
               <div className="flex flex-col gap-1.5">
                 <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
                   {t("auth_current_password_label", "Current Password (Required)")}
@@ -378,7 +365,7 @@ export function CoreSecuritySidePanels({
                   placeholder={t("auth_current_password_ph", "Enter your current password to verify...")}
                   autoComplete="current-password"
                   autoFocus
-                  className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                  className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                 />
               </div>
 
@@ -399,7 +386,7 @@ export function CoreSecuritySidePanels({
                     placeholder="••••••••••••"
                     autoComplete="new-password"
                     minLength={8}
-                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                   />
                 </div>
 
@@ -414,19 +401,21 @@ export function CoreSecuritySidePanels({
                     placeholder={t("auth_confirm_new_password_ph", "Re-enter new password...")}
                     autoComplete="new-password"
                     minLength={8}
-                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                   />
                 </div>
               </div>
 
-              <ActionButton
-                type="submit"
-                disabled={authLoading || passwordInput.length < 8 || !confirmPasswordInput || !currentPasswordInput}
-                variant="glass"
-                icon={t("icon_save", "save")}
-                label={t("btn_update", "Update")}
-                className="w-full"
-              />
+              <div className="flex items-center justify-end pt-1">
+                <ActionButton
+                  type="submit"
+                  disabled={authLoading || passwordInput.length < 8 || !confirmPasswordInput || !currentPasswordInput}
+                  variant="primary"
+                  icon={t("icon_check", "check")}
+                  label={t("btn_update", "Update")}
+                  className="w-full sm:w-auto"
+                />
+              </div>
             </form>
           </UniversalGroup>
         </div>
@@ -437,75 +426,95 @@ export function CoreSecuritySidePanels({
         isOpen={activePanel === "system_id"}
         onClose={handleClosePanel}
         title={t("auth_user_id", "System ID")}
-        subtitle={t("settings_auth_title", "Identity & Security")}
+        subtitle={t(
+          "auth_user_id_desc",
+          "Your permanent system identifier on the Sanctuary Network."
+        )}
         icon={t("icon_badge", "badge")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[580px]"
-        headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_content_copy", "content_copy")}
-              tooltip={t("btn_copy", "Copy")}
-              onClick={handleCopySystemId}
-            />
-          </PanelHeaderGroup>
-        }
+        widthClass="w-[90vw] md:w-[680px]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t("icon_fingerprint", "fingerprint")}
-            overline={t("auth_user_id_card_badge", "Verified Account Identifier")}
-            title={t("auth_user_id", "System ID")}
-            description={t("auth_user_id_desc", "Your permanent system identifier on the Sanctuary Network.")}
-            variant="accent"
-          />
-
-          <SidePanelTitleInput
-            readOnly
-            value={session?.user?.id || ""}
-            label={t("auth_user_id", "System ID")}
-            icon={t("icon_fingerprint", "fingerprint")}
-          />
-
           <UniversalGroup
-            title={t("auth_user_id_info_title", "How Your System ID Works")}
-            icon={t("icon_info", "info")}
+            title={t("auth_user_id_card_badge", "Verified Account Identifier")}
+            icon={t("icon_fingerprint", "fingerprint")}
           >
-            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-              {t(
-                "auth_user_id_info_desc",
-                "Your System ID uniquely identifies your Sanctuary account across support tickets, cloud backups, and supporter pass verification without exposing your personal email."
-              )}
-            </p>
-            <ActionButton
-              onClick={handleCopySystemId}
-              variant="glass"
-              icon={t("icon_content_copy", "content_copy")}
-              label={t("btn_copy", "Copy")}
-              className="w-full"
-            />
-          </UniversalGroup>
-
-          {session?.user?.id && (
-            <UniversalGroup
-              title={t("spoke_relink_token_title", "Spoke Relink Token (Cut-the-Cord Proof)")}
-              icon={t("icon_verified_user", "verified_user")}
-            >
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                {t(
-                  "spoke_relink_token_desc",
-                  "Pairs your System ID with a domain-separated SHA-256 claim secret (SRK1.<uuid>.<secret>) containing zero PII. If a Spoke ever cuts the cord into a Standalone Fork, paste this token to cryptographically reclaim your {Citizen} profile, {Mason} studio, and {Blueprints} without username hijacking."
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              <UniversalCard
+                layout="vertical-compact"
+                title={t("auth_user_id", "System ID")}
+                subtitle={t(
+                  "auth_user_id_info_desc",
+                  "Your System ID uniquely identifies your Sanctuary account across support tickets, cloud backups, and supporter pass verification without exposing your personal email."
                 )}
-              </p>
-              <ActionButton
-                onClick={handleCopyRelinkToken}
-                variant="glass"
-                icon={t("icon_vpn_key", "vpn_key")}
-                label={t("btn_copy_spoke_relink_token", "Copy Spoke Relink Token")}
-                className="w-full"
+                onClick={handleCopySystemId}
+                customIcon={
+                  <SettingsTelemetryBanner
+                    compact={true}
+                    icon={t("icon_fingerprint", "fingerprint")}
+                    tone="accent"
+                    rows={[
+                      {
+                        label: "UUID",
+                        value: session?.user?.id || "—",
+                        mono: true,
+                        tone: "accent",
+                      },
+                      {
+                        label: t("action", "Click Card"),
+                        value: t("btn_copy", "Copy"),
+                      },
+                    ]}
+                  />
+                }
+                imageOverlay={
+                  <SettingsBannerOverlay
+                    tone="accent"
+                    statusIcon={t("icon_content_copy", "content_copy")}
+                    statusLabel={t("btn_copy", "Copy")}
+                  />
+                }
               />
-            </UniversalGroup>
-          )}
+
+              {session?.user?.id && (
+                <UniversalCard
+                  layout="vertical-compact"
+                  title={t("spoke_relink_token_title", "Spoke Relink Token (Cut-the-Cord Proof)")}
+                  subtitle={t(
+                    "spoke_relink_token_desc",
+                    "Pairs your System ID with a domain-separated SHA-256 claim secret (SRK1.<uuid>.<secret>) containing zero PII. If a Spoke ever cuts the cord into a Standalone Fork, paste this token to cryptographically reclaim your {Citizen} profile, {Mason} studio, and {Blueprints} without username hijacking."
+                  )}
+                  onClick={handleCopyRelinkToken}
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      compact={true}
+                      icon={t("icon_verified_user", "verified_user")}
+                      tone="success"
+                      rows={[
+                        {
+                          label: t("format", "Format"),
+                          value: "SRK1.<uuid>.<secret>",
+                          mono: true,
+                          tone: "success",
+                        },
+                        {
+                          label: t("action", "Click Card"),
+                          value: t("btn_copy", "Copy"),
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone="success"
+                      statusIcon={t("icon_vpn_key", "vpn_key")}
+                      statusLabel={t("settings_zero_pii_badge", "Zero-PII")}
+                    />
+                  }
+                />
+              )}
+            </div>
+          </UniversalGroup>
 
           {(isStandaloneOrExternalActive() || (isStandaloneFork && session?.user?.id)) && (
             <UniversalGroup
@@ -525,18 +534,20 @@ export function CoreSecuritySidePanels({
                 label={t("spoke_relink_token_label", "Spoke Relink Token")}
                 icon={t("icon_vpn_key", "vpn_key")}
               />
-              <ActionButton
-                onClick={handleClaimLegacySpokeProfile}
-                disabled={claimingRelink || !relinkTokenInput.trim()}
-                variant="accent"
-                icon={t("icon_verified", "verified")}
-                label={
-                  claimingRelink
-                    ? t("loading", "Loading...")
-                    : t("btn_claim_legacy_profile", "Verify & Relink Profile")
-                }
-                className="w-full"
-              />
+              <div className="flex items-center justify-end pt-1">
+                <ActionButton
+                  onClick={handleClaimLegacySpokeProfile}
+                  disabled={claimingRelink || !relinkTokenInput.trim()}
+                  variant="primary"
+                  icon={t("icon_verified", "verified")}
+                  label={
+                    claimingRelink
+                      ? t("loading", "Loading...")
+                      : t("btn_claim_legacy_profile", "Verify & Relink Profile")
+                  }
+                  className="w-full sm:w-auto"
+                />
+              </div>
             </UniversalGroup>
           )}
         </div>
@@ -547,46 +558,22 @@ export function CoreSecuritySidePanels({
         isOpen={activePanel === "2fa"}
         onClose={handleClosePanel}
         title={t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")}
-        subtitle={t("auth_passkey_2fa_subtitle", "Manage FIDO2 Passkeys and Authenticator Apps")}
+        subtitle={
+          isElevatedRole
+            ? t(
+                "auth_passkey_policy_elevated_desc",
+                "Verified {Masons}, Architects, Oversight, Wayfinders, and Keepers must maintain at least one active FIDO2 Passkey to access elevated hubs."
+              )
+            : t(
+                "auth_passkey_2fa_subtitle",
+                "Manage FIDO2 Passkeys and Authenticator Apps"
+              )
+        }
         icon={t("icon_passkey", "passkey")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[680px]"
+        widthClass="w-[90vw] md:w-[700px]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={
-              passkeys.length > 0
-                ? t("icon_passkey", "passkey")
-                : factors.length > 0
-                  ? t("icon_verified_user", "verified_user")
-                  : t("icon_shield", "shield")
-            }
-            overline={
-              passkeys.length > 0
-                ? t("auth_passkey_status_active", "FIDO2 Passkey Protection Active")
-                : factors.length > 0
-                  ? t("auth_2fa_status_enabled", "Two-Factor Protection Active")
-                  : t("auth_2fa_status_disabled", "Two-Factor Protection Inactive")
-            }
-            title={t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")}
-            description={
-              isElevatedRole
-                ? t("auth_passkey_policy_elevated_desc", "Verified {Masons}, Architects, Oversight, Wayfinders, and Keepers must maintain at least one active FIDO2 Passkey to access elevated hubs.")
-                : t(
-                  "auth_passkey_policy_citizen_desc",
-                  "Passkeys are optional for standard accounts, but strongly recommended for phishing-resistant security."
-                )
-            }
-            badge={`${factors.length}`}
-            variant={
-              passkeys.length > 0
-                ? "success"
-                : isElevatedRole
-                  ? "warning"
-                  : "accent"
-            }
-          />
-
           {loading2FA ? (
             <div className="glass-panel rounded-2xl p-6 text-center text-[var(--subtext)] font-black tracking-widest text-xs border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
               {t("status_loading_security", "Loading Security Status...")}
@@ -1204,9 +1191,16 @@ export function CoreSecuritySidePanels({
                   </span>
                 }
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* 1. Require 2FA / Passkey on Sign-In */}
-                  <div
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <UniversalCard
+                    layout="vertical-compact"
+                    isActive={Boolean(factors.length > 0 && citizenPolicy.enforceLoginMfa)}
+                    isDisabled={factors.length === 0 || savingPolicy}
+                    title={t("auth_policy_login_mfa_title", "Require 2FA / Passkey on Sign-In")}
+                    subtitle={t(
+                      "auth_policy_login_mfa_desc",
+                      "Block password-only logins; require FIDO2 Passkey or 2FA verification on every new sign-in."
+                    )}
                     onClick={() => {
                       if (factors.length > 0 && !savingPolicy) {
                         handleToggleCitizenPolicy(
@@ -1215,52 +1209,69 @@ export function CoreSecuritySidePanels({
                         );
                       }
                     }}
-                    className={`glass-panel rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 border transition-all ${factors.length === 0
-                      ? "opacity-60 cursor-not-allowed border-[color-mix(in_srgb,var(--text)_8%,transparent)]"
-                      : "cursor-pointer border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
-                      }`}
-                  >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {t("icon_login", "login")}
-                          </span>
-                        </div>
-                        <span className="text-xs font-black text-[var(--text)] leading-snug">
-                          {t("auth_policy_login_mfa_title", "Require 2FA / Passkey on Sign-In")}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        disabled={factors.length === 0 || savingPolicy}
-                        aria-checked={factors.length > 0 && citizenPolicy.enforceLoginMfa}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (factors.length > 0 && !savingPolicy) {
-                            handleToggleCitizenPolicy(
-                              "enforceLoginMfa",
-                              !citizenPolicy.enforceLoginMfa
-                            );
-                          }
-                        }}
-                        className={`sa-glass-toggle shrink-0 ${factors.length > 0 && citizenPolicy.enforceLoginMfa ? "is-on" : ""
-                          }`}
-                      >
-                        <span className="sa-glass-toggle-thumb" />
-                      </button>
-                    </div>
-                    <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
-                      {t(
-                        "auth_policy_login_mfa_desc",
-                        "Block password-only logins; require FIDO2 Passkey or 2FA verification on every new sign-in."
-                      )}
-                    </p>
-                  </div>
+                    customIcon={
+                      <SettingsTelemetryBanner
+                        compact={true}
+                        icon={t("icon_login", "login")}
+                        tone={
+                          factors.length > 0 && citizenPolicy.enforceLoginMfa
+                            ? "success"
+                            : "neutral"
+                        }
+                        tileValue={
+                          factors.length > 0 && citizenPolicy.enforceLoginMfa
+                            ? t("on", "ON")
+                            : t("off", "OFF")
+                        }
+                        rows={[
+                          {
+                            label: t("trigger", "Trigger"),
+                            value: t("btn_sign_in", "Sign In"),
+                          },
+                          {
+                            label: t("status", "Status"),
+                            value:
+                              factors.length > 0 && citizenPolicy.enforceLoginMfa
+                                ? t("enabled", "Enabled")
+                                : t("disabled", "Disabled"),
+                            tone:
+                              factors.length > 0 && citizenPolicy.enforceLoginMfa
+                                ? "success"
+                                : "neutral",
+                          },
+                        ]}
+                      />
+                    }
+                    imageOverlay={
+                      <SettingsBannerOverlay
+                        tone={
+                          factors.length > 0 && citizenPolicy.enforceLoginMfa
+                            ? "success"
+                            : "neutral"
+                        }
+                        statusIcon={t("icon_login", "login")}
+                        statusLabel={
+                          factors.length > 0 && citizenPolicy.enforceLoginMfa
+                            ? t("enabled", "Enabled")
+                            : t("disabled", "Disabled")
+                        }
+                        toggleChecked={Boolean(
+                          factors.length > 0 && citizenPolicy.enforceLoginMfa
+                        )}
+                        toggleDisabled={factors.length === 0 || savingPolicy}
+                      />
+                    }
+                  />
 
-                  {/* 2. Per-Session FIDO2 Lockdown (Full Account Gate) */}
-                  <div
+                  <UniversalCard
+                    layout="vertical-compact"
+                    isActive={Boolean(passkeys.length > 0 && citizenPolicy.enforceSessionLock)}
+                    isDisabled={passkeys.length === 0 || savingPolicy}
+                    title={t("auth_policy_session_lock_title", "Per-Session FIDO2 Lockdown")}
+                    subtitle={t(
+                      "auth_policy_session_lock_desc",
+                      "Lock your entire account like an Elevated Hub—requiring a live FIDO2 Passkey or Companion Handshake on every session launch."
+                    )}
                     onClick={() => {
                       if (passkeys.length > 0 && !savingPolicy) {
                         handleToggleCitizenPolicy(
@@ -1269,51 +1280,59 @@ export function CoreSecuritySidePanels({
                         );
                       }
                     }}
-                    className={`glass-panel rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 border transition-all ${passkeys.length === 0
-                      ? "opacity-60 cursor-not-allowed border-[color-mix(in_srgb,var(--text)_8%,transparent)]"
-                      : "cursor-pointer border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
-                      }`}
-                  >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {t("icon_lock", "lock")}
-                          </span>
-                        </div>
-                        <span className="text-xs font-black text-[var(--text)] leading-snug">
-                          {t("auth_policy_session_lock_title", "Per-Session FIDO2 Lockdown")}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        disabled={passkeys.length === 0 || savingPolicy}
-                        aria-checked={passkeys.length > 0 && citizenPolicy.enforceSessionLock}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (passkeys.length > 0 && !savingPolicy) {
-                            handleToggleCitizenPolicy(
-                              "enforceSessionLock",
-                              !citizenPolicy.enforceSessionLock
-                            );
-                          }
-                        }}
-                        className={`sa-glass-toggle shrink-0 ${passkeys.length > 0 && citizenPolicy.enforceSessionLock
-                          ? "is-on"
-                          : ""
-                          }`}
-                      >
-                        <span className="sa-glass-toggle-thumb" />
-                      </button>
-                    </div>
-                    <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
-                      {t(
-                        "auth_policy_session_lock_desc",
-                        "Lock your entire account like an Elevated Hub—requiring a live FIDO2 Passkey or Companion Handshake on every session launch."
-                      )}
-                    </p>
-                  </div>
+                    customIcon={
+                      <SettingsTelemetryBanner
+                        compact={true}
+                        icon={t("icon_lock", "lock")}
+                        tone={
+                          passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                            ? "success"
+                            : "neutral"
+                        }
+                        tileValue={
+                          passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                            ? t("on", "ON")
+                            : t("off", "OFF")
+                        }
+                        rows={[
+                          {
+                            label: t("trigger", "Trigger"),
+                            value: t("auth_passkey_fido2_short", "FIDO2"),
+                          },
+                          {
+                            label: t("status", "Status"),
+                            value:
+                              passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                                ? t("enabled", "Enabled")
+                                : t("disabled", "Disabled"),
+                            tone:
+                              passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                                ? "success"
+                                : "neutral",
+                          },
+                        ]}
+                      />
+                    }
+                    imageOverlay={
+                      <SettingsBannerOverlay
+                        tone={
+                          passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                            ? "success"
+                            : "neutral"
+                        }
+                        statusIcon={t("icon_lock", "lock")}
+                        statusLabel={
+                          passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                            ? t("enabled", "Enabled")
+                            : t("disabled", "Disabled")
+                        }
+                        toggleChecked={Boolean(
+                          passkeys.length > 0 && citizenPolicy.enforceSessionLock
+                        )}
+                        toggleDisabled={passkeys.length === 0 || savingPolicy}
+                      />
+                    }
+                  />
                 </div>
               </UniversalGroup>
             </>

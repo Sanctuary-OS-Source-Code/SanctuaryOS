@@ -24,11 +24,15 @@ import {
   EmptyState,
   VAULT_CHIP_CLASS,
 } from "../shared";
-import { CommandScreenSectionHeading } from "./SharedCommandScreenLayout";
+import {
+  CommandScreenBody,
+  CommandScreenMain,
+  CommandScreenQuickLink,
+  CommandScreenSectionHeading,
+  CommandScreenSidebar,
+} from "./SharedCommandScreenLayout";
 import {
   ElevatedHubLayout,
-  HubOverviewLanding,
-  HubOverviewSection,
 } from "../components/layouts/ElevatedHubLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
@@ -61,9 +65,15 @@ import { AuditLogViewer } from "../side-panels/SAAuditLogViewer";
 import { isCoreOnlyAuditRow, logArchitectAction } from "../lib/audit";
 import WayfinderKeeperTickets from "./WayfinderKeeperTickets";
 import { postDevCoreAssetSync } from "../utils/devAssetSync";
+import {
+  acknowledgeWayfinderSpokeInfraction,
+  fetchSpokeComplianceInfractions,
+  type SpokeComplianceInfraction,
+} from "../utils/spokeInfractionsClient";
 
 import { useWayfinderOverviewCards } from "./wayfinder-schemas/useWayfinderOverviewCards";
 import { WayfinderSchemasSidePanels } from "./wayfinder-schemas/WayfinderSchemasSidePanels";
+import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
 export default function WayfinderMasterSchemas({
   initialTab = "overview",
 }: {
@@ -82,12 +92,14 @@ export default function WayfinderMasterSchemas({
   const resolveInitialTab = (tab: string) => {
     if (tab === "audit_logs") return "audit_logs";
     if (tab === "keepers_support") return "keepers_support";
-    if (tab === "guides_legal" || tab === "forking_help") return "guides_legal";
+    if (tab === "schemas") return "schemas";
     if (
       tab === "spoke_setup" ||
       tab === "spoke_sever" ||
+      tab === "spoke_infractions" ||
       tab === "donations" ||
-      tab === "schemas"
+      tab === "guides_legal" ||
+      tab === "forking_help"
     ) {
       return "spoke_setup";
     }
@@ -96,25 +108,32 @@ export default function WayfinderMasterSchemas({
 
   const [activeTab, setActiveTab] = useState<string>(() => resolveInitialTab(initialTab));
   const [searchQuery, setSearchQuery] = useState("");
-  const [spokeSectionFilter, setSpokeSectionFilter] = useState<"all" | "spoke_ops" | "schemas">(
-    "all"
-  );
 
-  // Active Spoke Operation SidePanel ("setup" | "sever" | "forking" | "donations" | null)
+  // Active Spoke Operation SidePanel ("setup" | "infractions" | "forking" | "donations" | null)
   const [activeSpokePanel, setActiveSpokePanel] = useState<
-    "setup" | "sever" | "forking" | "donations" | null
+    "setup" | "sever" | "infractions" | "forking" | "donations" | null
   >(() => {
-    if (initialTab === "spoke_sever") return "sever";
+    if (initialTab === "spoke_sever") return "setup";
+    if (initialTab === "spoke_infractions") return "infractions";
     if (initialTab === "forking_help") return "forking";
     if (initialTab === "donations" && canManageSpokeDonations) return "donations";
     return null;
   });
+  const [isSeverPanelOpen, setIsSeverPanelOpen] = useState<boolean>(
+    () => initialTab === "spoke_sever"
+  );
 
   useEffect(() => {
     if (!initialTab) return;
     setActiveTab(resolveInitialTab(initialTab));
-    if (initialTab === "spoke_sever") setActiveSpokePanel("sever");
-    else if (initialTab === "forking_help") setActiveSpokePanel("forking");
+    if (initialTab === "spoke_sever") {
+      setActiveSpokePanel("setup");
+      setIsSeverPanelOpen(true);
+    } else if (initialTab === "spoke_infractions") setActiveSpokePanel("infractions");
+    else if (initialTab === "forking_help")
+      openSanctuaryCodex({ domain: "guides", doc: "forking" });
+    else if (initialTab === "guides_legal")
+      openSanctuaryCodex();
     else if (initialTab === "donations" && canManageSpokeDonations) setActiveSpokePanel("donations");
   }, [initialTab, canManageSpokeDonations]);
 
@@ -176,7 +195,7 @@ export default function WayfinderMasterSchemas({
   const [auditTimeRange, setAuditTimeRange] = useState("ALL");
   const openAuditRetentionRef = useRef<(() => void) | null>(null);
   const [auditLogsCount, setAuditLogsCount] = useState<number>(0);
-  const [overviewAuditLogs, setOverviewAuditLogs] = useState<any[]>([]);
+  const [, setOverviewAuditLogs] = useState<any[]>([]);
 
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
   const [isCreateSupportOpen, setIsCreateSupportOpen] = useState(false);
@@ -185,6 +204,9 @@ export default function WayfinderMasterSchemas({
   >("all");
   const [ticketsCount, setTicketsCount] = useState<number>(0);
   const [overviewTickets, setOverviewTickets] = useState<any[]>([]);
+  const [spokeInfractions, setSpokeInfractions] = useState<SpokeComplianceInfraction[]>([]);
+  const [loadingInfractions, setLoadingInfractions] = useState<boolean>(false);
+  const [acknowledgingInfractionId, setAcknowledgingInfractionId] = useState<string | null>(null);
   const [syncedPartnersMd, setSyncedPartnersMd] = useState<string>(
     PARTNERS_AGREEMENT_MD
   );
@@ -459,6 +481,65 @@ export default function WayfinderMasterSchemas({
   useEffect(() => {
     loadDonationConfig();
   }, [activeWorkspaceId, activeWs?.schema_id]);
+
+  const loadSpokeInfractions = async () => {
+    const spokeId = String(
+      activeWs?.id || activeWs?.game_id || activeWs?.schema_id || activeWorkspaceId || ""
+    ).trim();
+    if (!spokeId || spokeId === "default_workspace") {
+      setSpokeInfractions([]);
+      return;
+    }
+    setLoadingInfractions(true);
+    try {
+      const res = await fetchSpokeComplianceInfractions({ spokeId });
+      setSpokeInfractions(Array.isArray(res.infractions) ? res.infractions : []);
+    } catch {
+      // Non-fatal in standalone/offline mode
+    } finally {
+      setLoadingInfractions(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSpokeInfractions();
+  }, [activeWorkspaceId, activeWs?.id, activeWs?.schema_id, session?.user?.id]);
+
+  useEffect(() => {
+    if (activeSpokePanel === "infractions") {
+      void loadSpokeInfractions();
+    }
+  }, [activeSpokePanel]);
+
+  const handleAcknowledgeSpokeInfraction = async (
+    infraction: SpokeComplianceInfraction,
+    note?: string
+  ) => {
+    setAcknowledgingInfractionId(infraction.id);
+    try {
+      await acknowledgeWayfinderSpokeInfraction({
+        infraction_id: infraction.id,
+        acknowledgment_note: (note || "").trim(),
+        spoke_id: infraction.spoke_id,
+      });
+      pushStatus(
+        t(
+          "wayfinder_infraction_acknowledged_toast",
+          "Compliance infraction acknowledged and logged to Keepers Core."
+        ),
+        "success"
+      );
+      await loadSpokeInfractions();
+    } catch (err: any) {
+      pushStatus(
+        err?.message ||
+          t("wayfinder_infraction_ack_failed", "Failed to acknowledge infraction."),
+        "error"
+      );
+    } finally {
+      setAcknowledgingInfractionId(null);
+    }
+  };
 
   const handleCopyUplinkBundle = () => {
     const payload = {
@@ -900,6 +981,7 @@ export default function WayfinderMasterSchemas({
       );
       setConfirmSever(false);
       setSeverConfirmText("");
+      setIsSeverPanelOpen(false);
       setActiveSpokePanel(null);
     } catch (err: any) {
       pushStatus(err.message, "error");
@@ -1114,105 +1196,12 @@ export default function WayfinderMasterSchemas({
     }
   };
 
-  const spokeAndSchemaCount = (canManageSpokeDonations ? 3 : 2) + (schemaFiles?.length || 0);
-  const guidesAndLegalCount = 4;
-  const totalOverviewItems =
-    spokeAndSchemaCount + guidesAndLegalCount + ticketsCount;
+  const spokeNodeTabCount = canManageSpokeDonations ? 4 : 3;
+  const schemasCount = schemaFiles?.length || 0;
 
-  // 5 Top StatTileCarousel Tabs — every single tile has a live number value & zero horizontal overflow
-  const tabs = [
-    {
-      id: "overview",
-      label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: String(totalOverviewItems),
-    },
-    {
-      id: "spoke_setup",
-      label: t("wf_tab_spoke_schemas", "Spoke & Schemas"),
-      icon: t("icon_settings_ethernet", "settings_ethernet"),
-      number: String(spokeAndSchemaCount),
-    },
-    {
-      id: "guides_legal",
-      label: t("wf_tab_guides_legal", "Guides & Legal"),
-      icon: t("icon_menu_book", "menu_book"),
-      number: String(guidesAndLegalCount),
-    },
-    {
-      id: "audit_logs",
-      label: t("audit_logs", "Audit Logs"),
-      icon: t("icon_history", "history"),
-      number: String(auditLogsCount),
-    },
-    {
-      id: "keepers_support",
-      label: t("wf_tab_keepers_support", "Keepers Support"),
-      icon: t("icon_admin_panel_settings", "admin_panel_settings"),
-      number: String(ticketsCount),
-    },
-  ];
-
-  const auditFilterOptions = [
-    { id: "ALL", label: t("all_logs", "All Logs") },
-    { id: "MALWARE", label: t("filter_malware_edits", "Malware Edits") },
-    { id: "mods", label: t("term_mods", "{Mods}") },
-    { id: "profiles", label: t("tab_identities", "Identity") },
-    { id: "sanctuary_tickets", label: t("support_tickets", "Support Tickets") },
-    { id: "nexus_assets", label: t("tab_nexus", "{Nexus}") },
-  ];
-
-  // --- UniversalCards for Spoke Operations & Master Schemas ---
-
-  const {
-    renderSpokeSetupCard,
-    renderSpokeSeverCard,
-    renderForkingHelpCard,
-    renderDonationsCard,
-    renderSqlSchemasCard,
-    renderPartnersAgreementCard,
-    renderComplianceProtocolCard,
-    renderSchemaFileCard,
-    renderOverviewTicketCard,
-  } = useWayfinderOverviewCards({
-    t,
-    td,
-    activeWorkspaceId,
-    activeWs,
-    setActiveSpokePanel,
-    uplinkUrl,
-    processor,
-    donationUrl,
-    setForkTab,
-    setIsCovenantPanelOpen,
-    setCovenantDocTab,
-    stableVersion,
-    setSelectedTicket,
-    syncedForkingSchema,
-    renamingFile,
-    setRenamingFile,
-    renameInput,
-    setRenameInput,
-    renameExt,
-    setRenameExt,
-    deleteConfirmPath,
-    setDeleteConfirmPath,
-    openFiles,
-    openFile,
-    handleDeleteFile: handleDeleteSchemaFile,
-    handleRenameSubmit,
-    handleCopyUplinkBundle,
-    handleCopySpokeSql,
-    handleQuickSetSchemaSlot,
-    onOpenSchemaChannelsPanel: () => setIsSchemaChannelsPanelOpen(true),
-  });
-
-  // Filtered items for Spoke & Setup tab
+  // Filtered items for Spoke Node & Master Schemas tabs
   const qLower = searchQuery.toLowerCase().trim();
   const matchesQuery = (text: string) => !qLower || text.toLowerCase().includes(qLower);
-
-  const showSpokeOps = spokeSectionFilter === "all" || spokeSectionFilter === "spoke_ops";
-  const showSchemas = spokeSectionFilter === "all" || spokeSectionFilter === "schemas";
 
   const slotSortWeight = (sf: any) => {
     const slot = normalizeSchemaSlot(sf?.schema_slot);
@@ -1321,25 +1310,119 @@ export default function WayfinderMasterSchemas({
     return s === "open" || s === "new" || s === "escalated" || s === "pending";
   });
 
-  const securityAuditLogs = overviewAuditLogs.filter((log) => {
-    const a = String(log.action || "").toLowerCase();
-    return (
-      a.includes("sever") ||
-      a.includes("malware") ||
-      a.includes("ban") ||
-      a.includes("delete") ||
-      a.includes("revoke")
-    );
-  });
-
+  const activeSpokeInfractions = spokeInfractions.filter((i) => i.status !== "resolved");
   const missingDonationLink = canManageSpokeDonations && !donationUrl.trim();
   const missingSpokeUplink = !activeWs?.supabase_url && !uplinkUrl.trim();
-  const hasAnyAnomalies =
-    missingDonationLink ||
-    missingSpokeUplink ||
-    schemaAnomalies.length > 0 ||
-    openOrEscalatedTickets.length > 0 ||
-    securityAuditLogs.length > 0;
+  const activeIssueCount =
+    activeSpokeInfractions.length +
+    (missingSpokeUplink ? 1 : 0) +
+    (missingDonationLink ? 1 : 0) +
+    schemaAnomalies.length +
+    openOrEscalatedTickets.length;
+  const hasAnyAnomalies = activeIssueCount > 0;
+
+  const auditFilterOptions = [
+    { id: "ALL", label: t("all_logs", "All Logs") },
+    { id: "CAT_UPDATE", label: t("audit_filter_updates", "Updates & Edits") },
+    { id: "CAT_CREATE", label: t("audit_filter_creates", "Creations & Uploads") },
+    { id: "CAT_SECURITY", label: t("audit_filter_security", "Security & DEFCON") },
+    { id: "CAT_DELETE", label: t("audit_filter_deletes", "Removals & Purges") },
+    { id: "system_broadcasts", label: t("term_dispatches", "{Dispatches}") },
+    { id: "mods", label: t("term_mods", "{Mods}") },
+    { id: "profiles", label: t("tab_identities", "Identity") },
+    { id: "sanctuary_tickets", label: t("support_tickets", "Support Tickets") },
+    { id: "nexus_assets", label: t("tab_nexus", "{Nexus}") },
+  ];
+
+  const {
+    renderSpokeSetupCard,
+    renderSpokeSeverCard,
+    renderSpokeInfractionsCard,
+    renderDonationsCard,
+    renderSchemaFileCard,
+    renderOverviewTicketCard,
+  } = useWayfinderOverviewCards({
+    t,
+    td,
+    activeWorkspaceId,
+    activeWs,
+    setActiveSpokePanel,
+    uplinkUrl,
+    processor,
+    donationUrl,
+    setForkTab,
+    setIsCovenantPanelOpen,
+    setCovenantDocTab,
+    stableVersion,
+    setSelectedTicket,
+    syncedForkingSchema,
+    renamingFile,
+    setRenamingFile,
+    renameInput,
+    setRenameInput,
+    renameExt,
+    setRenameExt,
+    deleteConfirmPath,
+    setDeleteConfirmPath,
+    openFiles,
+    openFile,
+    handleDeleteFile: handleDeleteSchemaFile,
+    handleRenameSubmit,
+    handleCopyUplinkBundle,
+    handleCopySpokeSql,
+    handleQuickSetSchemaSlot,
+    onOpenSchemaChannelsPanel: () => setIsSchemaChannelsPanelOpen(true),
+    spokeInfractions,
+  });
+
+  // 5 Purpose-Built Domain Tabs — Overview acts as Mini Command Screen with front-and-center issues
+  const tabs = [
+    {
+      id: "overview",
+      label: t("overview", "Overview"),
+      icon: hasAnyAnomalies
+        ? t("icon_notification_important", "notification_important")
+        : t("icon_dashboard", "dashboard"),
+      number: hasAnyAnomalies
+        ? `${activeIssueCount} ${
+            activeIssueCount === 1
+              ? t("issue_singular", "Issue")
+              : t("issues_plural", "Issues")
+          }`
+        : t("status_healthy", "Healthy"),
+      colorClass:
+        activeSpokeInfractions.length > 0 || missingSpokeUplink
+          ? "text-[var(--danger)]"
+          : hasAnyAnomalies
+            ? "text-[var(--warning)]"
+            : "text-[var(--success)]",
+    },
+    {
+      id: "spoke_setup",
+      label: t("wf_tab_spoke_node", "Spoke Node"),
+      icon: t("icon_settings_ethernet", "settings_ethernet"),
+      number: String(spokeNodeTabCount),
+    },
+    {
+      id: "schemas",
+      label: t("tab_schemas", "Master Schemas"),
+      icon: t("icon_data_object", "data_object"),
+      number: String(schemasCount),
+    },
+    {
+      id: "keepers_support",
+      label: t("wf_tab_keepers_support", "Keepers Support"),
+      icon: t("icon_admin_panel_settings", "admin_panel_settings"),
+      number: String(ticketsCount),
+      colorClass: openOrEscalatedTickets.length > 0 ? "text-[var(--warning)]" : undefined,
+    },
+    {
+      id: "audit_logs",
+      label: t("audit_logs", "Audit Logs"),
+      icon: t("icon_history", "history"),
+      number: String(auditLogsCount),
+    },
+  ];
 
   const getHeaderActions = () => {
     if (activeTab === "overview" || activeTab === "spoke_setup") {
@@ -1353,6 +1436,20 @@ export default function WayfinderMasterSchemas({
           ),
           label: t("spoke_copy_uplink_bundle", "Copy Uplink Bundle") as string,
           onClick: handleCopyUplinkBundle,
+        },
+      ];
+    }
+    if (activeTab === "schemas") {
+      return [
+        {
+          id: "schema_channels",
+          icon: (
+            <span className="material-symbols-outlined !text-[20px]">
+              {t("icon_science", "science")}
+            </span>
+          ),
+          label: t("schema_channels_btn", "Channels & Test") as string,
+          onClick: () => setIsSchemaChannelsPanelOpen(true),
         },
       ];
     }
@@ -1388,31 +1485,6 @@ export default function WayfinderMasterSchemas({
   };
 
   const getPrimaryPopover = () => {
-    if (activeTab === "spoke_setup") {
-      return {
-        icon: t("icon_tune", "tune"),
-        label: t("filters", "Filters"),
-        content: (
-          <div className="flex flex-col w-[260px] p-4 max-w-[calc(100vw-40px)] gap-3">
-            <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-              {t("category", "Category")}
-            </span>
-            <CustomDropdown
-              flat={true}
-              disableTint={true}
-              variant="pill"
-              value={spokeSectionFilter}
-              onChange={(v: string[]) => setSpokeSectionFilter((v[0] as any) || "all")}
-              options={[
-                { id: "all", label: t("filter_all", "All") },
-                { id: "spoke_ops", label: t("wf_filter_spoke_ops", "Spoke Operations") },
-                { id: "schemas", label: t("tab_schemas", "Master Schemas") },
-              ]}
-            />
-          </div>
-        ),
-      };
-    }
     if (activeTab === "audit_logs") {
       return {
         icon: t("icon_tune", "tune"),
@@ -1495,459 +1567,428 @@ export default function WayfinderMasterSchemas({
             ? (t("ph_search_tickets", "Search Tickets...") as string)
             : (t("search_files", "Search files...") as string)
       }
-      hideSearch={activeTab === "overview"}
+      hideSearch={activeTab === "overview" || activeTab === "spoke_setup"}
+      hideActiveTabHeading={false}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
       actions={getHeaderActions()}
       primaryPopover={getPrimaryPopover()}
     >
-      {/* 1. OVERVIEW TAB (2-Column Recent = Last Updated & Anomalies = Issues) */}
+      {/* 1. OVERVIEW TAB — Mini Command Screen (Front-and-Center Issues + Domain Rows + Right Quick Rail) */}
       {activeTab === "overview" && (
-        <HubOverviewLanding>
-          <HubOverviewSection
-            icon={t("icon_schedule", "schedule")}
-            iconColorClass="text-[var(--accent)]"
-            title={t("chameleons_overview_recent", "Recent")}
-            isEmpty={recentlyUpdatedSchemas.length === 0 && !activeWs}
-            emptyIcon={t("icon_data_object", "data_object")}
-            emptyTitle={t("no_files_found", "No files found")}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
-          >
-            {recentlyUpdatedSchemas.slice(0, 2).map(renderSchemaFileCard)}
-            {renderSpokeSetupCard()}
-            {canManageSpokeDonations && Boolean(donationUrl.trim()) && renderDonationsCard()}
-          </HubOverviewSection>
-
-          <HubOverviewSection
-            icon={t("icon_warning", "warning")}
-            iconColorClass="text-[var(--warning)]"
-            title={t("chameleons_overview_anomalies", "Anomalies")}
-            isEmpty={!hasAnyAnomalies}
-            emptyIcon={t("icon_check_circle", "check_circle")}
-            emptyTitle={t("no_issues", "No issues detected")}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
-          >
-            {missingDonationLink && (
-              <UniversalCard
-                key="anomaly_missing_donation"
-                layout="vertical"
-                onClick={() => setActiveSpokePanel("donations")}
-                icon={t("icon_volunteer_activism", "volunteer_activism")}
-                title={t("wf_anomaly_missing_donation", "Missing Donation Link")}
-                subtitle={t("wf_donation_no_link", "No Checkout Link Set")}
-                statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-                imageOverlay={
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                        {t("icon_warning", "warning")}
-                      </span>
-                      <span>{t("status_not_live", "Not Live")}</span>
-                    </div>
-                  </div>
-                }
-                badges={
-                  <>
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_volunteer_activism", "volunteer_activism")}
-                      </span>
-                      <span>{t("wf_tab_donations", "Donations")}</span>
-                    </div>
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                        {t("icon_bolt", "bolt")}
-                      </span>
-                      <span>{processor}</span>
-                    </div>
-                  </>
-                }
-                footer={
-                  <div className="flex items-center justify-between w-full">
-                    <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                      {t("wf_tab_donations", "Donations")}
-                    </span>
-                    <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                      {t("configure", "Configure")}{" "}
-                      <span className="text-base leading-none">&rarr;</span>
-                    </span>
-                  </div>
-                }
-              >
-                <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
-                  {t(
-                    "wf_anomaly_missing_donation_desc",
-                    "No community donation or checkout URL is configured for this Spoke. Configure a 0% fee processor link to enable supporter contributions."
+        <CommandScreenBody>
+          <CommandScreenMain>
+            {/* Front-and-Center Issues Section — only shown when actionable items exist */}
+            {hasAnyAnomalies && (
+              <section className="flex flex-col gap-4 w-full">
+                <CommandScreenSectionHeading
+                  icon={t("icon_notification_important", "notification_important")}
+                  iconColorClass={
+                    activeSpokeInfractions.length > 0 || missingSpokeUplink
+                      ? "text-[var(--danger)]"
+                      : "text-[var(--warning)]"
+                  }
+                  title={t("spoke_overview_needs_attention", "Needs Attention")}
+                  subtitle={t(
+                    "spoke_overview_needs_attention_sub",
+                    "Active warnings, unconfigured Spoke links, schema issues, and open Keepers escalations"
                   )}
-                </p>
-              </UniversalCard>
-            )}
-
-            {schemaAnomalies.map((item) => {
-              const {
-                file,
-                isDirty,
-                syntaxError,
-                missingPathsOrExt,
-                missingKeys,
-                emptyKeys,
-                deprecatedKeys,
-              } = item;
-              const displayTitle = file.displayTitle || file.name.replace(/\.json$/i, "");
-              const isDanger = syntaxError || missingPathsOrExt;
-              return (
-                <UniversalCard
-                  key={`anomaly_schema_${file.path}`}
-                  layout="vertical"
-                  onClick={() => openFile(file)}
-                  icon={t("icon_data_object", "data_object")}
-                  title={displayTitle}
-                  subtitle={file.name}
-                  statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-                  imageOverlay={
-                    <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                      <div className={VAULT_CHIP_CLASS}>
-                        <span
-                          className={`material-symbols-outlined !text-[12px] ${
-                            isDanger ? "text-[var(--danger)]" : "text-[var(--warning)]"
-                          }`}
-                        >
-                          {syntaxError
-                            ? t("icon_error", "error")
-                            : t("icon_warning", "warning")}
-                        </span>
-                        <span>
-                          {syntaxError
-                            ? t("error", "Error")
-                            : isDirty
-                              ? t("unsaved_changes", "Unsaved")
-                              : t("warning", "Warning")}
-                        </span>
-                      </div>
-                    </div>
-                  }
-                  badges={
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <div className={VAULT_CHIP_CLASS}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                          {t("icon_data_object", "data_object")}
-                        </span>
-                        <span>{t("tab_schemas", "Master Schemas")}</span>
-                      </div>
-                      {syntaxError && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                            {t("icon_error", "error")}
-                          </span>
-                          <span>
-                            {t("wf_anomaly_schema_syntax_err", "Invalid JSON Syntax")}
-                          </span>
-                        </div>
-                      )}
-                      {missingPathsOrExt && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                            {t("icon_folder_off", "folder_off")}
-                          </span>
-                          <span>
-                            {t("wf_anomaly_schema_missing_paths", "Missing Game Paths / Extensions")}
-                          </span>
-                        </div>
-                      )}
-                      {missingKeys > 0 && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                            {t("icon_add_circle", "add_circle")}
-                          </span>
-                          <span>
-                            {t("missing_keys_stat", "Missing Keys")}: {missingKeys}
-                          </span>
-                        </div>
-                      )}
-                      {emptyKeys > 0 && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                            {t("icon_pending", "pending")}
-                          </span>
-                          <span>
-                            {t("empty_values_stat", "Empty Values")}: {emptyKeys}
-                          </span>
-                        </div>
-                      )}
-                      {deprecatedKeys > 0 && (
-                        <div className={VAULT_CHIP_CLASS}>
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                            {t("icon_delete_sweep", "delete_sweep")}
-                          </span>
-                          <span>
-                            {t("deprecated_stat", "Deprecated")}: {deprecatedKeys}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  }
-                  footer={
-                    <div className="flex items-center justify-between w-full">
-                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                        {file.name}
-                      </span>
-                      <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                        {t("icon_edit", "Edit")}{" "}
-                        <span className="text-base leading-none">&rarr;</span>
-                      </span>
-                    </div>
-                  }
                 />
-              );
-            })}
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                  {activeSpokeInfractions.length > 0 && renderSpokeInfractionsCard()}
 
-            {missingSpokeUplink && (
-              <UniversalCard
-                key="anomaly_missing_uplink"
-                layout="vertical"
-                onClick={() => setActiveSpokePanel("setup")}
-                icon={t("icon_dns", "dns")}
-                title={t("wf_anomaly_missing_uplink", "Spoke Uplink Unconfigured")}
-                subtitle={activeWs?.name || t("wf_tab_spoke_setup", "Spoke & Setup")}
-                statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-                imageOverlay={
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                        {t("icon_warning", "warning")}
-                      </span>
-                      <span>{t("status_not_live", "Not Live")}</span>
-                    </div>
-                  </div>
-                }
-                badges={
-                  <div className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_settings_ethernet", "settings_ethernet")}
-                    </span>
-                    <span>{t("wf_tab_spoke_setup", "Spoke & Setup")}</span>
-                  </div>
-                }
-                footer={
-                  <div className="flex items-center justify-between w-full">
-                    <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                      {activeWs?.schema_id || "SPOKE"}
-                    </span>
-                    <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                      {t("configure", "Configure")}{" "}
-                      <span className="text-base leading-none">&rarr;</span>
-                    </span>
-                  </div>
-                }
-              >
-                <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
-                  {t(
-                    "wf_anomaly_missing_uplink_desc",
-                    "No Supabase Spoke URL is linked to this workspace. Configure your Spoke credentials or paste an Uplink Bundle."
-                  )}
-                </p>
-              </UniversalCard>
-            )}
-
-            {openOrEscalatedTickets.slice(0, 2).map(renderOverviewTicketCard)}
-            {securityAuditLogs.slice(0, 1).map((log) => (
-              <UniversalCard
-                key={`overview_log_${log.id}`}
-                layout="vertical"
-                onClick={() => setActiveTab("audit_logs")}
-                icon={t("icon_gavel", "gavel")}
-                title={log.action || t("action", "Action")}
-                subtitle={new Date(log.created_at).toLocaleDateString()}
-                statusColor="border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-                imageOverlay={
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                        {t("icon_gpp_maybe", "gpp_maybe")}
-                      </span>
-                      <span>{t("security_alert", "Security Alert")}</span>
-                    </div>
-                  </div>
-                }
-                badges={
-                  <div className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_history", "history")}
-                    </span>
-                    <span>{t("audit_logs", "Audit Logs")}</span>
-                  </div>
-                }
-                footer={
-                  <div className="flex items-center justify-between w-full">
-                    <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                      {log.target_table || "audit_logs"}
-                    </span>
-                    <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-                      {t("btn_inspect", "Inspect")}{" "}
-                      <span className="text-base leading-none">&rarr;</span>
-                    </span>
-                  </div>
-                }
-              />
-            ))}
-          </HubOverviewSection>
-        </HubOverviewLanding>
-      )}
-
-      {/* 2. SPOKE & SCHEMAS TAB (Separated: Spoke Operations on Top, Master Schemas Below) */}
-      {activeTab === "spoke_setup" && (
-        <div className="flex flex-col gap-10 w-full pb-16 animate-in fade-in">
-          {showSpokeOps && (
-            <section className="flex flex-col gap-5 w-full">
-              <CommandScreenSectionHeading
-                title={t("wf_filter_spoke_ops", "Spoke Operations")}
-                icon={t("icon_settings_ethernet", "settings_ethernet")}
-              />
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
-                {matchesQuery(
-                  `${t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")} ${
-                    activeWs?.supabase_url || ""
-                  }`
-                ) && renderSpokeSetupCard()}
-
-                {matchesQuery(
-                  `${t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")} ${t(
-                    "wf_badge_sovereign",
-                    "Bilateral Sovereignty"
-                  )}`
-                ) && renderSpokeSeverCard()}
-
-                {canManageSpokeDonations &&
-                  matchesQuery(
-                    `${t("wf_donation_panel_title", "Non-Custodial Community Donations")} ${processor}`
-                  ) &&
-                  renderDonationsCard()}
-              </div>
-            </section>
-          )}
-
-          {showSchemas && (
-            <section className="flex flex-col gap-5 w-full">
-              <CommandScreenSectionHeading
-                title={t("tab_schemas", "Master Schemas")}
-                icon={t("icon_data_object", "data_object")}
-              />
-
-              {schemaChannelMeta?.effectiveChannel === "beta" && (
-                <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] flex items-center justify-center shrink-0 text-[var(--warning)]">
-                      <span className="material-symbols-outlined !text-[18px]">
-                        {t("icon_science", "science")}
-                      </span>
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-black text-[var(--text)] truncate">
-                          {t("beta_schema_active_banner", "Beta (Test) Master Schema Active")}
-                        </span>
-                        <span className={VAULT_CHIP_CLASS}>
+                  {missingSpokeUplink && (
+                    <UniversalCard
+                      key="anomaly_missing_uplink"
+                      layout="vertical"
+                      onClick={() => setActiveSpokePanel("setup")}
+                      icon={t("icon_dns", "dns")}
+                      title={t("wf_anomaly_missing_uplink", "Spoke Uplink Unconfigured")}
+                      subtitle={activeWs?.name || t("wf_tab_spoke_node", "Spoke Node")}
+                      statusColor="warning"
+                      imageOverlay={
+                        <div className={VAULT_CHIP_CLASS}>
                           <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                            {t("icon_science", "science")}
+                            {t("icon_warning", "warning")}
                           </span>
                           <span className="text-[var(--warning)]">
-                            {schemaChannelMeta.testSchemaName || schemaChannelMeta.testSchemaId}
+                            {t("status_not_live", "Not Live")}
                           </span>
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-medium text-[var(--subtext)]">
+                        </div>
+                      }
+                      footer={
+                        <div className="flex items-center justify-between w-full">
+                          <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+                            {activeWs?.schema_id || "SPOKE"}
+                          </span>
+                          <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
+                            {t("configure", "Configure")}{" "}
+                            <span className="text-base leading-none">&rarr;</span>
+                          </span>
+                        </div>
+                      }
+                    >
+                      <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
                         {t(
-                          "beta_schema_active_sub",
-                          "Your workspace is running the Test (Beta) database schema. Standard {Citizens} remain on the Live (Stable) schema."
+                          "wf_anomaly_missing_uplink_desc",
+                          "No Supabase Spoke URL is linked to this workspace. Configure your Spoke credentials or paste an Uplink Bundle."
                         )}
-                      </span>
-                    </div>
-                  </div>
-                  <ActionButton
-                    variant="glass"
-                    icon={t("icon_verified", "verified")}
-                    onClick={() => switchWorkspaceSchemaChannel("stable")}
-                    className="shrink-0 justify-center"
-                  >
-                    {t("schema_switch_stable_btn", "Switch to Stable (Live)")}
-                  </ActionButton>
+                      </p>
+                    </UniversalCard>
+                  )}
+
+                  {missingDonationLink && (
+                    <UniversalCard
+                      key="anomaly_missing_donation"
+                      layout="vertical"
+                      onClick={() => setActiveSpokePanel("donations")}
+                      icon={t("icon_volunteer_activism", "volunteer_activism")}
+                      title={t("wf_anomaly_missing_donation", "Missing Donation Link")}
+                      subtitle={`${t("wf_donation_no_link", "No Checkout Link Set")} • ${processor}`}
+                      statusColor="warning"
+                      imageOverlay={
+                        <div className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                            {t("icon_warning", "warning")}
+                          </span>
+                          <span className="text-[var(--warning)]">
+                            {t("status_not_live", "Not Live")}
+                          </span>
+                        </div>
+                      }
+                      footer={
+                        <div className="flex items-center justify-between w-full">
+                          <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+                            {t("wf_badge_zero_cut", "0% Sanctuary Cut")}
+                          </span>
+                          <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
+                            {t("configure", "Configure")}{" "}
+                            <span className="text-base leading-none">&rarr;</span>
+                          </span>
+                        </div>
+                      }
+                    >
+                      <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
+                        {t(
+                          "wf_anomaly_missing_donation_desc",
+                          "No community donation or checkout URL is configured for this Spoke. Configure a 0% fee processor link to enable supporter contributions."
+                        )}
+                      </p>
+                    </UniversalCard>
+                  )}
+
+                  {schemaAnomalies.map((item) => {
+                    const {
+                      file,
+                      isDirty,
+                      syntaxError,
+                      missingPathsOrExt,
+                      missingKeys,
+                      emptyKeys,
+                      deprecatedKeys,
+                    } = item;
+                    const displayTitle = file.displayTitle || file.name.replace(/\.json$/i, "");
+                    const isDanger = syntaxError || missingPathsOrExt;
+                    const issueSummaryParts = [
+                      syntaxError
+                        ? t("wf_anomaly_schema_syntax_err", "Invalid JSON Syntax")
+                        : null,
+                      missingPathsOrExt
+                        ? t(
+                            "wf_anomaly_schema_missing_paths",
+                            "Missing Game Paths / Extensions"
+                          )
+                        : null,
+                      missingKeys > 0
+                        ? `${t("missing_keys_stat", "Missing Keys")}: ${missingKeys}`
+                        : null,
+                      emptyKeys > 0
+                        ? `${t("empty_values_stat", "Empty Values")}: ${emptyKeys}`
+                        : null,
+                      deprecatedKeys > 0
+                        ? `${t("deprecated_stat", "Deprecated")}: ${deprecatedKeys}`
+                        : null,
+                    ].filter(Boolean);
+
+                    return (
+                      <UniversalCard
+                        key={`anomaly_schema_${file.path}`}
+                        layout="vertical"
+                        onClick={() => openFile(file)}
+                        icon={t("icon_data_object", "data_object")}
+                        title={displayTitle}
+                        subtitle={`${file.name} • ${t("tab_schemas", "Master Schemas")}`}
+                        statusColor={isDanger ? "danger" : "warning"}
+                        imageOverlay={
+                          <div className={VAULT_CHIP_CLASS}>
+                            <span
+                              className={`material-symbols-outlined !text-[12px] ${
+                                isDanger ? "text-[var(--danger)]" : "text-[var(--warning)]"
+                              }`}
+                            >
+                              {syntaxError
+                                ? t("icon_error", "error")
+                                : t("icon_warning", "warning")}
+                            </span>
+                            <span
+                              className={
+                                isDanger ? "text-[var(--danger)]" : "text-[var(--warning)]"
+                              }
+                            >
+                              {syntaxError
+                                ? t("error", "Error")
+                                : isDirty
+                                  ? t("unsaved_changes", "Unsaved")
+                                  : t("warning", "Warning")}
+                            </span>
+                          </div>
+                        }
+                        footer={
+                          <div className="flex items-center justify-between w-full">
+                            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+                              {file.name}
+                            </span>
+                            <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--warning)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
+                              {t("edit", "Edit")}{" "}
+                              <span className="text-base leading-none">&rarr;</span>
+                            </span>
+                          </div>
+                        }
+                      >
+                        <p className="text-xs text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed">
+                          {issueSummaryParts.join(" • ") ||
+                            t(
+                              "spoke_schema_unsaved_draft_desc",
+                              "Unsaved local schema edits waiting to be published."
+                            )}
+                        </p>
+                      </UniversalCard>
+                    );
+                  })}
+
+                  {openOrEscalatedTickets.slice(0, 2).map(renderOverviewTicketCard)}
                 </div>
-              )}
+              </section>
+            )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
-                {!searchQuery.trim() && (
-                  <LiquidGlassAlertCard
-                    isAlertCard={true}
-                    tintedBorder={true}
-                    icon={t("icon_add_circle", "add_circle")}
-                    accentVar="var(--warning)"
-                    iconColorClass="text-[var(--warning)]"
-                    badgeIcon={t("icon_data_object", "data_object")}
-                    badgeLabel={t("tab_schemas", "Master Schemas")}
-                    overline={t("tab_schemas", "Master Schemas")}
-                    title={t("schema_create_lead_title", "New Master Schema")}
-                    description={t(
-                      "schema_create_lead_desc_v2",
-                      "Create a new game schema configuration or manage Live (Stable) and Test (Beta) release channels."
-                    )}
-                    actionLabel={t("auto_create_file", "Create")}
-                    actionIcon={t("icon_add", "add")}
-                    actionVariant="glass"
-                    onAction={() => setIsCreatePanelOpen(true)}
-                    secondaryActionLabel={t("schema_channels_btn", "Channels & Test")}
-                    secondaryActionIcon={t("icon_science", "science")}
-                    onSecondaryAction={() => setIsSchemaChannelsPanelOpen(true)}
-                    onClick={() => setIsCreatePanelOpen(true)}
-                  />
+            {/* Domain Snapshot 1: Spoke Node & Standing */}
+            <section className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                icon={t("icon_settings_ethernet", "settings_ethernet")}
+                title={t("wf_tab_spoke_node", "Spoke Node")}
+                subtitle={t(
+                  "spoke_node_overview_sub",
+                  "Database uplink credentials, 48h SLA standing, and non-custodial community donations"
                 )}
-
-                {filteredSchemaFiles.map(renderSchemaFileCard)}
+                onJump={() => setActiveTab("spoke_setup")}
+                jumpTooltip={t("wf_tab_spoke_node", "Spoke Node")}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                {renderSpokeSetupCard()}
+                {renderSpokeInfractionsCard()}
+                {canManageSpokeDonations && renderDonationsCard()}
               </div>
-
-              {filteredSchemaFiles.length === 0 && searchQuery.trim() !== "" && (
-                <EmptyState
-                  icon={t("icon_data_object", "data_object")}
-                  title={t("no_files_found", "No files found")}
-                  className="col-span-full py-12"
-                />
-              )}
             </section>
-          )}
+
+            {/* Domain Snapshot 2: Master Schemas */}
+            <section className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                icon={t("icon_data_object", "data_object")}
+                title={t("tab_schemas", "Master Schemas")}
+                subtitle={t(
+                  "spoke_schemas_overview_sub",
+                  "Active game engine configurations and Live (Stable) / Test (Beta) release channels"
+                )}
+                onJump={() => setActiveTab("schemas")}
+                jumpTooltip={t("tab_schemas", "Master Schemas")}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
+                  icon={t("icon_add_circle", "add_circle")}
+                  accentVar="var(--warning)"
+                  iconColorClass="text-[var(--warning)]"
+                  badgeIcon={t("icon_data_object", "data_object")}
+                  badgeLabel={t("tab_schemas", "Master Schemas")}
+                  overline={t("tab_schemas", "Master Schemas")}
+                  title={t("schema_create_lead_title", "New Master Schema")}
+                  description={t(
+                    "schema_create_lead_desc_v2",
+                    "Create a new game schema configuration or manage Live (Stable) and Test (Beta) release channels."
+                  )}
+                  actionLabel={t("auto_create_file", "Create")}
+                  actionIcon={t("icon_add", "add")}
+                  actionVariant="glass"
+                  onAction={() => setIsCreatePanelOpen(true)}
+                  secondaryActionLabel={t("schema_channels_btn", "Channels & Test")}
+                  secondaryActionIcon={t("icon_science", "science")}
+                  onSecondaryAction={() => setIsSchemaChannelsPanelOpen(true)}
+                  onClick={() => setIsCreatePanelOpen(true)}
+                />
+                {recentlyUpdatedSchemas.slice(0, 2).map(renderSchemaFileCard)}
+              </div>
+            </section>
+          </CommandScreenMain>
+
+          {/* Right Rail: Strictly Operational Quick Actions (Zero Guides or Destructive Severance) */}
+          <CommandScreenSidebar
+            title={t("command_operations", "Command Operations")}
+            icon={t("icon_bolt", "bolt")}
+          >
+            <CommandScreenQuickLink
+              icon={t("icon_router", "router")}
+              title={t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")}
+              subtitle={t("wf_uplink_key_rotation_short", "Key Rotation")}
+              onClick={() => setActiveSpokePanel("setup")}
+            />
+            <CommandScreenQuickLink
+              icon={t("icon_content_copy", "content_copy")}
+              title={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
+              subtitle={t(
+                "spoke_copy_uplink_bundle_sub",
+                "Copy secret-free SANCTUARY-UPLINK:// connection string"
+              )}
+              onClick={handleCopyUplinkBundle}
+            />
+            <CommandScreenQuickLink
+              icon={t("icon_science", "science")}
+              title={t("schema_channels_btn", "Channels & Test")}
+              subtitle={
+                schemaChannelMeta?.effectiveChannel === "beta"
+                  ? t("beta_schema_active_banner", "Beta (Test) Master Schema Active")
+                  : t("spoke_channels_sub", "Manage Live (Stable) & Test (Beta) slots")
+              }
+              onClick={() => setIsSchemaChannelsPanelOpen(true)}
+            />
+            <CommandScreenQuickLink
+              icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+              title={t("wf_tab_keepers_support", "Keepers Support")}
+              subtitle={
+                openOrEscalatedTickets.length > 0
+                  ? `${openOrEscalatedTickets.length} ${t("ticket_status_open", "Open")} • ${t("spoke_contact_keepers_sub", "Direct Line to Core OS")}`
+                  : t("spoke_contact_keepers_sub", "Direct Line to Core OS")
+              }
+              onClick={() => setActiveTab("keepers_support")}
+            />
+            <CommandScreenQuickLink
+              icon={t("icon_history", "history")}
+              title={t("audit_logs", "Audit Logs")}
+              subtitle={`${auditLogsCount.toLocaleString()} ${t("audit_total_records", "Total Records")}`}
+              onClick={() => setActiveTab("audit_logs")}
+            />
+          </CommandScreenSidebar>
+        </CommandScreenBody>
+      )}
+
+      {/* 2. SPOKE NODE TAB (Operational Cards separated cleanly from Destructive Bilateral Severance) */}
+      {activeTab === "spoke_setup" && (
+        <div className="flex flex-col gap-10 w-full pb-16 animate-in fade-in">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+            {renderSpokeSetupCard()}
+            {renderSpokeInfractionsCard()}
+            {canManageSpokeDonations && renderDonationsCard()}
+          </div>
+
+          <section className="flex flex-col gap-4 w-full pt-2 border-t border-[color-mix(in_srgb,var(--danger)_18%,transparent)]">
+            <CommandScreenSectionHeading
+              icon={t("icon_link_off", "link_off")}
+              iconColorClass="text-[var(--danger)]"
+              title={t("spoke_sever_section_title", "Node Severance & Bilateral Sovereignty")}
+              subtitle={t(
+                "spoke_sever_section_sub",
+                "Permanent unilateral disconnection from the Sanctuary OS Hub while retaining 100% of community data"
+              )}
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+              {renderSpokeSeverCard()}
+            </div>
+          </section>
         </div>
       )}
 
-      {/* 3. GUIDES & LEGAL TAB (Forking Walkthrough, SQL Schemas, Partners Agreement, Compliance Protocol) */}
-      {activeTab === "guides_legal" && (
+      {/* 3. MASTER SCHEMAS TAB (Dedicated Game Engine Schema Studio & Channels) */}
+      {activeTab === "schemas" && (
         <div className="flex flex-col gap-6 w-full pb-16 animate-in fade-in">
+          {schemaChannelMeta?.effectiveChannel === "beta" && (
+            <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] flex items-center justify-center shrink-0 text-[var(--warning)]">
+                  <span className="material-symbols-outlined !text-[18px]">
+                    {t("icon_science", "science")}
+                  </span>
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-[var(--text)] truncate">
+                      {t("beta_schema_active_banner", "Beta (Test) Master Schema Active")}
+                    </span>
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                        {t("icon_science", "science")}
+                      </span>
+                      <span className="text-[var(--warning)]">
+                        {schemaChannelMeta.testSchemaName || schemaChannelMeta.testSchemaId}
+                      </span>
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--subtext)]">
+                    {t(
+                      "beta_schema_active_sub",
+                      "Your workspace is running the Test (Beta) database schema. Standard {Citizens} remain on the Live (Stable) schema."
+                    )}
+                  </span>
+                </div>
+              </div>
+              <ActionButton
+                variant="glass"
+                icon={t("icon_verified", "verified")}
+                onClick={() => switchWorkspaceSchemaChannel("stable")}
+                className="shrink-0 justify-center"
+              >
+                {t("schema_switch_stable_btn", "Switch to Stable (Live)")}
+              </ActionButton>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
-            {matchesQuery(
-              `${t("wf_tab_forking_help", "Forking Help & Walkthrough")} ${
-                syncedForkingSchema.title
-              }`
-            ) && renderForkingHelpCard()}
+            {!searchQuery.trim() && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t("icon_add_circle", "add_circle")}
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t("icon_data_object", "data_object")}
+                badgeLabel={t("tab_schemas", "Master Schemas")}
+                overline={t("tab_schemas", "Master Schemas")}
+                title={t("schema_create_lead_title", "New Master Schema")}
+                description={t(
+                  "schema_create_lead_desc_v2",
+                  "Create a new game schema configuration or manage Live (Stable) and Test (Beta) release channels."
+                )}
+                actionLabel={t("auto_create_file", "Create")}
+                actionIcon={t("icon_add", "add")}
+                actionVariant="glass"
+                onAction={() => setIsCreatePanelOpen(true)}
+                secondaryActionLabel={t("schema_channels_btn", "Channels & Test")}
+                secondaryActionIcon={t("icon_science", "science")}
+                onSecondaryAction={() => setIsSchemaChannelsPanelOpen(true)}
+                onClick={() => setIsCreatePanelOpen(true)}
+              />
+            )}
 
-            {matchesQuery(
-              `${t("wf_card_sql_schemas_title", "Spoke & Hub SQL Schemas (schema.sql)")} ${t(
-                "dir_fork_sql_spoke_val",
-                "schema.sql (52 Tables)"
-              )} ${t("dir_fork_sql_hub_val", "schema_os.sql (22 Tables)")}`
-            ) && renderSqlSchemasCard()}
-
-            {matchesQuery(
-              `${t("partner_agreement_title", "Partners Agreement")} ${t(
-                "partner_agreement_badge",
-                "Spoke Charter"
-              )}`
-            ) && renderPartnersAgreementCard()}
-
-            {matchesQuery(
-              `${t("compliance_protocol_title", "Compliance Protocol")} ${t(
-                "compliance_protocol_badge",
-                "Safety & Privacy"
-              )}`
-            ) && renderComplianceProtocolCard()}
+            {filteredSchemaFiles.map(renderSchemaFileCard)}
           </div>
+
+          {filteredSchemaFiles.length === 0 && searchQuery.trim() !== "" && (
+            <EmptyState
+              icon={t("icon_data_object", "data_object")}
+              title={t("no_files_found", "No files found")}
+              className="col-span-full py-12"
+            />
+          )}
         </div>
       )}
 
@@ -1974,6 +2015,7 @@ export default function WayfinderMasterSchemas({
             externalSearch={searchQuery}
             externalFilter={ticketStatusFilter}
             onSelectTicket={setSelectedTicket}
+            onOpenCreateTicket={() => setIsCreateSupportOpen(true)}
             onCountChange={setTicketsCount}
             onTicketsLoaded={setOverviewTickets}
           />
@@ -1994,6 +2036,8 @@ export default function WayfinderMasterSchemas({
         activeWs={activeWs}
         activeSpokePanel={activeSpokePanel}
         setActiveSpokePanel={setActiveSpokePanel}
+        isSeverPanelOpen={isSeverPanelOpen}
+        setIsSeverPanelOpen={setIsSeverPanelOpen}
         uplinkUrl={uplinkUrl}
         setUplinkUrl={setUplinkUrl}
         uplinkAnonKey={uplinkAnonKey}
@@ -2102,6 +2146,11 @@ export default function WayfinderMasterSchemas({
         addMissingStrings={addMissingStrings}
         purgeDeprecatedStrings={purgeDeprecatedStrings}
         jumpToNextEmpty={jumpToNextEmpty}
+        spokeInfractions={spokeInfractions}
+        loadingInfractions={loadingInfractions}
+        acknowledgingInfractionId={acknowledgingInfractionId}
+        onRefreshInfractions={loadSpokeInfractions}
+        onAcknowledgeInfraction={handleAcknowledgeSpokeInfraction}
       />
     </ElevatedHubLayout>
   );

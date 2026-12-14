@@ -1,4 +1,5 @@
 import KeepersComplianceContactView from "./keepers-support/KeepersComplianceContactView";
+import KeepersEmailRelayView from "./keepers-support/KeepersEmailRelayView";
 import KeepersPlatformSupportView from "./keepers-support/KeepersPlatformSupportView";
 import KeepersSpokeSupportView from "./keepers-support/KeepersSpokeSupportView";
 import type { FiveTabId } from "./keepers-support/useKeepersTicketsDomain";
@@ -27,13 +28,13 @@ export default function KeepersSupportTickets({
   setStatus?: any;
   initialTab?: KeepersSupportLegacyTab;
 }) {
-  if (initialTab === "dmca" || initialTab === "contact") {
+  if (initialTab === "dmca") {
     return (
       <KeepersComplianceContactView
         userRole={userRole}
         masonProfileId={masonProfileId}
         onEditMetadata={onEditMetadata}
-        initialTab={initialTab === "contact" ? "new" : "overview"}
+        initialTab="overview"
       />
     );
   }
@@ -45,7 +46,7 @@ export default function KeepersSupportTickets({
     initialTab === "new" ||
     initialTab === "overview"
       ? initialTab
-      : initialTab === "bugs" || initialTab === "feedback"
+      : initialTab === "bugs" || initialTab === "feedback" || initialTab === "contact"
         ? "new"
         : undefined;
 
@@ -61,6 +62,7 @@ export default function KeepersSupportTickets({
 
 export {
   KeepersComplianceContactView,
+  KeepersEmailRelayView,
   KeepersPlatformSupportView,
   KeepersSpokeSupportView,
 };

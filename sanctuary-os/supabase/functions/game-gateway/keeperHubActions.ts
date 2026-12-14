@@ -28,6 +28,12 @@ import {
   handleKeeperUpdateSpokeInfraction,
   handleListSpokeInfractions,
 } from './spokeInfractionActions.ts'
+import {
+  handleEscalateSpokeReportAct,
+  handleKeeperListReportActPreservations,
+  handleKeeperUpdateReportActPreservation,
+} from './reportActActions.ts'
+import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 
 export async function handleKeeperHubActions(ctx: {
   action: string;
@@ -574,16 +580,43 @@ export async function handleKeeperHubActions(ctx: {
         .single()
       if (updErr) throw updErr
 
+      let spokeStageDb: any = null
       try {
-        await supabaseAdmin.from('audit_logs').insert({
-          action: `Keeper Updated Spoke Stage (${requestedStage})`,
-          target_table: 'sanctuary_games',
-          target_name: existingRow.name || existingRow.schema_id,
-          actor_id: v_user_id,
-          reason: cleanReason,
-          game_name: existingRow.name || existingRow.schema_id || 'Keepers Core',
-        })
+        const resolved = await resolveGameWithServiceKey(supabaseAdmin, targetId)
+        if (
+          resolved?.game &&
+          resolved.serviceKey &&
+          isValidSpokeSupabaseUrl(String(resolved.game.supabase_url || '').trim())
+        ) {
+          spokeStageDb = createSpokeClient(
+            resolved.game.supabase_url,
+            resolved.game.supabase_anon_key || '',
+            resolved.serviceKey
+          )
+        }
       } catch {}
+
+      await writeDualAuditLog({
+        supabaseAdmin,
+        gameDb: spokeStageDb,
+        gameName: existingRow.name || existingRow.schema_id || 'Keepers Core',
+        actorId: v_user_id,
+        action: `Keeper Updated Spoke Stage (${requestedStage})`,
+        hubTable: 'sanctuary_games',
+        spokeTable: 'spoke_node_status',
+        targetName: existingRow.name || existingRow.schema_id,
+        reason: cleanReason,
+        changes: {
+          launch_stage: {
+            from: existingRow.launch_stage || 'staff_testing',
+            to: requestedStage,
+          },
+          is_active: {
+            from: existingRow.launch_stage !== 'hidden',
+            to: nextActive,
+          },
+        },
+      })
 
       invalidateSpokeGameConfigCache()
       return new Response(JSON.stringify({ success: true, game: updatedGame, reason: cleanReason }), {
@@ -592,7 +625,7 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
-    if (action === 'list_spoke_dmca_notices' && hubRole === 'keeper') {
+    if (action === 'list_spoke_dmca_notices' && hubRole === 'keeper' && !game_id) {
       const data = await handleListSpokeDmcaNotices({
         payload: payload || {},
         hubRole,
@@ -604,7 +637,7 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
-    if (action === 'execute_dmca_triage_action' && hubRole === 'keeper') {
+    if (action === 'execute_dmca_triage_action' && hubRole === 'keeper' && !game_id) {
       const data = await handleExecuteDmcaTriageAction({
         payload,
         v_user_id,
@@ -617,7 +650,7 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
-    if (action === 'list_spoke_infractions' && hubRole === 'keeper') {
+    if (action === 'list_spoke_infractions' && hubRole === 'keeper' && !game_id) {
       const data = await handleListSpokeInfractions({
         payload: payload || {},
         hubRole,
@@ -671,6 +704,45 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
+    if (action === 'keeper_list_report_act_preservations') {
+      const data = await handleKeeperListReportActPreservations({
+        hubRole,
+        hubIsBanned,
+        supabaseAdmin,
+      })
+      return new Response(JSON.stringify(data), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
+
+    if (action === 'keeper_update_report_act_preservation') {
+      const data = await handleKeeperUpdateReportActPreservation({
+        payload: payload || {},
+        v_user_id,
+        hubRole,
+        hubIsBanned,
+        supabaseAdmin,
+      })
+      return new Response(JSON.stringify(data), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
+
+    if (action === 'escalate_spoke_report_act' && hubRole === 'keeper' && !game_id) {
+      const data = await handleEscalateSpokeReportAct({
+        payload: payload || {},
+        v_user_id,
+        hubRole,
+        supabaseAdmin,
+      })
+      return new Response(JSON.stringify(data), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
+
   return null;
 }
 
@@ -715,12 +787,15 @@ export async function handlePreClientSpokeAdminActions(ctx: {
       if (gameServiceKey && isValidSpokeSupabaseUrl(String(game.supabase_url || '').trim())) {
         try {
           const bestEffortSpokeDb = createSpokeClient(game.supabase_url, game.supabase_anon_key || '', gameServiceKey)
-          await bestEffortSpokeDb.from('audit_logs').insert({
+          await writeSafeAuditLog(bestEffortSpokeDb, {
             action: 'Keeper Severed Spoke Uplink (Cut the Cord)',
-            target_table: 'sanctuary_games',
+            target_table: 'spoke_node_status',
             target_name: game.name || game.schema_id,
             actor_id: v_user_id,
             reason: severReason,
+            changes: {
+              uplink_status: { from: 'connected', to: 'severed' },
+            },
           })
           await bestEffortSpokeDb.rpc('revoke_spoke_gateway_tokens')
         } catch (e) {
@@ -732,13 +807,18 @@ export async function handlePreClientSpokeAdminActions(ctx: {
         .update({ is_active: false, launch_stage: 'hidden' })
         .eq('id', game.id)
       await supabaseAdmin.rpc('internal_delete_spoke_credential', { p_game_id: game.id })
-      await supabaseAdmin.from('audit_logs').insert({
+      await writeSafeAuditLog(supabaseAdmin, {
         action: 'Keeper Severed Spoke Uplink (Cut the Cord)',
         target_table: 'sanctuary_games',
         target_name: game.name || game.schema_id,
         actor_id: v_user_id,
         reason: severReason,
         game_name: game.name || game.schema_id || 'Keeper Hub',
+        changes: {
+          launch_stage: { from: game.launch_stage || 'live', to: 'hidden' },
+          is_active: { from: Boolean(game.is_active), to: false },
+          uplink_status: { from: 'connected', to: 'severed' },
+        },
       })
       invalidateSpokeGameConfigCache();
       return new Response(JSON.stringify({ success: true, severed_by: 'keeper', schema_id: game.schema_id }), {

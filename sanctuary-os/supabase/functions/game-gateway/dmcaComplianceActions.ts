@@ -7,6 +7,8 @@ import {
   getMasterKeyRing,
 } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
+import { executeReportActLockdownAndPreservation } from './reportActActions.ts'
+import { writeDualAuditLog } from './gatewayAuditLogger.ts'
 
 const SHA256_REGEX = /^[0-9a-f]{64}$/i
 const BLUEPRINT_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/
@@ -130,14 +132,63 @@ function normalizeTargetIdentifiers(raw: unknown): string[] {
 
 const URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i
 
-function isValidTargetIdentifierToken(token: string, targetScope?: string): boolean {
+function isValidTargetIdentifierToken(token: string, _targetScope?: string): boolean {
   if (!token || /\s/.test(token)) return false
-  if (targetScope === 'hub' && URL_REGEX.test(token)) return true
+  if (URL_REGEX.test(token)) return true
   return (
     UUID_REGEX.test(token) ||
     SHA256_REGEX.test(token) ||
     BLUEPRINT_CODE_REGEX.test(token)
   )
+}
+
+function parseDirectUrlIdentifierHints(rawTokens: string[]): {
+  uuids: string[]
+  hashes: string[]
+  slugs: string[]
+  urls: string[]
+} {
+  const uuids = new Set<string>()
+  const hashes = new Set<string>()
+  const slugs = new Set<string>()
+  const urls = new Set<string>()
+
+  for (const tok of rawTokens) {
+    if (!URL_REGEX.test(tok)) continue
+    urls.add(tok)
+    for (const m of tok.matchAll(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi)) {
+      uuids.add(m[0])
+    }
+    for (const h of tok.matchAll(/\b[0-9a-f]{64}\b/gi)) {
+      hashes.add(h[0].toLowerCase())
+    }
+    try {
+      const parsed = new URL(tok)
+      const segments = parsed.pathname.split('/').filter(Boolean)
+      const lastSeg = segments[segments.length - 1]
+      if (lastSeg) {
+        const cleanSeg = decodeURIComponent(lastSeg).replace(/\.html?$/i, '').trim()
+        if (cleanSeg.length >= 3 && !UUID_REGEX.test(cleanSeg) && !SHA256_REGEX.test(cleanSeg)) {
+          slugs.add(cleanSeg.toLowerCase())
+        }
+      }
+      for (const [, val] of parsed.searchParams.entries()) {
+        const v = String(val || '').trim()
+        if (UUID_REGEX.test(v)) uuids.add(v)
+        else if (SHA256_REGEX.test(v)) hashes.add(v.toLowerCase())
+        else if (v.length >= 3 && BLUEPRINT_CODE_REGEX.test(v)) slugs.add(v.toLowerCase())
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  }
+
+  return {
+    uuids: Array.from(uuids),
+    hashes: Array.from(hashes),
+    slugs: Array.from(slugs),
+    urls: Array.from(urls),
+  }
 }
 
 async function resolveDmcaKeyRing(): Promise<Array<{ kid: string; key: Uint8Array }>> {
@@ -249,15 +300,60 @@ async function resolveSpokeClientForNotice(
   return { gameDb, game: resolved.game }
 }
 
-async function findMatchingSpokeTargets(gameDb: any, rawIdentifiers: string[]) {
+async function findMatchingSpokeTargets(
+  gameDb: any,
+  rawIdentifiers: string[],
+  opts?: { sweepIdenticalHashes?: boolean }
+) {
   const identifiers = normalizeTargetIdentifiers(rawIdentifiers)
-  const uuidTokens = identifiers.filter((t) => UUID_REGEX.test(t))
-  const hashTokens = identifiers.filter((t) => SHA256_REGEX.test(t)).map((h) => h.toLowerCase())
-  const codeTokens = identifiers.filter(
-    (t) => !UUID_REGEX.test(t) && !SHA256_REGEX.test(t) && BLUEPRINT_CODE_REGEX.test(t)
+  const urlHints = parseDirectUrlIdentifierHints(identifiers)
+  const uuidTokens = Array.from(
+    new Set([...identifiers.filter((t) => UUID_REGEX.test(t)), ...urlHints.uuids])
+  )
+  const hashTokens = Array.from(
+    new Set([
+      ...identifiers.filter((t) => SHA256_REGEX.test(t)).map((h) => h.toLowerCase()),
+      ...urlHints.hashes,
+    ])
+  )
+  const codeTokens = Array.from(
+    new Set([
+      ...identifiers.filter(
+        (t) =>
+          !URL_REGEX.test(t) &&
+          !UUID_REGEX.test(t) &&
+          !SHA256_REGEX.test(t) &&
+          BLUEPRINT_CODE_REGEX.test(t)
+      ),
+      ...urlHints.slugs.filter((s) => BLUEPRINT_CODE_REGEX.test(s)),
+    ])
   )
 
   const modIds = new Set<string>(uuidTokens)
+  const allHashSet = new Set<string>(hashTokens)
+
+  // Match pasted direct URLs or extracted slugs against mods.slug / mods.url
+  if (urlHints.slugs.length > 0) {
+    const { data: slugMods } = await gameDb
+      .from('mods')
+      .select('id')
+      .in('slug', urlHints.slugs)
+      .limit(20)
+    for (const sm of slugMods || []) {
+      if (sm?.id) modIds.add(String(sm.id))
+    }
+  }
+  if (urlHints.urls.length > 0) {
+    const { data: urlMods } = await gameDb
+      .from('mods')
+      .select('id')
+      .in('url', urlHints.urls)
+      .limit(20)
+    for (const um of urlMods || []) {
+      if (um?.id) modIds.add(String(um.id))
+    }
+  }
+
   if (hashTokens.length > 0) {
     const { data: matchedVersions } = await gameDb
       .from('mod_versions')
@@ -265,23 +361,90 @@ async function findMatchingSpokeTargets(gameDb: any, rawIdentifiers: string[]) {
       .in('dna_hash', hashTokens)
     for (const v of matchedVersions || []) {
       if (v?.mod_id) modIds.add(String(v.mod_id))
+      if (v?.dna_hash) allHashSet.add(String(v.dna_hash).toLowerCase())
+    }
+  }
+
+  // Sweep linked suite / twin siblings in mod_relationships so multi-module suites never leave orphan sibling rows live
+  if (modIds.size > 0) {
+    const seedIds = Array.from(modIds)
+    const [{ data: relParents }, { data: relChildren }] = await Promise.all([
+      gameDb
+        .from('mod_relationships')
+        .select('parent_id, child_id, relationship_type')
+        .in('parent_id', seedIds)
+        .in('relationship_type', ['twin', 'set_item', 'flavor', 'addon', 'beta']),
+      gameDb
+        .from('mod_relationships')
+        .select('parent_id, child_id, relationship_type')
+        .in('child_id', seedIds)
+        .in('relationship_type', ['twin', 'set_item', 'flavor', 'addon', 'beta']),
+    ])
+    for (const rel of [...(relParents || []), ...(relChildren || [])]) {
+      if (rel?.parent_id && UUID_REGEX.test(String(rel.parent_id))) modIds.add(String(rel.parent_id))
+      if (rel?.child_id && UUID_REGEX.test(String(rel.child_id))) modIds.add(String(rel.child_id))
     }
   }
 
   let matchedMods: any[] = []
   if (modIds.size > 0) {
-    const { data: modsRows } = await gameDb
-      .from('mods')
-      .select('id, name, mason_id, compliance_tier, status, status_reason')
-      .in('id', Array.from(modIds))
+    const allModIdArr = Array.from(modIds)
+    const [{ data: modsRows }, { data: modVerRows }] = await Promise.all([
+      gameDb
+        .from('mods')
+        .select('id, name, mason_id, compliance_tier, has_pending_flag, status, status_reason')
+        .in('id', allModIdArr),
+      gameDb
+        .from('mod_versions')
+        .select('mod_id, dna_hash')
+        .in('mod_id', allModIdArr),
+    ])
     matchedMods = modsRows || []
+    for (const mv of modVerRows || []) {
+      const h = String(mv?.dna_hash || '').trim().toLowerCase()
+      if (SHA256_REGEX.test(h)) allHashSet.add(h)
+    }
+
+    // Under Pub. L. 119-12 (TAKE IT DOWN Act / 47 U.S.C. § 223a), also sweep any duplicate mod rows sharing identical SHA-256 hashes across the Spoke
+    if (opts?.sweepIdenticalHashes && allHashSet.size > 0) {
+      const { data: dupVerRows } = await gameDb
+        .from('mod_versions')
+        .select('mod_id, dna_hash')
+        .in('dna_hash', Array.from(allHashSet))
+      const extraDupIds: string[] = []
+      for (const dv of dupVerRows || []) {
+        const did = String(dv?.mod_id || '').trim()
+        if (UUID_REGEX.test(did) && !modIds.has(did)) {
+          modIds.add(did)
+          extraDupIds.push(did)
+        }
+      }
+      if (extraDupIds.length > 0) {
+        const { data: extraMods } = await gameDb
+          .from('mods')
+          .select('id, name, mason_id, compliance_tier, has_pending_flag, status, status_reason')
+          .in('id', extraDupIds)
+        if (Array.isArray(extraMods) && extraMods.length > 0) {
+          matchedMods = [...matchedMods, ...extraMods]
+        }
+      }
+    }
+  }
+
+  let matchedCollections: any[] = []
+  if (uuidTokens.length > 0) {
+    const { data: colRows } = await gameDb
+      .from('collections')
+      .select('id, name, mason_id, compliance_tier, has_pending_flag')
+      .in('id', uuidTokens)
+    matchedCollections = colRows || []
   }
 
   const matchedBlueprintsMap = new Map<number, any>()
   if (codeTokens.length > 0) {
     const { data: bpByCode } = await gameDb
       .from('blueprints')
-      .select('id, code, name, mason_id, artifacts, is_public, compliance_tier')
+      .select('id, code, name, mason_id, artifacts, is_public, compliance_tier, has_pending_flag')
       .in('code', codeTokens)
     for (const bp of bpByCode || []) {
       matchedBlueprintsMap.set(Number(bp.id), bp)
@@ -291,7 +454,7 @@ async function findMatchingSpokeTargets(gameDb: any, rawIdentifiers: string[]) {
   if (numericIds.length > 0) {
     const { data: bpById } = await gameDb
       .from('blueprints')
-      .select('id, code, name, mason_id, artifacts, is_public, compliance_tier')
+      .select('id, code, name, mason_id, artifacts, is_public, compliance_tier, has_pending_flag')
       .in('id', numericIds)
     for (const bp of bpById || []) {
       matchedBlueprintsMap.set(Number(bp.id), bp)
@@ -299,19 +462,28 @@ async function findMatchingSpokeTargets(gameDb: any, rawIdentifiers: string[]) {
   }
 
   return {
-    hashTokens,
+    hashTokens: Array.from(allHashSet),
     matchedMods,
+    matchedCollections,
     matchedBlueprints: Array.from(matchedBlueprintsMap.values()),
   }
 }
 
-async function resolveAffectedHubProfileId(
+export interface LinkedMasonAccountInfo {
+  profile_id: string | null
+  mason_id: string | null
+  mason_name: string | null
+  username: string | null
+  is_verified: boolean
+}
+
+async function resolveLinkedMasonAccount(
   gameDb: any,
   matchedMods: any[],
   matchedBlueprints: any[],
+  matchedCollections: any[] = [],
   explicitUserId?: string | null
-): Promise<string | null> {
-  if (explicitUserId && UUID_REGEX.test(explicitUserId)) return explicitUserId
+): Promise<LinkedMasonAccountInfo> {
   const masonIds = new Set<string>()
   for (const m of matchedMods) {
     if (m?.mason_id && UUID_REGEX.test(String(m.mason_id))) masonIds.add(String(m.mason_id))
@@ -319,28 +491,88 @@ async function resolveAffectedHubProfileId(
   for (const bp of matchedBlueprints) {
     if (bp?.mason_id && UUID_REGEX.test(String(bp.mason_id))) masonIds.add(String(bp.mason_id))
   }
-  if (masonIds.size === 0) return null
+  for (const col of matchedCollections) {
+    if (col?.mason_id && UUID_REGEX.test(String(col.mason_id))) masonIds.add(String(col.mason_id))
+  }
 
-  const idList = Array.from(masonIds)
-  const { data: masonRows } = await gameDb
-    .from('masons')
-    .select('id, profile_id')
-    .in('id', idList)
-  for (const mr of masonRows || []) {
-    if (mr?.profile_id && UUID_REGEX.test(String(mr.profile_id))) {
-      return String(mr.profile_id)
+  let pickedMason: any = null
+  let profileId: string | null =
+    explicitUserId && UUID_REGEX.test(explicitUserId) ? String(explicitUserId) : null
+
+  if (masonIds.size > 0) {
+    const idList = Array.from(masonIds)
+    const { data: masonRows } = await gameDb
+      .from('masons')
+      .select('id, name, profile_id, is_verified')
+      .in('id', idList)
+
+    if (Array.isArray(masonRows) && masonRows.length > 0) {
+      pickedMason =
+        masonRows.find((mr: any) => mr?.profile_id && UUID_REGEX.test(String(mr.profile_id))) ||
+        masonRows[0]
+      if (!profileId && pickedMason?.profile_id && UUID_REGEX.test(String(pickedMason.profile_id))) {
+        profileId = String(pickedMason.profile_id)
+      }
+    }
+
+    if (!profileId) {
+      const { data: directProfileRows } = await gameDb
+        .from('profiles')
+        .select('id, username')
+        .in('id', idList)
+        .limit(1)
+      if (directProfileRows && directProfileRows[0]?.id) {
+        profileId = String(directProfileRows[0].id)
+      }
     }
   }
 
-  const { data: directProfileRows } = await gameDb
-    .from('profiles')
-    .select('id')
-    .in('id', idList)
-    .limit(1)
-  if (directProfileRows && directProfileRows[0]?.id) {
-    return String(directProfileRows[0].id)
+  let username: string | null = null
+  if (profileId) {
+    try {
+      const { data: profRow } = await gameDb
+        .from('profiles')
+        .select('username')
+        .eq('id', profileId)
+        .maybeSingle()
+      if (profRow?.username) username = String(profRow.username)
+      if (!pickedMason) {
+        const { data: linkedMasonRow } = await gameDb
+          .from('masons')
+          .select('id, name, profile_id, is_verified')
+          .eq('profile_id', profileId)
+          .maybeSingle()
+        if (linkedMasonRow) pickedMason = linkedMasonRow
+      }
+    } catch {
+      // Best-effort username hydration
+    }
   }
-  return null
+
+  return {
+    profile_id: profileId,
+    mason_id: pickedMason?.id ? String(pickedMason.id) : null,
+    mason_name: pickedMason?.name ? String(pickedMason.name) : null,
+    username,
+    is_verified: Boolean(pickedMason?.is_verified),
+  }
+}
+
+async function resolveAffectedHubProfileId(
+  gameDb: any,
+  matchedMods: any[],
+  matchedBlueprints: any[],
+  explicitUserId?: string | null,
+  matchedCollections: any[] = []
+): Promise<string | null> {
+  const info = await resolveLinkedMasonAccount(
+    gameDb,
+    matchedMods,
+    matchedBlueprints,
+    matchedCollections,
+    explicitUserId
+  )
+  return info.profile_id
 }
 
 async function stripHashesFromPublicBlueprints(gameDb: any, targetHashes: string[]) {
@@ -383,7 +615,15 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
 }): Promise<Response> {
   const { payload, user, supabaseAdmin, corsHeaders } = ctx
   const noticeType = String(payload?.notice_type || '').trim().toLowerCase()
-  if (!['dmca_takedown', 'dmca_counter', 'privacy_general'].includes(noticeType)) {
+  if (
+    ![
+      'dmca_takedown',
+      'dmca_counter',
+      'take_it_down_ncii',
+      'report_act_csam',
+      'privacy_general',
+    ].includes(noticeType)
+  ) {
     throw new Error('Invalid legal/compliance notice_type')
   }
 
@@ -412,6 +652,51 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
   const perjuryAuthorityAttested = Boolean(payload?.perjury_authority_attested)
   const jurisdictionAttested = Boolean(payload?.jurisdiction_attested)
   const forwardingAcknowledged = Boolean(payload?.forwarding_acknowledged)
+
+  // Federal REPORT Act (Pub. L. 118-59 / 18 U.S.C. § 2258A): route straight to Keepers Core 1-Year Forensic Vault (Tier 7, zero suspect tip-off)
+  if (noticeType === 'report_act_csam') {
+    if (targetIdentifiers.length === 0 && !URL_REGEX.test(workUrl)) {
+      throw new Error(
+        '18 U.S.C. § 2258A: Select the target item(s), provide UUID / SHA-256 identifier(s), or provide the exact URL.'
+      )
+    }
+    if (workDescription.length < 15) {
+      throw new Error(
+        '18 U.S.C. § 2258A: Provide a factual description (>= 15 characters) of the apparent child exploitation, trafficking, or enticement violation.'
+      )
+    }
+    if (!goodFaithAttested) {
+      throw new Error('Good-faith federal statutory report attestation is required.')
+    }
+    const reportRes = await executeReportActLockdownAndPreservation({
+      supabaseAdmin,
+      targetScope,
+      targetSpokeId,
+      rawIdentifiers: targetIdentifiers,
+      reportCategory: payload?.report_category || 'csam_2258a',
+      intakeChannel: 'direct_contact',
+      workDescription,
+      workUrl: workUrl || null,
+      reporterContact: {
+        full_legal_name: fullLegalName || null,
+        email: replyEmail || null,
+        phone: phone || null,
+        submitted_user_id: user?.id || null,
+      },
+      escalatedByUserId: user?.id || null,
+      isStaffVerifiedEscalation: false,
+    })
+    return new Response(
+      JSON.stringify({
+        ...reportRes,
+        notice_id: reportRes.preservation_id,
+        relay_status: 'PENDING_NCMEC_REPORT',
+        auto_flagged: true,
+        auto_hidden_tier: 6,
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+    )
+  }
 
   if (noticeType === 'dmca_takedown') {
     if (!isValidLegalNoticeEmail(replyEmail)) {
@@ -487,6 +772,40 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         '17 U.S.C. § 512(g)(3)(A): Electronic signature must match your full legal name.'
       )
     }
+  } else if (noticeType === 'take_it_down_ncii') {
+    if (!isValidLegalNoticeEmail(replyEmail)) {
+      throw new Error(
+        'TAKE IT DOWN Act (Pub. L. 119-12): A real, routable contact email address is required so compliance staff can reach the requestor.'
+      )
+    }
+    if (
+      targetIdentifiers.length === 0 ||
+      !targetIdentifiers.every((tok) => isValidTargetIdentifierToken(tok, targetScope))
+    ) {
+      throw new Error(
+        'TAKE IT DOWN Act: Select or provide exact UUID(s), SHA-256 hash(es), or Blueprint code(s) identifying the non-consensual intimate depiction or digital forgery.'
+      )
+    }
+    if (workDescription.length < 15) {
+      throw new Error(
+        'TAKE IT DOWN Act: Provide sufficient identification and context (>= 15 characters) to locate the material.'
+      )
+    }
+    if (!isPlausibleLegalName(fullLegalName)) {
+      throw new Error(
+        'TAKE IT DOWN Act: Full legal name of the depicted individual (or authorized representative) is required.'
+      )
+    }
+    if (!goodFaithAttested || !perjuryAuthorityAttested) {
+      throw new Error(
+        'TAKE IT DOWN Act: Good-faith non-consent and identity/representative authority attestations are required.'
+      )
+    }
+    if (!electronicSignature || electronicSignature.toLowerCase() !== fullLegalName.toLowerCase()) {
+      throw new Error(
+        'TAKE IT DOWN Act: Electronic signature must match the full legal name entered above.'
+      )
+    }
   } else {
     if (replyEmail.length < 3 || workDescription.length < 10) {
       throw new Error('Reply contact and detailed description (>= 10 characters) are required.')
@@ -498,12 +817,60 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
 
   const noticeId = crypto.randomUUID()
   const nowIso = new Date().toISOString()
+  const replyAtIdx = replyEmail.indexOf('@')
+  const replyDomain = replyAtIdx > 0 ? replyEmail.slice(replyAtIdx + 1).toLowerCase() : ''
+  const authorityCheckRecommended = Boolean(
+    noticeType === 'dmca_takedown' &&
+      companyOrAgent &&
+      replyDomain &&
+      CONSUMER_WEBMAIL_DOMAINS.has(replyDomain)
+  )
+
+  const originalNoticeIdClean = String(payload?.original_notice_id || '').trim()
+  let parentTakedownNotice: any = null
+  if (noticeType === 'dmca_counter' && UUID_REGEX.test(originalNoticeIdClean)) {
+    const { data: parentRow } = await supabaseAdmin
+      .from('dmca_compliance_notices')
+      .select('*')
+      .eq('id', originalNoticeIdClean)
+      .maybeSingle()
+    if (parentRow) {
+      parentTakedownNotice = parentRow
+    }
+  }
+
+  const effectiveTargetScope =
+    parentTakedownNotice?.target_scope === 'spoke' ? 'spoke' : targetScope
+  const effectiveTargetSpokeId =
+    effectiveTargetScope === 'spoke'
+      ? String(targetSpokeId || parentTakedownNotice?.target_spoke_id || '').trim() || null
+      : null
+  const effectiveTargetIdentifiers =
+    targetIdentifiers.length > 0
+      ? targetIdentifiers
+      : Array.isArray(parentTakedownNotice?.target_identifiers)
+        ? parentTakedownNotice.target_identifiers
+        : []
+
+  const isStatutoryTakedown = noticeType === 'dmca_takedown' || noticeType === 'take_it_down_ncii'
   const isDmcaSpokeRelay =
-    targetScope === 'spoke' && (noticeType === 'dmca_takedown' || noticeType === 'dmca_counter')
-  const slaDeadlineAt = isDmcaSpokeRelay
-    ? new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
-    : null
-  const relayStatus = isDmcaSpokeRelay ? 'SPOKE_PENDING_SLA' : 'OPEN'
+    effectiveTargetScope === 'spoke' && (isStatutoryTakedown || noticeType === 'dmca_counter')
+  const counterWindowEndsIso =
+    noticeType === 'dmca_counter'
+      ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+      : null
+  const slaDeadlineAt =
+    isStatutoryTakedown && isDmcaSpokeRelay
+      ? new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
+      : isStatutoryTakedown
+        ? new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
+        : null
+  const relayStatus =
+    noticeType === 'dmca_counter'
+      ? 'COUNTER_NOTICE_PENDING_10_14D'
+      : isDmcaSpokeRelay
+        ? 'SPOKE_PENDING_SLA'
+        : 'OPEN'
 
   const sealedContact = await sealLegalContact(
     {
@@ -525,29 +892,225 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
 
   let spokeName = 'Sanctuary OS (Keepers Core)'
   let resolvedSpoke: any = null
-  if (targetScope === 'spoke' && targetSpokeId) {
-    resolvedSpoke = await resolveGameWithServiceKey(supabaseAdmin, targetSpokeId)
+  if (effectiveTargetScope === 'spoke' && effectiveTargetSpokeId) {
+    resolvedSpoke = await resolveGameWithServiceKey(supabaseAdmin, effectiveTargetSpokeId)
     if (resolvedSpoke.error || !resolvedSpoke.game) {
       throw new Error('Target Partner Spoke could not be resolved')
     }
     spokeName = resolvedSpoke.game.name || resolvedSpoke.game.schema_id || 'Partner Spoke'
   }
 
+  let autoFlagged = false
+  let autoFlaggedModIds: string[] = []
+  let autoFlaggedBlueprintIds: number[] = []
+  let autoFlaggedCollectionIds: string[] = []
+  let linkedMason: LinkedMasonAccountInfo = {
+    profile_id:
+      noticeType === 'dmca_counter'
+        ? user?.id || parentTakedownNotice?.affected_user_id || null
+        : null,
+    mason_id: null,
+    mason_name: null,
+    username: null,
+    is_verified: false,
+  }
+  let targetTitlesSummary = ''
+
+  if (
+    effectiveTargetScope === 'spoke' &&
+    resolvedSpoke?.serviceKey &&
+    (isStatutoryTakedown || noticeType === 'dmca_counter')
+  ) {
+    try {
+      const preSpokeDb = createSpokeClient(
+        resolvedSpoke.game.supabase_url,
+        resolvedSpoke.game.supabase_anon_key || '',
+        resolvedSpoke.serviceKey
+      )
+      const { hashTokens, matchedMods, matchedBlueprints, matchedCollections } =
+        await findMatchingSpokeTargets(preSpokeDb, effectiveTargetIdentifiers, {
+          sweepIdenticalHashes: noticeType === 'take_it_down_ncii',
+        })
+      linkedMason = await resolveLinkedMasonAccount(
+        preSpokeDb,
+        matchedMods,
+        matchedBlueprints,
+        matchedCollections,
+        noticeType === 'dmca_counter'
+          ? user?.id || parentTakedownNotice?.affected_user_id || null
+          : null
+      )
+
+      const allTitles = [
+        ...matchedMods.map((m) => String(m?.name || '').trim()),
+        ...matchedBlueprints.map((b) => String(b?.name || b?.code || '').trim()),
+        ...matchedCollections.map((c) => String(c?.name || '').trim()),
+      ].filter(Boolean)
+      targetTitlesSummary = allTitles.slice(0, 3).join(', ')
+
+      // Always auto-hide immediately on valid sworn statutory filings (T1 DMCA vs. T2 TAKE IT DOWN, including linked suite/twin & duplicate hash modules!)
+      if (isStatutoryTakedown) {
+        const targetSoftHideTier = noticeType === 'take_it_down_ncii' ? 2 : 1
+        const softHideReason =
+          noticeType === 'take_it_down_ncii'
+            ? `[TAKE IT DOWN ACT - TIER 2] Soft-hidden from public Nexus under 48h federal NCII/Deepfake removal mandate (47 U.S.C. § 223a • Notice #${noticeId.slice(0, 8)})`
+            : `[DMCA AUTO SOFT-HIDE - TIER 1] Soft-hidden from public Nexus pending 48h statutory review (Notice #${noticeId.slice(0, 8)})`
+
+        const eligibleModIds = matchedMods
+          .filter((m) => {
+            const cur = Number(m?.compliance_tier || 0)
+            return cur === 0 || cur === 1 || cur === 2 || (cur <= 6 && targetSoftHideTier === 2)
+          })
+          .map((m) => String(m.id))
+        if (eligibleModIds.length > 0) {
+          await preSpokeDb
+            .from('mods')
+            .update({
+              compliance_tier: targetSoftHideTier,
+              has_pending_flag: false,
+              status_reason: softHideReason,
+            })
+            .in('id', eligibleModIds)
+          autoFlaggedModIds = eligibleModIds
+          autoFlagged = true
+          for (const mid of eligibleModIds) {
+            if (!effectiveTargetIdentifiers.some((t: string) => t.toLowerCase() === mid.toLowerCase())) {
+              effectiveTargetIdentifiers.push(mid)
+            }
+          }
+        }
+
+        const eligibleBpIds = matchedBlueprints
+          .filter((b) => {
+            const cur = Number(b?.compliance_tier || 0)
+            return cur === 0 || cur === 1 || cur === 2
+          })
+          .map((b) => Number(b.id))
+        if (eligibleBpIds.length > 0) {
+          await preSpokeDb
+            .from('blueprints')
+            .update({
+              compliance_tier: targetSoftHideTier,
+              is_public: false,
+              has_pending_flag: false,
+            })
+            .in('id', eligibleBpIds)
+          autoFlaggedBlueprintIds = eligibleBpIds
+          autoFlagged = true
+        }
+
+        const eligibleColIds = matchedCollections
+          .filter((c) => {
+            const cur = Number(c?.compliance_tier || 0)
+            return cur === 0 || cur === 1 || cur === 2
+          })
+          .map((c) => String(c.id))
+        if (eligibleColIds.length > 0) {
+          await preSpokeDb
+            .from('collections')
+            .update({
+              compliance_tier: targetSoftHideTier,
+              has_pending_flag: false,
+            })
+            .in('id', eligibleColIds)
+          autoFlaggedCollectionIds = eligibleColIds
+          autoFlagged = true
+        }
+
+        if (hashTokens.length > 0) {
+          await stripHashesFromPublicBlueprints(preSpokeDb, hashTokens)
+        }
+
+        if (linkedMason.profile_id) {
+          try {
+            if (noticeType === 'take_it_down_ncii') {
+              await preSpokeDb.from('notifications').insert({
+                user_id: linkedMason.profile_id,
+                actor_id: user?.id || null,
+                type: 'take_it_down_filed',
+                title: `TAKE IT DOWN Act Removal Notice (Tier 2) — #${noticeId.slice(0, 8)}`,
+                message: `A sworn federal TAKE IT DOWN Act (47 U.S.C. § 223a / Pub. L. 119-12) notice was filed referencing ${
+                  targetTitlesSummary || `Notice #${noticeId.slice(0, 8)}`
+                }. Public visibility and duplicate SHA-256 hashes have been soft-hidden (Tier 2) pending mandatory 48-hour Oversight verification while local Vault files remain untouched.`,
+              })
+            } else {
+              await preSpokeDb.from('notifications').insert({
+                user_id: linkedMason.profile_id,
+                actor_id: user?.id || null,
+                type: 'dmca_claim_filed',
+                title: `DMCA Claim Filed (Tier 1 Soft-Hide) — #${noticeId.slice(0, 8)}`,
+                message: `A sworn 17 U.S.C. § 512(c)(3) copyright notice was filed referencing ${
+                  targetTitlesSummary || `Notice #${noticeId.slice(0, 8)}`
+                }. The item has been soft-hidden as Tier 1 pending 48-hour Wayfinder/Oversight review while local Vault files remain untouched. Open Mason Workshop to inspect the claim or file a § 512(g)(3) counter-notice.`,
+              })
+            }
+          } catch {
+            // Notification table best-effort
+          }
+        }
+      }
+    } catch (autoFlagErr) {
+      console.warn('DMCA pre-triage target resolution/auto-flag warning:', autoFlagErr)
+    }
+  } else if (
+    effectiveTargetScope === 'hub' &&
+    isStatutoryTakedown
+  ) {
+    const hubUuids = effectiveTargetIdentifiers.filter((tok: string) => UUID_REGEX.test(tok))
+    if (hubUuids.length > 0) {
+      try {
+        const { data: hubAssets } = await supabaseAdmin
+          .from('nexus_assets')
+          .select('id, author_id')
+          .in('id', hubUuids)
+        if (Array.isArray(hubAssets) && hubAssets.length > 0) {
+          await supabaseAdmin
+            .from('nexus_assets')
+            .update({ is_public: false, has_pending_flag: false })
+            .in(
+              'id',
+              hubAssets.map((a: any) => a.id)
+            )
+          autoFlagged = true
+          const firstAuthor = hubAssets.find((a: any) => a?.author_id && UUID_REGEX.test(String(a.author_id)))
+          if (firstAuthor?.author_id) {
+            linkedMason.profile_id = String(firstAuthor.author_id)
+          }
+        }
+      } catch {
+        // Hub nexus_assets auto-flag best-effort
+      }
+    }
+  }
+
   const noticeLabel =
     noticeType === 'dmca_takedown'
       ? 'DMCA Takedown Notice (§ 512(c)(3))'
-      : noticeType === 'dmca_counter'
-        ? 'DMCA Counter-Notice (§ 512(g)(3))'
-        : 'Privacy & General Legal Inquiry'
+      : noticeType === 'take_it_down_ncii'
+        ? 'TAKE IT DOWN Act Removal Notice (Pub. L. 119-12 • 48h NCII/Deepfake)'
+        : noticeType === 'dmca_counter'
+          ? 'DMCA Counter-Notice (§ 512(g)(3))'
+          : 'Privacy & General Legal Inquiry'
 
   const sanitizedSummary = [
     `Notice Type: ${noticeLabel}`,
     `Notice ID: #${noticeId.slice(0, 8)}`,
+    parentTakedownNotice?.id ? `Original Takedown Notice: #${String(parentTakedownNotice.id).slice(0, 8)}` : null,
     `Target Scope: ${spokeName}`,
-    targetIdentifiers.length > 0 ? `Target Identifiers: ${targetIdentifiers.join(', ')}` : null,
+    targetTitlesSummary ? `Reported Target: ${targetTitlesSummary}` : null,
+    effectiveTargetIdentifiers.length > 0 ? `Target Identifiers: ${effectiveTargetIdentifiers.join(', ')}` : null,
     workUrl ? `Original Work URL: ${workUrl}` : null,
-    `Claimant (Masked): ${claimantMasked} • Reply (Masked): ${replyMasked}`,
-    slaDeadlineAt ? `48h Spoke SLA Deadline: ${slaDeadlineAt}` : null,
+    autoFlagged
+      ? `Auto-Filter Status: Immediately Soft-Hidden as Tier ${
+          noticeType === 'take_it_down_ncii' ? 2 : 1
+        } Pending 48h Statutory Review`
+      : null,
+    authorityCheckRecommended ? `Authority Verification Flag: Organization claimed with consumer webmail domain — verify claimant authority` : null,
+    linkedMason.mason_name || linkedMason.username
+      ? `Linked Creator: ${linkedMason.username ? `@${linkedMason.username}` : linkedMason.mason_name}`
+      : null,
+    slaDeadlineAt ? `48h Statutory SLA Deadline: ${slaDeadlineAt}` : null,
+    counterWindowEndsIso ? `10-14 Business Day Counter Window Ends: ${counterWindowEndsIso}` : null,
     '',
     'Full statutory contact block is encrypted inside Keepers/Oversight Compliance Dossier (PII Zero-Plaintext Vault).',
   ]
@@ -555,8 +1118,14 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     .join('\n')
 
   const ticketTitle = `[Legal • ${
-    noticeType === 'dmca_takedown' ? 'DMCA §512(c)(3)' : noticeType === 'dmca_counter' ? 'Counter §512(g)(3)' : 'Privacy/Legal'
-  }] ${String(payload?.subject || spokeName).trim().slice(0, 120)}`
+    noticeType === 'dmca_takedown'
+      ? 'DMCA §512(c)(3)'
+      : noticeType === 'take_it_down_ncii'
+        ? 'TAKE IT DOWN 48h'
+        : noticeType === 'dmca_counter'
+          ? 'Counter §512(g)(3)'
+          : 'Privacy/Legal'
+  }] ${String(payload?.subject || targetTitlesSummary || spokeName).trim().slice(0, 120)}`
 
   const { data: createdHubTicket, error: hubTicketErr } = await supabaseAdmin
     .from('keeper_tickets')
@@ -569,17 +1138,17 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       metadata: {
         dmca_notice_id: noticeId,
         notice_type: noticeType,
-        target_scope: targetScope,
-        target_spoke_id: targetSpokeId,
+        target_scope: effectiveTargetScope,
+        target_spoke_id: effectiveTargetSpokeId,
         target_spoke_name: spokeName,
         sla_deadline_at: slaDeadlineAt,
         dmca_meta: {
           notice_id: noticeId,
           notice_type: noticeType,
-          target_scope: targetScope,
-          target_spoke_id: targetSpokeId,
+          target_scope: effectiveTargetScope,
+          target_spoke_id: effectiveTargetSpokeId,
           target_spoke_name: spokeName,
-          target_identifiers: targetIdentifiers,
+          target_identifiers: effectiveTargetIdentifiers,
           work_url: workUrl || null,
           claimant_masked: claimantMasked,
           reply_masked: replyMasked,
@@ -603,9 +1172,9 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       id: noticeId,
       ticket_id: createdHubTicket?.id || null,
       notice_type: noticeType,
-      target_scope: targetScope,
-      target_spoke_id: targetSpokeId,
-      target_identifiers: targetIdentifiers,
+      target_scope: effectiveTargetScope,
+      target_spoke_id: effectiveTargetSpokeId,
+      target_identifiers: effectiveTargetIdentifiers,
       work_description: workDescription || null,
       work_url: workUrl || null,
       claimant_name_masked: claimantMasked,
@@ -617,24 +1186,64 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       forwarding_acknowledged: forwardingAcknowledged,
       electronic_signature: electronicSignature || fullLegalName,
       submitter_user_id: user?.id || null,
+      affected_user_id: linkedMason.profile_id || null,
       relay_status: relayStatus,
       sla_deadline_at: slaDeadlineAt,
+      counter_window_ends_at: counterWindowEndsIso,
       metadata: {
-        original_notice_id: payload?.original_notice_id || null,
-        subject: String(payload?.subject || '').trim().slice(0, 160) || null,
+        original_notice_id: parentTakedownNotice?.id || payload?.original_notice_id || null,
+        subject: String(payload?.subject || targetTitlesSummary || '').trim().slice(0, 160) || null,
         target_spoke_name: spokeName,
+        auto_flagged: autoFlagged,
+        auto_hidden_tier1: autoFlagged,
+        auto_flagged_at: autoFlagged ? nowIso : null,
+        auto_flagged_mod_ids: autoFlaggedModIds,
+        auto_flagged_blueprint_ids: autoFlaggedBlueprintIds,
+        auto_flagged_collection_ids: autoFlaggedCollectionIds,
+        authority_check_recommended: authorityCheckRecommended,
+        linked_mason: linkedMason,
+        mason_notified_at:
+          noticeType === 'dmca_takedown' && autoFlagged && linkedMason.profile_id ? nowIso : null,
+        mason_notification_count:
+          noticeType === 'dmca_takedown' && autoFlagged && linkedMason.profile_id ? 1 : 0,
       },
     })
   if (noticeErr) throw noticeErr
 
+  // If this is a § 512(g)(3) counter-notice referencing an active takedown notice, link & start the 10-14d window
+  if (noticeType === 'dmca_counter' && parentTakedownNotice?.id) {
+    const prevParentMeta =
+      typeof parentTakedownNotice.metadata === 'object' && parentTakedownNotice.metadata !== null
+        ? parentTakedownNotice.metadata
+        : {}
+    await supabaseAdmin
+      .from('dmca_compliance_notices')
+      .update({
+        relay_status: 'COUNTER_NOTICE_PENDING_10_14D',
+        counter_window_ends_at: counterWindowEndsIso,
+        sla_deadline_at: null,
+        updated_at: nowIso,
+        metadata: {
+          ...prevParentMeta,
+          counter_notice_id: noticeId,
+          counter_notice_filed_at: nowIso,
+          counter_notice_by_user_id: user?.id || null,
+          counter_notice_statement: workDescription.slice(0, 1200),
+        },
+      })
+      .eq('id', parentTakedownNotice.id)
+  }
+
+  let auditSpokeDb: any = null
   let spokeTicketId: string | null = null
-  if (targetScope === 'spoke' && resolvedSpoke?.serviceKey) {
+  if (effectiveTargetScope === 'spoke' && resolvedSpoke?.serviceKey) {
     try {
       const spokeDb = createSpokeClient(
         resolvedSpoke.game.supabase_url,
         resolvedSpoke.game.supabase_anon_key || '',
         resolvedSpoke.serviceKey
       )
+      auditSpokeDb = spokeDb
       let relayAuthorId: string | null = user?.id || null
       if (relayAuthorId) {
         const { data: existingProf } = await spokeDb
@@ -677,15 +1286,15 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
           hub_ticket_id: createdHubTicket?.id || null,
           notice_type: noticeType,
           sla_deadline_at: slaDeadlineAt,
-          target_identifiers: targetIdentifiers,
+          target_identifiers: effectiveTargetIdentifiers,
           external_claimant_relay: !user?.id,
           dmca_meta: {
             notice_id: noticeId,
             notice_type: noticeType,
-            target_scope: targetScope,
-            target_spoke_id: targetSpokeId,
+            target_scope: effectiveTargetScope,
+            target_spoke_id: effectiveTargetSpokeId,
             target_spoke_name: spokeName,
-            target_identifiers: targetIdentifiers,
+            target_identifiers: effectiveTargetIdentifiers,
             work_url: workUrl || null,
             claimant_masked: claimantMasked,
             reply_masked: replyMasked,
@@ -708,10 +1317,68 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
           .update({ spoke_ticket_id: spokeTicketId })
           .eq('id', noticeId)
       }
+
+      // Notify Spoke Wayfinder & Oversight staff when a creator files a § 512(g)(3) counter-notice
+      if (noticeType === 'dmca_counter') {
+        try {
+          const { data: spokeStaff } = await spokeDb
+            .from('profiles')
+            .select('id')
+            .in('role', ['wayfinder', 'oversight', 'admin'])
+            .limit(10)
+          for (const st of spokeStaff || []) {
+            if (!st?.id || String(st.id) === String(user?.id || '')) continue
+            await spokeDb.from('notifications').insert({
+              user_id: st.id,
+              actor_id: user?.id || null,
+              type: 'dmca_counter_filed',
+              title: `DMCA Counter-Notice Filed — #${noticeId.slice(0, 8)}`,
+              message: `Creator filed a sworn 17 U.S.C. § 512(g)(3) counter-notice${
+                parentTakedownNotice?.id
+                  ? ` on Notice #${String(parentTakedownNotice.id).slice(0, 8)}`
+                  : ''
+              }. The 10–14 business day statutory restoration window is now active.`,
+            })
+          }
+        } catch {
+          // Staff notification best-effort
+        }
+      }
     } catch (relayErr) {
       console.warn('Spoke DMCA relay warning:', relayErr)
     }
   }
+
+  const filingAuditAction =
+    noticeType === 'dmca_takedown'
+      ? 'Legal Notice Filed: DMCA Takedown (§ 512(c)(3))'
+      : noticeType === 'take_it_down_ncii'
+        ? 'Legal Notice Filed: TAKE IT DOWN Act (48h NCII/Deepfake)'
+        : noticeType === 'dmca_counter'
+          ? 'Legal Notice Filed: DMCA Counter-Notice (§ 512(g)(3))'
+          : 'Legal Notice Filed: Privacy & Legal Inquiry'
+
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb: auditSpokeDb,
+    gameName: effectiveTargetScope === 'spoke' ? spokeName : 'Core OS',
+    actorId: user?.id || null,
+    action: filingAuditAction,
+    hubTable: 'dmca_compliance_notices',
+    spokeTable: 'dmca_compliance_notices',
+    targetName: `#${noticeId.slice(0, 8)}${targetTitlesSummary ? ` • ${targetTitlesSummary}` : ''}`,
+    reason: workDescription
+      ? workDescription.slice(0, 400)
+      : `Filed ${noticeLabel} (${relayStatus})`,
+    changes: {
+      notice_type: { to: noticeType },
+      relay_status: { to: relayStatus },
+      ...(autoFlagged ? { compliance_tier: { from: 0, to: 1 } } : {}),
+      ...(parentTakedownNotice?.id
+        ? { parent_notice: { to: `#${String(parentTakedownNotice.id).slice(0, 8)}` } }
+        : {}),
+    },
+  })
 
   return new Response(
     JSON.stringify({
@@ -721,6 +1388,8 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       spoke_ticket_id: spokeTicketId,
       relay_status: relayStatus,
       sla_deadline_at: slaDeadlineAt,
+      counter_window_ends_at: counterWindowEndsIso,
+      auto_flagged: autoFlagged,
     }),
     { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
   )
@@ -796,7 +1465,168 @@ export async function handleListSpokeDmcaNotices(ctx: {
     })
   )
 
+  // Hour-36 Federal TAKE IT DOWN Act (47 U.S.C. § 223a / Pub. L. 119-12) Auto-Escalation & Duplicate-Hash Auto-Purge Watchdog:
+  // If any Partner Spoke TAKE IT DOWN notice enters the final 12 hours (<= 12h left / >= 36h elapsed) untouched,
+  // Keepers Core automatically scrubs all identical SHA-256 hashes across the Spoke and fires a Wayfinder escalation alert.
+  const HOUR_36_MS = 36 * 60 * 60 * 1000
+  const HOUR_12_MS = 12 * 60 * 60 * 1000
+  for (const row of rows || []) {
+    if (
+      String(row?.notice_type || '').toLowerCase() !== 'take_it_down_ncii' ||
+      String(row?.target_scope || '').toLowerCase() !== 'spoke' ||
+      String(row?.relay_status || '').toUpperCase() !== 'SPOKE_PENDING_SLA' ||
+      row?.metadata?.auto_purged_36h_at
+    ) {
+      continue
+    }
+    const createdMs = row.created_at ? new Date(row.created_at).getTime() : 0
+    const deadlineMs = row.sla_deadline_at ? new Date(row.sla_deadline_at).getTime() : 0
+    const hitHour36 =
+      (createdMs > 0 && nowMs - createdMs >= HOUR_36_MS) ||
+      (deadlineMs > 0 && deadlineMs - nowMs <= HOUR_12_MS)
+    if (!hitHour36) continue
+
+    const sid = String(row.target_spoke_id || '').trim()
+    const spokeEntry = spokeClients.get(sid)
+    if (!spokeEntry?.db) continue
+
+    try {
+      const autoIso = new Date(nowMs).toISOString()
+      const { hashTokens, matchedMods, matchedBlueprints, matchedCollections } =
+        await findMatchingSpokeTargets(spokeEntry.db, row.target_identifiers || [], {
+          sweepIdenticalHashes: true,
+        })
+      const safeguardReason = `[TAKE IT DOWN ACT - TIER 2 • 36H AUTO-SAFEGUARD] Duplicate SHA-256 hashes scrubbed automatically inside final 12h of 48h federal deadline (Notice #${String(row.id).slice(0, 8)})`
+
+      if (matchedMods.length > 0) {
+        await spokeEntry.db
+          .from('mods')
+          .update({
+            compliance_tier: 2,
+            has_pending_flag: false,
+            status_reason: safeguardReason,
+          })
+          .in(
+            'id',
+            matchedMods.map((m: any) => m.id)
+          )
+      }
+      if (matchedBlueprints.length > 0) {
+        await spokeEntry.db
+          .from('blueprints')
+          .update({
+            compliance_tier: 2,
+            is_public: false,
+            has_pending_flag: false,
+          })
+          .in(
+            'id',
+            matchedBlueprints.map((b: any) => b.id)
+          )
+      }
+      if (matchedCollections.length > 0) {
+        await spokeEntry.db
+          .from('collections')
+          .update({
+            compliance_tier: 2,
+            has_pending_flag: false,
+          })
+          .in(
+            'id',
+            matchedCollections.map((c: any) => c.id)
+          )
+      }
+      const strippedBps =
+        hashTokens.length > 0
+          ? await stripHashesFromPublicBlueprints(spokeEntry.db, hashTokens)
+          : 0
+
+      const spokeDisplayName =
+        spokeEntry.game?.name || spokeEntry.game?.schema_id || 'Partner Spoke'
+      const shortRef = `#${String(row.id).slice(0, 8)}`
+      const broadcastTitle = `[URGENT 36H SAFEGUARD] TAKE IT DOWN Act Notice ${shortRef}`
+      const broadcastBody = [
+        `## Federal TAKE IT DOWN Act — Hour-36 Auto-Purge Engaged (${shortRef})`,
+        '',
+        `Notice **${shortRef}** on **${spokeDisplayName}** entered the final 12 hours of the mandatory 48-hour federal statutory window (\`47 U.S.C. § 223a\` / \`Pub. L. 119-12\`, FTC civil penalty exposure) without Spoke Wayfinder triage.`,
+        '',
+        `- **Keepers Core Automated Safeguard:** Scrubbed **${hashTokens.length}** duplicate SHA-256 hash(es) across **${matchedMods.length}** catalog record(s) and **${strippedBps}** public Cloud Blueprint(s) at **Compliance Tier 2**.`,
+        `- **Required Action:** Open **Wayfinder / Oversight -> Compliance -> Take It Down** immediately to complete human verification before Hour 48.`,
+      ].join('\n')
+
+      const { data: createdBroadcast } = await supabaseAdmin
+        .from('keeper_system_broadcasts')
+        .insert({
+          title: broadcastTitle,
+          description: `Hour-36 TAKE IT DOWN Act safeguard scrubbed ${hashTokens.length} SHA-256 hash(es) on ${spokeDisplayName}. Complete triage before Hour 48.`,
+          body: broadcastBody,
+          target_audience: `${spokeDisplayName} Wayfinders`,
+          is_urgent: true,
+          is_active: true,
+          metadata: {
+            dmca_notice_id: row.id,
+            spoke_id: sid,
+            auto_safeguard_36h: true,
+          },
+        })
+        .select('id')
+        .maybeSingle()
+
+      await supabaseAdmin.from('spoke_compliance_infractions').insert({
+        spoke_id: sid,
+        spoke_name: spokeDisplayName,
+        dmca_notice_id: row.id,
+        alert_broadcast_id: createdBroadcast?.id || null,
+        infraction_type: 'take_it_down_36h_auto_purge',
+        severity: 'warning',
+        title: `TAKE IT DOWN Act 36h Safeguard Triggered (${shortRef})`,
+        reason: `Notice ${shortRef} reached Hour 36 (<= 12h left before 48h federal deadline) untriaged; Keepers Core automatically scrubbed ${hashTokens.length} duplicate SHA-256 hash(es) at Tier 2.`,
+        status: 'open',
+      })
+
+      try {
+        const { data: spokeStaff } = await spokeEntry.db
+          .from('profiles')
+          .select('id, is_banned')
+          .in('role', ['wayfinder', 'oversight', 'admin'])
+          .limit(20)
+        const staffNotifs = (spokeStaff || [])
+          .filter((s: any) => s?.id && !s?.is_banned)
+          .map((s: any) => ({
+            user_id: String(s.id),
+            type: 'system_broadcast',
+            reference_id: createdBroadcast?.id || row.id,
+            title: broadcastTitle,
+            message: `Keepers Core executed the Hour-36 TAKE IT DOWN Act duplicate-hash purge (${hashTokens.length} hashes at Tier 2) on Notice ${shortRef}. Triage immediately before Hour 48.`,
+          }))
+        if (staffNotifs.length > 0) {
+          await spokeEntry.db.from('notifications').insert(staffNotifs)
+        }
+      } catch {
+        // Best-effort Spoke staff notification
+      }
+
+      const nextMeta = {
+        ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+        auto_purged_36h_at: autoIso,
+        auto_purged_36h_hashes_count: hashTokens.length,
+        auto_purged_36h_mods_count: matchedMods.length,
+        last_wayfinder_alert_at: autoIso,
+        wayfinder_escalation_count:
+          Number(row.metadata?.wayfinder_escalation_count || 0) + 1,
+      }
+      row.metadata = nextMeta
+      await supabaseAdmin
+        .from('dmca_compliance_notices')
+        .update({ metadata: nextMeta, updated_at: autoIso })
+        .eq('id', row.id)
+    } catch (safeguardErr) {
+      console.warn('Hour-36 TAKE IT DOWN auto-safeguard warning:', safeguardErr)
+    }
+  }
+
   const resolvedTargetsBySpoke = new Map<string, Map<string, any>>()
+  const masonsBySpoke = new Map<string, Map<string, LinkedMasonAccountInfo>>()
   for (const sid of uniqueSpokeIds) {
     const entry = spokeClients.get(sid)
     if (!entry?.db) continue
@@ -812,29 +1642,53 @@ export async function handleListSpokeDmcaNotices(ctx: {
     if (tokensForSpoke.length === 0) continue
 
     const targetMap = new Map<string, any>()
-    const uuidTokens = tokensForSpoke.filter((tok) => UUID_REGEX.test(tok))
-    const hashTokens = tokensForSpoke.filter((tok) => SHA256_REGEX.test(tok)).map((tok) => tok.toLowerCase())
+    const masonIdsSet = new Set<string>()
+    const urlHints = parseDirectUrlIdentifierHints(tokensForSpoke)
+    const uuidTokens = Array.from(
+      new Set([...tokensForSpoke.filter((tok) => UUID_REGEX.test(tok)), ...urlHints.uuids])
+    )
+    const hashTokens = Array.from(
+      new Set([
+        ...tokensForSpoke.filter((tok) => SHA256_REGEX.test(tok)).map((tok) => tok.toLowerCase()),
+        ...urlHints.hashes,
+      ])
+    )
     const blueprintCodes = tokensForSpoke.filter(
-      (tok) => !UUID_REGEX.test(tok) && !SHA256_REGEX.test(tok) && BLUEPRINT_CODE_REGEX.test(tok)
+      (tok) =>
+        !URL_REGEX.test(tok) &&
+        !UUID_REGEX.test(tok) &&
+        !SHA256_REGEX.test(tok) &&
+        BLUEPRINT_CODE_REGEX.test(tok)
     )
 
     try {
       if (uuidTokens.length > 0) {
         const { data: modRows } = await entry.db
           .from('mods')
-          .select('id, name, master_author, status, compliance_tier, url, description, created_at, mod_versions(dna_hash, version_label, created_at)')
+          .select('id, name, mason_id, master_author, status, status_reason, compliance_tier, has_pending_flag, image_url, category_override, compatible_versions, requiredDLC, is_paid, is_early_access, url, description, created_at, updated_at, mod_versions(dna_hash, version_label, game_version, download_url, created_at)')
           .in('id', uuidTokens)
         for (const m of modRows || []) {
+          if (m.mason_id && UUID_REGEX.test(String(m.mason_id))) masonIdsSet.add(String(m.mason_id))
           targetMap.set(String(m.id).toLowerCase(), {
             identifier: String(m.id),
             kind: 'mod',
             title: String(m.name || m.id),
             subtitle: m.master_author ? String(m.master_author) : undefined,
+            mason_id: m.mason_id ? String(m.mason_id) : null,
             compliance_tier: m.compliance_tier,
+            has_pending_flag: Boolean(m.has_pending_flag),
             status: m.status,
+            status_reason: m.status_reason || null,
+            image_url: m.image_url || null,
+            category_override: m.category_override || null,
+            compatible_versions: m.compatible_versions || null,
+            requiredDLC: m.requiredDLC || null,
+            is_paid: Boolean(m.is_paid),
+            is_early_access: Boolean(m.is_early_access),
             description: m.description,
             url: m.url,
             created_at: m.created_at,
+            updated_at: m.updated_at || m.created_at,
             versions: Array.isArray(m.mod_versions) ? m.mod_versions : [],
           })
         }
@@ -842,22 +1696,35 @@ export async function handleListSpokeDmcaNotices(ctx: {
       if (hashTokens.length > 0) {
         const { data: verRows } = await entry.db
           .from('mod_versions')
-          .select('dna_hash, version_label, mods(id, name, master_author, status, compliance_tier, url, description, created_at)')
+          .select('dna_hash, version_label, mods(id, name, mason_id, master_author, status, status_reason, compliance_tier, has_pending_flag, image_url, category_override, compatible_versions, requiredDLC, is_paid, is_early_access, url, description, created_at, updated_at)')
           .in('dna_hash', hashTokens)
         for (const v of verRows || []) {
           const modObj = Array.isArray(v.mods) ? v.mods[0] : v.mods
           if (v.dna_hash && modObj?.id) {
+            if (modObj.mason_id && UUID_REGEX.test(String(modObj.mason_id))) {
+              masonIdsSet.add(String(modObj.mason_id))
+            }
             targetMap.set(String(v.dna_hash).toLowerCase(), {
               identifier: String(modObj.id),
               hash: String(v.dna_hash),
               kind: 'mod',
               title: String(modObj.name || modObj.id),
               subtitle: modObj.master_author ? String(modObj.master_author) : undefined,
+              mason_id: modObj.mason_id ? String(modObj.mason_id) : null,
               compliance_tier: modObj.compliance_tier,
+              has_pending_flag: Boolean(modObj.has_pending_flag),
               status: modObj.status,
+              status_reason: modObj.status_reason || null,
+              image_url: modObj.image_url || null,
+              category_override: modObj.category_override || null,
+              compatible_versions: modObj.compatible_versions || null,
+              requiredDLC: modObj.requiredDLC || null,
+              is_paid: Boolean(modObj.is_paid),
+              is_early_access: Boolean(modObj.is_early_access),
               description: modObj.description,
               url: modObj.url,
               created_at: modObj.created_at,
+              updated_at: modObj.updated_at || modObj.created_at,
             })
           }
         }
@@ -865,20 +1732,59 @@ export async function handleListSpokeDmcaNotices(ctx: {
       if (blueprintCodes.length > 0 || uuidTokens.length > 0) {
         const { data: bpRows } = await entry.db
           .from('blueprints')
-          .select('id, code, name, description, created_at, compliance_tier')
+          .select('id, code, name, mason_id, description, created_at, compliance_tier, has_pending_flag')
           .in(blueprintCodes.length > 0 ? 'code' : 'id', blueprintCodes.length > 0 ? blueprintCodes : uuidTokens)
         for (const bp of bpRows || []) {
+          if (bp.mason_id && UUID_REGEX.test(String(bp.mason_id))) masonIdsSet.add(String(bp.mason_id))
           const info = {
             identifier: String(bp.code || bp.id),
             kind: 'blueprint',
             title: String(bp.name || bp.code || bp.id),
+            mason_id: bp.mason_id ? String(bp.mason_id) : null,
             compliance_tier: bp.compliance_tier,
+            has_pending_flag: Boolean(bp.has_pending_flag),
             description: bp.description,
             created_at: bp.created_at,
           }
           if (bp.id) targetMap.set(String(bp.id).toLowerCase(), info)
           if (bp.code) targetMap.set(String(bp.code).toLowerCase(), info)
         }
+      }
+
+      if (masonIdsSet.size > 0) {
+        const spokeMasonMap = new Map<string, LinkedMasonAccountInfo>()
+        const { data: mRows } = await entry.db
+          .from('masons')
+          .select('id, name, profile_id, is_verified')
+          .in('id', Array.from(masonIdsSet))
+        const profIds = Array.from(
+          new Set(
+            (mRows || [])
+              .map((m: any) => (m?.profile_id && UUID_REGEX.test(String(m.profile_id)) ? String(m.profile_id) : ''))
+              .filter(Boolean)
+          )
+        )
+        const profMap = new Map<string, string>()
+        if (profIds.length > 0) {
+          const { data: pRows } = await entry.db
+            .from('profiles')
+            .select('id, username')
+            .in('id', profIds)
+          for (const pr of pRows || []) {
+            if (pr?.id && pr?.username) profMap.set(String(pr.id), String(pr.username))
+          }
+        }
+        for (const mr of mRows || []) {
+          const pid = mr?.profile_id && UUID_REGEX.test(String(mr.profile_id)) ? String(mr.profile_id) : null
+          spokeMasonMap.set(String(mr.id), {
+            profile_id: pid,
+            mason_id: String(mr.id),
+            mason_name: mr?.name ? String(mr.name) : null,
+            username: pid ? profMap.get(pid) || null : null,
+            is_verified: Boolean(mr?.is_verified),
+          })
+        }
+        masonsBySpoke.set(sid, spokeMasonMap)
       }
     } catch {
       // Best effort Spoke target enrichment
@@ -915,25 +1821,61 @@ export async function handleListSpokeDmcaNotices(ctx: {
       const sid = String(row.target_spoke_id || '').trim()
       const spokeMeta = spokeClients.get(sid)?.game
       const spokeTargetMap = resolvedTargetsBySpoke.get(sid)
+      const spokeMasonMap = masonsBySpoke.get(sid)
       const resolvedTargets = Array.isArray(row.target_identifiers)
         ? row.target_identifiers
             .map((tok: string) => spokeTargetMap?.get(String(tok || '').trim().toLowerCase()) || null)
             .filter(Boolean)
         : []
 
+      let linkedMasonInfo: LinkedMasonAccountInfo | null =
+        row.metadata?.linked_mason && typeof row.metadata.linked_mason === 'object'
+          ? row.metadata.linked_mason
+          : null
+      if (!linkedMasonInfo || (!linkedMasonInfo.profile_id && !linkedMasonInfo.mason_id)) {
+        for (const rt of resolvedTargets) {
+          if (rt?.mason_id && spokeMasonMap?.has(String(rt.mason_id))) {
+            linkedMasonInfo = spokeMasonMap.get(String(rt.mason_id)) || null
+            if (linkedMasonInfo?.profile_id) break
+          }
+        }
+      }
+      if (!linkedMasonInfo && row.affected_user_id && UUID_REGEX.test(String(row.affected_user_id))) {
+        linkedMasonInfo = {
+          profile_id: String(row.affected_user_id),
+          mason_id: null,
+          mason_name: null,
+          username: null,
+          is_verified: false,
+        }
+      }
+
+      const safeContactPayload = isKeeper
+        ? decryptedContact
+        : {
+            company_or_agent: String(decryptedContact?.company_or_agent || '').trim() || null,
+            has_sealed_contact: Boolean(decryptedContact),
+            statutory_signature_verified: Boolean(row.electronic_signature),
+          }
+
       return {
         ...row,
         sealed_legal_contact: undefined,
-        decrypted_contact: decryptedContact,
+        claimant_name_masked: isKeeper ? row.claimant_name_masked : null,
+        reply_email_masked: isKeeper ? row.reply_email_masked : null,
+        electronic_signature: isKeeper ? row.electronic_signature : null,
+        statutory_signature_verified: Boolean(row.electronic_signature),
+        decrypted_contact: safeContactPayload,
         is_sla_overdue: Boolean(isOverdue),
         authority_check_recommended: authorityCheckRecommended,
-        claimant_email_domain: emailDomain || null,
+        claimant_email_domain: isKeeper ? emailDomain || null : null,
         target_spoke_name:
           row.metadata?.target_spoke_name ||
           spokeMeta?.name ||
           spokeMeta?.schema_id ||
           null,
         resolved_targets: resolvedTargets,
+        linked_mason: linkedMasonInfo,
       }
     })
   )
@@ -960,7 +1902,18 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   const resolutionNotes = String(payload?.resolution_notes || '').trim().slice(0, 1500)
 
   if (!UUID_REGEX.test(noticeId)) throw new Error('Invalid notice_id')
-  if (!['VALIDATE_TAKEDOWN', 'HOLD_VERIFY_AUTHORITY', 'REJECT_NOTICE', 'ACCEPT_COUNTER_NOTICE', 'RESTORE_MATERIAL'].includes(subAction)) {
+  if (
+    ![
+      'VALIDATE_TAKEDOWN',
+      'HOLD_VERIFY_AUTHORITY',
+      'REJECT_NOTICE',
+      'ACCEPT_COUNTER_NOTICE',
+      'RESTORE_MATERIAL',
+      'NOTIFY_LINKED_MASON',
+      'ESCALATE_REPORT_ACT_TIER6',
+      'ESCALATE_REPORT_ACT_TIER7',
+    ].includes(subAction)
+  ) {
     throw new Error('Invalid DMCA triage action')
   }
   if (!resolutionNotes || resolutionNotes.length < 3) {
@@ -995,17 +1948,58 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     String(notice.target_scope || '').toLowerCase() === 'spoke'
   const callerContext = String(payload?.caller_context || '').trim().toLowerCase()
 
-  if (isSpokeNotice) {
+  const isReportActEscalation =
+    subAction === 'ESCALATE_REPORT_ACT_TIER7' ||
+    subAction === 'ESCALATE_REPORT_ACT_TIER6'
+
+  if (isSpokeNotice && !isReportActEscalation) {
     if (callerContext === 'keepers_core') {
       throw new Error(
-        'Forbidden: Partner Spoke DMCA notices are read-only view copies in Keepers Core and can only be triaged by that Spoke’s Wayfinder or Oversight staff.'
+        'Forbidden: Partner Spoke statutory notices are read-only view copies in Keepers Core and can only be triaged by that Spoke’s Wayfinder or Oversight staff.'
       )
     }
     if (!isSpokeCompliance || String(notice.target_spoke_id || '') !== String(game?.id || '')) {
       throw new Error('Forbidden: Cross-Spoke DMCA triage denied')
     }
+  } else if (isSpokeNotice && isReportActEscalation) {
+    if (!isKeeper && (!isSpokeCompliance || String(notice.target_spoke_id || '') !== String(game?.id || ''))) {
+      throw new Error('Forbidden: Wayfinder, Oversight, or Keeper clearance required for REPORT Act escalation')
+    }
   } else if (!isKeeper) {
     throw new Error('Forbidden: Keepers Core clearance required to triage Hub DMCA notices')
+  }
+
+  if (isReportActEscalation) {
+    const reportRes = await executeReportActLockdownAndPreservation({
+      supabaseAdmin,
+      targetScope: isSpokeNotice ? 'spoke' : 'hub',
+      targetSpokeId: notice.target_spoke_id ? String(notice.target_spoke_id) : null,
+      rawIdentifiers: notice.target_identifiers || [],
+      reportCategory: payload?.report_category || 'csam_2258a',
+      intakeChannel: isKeeper ? 'keeper_detection' : 'spoke_oversight_escalation',
+      workDescription: `${notice.work_description || ''}\n\nStaff Escalation Note: ${resolutionNotes}`.trim(),
+      workUrl: notice.work_url || null,
+      escalatedByUserId: v_user_id,
+      isStaffVerifiedEscalation: true,
+      sourceNoticeId: noticeId,
+    })
+    const escIso = new Date().toISOString()
+    await supabaseAdmin
+      .from('dmca_compliance_notices')
+      .update({
+        relay_status: 'ESCALATED_REPORT_ACT_TIER7',
+        resolution_notes: resolutionNotes,
+        resolved_at: escIso,
+        sla_deadline_at: null,
+        counter_window_ends_at: null,
+        updated_at: escIso,
+      })
+      .eq('id', noticeId)
+    return {
+      ...reportRes,
+      notice_id: noticeId,
+      relay_status: 'ESCALATED_REPORT_ACT_TIER7',
+    }
   }
 
   const nowIso = new Date().toISOString()
@@ -1019,24 +2013,115 @@ export async function handleExecuteDmcaTriageAction(ctx: {
 
   let nextRelayStatus = notice.relay_status
   let nextAffectedUserId = notice.affected_user_id || null
+  let nextLinkedMason: LinkedMasonAccountInfo | null =
+    notice.metadata?.linked_mason && typeof notice.metadata.linked_mason === 'object'
+      ? notice.metadata.linked_mason
+      : null
   let strikeCountUpdated: number | null = null
   let publishingRevokedNow = false
   let affectedModsCount = 0
   let affectedBlueprintsCount = 0
 
+  if (subAction === 'NOTIFY_LINKED_MASON') {
+    if (!gameDb) {
+      throw new Error('Partner Spoke connection is required to notify a linked creator account')
+    }
+    const { matchedMods, matchedBlueprints, matchedCollections } = await findMatchingSpokeTargets(
+      gameDb,
+      notice.target_identifiers || []
+    )
+    const linkedInfo = await resolveLinkedMasonAccount(
+      gameDb,
+      matchedMods,
+      matchedBlueprints,
+      matchedCollections,
+      notice.affected_user_id
+    )
+    if (!linkedInfo.profile_id) {
+      throw new Error('No linked creator user account is attached to the flagged content')
+    }
+    nextAffectedUserId = linkedInfo.profile_id
+    nextLinkedMason = linkedInfo
+
+    const targetTitles = [
+      ...matchedMods.map((m) => String(m?.name || '').trim()),
+      ...matchedBlueprints.map((b) => String(b?.name || b?.code || '').trim()),
+      ...matchedCollections.map((c) => String(c?.name || '').trim()),
+    ]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ')
+
+    await gameDb.from('notifications').insert({
+      user_id: linkedInfo.profile_id,
+      actor_id: v_user_id,
+      type: 'dmca_claim_forwarded',
+      title: `DMCA Notice Forwarded — #${noticeId.slice(0, 8)}`,
+      message: `Spoke Oversight forwarded DMCA Notice #${noticeId.slice(0, 8)}${
+        targetTitles ? ` (${targetTitles})` : ''
+      } for your review.\n\nStaff Note: ${resolutionNotes}\n\nOpen Mason Workshop to inspect the claim and file a 17 U.S.C. § 512(g)(3) counter-notice if you wish to contest it.`,
+    })
+
+    const prevMeta =
+      typeof notice.metadata === 'object' && notice.metadata !== null ? notice.metadata : {}
+    const prevCount = Number(prevMeta.mason_notification_count || 0)
+    await supabaseAdmin
+      .from('dmca_compliance_notices')
+      .update({
+        affected_user_id: linkedInfo.profile_id,
+        updated_at: nowIso,
+        metadata: {
+          ...prevMeta,
+          linked_mason: linkedInfo,
+          mason_notified_at: nowIso,
+          mason_notified_by: v_user_id,
+          mason_notification_count: prevCount + 1,
+          last_mason_note: resolutionNotes,
+        },
+      })
+      .eq('id', noticeId)
+
+    await writeDualAuditLog({
+      supabaseAdmin,
+      gameDb,
+      gameName: resolvedGame?.name || 'Partner Spoke',
+      actorId: v_user_id,
+      action: 'DMCA Notice Forwarded to Linked Mason',
+      hubTable: 'dmca_compliance_notices',
+      spokeTable: 'dmca_compliance_notices',
+      targetName: `#${noticeId.slice(0, 8)} (${linkedInfo.username ? `@${linkedInfo.username}` : linkedInfo.mason_name || linkedInfo.profile_id})`,
+      reason: resolutionNotes || 'Forwarded DMCA notice to linked Creator for review',
+      changes: {
+        mason_notification_count: { from: prevCount, to: prevCount + 1 },
+      },
+    })
+
+    return {
+      ok: true,
+      notice_id: noticeId,
+      relay_status: notice.relay_status,
+      linked_mason: linkedInfo,
+      mason_notified_at: nowIso,
+    }
+  }
+
   if (subAction === 'VALIDATE_TAKEDOWN') {
-    const holdReason = `[DMCA HOLD - TIER 1] ${resolutionNotes || '17 U.S.C. § 512(c)(3) Validated Takedown Hold (10-14 business day window)'}`
+    const isTakeItDownAct = String(notice.notice_type || '').toLowerCase() === 'take_it_down_ncii'
+    const validatedTier = isTakeItDownAct ? 2 : 1
+    const holdReason = isTakeItDownAct
+      ? `[TAKE IT DOWN ACT - TIER 2] ${resolutionNotes || 'Validated 48h Federal NCII/Deepfake Permanent Suppression (47 U.S.C. § 223a / Pub. L. 119-12)'}`
+      : `[DMCA HOLD - TIER 1] ${resolutionNotes || '17 U.S.C. § 512(c)(3) Validated Takedown Hold (10-14 business day window)'}`
     if (gameDb) {
-      const { hashTokens, matchedMods, matchedBlueprints } = await findMatchingSpokeTargets(
-        gameDb,
-        notice.target_identifiers || []
-      )
+      const { hashTokens, matchedMods, matchedBlueprints, matchedCollections } =
+        await findMatchingSpokeTargets(gameDb, notice.target_identifiers || [], {
+          sweepIdenticalHashes: isTakeItDownAct,
+        })
       if (matchedMods.length > 0) {
         const modIdList = matchedMods.map((m) => m.id)
         await gameDb
           .from('mods')
           .update({
-            compliance_tier: 1,
+            compliance_tier: validatedTier,
             status: 'verified',
             status_reason: holdReason,
             has_pending_flag: false,
@@ -1049,23 +2134,38 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         await gameDb
           .from('blueprints')
           .update({
-            compliance_tier: 1,
+            compliance_tier: validatedTier,
             is_public: false,
             has_pending_flag: false,
           })
           .in('id', bpIds)
         affectedBlueprintsCount = bpIds.length
       }
+      if (matchedCollections.length > 0) {
+        await gameDb
+          .from('collections')
+          .update({
+            compliance_tier: validatedTier,
+            has_pending_flag: false,
+          })
+          .in(
+            'id',
+            matchedCollections.map((c) => c.id)
+          )
+      }
       if (hashTokens.length > 0) {
         affectedBlueprintsCount += await stripHashesFromPublicBlueprints(gameDb, hashTokens)
       }
 
-      nextAffectedUserId = await resolveAffectedHubProfileId(
+      const linkedInfo = await resolveLinkedMasonAccount(
         gameDb,
         matchedMods,
         matchedBlueprints,
+        matchedCollections,
         notice.affected_user_id
       )
+      nextAffectedUserId = linkedInfo.profile_id
+      nextLinkedMason = linkedInfo
 
       if (nextAffectedUserId) {
         const { data: hubProf } = await supabaseAdmin
@@ -1135,38 +2235,60 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         ].filter(Boolean)
 
         try {
-          await gameDb.from('notifications').insert({
-            user_id: nextAffectedUserId,
-            actor_id: v_user_id,
-            type: 'dmca_takedown_notice',
-            title: publishingRevokedNow
-              ? 'DMCA Takedown & Cloud Publishing Revoked (§ 512(i))'
-              : `DMCA Takedown Hold Placed (Strike ${nextStrikes}/3)`,
-            message: `Material referenced under DMCA Notice #${noticeId.slice(0, 8)} has been soft-delisted (Tier 1). You have 10–14 business days to file a § 512(g)(3) counter-notice.${
-              claimantIdentityParts.length > 0
-                ? `\n\nClaimant Contact Disclosure (17 U.S.C. § 512(c)(3)(A)(iv)):\n${claimantIdentityParts.join('\n')}`
-                : ''
-            }${
-              publishingRevokedNow
-                ? '\n\nCloud publishing privileges have been automatically revoked upon reaching 3 strikes.'
-                : ''
-            }`,
-          })
+          if (isTakeItDownAct) {
+            await gameDb.from('notifications').insert({
+              user_id: nextAffectedUserId,
+              actor_id: v_user_id,
+              type: 'take_it_down_validated',
+              title: publishingRevokedNow
+                ? 'TAKE IT DOWN Act Removal & Cloud Publishing Revoked'
+                : `TAKE IT DOWN Act Removal Confirmed (Strike ${nextStrikes}/3)`,
+              message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(0, 8)} has been permanently suppressed (Tier 2) and duplicate SHA-256 hashes scrubbed from public Cloud Blueprints.${
+                publishingRevokedNow
+                  ? '\n\nCloud publishing privileges have been automatically revoked upon reaching 3 strikes.'
+                  : ''
+              }`,
+            })
+          } else {
+            await gameDb.from('notifications').insert({
+              user_id: nextAffectedUserId,
+              actor_id: v_user_id,
+              type: 'dmca_takedown_notice',
+              title: publishingRevokedNow
+                ? 'DMCA Takedown & Cloud Publishing Revoked (§ 512(i))'
+                : `DMCA Takedown Hold Placed (Strike ${nextStrikes}/3)`,
+              message: `Material referenced under DMCA Notice #${noticeId.slice(0, 8)} has been soft-delisted (Tier 1). You have 10–14 business days to file a § 512(g)(3) counter-notice.${
+                claimantIdentityParts.length > 0
+                  ? `\n\nClaimant Contact Disclosure (17 U.S.C. § 512(c)(3)(A)(iv)):\n${claimantIdentityParts.join('\n')}`
+                  : ''
+              }${
+                publishingRevokedNow
+                  ? '\n\nCloud publishing privileges have been automatically revoked upon reaching 3 strikes.'
+                  : ''
+              }`,
+            })
+          }
         } catch {
           // Notification table best-effort
         }
       }
+    } else if (!isSpokeNotice) {
+      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
+        UUID_REGEX.test(tok)
+      )
+      if (hubUuids.length > 0) {
+        await supabaseAdmin
+          .from('nexus_assets')
+          .update({ is_public: false, has_pending_flag: false })
+          .in('id', hubUuids)
+      }
     }
-    nextRelayStatus = 'VALIDATED_HOLD'
+    nextRelayStatus = isTakeItDownAct ? 'VALIDATED_PERMANENT_SUPPRESSION' : 'VALIDATED_HOLD'
   } else if (subAction === 'HOLD_VERIFY_AUTHORITY') {
     nextRelayStatus = 'AWAITING_AUTHORITY'
   } else if (subAction === 'REJECT_NOTICE') {
-    nextRelayStatus = 'REJECTED_INVALID'
-  } else if (subAction === 'ACCEPT_COUNTER_NOTICE') {
-    nextRelayStatus = 'COUNTER_NOTICE_PENDING_10_14D'
-  } else if (subAction === 'RESTORE_MATERIAL') {
     if (gameDb) {
-      const { matchedMods, matchedBlueprints } = await findMatchingSpokeTargets(
+      const { matchedMods, matchedBlueprints, matchedCollections } = await findMatchingSpokeTargets(
         gameDb,
         notice.target_identifiers || []
       )
@@ -1175,6 +2297,90 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           .from('mods')
           .update({
             compliance_tier: 0,
+            has_pending_flag: false,
+            status: 'verified',
+            status_reason: resolutionNotes || 'DMCA claim rejected — public Nexus listing restored',
+          })
+          .in(
+            'id',
+            matchedMods.map((m) => m.id)
+          )
+        affectedModsCount = matchedMods.length
+      }
+      if (matchedBlueprints.length > 0) {
+        await gameDb
+          .from('blueprints')
+          .update({
+            compliance_tier: 0,
+            has_pending_flag: false,
+            is_public: true,
+          })
+          .in(
+            'id',
+            matchedBlueprints.map((b) => b.id)
+          )
+        affectedBlueprintsCount = matchedBlueprints.length
+      }
+      if (matchedCollections.length > 0) {
+        await gameDb
+          .from('collections')
+          .update({
+            compliance_tier: 0,
+            has_pending_flag: false,
+          })
+          .in(
+            'id',
+            matchedCollections.map((c) => c.id)
+          )
+      }
+      const linkedInfo = await resolveLinkedMasonAccount(
+        gameDb,
+        matchedMods,
+        matchedBlueprints,
+        matchedCollections,
+        notice.affected_user_id
+      )
+      nextAffectedUserId = linkedInfo.profile_id
+      nextLinkedMason = linkedInfo
+      if (linkedInfo.profile_id) {
+        try {
+          await gameDb.from('notifications').insert({
+            user_id: linkedInfo.profile_id,
+            actor_id: v_user_id,
+            type: 'dmca_claim_restored',
+            title: `DMCA Claim Rejected — Listing Restored (#${noticeId.slice(0, 8)})`,
+            message: `Spoke Oversight rejected DMCA Notice #${noticeId.slice(0, 8)} and cleared the temporary public Nexus hold on your content.\n\nStaff Note: ${resolutionNotes}`,
+          })
+        } catch {
+          // Notification best-effort
+        }
+      }
+    } else if (!isSpokeNotice) {
+      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
+        UUID_REGEX.test(tok)
+      )
+      if (hubUuids.length > 0) {
+        await supabaseAdmin
+          .from('nexus_assets')
+          .update({ is_public: true, has_pending_flag: false })
+          .in('id', hubUuids)
+      }
+    }
+    nextRelayStatus = 'REJECTED_INVALID'
+  } else if (subAction === 'ACCEPT_COUNTER_NOTICE') {
+    nextRelayStatus = 'COUNTER_NOTICE_PENDING_10_14D'
+  } else if (subAction === 'RESTORE_MATERIAL') {
+    if (gameDb) {
+      const { matchedMods, matchedBlueprints, matchedCollections } = await findMatchingSpokeTargets(
+        gameDb,
+        notice.target_identifiers || []
+      )
+      if (matchedMods.length > 0) {
+        await gameDb
+          .from('mods')
+          .update({
+            compliance_tier: 0,
+            has_pending_flag: false,
             status: 'verified',
             status_reason: resolutionNotes || 'Restored following § 512(g) resolution',
           })
@@ -1186,14 +2392,34 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           .from('blueprints')
           .update({
             compliance_tier: 0,
+            has_pending_flag: false,
             is_public: true,
           })
           .in('id', matchedBlueprints.map((b) => b.id))
         affectedBlueprintsCount = matchedBlueprints.length
       }
-      const affectedUid =
-        notice.affected_user_id ||
-        (await resolveAffectedHubProfileId(gameDb, matchedMods, matchedBlueprints, null))
+      if (matchedCollections.length > 0) {
+        await gameDb
+          .from('collections')
+          .update({
+            compliance_tier: 0,
+            has_pending_flag: false,
+          })
+          .in(
+            'id',
+            matchedCollections.map((c) => c.id)
+          )
+      }
+      const linkedInfo = await resolveLinkedMasonAccount(
+        gameDb,
+        matchedMods,
+        matchedBlueprints,
+        matchedCollections,
+        notice.affected_user_id
+      )
+      const affectedUid = linkedInfo.profile_id
+      nextAffectedUserId = affectedUid
+      nextLinkedMason = linkedInfo
       if (affectedUid) {
         const { data: hubProf } = await supabaseAdmin
           .from('profiles')
@@ -1223,6 +2449,28 @@ export async function handleExecuteDmcaTriageAction(ctx: {
             cloud_publishing_revoked: stillRevoked,
           })
           .eq('id', affectedUid)
+
+        try {
+          await gameDb.from('notifications').insert({
+            user_id: affectedUid,
+            actor_id: v_user_id,
+            type: 'dmca_claim_restored',
+            title: `Material Restored to Public Nexus (#${noticeId.slice(0, 8)})`,
+            message: `Your content referenced under DMCA Notice #${noticeId.slice(0, 8)} has been restored to public visibility (Tier 0).\n\nStaff Note: ${resolutionNotes}`,
+          })
+        } catch {
+          // Notification best-effort
+        }
+      }
+    } else if (!isSpokeNotice) {
+      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
+        UUID_REGEX.test(tok)
+      )
+      if (hubUuids.length > 0) {
+        await supabaseAdmin
+          .from('nexus_assets')
+          .update({ is_public: true, has_pending_flag: false })
+          .in('id', hubUuids)
       }
     }
     nextRelayStatus = 'RESTORED'
@@ -1242,14 +2490,24 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     updated_at: nowIso,
     metadata: {
       ...prevNoticeMeta,
-      ...(subAction === 'VALIDATE_TAKEDOWN' ? { forwarded_to_creator_at: nowIso } : {}),
+      ...(nextLinkedMason ? { linked_mason: nextLinkedMason } : {}),
+      ...(subAction === 'VALIDATE_TAKEDOWN'
+        ? { forwarded_to_creator_at: nowIso, mason_notified_at: nowIso }
+        : {}),
       ...(subAction === 'HOLD_VERIFY_AUTHORITY' ? { authority_hold_at: nowIso } : {}),
     },
   }
-  if (subAction === 'VALIDATE_TAKEDOWN' || subAction === 'ACCEPT_COUNTER_NOTICE') {
+  if (
+    (subAction === 'VALIDATE_TAKEDOWN' && String(notice.notice_type || '').toLowerCase() !== 'take_it_down_ncii') ||
+    subAction === 'ACCEPT_COUNTER_NOTICE'
+  ) {
     noticeUpdate.counter_window_ends_at = windowEndsIso
     noticeUpdate.sla_deadline_at = null
-  } else if (subAction === 'RESTORE_MATERIAL' || subAction === 'REJECT_NOTICE') {
+  } else if (
+    subAction === 'VALIDATE_TAKEDOWN' ||
+    subAction === 'RESTORE_MATERIAL' ||
+    subAction === 'REJECT_NOTICE'
+  ) {
     noticeUpdate.sla_deadline_at = null
     noticeUpdate.counter_window_ends_at = null
   }
@@ -1279,32 +2537,26 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       .eq('id', notice.spoke_ticket_id)
   }
 
-  try {
-    await supabaseAdmin.from('audit_logs').insert({
-      action: `DMCA Triage: ${subAction}`,
-      target_table: 'dmca_compliance_notices',
-      target_name: `#${noticeId.slice(0, 8)} (${nextRelayStatus})`,
-      actor_id: v_user_id,
-      game_name: resolvedGame?.name || 'Keepers Core',
-      reason: resolutionNotes || `Executed ${subAction}`,
-    })
-  } catch {
-    // audit best-effort
-  }
-
-  if (gameDb) {
-    try {
-      await gameDb.from('audit_logs').insert({
-        action: `DMCA Triage: ${subAction}`,
-        target_table: 'sanctuary_tickets',
-        target_name: `#${noticeId.slice(0, 8)} (${nextRelayStatus})`,
-        actor_id: v_user_id,
-        reason: resolutionNotes || `Executed ${subAction}`,
-      })
-    } catch {
-      // Spoke audit best-effort
-    }
-  }
+  await writeDualAuditLog({
+    supabaseAdmin,
+    gameDb,
+    gameName: resolvedGame?.name || (notice.target_scope === 'hub' ? 'Core OS' : 'Keepers Core'),
+    actorId: v_user_id,
+    action: `DMCA & Legal Resolution: ${subAction}`,
+    hubTable: 'dmca_compliance_notices',
+    spokeTable: 'dmca_compliance_notices',
+    targetName: `#${noticeId.slice(0, 8)} (${nextRelayStatus})`,
+    reason: resolutionNotes || `Executed ${subAction}`,
+    changes: {
+      relay_status: { from: notice.relay_status, to: nextRelayStatus },
+      ...(affectedModsCount > 0 ? { affected_mods: { to: affectedModsCount } } : {}),
+      ...(affectedBlueprintsCount > 0
+        ? { affected_blueprints: { to: affectedBlueprintsCount } }
+        : {}),
+      ...(strikeCountUpdated !== null ? { dmca_strikes: { to: strikeCountUpdated } } : {}),
+      ...(publishingRevokedNow ? { cloud_publishing_revoked: { from: false, to: true } } : {}),
+    },
+  })
 
   return {
     ok: true,
@@ -1346,8 +2598,14 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
     resolved.serviceKey
   )
 
-  const rawQuery = String(payload?.query || '').trim().slice(0, 100)
-  const safeLike = rawQuery.replace(/[%_(),.'"\\]/g, ' ').trim()
+  const rawQuery = String(payload?.query || '').trim().slice(0, 240)
+  const urlQueryHints = parseDirectUrlIdentifierHints([rawQuery])
+  const effectiveQuery =
+    urlQueryHints.uuids[0] ||
+    urlQueryHints.hashes[0] ||
+    urlQueryHints.slugs[0] ||
+    rawQuery
+  const safeLike = effectiveQuery.replace(/[%_(),.'"\\]/g, ' ').trim()
   const eligibleStatuses = ['stable', 'verified', 'unstable', 'broken', 'corrupted']
   const unknownAuthorValues = new Set([
     '',
@@ -1380,11 +2638,11 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
   }
 
   let hashMatchedModIds: string[] = []
-  if (SHA256_REGEX.test(rawQuery)) {
+  if (SHA256_REGEX.test(effectiveQuery)) {
     const { data: hashVers } = await spokeDb
       .from('mod_versions')
       .select('mod_id')
-      .eq('dna_hash', rawQuery.toLowerCase())
+      .eq('dna_hash', effectiveQuery.toLowerCase())
       .limit(8)
     hashMatchedModIds = (hashVers || []).map((v: any) => v.mod_id).filter(Boolean)
   }
@@ -1401,10 +2659,12 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
     .order('created_at', { ascending: false })
     .limit(30)
 
-  if (UUID_REGEX.test(rawQuery)) {
-    modsQuery = modsQuery.eq('id', rawQuery)
+  if (UUID_REGEX.test(effectiveQuery)) {
+    modsQuery = modsQuery.eq('id', effectiveQuery)
   } else if (hashMatchedModIds.length > 0) {
     modsQuery = modsQuery.in('id', hashMatchedModIds)
+  } else if (urlQueryHints.urls.length > 0 && !safeLike) {
+    modsQuery = modsQuery.in('url', urlQueryHints.urls)
   } else if (safeLike) {
     modsQuery = modsQuery.or(
       `name.ilike.%${safeLike}%,master_author.ilike.%${safeLike}%,slug.ilike.%${safeLike}%`
@@ -1520,6 +2780,375 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
 
   return new Response(
     JSON.stringify({ ok: true, items }),
+    { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+  )
+}
+
+export async function handleListMasonDmcaNotices(ctx: {
+  game: any
+  gameDb: any
+  v_user_id: string
+  supabaseAdmin: any
+}) {
+  const { game, gameDb, v_user_id, supabaseAdmin } = ctx
+  if (!v_user_id || !UUID_REGEX.test(v_user_id)) {
+    throw new Error('Authentication required to inspect creator DMCA notices')
+  }
+  if (!game?.id || !gameDb) {
+    return { notices: [] }
+  }
+
+  // Resolve all Mason entities and owned target tokens (mods, mod_versions hashes, blueprints, collections) for caller
+  const { data: masonRows } = await gameDb
+    .from('masons')
+    .select('id, name, is_verified')
+    .eq('profile_id', v_user_id)
+
+  const ownedMasonIds = Array.from(
+    new Set((masonRows || []).map((m: any) => String(m?.id || '').trim()).filter(Boolean))
+  )
+  const ownerPool = Array.from(new Set([v_user_id, ...ownedMasonIds]))
+
+  const ownedTokenMap = new Map<string, any>()
+
+  if (ownedMasonIds.length > 0) {
+    const [{ data: ownedMods }, { data: ownedCols }] = await Promise.all([
+      gameDb
+        .from('mods')
+        .select('id, name, status, status_reason, compliance_tier, has_pending_flag, mod_versions(dna_hash, version_label)')
+        .in('mason_id', ownedMasonIds),
+      gameDb
+        .from('collections')
+        .select('id, name, compliance_tier, has_pending_flag')
+        .in('mason_id', ownedMasonIds),
+    ])
+
+    for (const m of ownedMods || []) {
+      const entry = {
+        identifier: String(m.id),
+        kind: 'mod',
+        title: String(m.name || m.id),
+        compliance_tier: Number(m.compliance_tier || 0),
+        has_pending_flag: Boolean(m.has_pending_flag),
+        status: m.status,
+        status_reason: m.status_reason || null,
+      }
+      ownedTokenMap.set(String(m.id).toLowerCase(), entry)
+      if (Array.isArray(m.mod_versions)) {
+        for (const v of m.mod_versions) {
+          const h = String(v?.dna_hash || '').trim().toLowerCase()
+          if (h) {
+            ownedTokenMap.set(h, {
+              ...entry,
+              hash: h,
+              version_label: v?.version_label || null,
+            })
+          }
+        }
+      }
+    }
+
+    for (const c of ownedCols || []) {
+      ownedTokenMap.set(String(c.id).toLowerCase(), {
+        identifier: String(c.id),
+        kind: 'collection',
+        title: String(c.name || c.id),
+        compliance_tier: Number(c.compliance_tier || 0),
+        has_pending_flag: Boolean(c.has_pending_flag),
+      })
+    }
+  }
+
+  if (ownerPool.length > 0) {
+    const { data: ownedBps } = await gameDb
+      .from('blueprints')
+      .select('id, code, name, is_public, compliance_tier, has_pending_flag')
+      .in('mason_id', ownerPool)
+    for (const bp of ownedBps || []) {
+      const entry = {
+        identifier: String(bp.code || bp.id),
+        kind: 'blueprint',
+        title: String(bp.name || bp.code || bp.id),
+        compliance_tier: Number(bp.compliance_tier || 0),
+        has_pending_flag: Boolean(bp.has_pending_flag),
+        is_public: Boolean(bp.is_public),
+      }
+      if (bp.id) ownedTokenMap.set(String(bp.id).toLowerCase(), entry)
+      if (bp.code) ownedTokenMap.set(String(bp.code).toLowerCase(), entry)
+    }
+  }
+
+  const { data: rows, error } = await supabaseAdmin
+    .from('dmca_compliance_notices')
+    .select('*')
+    .eq('target_scope', 'spoke')
+    .eq('target_spoke_id', game.id)
+    .in('notice_type', ['dmca_takedown', 'take_it_down_ncii'])
+    .not('relay_status', 'in', '("ESCALATED_REPORT_ACT_TIER6","ESCALATED_REPORT_ACT_TIER7")')
+    .order('created_at', { ascending: false })
+    .limit(60)
+  if (error) throw error
+
+  const matchedNotices: any[] = []
+  for (const row of rows || []) {
+    const tokens = Array.isArray(row.target_identifiers)
+      ? row.target_identifiers.map((t: any) => String(t || '').trim()).filter(Boolean)
+      : []
+    const matchedTargets = tokens
+      .map((tok: string) => ownedTokenMap.get(tok.toLowerCase()) || null)
+      .filter(Boolean)
+
+    const isAffectedCaller =
+      String(row.affected_user_id || '') === v_user_id ||
+      String(row.metadata?.linked_mason?.profile_id || '') === v_user_id ||
+      matchedTargets.length > 0
+
+    if (!isAffectedCaller) continue
+
+    // Backfill affected_user_id on older notices once linked ownership is confirmed
+    if (!row.affected_user_id) {
+      try {
+        await supabaseAdmin
+          .from('dmca_compliance_notices')
+          .update({ affected_user_id: v_user_id })
+          .eq('id', row.id)
+      } catch {
+        // Best-effort backfill
+      }
+    }
+
+    const decryptedContact = await openLegalContact(
+      String(row.sealed_legal_contact || ''),
+      String(row.id)
+    )
+    const companyOrAgent = String(decryptedContact?.company_or_agent || '').trim() || null
+
+    matchedNotices.push({
+      id: row.id,
+      notice_type: row.notice_type,
+      target_scope: row.target_scope,
+      target_spoke_id: row.target_spoke_id,
+      target_spoke_name:
+        row.metadata?.target_spoke_name || game.name || game.schema_id || 'Partner Spoke',
+      target_identifiers: tokens,
+      resolved_targets: matchedTargets,
+      work_description: row.work_description || null,
+      work_url: row.work_url || null,
+      relay_status: row.relay_status,
+      sla_deadline_at: row.sla_deadline_at || null,
+      counter_window_ends_at: row.counter_window_ends_at || null,
+      resolution_notes: row.resolution_notes || null,
+      created_at: row.created_at,
+      updated_at: row.updated_at || row.created_at,
+      claimant_organization: companyOrAgent,
+      auto_flagged: Boolean(row.metadata?.auto_flagged),
+      counter_notice_id: row.metadata?.counter_notice_id || null,
+      counter_notice_filed_at: row.metadata?.counter_notice_filed_at || null,
+      counter_notice_statement: row.metadata?.counter_notice_statement || null,
+      last_mason_note: row.metadata?.last_mason_note || null,
+      mason_notified_at: row.metadata?.mason_notified_at || null,
+    })
+  }
+
+  return {
+    notices: matchedNotices,
+  }
+}
+
+export async function handleInspectSpokeDmcaTarget(ctx: {
+  payload: any
+  user: any
+  supabaseAdmin: any
+  corsHeaders: Record<string, string>
+}): Promise<Response> {
+  const { payload, user, supabaseAdmin, corsHeaders } = ctx
+  const targetSpokeId = String(payload?.target_spoke_id || '').trim()
+  const rawIdentifier = String(payload?.identifier || '').trim()
+  if (!UUID_REGEX.test(targetSpokeId) || !rawIdentifier) {
+    throw new Error('Valid target_spoke_id and identifier are required')
+  }
+
+  const resolved = await resolveGameWithServiceKey(supabaseAdmin, targetSpokeId)
+  if (resolved.error || !resolved.game || !resolved.serviceKey) {
+    throw new Error('Target Partner Spoke unavailable')
+  }
+
+  const spokeDb = createSpokeClient(
+    resolved.game.supabase_url,
+    resolved.game.supabase_anon_key || '',
+    resolved.serviceKey
+  )
+
+  let canInspectRestricted = false
+  let callerUserId: string | null = user?.id && UUID_REGEX.test(String(user.id)) ? String(user.id) : null
+  let isKeeper = false
+  if (callerUserId) {
+    const [{ data: hubProf }, { data: spokeProf }] = await Promise.all([
+      supabaseAdmin.from('profiles').select('role, is_banned').eq('id', callerUserId).maybeSingle(),
+      spokeDb.from('profiles').select('role, is_banned').eq('id', callerUserId).maybeSingle(),
+    ])
+    const hubRole = String(hubProf?.role || '').toLowerCase()
+    const spokeRole = String(spokeProf?.role || '').toLowerCase()
+    isKeeper = !hubProf?.is_banned && hubRole === 'keeper'
+    if (
+      isKeeper ||
+      (!spokeProf?.is_banned && ['wayfinder', 'oversight', 'admin'].includes(spokeRole))
+    ) {
+      canInspectRestricted = true
+    }
+  }
+
+  const modSelect =
+    'id, name, slug, created_at, updated_at, category_override, sub_type, file_extension, master_author, mason_id, masons(id, name, is_verified, profile_id), compliance_tier, has_pending_flag, image_url, description, url, compatible_versions, requiredDLC, status, status_reason, is_paid, is_early_access, highlander_group_id, mod_versions(dna_hash, version_label, game_version, download_url, created_at)'
+  const modSelectFallback =
+    'id, name, slug, created_at, updated_at, category_override, master_author, mason_id, masons(id, name, is_verified, profile_id), compliance_tier, has_pending_flag, image_url, description, url, compatible_versions, requiredDLC, status, status_reason, is_paid, is_early_access, mod_versions(dna_hash, version_label, created_at)'
+
+  const urlInspectHints = parseDirectUrlIdentifierHints([rawIdentifier])
+  let targetModId = UUID_REGEX.test(rawIdentifier)
+    ? rawIdentifier
+    : urlInspectHints.uuids[0] || ''
+  const candidateInspectHash = SHA256_REGEX.test(rawIdentifier)
+    ? rawIdentifier.toLowerCase()
+    : urlInspectHints.hashes[0] || ''
+  if (!targetModId && candidateInspectHash) {
+    const { data: vRow } = await spokeDb
+      .from('mod_versions')
+      .select('mod_id')
+      .eq('dna_hash', candidateInspectHash)
+      .limit(1)
+      .maybeSingle()
+    if (vRow?.mod_id) targetModId = String(vRow.mod_id)
+  }
+  if (!targetModId && urlInspectHints.slugs.length > 0) {
+    const { data: sRow } = await spokeDb
+      .from('mods')
+      .select('id')
+      .in('slug', urlInspectHints.slugs)
+      .limit(1)
+      .maybeSingle()
+    if (sRow?.id) targetModId = String(sRow.id)
+  }
+
+  if (!targetModId) {
+    return new Response(JSON.stringify({ ok: true, mod: null }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200,
+    })
+  }
+
+  let modRes = await spokeDb.from('mods').select(modSelect).eq('id', targetModId).maybeSingle()
+  if (modRes.error) {
+    modRes = await spokeDb.from('mods').select(modSelectFallback).eq('id', targetModId).maybeSingle()
+  }
+  const modRow: any = modRes.data
+  if (!modRow) {
+    return new Response(JSON.stringify({ ok: true, mod: null }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200,
+    })
+  }
+
+  const tier = Number(modRow.compliance_tier || 0)
+  const masonObj = Array.isArray(modRow.masons) ? modRow.masons[0] : modRow.masons
+  const isLinkedOwner =
+    Boolean(callerUserId) &&
+    (String(masonObj?.profile_id || '') === callerUserId ||
+      String(modRow.mason_id || '') === callerUserId)
+
+  // Tier 7 Federal REPORT Act contraband is strictly hidden from everyone except Keepers Core
+  if (tier === 7 && !isKeeper) {
+    throw new Error('Forbidden: Record sealed under Federal Statutory Compliance Hold')
+  }
+  if (tier >= 1 && tier <= 6 && !canInspectRestricted && !isLinkedOwner) {
+    throw new Error('Forbidden: Restricted compliance clearance required to inspect held record')
+  }
+
+  const [{ data: relParents }, { data: relChildren }, { data: depRows }] = await Promise.all([
+    spokeDb
+      .from('mod_relationships')
+      .select('parent_id, child_id, relationship_type')
+      .in('relationship_type', ['addon', 'flavor', 'set_item', 'beta', 'twin'])
+      .eq('child_id', targetModId)
+      .limit(40),
+    spokeDb
+      .from('mod_relationships')
+      .select('parent_id, child_id, relationship_type')
+      .in('relationship_type', ['addon', 'flavor', 'set_item', 'beta', 'twin'])
+      .eq('parent_id', targetModId)
+      .limit(120),
+    spokeDb
+      .from('mod_dependencies')
+      .select('parent_id, child_id')
+      .eq('child_id', targetModId)
+      .limit(40),
+  ])
+
+  const relatedIds = Array.from(
+    new Set([
+      ...(relParents || []).map((r: any) => String(r.parent_id)),
+      ...(relChildren || []).map((r: any) => String(r.child_id)),
+      ...(depRows || []).map((d: any) => String(d.parent_id)),
+    ])
+  ).filter((id) => UUID_REGEX.test(id) && id !== targetModId)
+
+  const relatedMap = new Map<string, any>()
+  if (relatedIds.length > 0) {
+    const { data: relMods } = await spokeDb
+      .from('mods')
+      .select(modSelectFallback)
+      .in('id', relatedIds.slice(0, 120))
+    for (const rm of relMods || []) {
+      const rmTier = Number(rm?.compliance_tier || 0)
+      if (rmTier === 7 && !isKeeper) continue
+      if (rmTier >= 1 && rmTier <= 6 && !canInspectRestricted && !isLinkedOwner) continue
+      relatedMap.set(String(rm.id), rm)
+    }
+  }
+
+  const twinIds: string[] = Array.from(
+    new Set<string>([
+      ...(relParents || [])
+        .filter((r: any) => r.relationship_type === 'twin')
+        .map((r: any) => String(r.parent_id)),
+      ...(relChildren || [])
+        .filter((r: any) => r.relationship_type === 'twin')
+        .map((r: any) => String(r.child_id)),
+    ])
+  ).filter((id: string) => relatedMap.has(id))
+
+  const reqIds: string[] = Array.from(
+    new Set<string>([
+      ...(depRows || []).map((d: any) => String(d.parent_id)),
+      ...(relParents || [])
+        .filter((r: any) => r.relationship_type === 'addon')
+        .map((r: any) => String(r.parent_id)),
+    ])
+  ).filter((id: string) => relatedMap.has(id))
+
+  const childIds: string[] = Array.from(
+    new Set<string>(
+      (relChildren || [])
+        .filter((r: any) => ['flavor', 'set_item', 'addon', 'beta'].includes(r.relationship_type))
+        .map((r: any) => String(r.child_id))
+    )
+  ).filter((id: string) => relatedMap.has(id))
+
+  const sanitizeModOut = (m: any) => {
+    const mMason = Array.isArray(m.masons) ? m.masons[0] : m.masons
+    return {
+      ...m,
+      masons: mMason ? { id: mMason.id, name: mMason.name, is_verified: mMason.is_verified } : null,
+    }
+  }
+
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      mod: sanitizeModOut(modRow),
+      twins: twinIds.map((id: string) => sanitizeModOut(relatedMap.get(id))),
+      requirements: reqIds.map((id: string) => sanitizeModOut(relatedMap.get(id))),
+      collection_children: childIds.map((id: string) => sanitizeModOut(relatedMap.get(id))),
+    }),
     { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
   )
 }

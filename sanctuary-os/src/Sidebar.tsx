@@ -9,6 +9,7 @@ import { isDesktop } from "./utils/envUtils";
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from "./utils/routingUtils";
 import { openSanctuaryLogin } from "./AuthWrapper";
 import { isStandaloneOrExternalActive } from "./supabase";
+import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
 
 function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, isAccent = false, badge = 0, setHoveredTooltip }: any) {
   const isActive = active;
@@ -67,7 +68,6 @@ function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, is
 export function Sidebar({
   isSidebarCollapsed,
   setIsSidebarCollapsed,
-  subtitleIndex,
   isNotificationSidebarOpen,
   setIsNotificationSidebarOpen,
   unreadNotificationCount,
@@ -281,9 +281,7 @@ export function Sidebar({
                   <span className="font-light text-[var(--sidebartext)] opacity-75">{t("sidebar_app_title", "Sanctuary Os")?.split(' ').slice(1).join(' ')}</span>
                 </h1>
                 {/* Subtitle */}
-                <span className="text-[7px] font-black tracking-[0.12em] text-[var(--accent)] opacity-85 capitalize leading-snug mt-0.5 truncate whitespace-nowrap">
-                  {t(`sidebar_app_subtitle_${subtitleIndex}`, "No Black Boxes")}
-                </span>
+                <RotatingBrandSubtitle className="text-[7px] font-black tracking-[0.12em] text-[var(--accent)] opacity-85 capitalize leading-snug mt-0.5 truncate whitespace-nowrap" />
               </div>
             )}
 
@@ -670,8 +668,9 @@ export function Sidebar({
                   <NavButton active={keepersActiveTab === "identities"} onClick={() => setKeepersActiveTab("identities")} icon={t("icon_group", "group") as string} label={t("citizen_oversight", "Oversight")?.replace(/^[^\w]*/, '').trim() || "Oversight"} isCollapsed={false} isAccent={keepersActiveTab === "identities"} setHoveredTooltip={setHoveredTooltip} />
                   <NavButton active={keepersActiveTab === "heuristics"} onClick={() => setKeepersActiveTab("heuristics")} icon={t("icon_shield_lock", "shield_lock") || "shield_lock"} label={t("core_heuristics_tab", "Core Heuristics") || "Core Heuristics"} isCollapsed={false} isAccent={keepersActiveTab === "heuristics"} setHoveredTooltip={setHoveredTooltip} />
                   <NavButton active={keepersActiveTab === "spoke_support"} onClick={() => setKeepersActiveTab("spoke_support")} icon={t("icon_hub", "hub") as string} label={t("keepers_tab_spoke_support", "Spoke Support")} isCollapsed={false} isAccent={keepersActiveTab === "spoke_support"} setHoveredTooltip={setHoveredTooltip} />
-                  <NavButton active={keepersActiveTab === "platform_support" || keepersActiveTab === "support" || keepersActiveTab === "support_settings"} onClick={() => setKeepersActiveTab("platform_support")} icon={t("icon_bug_report", "bug_report") as string} label={t("keepers_tab_platform_support", "Platform Support")} isCollapsed={false} isAccent={keepersActiveTab === "platform_support" || keepersActiveTab === "support" || keepersActiveTab === "support_settings"} setHoveredTooltip={setHoveredTooltip} />
-                  <NavButton active={keepersActiveTab === "compliance_contact" || keepersActiveTab === "support_dmca"} onClick={() => setKeepersActiveTab("compliance_contact")} icon={t("icon_gavel", "gavel") as string} label={t("keepers_tab_compliance_contact", "Compliance & Contact")} isCollapsed={false} isAccent={keepersActiveTab === "compliance_contact" || keepersActiveTab === "support_dmca"} setHoveredTooltip={setHoveredTooltip} />
+                  <NavButton active={["platform_support", "support", "support_settings", "direct_contact"].includes(keepersActiveTab)} onClick={() => setKeepersActiveTab("platform_support")} icon={t("icon_bug_report", "bug_report") as string} label={t("keepers_tab_platform_support", "Platform Support")} isCollapsed={false} isAccent={["platform_support", "support", "support_settings", "direct_contact"].includes(keepersActiveTab)} setHoveredTooltip={setHoveredTooltip} />
+                  <NavButton active={["legal_compliance", "compliance_contact", "support_dmca"].includes(keepersActiveTab)} onClick={() => setKeepersActiveTab("legal_compliance")} icon={t("icon_gavel", "gavel") as string} label={t("keepers_tab_legal_compliance", "Legal & Compliance")} isCollapsed={false} isAccent={["legal_compliance", "compliance_contact", "support_dmca"].includes(keepersActiveTab)} setHoveredTooltip={setHoveredTooltip} />
+                  <NavButton active={keepersActiveTab === "keepers_email"} onClick={() => setKeepersActiveTab("keepers_email")} icon={t("icon_mail", "mail") as string} label={t("keepers_tab_email_relay", "Email Relay")} isCollapsed={false} isAccent={keepersActiveTab === "keepers_email"} setHoveredTooltip={setHoveredTooltip} />
                   <NavButton active={keepersActiveTab === "chameleons"} onClick={() => setKeepersActiveTab("chameleons")} icon={t("icon_palette", "palette") as string} label={t("keepers_tab_core_aesthetics", "Core Aesthetics")?.replace(/^[^\w]*/, '').trim() || "Core Aesthetics"} isCollapsed={false} isAccent={keepersActiveTab === "chameleons"} setHoveredTooltip={setHoveredTooltip} />
                 </div>
               )}

@@ -1,13 +1,26 @@
-import { useState, useEffect } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useDeferredValue,
+} from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
-import { useLexicon, getLoadedBuiltinLexicon } from "../LexiconContext";
+import {
+  useLexicon,
+  getLoadedBuiltinLexicon,
+  loadBuiltinLexiconAsync,
+} from "../LexiconContext";
 import { useStore } from "../store";
 import { supabase } from "../supabase";
 import {
   ActionButton,
   SidePanel,
   SidePanelHeroCard,
+  SidePanelFilterBar,
+  SidePanelPillToggle,
+  DashboardStatTile,
   UniversalGroup,
   CustomDropdown,
   PanelHeaderGroup,
@@ -19,13 +32,21 @@ import {
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { DynamicLexiconPreviewBanner } from "../chameleon-components/ThemeCard";
+import {
+  useAppearanceSpaces,
+  cleanLexiconDisplayName,
+} from "../hooks/useAppearanceSpaces";
+
+export type LexiconPanelView = "vault" | "workspaces";
 
 export default function LexiconSidePanel({
   isOpen,
   onClose,
+  initialView = "vault",
 }: {
   isOpen: boolean;
   onClose: () => void;
+  initialView?: LexiconPanelView;
 }) {
   const {
     t,
@@ -37,20 +58,57 @@ export default function LexiconSidePanel({
     lexiconMeta,
     useGlobalLexicon,
     setUseGlobalLexicon,
+    globalLexiconId,
+    setGlobalLexiconId,
+    setWorkspaceLexiconId,
     autoTranslateDynamic,
     setAutoTranslateDynamic,
+    startLexiconPreview,
+    stopLexiconPreview,
   } = useLexicon();
   const setView = useStore((state) => state.setView);
   const setMarketTab = useStore((state) => state.setMarketTab);
+  const pushStatus = useStore((state) => state.pushStatus);
+
+  const {
+    spaceRows,
+    getLexiconCodesForTarget,
+    getLexiconMetadata: getSharedLexiconMeta,
+    getAssignedLexiconForSpace,
+  } = useAppearanceSpaces(isOpen);
+
+  const [panelView, setPanelView] = useState<LexiconPanelView>(initialView);
+
+  // Overlapping Workspace Lexicon Picker Drawer State
+  const [pickerTargetKey, setPickerTargetKey] = useState<string | null>(null);
+  const [pendingLexCode, setPendingLexCode] = useState<string>("");
+  const [pickerSearch, setPickerSearch] = useState("");
+  const deferredPickerSearch = useDeferredValue(pickerSearch);
+  const [pickerLangFilter, setPickerLangFilter] = useState<string | null>(null);
+  const [pickerCommFilter, setPickerCommFilter] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setPanelView(initialView);
+      setPickerTargetKey(null);
+      setLexiconSearch("");
+      setPickerSearch("");
+    } else {
+      stopLexiconPreview?.();
+    }
+  }, [isOpen, initialView, stopLexiconPreview]);
+
+  useEffect(() => {
+    return () => {
+      stopLexiconPreview?.();
+    };
+  }, [stopLexiconPreview]);
 
   const [dbLanguages, setDbLanguages] = useState<Record<string, string>>({});
   const [lexiconSearch, setLexiconSearch] = useState("");
-  const [selectedLibraryLang, setSelectedLibraryLang] = useState<string | null>(
-    null
-  );
-  const [selectedLibraryCommunity, setSelectedLibraryCommunity] = useState<
-    string | null
-  >(null);
+  const deferredLexiconSearch = useDeferredValue(lexiconSearch);
+  const [selectedLibraryLang, setSelectedLibraryLang] = useState<string | null>(null);
+  const [selectedLibraryCommunity, setSelectedLibraryCommunity] = useState<string | null>(null);
   const [favoriteLexicons, setFavoriteLexicons] = useState<string[]>(() =>
     JSON.parse(
       localStorage.getItem("sanctuary_favorite_lexicons") ||
@@ -64,6 +122,7 @@ export default function LexiconSidePanel({
   } | null>(null);
 
   useEffect(() => {
+    if (!isOpen) return;
     async function fetchLanguages() {
       try {
         const { data } = await supabase
@@ -77,10 +136,10 @@ export default function LexiconSidePanel({
           }, {});
           setDbLanguages(map);
         }
-      } catch (e) {}
+      } catch {}
     }
     fetchLanguages();
-  }, []);
+  }, [isOpen]);
 
   const activeGameSchema = useStore((state) => state.activeGameSchema);
   const activeSchemaNameLower = String(
@@ -89,91 +148,87 @@ export default function LexiconSidePanel({
     .trim()
     .toLowerCase();
 
-  const getLexiconMetadata = (code: string) => {
-    const cleanName = (val: string) =>
-      val.includes(":") ? val.split(":")[1].trim() : val;
-
-    if (code === "en-sanctuary")
-      return {
-        community: "Sanctuary",
-        language: "English",
-        name: cleanName(t("lang_sanctuary", "Sanctuary")),
-      };
-    if (code === "en-default")
-      return {
-        community: "Sanctuary",
-        language: "English",
-        name: cleanName(t("lang_standard", "Standard English")),
-      };
-
-    const meta = lexiconMeta?.find((m: any) => m.id === code);
-    if (meta) {
-      let badge = meta.badge || "Community";
-      const state = useStore.getState();
-
-      if (
-        badge === "Sanctuary" &&
-        (state.activeGameSchema?.display_name || state.activeGameSchema?.name)
-      ) {
-        badge =
-          state.activeGameSchema.display_name || state.activeGameSchema.name;
+  const getLexiconMetadata = useCallback(
+    (code: string, wsKeyHint?: string) => {
+      const shared = getSharedLexiconMeta(code, wsKeyHint);
+      if (code === "en-sanctuary") {
+        return {
+          ...shared,
+          community: t("badge_sanctuary", "Sanctuary"),
+          language: "English",
+          name: cleanLexiconDisplayName(t("lang_sanctuary", "Sanctuary")),
+        };
+      }
+      if (code === "en-default") {
+        return {
+          ...shared,
+          community: t("badge_sanctuary", "Sanctuary"),
+          language: "English",
+          name: cleanLexiconDisplayName(t("lang_standard", "Standard English")),
+        };
       }
       return {
-        community: badge,
-        language: meta.lang || "English",
-        name: meta.name || registry?.[code]?._meta_name || code,
+        ...shared,
+        language:
+          shared.language ||
+          registry?.[code]?._meta_lang ||
+          dbLanguages[code] ||
+          "English",
       };
-    }
-
-    return {
-      community:
-        registry?.[code]?._meta_badge ||
-        activeGameSchema?.display_name ||
-        "Custom",
-      language: registry?.[code]?._meta_lang || dbLanguages[code] || "English",
-      name: registry?.[code]?._meta_name || code,
-    };
-  };
+    },
+    [getSharedLexiconMeta, t, registry, dbLanguages]
+  );
 
   const coreCodes = ["en-sanctuary", "en-default"];
   const dbCodes =
     lexiconMeta && lexiconMeta.length > 0
       ? lexiconMeta.map((m: any) => m.id)
       : [];
-  const allLexiconCodes = Array.from(
-    new Set([...coreCodes, ...dbCodes, ...Object.keys(registry || {})])
-  ).filter((code) => {
-    if (coreCodes.includes(code) || activeLang === code) return true;
-    if (dbCodes.includes(code)) return true;
-    if (getLoadedBuiltinLexicon(code)) {
-      const regBadge = String(registry?.[code]?._meta_badge || "")
-        .trim()
-        .toLowerCase();
-      return Boolean(activeSchemaNameLower && regBadge && regBadge === activeSchemaNameLower);
-    }
-    return true;
-  });
-  const uniqueLanguages = Array.from(
-    new Set(allLexiconCodes.map((code) => getLexiconMetadata(code).language))
-  );
-  const uniqueCommunities = Array.from(
-    new Set(allLexiconCodes.map((code) => getLexiconMetadata(code).community))
+  const allLexiconCodes = useMemo(
+    () =>
+      Array.from(
+        new Set([...coreCodes, ...dbCodes, ...Object.keys(registry || {})])
+      ).filter((code) => {
+        if (coreCodes.includes(code) || activeLang === code) return true;
+        if (dbCodes.includes(code)) return true;
+        if (getLoadedBuiltinLexicon(code)) {
+          const regBadge = String(registry?.[code]?._meta_badge || "")
+            .trim()
+            .toLowerCase();
+          return Boolean(
+            activeSchemaNameLower && regBadge && regBadge === activeSchemaNameLower
+          );
+        }
+        return true;
+      }),
+    [dbCodes, registry, activeLang, activeSchemaNameLower]
   );
 
-  const toggleFavoriteLexicon = (code: string, e?: React.MouseEvent) => {
+  const uniqueLanguages = useMemo(
+    () =>
+      Array.from(
+        new Set(allLexiconCodes.map((code) => getLexiconMetadata(code).language))
+      ),
+    [allLexiconCodes, getLexiconMetadata]
+  );
+  const uniqueCommunities = useMemo(
+    () =>
+      Array.from(
+        new Set(allLexiconCodes.map((code) => getLexiconMetadata(code).community))
+      ),
+    [allLexiconCodes, getLexiconMetadata]
+  );
+
+  const toggleFavoriteLexicon = useCallback((code: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    let updated;
-    if (favoriteLexicons.includes(code)) {
-      updated = favoriteLexicons.filter((c: string) => c !== code);
-    } else {
-      updated = [...favoriteLexicons, code];
-    }
-    setFavoriteLexicons(updated);
-    localStorage.setItem(
-      "sanctuary_favorite_lexicons",
-      JSON.stringify(updated)
-    );
-  };
+    setFavoriteLexicons((prev) => {
+      const updated = prev.includes(code)
+        ? prev.filter((c: string) => c !== code)
+        : [...prev, code];
+      localStorage.setItem("sanctuary_favorite_lexicons", JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
 
   const handleImportLexicon = async () => {
     try {
@@ -198,7 +253,7 @@ export default function LexiconSidePanel({
     } catch (err) {
       useStore
         .getState()
-        .pushStatus(`${t("alert_lexicon_failed", "{Lexicon} Import Failed:")}${err}`);
+        .pushStatus(`${t("alert_lexicon_failed", "Failed to load {Lexicon} pack.")} ${err}`);
     }
   };
 
@@ -209,11 +264,48 @@ export default function LexiconSidePanel({
     setPendingImportedLexicon(null);
   };
 
-  const renderLexiconCard = (code: string) => {
-    const meta = getLexiconMetadata(code);
-    const isActive = activeLang === code;
+  const matchesLexiconFilters = useCallback(
+    (
+      code: string,
+      queryStr: string,
+      langFilter: string | null,
+      commFilter: string | null,
+      wsKeyHint?: string
+    ) => {
+      const meta = getLexiconMetadata(code, wsKeyHint);
+      if (langFilter && meta.language !== langFilter) return false;
+      if (commFilter && meta.community !== commFilter) return false;
+      if (queryStr.trim()) {
+        const q = queryStr.toLowerCase().trim();
+        if (
+          !meta.name.toLowerCase().includes(q) &&
+          !code.toLowerCase().includes(q) &&
+          !String(meta.community || "").toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    },
+    [getLexiconMetadata]
+  );
+
+  const renderLexiconCard = (
+    code: string,
+    opts?: {
+      wsKeyHint?: string;
+      overrideActiveCode?: string | null;
+      onSelectOverride?: (pickedCode: string) => void;
+    }
+  ) => {
+    const meta = getLexiconMetadata(code, opts?.wsKeyHint);
+    const isActive =
+      opts?.overrideActiveCode !== undefined
+        ? opts.overrideActiveCode === code
+        : activeLang === code;
     const isFav = favoriteLexicons.includes(code);
     const canDelete =
+      !opts?.onSelectOverride &&
       lexiconMeta &&
       lexiconMeta.find((m: any) => m.id === code) === undefined &&
       !coreCodes.includes(code) &&
@@ -224,7 +316,13 @@ export default function LexiconSidePanel({
         key={code}
         layout="vertical"
         isActive={isActive}
-        onClick={() => setActiveLang(code)}
+        onClick={() => {
+          if (opts?.onSelectOverride) {
+            opts.onSelectOverride(code);
+          } else {
+            setActiveLang(code);
+          }
+        }}
         title={
           <span className={isActive ? "text-[var(--accent)]" : ""}>
             {meta.name}
@@ -238,7 +336,7 @@ export default function LexiconSidePanel({
               name: meta.name,
               language: meta.language,
               badge: meta.community,
-              json_data: registry?.[code],
+              json_data: meta.jsonData || registry?.[code],
             }}
             heightClass="h-full"
           />
@@ -315,14 +413,11 @@ export default function LexiconSidePanel({
         badges={
           <>
             {isActive && (
-              <div className="px-2.5 py-1 rounded-lg bg-transparent border border-[var(--accent)] text-[9px] font-black uppercase tracking-wider text-[var(--accent)] flex items-center gap-1.5 shrink-0">
-                <span
-                  className="material-symbols-outlined !text-[12px] text-[var(--accent)]"
-                  style={{ fontVariationSettings: "'FILL' 1" }}
-                >
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                   {t("icon_check_circle", "check_circle")}
                 </span>
-                <span>{t("selected", "Selected")}</span>
+                <span className="text-[var(--accent)]">{t("selected", "Selected")}</span>
               </div>
             )}
             <div className={VAULT_CHIP_CLASS}>
@@ -343,20 +438,597 @@ export default function LexiconSidePanel({
     );
   };
 
+  const renderFilterBar = (
+    query: string,
+    setQuery: (v: string) => void,
+    langVal: string | null,
+    setLangVal: (v: string | null) => void,
+    commVal: string | null,
+    setCommVal: (v: string | null) => void
+  ) => (
+    <ActionPill
+      searchQuery={query}
+      setSearchQuery={setQuery}
+      searchPlaceholder={t("ui_search_lexicons", "Search {Lexicons}...")}
+      primaryPopover={{
+        icon: t("icon_tune", "tune"),
+        label: t("filters", "Filters"),
+        isActive: Boolean(langVal || commVal),
+        content: (
+          <div className="flex flex-col gap-3 w-[260px] p-2">
+            <div className="w-full h-10">
+              <CustomDropdown
+                className="h-full w-full text-xs"
+                value={langVal}
+                options={[
+                  {
+                    id: null,
+                    label: t("all_languages", "All Languages") as string,
+                  },
+                  ...uniqueLanguages.map((lang) => ({
+                    id: lang,
+                    label: lang,
+                  })),
+                ]}
+                onChange={(val: any) => setLangVal(val?.[0] ?? null)}
+                placeholder={t("all_languages", "All Languages") as string}
+              />
+            </div>
+
+            <div className="w-full h-10">
+              <CustomDropdown
+                className="h-full w-full text-xs"
+                value={commVal}
+                options={[
+                  { id: null, label: t("filter_all", "All") },
+                  ...uniqueCommunities.map((community) => ({
+                    id: community,
+                    label:
+                      typeof community === "string"
+                        ? community.toUpperCase()
+                        : community,
+                  })),
+                ]}
+                onChange={(val: any) => setCommVal(val?.[0] ?? null)}
+                placeholder={t("filter_all", "All")}
+              />
+            </div>
+          </div>
+        ),
+      }}
+    />
+  );
+
   const activeMeta = getLexiconMetadata(activeLang);
+  const resolvedGlobalLexCode = globalLexiconId || activeLang || "en-sanctuary";
+  const globalLexMeta = getLexiconMetadata(resolvedGlobalLexCode);
+
+  const openWorkspacePicker = useCallback(
+    (targetKey: string) => {
+      if (targetKey === "__global__") {
+        setPendingLexCode(resolvedGlobalLexCode);
+      } else {
+        const space = spaceRows.find(
+          (s) => s.wsKey.toLowerCase() === targetKey.toLowerCase()
+        );
+        const assigned = getAssignedLexiconForSpace(
+          targetKey,
+          Boolean(space?.isHub)
+        );
+        setPendingLexCode(
+          assigned.isAuto ? "__auto__" : assigned.resolvedWorkspaceCode
+        );
+      }
+      setPickerSearch("");
+      setPickerLangFilter(null);
+      setPickerCommFilter(null);
+      setPickerTargetKey(targetKey);
+    },
+    [resolvedGlobalLexCode, spaceRows, getAssignedLexiconForSpace]
+  );
+
+  const closeWorkspacePicker = useCallback(() => {
+    stopLexiconPreview?.();
+    setPickerTargetKey(null);
+  }, [stopLexiconPreview]);
+
+  const targetSpaceRow = useMemo(
+    () =>
+      pickerTargetKey && pickerTargetKey !== "__global__"
+        ? spaceRows.find(
+            (s) => s.wsKey.toLowerCase() === pickerTargetKey.toLowerCase()
+          ) || null
+        : null,
+    [pickerTargetKey, spaceRows]
+  );
+
+  const isGlobalPickerTarget = pickerTargetKey === "__global__";
+  const effectivePickerTargetKey = isGlobalPickerTarget
+    ? "__global__"
+    : targetSpaceRow?.wsKey || "default_workspace";
+  const isSpokePickerTarget =
+    !isGlobalPickerTarget && Boolean(targetSpaceRow && !targetSpaceRow.isHub);
+
+  const assignedForPickerSpace =
+    pickerTargetKey && !isGlobalPickerTarget
+      ? getAssignedLexiconForSpace(
+          effectivePickerTargetKey,
+          Boolean(targetSpaceRow?.isHub)
+        )
+      : null;
+
+  const currentSavedCodeForPicker = isGlobalPickerTarget
+    ? resolvedGlobalLexCode
+    : assignedForPickerSpace?.isAuto
+      ? "__auto__"
+      : assignedForPickerSpace?.resolvedWorkspaceCode || "en-sanctuary";
+
+  const effectivePendingLexCode = pendingLexCode || currentSavedCodeForPicker;
+
+  const autoPreviewMeta = assignedForPickerSpace?.defaultSpokeMeta
+    ? getLexiconMetadata(
+        assignedForPickerSpace.defaultSpokeMeta.id,
+        effectivePickerTargetKey
+      )
+    : getLexiconMetadata("en-sanctuary");
+
+  const pendingDisplayLabel =
+    effectivePendingLexCode === "__auto__"
+      ? `${t("appearance_auto_short", "Auto")} • ${autoPreviewMeta.name}`
+      : getLexiconMetadata(
+          effectivePendingLexCode,
+          isGlobalPickerTarget ? undefined : effectivePickerTargetKey
+        ).name;
+
+  const handleDraftSelectLexicon = useCallback(
+    async (pickedCode: string) => {
+      setPendingLexCode(pickedCode);
+      if (typeof startLexiconPreview !== "function") return;
+      const resolvedCode =
+        pickedCode === "__auto__"
+          ? assignedForPickerSpace?.defaultSpokeMeta?.id || "en-sanctuary"
+          : pickedCode;
+      const hintKey = isGlobalPickerTarget ? undefined : effectivePickerTargetKey;
+      const meta = getLexiconMetadata(resolvedCode, hintKey);
+      let dict = registry?.[resolvedCode] || meta.jsonData;
+      if (
+        resolvedCode === "en-default" ||
+        resolvedCode === "en-sanctuary" ||
+        resolvedCode === "en-sims" ||
+        resolvedCode === "Simlish"
+      ) {
+        const builtin =
+          getLoadedBuiltinLexicon(resolvedCode) ||
+          (await loadBuiltinLexiconAsync(resolvedCode));
+        dict = { ...(builtin || {}), ...(dict || {}) };
+      }
+      startLexiconPreview(resolvedCode, meta.name || resolvedCode, dict || {});
+    },
+    [
+      startLexiconPreview,
+      assignedForPickerSpace,
+      isGlobalPickerTarget,
+      effectivePickerTargetKey,
+      getLexiconMetadata,
+      registry,
+    ]
+  );
+
+  const handleSaveWorkspacePicker = useCallback(() => {
+    if (!pickerTargetKey) return;
+    const chosenCode = effectivePendingLexCode;
+    stopLexiconPreview?.();
+
+    if (pickerTargetKey === "__global__") {
+      setGlobalLexiconId(chosenCode);
+      if (!useGlobalLexicon) {
+        setUseGlobalLexicon(true);
+      }
+      const pickedMeta = getLexiconMetadata(chosenCode);
+      pushStatus?.(
+        t(
+          "appearance_toast_global_lexicon_set",
+          "Locked {0} across all workspaces."
+        ).replace("{0}", String(pickedMeta.name)),
+        "success"
+      );
+    } else if (targetSpaceRow) {
+      const isAutoChoice = chosenCode === "__auto__";
+      setWorkspaceLexiconId(
+        targetSpaceRow.wsKey,
+        isAutoChoice ? null : chosenCode
+      );
+      if (useGlobalLexicon) {
+        setUseGlobalLexicon(false);
+      }
+      const label = isAutoChoice
+        ? t("settings_lexicon_auto_default", "Automatic (Workspace Default)")
+        : getLexiconMetadata(chosenCode, targetSpaceRow.wsKey).name;
+      pushStatus?.(
+        t("appearance_toast_ws_lexicon_set", "Assigned {0} to {1}.")
+          .replace("{0}", String(label))
+          .replace("{1}", String(targetSpaceRow.name)),
+        "success"
+      );
+    }
+    setPickerTargetKey(null);
+  }, [
+    pickerTargetKey,
+    effectivePendingLexCode,
+    stopLexiconPreview,
+    setGlobalLexiconId,
+    useGlobalLexicon,
+    setUseGlobalLexicon,
+    getLexiconMetadata,
+    pushStatus,
+    t,
+    targetSpaceRow,
+    setWorkspaceLexiconId,
+  ]);
+
+  const pickerAllowedCodes = useMemo(() => {
+    if (!pickerTargetKey) return [];
+    return getLexiconCodesForTarget(effectivePickerTargetKey).filter((c) =>
+      matchesLexiconFilters(
+        c,
+        deferredPickerSearch,
+        pickerLangFilter,
+        pickerCommFilter,
+        isGlobalPickerTarget ? undefined : effectivePickerTargetKey
+      )
+    );
+  }, [
+    pickerTargetKey,
+    effectivePickerTargetKey,
+    getLexiconCodesForTarget,
+    matchesLexiconFilters,
+    deferredPickerSearch,
+    pickerLangFilter,
+    pickerCommFilter,
+    isGlobalPickerTarget,
+  ]);
+
+  const renderWorkspacesOverview = () => (
+    <>
+      <SidePanelHeroCard
+        icon={
+          useGlobalLexicon
+            ? t("icon_public", "public")
+            : t("icon_workspaces", "workspaces")
+        }
+        overline={t(
+          "settings_lexicon_assignment_title",
+          "Workspace {Lexicon} Assignment"
+        )}
+        title={
+          useGlobalLexicon
+            ? `${t("scope_global", "Global Scope")} • ${globalLexMeta.name}`
+            : t("appearance_per_workspace_lexicons_title", "Independent Workspace {Lexicons}")
+        }
+        description={
+          useGlobalLexicon
+            ? t(
+                "appearance_global_lexicon_hero_desc",
+                "One master {Lexicon} is currently locked across Keepers Core and every game workspace. Toggle off Global Lock below to let each workspace load its own pack."
+              )
+            : t(
+                "appearance_ws_lexicon_hero_desc",
+                "Click any workspace card below to assign its {Lexicon} pack visually without loading into that space, or lock one master {Lexicon} everywhere."
+              )
+        }
+        badge={
+          useGlobalLexicon
+            ? t("scope_global", "Global Scope")
+            : `${spaceRows.length} ${t("appearance_spaces_count_label", "Spaces")}`
+        }
+        badgeIcon={
+          useGlobalLexicon
+            ? t("icon_lock", "lock")
+            : t("icon_view_quilt", "view_quilt")
+        }
+        variant="accent"
+      />
+
+      {/* MASTER GLOBAL LEXICON CARD */}
+      <UniversalGroup
+        title={t("settings_global_lexicon_label", "Global {Lexicon}")}
+        icon={t("icon_public", "public")}
+        headerAction={
+          <button
+            type="button"
+            onClick={() => setUseGlobalLexicon(!useGlobalLexicon)}
+            className="flex items-center gap-2.5 px-3 py-1.5 my-1.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] cursor-pointer transition-all"
+          >
+            <span className="text-[10px] font-black uppercase tracking-wider text-[var(--text)]">
+              {t("appearance_lock_all_spaces", "Lock All Spaces")}
+            </span>
+            <div className={`sa-glass-toggle ${useGlobalLexicon ? "is-on" : ""}`}>
+              <div className="sa-glass-toggle-thumb" />
+            </div>
+          </button>
+        }
+      >
+        <UniversalCard
+          layout="vertical"
+          isActive={useGlobalLexicon}
+          onClick={() => openWorkspacePicker("__global__")}
+          title={
+            <span className={useGlobalLexicon ? "text-[var(--accent)]" : ""}>
+              {globalLexMeta.name}
+            </span>
+          }
+          subtitle={
+            useGlobalLexicon
+              ? t(
+                  "appearance_global_lexicon_card_on",
+                  "Locked across Keepers Core and all game workspaces. Click to choose a different global {Lexicon}."
+                )
+              : t(
+                  "appearance_global_lexicon_card_off",
+                  "Global lock is off—each workspace below uses its own {Lexicon}. Click to choose and lock a global {Lexicon}."
+                )
+          }
+          customIcon={
+            <DynamicLexiconPreviewBanner
+              data={{
+                id: resolvedGlobalLexCode,
+                name: globalLexMeta.name,
+                language: globalLexMeta.language,
+                badge: globalLexMeta.community,
+                json_data: globalLexMeta.jsonData,
+              }}
+              heightClass="h-full"
+            />
+          }
+          imageOverlay={
+            <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 z-20">
+              <span className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    useGlobalLexicon ? "text-[var(--accent)]" : "text-[var(--subtext)]"
+                  }`}
+                >
+                  {useGlobalLexicon
+                    ? t("icon_lock", "lock")
+                    : t("icon_lock_open", "lock_open")}
+                </span>
+                <span>
+                  {useGlobalLexicon
+                    ? t("appearance_locked_everywhere", "Locked Everywhere")
+                    : t("appearance_per_space_mode_chip", "Per-Workspace Active")}
+                </span>
+              </span>
+
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_translate", "translate")}
+                </span>
+                <span>{t("appearance_choose_lexicon", "Choose {Lexicon}")}</span>
+              </span>
+            </div>
+          }
+          badges={
+            <>
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_public", "public")}
+                </span>
+                <span>{globalLexMeta.community}</span>
+              </div>
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                  {t("icon_language", "language")}
+                </span>
+                <span>{globalLexMeta.language}</span>
+              </div>
+            </>
+          }
+        />
+      </UniversalGroup>
+
+      {/* VISUAL WORKSPACE LEXICON CARDS GRID */}
+      <UniversalGroup
+        title={t("landing_workspaces", "Active Workspaces")}
+        icon={t("icon_workspaces", "workspaces")}
+        count={spaceRows.length}
+        headerAction={
+          useGlobalLexicon ? (
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                variant="accent"
+                icon={t("icon_lock_open", "lock_open")}
+                tooltip={t("appearance_use_per_workspace_btn", "Use Per-Workspace")}
+                onClick={() => setUseGlobalLexicon(false)}
+              />
+            </PanelHeaderGroup>
+          ) : undefined
+        }
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+          {spaceRows.map((space) => {
+            const assigned = getAssignedLexiconForSpace(space.wsKey, space.isHub);
+            const displayMeta = assigned.storedMeta;
+            const packLabel = assigned.isAuto
+              ? `${t("appearance_auto_short", "Auto")} • ${displayMeta.name}`
+              : displayMeta.name;
+
+            return (
+              <UniversalCard
+                key={space.wsKey}
+                layout="vertical"
+                isActive={!useGlobalLexicon && space.isActiveNow}
+                isGhosted={useGlobalLexicon}
+                onClick={() => openWorkspacePicker(space.wsKey)}
+                title={
+                  <span
+                    className={
+                      !useGlobalLexicon && space.isActiveNow ? "text-[var(--accent)]" : ""
+                    }
+                  >
+                    {space.name}
+                  </span>
+                }
+                subtitle={
+                  useGlobalLexicon
+                    ? `${t("appearance_overridden_by_global", "Global Override")} (${globalLexMeta.name}) • ${displayMeta.name}`
+                    : assigned.isAuto
+                      ? `${t("settings_lexicon_auto_default", "Automatic (Workspace Default)")} • ${displayMeta.name}`
+                      : `${displayMeta.name} • ${displayMeta.language}`
+                }
+                customIcon={
+                  <DynamicLexiconPreviewBanner
+                    data={{
+                      id: assigned.resolvedWorkspaceCode,
+                      name: displayMeta.name,
+                      language: displayMeta.language,
+                      badge: displayMeta.community,
+                      json_data: displayMeta.jsonData,
+                    }}
+                    heightClass="h-full"
+                  />
+                }
+                imageOverlay={
+                  <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 z-20">
+                    <span className={VAULT_CHIP_CLASS}>
+                      {space.iconUrl ? (
+                        <img
+                          src={space.iconUrl}
+                          alt=""
+                          className="w-3.5 h-3.5 object-contain shrink-0"
+                        />
+                      ) : (
+                        <span
+                          className={`material-symbols-outlined !text-[12px] ${
+                            space.isActiveNow
+                              ? "text-[var(--success)]"
+                              : "text-[var(--accent)]"
+                          }`}
+                        >
+                          {space.isHub
+                            ? t("icon_shield", "shield")
+                            : space.isExternal
+                              ? t("icon_hub", "hub")
+                              : t("icon_sports_esports", "sports_esports")}
+                        </span>
+                      )}
+                      <span className="truncate max-w-[115px]">
+                        {space.isActiveNow
+                          ? t("active", "Active")
+                          : space.isHub
+                            ? t("audit_scope_core", "Core OS")
+                            : t("tab_workspace", "Workspace")}
+                      </span>
+                    </span>
+
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {assigned.isAuto
+                          ? t("icon_auto_awesome", "auto_awesome")
+                          : t("icon_translate", "translate")}
+                      </span>
+                      <span className="truncate max-w-[120px]">{packLabel}</span>
+                    </span>
+                  </div>
+                }
+                badges={
+                  <>
+                    <div className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_extension", "extension")}
+                      </span>
+                      <span>{displayMeta.community}</span>
+                    </div>
+                    <div className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                        {t("icon_language", "language")}
+                      </span>
+                      <span>{displayMeta.language}</span>
+                    </div>
+                  </>
+                }
+                footer={
+                  <div className="flex items-center justify-between gap-2 w-full text-[10px] font-black uppercase tracking-widest">
+                    <span className="font-mono text-[var(--subtext)] opacity-75 truncate">
+                      {space.isHub ? "core" : space.schemaKey}
+                    </span>
+                    <span className="text-[var(--subtext)] group-hover/card:text-[var(--accent)] flex items-center gap-1 shrink-0 transition-colors">
+                      <span>{t("appearance_change_lexicon_cta", "Assign {Lexicon}")}</span>
+                      <span className="material-symbols-outlined !text-[13px]">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
+              />
+            );
+          })}
+        </div>
+      </UniversalGroup>
+    </>
+  );
+
+  const filteredFavLexicons = useMemo(
+    () =>
+      favoriteLexicons
+        .filter((c) => allLexiconCodes.includes(c))
+        .filter((c) =>
+          matchesLexiconFilters(
+            c,
+            deferredLexiconSearch,
+            selectedLibraryLang,
+            selectedLibraryCommunity
+          )
+        ),
+    [
+      favoriteLexicons,
+      allLexiconCodes,
+      matchesLexiconFilters,
+      deferredLexiconSearch,
+      selectedLibraryLang,
+      selectedLibraryCommunity,
+    ]
+  );
+
+  const filteredVaultLexicons = useMemo(
+    () =>
+      allLexiconCodes
+        .filter((code) => !favoriteLexicons.includes(code))
+        .filter((code) =>
+          matchesLexiconFilters(
+            code,
+            deferredLexiconSearch,
+            selectedLibraryLang,
+            selectedLibraryCommunity
+          )
+        ),
+    [
+      allLexiconCodes,
+      favoriteLexicons,
+      matchesLexiconFilters,
+      deferredLexiconSearch,
+      selectedLibraryLang,
+      selectedLibraryCommunity,
+    ]
+  );
+
+  const handleCloseParentPanel = useCallback(() => {
+    stopLexiconPreview?.();
+    setPickerTargetKey(null);
+    onClose();
+  }, [stopLexiconPreview, onClose]);
 
   return (
     <SidePanel
       isOpen={isOpen}
-      onClose={onClose}
-      title={t("lexicon_title", "{Lexicon} Library")}
+      onClose={handleCloseParentPanel}
+      title={t("lexicon_title", "{Lexicon} {Vault}")}
       subtitle={t(
         "lexicon_desc",
         "Select your interface language and thematic terminology."
       )}
       icon={t("icon_language", "language")}
       iconColorClass="text-[var(--accent)]"
-      widthClass="w-full md:w-[820px]"
+      widthClass="w-full md:w-[840px]"
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
@@ -372,221 +1044,349 @@ export default function LexiconSidePanel({
       }
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-        <SidePanelHeroCard
-          icon={t("icon_language", "language")}
-          overline={t("lexicon_title", "{Lexicon} Library")}
-          title={activeMeta.name}
-          description={t(
-            "lexicon_desc",
-            "Select your interface language and thematic terminology."
-          )}
-          badge={activeMeta.community}
-          badgeIcon={t("icon_translate", "translate")}
-          variant="accent"
-        />
+        <SidePanelFilterBar className="grid-cols-2 gap-3">
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
+            icon={t("icon_translate", "translate")}
+            label={t("lexicon_title", "{Lexicon} {Vault}")}
+            value={allLexiconCodes.length}
+            colorClass="text-[var(--accent)]"
+            active={panelView === "vault"}
+            onClick={() => setPanelView("vault")}
+          />
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
+            icon={
+              useGlobalLexicon
+                ? t("icon_public", "public")
+                : t("icon_workspaces", "workspaces")
+            }
+            label={t("landing_workspaces", "Active Workspaces")}
+            value={
+              useGlobalLexicon ? t("global", "Global") : spaceRows.length
+            }
+            colorClass="text-[var(--accent)]"
+            active={panelView === "workspaces"}
+            onClick={() => setPanelView("workspaces")}
+          />
+        </SidePanelFilterBar>
 
-        <ActionPill
-          searchQuery={lexiconSearch}
-          setSearchQuery={setLexiconSearch}
-          searchPlaceholder={t("ui_search_lexicons", "Search {Lexicons}...")}
-          primaryPopover={{
-            icon: t("icon_tune", "tune"),
-            label: t("filters", "Filters"),
-            content: (
-              <div className="flex flex-col gap-4 w-[280px] p-2">
-                <div
-                  onClick={() => setUseGlobalLexicon(!useGlobalLexicon)}
-                  className="flex items-center justify-between px-4 glass-surface h-12 rounded-xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[var(--accent)] cursor-pointer transition-all w-full group"
-                >
-                  <div className="flex flex-col gap-1 pr-2">
-                    <span className="text-[10px] font-black tracking-widest uppercase text-[var(--text)]">
-                      {useGlobalLexicon
-                        ? t("scope_global", "Global Network")
-                        : t("scope_workspace", "Local Workspace")}
-                    </span>
-                    <span className="text-[8px] text-[var(--subtext)] opacity-70 leading-tight">
-                      {useGlobalLexicon
-                        ? t(
-                            "scope_global_desc",
-                            "Search all connected communities"
-                          )
-                        : t("scope_workspace_desc_lexicon", "This {lexicon} is bound only to the active environment.")}
-                    </span>
-                  </div>
-                  <div
-                    className={`sa-glass-toggle shrink-0 ${
-                      useGlobalLexicon ? "is-on" : ""
-                    }`}
-                  >
-                    <div className="sa-glass-toggle-thumb" />
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setAutoTranslateDynamic(!autoTranslateDynamic)}
-                  className="flex items-center justify-between px-4 glass-surface h-12 rounded-xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[var(--accent)] cursor-pointer transition-all w-full group"
-                >
-                  <div className="flex flex-col gap-1 pr-2">
-                    <span className="text-[10px] font-black tracking-widest uppercase text-[var(--text)]">
-                      {t("lex_dynamic_translate_title", "Dynamic {Dispatch} Translation")}
-                    </span>
-                    <span className="text-[8px] text-[var(--subtext)] opacity-70 leading-tight">
-                      {t("lex_dynamic_translate_desc", "Auto-translate database {dispatches}, comments, and {mod} descriptions.")}
-                    </span>
-                  </div>
-                  <div
-                    className={`sa-glass-toggle shrink-0 ${
-                      autoTranslateDynamic ? "is-on" : ""
-                    }`}
-                  >
-                    <div className="sa-glass-toggle-thumb" />
-                  </div>
-                </div>
-
-                <div className="w-full h-10">
-                  <CustomDropdown
-                    className="h-full w-full text-xs"
-                    value={selectedLibraryLang}
-                    options={[
-                      {
-                        id: null,
-                        label: t("all_languages", "All Languages") as string,
-                      },
-                      ...uniqueLanguages.map((lang) => ({
-                        id: lang,
-                        label: lang,
-                      })),
-                    ]}
-                    onChange={(val: any) =>
-                      setSelectedLibraryLang(val?.[0] ?? null)
-                    }
-                    placeholder={t("all_languages", "All Languages") as string}
-                  />
-                </div>
-
-                <div className="w-full h-10">
-                  <CustomDropdown
-                    className="h-full w-full text-xs"
-                    value={selectedLibraryCommunity}
-                    options={[
-                      { id: null, label: t("filter_all", "All") },
-                      ...uniqueCommunities.map((community) => ({
-                        id: community,
-                        label:
-                          typeof community === "string"
-                            ? community.toUpperCase()
-                            : community,
-                      })),
-                    ]}
-                    onChange={(val: any) =>
-                      setSelectedLibraryCommunity(val?.[0] ?? null)
-                    }
-                    placeholder={t("filter_all", "All")}
-                  />
-                </div>
-              </div>
-            ),
-          }}
-        />
-
-        {pendingImportedLexicon && (
-          <UniversalGroup
-            title={t("lexicon_import_card_title", "Import {Lexicon}")}
-            icon={t("icon_upload", "upload")}
-          >
-            <div className="flex flex-col gap-3">
-              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                {t("prompt_lang_code", "Language code:")}
-              </label>
-              <input
-                value={pendingImportedLexicon.codeInput}
-                onChange={(e) =>
-                  setPendingImportedLexicon((prev) =>
-                    prev ? { ...prev, codeInput: e.target.value } : prev
-                  )
-                }
-                placeholder={t("lexicon_code_placeholder", "e.g. en-custom")}
-                className="w-full glass-surface rounded-xl px-4 py-2.5 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] focus:outline-none focus:border-[var(--accent)]"
-              />
-              <div className="flex items-center justify-end gap-2">
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_close", "close")}
-                  label={t("cancel", "Cancel")}
-                  onClick={() => setPendingImportedLexicon(null)}
+        {panelView === "workspaces" ? (
+          renderWorkspacesOverview()
+        ) : (
+          <>
+            <SidePanelHeroCard
+              icon={t("icon_language", "language")}
+              overline={t("lexicon_title", "{Lexicon} {Vault}")}
+              title={activeMeta.name}
+              description={t(
+                "lexicon_desc",
+                "Select your interface language and thematic terminology."
+              )}
+              badge={activeMeta.community}
+              badgeIcon={t("icon_translate", "translate")}
+              variant="accent"
+            >
+              <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                <SidePanelPillToggle
+                  checked={Boolean(autoTranslateDynamic)}
+                  onChange={(next) => setAutoTranslateDynamic(next)}
+                  icon={t("icon_g_translate", "g_translate")}
+                  label={t(
+                    "settings_auto_translate_posts_title",
+                    "Auto-Translate Community {Dispatches}"
+                  )}
+                  description={t(
+                    "lex_dynamic_translate_desc",
+                    "Auto-translate database {dispatches}, comments, and {mod} descriptions."
+                  )}
                 />
+              </div>
+            </SidePanelHeroCard>
+
+            {renderFilterBar(
+              lexiconSearch,
+              setLexiconSearch,
+              selectedLibraryLang,
+              setSelectedLibraryLang,
+              selectedLibraryCommunity,
+              setSelectedLibraryCommunity
+            )}
+
+            {pendingImportedLexicon && (
+              <UniversalGroup
+                title={t("lexicon_import_card_title", "Import {Lexicon}")}
+                icon={t("icon_upload", "upload")}
+              >
+                <div className="flex flex-col gap-3">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                    {t("prompt_lang_code", "Language code:")}
+                  </label>
+                  <input
+                    value={pendingImportedLexicon.codeInput}
+                    onChange={(e) =>
+                      setPendingImportedLexicon((prev) =>
+                        prev ? { ...prev, codeInput: e.target.value } : prev
+                      )
+                    }
+                    placeholder={t("lexicon_code_placeholder", "e.g. en-custom")}
+                    className="w-full glass-surface rounded-xl px-4 py-2.5 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_close", "close")}
+                      label={t("cancel", "Cancel")}
+                      onClick={() => setPendingImportedLexicon(null)}
+                    />
+                    <ActionButton
+                      variant="primary"
+                      icon={t("icon_upload", "upload")}
+                      label={t("btn_import", "Import")}
+                      onClick={confirmPendingLexiconImport}
+                    />
+                  </div>
+                </div>
+              </UniversalGroup>
+            )}
+
+            {filteredFavLexicons.length > 0 && (
+              <UniversalGroup
+                title={t("installed_lexicons", "Favorite {Lexicons}")}
+                icon={t("icon_keep", "keep")}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {filteredFavLexicons.map((code) => renderLexiconCard(code))}
+                </div>
+              </UniversalGroup>
+            )}
+
+            <UniversalGroup
+              title={t("tab_vault", "{Vault}")}
+              icon={t("icon_grid_view", "grid_view")}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {!lexiconSearch.trim() &&
+                  !selectedLibraryLang &&
+                  !selectedLibraryCommunity && (
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_upload", "upload")}
+                      accentVar="var(--warning)"
+                      iconColorClass="text-[var(--warning)]"
+                      badgeIcon={t("icon_translate", "translate")}
+                      badgeLabel={t("term_lexicons", "{Lexicons}")}
+                      overline={t("lexicon_title", "{Lexicon} {Vault}")}
+                      title={t("lexicon_import_card_title", "Import {Lexicon}")}
+                      description={t(
+                        "lexicon_lead_card_desc",
+                        "Load a custom {lexicon} JSON pack from disk into your local library."
+                      )}
+                      actionLabel={t("btn_import", "Import")}
+                      actionIcon={t("icon_upload", "upload")}
+                      actionVariant="glass"
+                      onAction={handleImportLexicon}
+                      onClick={handleImportLexicon}
+                    />
+                  )}
+                {filteredVaultLexicons.map((code) => renderLexiconCard(code))}
+              </div>
+            </UniversalGroup>
+          </>
+        )}
+
+        {/* OVERLAPPING WORKSPACE LEXICON PICKER PANEL (Stays stacked over Active Workspaces) */}
+        <SidePanel
+          isOpen={Boolean(pickerTargetKey)}
+          onClose={closeWorkspacePicker}
+          title={
+            isGlobalPickerTarget
+              ? t("appearance_pick_global_lexicon_title", "Choose Global Master {Lexicon}")
+              : targetSpaceRow?.name || t("tab_workspace", "Workspace")
+          }
+          subtitle={
+            isGlobalPickerTarget
+              ? t("settings_global_lexicon_label", "Global {Lexicon}")
+              : t("appearance_assigning_lexicon_overline", "Assigning Workspace {Lexicon}")
+          }
+          icon={
+            isGlobalPickerTarget
+              ? t("icon_public", "public")
+              : targetSpaceRow?.isHub
+                ? t("icon_shield", "shield")
+                : targetSpaceRow?.isExternal
+                  ? t("icon_hub", "hub")
+                  : t("icon_sports_esports", "sports_esports")
+          }
+          iconColorClass="text-[var(--accent)]"
+          widthClass="w-full md:w-[720px]"
+          headerActions={
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t("icon_check", "check")}
+                tooltip={t("save", "Save")}
+                variant="success"
+                onClick={handleSaveWorkspacePicker}
+              />
+            </PanelHeaderGroup>
+          }
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <SidePanelHeroCard
+              icon={t("icon_translate", "translate")}
+              overline={
+                isGlobalPickerTarget
+                  ? t("settings_global_lexicon_label", "Global {Lexicon}")
+                  : targetSpaceRow?.name || t("tab_workspace", "Workspace")
+              }
+              title={pendingDisplayLabel}
+              description={
+                isGlobalPickerTarget
+                  ? t(
+                      "appearance_overlay_pick_global_lexicon_desc",
+                      "Select a {Lexicon} card below to preview it live across the OS, then click Save to lock it across all workspaces."
+                    )
+                  : t(
+                      "appearance_overlay_pick_ws_lexicon_desc",
+                      "Select a {Lexicon} card below to preview it live across the OS, then click Save to assign it to this workspace."
+                    )
+              }
+              badge={
+                effectivePendingLexCode !== currentSavedCodeForPicker
+                  ? t("appearance_live_preview_badge", "Live Preview")
+                  : t("selected", "Selected")
+              }
+              badgeIcon={
+                effectivePendingLexCode !== currentSavedCodeForPicker
+                  ? t("icon_visibility", "visibility")
+                  : t("icon_check_circle", "check_circle")
+              }
+              variant={
+                effectivePendingLexCode !== currentSavedCodeForPicker
+                  ? "warning"
+                  : "accent"
+              }
+            >
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
                 <ActionButton
                   variant="primary"
-                  icon={t("icon_upload", "upload")}
-                  label={t("btn_import", "Import")}
-                  onClick={confirmPendingLexiconImport}
+                  icon={t("icon_check", "check")}
+                  label={t("save", "Save")}
+                  onClick={handleSaveWorkspacePicker}
                 />
               </div>
-            </div>
-          </UniversalGroup>
-        )}
+            </SidePanelHeroCard>
 
-        {favoriteLexicons.length > 0 && (
-          <UniversalGroup
-            title={t("installed_lexicons", "Favorite Lexicons")}
-            icon={t("icon_keep", "keep")}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {favoriteLexicons.map(renderLexiconCard)}
-            </div>
-          </UniversalGroup>
-        )}
-
-        <UniversalGroup
-          title={t("tab_vault", "{Vault}")}
-          icon={t("icon_grid_view", "grid_view")}
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
-            {!lexiconSearch.trim() && !selectedLibraryLang && !selectedLibraryCommunity && (
-              <LiquidGlassAlertCard
-                isAlertCard={true}
-                tintedBorder={true}
-                icon={t("icon_upload", "upload")}
-                accentVar="var(--warning)"
-                iconColorClass="text-[var(--warning)]"
-                badgeIcon={t("icon_translate", "translate")}
-                badgeLabel={t("term_lexicons", "{Lexicons}")}
-                overline={t("lexicon_title", "{Lexicon} Library")}
-                title={t("lexicon_import_card_title", "Import {Lexicon}")}
-                description={t(
-                  "lexicon_lead_card_desc",
-                  "Load a custom {lexicon} JSON pack from disk into your local library."
-                )}
-                actionLabel={t("btn_import", "Import")}
-                actionIcon={t("icon_upload", "upload")}
-                actionVariant="glass"
-                onAction={handleImportLexicon}
-                onClick={handleImportLexicon}
-              />
+            {renderFilterBar(
+              pickerSearch,
+              setPickerSearch,
+              pickerLangFilter,
+              setPickerLangFilter,
+              pickerCommFilter,
+              setPickerCommFilter
             )}
-            {allLexiconCodes
-              .filter((code) => !favoriteLexicons.includes(code))
-              .filter(
-                (code) =>
-                  !selectedLibraryLang ||
-                  getLexiconMetadata(code).language === selectedLibraryLang
-              )
-              .filter(
-                (code) =>
-                  !selectedLibraryCommunity ||
-                  getLexiconMetadata(code).community ===
-                    selectedLibraryCommunity
-              )
-              .filter(
-                (code) =>
-                  getLexiconMetadata(code)
-                    .name.toLowerCase()
-                    .includes(lexiconSearch.toLowerCase()) ||
-                  code.toLowerCase().includes(lexiconSearch.toLowerCase())
-              )
-              .map(renderLexiconCard)}
+
+            <UniversalGroup
+              title={t("term_lexicons", "{Lexicons}")}
+              icon={t("icon_translate", "translate")}
+              count={pickerAllowedCodes.length + (isSpokePickerTarget ? 1 : 0)}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {isSpokePickerTarget && !deferredPickerSearch.trim() && (
+                  <UniversalCard
+                    layout="vertical"
+                    isActive={effectivePendingLexCode === "__auto__"}
+                    onClick={() => {
+                      void handleDraftSelectLexicon("__auto__");
+                    }}
+                    title={
+                      <span
+                        className={
+                          effectivePendingLexCode === "__auto__"
+                            ? "text-[var(--accent)]"
+                            : ""
+                        }
+                      >
+                        {t(
+                          "settings_lexicon_auto_default",
+                          "Automatic (Workspace Default)"
+                        )}
+                      </span>
+                    }
+                    subtitle={`${t("appearance_resolves_to", "Resolves to")}: ${autoPreviewMeta.name} • ${autoPreviewMeta.language}`}
+                    customIcon={
+                      <DynamicLexiconPreviewBanner
+                        data={{
+                          id:
+                            assignedForPickerSpace?.defaultSpokeMeta?.id ||
+                            "en-sanctuary",
+                          name: autoPreviewMeta.name,
+                          language: autoPreviewMeta.language,
+                          badge: autoPreviewMeta.community,
+                          json_data: autoPreviewMeta.jsonData,
+                        }}
+                        heightClass="h-full"
+                      />
+                    }
+                    imageOverlay={
+                      <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 z-20">
+                        {effectivePendingLexCode === "__auto__" ? (
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                              {t("icon_check_circle", "check_circle")}
+                            </span>
+                            <span>{t("selected", "Selected")}</span>
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        <span className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                            {t("icon_auto_awesome", "auto_awesome")}
+                          </span>
+                          <span>
+                            {t("appearance_recommended_chip", "Recommended")}
+                          </span>
+                        </span>
+                      </div>
+                    }
+                    badges={
+                      <>
+                        <div className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_auto_awesome", "auto_awesome")}
+                          </span>
+                          <span>{autoPreviewMeta.name}</span>
+                        </div>
+                        <div className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                            {t("icon_language", "language")}
+                          </span>
+                          <span>{autoPreviewMeta.language}</span>
+                        </div>
+                      </>
+                    }
+                  />
+                )}
+
+                {pickerAllowedCodes.map((code) =>
+                  renderLexiconCard(code, {
+                    wsKeyHint: isGlobalPickerTarget
+                      ? undefined
+                      : effectivePickerTargetKey,
+                    overrideActiveCode: effectivePendingLexCode,
+                    onSelectOverride: (picked) => {
+                      void handleDraftSelectLexicon(picked);
+                    },
+                  })
+                )}
+              </div>
+            </UniversalGroup>
           </div>
-        </UniversalGroup>
+        </SidePanel>
       </div>
     </SidePanel>
   );

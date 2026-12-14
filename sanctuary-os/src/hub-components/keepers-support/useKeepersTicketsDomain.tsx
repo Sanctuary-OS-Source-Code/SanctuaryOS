@@ -88,8 +88,31 @@ export function extractTicketPlatform(ticket: KeeperTicket): string {
   return "";
 }
 
-export function classifyPlatformStream(ticket: KeeperTicket): "bugs" | "feedback" {
+export type PlatformSupportStream = "bugs" | "feedback" | "general" | "security";
+
+export function classifyPlatformStream(ticket: KeeperTicket): PlatformSupportStream {
   const typeLower = String(ticket.ticket_type || ticket.category || "").toLowerCase();
+  const titleLower = String(ticket.title || "").toLowerCase();
+  const contactChannelLower = String(
+    ticket.metadata?.contact_meta?.channel || ""
+  ).toLowerCase();
+
+  if (
+    typeLower.includes("security") ||
+    contactChannelLower.includes("security") ||
+    titleLower.startsWith("[contact • security]")
+  ) {
+    return "security";
+  }
+
+  if (
+    typeLower.startsWith("direct contact") ||
+    Boolean(ticket.metadata?.contact_meta) ||
+    titleLower.startsWith("[contact")
+  ) {
+    return "general";
+  }
+
   if (
     typeLower.includes("feature request") ||
     typeLower.includes("public build feedback") ||
@@ -112,6 +135,9 @@ export function classifyKeeperTicketDomain(
   const typeRaw = String(ticket.ticket_type || ticket.category || "").trim();
   const typeLower = typeRaw.toLowerCase();
   const titleLower = String(ticket.title || "").toLowerCase();
+  const contactChannelLower = String(
+    ticket.metadata?.contact_meta?.channel || ""
+  ).toLowerCase();
 
   if (
     Boolean(ticket.metadata?.dmca_notice_id || ticket.metadata?.dmca_meta) ||
@@ -127,6 +153,18 @@ export function classifyKeeperTicketDomain(
     titleLower.startsWith("[partner spoke]")
   ) {
     return "partner_apps";
+  }
+
+  // Direct Contact: General Inquiry & Security Disclosures route directly to Platform Support
+  if (
+    typeLower === "direct contact - general" ||
+    typeLower === "direct contact - security" ||
+    contactChannelLower === "direct contact - general" ||
+    contactChannelLower === "direct contact - security" ||
+    titleLower.startsWith("[contact • general]") ||
+    titleLower.startsWith("[contact • security]")
+  ) {
+    return "platform";
   }
 
   const metaDomain = String(
@@ -147,11 +185,19 @@ export function classifyKeeperTicketDomain(
   if (catDomain === "platform") return "platform";
 
   if (
+    typeLower.includes("legal") ||
+    typeLower.includes("privacy") ||
+    contactChannelLower.includes("legal")
+  ) {
+    return "compliance";
+  }
+
+  if (
     typeLower.startsWith("direct contact") ||
     Boolean(ticket.metadata?.contact_meta) ||
     titleLower.startsWith("[contact")
   ) {
-    return "compliance";
+    return "platform";
   }
 
   if (

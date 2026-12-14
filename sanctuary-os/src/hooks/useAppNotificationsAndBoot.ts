@@ -198,6 +198,12 @@ export function useAppNotificationsAndBoot({
         case 'report_resolved':
           baseTitle = t('notify_support', 'Support Alert');
           break;
+        case 'compliance_flag':
+        case 'compliance_flag_cleared':
+        case 'compliance_appeal_filed':
+        case 'compliance_appeal_resolved':
+          baseTitle = t('tab_compliance', 'Compliance');
+          break;
         case 'new_post':
           baseTitle = t('btn_new_posts', 'Comm-Link Post');
           break;

@@ -1,16 +1,19 @@
 import { useMemo, useRef, useState } from "react";
-import { CustomDropdown, EmptyState, HoverTooltip } from "../../shared";
+import { CustomDropdown, EmptyState } from "../../shared";
 import {
   ElevatedHubLayout,
   HubListGrid,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
 } from "../../components/layouts/ElevatedHubLayout";
+import { getTicketSupporterFlags } from "../../components/universal/SupportTicketCard";
 import KeeperSupportSettings from "../KeeperSupportSettings";
 import {
   classifyPlatformStream,
   extractTicketPlatform,
   type FiveTabId,
+  type PlatformSupportStream,
   useKeepersTicketsDomain,
 } from "./useKeepersTicketsDomain";
 
@@ -27,7 +30,7 @@ export default function KeepersPlatformSupportView({
 } = {}) {
   const [activeTab, setActiveTab] = useState<FiveTabId>(initialTab || "overview");
   const [searchQuery, setSearchQuery] = useState("");
-  const [streamFilter, setStreamFilter] = useState<"all" | "bugs" | "feedback">("all");
+  const [streamFilter, setStreamFilter] = useState<"all" | PlatformSupportStream>("all");
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [settingsStatusFilter, setSettingsStatusFilter] = useState<
@@ -63,13 +66,53 @@ export default function KeepersPlatformSupportView({
     () => activeTickets.filter((tk) => classifyPlatformStream(tk) === "feedback"),
     [activeTickets]
   );
+  const activeContactAndSecurityTickets = useMemo(
+    () =>
+      activeTickets.filter((tk) => {
+        const s = classifyPlatformStream(tk);
+        return s === "general" || s === "security";
+      }),
+    [activeTickets]
+  );
+
+  const unclaimedPriorityOrBugTickets = useMemo(
+    () =>
+      newTickets.filter((tk) => {
+        const s = classifyPlatformStream(tk);
+        return (
+          s === "bugs" ||
+          s === "security" ||
+          getTicketSupporterFlags(tk).isPriority
+        );
+      }),
+    [newTickets]
+  );
+
+  const overviewAttentionTickets = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: typeof newTickets = [];
+    for (const tk of [...unclaimedPriorityOrBugTickets, ...newTickets]) {
+      if (!seen.has(tk.id)) {
+        seen.add(tk.id);
+        ordered.push(tk);
+      }
+    }
+    return ordered.slice(0, 3);
+  }, [unclaimedPriorityOrBugTickets, newTickets]);
+
+  const hasPlatformDanger = unclaimedPriorityOrBugTickets.length > 0;
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: newTickets.length,
+    fallbackNumber: activeTickets.length,
+    hasDanger: hasPlatformDanger,
+    t,
+  });
 
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: activeTickets.length.toString(),
+      ...overviewMeta,
     },
     {
       id: "new",
@@ -205,6 +248,14 @@ export default function KeepersPlatformSupportView({
                         id: "feedback",
                         label: t("keepers_tab_feedback_short", "Platform Feedback"),
                       },
+                      {
+                        id: "general",
+                        label: t("landing_contact_type_general", "General & Platform Inquiry"),
+                      },
+                      {
+                        id: "security",
+                        label: t("landing_contact_type_security", "Security & Vulnerability Disclosure"),
+                      },
                     ]}
                     disableTint={true}
                   />
@@ -249,8 +300,8 @@ export default function KeepersPlatformSupportView({
     <ElevatedHubLayout
       headerTitle={t("keepers_tab_platform_support", "Platform Support")}
       headerSubtitle={t(
-        "keepers_platform_support_subtitle",
-        "Manage bug reports, feature requests, and build feedback across Desktop, Web, and Mobile."
+        "keepers_platform_support_v2_subtitle",
+        "Manage bug reports, feature requests, general inquiries, and security disclosures across Sanctuary OS."
       )}
       headerIcon={t("icon_bug_report", "bug_report")}
       headerIconColorClass="text-[var(--accent)]"
@@ -291,64 +342,96 @@ export default function KeepersPlatformSupportView({
           onSavedCategories={fetchTickets}
         />
       ) : activeTab === "overview" ? (
-        <HubOverviewLanding>
+        <HubOverviewLanding
+          needsAttention={overviewAttentionTickets.map(renderTicketCard)}
+          needsAttentionSeverity={hasPlatformDanger ? "danger" : "warning"}
+          needsAttentionSubtitle={t(
+            "keepers_platform_support_attention_sub",
+            "Priority supporter tickets and unclaimed core platform bug reports."
+          )}
+          quickActions={[
+            {
+              id: "qa_new_bugs_feedback",
+              icon: t("icon_bug_report", "bug_report"),
+              iconColorClass: "text-[var(--danger)]",
+              isAlert: hasPlatformDanger,
+              title: t(
+                "keepers_qa_new_bugs_feedback",
+                "New Bug Reports & Feedback"
+              ),
+              subtitle: `${newTickets.length} ${t("new", "New")}`,
+              onClick: () => {
+                setStreamFilter("all");
+                setActiveTab("new");
+              },
+            },
+            {
+              id: "qa_claimed_queue",
+              icon: t("icon_assignment_ind", "assignment_ind"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t("keepers_qa_claimed_queue", "Claimed Queue"),
+              subtitle: `${claimedTickets.length} ${t(
+                "ticket_tab_claimed",
+                "Claimed"
+              )}`,
+              onClick: () => setActiveTab("pending"),
+            },
+            {
+              id: "qa_closed_archive",
+              icon: t("icon_check_circle", "check_circle"),
+              iconColorClass: "text-[var(--success)]",
+              title: t("keepers_qa_closed_archive", "Closed Archive"),
+              subtitle: `${resolvedTickets.length} ${t("resolved", "Resolved")}`,
+              onClick: () => setActiveTab("closed"),
+            },
+            {
+              id: "qa_support_settings",
+              icon: t("icon_settings", "settings"),
+              iconColorClass: "text-[var(--subtext)]",
+              title: t(
+                "keepers_qa_support_categories",
+                "Support Categories {Settings}"
+              ),
+              subtitle: `${settingsCount} ${t("all_classes", "All Categories")}`,
+              onClick: () => setActiveTab("settings"),
+            },
+          ]}
+        >
           <HubOverviewSection
             title={t("ticket_tab_claimed", "Claimed")}
+            subtitle={t(
+              "keepers_claimed_platform_sub",
+              "Platform bug and feedback dossiers currently under investigation."
+            )}
             icon={t("icon_assignment_ind", "assignment_ind")}
             iconColorClass="text-[var(--warning)]"
-            headerAction={
-              <button
-                type="button"
-                onClick={() => setActiveTab("pending")}
-                className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-                <HoverTooltip title={t("ticket_tab_claimed", "Claimed")} />
-              </button>
-            }
+            onJump={() => setActiveTab("pending")}
+            jumpTooltip={t("ticket_tab_claimed", "Claimed")}
             isEmpty={claimedTickets.length === 0}
-            emptyState={
-              <EmptyState
-                icon={t("icon_done_all", "done_all")}
-                title={t("no_claimed_tickets", "No Claimed Tickets")}
-                className="py-8"
-              />
-            }
+            emptyIcon={t("icon_done_all", "done_all")}
+            emptyTitle={t("no_claimed_tickets", "No Claimed Tickets")}
           >
-            {claimedTickets.slice(0, 4).map(renderTicketCard)}
+            {claimedTickets.slice(0, 3).map(renderTicketCard)}
           </HubOverviewSection>
 
           <HubOverviewSection
             title={t("landing_fb_bug_title", "Core Platform Bug Reports")}
+            subtitle={t(
+              "keepers_core_bugs_overview_sub",
+              "Active defect reports across Desktop, Website, and Mobile builds."
+            )}
             icon={t("icon_bug_report", "bug_report")}
             iconColorClass="text-[var(--danger)]"
-            headerAction={
-              <button
-                type="button"
-                onClick={() => {
-                  setStreamFilter("bugs");
-                  setActiveTab("new");
-                }}
-                className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-                <HoverTooltip title={t("keepers_tab_core_bugs", "Core Bugs")} />
-              </button>
-            }
+            onJump={() => {
+              setStreamFilter("bugs");
+              setActiveTab("new");
+            }}
+            jumpTooltip={t("keepers_tab_core_bugs", "Core Bugs")}
             isEmpty={activeBugTickets.length === 0}
-            emptyState={
-              <EmptyState
-                icon={t("icon_support_agent", "support_agent")}
-                title={t("no_tickets", "No Support Tickets")}
-                className="py-8"
-              />
-            }
+            emptyIcon={t("icon_support_agent", "support_agent")}
+            emptyTitle={t("no_tickets", "No Support Tickets")}
           >
-            {activeBugTickets.slice(0, 4).map(renderTicketCard)}
+            {activeBugTickets.slice(0, 3).map(renderTicketCard)}
           </HubOverviewSection>
 
           <HubOverviewSection
@@ -356,35 +439,47 @@ export default function KeepersPlatformSupportView({
               "keepers_tab_platform_feedback",
               "Platform Feedback (Desktop • Website • Mobile PWA)"
             )}
+            subtitle={t(
+              "keepers_platform_feedback_sub",
+              "Feature proposals and UX telemetry submitted by {citizens}."
+            )}
             icon={t("icon_rate_review", "rate_review")}
             iconColorClass="text-[var(--accent)]"
-            headerAction={
-              <button
-                type="button"
-                onClick={() => {
-                  setStreamFilter("feedback");
-                  setActiveTab("new");
-                }}
-                className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-                <HoverTooltip
-                  title={t("keepers_tab_feedback_short", "Platform Feedback")}
-                />
-              </button>
-            }
+            onJump={() => {
+              setStreamFilter("feedback");
+              setActiveTab("new");
+            }}
+            jumpTooltip={t("keepers_tab_feedback_short", "Platform Feedback")}
             isEmpty={activeFeedbackTickets.length === 0}
-            emptyState={
-              <EmptyState
-                icon={t("icon_rate_review", "rate_review")}
-                title={t("no_tickets", "No Support Tickets")}
-                className="py-8"
-              />
-            }
+            emptyIcon={t("icon_rate_review", "rate_review")}
+            emptyTitle={t("no_tickets", "No Support Tickets")}
           >
-            {activeFeedbackTickets.slice(0, 4).map(renderTicketCard)}
+            {activeFeedbackTickets.slice(0, 3).map(renderTicketCard)}
+          </HubOverviewSection>
+          <HubOverviewSection
+            title={t(
+              "keepers_direct_inquiries_and_security_title",
+              "General Inquiries & Security Disclosures"
+            )}
+            subtitle={t(
+              "keepers_direct_inquiries_and_security_sub",
+              "Human-reviewed general platform inquiries and responsible security disclosures."
+            )}
+            icon={t("icon_security", "security")}
+            iconColorClass="text-[var(--warning)]"
+            onJump={() => {
+              setStreamFilter("all");
+              setActiveTab("new");
+            }}
+            jumpTooltip={t(
+              "keepers_direct_inquiries_and_security_title",
+              "General Inquiries & Security Disclosures"
+            )}
+            isEmpty={activeContactAndSecurityTickets.length === 0}
+            emptyIcon={t("icon_support_agent", "support_agent")}
+            emptyTitle={t("no_tickets", "No Support Tickets")}
+          >
+            {activeContactAndSecurityTickets.slice(0, 3).map(renderTicketCard)}
           </HubOverviewSection>
         </HubOverviewLanding>
       ) : isLoading ? (

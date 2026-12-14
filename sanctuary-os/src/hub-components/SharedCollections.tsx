@@ -23,6 +23,8 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
 } from "../components/layouts/ElevatedHubLayout";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 
@@ -61,6 +63,21 @@ function isUnknownModStatus(status?: string | null): boolean {
     .replace(/_/g, " ")
     .trim();
   return !normalized || normalized === "unknown" || normalized === "unverified";
+}
+
+function isCollectionStatusFlagged(setItem: any): boolean {
+  const st = String(setItem?.status || "")
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .trim();
+  return (
+    st === "pending" ||
+    st === "under review" ||
+    st === "broken" ||
+    st === "corrupted" ||
+    st === "unstable" ||
+    st === "rejected"
+  );
 }
 
 function hydrateSetsWithTier0Members(setsData: any[], memberRows: any[]): any[] {
@@ -546,8 +563,25 @@ export function MasonCollectionBuilder({
     }
   };
 
+  const issueSets = sets.filter(
+    (s: any) => (s._issueCount || 0) > 0 || isCollectionStatusFlagged(s)
+  );
+  const emptySets = sets.filter((s: any) => (s._memberCount || 0) === 0);
+  const attentionSets = useMemo(() => {
+    const map = new Map<string, any>();
+    [...issueSets, ...emptySets].forEach((s) => {
+      if (s?.id && !map.has(String(s.id))) map.set(String(s.id), s);
+    });
+    return Array.from(map.values());
+  }, [issueSets, emptySets]);
+  const hasCollectionDanger = sets.some(
+    (s: any) =>
+      (s._issueCount || 0) > 0 ||
+      ["broken", "corrupted"].includes(String(s?.status || "").toLowerCase().trim())
+  );
+
   const filteredSets = sets.filter((s: any) => {
-    if (activeTab === "issues" && (s._issueCount || 0) === 0) {
+    if (activeTab === "issues" && (s._issueCount || 0) === 0 && !isCollectionStatusFlagged(s)) {
       return false;
     }
     if (activeTab === "empty" && (s._memberCount || 0) > 0) {
@@ -560,9 +594,12 @@ export function MasonCollectionBuilder({
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      colorClass: "text-[var(--accent)]",
-      number: sets.length.toString(),
+      ...formatOverviewTabMeta({
+        issueCount: attentionSets.length,
+        fallbackNumber: sets.length,
+        hasDanger: hasCollectionDanger,
+        t,
+      }),
     },
     {
       id: "all",
@@ -575,14 +612,14 @@ export function MasonCollectionBuilder({
       label: t("title_issues", "Issues"),
       icon: t("icon_warning", "warning"),
       colorClass: "text-[var(--warning)]",
-      number: sets.filter((s) => (s._issueCount || 0) > 0).length.toString(),
+      number: issueSets.length.toString(),
     },
     {
       id: "empty",
       label: t("status_empty", "Empty"),
       icon: t("icon_inventory_2", "inventory_2"),
       colorClass: "text-[var(--subtext)]",
-      number: sets.filter((s) => (s._memberCount || 0) === 0).length.toString(),
+      number: emptySets.length.toString(),
     },
   ];
 
@@ -603,16 +640,73 @@ export function MasonCollectionBuilder({
         (a, b) =>
           new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime()
       )
-      .slice(0, 3);
-    const flaggedSets = sets
-      .filter((s) => (s._issueCount || 0) > 0)
-      .slice(0, 4);
+      .slice(0, 2);
+    const flaggedSets = issueSets.slice(0, 3);
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "create_collection",
+        icon: t("icon_add_circle", "add_circle"),
+        title: t("forge_init_set", "Create Collection"),
+        subtitle: t("collections_qa_create_sub", "Curate a new {Mod} collection pack"),
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => setIsForgePanelOpen(true),
+      },
+      {
+        id: "browse_collections",
+        icon: t("icon_collections_bookmark", "collections_bookmark"),
+        title: t("collections", "Collections"),
+        subtitle: `${sets.length} ${t("collections_qa_all_sub", "Active {Nexus} collections")}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => setActiveTab("all"),
+      },
+      {
+        id: "flagged_collections",
+        icon: t("icon_warning", "warning"),
+        title: t("title_issues", "Issues"),
+        subtitle: `${issueSets.length} ${t("collections_qa_issues_sub", "Collections with {Mod} issues")}`,
+        isAlert: issueSets.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => setActiveTab("issues"),
+      },
+      {
+        id: "empty_collections",
+        icon: t("icon_inventory_2", "inventory_2"),
+        title: t("status_empty", "Empty"),
+        subtitle: `${emptySets.length} ${t("collections_qa_empty_sub", "Unpopulated collections awaiting {Mods}")}`,
+        isAlert: emptySets.length > 0,
+        iconColorClass: "text-[var(--subtext)]",
+        onClick: () => setActiveTab("empty"),
+      },
+    ];
+
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={attentionSets.slice(0, 3).map((setItem) => (
+          <VaultCard
+            key={setItem.id}
+            setItem={setItem}
+            activeSetId={activeSet?.id}
+            onClick={() => handleOpenSet(setItem)}
+            masonNameFallback={masonName}
+          />
+        ))}
+        needsAttentionSubtitle={t(
+          "collections_overview_attention_sub",
+          "Unpopulated collections or packs containing flagged {Mods}"
+        )}
+        needsAttentionSeverity={hasCollectionDanger ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
           icon={t("icon_history", "history")}
           iconColorClass="text-[var(--accent)]"
           title={t("recent_activity", "Recent Activity")}
+          subtitle={t(
+            "collections_overview_recent_sub",
+            "Recently curated {Mod} collections and starter packs"
+          )}
+          onJump={() => setActiveTab("all")}
+          jumpTooltip={t("collections", "Collections")}
           isEmpty={false}
         >
           <CollectionCreateLeadCard onCreate={() => setIsForgePanelOpen(true)} />
@@ -630,6 +724,12 @@ export function MasonCollectionBuilder({
           icon={t("icon_warning", "warning")}
           iconColorClass="text-[var(--warning)]"
           title={t("title_issues", "Issues")}
+          subtitle={t(
+            "collections_overview_issues_sub",
+            "Collections containing unstable, corrupted, or under-review {Mods}"
+          )}
+          onJump={() => setActiveTab("issues")}
+          jumpTooltip={t("title_issues", "Issues")}
           isEmpty={flaggedSets.length === 0}
           emptyIcon={t("icon_check_circle", "check_circle")}
           emptyTitle={t("no_issues", "No Issues")}
@@ -1168,9 +1268,32 @@ export function CollectionForge({ setStatus }: any) {
     setIsCreatingMason(false);
   };
 
+  const issueSets = sets.filter(
+    (s: any) =>
+      Number(s?.compliance_tier ?? 0) === 0 &&
+      ((s._issueCount || 0) > 0 || isCollectionStatusFlagged(s))
+  );
+  const emptySets = sets.filter(
+    (s: any) => Number(s?.compliance_tier ?? 0) === 0 && (s._memberCount || 0) === 0
+  );
+  const attentionSets = useMemo(() => {
+    const map = new Map<string, any>();
+    [...issueSets, ...emptySets].forEach((s) => {
+      if (s?.id && !map.has(String(s.id))) map.set(String(s.id), s);
+    });
+    return Array.from(map.values());
+  }, [issueSets, emptySets]);
+  const hasCollectionDanger = issueSets.some(
+    (s: any) =>
+      (s._issueCount || 0) > 0 ||
+      ["broken", "corrupted"].includes(String(s?.status || "").toLowerCase().trim())
+  );
+
   const filteredSets = sets.filter((s: any) => {
     if (Number(s?.compliance_tier ?? 0) > 0) return false;
-    if (filterTab === "issues" && (s._issueCount || 0) === 0) return false;
+    if (filterTab === "issues" && (s._issueCount || 0) === 0 && !isCollectionStatusFlagged(s)) {
+      return false;
+    }
     if (filterTab === "empty" && (s._memberCount || 0) > 0) return false;
     return matchesCollectionSearch(s, searchTerm);
   });
@@ -1180,11 +1303,54 @@ export function CollectionForge({ setStatus }: any) {
       (a, b) =>
         new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime()
     )
-    .slice(0, 3);
+    .slice(0, 2);
 
-  const flaggedSets = sets
-    .filter((s) => (s._issueCount || 0) > 0)
-    .slice(0, 4);
+  const flaggedSets = issueSets.slice(0, 3);
+
+  const forgeQuickActions: HubOverviewQuickAction[] = [
+    {
+      id: "create_collection",
+      icon: t("icon_add_circle", "add_circle"),
+      title: t("forge_init_set", "Create Collection"),
+      subtitle: t("collections_qa_create_sub", "Curate a new {Mod} collection pack"),
+      iconColorClass: "text-[var(--accent)]",
+      onClick: () => setIsForgePanelOpen(true),
+    },
+    {
+      id: "browse_collections",
+      icon: t("icon_collections_bookmark", "collections_bookmark"),
+      title: t("collections", "Collections"),
+      subtitle: `${sets.length} ${t("collections_qa_all_sub", "Active {Nexus} collections")}`,
+      iconColorClass: "text-[var(--success)]",
+      onClick: () => setFilterTab("all"),
+    },
+    {
+      id: "flagged_collections",
+      icon: t("icon_warning", "warning"),
+      title: t("title_issues", "Issues"),
+      subtitle: `${issueSets.length} ${t("collections_qa_issues_sub", "Collections with {Mod} issues")}`,
+      isAlert: issueSets.length > 0,
+      iconColorClass: "text-[var(--warning)]",
+      onClick: () => setFilterTab("issues"),
+    },
+    {
+      id: "empty_collections",
+      icon: t("icon_inventory_2", "inventory_2"),
+      title: t("status_empty", "Empty"),
+      subtitle: `${emptySets.length} ${t("collections_qa_empty_sub", "Unpopulated collections awaiting {Mods}")}`,
+      isAlert: emptySets.length > 0,
+      iconColorClass: "text-[var(--subtext)]",
+      onClick: () => setFilterTab("empty"),
+    },
+    {
+      id: "new_mason",
+      icon: t("icon_person_add", "person_add"),
+      title: t("create_title", "New {Mason}"),
+      subtitle: `${masonsList.length} ${t("registry_qa_masons_sub", "Registered {Masons} in directory")}`,
+      iconColorClass: "text-[var(--accent)]",
+      onClick: () => setIsMasonPanelOpen(true),
+    },
+  ];
 
   const visibleManifestMembers = filterCollectionMembers(
     manifestMembers,
@@ -1241,9 +1407,12 @@ export function CollectionForge({ setStatus }: any) {
           {
             id: "overview",
             label: t("overview", "Overview"),
-            icon: t("icon_dashboard", "dashboard"),
-            colorClass: "text-[var(--accent)]",
-            number: sets.length.toString(),
+            ...formatOverviewTabMeta({
+              issueCount: attentionSets.length,
+              fallbackNumber: sets.length,
+              hasDanger: hasCollectionDanger,
+              t,
+            }),
           },
           {
             id: "all",
@@ -1256,24 +1425,46 @@ export function CollectionForge({ setStatus }: any) {
             label: t("title_issues", "Issues"),
             icon: t("icon_warning", "warning"),
             colorClass: "text-[var(--warning)]",
-            number: sets.filter((s) => (s._issueCount || 0) > 0).length.toString(),
+            number: issueSets.length.toString(),
           },
           {
             id: "empty",
             label: t("status_empty", "Empty"),
             icon: t("icon_inventory_2", "inventory_2"),
             colorClass: "text-[var(--subtext)]",
-            number: sets.filter((s) => (s._memberCount || 0) === 0).length.toString(),
+            number: emptySets.length.toString(),
           },
         ]}
         hideSearch={filterTab === "overview"}
       >
         {filterTab === "overview" ? (
-          <HubOverviewLanding>
+          <HubOverviewLanding
+            needsAttention={attentionSets.slice(0, 3).map((setItem) => (
+              <VaultCard
+                key={setItem.id}
+                setItem={setItem}
+                activeSetId={activeSet?.id}
+                onClick={() => handleSelectSet(setItem)}
+                masonsList={masonsList}
+              />
+            ))}
+            needsAttentionSubtitle={t(
+              "collections_overview_attention_sub",
+              "Unpopulated collections or packs containing flagged {Mods}"
+            )}
+            needsAttentionSeverity={hasCollectionDanger ? "danger" : "warning"}
+            quickActions={forgeQuickActions}
+          >
             <HubOverviewSection
               icon={t("icon_history", "history")}
               iconColorClass="text-[var(--accent)]"
               title={t("recent_activity", "Recent Activity")}
+              subtitle={t(
+                "collections_overview_recent_sub",
+                "Recently curated {Mod} collections and starter packs"
+              )}
+              onJump={() => setFilterTab("all")}
+              jumpTooltip={t("collections", "Collections")}
               isEmpty={false}
             >
               <CollectionCreateLeadCard onCreate={() => setIsForgePanelOpen(true)} />
@@ -1291,6 +1482,12 @@ export function CollectionForge({ setStatus }: any) {
               icon={t("icon_warning", "warning")}
               iconColorClass="text-[var(--warning)]"
               title={t("title_issues", "Issues")}
+              subtitle={t(
+                "collections_overview_issues_sub",
+                "Collections containing unstable, corrupted, or under-review {Mods}"
+              )}
+              onJump={() => setFilterTab("issues")}
+              jumpTooltip={t("title_issues", "Issues")}
               isEmpty={flaggedSets.length === 0}
               emptyIcon={t("icon_check_circle", "check_circle")}
               emptyTitle={t("no_issues", "No Issues")}

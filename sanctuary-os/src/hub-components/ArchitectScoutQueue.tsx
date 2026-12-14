@@ -1,5 +1,12 @@
 import { PanelHeaderGroup, PanelHeaderButton, ActionButton } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection, SidePanelTitleInput } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  SidePanelTitleInput,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { UniversalGroup, SidePanelHeroCard, StatBox } from "../components/universal/UniversalLayout";
 import { useState, useEffect } from "react";
 import { fetchAllPaginated, isSupportedExtension } from "../shared";
@@ -379,7 +386,7 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
     setIsProcessing(true);
 
     if (action === "approved") {
-      const targetTier = Math.min(4, Math.max(0, Number(editForm.compliance_tier || 0)));
+      const targetTier = Math.min(6, Math.max(0, Number(editForm.compliance_tier || 0)));
       const targetStatus = targetTier >= 1 ? "pending" : "verified";
       const targetReason =
         targetTier >= 1
@@ -560,12 +567,26 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
     );
   });
 
+  const priorityPendingSubmissions = [...pendingSubmissions].sort((a: any, b: any) => {
+    const countDiff = Number(b.submission_count || 0) - Number(a.submission_count || 0);
+    if (countDiff !== 0) return countDiff;
+    const oldestA =
+      a.all_submissions?.[a.all_submissions.length - 1]?.created_at || a.created_at || 0;
+    const oldestB =
+      b.all_submissions?.[b.all_submissions.length - 1]?.created_at || b.created_at || 0;
+    return new Date(oldestA).getTime() - new Date(oldestB).getTime();
+  });
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: (pendingSubmissions.length + completedSubmissions.length).toString(),
+      ...formatOverviewTabMeta({
+        issueCount: pendingSubmissions.length,
+        fallbackNumber: pendingSubmissions.length + completedSubmissions.length,
+        hasDanger: false,
+        t,
+      }),
     },
     {
       id: "pending",
@@ -603,31 +624,108 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
     );
   };
 
-  const renderLanding = () => (
-    <HubOverviewLanding>
-      <HubOverviewSection
-        icon={t("icon_pending_actions", "pending_actions")}
-        iconColorClass="text-[var(--accent)]"
-        title={t("recent_pending", "Recent Pending")}
-        isEmpty={pendingSubmissions.length === 0}
-        emptyIcon={t("icon_check_circle", "check_circle")}
-        emptyTitle={t("no_pending", "No Pending Submissions")}
-      >
-        {pendingSubmissions.slice(0, 4).map(renderScoutCard)}
-      </HubOverviewSection>
+  const renderLanding = () => {
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "jump_pending",
+        icon: t("icon_pending_actions", "pending_actions"),
+        title: t("pending", "Pending"),
+        subtitle: `${pendingSubmissions.length} ${t(
+          "scout_qa_pending_sub",
+          "Consensus groups awaiting {Lab} review"
+        )}`,
+        isAlert: pendingSubmissions.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => setFilterTab("pending"),
+      },
+      {
+        id: "inspect_next",
+        icon: t("icon_radar", "radar"),
+        title: t("scout_qa_next_title", "Inspect Next Submission"),
+        subtitle: priorityPendingSubmissions[0]
+          ? String(priorityPendingSubmissions[0].suggested_name || "")
+          : t("no_pending", "No Pending Submissions"),
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          if (priorityPendingSubmissions[0]) {
+            setActiveScout(priorityPendingSubmissions[0]);
+          } else {
+            setFilterTab("pending");
+          }
+        },
+      },
+      {
+        id: "jump_completed",
+        icon: t("icon_check_circle", "check_circle"),
+        title: t("status_completed", "Completed"),
+        subtitle: `${completedSubmissions.length} ${t(
+          "scout_qa_completed_sub",
+          "Processed Scout hash decisions"
+        )}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => setFilterTab("completed"),
+      },
+      {
+        id: "refresh_scout",
+        icon: t("icon_sync", "sync"),
+        title: t("refresh", "Refresh"),
+        subtitle: t(
+          "scout_qa_refresh_sub",
+          "Re-poll incoming {Citizen} Scout telemetry"
+        ),
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          void fetchSubmissions();
+        },
+      },
+    ];
 
-      <HubOverviewSection
-        icon={t("icon_check_circle", "check_circle")}
-        iconColorClass="text-[var(--success)]"
-        title={t("recent_completed", "Recent Completed")}
-        isEmpty={completedSubmissions.length === 0}
-        emptyIcon={t("icon_history", "history")}
-        emptyTitle={t("no_history", "No History")}
+    return (
+      <HubOverviewLanding
+        needsAttention={priorityPendingSubmissions.slice(0, 3).map(renderScoutCard)}
+        needsAttentionSubtitle={t(
+          "scout_overview_attention_sub",
+          "{Citizen} Scout DNA submissions meeting consensus threshold and awaiting {Lab} review"
+        )}
+        needsAttentionSeverity="warning"
+        quickActions={quickActions}
       >
-        {completedSubmissions.slice(0, 4).map(renderScoutCard)}
-      </HubOverviewSection>
-    </HubOverviewLanding>
-  );
+        <HubOverviewSection
+          icon={t("icon_pending_actions", "pending_actions")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("recent_pending", "Recent Pending")}
+          subtitle={t(
+            "scout_overview_pending_sub",
+            "Consensus-grouped {Mod} hashes queued for {Lab} verification"
+          )}
+          onJump={() => setFilterTab("pending")}
+          jumpTooltip={t("pending", "Pending")}
+          isEmpty={pendingSubmissions.length === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("no_pending", "No Pending Submissions")}
+        >
+          {pendingSubmissions.slice(0, 3).map(renderScoutCard)}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_check_circle", "check_circle")}
+          iconColorClass="text-[var(--success)]"
+          title={t("recent_completed", "Recent Completed")}
+          subtitle={t(
+            "scout_overview_completed_sub",
+            "Previously verified or rejected {Citizen} Scout hash groups"
+          )}
+          onJump={() => setFilterTab("completed")}
+          jumpTooltip={t("status_completed", "Completed")}
+          isEmpty={completedSubmissions.length === 0}
+          emptyIcon={t("icon_history", "history")}
+          emptyTitle={t("no_history", "No History")}
+        >
+          {completedSubmissions.slice(0, 3).map(renderScoutCard)}
+        </HubOverviewSection>
+      </HubOverviewLanding>
+    );
+  };
 
   const totalActiveSubs = Math.max(1, Number(activeScout?.submission_count || 1));
 
@@ -746,7 +844,12 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
         onTabChange={(tabId: string) => setFilterTab(tabId as any)}
         tabs={tabs}
       >
-        {filterTab === "overview" ? (
+        {loading && submissions.length === 0 ? (
+          <EmptyState
+            icon={t("icon_sync", "sync")}
+            title={t("intercepting", "Intercepting {Dispatches}...")}
+          />
+        ) : filterTab === "overview" ? (
           renderLanding()
         ) : (
           <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">

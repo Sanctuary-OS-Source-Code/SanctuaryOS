@@ -199,7 +199,7 @@ export function OversightCommandScreen({
           count: "exact",
         })
         .gte("compliance_tier", 1)
-        .lte("compliance_tier", 5)
+        .lte("compliance_tier", 7)
         .order("updated_at", { ascending: false })
         .limit(6),
       spokeOversightFrom("mods")
@@ -207,13 +207,13 @@ export function OversightCommandScreen({
           count: "exact",
         })
         .gte("compliance_tier", 1)
-        .lte("compliance_tier", 5)
+        .lte("compliance_tier", 7)
         .in("status", ["pending", "under_review", "unverified"])
         .order("updated_at", { ascending: false })
         .limit(6),
       spokeOversightFrom("mods")
         .select("id", { count: "exact", head: true })
-        .eq("compliance_tier", 6),
+        .eq("compliance_tier", 8),
       supabase
         .from("malware_reports")
         .select("*", { count: "exact" })
@@ -407,12 +407,12 @@ export function OversightCommandScreen({
 
   const {
     stats,
-    broadcasts,
-    urgentBroadcast,
-    recentSupport,
-    recentMalware,
-    recentCompliance,
-    recentReports,
+    broadcasts = [],
+    urgentBroadcast = null,
+    recentSupport = [],
+    recentMalware = [],
+    recentCompliance = [],
+    recentReports = [],
   } = snapshot;
 
   const dmcaLanes = partitionDmcaNoticesByLane(snapshot.dmcaNotices || [], t);
@@ -689,7 +689,7 @@ export function OversightCommandScreen({
               icon={t("icon_policy", "policy")}
               iconColorClass="text-[var(--warning)]"
               title={t("tab_compliance", "Compliance")}
-              subtitle={t("oversight_compliance_sub", "Pending & Active Tier 1–5 {Mods} — click to confirm, adjust, or clear")}
+              subtitle={t("oversight_compliance_sub", "Pending & Active Tier 1–6 {Mods} — click to confirm, adjust, or clear")}
               onJump={() => {
                 if (setComplianceFilter) {
                   setComplianceFilter(stats.pendingCompliance > 0 ? "pending" : "overview");

@@ -3,6 +3,7 @@ import {
   SidePanel,
   PanelHeaderGroup,
   PanelHeaderButton,
+  VAULT_CHIP_CLASS,
 } from "../../shared";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,7 +15,9 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
 } from "../../components/layouts/ElevatedHubLayout";
+import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
 import {
   ThemeCard,
   DynamicLexiconPreviewBanner,
@@ -298,22 +301,77 @@ export function MasonChameleons({
     ...customThemes,
     ...devThemes,
   };
-  const currentTheme = editingThemeId && allThemes[editingThemeId] ? allThemes[editingThemeId] : osTheme;
+  const baseEditingTheme = editingThemeId && allThemes[editingThemeId] ? allThemes[editingThemeId] : osTheme;
+  const [draftMasonTheme, setDraftMasonTheme] = useState<any>(null);
+  const draftMasonThemeRef = useRef<any>(null);
+  const pendingMasonUpdatesRef = useRef<{ id: string; updates: Record<string, any> } | null>(null);
+  const masonPersistTimerRef = useRef<number>(0);
+
+  const flushMasonThemePersist = () => {
+    if (masonPersistTimerRef.current) {
+      window.clearTimeout(masonPersistTimerRef.current);
+      masonPersistTimerRef.current = 0;
+    }
+    if (pendingMasonUpdatesRef.current) {
+      const { id: targetId, updates: toCommit } = pendingMasonUpdatesRef.current;
+      pendingMasonUpdatesRef.current = null;
+      updateTheme(targetId, toCommit);
+    }
+  };
+
+  useEffect(() => {
+    if (editingThemeId) {
+      const initial = allThemes[editingThemeId] || osTheme;
+      setDraftMasonTheme(initial);
+      draftMasonThemeRef.current = initial;
+    } else {
+      flushMasonThemePersist();
+      setDraftMasonTheme(null);
+      draftMasonThemeRef.current = null;
+    }
+  }, [editingThemeId]);
+
+  useEffect(() => {
+    return () => {
+      flushMasonThemePersist();
+    };
+  }, []);
+
+  const currentTheme = editingThemeId ? (draftMasonTheme || baseEditingTheme) : baseEditingTheme;
 
   const handleUpdateTheme = (updates: any) => {
-    if (!editingThemeId) return;
+    if (!editingThemeId || !updates) return;
+    const nextDraft = { ...(draftMasonThemeRef.current || baseEditingTheme || {}), ...updates };
+    draftMasonThemeRef.current = nextDraft;
+    setDraftMasonTheme(nextDraft);
+
     if (syncedThemes.some((st) => st.id === editingThemeId) && !customThemes[editingThemeId] && !devThemes[editingThemeId]) {
-      const merged = { ...(syncedThemeEdits[editingThemeId] || syncedThemesMap[editingThemeId] || {}), ...updates };
       setSyncedThemeEdits((prev) => ({
         ...prev,
-        [editingThemeId]: merged,
+        [editingThemeId]: nextDraft,
       }));
       if (activeThemeId === editingThemeId || livePreview) {
-        updateTheme(editingThemeId, merged);
+        pendingMasonUpdatesRef.current = { id: editingThemeId, updates: nextDraft };
+      } else {
+        return;
       }
     } else {
-      updateTheme(editingThemeId, updates);
+      const prevPending =
+        pendingMasonUpdatesRef.current?.id === editingThemeId
+          ? pendingMasonUpdatesRef.current.updates
+          : {};
+      pendingMasonUpdatesRef.current = {
+        id: editingThemeId,
+        updates: { ...prevPending, ...updates },
+      };
     }
+
+    if (masonPersistTimerRef.current) {
+      window.clearTimeout(masonPersistTimerRef.current);
+    }
+    masonPersistTimerRef.current = window.setTimeout(() => {
+      flushMasonThemePersist();
+    }, 220);
   };
 
   const handleExportThemeCard = (e: React.MouseEvent, themeObj: any) => {
@@ -719,18 +777,44 @@ export function MasonChameleons({
     (f: any) => f.name.match(/^[a-z]{2}-.+\.json$/i) || f.name.toLowerCase() === "simlish.json"
   );
 
+  const unsavedLexicons = openFiles.filter((f: any) => f.content !== f.originalContent);
+  const flaggedThemes = syncedThemes.filter(
+    (st) => flags.some((f) => f.asset_id === st.id) || st.is_public === false
+  );
+  const flaggedLexicons = syncedLexicons.filter(
+    (lx) => flags.some((f) => f.asset_id === lx.id) || lx.is_public === false
+  );
+  const dirtySyncedThemes = syncedThemes.filter(
+    (st) =>
+      Boolean(syncedThemeEdits[st.id]) &&
+      !flags.some((f) => f.asset_id === st.id) &&
+      st.is_public !== false
+  );
+  const totalAestheticsIssues =
+    flaggedThemes.length +
+    flaggedLexicons.length +
+    dirtySyncedThemes.length +
+    unsavedLexicons.length;
+  const hasAestheticsDanger =
+    syncedThemes.some((st) => flags.some((f) => f.asset_id === st.id)) ||
+    syncedLexicons.some((lx) => flags.some((f) => f.asset_id === lx.id));
+  const totalAestheticsCount =
+    localCustomThemes.length +
+    localDevThemes.length +
+    syncedThemes.length +
+    localLexiconFiles.length +
+    syncedLexicons.length;
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: String(
-        localCustomThemes.length +
-          localDevThemes.length +
-          syncedThemes.length +
-          localLexiconFiles.length +
-          syncedLexicons.length
-      ),
+      ...formatOverviewTabMeta({
+        issueCount: totalAestheticsIssues,
+        fallbackNumber: totalAestheticsCount,
+        hasDanger: hasAestheticsDanger,
+        t,
+      }),
     },
     {
       id: "themes_local",
@@ -824,35 +908,6 @@ export function MasonChameleons({
     />
   );
 
-  const renderOverviewLeadCard = () => (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      icon={t("icon_add_circle", "add_circle")}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      badgeIcon={t("icon_auto_awesome", "auto_awesome")}
-      badgeLabel={t("new", "New")}
-      overline={t("mason_hub_title", "{Mason} Workshop")}
-      title={t("tab_aesthetics", "Aesthetics")}
-      description={t(
-        "aesthetics_overview_lead_desc",
-        "Create a new {chameleon} theme or {lexicon} language pack."
-      )}
-      actionLabel={t("term_chameleon", "{Chameleon}")}
-      actionIcon={t("icon_palette", "palette")}
-      actionVariant="glass"
-      onAction={() => setIsCreatePanelOpen(true)}
-      secondaryActionLabel={t("term_lexicon", "{Lexicon}")}
-      secondaryActionIcon={t("icon_translate", "translate")}
-      onSecondaryAction={() => {
-        mason.setCreateMode("lexicon");
-        setIsCreateLexiconOpen(true);
-      }}
-      onClick={() => setIsCreatePanelOpen(true)}
-    />
-  );
-
   const renderLanding = () => {
     const recentThemeItems = [
       ...localDevThemes.map(([id, th]: any) => ({
@@ -877,9 +932,6 @@ export function MasonChameleons({
         })),
     ].slice(0, 2);
 
-    const lexiconSliceLimit =
-      recentThemeItems.length === 0 ? 3 : recentThemeItems.length === 1 ? 2 : 1;
-
     const recentLexiconItems = [
       ...localLexiconFiles.map((file: any) => ({
         kind: "local" as const,
@@ -893,7 +945,7 @@ export function MasonChameleons({
         kind: "synced" as const,
         id: lx.id,
         title: lx.name,
-        subtitle: `${lx.language || "English"} • v${lx.version || "1.0.0"}`,
+        subtitle: `${lx.language || t("language", "Language")} • v${lx.version || "1.0.0"}`,
         badge: t("synced_badge", "Synced"),
         onClick: () => {
           const parsed =
@@ -902,7 +954,7 @@ export function MasonChameleons({
             isOpen: true,
             editId: lx.id,
             assetType: "lexicon",
-            isHidden: false,
+            isHidden: lx.is_public === false,
             fileContent: parsed,
             fileName: `${lx.name}.json`,
             name: lx.name,
@@ -916,24 +968,281 @@ export function MasonChameleons({
           });
         },
       })),
-    ].slice(0, lexiconSliceLimit);
+    ].slice(0, 2);
 
-    const unsavedLexicons = openFiles.filter((f: any) => f.content !== f.originalContent);
-    const flaggedThemes = syncedThemes.filter((st) => flags.some((f) => f.asset_id === st.id));
-    const flaggedLexicons = syncedLexicons.filter((lx) => flags.some((f) => f.asset_id === lx.id));
-    const hasAnomalies =
-      unsavedLexicons.length > 0 || flaggedThemes.length > 0 || flaggedLexicons.length > 0;
+    const attentionCards: React.ReactNode[] = [
+      ...flaggedThemes.map((pt: any) => {
+        const themeData = syncedThemesMap[pt.id] || parseSyncedThemeData(pt);
+        const itemFlag = flags.find((f) => f.asset_id === pt.id);
+        const flagReason =
+          itemFlag?.reason ||
+          itemFlag?.description ||
+          t(
+            "flag_res_default_issue_desc",
+            "Reported for missing keys, broken formatting, or version incompatibility."
+          );
+        return (
+          <ThemeCard
+            key={`flag_theme_${pt.id}`}
+            id={pt.id}
+            data={themeData}
+            theme={themeData}
+            isDev={false}
+            isFlagged={true}
+            flagReason={flagReason}
+            activeThemeId={activeThemeId}
+            onClick={() => openEditor(pt.id)}
+            confirmDelete={confirmDelete}
+            setConfirmDelete={setConfirmDelete}
+            isCloud={true}
+          />
+        );
+      }),
+      ...flaggedLexicons.map((lx: any) => {
+        const itemFlag = flags.find((f) => f.asset_id === lx.id);
+        const flagReason =
+          itemFlag?.reason ||
+          itemFlag?.description ||
+          t(
+            "flag_res_default_issue_desc",
+            "Reported for missing keys, broken formatting, or version incompatibility."
+          );
+        const openFlagged = () => {
+          const parsed =
+            typeof lx.json_data === "string" ? JSON.parse(lx.json_data) : lx.json_data;
+          setUploadState({
+            isOpen: true,
+            editId: lx.id,
+            assetType: "lexicon",
+            isHidden: lx.is_public === false,
+            fileContent: parsed,
+            fileName: `${lx.name}.json`,
+            name: lx.name,
+            version: lx.version || "1.0.0",
+            description: lx.description || "",
+            releaseNotes: lx.release_notes || "",
+            language: lx.language || "English",
+            newLanguage: "",
+            lexiconType: lx.lexicon_type || "Theme",
+            themeMode: "Dark",
+          });
+        };
+        return (
+          <UniversalCard
+            key={`flag_lex_${lx.id}`}
+            layout="vertical"
+            icon={t("icon_translate", "translate")}
+            customIcon={<DynamicLexiconPreviewBanner data={lx} heightClass="h-full" />}
+            title={lx.name}
+            subtitle={`${t("flagged", "Flagged")} • ${lx.language || t("language", "Language")} • v${lx.version || "1.0.0"}`}
+            onClick={openFlagged}
+            onContextMenu={(e) => {
+              openSanctuaryContextMenu(e, [
+                {
+                  label: t("flag_res_resolve_btn_short", "Resolve & Resubmit"),
+                  icon: t("icon_edit", "edit"),
+                  onClick: openFlagged,
+                },
+                {
+                  label: t("copy", "Copy"),
+                  icon: t("icon_content_copy", "content_copy"),
+                  dividerBefore: true,
+                  onClick: () => navigator.clipboard?.writeText(String(lx.name || "")),
+                },
+              ]);
+            }}
+            imageOverlay={
+              <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                <div className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                    {t("icon_flag", "flag")}
+                  </span>
+                  <span>{t("flagged", "Flagged")}</span>
+                </div>
+              </div>
+            }
+            badges={
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_translate", "translate")}
+                </span>
+                <span>{t("auto_lexicon_pack", "Lexicon Pack")}</span>
+              </div>
+            }
+            footer={
+              <div className="flex items-center justify-between w-full text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                <span className="flex items-center gap-1.5 text-[var(--danger)]">
+                  <span className="material-symbols-outlined !text-[13px]">
+                    {t("icon_flag", "flag")}
+                  </span>
+                  <span>{t("flag_res_action_needed", "Action Needed")}</span>
+                </span>
+                <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
+                  {t("flag_res_resolve_btn_short", "Resolve & Resubmit")}{" "}
+                  <span className="text-base leading-none">&rarr;</span>
+                </span>
+              </div>
+            }
+          >
+            <div className="px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_26%,transparent)] flex items-center gap-2.5 mt-1">
+              <div className="w-6 h-6 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined !text-[13px] text-[var(--danger)]">
+                  {t("icon_flag", "flag")}
+                </span>
+              </div>
+              <p className="text-[11px] font-semibold text-[var(--text)] opacity-90 leading-snug line-clamp-2">
+                {String(flagReason).replace(/\s+\?\s+/g, " — ")}
+              </p>
+            </div>
+          </UniversalCard>
+        );
+      }),
+      ...dirtySyncedThemes.map((pt: any) => {
+        const themeData = syncedThemesMap[pt.id] || parseSyncedThemeData(pt);
+        return (
+          <ThemeCard
+            key={`dirty_theme_${pt.id}`}
+            id={pt.id}
+            data={themeData}
+            theme={themeData}
+            isDev={true}
+            activeThemeId={activeThemeId}
+            onClick={() => openEditor(pt.id)}
+            handleExportTheme={handleExportThemeCard}
+            confirmDelete={confirmDelete}
+            setConfirmDelete={setConfirmDelete}
+            isCloud={true}
+          />
+        );
+      }),
+      ...unsavedLexicons.map((file: any) => (
+        <UniversalCard
+          key={`unsaved_${file.path}`}
+          layout="vertical"
+          icon={t("icon_translate", "translate")}
+          customIcon={<DynamicLexiconPreviewBanner data={file} heightClass="h-full" />}
+          title={file.name.replace(/\.json$/i, "")}
+          subtitle={t("ide_unsaved_files", "Unsaved Changes")}
+          onClick={() => openFile(file)}
+          onContextMenu={(e) => {
+            const menuItems: SanctuaryContextMenuItem[] = [
+              {
+                label: t("edit", "Edit"),
+                icon: t("icon_edit", "edit"),
+                onClick: () => openFile(file),
+              },
+              {
+                label: t("copy", "Copy"),
+                icon: t("icon_content_copy", "content_copy"),
+                dividerBefore: true,
+                onClick: () => navigator.clipboard?.writeText(String(file.name || "")),
+              },
+            ];
+            openSanctuaryContextMenu(e, menuItems);
+          }}
+          className="border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
+          imageOverlay={
+            <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_warning", "warning")}
+                </span>
+                <span>{t("unsaved_changes", "Unsaved")}</span>
+              </div>
+            </div>
+          }
+          badges={
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                {t("icon_translate", "translate")}
+              </span>
+              <span>{t("auto_lexicon_pack", "Lexicon Pack")}</span>
+            </div>
+          }
+        />
+      )),
+    ].slice(0, 3);
+
+    const firstEditableThemeId =
+      localDevThemes[0]?.[0] || localCustomThemes[0]?.[0] || syncedThemes[0]?.id || null;
+
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "qa-new-chameleon",
+        icon: t("icon_add_circle", "add_circle"),
+        title: t("chameleons_btn_new_theme", "New {Chameleon}"),
+        subtitle: t("mason_qa_new_chameleon_sub", "Start from base or blank signature"),
+        onClick: () => setIsCreatePanelOpen(true),
+        iconColorClass: "text-[var(--accent)]",
+      },
+      {
+        id: "qa-open-theme-forge",
+        icon: t("icon_palette", "palette"),
+        title: t("mason_qa_open_forge_title", "Open Theme Forge"),
+        subtitle: t("mason_qa_open_forge_sub", "Launch live {Chameleon} sandbox editor"),
+        onClick: () => {
+          if (firstEditableThemeId) openEditor(firstEditableThemeId);
+          else setIsCreatePanelOpen(true);
+        },
+      },
+      {
+        id: "qa-new-lexicon",
+        icon: t("icon_translate", "translate"),
+        title: t("chameleons_btn_new_lexicon", "New {Lexicon}"),
+        subtitle: t("mason_qa_new_lexicon_sub", "Create a new dictionary pack"),
+        onClick: () => {
+          mason.setCreateMode("lexicon");
+          setIsCreateLexiconOpen(true);
+        },
+      },
+      {
+        id: "qa-import-theme-json",
+        icon: t("icon_upload_file", "upload_file"),
+        title: t("mason_qa_import_json_title", "Import JSON"),
+        subtitle: t("mason_qa_import_json_sub", "Load a local {Chameleon} package"),
+        onClick: async () => {
+          const res = await importThemeWithAssets({
+            t,
+            pushStatus: useStore.getState().pushStatus,
+          });
+          if (res?.theme) {
+            importTheme(res.theme);
+          }
+        },
+      },
+      {
+        id: "qa-published-chameleons",
+        icon: t("icon_cloud_done", "cloud_done"),
+        title: t("chameleons_tab_themes_synced", "{Nexus} {Chameleons}"),
+        subtitle: `${syncedThemes.length} ${t("term_chameleons", "{Chameleons}")}`,
+        onClick: () => setActiveTab("themes_synced"),
+        iconColorClass: "text-[var(--success)]",
+      },
+    ];
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSubtitle={t(
+          "mason_chameleons_attention_sub",
+          "Flagged packages and unsaved local {Chameleon} or {Lexicon} edits"
+        )}
+        needsAttentionSeverity={hasAestheticsDanger ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
-          icon={t("icon_schedule", "schedule")}
+          icon={t("icon_palette", "palette")}
           iconColorClass="text-[var(--accent)]"
-          title={t("chameleons_overview_recent", "Recent")}
+          title={t("term_chameleons", "{Chameleons}")}
+          subtitle={t(
+            "mason_chameleons_themes_sub",
+            "Design custom {Chameleons} in Theme Forge or manage published signatures"
+          )}
+          onJump={() => setActiveTab("themes_local")}
+          jumpTooltip={t("chameleons_tab_themes_local", "Local {Chameleons}")}
           isEmpty={false}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
         >
-          {renderOverviewLeadCard()}
+          {renderThemeLeadCard()}
           {recentThemeItems.map((item) => (
             <ThemeCard
               key={item.id}
@@ -950,12 +1259,29 @@ export function MasonChameleons({
               isCloud={item.isCloud}
             />
           ))}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_translate", "translate")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("term_lexicons", "{Lexicons}")}
+          subtitle={t(
+            "mason_chameleons_lexicons_sub",
+            "Author localization dictionaries and thematic {Lexicon} packs"
+          )}
+          onJump={() => setActiveTab("lexicons_local")}
+          jumpTooltip={t("chameleons_tab_lexicons_local", "Local {Lexicons}")}
+          isEmpty={false}
+        >
+          {renderLexiconLeadCard()}
           {recentLexiconItems.map((lx) => (
             <UniversalCard
               key={lx.id}
               layout="vertical"
               icon={t("icon_translate", "translate")}
-              customIcon={<DynamicLexiconPreviewBanner data={{ name: lx.title, ...lx }} heightClass="h-full" />}
+              customIcon={
+                <DynamicLexiconPreviewBanner data={{ name: lx.title, ...lx }} heightClass="h-full" />
+              }
               title={lx.title}
               subtitle={lx.subtitle}
               onClick={lx.onClick}
@@ -977,7 +1303,7 @@ export function MasonChameleons({
               }}
               imageOverlay={
                 <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                  <div className={VAULT_CHIP_CLASS}>
                     <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                       {lx.kind === "synced"
                         ? t("icon_cloud_done", "cloud_done")
@@ -989,7 +1315,7 @@ export function MasonChameleons({
               }
               badges={
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                  <div className={VAULT_CHIP_CLASS}>
                     <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                       {t("icon_translate", "translate")}
                     </span>
@@ -999,208 +1325,6 @@ export function MasonChameleons({
               }
             />
           ))}
-        </HubOverviewSection>
-
-        <HubOverviewSection
-          icon={t("icon_warning", "warning")}
-          iconColorClass="text-[var(--warning)]"
-          title={t("chameleons_overview_anomalies", "Anomalies")}
-          isEmpty={!hasAnomalies}
-          emptyIcon={t("icon_check_circle", "check_circle")}
-          emptyTitle={t("no_issues", "No issues detected")}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
-        >
-          {unsavedLexicons.map((file: any) => (
-            <UniversalCard
-              key={`unsaved_${file.path}`}
-              layout="vertical"
-              icon={t("icon_translate", "translate")}
-              customIcon={<DynamicLexiconPreviewBanner data={file} heightClass="h-full" />}
-              title={file.name.replace(/\.json$/i, "")}
-              subtitle={t("ide_unsaved_files", "Unsaved Changes")}
-              onClick={() => openFile(file)}
-              onContextMenu={(e) => {
-                const menuItems: SanctuaryContextMenuItem[] = [
-                  {
-                    label: t("edit", "Edit"),
-                    icon: t("icon_edit", "edit"),
-                    onClick: () => openFile(file),
-                  },
-                  {
-                    label: t("copy", "Copy"),
-                    icon: t("icon_content_copy", "content_copy"),
-                    dividerBefore: true,
-                    onClick: () => navigator.clipboard?.writeText(String(file.name || "")),
-                  },
-                ];
-                openSanctuaryContextMenu(e, menuItems);
-              }}
-              className="border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
-              imageOverlay={
-                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                      {t("icon_warning", "warning")}
-                    </span>
-                    <span>{t("unsaved_changes", "Unsaved")}</span>
-                  </div>
-                </div>
-              }
-              badges={
-                <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_translate", "translate")}
-                  </span>
-                  <span>{t("auto_lexicon_pack", "Lexicon Pack")}</span>
-                </div>
-              }
-            />
-          ))}
-          {flaggedThemes.map((pt: any) => {
-            const themeData = syncedThemesMap[pt.id] || parseSyncedThemeData(pt);
-            const itemFlag = flags.find((f) => f.asset_id === pt.id);
-            const flagReason =
-              itemFlag?.reason ||
-              itemFlag?.description ||
-              t(
-                "flag_res_default_issue_desc",
-                "Reported for missing keys, broken formatting, or version incompatibility."
-              );
-            return (
-              <ThemeCard
-                key={`flag_theme_${pt.id}`}
-                id={pt.id}
-                data={themeData}
-                theme={themeData}
-                isDev={false}
-                isFlagged={true}
-                flagReason={flagReason}
-                activeThemeId={activeThemeId}
-                onClick={() => openEditor(pt.id)}
-                confirmDelete={confirmDelete}
-                setConfirmDelete={setConfirmDelete}
-                isCloud={true}
-              />
-            );
-          })}
-          {flaggedLexicons.map((lx: any) => {
-            const itemFlag = flags.find((f) => f.asset_id === lx.id);
-            const flagReason =
-              itemFlag?.reason ||
-              itemFlag?.description ||
-              t(
-                "flag_res_default_issue_desc",
-                "Reported for missing keys, broken formatting, or version incompatibility."
-              );
-            return (
-              <UniversalCard
-                key={`flag_lex_${lx.id}`}
-                layout="vertical"
-                icon={t("icon_translate", "translate")}
-                customIcon={<DynamicLexiconPreviewBanner data={lx} heightClass="h-full" />}
-                title={lx.name}
-                subtitle={`${t("flagged", "Flagged")} • ${lx.language || "English"} • v${lx.version || "1.0.0"}`}
-                onClick={() => {
-                  const parsed =
-                    typeof lx.json_data === "string" ? JSON.parse(lx.json_data) : lx.json_data;
-                  setUploadState({
-                    isOpen: true,
-                    editId: lx.id,
-                    assetType: "lexicon",
-                    isHidden: lx.is_public === false,
-                    fileContent: parsed,
-                    fileName: `${lx.name}.json`,
-                    name: lx.name,
-                    version: lx.version || "1.0.0",
-                    description: lx.description || "",
-                    releaseNotes: lx.release_notes || "",
-                    language: lx.language || "English",
-                    newLanguage: "",
-                    lexiconType: lx.lexicon_type || "Theme",
-                    themeMode: "Dark",
-                  });
-                }}
-                onContextMenu={(e) => {
-                  const openFlagged = () => {
-                    const parsed =
-                      typeof lx.json_data === "string" ? JSON.parse(lx.json_data) : lx.json_data;
-                    setUploadState({
-                      isOpen: true,
-                      editId: lx.id,
-                      assetType: "lexicon",
-                      isHidden: lx.is_public === false,
-                      fileContent: parsed,
-                      fileName: `${lx.name}.json`,
-                      name: lx.name,
-                      version: lx.version || "1.0.0",
-                      description: lx.description || "",
-                      releaseNotes: lx.release_notes || "",
-                      language: lx.language || "English",
-                      newLanguage: "",
-                      lexiconType: lx.lexicon_type || "Theme",
-                      themeMode: "Dark",
-                    });
-                  };
-                  openSanctuaryContextMenu(e, [
-                    {
-                      label: t("flag_res_resolve_btn_short", "Resolve & Resubmit"),
-                      icon: t("icon_edit", "edit"),
-                      onClick: openFlagged,
-                    },
-                    {
-                      label: t("copy", "Copy"),
-                      icon: t("icon_content_copy", "content_copy"),
-                      dividerBefore: true,
-                      onClick: () => navigator.clipboard?.writeText(String(lx.name || "")),
-                    },
-                  ]);
-                }}
-                imageOverlay={
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                    <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                        {t("icon_flag", "flag")}
-                      </span>
-                      <span>{t("flagged", "Flagged")}</span>
-                    </div>
-                  </div>
-                }
-                badges={
-                  <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_translate", "translate")}
-                    </span>
-                    <span>{t("auto_lexicon_pack", "Lexicon Pack")}</span>
-                  </div>
-                }
-                footer={
-                  <div className="flex items-center justify-between w-full text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                    <span className="flex items-center gap-1.5 text-[var(--danger)]">
-                      <span className="material-symbols-outlined !text-[13px]">
-                        {t("icon_flag", "flag")}
-                      </span>
-                      <span>{t("flag_res_action_needed", "Action Needed")}</span>
-                    </span>
-                    <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
-                      {t("flag_res_resolve_btn_short", "Resolve & Resubmit")}{" "}
-                      <span className="text-base leading-none">&rarr;</span>
-                    </span>
-                  </div>
-                }
-              >
-                <div className="px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_26%,transparent)] flex items-center gap-2.5 mt-1">
-                  <div className="w-6 h-6 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined !text-[13px] text-[var(--danger)]">
-                      {t("icon_flag", "flag")}
-                    </span>
-                  </div>
-                  <p className="text-[11px] font-semibold text-[var(--text)] opacity-90 leading-snug line-clamp-2">
-                    {String(flagReason).replace(/\s+\?\s+/g, " — ")}
-                  </p>
-                </div>
-              </UniversalCard>
-            );
-          })}
         </HubOverviewSection>
       </HubOverviewLanding>
     );
@@ -1516,6 +1640,7 @@ export function MasonChameleons({
       <SidePanel
         isOpen={!!editingThemeId}
         onClose={() => {
+          flushMasonThemePersist();
           setLivePreview(false);
           setEditingThemeId(null);
           setActiveThemeId(originalThemeId);
@@ -1645,7 +1770,8 @@ export function MasonChameleons({
           ) : undefined
         }
       >
-        <div className="flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden">
+        {editingThemeId && (
+          <div className="flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden">
           {editingThemeId && flags.some((f) => f.asset_id === editingThemeId) && (
             <div className="shrink-0 mx-4 mt-3 p-3.5 rounded-2xl glass-surface border border-[color-mix(in_srgb,var(--danger)_32%,transparent)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
@@ -1729,7 +1855,8 @@ export function MasonChameleons({
             />
             <ChameleonSandboxPreview currentTheme={currentTheme} />
           </div>
-        </div>
+          </div>
+        )}
       </SidePanel>
 
       {/* Lexicon Monaco IDE Editor Panel */}

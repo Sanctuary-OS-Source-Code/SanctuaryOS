@@ -26,7 +26,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import { auditBlueprintsTier0Compliance } from '../side-panels/NexusSidePanels';
-import { useTheme } from "../ThemeContext";
+import { useTheme, useThemePreview } from "../ThemeContext";
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from "../utils/envUtils";
 import { loadInstalledTemplatesVersionMap, writeLocalTemplateFile } from "../utils/localTemplateInspector";
@@ -113,10 +113,10 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
     importTheme,
     CORE_THEMES,
     customThemes,
-    previewThemeId,
     startThemePreview,
     stopThemePreview,
   } = useTheme();
+  const { previewThemeId } = useThemePreview();
   const [assetResultsMap, setAssetResultsMap] = useState<Record<string, any[]>>(window.__sanctuaryCache!.nexus?.assetResultsMap || {});
   const [selectedBlueprint, setSelectedBlueprint] = useState<any>(null);
   const {

@@ -1,6 +1,6 @@
-# DMCA Safe Harbor, Spoke Forwarding & Ownership Dispute SOP (`Tier 1`)
+# DMCA Safe Harbor (`Tier 1`), Federal TAKE IT DOWN Act (`Tier 2`), REPORT Act Escalation (`Tier 7`) & Ownership Dispute SOP
 
-**Effective Date:** December 9, 2026 | **Document ID:** `SOP-GOV-01 (V1.1)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA) & Florida Law
+**Effective Date:** December 13, 2026 | **Document ID:** `SOP-GOV-01 (V1.3)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA), `47 U.S.C. § 223a` / `Pub. L. 119-12` (TAKE IT DOWN Act), `18 U.S.C. §§ 2258A–2258C` (REPORT Act) & Florida Law
 
 ---
 
@@ -8,7 +8,12 @@
 
 Sanctuary OS **never hosts, caches, or mirrors mod binaries (`$0` bandwidth storage)**. All public Nexus entries (`public.mods` / `public.mod_versions`) and Cloud Blueprints store **cryptographic metadata (`SHA-256` hashes, compatibility manifests, version ranges, and creator download URLs)** pointing to external creator hosts.
 
-Accordingly, Sanctuary OS designates **Compliance Tier `1` (`Legal / DMCA Hold`)** exclusively for valid copyright takedown notices (`17 U.S.C. § 512(c)(3)`) and verified creator-ownership / unauthorized re-upload disputes. **Tier `1` never touches, modifies, or deletes files on any Citizen's local drive.**
+Accordingly, Sanctuary OS separates statutory takedowns by urgency and legal regime:
+- **Compliance Tier `1` (`DMCA Copyright Hold`, `17 U.S.C. § 512`):** Sworn copyright takedown notices and verified creator-ownership disputes (immediate soft-hide, 48h Spoke SLA, claimant legal service details forwarded upon validation, 10–14 business day `§ 512(g)(3)` counter-notice eligible).
+- **Compliance Tier `2` (`Federal TAKE IT DOWN Act Hold`, `47 U.S.C. § 223a` / `Pub. L. 119-12`):** 48-hour non-consensual intimate imagery (NCII) and AI deepfake removals (immediate Tier `2` soft-hide + Spoke-wide duplicate SHA-256 hash scrub, `--danger` red countdown inside the final 12 hours, Keepers Core Hour-36 auto-hash-purge safeguard, victim identity sealed, non-counter-noticeable).
+- **Compliance Tier `7` (`Federal REPORT Act Lockdown`, `18 U.S.C. § 2258A`):** Emergency CSAM, child sexual exploitation, child trafficking, or minor enticement reports (immediate global & local lockdown, strict zero tip-off, and 1-year encrypted preservation on Keepers Core for NCMEC CyberTipline submission).
+
+**Tiers `1` and `2` never touch, modify, or delete files on any Citizen's local drive.**
 
 ```
 Claimant Notice ──▶ Keepers Core / Spoke Intake ──▶ Tier 1 Hold (`compliance_tier = 1`)
@@ -27,16 +32,16 @@ Claimant Notice ──▶ Keepers Core / Spoke Intake ──▶ Tier 1 Hold (`co
 
 ---
 
-## 2. Compliance Tier `1` Routing: Spoke Fulfillment + Keepers Core Audit Log
+## 2. Compliance Tiers `1` & `2` Routing: Spoke Fulfillment, Hour-36 Watchdog + Keepers Core Audit Log
 
 Because community catalogs live inside independent **Partner Spoke databases (`schema.sql`)** rather than on Keepers Core:
-1. **Immediate Public Suppression (`Tier 1`):** Upon receipt of a prima facie valid DMCA or verified IP ownership notice targeting a Nexus catalog record, `compliance_tier = 1` is applied, immediately excluding the record from all public Nexus queries (`WHERE compliance_tier NOT IN (1, 2, 3, 4, 5)`) and stripping confirmed hashes from shared Cloud Blueprints (`purge_flagged_hash_from_blueprints`).
-2. **Automatic Forwarding to Partner Spokes (`48h` Contractual SLA):** Notices received through Keepers Core or the designated DMCA Agent (`dmca@sanctuaryos.net`) are **automatically forwarded to the authoritative Partner Spoke Hub (`Oversight` and `Wayfinder`)**. Under the [Partners Agreement](../Partners%20Agreement.md), the Spoke must process and resolve or escalate forwarded Tier `1` notices within **48 hours** of delivery.
-3. **Keepers Core Compliance Audit Log (`public.dmca_compliance_notices`):** To maintain statutory Safe Harbor evidence for Foundry infrastructure without invading Spoke database ownership, Keepers Core writes an **immutable compliance audit record** to `public.dmca_compliance_notices` (and mirrored Spoke audit table), recording:
-   - Target `spoke_id`, affected `mod_id` / SHA-256 fingerprint, and notice category (`dmca_takedown` / `ownership_dispute` / `counter_notice`);
-   - Notice submission timestamp, Spoke forwarding timestamp, SLA deadline (`+48h`), and resolution status;
-   - Encrypted claimant/counter-claimant statutory contact envelope (`enc:dmca1:...` ciphertext — zero plaintext emails leaked into public views);
-   - Resolution action (`TIERS_UPDATED`, `AWAITING_AUTHORITY`, `RESTORED_TIER_0`, or `SLA_ESCALATED`).
+1. **Immediate Public Soft-Hide (`Tier 1` DMCA / `Tier 2` TAKE IT DOWN + Duplicate-Hash Scrub):** Upon receipt of a sworn DMCA (`dmca_takedown`) notice, `compliance_tier = 1` is applied immediately across matched targets and linked `mod_relationships` (`twin`, `set_item`, `flavor`, `addon`, `beta`) sibling modules. Upon receipt of a Federal TAKE IT DOWN Act (`take_it_down_ncii`) notice, `compliance_tier = 2` is applied immediately across matched targets, sibling modules, **and every identical SHA-256 binary hash across `mod_versions` -> `mods`**, excluding the entire suite from public Nexus queries (`WHERE compliance_tier NOT IN (1, 2, 3, 4, 5, 6, 7)`) and stripping referenced hashes from shared Cloud Blueprints (`purge_flagged_hash_from_blueprints`).
+2. **Automatic Forwarding to Partner Spokes (`48h` Statutory & Contractual SLA + Hour-36 Auto-Purge):** Notices received through Keepers Core or the designated Legal intake (`dmca@sanctuaryos.net`) route directly to the Partner Spoke's `Take It Down` (`Tier 2`) and `DMCA` (`Tier 1`) queues under a **48-hour SLA**. For `take_it_down_ncii` notices, if a Spoke Wayfinder has not completed triage by **Hour 36 (`<= 12h` remaining)**, Keepers Core automatically executes a Spoke-wide duplicate-hash Tier `2` purge, pushes an urgent Wayfinder broadcast, and logs a `take_it_down_36h_auto_purge` warning so an inactive volunteer never drags the network past Hour 48. Clicking any reported target opens the full **`<ModDossier />`** view via `inspect_spoke_dmca_target`.
+3. **Keepers Core Compliance Audit Log (`public.dmca_compliance_notices`) & Federal REPORT Act Vault (`public.report_act_preservations`):** Keepers Core writes an **immutable compliance audit record** to `public.dmca_compliance_notices` (and `public.report_act_preservations` for Tier `7` `18 U.S.C. § 2258A` escalations), recording:
+   - Target `spoke_id`, Direct URL / UUID / suite SHA-256 fingerprints, and notice category (`dmca_takedown` / `take_it_down_ncii` / `report_act_csam` / `dmca_counter`);
+   - Notice submission timestamp, Spoke forwarding timestamp, SLA deadline (`+48h`), Hour-36 auto-purge timestamp (when triggered), and resolution status;
+   - Encrypted claimant/victim/counter-claimant statutory contact envelope (`enc:dmca1:...` ciphertext — personal contact PII is withheld from Partner Spoke responses by default and sealed on Keepers Core behind an explicit `Unseal Contact (Legal Service Only)` gate; victim PII on `take_it_down_ncii` is strictly sealed and never disclosed to uploaders; `enc:rep1:...` seals 1-year `18 U.S.C. § 2258A(h)` forensic & commingled evidence capsules with strict zero tip-off);
+   - Resolution action (`VALIDATED_HOLD`, `VALIDATED_PERMANENT_SUPPRESSION`, `AWAITING_AUTHORITY`, `RESTORED`, `NOTIFY_LINKED_MASON`, or `ESCALATED_REPORT_ACT_TIER7`), recorded simultaneously across both Keepers Core and Partner Spoke `audit_logs` (except Tier `7` `report_act_preservations`, which remains strictly Hub-isolated under `CORE_ONLY_AUDIT_TABLES`).
 4. **Partner Spoke SLA Non-Compliance & Infractions Ledger (`public.spoke_compliance_infractions`):** If a Partner Spoke exceeds the **48-hour** triage SLA on a forwarded statutory Tier `1` notice, Keepers Core operators use the read-only Partner Spoke notice view (`DmcaNoticeReviewSidePanel`) to **(a)** push an immediate **Urgent Alert** to that Spoke's Wayfinders (`keeper_push_spoke_dmca_alert` in `keeper_system_broadcasts`) and **(b)** optionally record a formal compliance violation (`Warning`, `Strike`, or `Critical`) in `public.spoke_compliance_infractions` (`keeper_record_spoke_infraction`), surfaced directly on `WayfinderCommandScreen` for 1-click Wayfinder remediation acknowledgment (`wayfinder_acknowledge_spoke_infraction`). Continued failure to remediate overdue notices results in Hub directory suspension (`launch_stage = 'hidden'` / `is_active = false`) and unilateral **Cut the Cord** review under the [Partners Agreement](../Partners%20Agreement.md).
 
 ---
@@ -66,7 +71,7 @@ When two creators claim original authorship of the same mod, ported asset, or Ve
 
 ## 5. Counter-Notice & `10–14` Business Day Restoration (`17 U.S.C. § 512(g)(3)`)
 
-A **Mason** whose catalog entry was placed into **Tier `1`** hold by mistake or misidentification may submit a statutory Counter-Notice containing:
+A **Mason** whose catalog entry was placed into **Tier `1`** hold by mistake or misidentification receives an automatic notification (`dmca_claim_filed`, or manual staff relay via **`Send to Mason`** / `NOTIFY_LINKED_MASON`) and may submit an in-app statutory Counter-Notice directly from **Mason Workshop -> DMCA & Copyright Claims** (`MasonDmcaDisputeSidePanel`) containing:
 1. Electronic or physical signature.
 2. Exact identification of the suppressed Nexus entry (`mod_id`, SHA-256) prior to Tier `1` suppression.
 3. A statement **under penalty of perjury** that the submitter has a good-faith belief the record was suppressed as a result of mistake or misidentification.

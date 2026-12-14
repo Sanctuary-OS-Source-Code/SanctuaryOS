@@ -8,6 +8,7 @@ import {
   LegalDocCategory,
   DirectiveSlug,
   saveDirectiveWithConcurrency,
+  saveLegalDocWithConcurrency,
   publishDirectiveToUsers,
   publishLegalDocToUsers,
   readAllLocalDocSnapshots,
@@ -132,6 +133,201 @@ export function useDirectivesBuilderActions({
         ),
         "info"
       );
+  };
+
+  const handlePushLocalDirectiveMdLive = async (
+    postOverride?: any,
+    e?: React.MouseEvent
+  ) => {
+    if (e) e.stopPropagation();
+    const targetPost = postOverride || editingPost;
+    const localRaw = targetPost?.local_md_content;
+    if (!localRaw || !String(localRaw).trim()) return;
+
+    const slug = (targetPost?.slug ||
+      activeCanonicalSlug ||
+      CATEGORY_TO_SLUG[targetPost?.category || category] ||
+      "citizen_guide") as DirectiveSlug;
+    const meta = CANONICAL_DIRECTIVES[slug];
+    const cleanMd = stripDirectiveBuilderComment(String(localRaw)).trim();
+    const parsedSchema =
+      parseMarkdownToDirectiveSchema(cleanMd, slug, t) ||
+      extractDirectiveBuilderSchema(String(localRaw), slug, t) ||
+      getDefaultDirectiveBuilderSchema(slug, t);
+
+    const syncedSchema = {
+      ...parsedSchema,
+      slug,
+      title: parsedSchema.title || targetPost?.title || meta?.title || slug,
+      summary:
+        parsedSchema.summary ||
+        targetPost?.description ||
+        meta?.summary ||
+        "",
+      isActive: parsedSchema.isActive !== false,
+    };
+    const payloadContent = embedDirectiveBuilderSchema(cleanMd, syncedSchema);
+
+    setIsSubmitting(true);
+    try {
+      const saveRes = await saveDirectiveWithConcurrency({
+        slug,
+        title: syncedSchema.title,
+        summary: syncedSchema.summary,
+        category: meta?.category || targetPost?.category || category,
+        content: payloadContent,
+        updated_by: wayfinderName,
+        publishLive: true,
+        forceOverwrite: true,
+      });
+
+      if (saveRes.ok && !saveRes.error) {
+        const docKey = getDocKey("directive", slug);
+        const scopedDraftId = getScopedDraftKey(docKey);
+        setWayfinderDrafts((prev: any) => {
+          const next = { ...prev };
+          delete next[scopedDraftId];
+          delete next[slug];
+          return next;
+        });
+        const nextRev = Number(saveRes.row?.revision || Number(targetPost?.revision || 1) + 1);
+        presence.broadcastDocSaved({
+          docKey,
+          revision: nextRev,
+          updatedBy: wayfinderName,
+          updatedAt: saveRes.row?.updated_at || new Date().toISOString(),
+          published: true,
+        });
+        await logArchitectAction(
+          "Pushed Local .md Directive Live (Hub + .md Synced)",
+          "system_directives",
+          `${syncedSchema.title} (${meta?.file_path || slug})`,
+          undefined,
+          "Keepers Core",
+          true,
+          {
+            slug: { to: slug },
+            title: { to: syncedSchema.title },
+            published_live: { to: true },
+          }
+        );
+        window.dispatchEvent(new CustomEvent("sanctuary_directives_updated"));
+        await fetchPostsAndAssets(true);
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              "dir_toast_published_live",
+              "Published live to {Citizens} and synced with local .md file!"
+            ),
+            "success"
+          );
+      } else {
+        useStore
+          .getState()
+          .pushStatus(
+            `Failed to push .md live: ${saveRes.error?.message || "Unknown error"}`,
+            "error"
+          );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePushLocalLegalMdLive = async (
+    legalCatOverride?: LegalDocCategory,
+    docOverride?: any,
+    e?: React.MouseEvent
+  ) => {
+    if (e) e.stopPropagation();
+    const targetCat = (legalCatOverride ||
+      docOverride?.category ||
+      editingPost?.category ||
+      category ||
+      "EULA") as LegalDocCategory;
+    const targetDoc = docOverride || editingPost;
+    const localRaw = targetDoc?.local_md_content;
+    if (!localRaw || !String(localRaw).trim()) return;
+
+    const meta = CANONICAL_LEGAL_DOCS[targetCat];
+    const cleanMd = stripDirectiveBuilderComment(String(localRaw)).trim();
+    const resolvedTitle = targetDoc?.title || meta?.title || targetCat;
+
+    setIsSubmitting(true);
+    try {
+      const saveRes = await saveLegalDocWithConcurrency({
+        id:
+          targetDoc?.id && !String(targetDoc.id).startsWith("legal_")
+            ? targetDoc.id
+            : undefined,
+        category: targetCat,
+        title: resolvedTitle,
+        content: cleanMd,
+        updated_by: wayfinderName,
+        publishLive: true,
+        forceOverwrite: true,
+      });
+
+      if (saveRes.ok && !saveRes.error) {
+        const docKey = getDocKey("legal", targetCat);
+        const scopedDraftId = getScopedDraftKey(docKey);
+        setWayfinderDrafts((prev: any) => {
+          const next = { ...prev };
+          delete next[scopedDraftId];
+          return next;
+        });
+        const nextRev = Number(saveRes.row?.revision || Number(targetDoc?.revision || 1) + 1);
+        presence.broadcastDocSaved({
+          docKey,
+          revision: nextRev,
+          updatedBy: wayfinderName,
+          updatedAt: saveRes.row?.updated_at || new Date().toISOString(),
+          published: true,
+        });
+        await logArchitectAction(
+          "Pushed Local .md Legal Doc Live (Hub + .md Synced)",
+          "keeper_system_broadcasts",
+          `${resolvedTitle} (${meta?.file_path || targetCat})`,
+          undefined,
+          "Keepers Core",
+          true,
+          {
+            category: { to: targetCat },
+            title: { to: resolvedTitle },
+            published_live: { to: true },
+          }
+        );
+        window.dispatchEvent(new CustomEvent("sanctuary_directives_updated"));
+        await fetchPostsAndAssets(true);
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              "dir_toast_published_live",
+              "Published live to {Citizens} and synced with local .md file!"
+            ),
+            "success"
+          );
+      } else {
+        useStore
+          .getState()
+          .pushStatus(
+            `Failed to push .md live: ${saveRes.error?.message || "Unknown error"}`,
+            "error"
+          );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePushActiveLocalMdLive = async () => {
+    if (editingRecordKind === "legal") {
+      await handlePushLocalLegalMdLive();
+    } else if (editingRecordKind === "directive") {
+      await handlePushLocalDirectiveMdLive();
+    }
   };
 
   const handleLoadLatestFromHub = () => {
@@ -623,6 +819,9 @@ export function useDirectivesBuilderActions({
   return {
     handleDiscardChanges,
     handleImportLocalMdToDraft,
+    handlePushLocalDirectiveMdLive,
+    handlePushLocalLegalMdLive,
+    handlePushActiveLocalMdLive,
     handleLoadLatestFromHub,
     handleOverwriteHubWithMine,
     handleResetBuilderToDefault,

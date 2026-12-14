@@ -11,7 +11,7 @@ export function buildMasterProtocolsSchema(
     _schemaVersion: CURRENT_DIRECTIVE_SCHEMA_VERSION,
     title: g("Master Protocol List & 6-Tier Clearance Matrix"),
     summary: g(
-      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, Compliance Tiers 0–6 (including Spoke-routed Legal/DMCA Tier 1 & Tier 6 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
+      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tier 1 DMCA Safe Harbor, Tier 2 TAKE IT DOWN Act 48h NCII/Deepfake, Tiers 3–6 FCL, Tier 7 REPORT Act 18 U.S.C. § 2258A / 1-Yr Preservation / NCMEC, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
     ),
     tabs: [
       {
@@ -24,7 +24,7 @@ export function buildMasterProtocolsSchema(
       {
         id: "compliance",
         icon: t("icon_shield", "shield"),
-        label: g("TIERS 0–6"),
+        label: g("TIERS 0–8"),
         value: g("Safety & AV"),
         cards: [
           {
@@ -40,50 +40,74 @@ export function buildMasterProtocolsSchema(
             subCards: [],
           },
           {
-            id: "comp_t1",
-            icon: t("icon_gavel", "gavel"),
-            overline: g("TIER 1 • LEGAL / DMCA HOLD"),
+            id: "comp_t1_dmca",
+            icon: t("icon_copyright", "copyright"),
+            overline: g("TIER 1 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
             badge: "TIER 1",
-            title: g("Spoke-Routed DMCA & IP Hold"),
-            footerMeta: g("TIER 1 • LEGAL / DMCA HOLD"),
+            title: g("DMCA Copyright Soft-Hide"),
+            footerMeta: g("TIER 1 • 48H SLA & 10–14D COUNTER"),
             desc: g(
-              "Applied upon valid 17 U.S.C. § 512 takedown notices or verified ownership disputes. Immediately suppresses public Nexus visibility and routes notice fulfillment directly to the sovereign Partner Spoke Hub (48h SLA) while Keepers Core appends a minimal compliance audit record (public.dmca_compliance_notices). Never deletes files from {Citizen} drives; counter-notices follow the 10–14 business day § 512(g)(3) restoration window."
+              "Applied upon valid 17 U.S.C. § 512(c)(3) copyright notices. Immediately soft-hides public {Nexus} visibility under a 48h Spoke SLA, forwards claimant legal service details to Linked {Masons} upon validation, and supports 10–14 business day § 512(g) counter-notices."
             ),
             subCards: [],
           },
           {
-            id: "comp_t23",
+            id: "comp_t2_tid",
+            icon: t("icon_policy", "policy"),
+            overline: g("TIER 2 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
+            badge: "TIER 2",
+            title: g("48h NCII / AI Deepfake & Hash Scrub"),
+            footerMeta: g("TIER 2 • 48H SLA & 36H AUTO-PURGE"),
+            desc: g(
+              "Applied upon Federal TAKE IT DOWN Act (Pub. L. 119-12) 48-hour non-consensual intimate imagery / AI deepfake filings. Immediately soft-hides and scrubs identical SHA-256 hashes across the Spoke (with Hour-36 Keepers Core auto-purge safeguard) while sealing victim identity."
+            ),
+            subCards: [],
+          },
+          {
+            id: "comp_t34",
             icon: t("icon_visibility_off", "visibility_off"),
-            overline: g("TIERS 2–3 • EXPLICIT / ILLICIT"),
-            badge: "TIERS 2–3",
-            title: g("Public Scrubbed"),
-            footerMeta: g("TIERS 2–3 • EXPLICIT / ILLICIT"),
+            overline: g("TIERS 3–4 • FCL MATURE & ILLICIT"),
+            badge: "TIERS 3–4",
+            title: g("FCL Public Scrubbed"),
+            footerMeta: g("TIERS 3–4 • FCL CLASSIFICATION"),
             desc: g(
-              "Tier 2 Explicit and Tier 3 Illicit themes permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible solely to Oversight & Wayfinder hubs, and triggering the Active {Blueprint} Support Lock if equipped."
+              "FCL Tier 3 (Explicit / Mature) and Tier 4 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public {Nexus}/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked {Masons}."
             ),
             subCards: [],
           },
           {
-            id: "comp_t45",
+            id: "comp_t56",
             icon: t("icon_lock", "lock"),
-            overline: g("TIERS 4–5 • SEVERE / PROHIBITED"),
-            badge: "TIERS 4–5",
-            title: g("Active {Blueprint} Support Lock"),
-            footerMeta: g("TIERS 4–5 • OVERSIGHT / WAYFINDER ONLY"),
+            overline: g("TIERS 5–6 • FCL EXTREME & TABOO"),
+            badge: "TIERS 5–6",
+            title: g("FCL Active {Blueprint} Support Lock"),
+            footerMeta: g("TIERS 5–6 • FCL OVERSIGHT / WAYFINDER"),
             desc: g(
-              "Extreme Violence (Tier 4) and Taboo / Prohibited non-malware content (Tier 5) isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs (hidden publicly via BETWEEN 1 AND 5). Equipping Tier 1–5 or Unknown {mods} locks Community {Mod} Support via non-destructive 1-click active {Blueprint} unequip without deleting files; Keeper OS Bug Reports stay open."
+              "FCL Tier 5 (Extreme Violence) and Tier 6 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown {mods} locks Community {Mod} Support via non-destructive 1-click active {Blueprint} unequip without deleting files."
             ),
             subCards: [],
           },
           {
-            id: "comp_t6",
-            icon: t("icon_gpp_bad", "gpp_bad"),
-            overline: g("TIER 6 • CONFIRMED MALWARE"),
-            badge: "TIER 6",
-            title: g("Zero-Choice Lockdown"),
-            footerMeta: g("TIER 6 • CONFIRMED MALWARE"),
+            id: "comp_t7_report",
+            icon: t("icon_shield_lock", "shield_lock"),
+            overline: g("TIER 7 • REPORT ACT (18 U.S.C. § 2258A)"),
+            badge: "TIER 7",
+            title: g("1-Year Forensic Preservation & NCMEC"),
+            footerMeta: g("TIER 7 • 18 U.S.C. § 2258A / NCMEC"),
             desc: g(
-              "Malicious payloads, webhook exfiltrators, credential stealers, or unauthorized executables (compliance_tier = 6) caught by SHA-256 DNA or Bytecode Hound—halting launch, isolating in Quarantine via Move-mode, locking the OS shell, and demanding a {Citizen}-signed Secure Shred."
+              "Mandatory federal lockdown under 18 U.S.C. § 2258A (REPORT Act, Pub. L. 118-59). Immediately seals commingled forensic evidence inside an AES-256-GCM 1-year preservation capsule on Keepers Core for NCMEC CyberTipline reporting with strict zero suspect tip-off."
+            ),
+            subCards: [],
+          },
+          {
+            id: "comp_t8",
+            icon: t("icon_gpp_bad", "gpp_bad"),
+            overline: g("TIER 8 • CONFIRMED MALWARE"),
+            badge: "TIER 8",
+            title: g("Zero-Choice Malware Lockdown"),
+            footerMeta: g("TIER 8 • CONFIRMED MALWARE"),
+            desc: g(
+              "Malicious payloads, webhook exfiltrators, credential stealers, or unauthorized executables (compliance_tier = 8) caught by SHA-256 DNA or Bytecode Hound—halting launch, isolating in Quarantine via Move-mode, locking the OS shell, and demanding a {Citizen}-signed Secure Shred."
             ),
             subCards: [],
           },
@@ -398,7 +422,7 @@ export function buildMasterProtocolsSchema(
             title: g("Zero-Knowledge Security & Shield Protocols"),
             footerMeta: g("DOMAIN 4 • 8 PROTOCOLS"),
             desc: g(
-              "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 6 malware lockdown, Spoke-routed Tier 1 DMCA Safe Harbor, Tiers 2–5 compliance gates, patch shields, and bidirectional Nuclear Override."
+              "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 8 malware lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 2 TAKE IT DOWN 48h hash scrub, Tier 1 DMCA Safe Harbor, Tiers 3–6 FCL gates, patch shields, and bidirectional Nuclear Override."
             ),
             subCards: [
               {
@@ -430,7 +454,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_gpp_bad", "gpp_bad"),
                 title: g("Zero-Choice Lockdown"),
                 desc: g(
-                  "Executes Bytecode Hound heuristics (decompressing Zlib/Zstd streams, archives, and bytecode) to halt game launches on Tier 6 Malware, isolate payloads in Quarantine, and require {Citizen}-signed Secure Shred."
+                  "Executes Bytecode Hound heuristics (decompressing Zlib/Zstd streams, archives, and bytecode) to halt game launches on Tier 8 Malware (and confirmed Tier 7 Lockdown hashes), isolate payloads in Quarantine, and require {Citizen}-signed Secure Shred."
                 ),
               },
               {
@@ -438,7 +462,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_visibility_off", "visibility_off"),
                 title: g("Tiered Surface Isolation & {Blueprint} Support Lock"),
                 desc: g(
-                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 (Unknown in Scout/Mason queues only, Tier 1 DMCA / Tiers 2–5 & Pending flags hidden in Oversight/Wayfinder hubs only). Equipping Tier 1–5 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
+                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 (Unknown in Scout/Mason queues only, Tier 1 DMCA / Tier 2 TAKE IT DOWN / Tiers 3–6 FCL & Pending flags hidden in Oversight/Wayfinder hubs only). Equipping Tier 1–6 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
                 ),
               },
               {

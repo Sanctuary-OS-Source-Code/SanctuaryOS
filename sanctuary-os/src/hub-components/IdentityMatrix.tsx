@@ -1,6 +1,4 @@
 import {
-  HubOverviewLanding,
-  HubOverviewSection,
   SidePanelHeroCard,
   SidePanelPillToggle,
   UniversalGroup,
@@ -24,7 +22,13 @@ import {
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
-import { ElevatedHubLayout } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { useStore } from "../store";
 import { logArchitectAction } from "../lib/audit";
 import TicketDossierSidePanel from "../side-panels/TicketDossierSidePanel";
@@ -36,6 +40,68 @@ import {
 } from "../utils/roleScopes";
 
 export const ROLES = ["citizen", "mason", "architect", "oversight", "wayfinder"];
+
+const IDENTITY_ROLE_RANKS: Record<string, number> = {
+  citizen: 0,
+  mason: 1,
+  architect: 2,
+  core_dev: 2,
+  senior_architect: 3,
+  oversight: 4,
+  wayfinder: 5,
+  admin: 6,
+  keeper: 7,
+};
+
+export function getIdentityRoleRank(role?: string | null): number {
+  const clean = String(role || "citizen").trim().toLowerCase();
+  return IDENTITY_ROLE_RANKS[clean] ?? 0;
+}
+
+export function detectIdentityDemotion(params: {
+  isCreateMason?: boolean;
+  isKeepers?: boolean;
+  previousRole?: string | null;
+  nextRole?: string | null;
+  wasMasonVerified?: boolean;
+  nextMasonVerified?: boolean;
+  wasProfileLinked?: boolean;
+  nextProfileLinked?: boolean;
+}): {
+  isDemotion: boolean;
+  isRoleLowered: boolean;
+  isMasonVerificationRevoked: boolean;
+  isMasonProfileUnlinked: boolean;
+} {
+  if (params.isCreateMason) {
+    return {
+      isDemotion: false,
+      isRoleLowered: false,
+      isMasonVerificationRevoked: false,
+      isMasonProfileUnlinked: false,
+    };
+  }
+  const hasPrevRole = Boolean(params.previousRole && String(params.previousRole).trim());
+  const isRoleLowered =
+    hasPrevRole &&
+    getIdentityRoleRank(params.nextRole) < getIdentityRoleRank(params.previousRole);
+  const isMasonVerificationRevoked =
+    !params.isKeepers &&
+    Boolean(params.wasMasonVerified) &&
+    !Boolean(params.nextMasonVerified);
+  const isMasonProfileUnlinked =
+    !params.isKeepers &&
+    Boolean(params.wasProfileLinked) &&
+    !Boolean(params.nextProfileLinked);
+
+  return {
+    isDemotion:
+      isRoleLowered || isMasonVerificationRevoked || isMasonProfileUnlinked,
+    isRoleLowered,
+    isMasonVerificationRevoked,
+    isMasonProfileUnlinked,
+  };
+}
 
 const getRoleMeta = (role: string, t: any) => {
   const r = (role || "citizen").toLowerCase();
@@ -168,6 +234,8 @@ export function SharedIdentityEditor({
   const [isCommBanned, setIsCommBanned] = useState(false);
   const [editReason, setEditReason] = useState("");
   const [editCommReason, setEditCommReason] = useState("");
+  const [demotionReason, setDemotionReason] = useState("");
+  const [confirmDemotion, setConfirmDemotion] = useState(false);
 
   // Mason Linking State
   const [enableMasonLink, setEnableMasonLink] = useState(false);
@@ -207,6 +275,8 @@ export function SharedIdentityEditor({
   useEffect(() => {
     if (!isOpen) return;
     setStatus("");
+    setDemotionReason("");
+    setConfirmDemotion(false);
 
     if (isCreateMason) {
       setEnableMasonLink(true);
@@ -288,6 +358,7 @@ export function SharedIdentityEditor({
   // When changing linkedProfileId in Mason mode, hydrate that profile's role & ban state
   const handleSelectLinkedProfile = (newProfId: string | null) => {
     setLinkedProfileId(newProfId);
+    setConfirmDemotion(false);
     if (newProfId) {
       const found =
         localProfiles.find((p: any) => p.id === newProfId) ||
@@ -337,6 +408,33 @@ export function SharedIdentityEditor({
   );
   const scopeMetaOptions = getScopeMetaForRole(editRole);
 
+  const originalMasonRecord =
+    mason ||
+    (activeMasonId
+      ? localMasons.find((m: any) => m.id === activeMasonId) ||
+        allMasons.find((m: any) => m.id === activeMasonId) ||
+        null
+      : null);
+  const originallyVerifiedMason = Boolean(originalMasonRecord?.is_verified);
+  const originallyLinkedProfileId = originalMasonRecord?.profile_id || null;
+
+  const projectedRole =
+    !isKeepers && isMasonVerified && editRole === "citizen" ? "mason" : editRole;
+
+  const demotionState = detectIdentityDemotion({
+    isCreateMason,
+    isKeepers,
+    previousRole: effectiveProfile?.role || null,
+    nextRole: effectiveProfile ? projectedRole : null,
+    wasMasonVerified: originallyVerifiedMason,
+    nextMasonVerified: isMasonVerified,
+    wasProfileLinked: Boolean(originallyLinkedProfileId),
+    nextProfileLinked: Boolean(linkedProfileId),
+  });
+  const isDemotion = demotionState.isDemotion;
+  const isDemotionSafeguardSatisfied =
+    !isDemotion || (demotionReason.trim().length >= 3 && confirmDemotion);
+
   const handleCommitUnified = async () => {
     if (effectiveProfile) {
       if (isEditingSelf && editRole !== effectiveProfile.role) {
@@ -349,6 +447,27 @@ export function SharedIdentityEditor({
       }
       if (isCommBanned && !editCommReason.trim()) {
         setStatus(t("err_comms_ban_reason", "Reason is required for comms ban."));
+        return;
+      }
+    }
+
+    if (isDemotion) {
+      if (demotionReason.trim().length < 3) {
+        setStatus(
+          t(
+            "err_demotion_reason_req",
+            "Reason is required before demoting a role or revoking verified {Mason} status."
+          )
+        );
+        return;
+      }
+      if (!confirmDemotion) {
+        setStatus(
+          t(
+            "err_demotion_confirm_req",
+            "Confirm the demotion safeguard check before saving."
+          )
+        );
         return;
       }
     }
@@ -400,10 +519,18 @@ export function SharedIdentityEditor({
         });
 
         await logArchitectAction(
-          isBanned ? `Banned User (Upload)` : `Updated role to ${editRole}`,
+          isBanned
+            ? `Banned User (Upload)`
+            : demotionState.isRoleLowered
+              ? `Demoted role from ${effectiveProfile.role || "citizen"} to ${editRole}`
+              : `Updated role to ${editRole}`,
           "profiles",
           effectiveProfile.username || effectiveProfile.id,
-          isBanned ? editReason : "Role Update",
+          isBanned
+            ? editReason
+            : isDemotion
+              ? demotionReason.trim()
+              : "Role Update",
           "Keepers Core",
           true,
           {
@@ -496,10 +623,18 @@ export function SharedIdentityEditor({
         }
 
         await logArchitectAction(
-          activeMasonId ? "Updated Mason Link & Verification" : "Created & Linked Mason Entity",
+          demotionState.isMasonVerificationRevoked
+            ? "Revoked Verified Mason Status"
+            : demotionState.isMasonProfileUnlinked
+              ? "Unlinked Mason Profile"
+              : activeMasonId
+                ? "Updated Mason Link & Verification"
+                : "Created & Linked Mason Entity",
           "masons",
           cleanMasonName,
-          `Linked Profile: ${targetProfileId || "Unlinked"} | Verified: ${isMasonVerified}`,
+          isDemotion && demotionReason.trim()
+            ? `${demotionReason.trim()} (Linked Profile: ${targetProfileId || "Unlinked"} | Verified: ${isMasonVerified})`
+            : `Linked Profile: ${targetProfileId || "Unlinked"} | Verified: ${isMasonVerified}`,
           "Identity & Masons",
           false,
           {
@@ -538,13 +673,22 @@ export function SharedIdentityEditor({
           res.error || (res.data?.error ? new Error(res.data.error) : null);
         if (rpcErr) throw rpcErr;
 
-        let auditReason = "Role & Identity Update";
-        let auditAction = `Updated role to ${targetRoleToApply}`;
+        let auditReason =
+          isDemotion && demotionReason.trim()
+            ? demotionReason.trim()
+            : "Role & Identity Update";
+        let auditAction = demotionState.isRoleLowered
+          ? `Demoted role from ${effectiveProfile.role || "citizen"} to ${targetRoleToApply}`
+          : `Updated role to ${targetRoleToApply}`;
         if (isBanned || isCommBanned) {
           auditAction = `Banned User (${isBanned ? "Upload " : ""}${
             isCommBanned ? "Comms" : ""
           })`;
-          auditReason = `Upload: ${editReason} | Comms: ${editCommReason}`;
+          auditReason = `Upload: ${editReason} | Comms: ${editCommReason}${
+            isDemotion && demotionReason.trim()
+              ? ` | Demotion: ${demotionReason.trim()}`
+              : ""
+          }`;
         }
 
         await logArchitectAction(
@@ -615,12 +759,15 @@ export function SharedIdentityEditor({
       }
       subtitle={
         effectiveProfile
-          ? `UUID: ${effectiveProfile.id}`
+          ? `#${String(effectiveProfile.id || "").slice(0, 8)} • ${t(
+              `role_${(editRole || "citizen").toLowerCase()}`,
+              (editRole || "citizen").toUpperCase()
+            )}`
           : mason
-            ? `MASON ID: ${mason.id}`
+            ? `#${String(mason.id || "").slice(0, 8)}`
             : t("linker_subtitle", "Verify {Masons} and link to {Citizen} profiles.")
       }
-      widthClass={isSkinny ? "w-[90vw] max-w-[475px]" : undefined}
+      widthClass={isSkinny ? "w-[90vw] max-w-[540px]" : "w-[92vw] md:w-[680px]"}
       backdropZ={backdropZ || (isSkinny ? "z-[60000]" : undefined)}
       panelZ={panelZ || (isSkinny ? "z-[60001]" : undefined)}
       headerActions={
@@ -636,6 +783,7 @@ export function SharedIdentityEditor({
             onClick={handleCommitUnified}
             disabled={
               isSubmitting ||
+              !isDemotionSafeguardSatisfied ||
               (Boolean(effectiveProfile) && isBanned && !editReason.trim()) ||
               (Boolean(effectiveProfile) && isCommBanned && !editCommReason.trim()) ||
               (!isKeepers &&
@@ -667,12 +815,16 @@ export function SharedIdentityEditor({
           badge={
             isBanned || isCommBanned
               ? t("status_restricted", "Restricted")
-              : t("status_active", "Active")
+              : isMasonVerified
+                ? t("verified", "Verified")
+                : undefined
           }
           badgeIcon={
             isBanned || isCommBanned
               ? t("icon_gavel", "gavel")
-              : t("icon_verified_user", "verified_user")
+              : isMasonVerified
+                ? t("icon_verified", "verified")
+                : undefined
           }
           variant={
             isBanned || isCommBanned
@@ -798,6 +950,10 @@ export function SharedIdentityEditor({
                     }
                     onChange={(newRole: string) => {
                       setEditRole(newRole);
+                      setConfirmDemotion(false);
+                      if (newRole === "citizen" && isMasonVerified) {
+                        setIsMasonVerified(false);
+                      }
                       setEditRoleScopes((prev) => sanitizeRoleScopesForRole(newRole, prev));
                     }}
                     isBlacklisted={isBanned}
@@ -817,6 +973,7 @@ export function SharedIdentityEditor({
                   checked={isMasonVerified}
                   onChange={(v: boolean) => {
                     setIsMasonVerified(v);
+                    setConfirmDemotion(false);
                     if (v) {
                       setEnableMasonLink(true);
                       if (!masonName.trim() && effectiveProfile?.username) {
@@ -828,6 +985,8 @@ export function SharedIdentityEditor({
                       if (editRole === "citizen") {
                         setEditRole("mason");
                       }
+                    } else if (editRole === "mason") {
+                      setEditRole("citizen");
                     }
                   }}
                   icon={
@@ -875,6 +1034,80 @@ export function SharedIdentityEditor({
             )}
           </div>
         </UniversalGroup>
+
+        {/* SECTION 1A: MANDATORY ROLE DEMOTION & REVOCATION SAFEGUARD */}
+        {isDemotion && (
+          <UniversalGroup
+            title={t(
+              "identity_demotion_safeguard_title",
+              "Demotion & Revocation Safeguard"
+            )}
+            icon={t("icon_gpp_maybe", "gpp_maybe")}
+            headerAction={
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_warning", "warning")}
+                </span>
+                <span className="text-[var(--warning)]">
+                  {demotionState.isRoleLowered && effectiveProfile
+                    ? `${t(
+                        `role_${String(effectiveProfile.role || "citizen").toLowerCase()}`,
+                        String(effectiveProfile.role || "citizen").toUpperCase()
+                      )} → ${t(
+                        `role_${String(projectedRole || "citizen").toLowerCase()}`,
+                        String(projectedRole || "citizen").toUpperCase()
+                      )}`
+                    : t("identity_privilege_revocation_chip", "Verification Revoked")}
+                </span>
+              </span>
+            }
+          >
+            <div className="flex flex-col gap-3.5 w-full">
+              <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_32%,transparent)] flex items-start gap-3 w-full">
+                <div className="w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] flex items-center justify-center shrink-0 text-[var(--warning)]">
+                  <span className="material-symbols-outlined !text-[18px]">
+                    {t("icon_policy", "policy")}
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                  {t(
+                    "identity_demotion_safeguard_desc",
+                    "Lowering an assigned role or revoking verified {Mason} clearance permanently logs to the Audit Ledger. Provide a clear reason and confirm below to unlock Commit."
+                  )}
+                </p>
+              </div>
+
+              <UniversalTextArea
+                label={t(
+                  "identity_demotion_reason_label",
+                  "Reason for Demotion / Revocation *"
+                )}
+                value={demotionReason}
+                onChange={setDemotionReason}
+                rows={3}
+                placeholder={t(
+                  "identity_demotion_reason_ph",
+                  "Document why this identity's role or verified {Mason} status is being lowered..."
+                )}
+              />
+
+              <SidePanelPillToggle
+                label={t(
+                  "identity_demotion_confirm_toggle",
+                  "Confirm Role Demotion & Privilege Revocation"
+                )}
+                checked={confirmDemotion}
+                onChange={setConfirmDemotion}
+                icon={
+                  confirmDemotion
+                    ? t("icon_verified_user", "verified_user")
+                    : t("icon_lock", "lock")
+                }
+                variant="danger"
+              />
+            </div>
+          </UniversalGroup>
+        )}
 
         {/* SECTION 1B: DOMAIN ROLE SCOPES (2-COLUMN CAPABILITY CARDS) */}
         {showRoleScopeGroup && scopeMetaOptions.length > 0 && (
@@ -1300,16 +1533,37 @@ export function IdentityMatrix({
     return matchesSearch && matchesRole && matchesStatus;
   };
 
+  const pendingKeeperApps = keeperApps.filter(
+    (app: any) =>
+      !["RESOLVED", "REJECTED", "DISMISSED"].includes(
+        String(app.status || "NEW").toUpperCase()
+      )
+  );
+
+  const overviewTabMeta = isKeepers
+    ? formatOverviewTabMeta({
+        issueCount: pendingKeeperApps.length + blacklistedProfiles.length,
+        fallbackNumber:
+          profiles.length + blacklistedProfiles.length + keeperApps.length,
+        hasDanger: blacklistedProfiles.length > 0,
+        t,
+      })
+    : formatOverviewTabMeta({
+        issueCount: blacklistedProfiles.length + unlinkedMasons.length,
+        fallbackNumber: allSpokeProfiles.length + masons.length,
+        hasDanger: blacklistedProfiles.length > 0,
+        t,
+      });
+
   // Keepers Core tabs vs Spoke Unified Identity & Masons tabs
   const tabs = isKeepers
     ? [
         {
           id: "overview",
           label: t("overview", "Overview"),
-          icon: t("icon_dashboard", "dashboard"),
-          number: String(
-            profiles.length + blacklistedProfiles.length + keeperApps.length
-          ),
+          icon: overviewTabMeta.icon,
+          number: overviewTabMeta.number,
+          colorClass: overviewTabMeta.colorClass,
         },
         {
           id: "citizen",
@@ -1336,8 +1590,9 @@ export function IdentityMatrix({
         {
           id: "overview",
           label: t("overview", "Overview"),
-          icon: t("icon_dashboard", "dashboard"),
-          number: String(allSpokeProfiles.length + masons.length),
+          icon: overviewTabMeta.icon,
+          number: overviewTabMeta.number,
+          colorClass: overviewTabMeta.colorClass,
           activeColor: "var(--accent)",
         },
         {
@@ -1843,12 +2098,84 @@ export function IdentityMatrix({
 
   const renderLanding = () => {
     if (isKeepers) {
+      const keepersAttention = [
+        ...pendingKeeperApps.map((app: any) => renderKeeperAppCard(app)),
+        ...blacklistedProfiles.map((p: any) => renderIdentityCard(p)),
+      ].slice(0, 3);
+
+      const keepersQuickActions: HubOverviewQuickAction[] = [
+        {
+          id: "keeper_apps",
+          icon: t("icon_verified_user", "verified_user"),
+          iconColorClass:
+            pendingKeeperApps.length > 0
+              ? "text-[var(--warning)]"
+              : "text-[var(--accent)]",
+          title: t("keepers_tab_keeper_apps", "Keeper Applications"),
+          subtitle: `${pendingKeeperApps.length} ${t("pending", "Pending")}`,
+          onClick: () => setActiveTab("keeper_apps"),
+        },
+        {
+          id: "keepers_staff",
+          icon: t("icon_admin_panel_settings", "admin_panel_settings"),
+          iconColorClass: "text-[var(--accent)]",
+          title: t("role_keeper", "KEEPER"),
+          subtitle: `${profiles.filter((p) => p.role === "keeper").length} ${t("status_active", "Active")}`,
+          onClick: () => {
+            setRoleFilter("ALL");
+            setStatusFilter("ALL");
+            setActiveTab("keeper");
+          },
+        },
+        {
+          id: "restricted_accounts",
+          icon: t("icon_gavel", "gavel"),
+          isAlert: blacklistedProfiles.length > 0,
+          iconColorClass: "text-[var(--danger)]",
+          title: t("identities_qa_restricted", "Restricted Accounts"),
+          subtitle: `${blacklistedProfiles.length} ${t("status_restricted", "Restricted")}`,
+          onClick: () => {
+            setRoleFilter("ALL");
+            setStatusFilter("restricted");
+            setActiveTab("citizen");
+          },
+        },
+        {
+          id: "all_citizens",
+          icon: t("icon_group", "group"),
+          iconColorClass: "text-[var(--accent)]",
+          title: t("identities_qa_all_citizens", "All {Citizens}"),
+          subtitle: `${allSpokeProfiles.length} ${t("term_citizens", "{Citizens}")}`,
+          onClick: () => {
+            setRoleFilter("ALL");
+            setStatusFilter("ALL");
+            setActiveTab("citizen");
+          },
+        },
+      ];
+
       return (
-        <HubOverviewLanding>
+        <HubOverviewLanding
+          needsAttention={keepersAttention}
+          needsAttentionSeverity={
+            blacklistedProfiles.length > 0 ? "danger" : "warning"
+          }
+          needsAttentionSubtitle={t(
+            "identities_keepers_attention_sub",
+            "Pending Foundry applications and restricted accounts requiring review."
+          )}
+          quickActions={keepersQuickActions}
+        >
           <HubOverviewSection
             icon={t("icon_verified_user", "verified_user")}
             iconColorClass="text-[var(--accent)]"
             title={t("keepers_tab_keeper_apps", "Foundry Applications")}
+            subtitle={t(
+              "keepers_apps_section_sub",
+              "Incoming applications for Core OS governance and moderation clearance."
+            )}
+            onJump={() => setActiveTab("keeper_apps")}
+            jumpTooltip={t("keepers_tab_keeper_apps", "Foundry Applications")}
             badgeCount={keeperApps.length}
             isEmpty={keeperApps.length === 0}
             emptyIcon={t("icon_verified_user", "verified_user")}
@@ -1857,18 +2184,28 @@ export function IdentityMatrix({
               "No Sanctuary Foundry Applications Yet"
             )}
           >
-            {keeperApps.slice(0, 6).map((app: any) => renderKeeperAppCard(app))}
+            {keeperApps.slice(0, 3).map((app: any) => renderKeeperAppCard(app))}
           </HubOverviewSection>
 
           <HubOverviewSection
             icon={t("icon_group", "group")}
             iconColorClass="text-[var(--accent)]"
             title={t("identities_active_title", "Recent / Active {Citizens}")}
+            subtitle={t(
+              "identities_active_section_sub",
+              "Registered {citizen} accounts and active Core OS Keepers."
+            )}
+            onJump={() => {
+              setRoleFilter("ALL");
+              setStatusFilter("ALL");
+              setActiveTab("citizen");
+            }}
+            jumpTooltip={t("term_citizens", "{Citizens}")}
             isEmpty={profiles.length === 0}
-            emptyIcon={t("ui_icon_person_off", "person_off")}
+            emptyIcon={t("icon_person_off", "person_off")}
             emptyTitle={t("no_profiles", "No active profiles")}
           >
-            {profiles.slice(0, 6).map((p: any) => renderIdentityCard(p))}
+            {profiles.slice(0, 3).map((p: any) => renderIdentityCard(p))}
           </HubOverviewSection>
 
           <HubOverviewSection
@@ -1878,11 +2215,21 @@ export function IdentityMatrix({
               "banned_identities",
               "Restricted / Blacklisted ({count})"
             ).replace("{count}", blacklistedProfiles.length.toString())}
+            subtitle={t(
+              "identities_restricted_section_sub",
+              "Accounts with active network upload bans or global enforcement locks."
+            )}
+            onJump={() => {
+              setRoleFilter("ALL");
+              setStatusFilter("restricted");
+              setActiveTab("citizen");
+            }}
+            jumpTooltip={t("identities_qa_restricted", "Restricted Accounts")}
             isEmpty={blacklistedProfiles.length === 0}
             emptyIcon={t("icon_verified_user", "verified_user")}
             emptyTitle={t("no_issues", "No restricted identities")}
           >
-            {blacklistedProfiles.slice(0, 6).map((p: any) => renderIdentityCard(p))}
+            {blacklistedProfiles.slice(0, 3).map((p: any) => renderIdentityCard(p))}
           </HubOverviewSection>
         </HubOverviewLanding>
       );
@@ -1911,39 +2258,115 @@ export function IdentityMatrix({
       />
     );
 
-    const recentCards = [
-      ...verifiedMasons.slice(0, 2).map((m: any) => renderMasonCard(m)),
-      ...profiles.slice(0, 2).map((p: any) => renderIdentityCard(p)),
+    const spokeAttentionCards = [
+      ...blacklistedProfiles.map((p: any) => renderIdentityCard(p)),
+      ...unlinkedMasons.map((m: any) => renderMasonCard(m)),
     ].slice(0, 3);
 
-    const anomalyCards = [
-      ...blacklistedProfiles.slice(0, 3).map((p: any) => renderIdentityCard(p)),
-      ...unlinkedMasons.slice(0, 3).map((m: any) => renderMasonCard(m)),
+    const spokeQuickActions: HubOverviewQuickAction[] = [
+      {
+        id: "link_mason",
+        icon: t("icon_person_add", "person_add"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("btn_link_new_mason", "+ Link {Mason}"),
+        subtitle: t(
+          "linker_subtitle",
+          "Verify {Masons} and link to {Citizen} profiles."
+        ),
+        onClick: handleOpenCreateMason,
+      },
+      {
+        id: "verified_masons",
+        icon: t("icon_verified", "verified"),
+        iconColorClass: "text-[var(--success)]",
+        title: t("verified_masons_tab", "Verified {Masons}"),
+        subtitle: `${verifiedMasons.length} ${t("verified", "Verified")}`,
+        onClick: () => {
+          setRoleFilter("ALL");
+          setStatusFilter("ALL");
+          setActiveTab("verified_masons");
+        },
+      },
+      {
+        id: "restricted_accounts",
+        icon: t("icon_gavel", "gavel"),
+        isAlert: blacklistedProfiles.length > 0,
+        iconColorClass: "text-[var(--danger)]",
+        title: t("identities_qa_restricted", "Restricted Accounts"),
+        subtitle: `${blacklistedProfiles.length} ${t("status_restricted", "Restricted")}`,
+        onClick: () => {
+          setRoleFilter("ALL");
+          setStatusFilter("restricted");
+          setActiveTab("citizens");
+        },
+      },
+      {
+        id: "all_citizens",
+        icon: t("icon_group", "group"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("identities_qa_all_citizens", "All {Citizens}"),
+        subtitle: `${allSpokeProfiles.length} ${t("term_citizens", "{Citizens}")}`,
+        onClick: () => {
+          setRoleFilter("ALL");
+          setStatusFilter("ALL");
+          setActiveTab("citizens");
+        },
+      },
     ];
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={spokeAttentionCards}
+        needsAttentionSeverity={
+          blacklistedProfiles.length > 0 ? "danger" : "warning"
+        }
+        needsAttentionSubtitle={t(
+          "identities_spoke_attention_sub",
+          "Restricted {citizen} accounts and unlinked {Mason} records awaiting verification."
+        )}
+        quickActions={spokeQuickActions}
+      >
         <HubOverviewSection
-          icon={t("icon_schedule", "schedule")}
-          iconColorClass="text-[var(--accent)]"
-          title={t("overview_recent", "Recent")}
-          badgeCount={profiles.length + verifiedMasons.length}
+          icon={t("icon_verified", "verified")}
+          iconColorClass="text-[var(--success)]"
+          title={t("verified_masons_tab", "Verified {Masons}")}
+          subtitle={t(
+            "identities_verified_masons_sub",
+            "Authenticated creator profiles linked to verified {citizen} accounts."
+          )}
+          onJump={() => {
+            setRoleFilter("ALL");
+            setStatusFilter("ALL");
+            setActiveTab("verified_masons");
+          }}
+          jumpTooltip={t("verified_masons_tab", "Verified {Masons}")}
+          badgeCount={verifiedMasons.length}
           isEmpty={false}
         >
           {renderLinkMasonLeadCard()}
-          {recentCards}
+          {verifiedMasons.slice(0, 2).map((m: any) => renderMasonCard(m))}
         </HubOverviewSection>
 
         <HubOverviewSection
-          icon={t("icon_warning", "warning")}
-          iconColorClass="text-[var(--warning)]"
-          title={t("overview_anomalies", "Anomalies")}
-          badgeCount={blacklistedProfiles.length + unlinkedMasons.length}
-          isEmpty={anomalyCards.length === 0}
-          emptyIcon={t("icon_verified_user", "verified_user")}
-          emptyTitle={t("no_issues", "No anomalies detected")}
+          icon={t("icon_group", "group")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("identities_active_title", "Recent / Active {Citizens}")}
+          subtitle={t(
+            "identities_citizens_section_sub",
+            "Active {citizen} profiles, clearance roles, and community staff."
+          )}
+          onJump={() => {
+            setRoleFilter("ALL");
+            setStatusFilter("ALL");
+            setActiveTab("citizens");
+          }}
+          jumpTooltip={t("term_citizens", "{Citizens}")}
+          badgeCount={profiles.length}
+          isEmpty={profiles.length === 0}
+          emptyIcon={t("icon_person_off", "person_off")}
+          emptyTitle={t("no_profiles", "No active profiles")}
         >
-          {anomalyCards}
+          {profiles.slice(0, 3).map((p: any) => renderIdentityCard(p))}
         </HubOverviewSection>
       </HubOverviewLanding>
     );

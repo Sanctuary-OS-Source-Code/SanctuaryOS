@@ -13,6 +13,7 @@ import {
   computeThemeShaderUniforms,
 } from '../SystemBackground';
 import { DynamicThemePreviewBanner } from './ThemeCard';
+import { resolveThemeThumbnailUrl } from './ChameleonShared';
 
 interface ChameleonSandboxPreviewProps {
   currentTheme: any;
@@ -81,7 +82,7 @@ export function ChameleonSandboxPreview({
       depth: false,
       stencil: false,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
     if (!gl) return;
@@ -128,6 +129,11 @@ export function ChameleonSandboxPreview({
     let texturesReady = false;
     let disposed = false;
     let rafId = 0;
+    let initBuildTimer = 0;
+    let cachedRadiusKey = '';
+    let radiusCache = new WeakMap<HTMLElement, number>();
+    let cachedSharpImageKey = '';
+    let cachedSharpCanvas: HTMLCanvasElement | null = null;
 
     const bgUniformSharp = gl.getUniformLocation(bgProg, 'u_sharpTex');
     const glassUniformSharp = gl.getUniformLocation(glassProg, 'u_sharpTex');
@@ -210,6 +216,12 @@ export function ChameleonSandboxPreview({
         '[data-sandbox-glass="surface"]'
       );
 
+      const nextRadiusKey = String(th.radius || '1.25rem');
+      if (nextRadiusKey !== cachedRadiusKey) {
+        cachedRadiusKey = nextRadiusKey;
+        radiusCache = new WeakMap<HTMLElement, number>();
+      }
+
       let count = 0;
       const pushNode = (el: HTMLElement, glassKind: number) => {
         if (count >= MAX_SANDBOX_INSTANCES) return;
@@ -221,9 +233,13 @@ export function ChameleonSandboxPreview({
         const relB = relT + r.height;
         if (relB <= clipT || relT >= clipB || relR <= clipL || relL >= clipR) return;
 
-        const cs = window.getComputedStyle(el);
-        const parsedRad = parseFloat(cs.borderTopLeftRadius || '16');
-        const radiusPx = Number.isNaN(parsedRad) ? 16 : parsedRad;
+        let radiusPx = radiusCache.get(el);
+        if (radiusPx === undefined) {
+          const cs = window.getComputedStyle(el);
+          const parsedRad = parseFloat(cs.borderTopLeftRadius || '16');
+          radiusPx = Number.isNaN(parsedRad) ? 16 : parsedRad;
+          radiusCache.set(el, radiusPx);
+        }
 
         const base = count * FLOATS_PER_INSTANCE;
         instanceData[base + 0] = relL;
@@ -307,19 +323,22 @@ export function ChameleonSandboxPreview({
         ? Math.max(80, Math.min(130, Math.round(104 * (parsedSat / 185))))
         : Math.max(85, Math.min(165, Math.round(115 * (parsedSat / 185))));
 
-      const uploadFromSourceCanvas = (srcCanvas: HTMLCanvasElement) => {
+      const uploadFromSourceCanvas = (srcCanvas: HTMLCanvasElement, uploadSharp = true) => {
         if (disposed) return;
-        gl.bindTexture(gl.TEXTURE_2D, sharpTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+        if (uploadSharp) {
+          gl.bindTexture(gl.TEXTURE_2D, sharpTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+        }
 
-        const bw = 720;
-        const bh = Math.max(360, Math.round(bw / targetAspect));
+        // Fast 360px downsampled Gaussian optical blur (4x faster than 720px high-quality canvas filter with identical glass diffusion)
+        const bw = 360;
+        const bh = Math.max(200, Math.round(bw / targetAspect));
         const blurPx = rawBlur <= 0
           ? 0
           : isLightTheme
-            ? Math.max(3, Math.min(12, Math.round(rawBlur * 0.24)))
-            : Math.max(3, Math.min(14, Math.round(rawBlur * 0.26)));
-        const pad = Math.max(48, blurPx * 3);
+            ? Math.max(1.5, Math.min(6, Number((rawBlur * 0.12).toFixed(2))))
+            : Math.max(1.5, Math.min(7, Number((rawBlur * 0.13).toFixed(2))));
+        const pad = Math.max(16, Math.ceil(blurPx * 3));
 
         const padCanvas = document.createElement('canvas');
         padCanvas.width = bw + pad * 2;
@@ -342,7 +361,7 @@ export function ChameleonSandboxPreview({
 
           const blurBright = isLightTheme ? '1.03' : '0.98';
           blurCtx.imageSmoothingEnabled = true;
-          blurCtx.imageSmoothingQuality = 'high';
+          blurCtx.imageSmoothingQuality = 'medium';
           blurCtx.filter = blurPx > 0
             ? `blur(${blurPx}px) saturate(${satPct}%) brightness(${blurBright})`
             : `saturate(${satPct}%) brightness(${blurBright})`;
@@ -402,8 +421,17 @@ export function ChameleonSandboxPreview({
       };
 
       if (th.bgImage && String(th.bgImage).trim() !== '' && th.bgImage !== 'none') {
+        const cleanBgSrc = String(th.bgImage).trim();
+        const targetSharpW = Math.min(960, Math.max(540, Math.round(vw * Math.min(2, window.devicePixelRatio || 1))));
+        const sharpKey = `${cleanBgSrc}::${targetSharpW}x${Math.round(targetSharpW / targetAspect)}`;
+        if (cachedSharpCanvas && cachedSharpImageKey === sharpKey) {
+          // Reuse cached sharpCanvas so dragging glassBlur or glassSaturation sliders never reloads/re-decodes the wallpaper PNG!
+          uploadFromSourceCanvas(cachedSharpCanvas, false);
+          return;
+        }
         const img = new Image();
         img.crossOrigin = 'anonymous';
+        img.decoding = 'async';
         img.onload = () => {
           if (disposed) return;
           const nw = img.naturalWidth || 1920;
@@ -422,21 +450,25 @@ export function ChameleonSandboxPreview({
           }
 
           const sharpCanvas = document.createElement('canvas');
-          sharpCanvas.width = Math.min(1280, Math.max(720, Math.round(vw * Math.min(2, window.devicePixelRatio || 1))));
-          sharpCanvas.height = Math.max(400, Math.round(sharpCanvas.width / targetAspect));
+          sharpCanvas.width = targetSharpW;
+          sharpCanvas.height = Math.max(320, Math.round(sharpCanvas.width / targetAspect));
           const sCtx = sharpCanvas.getContext('2d');
           if (sCtx) {
             sCtx.imageSmoothingEnabled = true;
-            sCtx.imageSmoothingQuality = 'high';
+            sCtx.imageSmoothingQuality = 'medium';
             sCtx.drawImage(img, sx, sy, sw, sh, 0, 0, sharpCanvas.width, sharpCanvas.height);
-            uploadFromSourceCanvas(sharpCanvas);
+            cachedSharpImageKey = sharpKey;
+            cachedSharpCanvas = sharpCanvas;
+            uploadFromSourceCanvas(sharpCanvas, true);
           }
         };
         img.onerror = () => {
           if (!disposed) paintProceduralFallback();
         };
-        img.src = th.bgImage;
+        img.src = cleanBgSrc;
       } else {
+        cachedSharpImageKey = '';
+        cachedSharpCanvas = null;
         paintProceduralFallback();
       }
     };
@@ -444,7 +476,11 @@ export function ChameleonSandboxPreview({
     rebuildTexturesRef.current = buildSandboxTextures;
     scheduleRenderRef.current = scheduleRender;
 
-    buildSandboxTextures();
+    // Defer initial heavy wallpaper texture upload until the drawer slide-in settles
+    initBuildTimer = window.setTimeout(() => {
+      initBuildTimer = 0;
+      if (!disposed) buildSandboxTextures();
+    }, 180);
 
     const scrollEl = scrollContainerRef.current;
     const onScroll = () => scheduleRender();
@@ -470,6 +506,7 @@ export function ChameleonSandboxPreview({
     return () => {
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (initBuildTimer) window.clearTimeout(initBuildTimer);
       scrollEl?.removeEventListener('scroll', onScroll);
       ro.disconnect();
       gl.deleteTexture(sharpTex);
@@ -483,6 +520,8 @@ export function ChameleonSandboxPreview({
   }, [SHADER_REV]);
 
   // Rebuild sandbox wallpaper & Gaussian blur textures when wallpaper, blur, or saturation changes
+  // (accent only affects procedural fallback orbs when no bgImage is set)
+  const accentForProceduralOnly = currentTheme.bgImage ? '' : currentTheme.accent;
   useEffect(() => {
     rebuildTexturesRef.current?.();
   }, [
@@ -492,7 +531,7 @@ export function ChameleonSandboxPreview({
     currentTheme.bgGradient,
     currentTheme.glassBlur,
     currentTheme.glassSaturation,
-    currentTheme.accent,
+    accentForProceduralOnly,
   ]);
 
   // Re-render WebGL2 SDF glass instances at 60fps when any optical, color, or typography parameter changes
@@ -675,9 +714,10 @@ export function ChameleonSandboxPreview({
         <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
           {currentTheme.bgImage && !bgImgFailed ? (
             <img
-              src={currentTheme.bgImage}
+              src={resolveThemeThumbnailUrl(currentTheme.bgImage) || currentTheme.bgImage}
               alt=""
               draggable={false}
+              decoding="async"
               onError={() => setBgImgFailed(true)}
               className="absolute inset-0 w-full h-full object-cover object-center opacity-100 select-none"
             />

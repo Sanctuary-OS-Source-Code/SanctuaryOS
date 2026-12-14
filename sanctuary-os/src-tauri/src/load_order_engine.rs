@@ -35,8 +35,11 @@ pub struct OrderedDeployEntry {
     pub deployed_path: Option<PathBuf>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub const TES4_FLAG_ESM: u32 = 0x0001;
+#[allow(dead_code)]
 pub const TES4_FLAG_LIGHT: u32 = 0x0200;
+#[allow(dead_code)]
 pub const TES4_FLAG_MEDIUM: u32 = 0x0800;
 
 fn xml_escape(raw: &str) -> String {
@@ -133,6 +136,7 @@ fn extract_lsx_attribute_value(xml: &str, attr_id: &str) -> Option<String> {
     None
 }
 
+#[cfg(test)]
 fn extract_tes_masters_and_author(bytes: &[u8]) -> (Vec<String>, Option<String>, u32) {
     extract_tes_masters_and_author_with_hint(bytes, false)
 }

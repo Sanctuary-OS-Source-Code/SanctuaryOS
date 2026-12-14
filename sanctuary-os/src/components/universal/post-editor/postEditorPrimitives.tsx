@@ -8,7 +8,14 @@ import {
   DashboardStatTile,
   SidePanelFilterBar,
 } from "../../../shared-components/layout";
-import { ParsedReleaseSection } from "../../release-notes/releaseMarkdownParser";
+import {
+  ParsedReleaseSubItem,
+  ParsedVisualPostDoc,
+  VisualBlockVariant,
+  POST_BUILDER_COMMENT_PREFIX,
+  computePostBuilderBodySig,
+  stripPostBuilderComment,
+} from "../../release-notes/releaseMarkdownParser";
 
 
 export function AutoResizeTextarea({
@@ -86,12 +93,13 @@ export interface LinkedAssetItem {
 
 export function extractLinkedAssetsFromMarkdown(markdown: string): LinkedAssetItem[] {
   if (!markdown) return [];
+  const cleanSource = stripPostBuilderComment(markdown);
   const regex =
     /(?:\\?\[ICON:[a-zA-Z0-9_-]+\\?\]\s*)?\\?\[((?:\\?\[ICON:[a-zA-Z0-9_-]+\\?\]|[^\]])+?)\\?\]\(asset:\/\/([a-zA-Z0-9_-]+)\/([^)]+)\)/gi;
   const items: LinkedAssetItem[] = [];
   const seen = new Set<string>();
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(markdown)) !== null) {
+  while ((match = regex.exec(cleanSource)) !== null) {
     const rawLabel = match[1] || "";
     const cleanedLabel = rawLabel
       .replace(/\\?\[ICON:[a-zA-Z0-9_-]+\\?\]/gi, "")
@@ -119,14 +127,62 @@ export function extractLinkedAssetsFromMarkdown(markdown: string): LinkedAssetIt
   return items;
 }
 
+function variantDefaultIcon(variant?: VisualBlockVariant): string {
+  if (variant === "danger") return "[ICON:gpp_maybe] ";
+  if (variant === "warning") return "[ICON:warning] ";
+  if (variant === "tip") return "[ICON:tips_and_updates] ";
+  if (variant === "info") return "[ICON:info] ";
+  return "";
+}
+
+function serializeSubItemLines(
+  sub: ParsedReleaseSubItem,
+  indentSpaces: number,
+  outLines: string[],
+  outTrailingBlocks: string[]
+) {
+  const pad = " ".repeat(indentSpaces);
+  const sTitle = (sub.title || "").trim();
+  const sIconPrefix = sub.icon
+    ? `[ICON:${sub.icon}] `
+    : variantDefaultIcon(sub.variant);
+  const sBody = (sub.body || "")
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+
+  if (sTitle && sBody) {
+    outLines.push(`${pad}- **${sIconPrefix}${sTitle}:** ${sBody}`);
+  } else if (sTitle) {
+    outLines.push(`${pad}- **${sIconPrefix}${sTitle}:**`);
+  } else if (sBody) {
+    outLines.push(`${pad}- ${sIconPrefix}${sBody}`);
+  }
+
+  const cleanSteps = (sub.steps || []).map((st) => st.trim()).filter(Boolean);
+  for (const step of cleanSteps) {
+    outLines.push(`${pad}  - ${step}`);
+  }
+
+  if (sub.subItems && sub.subItems.length > 0) {
+    for (const child of sub.subItems) {
+      serializeSubItemLines(
+        child,
+        indentSpaces + 2,
+        outLines,
+        outTrailingBlocks
+      );
+    }
+  }
+
+  if (sub.codeBlock && sub.codeBlock.trim()) {
+    outTrailingBlocks.push(`\`\`\`\n${sub.codeBlock.trim()}\n\`\`\``);
+  }
+}
+
 export function serializeReleaseSectionsToMarkdown(
-  doc: {
-    introTitle: string;
-    introIcon?: string;
-    intro: string;
-    introImages?: string[];
-    sections: ParsedReleaseSection[];
-  },
+  doc: ParsedVisualPostDoc,
   existingMarkdown?: string
 ): string {
   const parts: string[] = [];
@@ -159,6 +215,7 @@ export function serializeReleaseSectionsToMarkdown(
       (c) =>
         Boolean(c.title?.trim()) ||
         Boolean(c.icon) ||
+        Boolean(c.steps && c.steps.some((st) => st.trim())) ||
         Boolean(c.subItems && c.subItems.length > 0)
     );
 
@@ -168,9 +225,14 @@ export function serializeReleaseSectionsToMarkdown(
         codeBlocks.push(`\`\`\`\n${card.codeBlock.trim()}\n\`\`\``);
       }
       const cardTitle = (card.title || "").trim();
-      const cardIconPrefix = card.icon ? `[ICON:${card.icon}] ` : "";
+      const cardIconPrefix = card.icon
+        ? `[ICON:${card.icon}] `
+        : variantDefaultIcon(card.variant);
       const cleanParagraphs = (card.paragraphs || [])
         .map((p) => p.trim())
+        .filter(Boolean);
+      const cleanSteps = (card.steps || [])
+        .map((st) => st.trim())
         .filter(Boolean);
       const hasSubs = Boolean(card.subItems && card.subItems.length > 0);
 
@@ -179,6 +241,8 @@ export function serializeReleaseSectionsToMarkdown(
       if (
         !cardTitle &&
         !card.icon &&
+        (!card.variant || card.variant === "default") &&
+        cleanSteps.length === 0 &&
         !hasSubs &&
         cleanParagraphs.length > 0 &&
         ((hasStructuredCards && cIdx > 0) || cleanParagraphs.length > 1)
@@ -187,27 +251,31 @@ export function serializeReleaseSectionsToMarkdown(
         continue;
       }
 
-      const cardBody = cleanParagraphs.join(" ");
+      const cardBody = cleanParagraphs
+        .map((p) =>
+          p
+            .split(/\n+/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .join(" ")
+        )
+        .join(" ");
 
       if (cardTitle && cardBody) {
         bulletLines.push(`- **${cardIconPrefix}${cardTitle}:** ${cardBody}`);
       } else if (cardTitle) {
         bulletLines.push(`- **${cardIconPrefix}${cardTitle}:**`);
       } else if (cardBody) {
-        bulletLines.push(`- ${cardBody}`);
+        bulletLines.push(`- ${cardIconPrefix}${cardBody}`);
+      }
+
+      for (const step of cleanSteps) {
+        bulletLines.push(`  - ${step}`);
       }
 
       if (card.subItems && card.subItems.length > 0) {
         for (const sub of card.subItems) {
-          const sTitle = (sub.title || "").trim();
-          const sBody = (sub.body || "").trim();
-          if (sTitle && sBody) {
-            bulletLines.push(`  - **${sTitle}:** ${sBody}`);
-          } else if (sTitle) {
-            bulletLines.push(`  - **${sTitle}**`);
-          } else if (sBody) {
-            bulletLines.push(`  - ${sBody}`);
-          }
+          serializeSubItemLines(sub, 2, bulletLines, codeBlocks);
         }
       }
     }
@@ -232,25 +300,50 @@ export function serializeReleaseSectionsToMarkdown(
 
   // Preserve any linked asset:// tags at the end of the markdown
   if (existingMarkdown) {
-    const linked = extractLinkedAssetsFromMarkdown(existingMarkdown);
+    const linked = extractLinkedAssetsFromMarkdown(
+      stripPostBuilderComment(existingMarkdown)
+    );
     if (linked.length > 0) {
       parts.push(linked.map((a) => a.rawTag).join("\n"));
     }
   }
 
-  return parts.join("\n\n").trim();
+  const cleanMarkdown = parts.join("\n\n").trim();
+  if (!cleanMarkdown) {
+    return "";
+  }
+
+  const _bodySig = computePostBuilderBodySig(cleanMarkdown);
+  const encodedJson = JSON.stringify({
+    v: 2,
+    _bodySig,
+    doc,
+  }).replace(/--!?>/g, "--\\u003e");
+
+  return `${cleanMarkdown}\n\n${POST_BUILDER_COMMENT_PREFIX} ${encodedJson} -->`;
 }
 
 export function PostEditorModeTiles({
   mode,
   onModeChange,
+  isPreviewActive = false,
+  onTogglePreview,
 }: {
   mode: PostEditorMode;
   onModeChange: (m: PostEditorMode) => void;
+  isPreviewActive?: boolean;
+  onTogglePreview?: () => void;
 }) {
   const { t } = useLexicon();
+  const hasPreviewTile = Boolean(onTogglePreview);
   return (
-    <SidePanelFilterBar className="grid-cols-3 gap-3">
+    <SidePanelFilterBar
+      className={
+        hasPreviewTile
+          ? "grid-cols-2 sm:grid-cols-4 gap-3"
+          : "grid-cols-3 gap-3"
+      }
+    >
       <DashboardStatTile
         variant="filter"
         className="!w-full"
@@ -258,7 +351,7 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("tab_visual", "Visual")}
         colorClass="text-[var(--accent)]"
-        isActive={mode === "visual"}
+        isActive={!isPreviewActive && mode === "visual"}
         onClick={() => onModeChange("visual")}
       />
       <DashboardStatTile
@@ -268,7 +361,7 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("editor", "Editor")}
         colorClass="text-[var(--accent)]"
-        isActive={mode === "wysiwyg"}
+        isActive={!isPreviewActive && mode === "wysiwyg"}
         onClick={() => onModeChange("wysiwyg")}
       />
       <DashboardStatTile
@@ -278,9 +371,21 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("tab_raw", "Raw")}
         colorClass="text-[var(--accent)]"
-        isActive={mode === "markdown"}
+        isActive={!isPreviewActive && mode === "markdown"}
         onClick={() => onModeChange("markdown")}
       />
+      {hasPreviewTile && (
+        <DashboardStatTile
+          variant="filter"
+          className="!w-full"
+          icon={t("icon_visibility", "visibility")}
+          label={t("btn_view", "View")}
+          number={t("preview", "Preview")}
+          colorClass="text-[var(--accent)]"
+          isActive={isPreviewActive}
+          onClick={() => onTogglePreview?.()}
+        />
+      )}
     </SidePanelFilterBar>
   );
 }

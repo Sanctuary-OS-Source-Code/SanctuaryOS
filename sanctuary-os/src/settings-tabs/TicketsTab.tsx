@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { useLexicon } from '../LexiconContext';
-import { TabContainer } from './shared';
-import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
+import {
+  TabContainer,
+  SettingsBannerOverlay,
+  SettingsTelemetryBanner,
+} from './shared';
+import { UniversalCard } from '../components/universal/UniversalCard';
+import { PanelHeaderButton, PanelHeaderGroup } from '../shared';
 import CitizenTickets from '../views/CitizenTickets';
 import CitizenTicketsSidePanel from '../side-panels/CitizenTicketsSidePanel';
 import TicketDossierSidePanel from '../side-panels/TicketDossierSidePanel';
@@ -27,11 +32,13 @@ export default function TicketsTab({
   const activeGameSchema = useStore((state) => state.activeGameSchema);
   const availableWorkspaces = useStore((state) => state.workspaces);
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
+  const [hasDossierMounted, setHasDossierMounted] = useState(false);
   const [spokeTicketCount, setSpokeTicketCount] = useState<number>(0);
   const [coreTicketCount, setCoreTicketCount] = useState<number>(0);
   const [allTicketsDrawerScope, setAllTicketsDrawerScope] = useState<'spoke' | 'core' | null>(
     null
   );
+  const [hasAllTicketsMounted, setHasAllTicketsMounted] = useState(false);
 
   const isWebHub = !isDesktop() && isRootDomain();
   const hasLoadedSpoke = Boolean(
@@ -67,6 +74,11 @@ export default function TicketsTab({
     );
   };
 
+  const openAllTicketsDrawer = (scope: 'spoke' | 'core') => {
+    setHasAllTicketsMounted(true);
+    setAllTicketsDrawerScope(scope);
+  };
+
   const isExternalAirgap = isStandaloneOrExternalActive();
   const showSpokeSection =
     hasLoadedSpoke && (scopeFilter === 'all' || scopeFilter === 'spoke');
@@ -74,50 +86,84 @@ export default function TicketsTab({
     !isExternalAirgap && (!hasLoadedSpoke || scopeFilter === 'all' || scopeFilter === 'core');
 
   const spokeLeadCard = (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      icon={t('icon_local_activity', 'local_activity')}
-      badgeIcon={t('icon_confirmation_number', 'confirmation_number')}
-      badgeLabel={`${spokeTicketCount} • ${t('support_tickets', 'Support Tickets')}`}
-      overline={activeSpokeName}
+    <UniversalCard
       title={t('spoke_support_lead_title', 'Community Support Desk')}
-      description={t(
+      subtitle={t(
         'spoke_support_lead_desc',
         'Submit a community ticket for {mod} troubleshooting, catalog mismatches, or reports, or inspect your full ticket history.'
       )}
-      actionLabel={t('auto_create', 'Create')}
-      actionIcon={t('icon_add', 'add')}
-      onAction={handleOpenSpokeTicket}
-      secondaryActionLabel={t('view_all', 'View All')}
-      secondaryActionIcon={t('icon_inbox', 'inbox')}
-      onSecondaryAction={() => setAllTicketsDrawerScope('spoke')}
+      onClick={handleOpenSpokeTicket}
+      customIcon={
+        <SettingsTelemetryBanner
+          icon={t('icon_local_activity', 'local_activity')}
+          tone="accent"
+          tileValue={`${spokeTicketCount}`}
+          rows={[
+            {
+              label: t('scope_workspace', 'Workspace'),
+              value: activeSpokeName,
+              tone: 'accent',
+            },
+            {
+              label: t('support_tickets', 'Support Tickets'),
+              value: `${spokeTicketCount}`,
+              mono: true,
+            },
+          ]}
+        />
+      }
+      imageOverlay={
+        <SettingsBannerOverlay
+          tone="accent"
+          statusIcon={t('icon_add', 'add')}
+          statusLabel={t('auto_create', 'Create')}
+          actionIcon={t('icon_inbox', 'inbox')}
+          actionTooltip={t('view_all', 'View All')}
+          secondaryAction={true}
+          onActionClick={() => openAllTicketsDrawer('spoke')}
+        />
+      }
     />
   );
 
   const coreLeadCard = (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      icon={t('icon_support_agent', 'support_agent')}
-      badgeIcon={t('icon_receipt_long', 'receipt_long')}
-      badgeLabel={`${coreTicketCount} • ${t('support_tickets', 'Support Tickets')}`}
-      overline={t('keepers_title', 'Keepers Core')}
+    <UniversalCard
       title={t('core_support_lead_title', 'Platform Support & Bug Reports')}
-      description={t(
+      subtitle={t(
         'core_support_lead_desc',
         'Report a Sanctuary OS platform bug directly to Keepers Core, or open the ticket archive to view all past submissions.'
       )}
-      actionLabel={t('auto_create', 'Create')}
-      actionIcon={t('icon_add', 'add')}
-      onAction={handleOpenCoreTicket}
-      secondaryActionLabel={t('view_all', 'View All')}
-      secondaryActionIcon={t('icon_inbox', 'inbox')}
-      onSecondaryAction={() => setAllTicketsDrawerScope('core')}
+      onClick={handleOpenCoreTicket}
+      customIcon={
+        <SettingsTelemetryBanner
+          icon={t('icon_support_agent', 'support_agent')}
+          tone="accent"
+          tileValue={`${coreTicketCount}`}
+          rows={[
+            {
+              label: t('scope', 'Desk'),
+              value: t('os_label', 'Core OS'),
+              tone: 'accent',
+            },
+            {
+              label: t('support_tickets', 'Support Tickets'),
+              value: `${coreTicketCount}`,
+              mono: true,
+            },
+          ]}
+        />
+      }
+      imageOverlay={
+        <SettingsBannerOverlay
+          tone="accent"
+          statusIcon={t('icon_add', 'add')}
+          statusLabel={t('auto_create', 'Create')}
+          actionIcon={t('icon_inbox', 'inbox')}
+          actionTooltip={t('view_all', 'View All')}
+          secondaryAction={true}
+          onActionClick={() => openAllTicketsDrawer('core')}
+        />
+      }
     />
   );
 
@@ -127,6 +173,20 @@ export default function TicketsTab({
         <TabContainer
           title={`${activeSpokeName} • ${t('support_tickets', 'Support Tickets')}`}
           icon={t('icon_local_activity', 'local_activity')}
+          actions={
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_add', 'add')}
+                tooltip={t('auto_create', 'Create')}
+                onClick={handleOpenSpokeTicket}
+              />
+              <PanelHeaderButton
+                icon={t('icon_inbox', 'inbox')}
+                tooltip={t('view_all', 'View All')}
+                onClick={() => openAllTicketsDrawer('spoke')}
+              />
+            </PanelHeaderGroup>
+          }
         >
           <CitizenTickets
             key={`spoke_tickets_${activeWorkspaceId}`}
@@ -140,9 +200,10 @@ export default function TicketsTab({
             onCountChange={setSpokeTicketCount}
             externalSearch={searchQuery}
             externalFilter={ticketStatusFilter}
-            onSelectTicket={(tk) =>
-              setSelectedTicket({ ...tk, table_name: 'sanctuary_tickets' })
-            }
+            onSelectTicket={(tk) => {
+              setHasDossierMounted(true);
+              setSelectedTicket({ ...tk, table_name: 'sanctuary_tickets' });
+            }}
             onOpenNewTicket={handleOpenSpokeTicket}
           />
         </TabContainer>
@@ -152,6 +213,20 @@ export default function TicketsTab({
         <TabContainer
           title={t('landing_feedback_my_tickets_btn', 'My Platform Tickets & Feedback')}
           icon={t('icon_receipt_long', 'receipt_long')}
+          actions={
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_add', 'add')}
+                tooltip={t('auto_create', 'Create')}
+                onClick={handleOpenCoreTicket}
+              />
+              <PanelHeaderButton
+                icon={t('icon_inbox', 'inbox')}
+                tooltip={t('view_all', 'View All')}
+                onClick={() => openAllTicketsDrawer('core')}
+              />
+            </PanelHeaderGroup>
+          }
         >
           <CitizenTickets
             key="core_tickets"
@@ -164,37 +239,42 @@ export default function TicketsTab({
             onCountChange={setCoreTicketCount}
             externalSearch={searchQuery}
             externalFilter={ticketStatusFilter}
-            onSelectTicket={(tk) =>
-              setSelectedTicket({ ...tk, table_name: 'keeper_tickets' })
-            }
+            onSelectTicket={(tk) => {
+              setHasDossierMounted(true);
+              setSelectedTicket({ ...tk, table_name: 'keeper_tickets' });
+            }}
             onOpenNewTicket={handleOpenCoreTicket}
           />
         </TabContainer>
       )}
 
-      <CitizenTicketsSidePanel
-        isOpen={allTicketsDrawerScope !== null}
-        onClose={() => setAllTicketsDrawerScope(null)}
-        userId={userId}
-        initialScope={allTicketsDrawerScope || 'spoke'}
-        hideRegistryLink={true}
-      />
+      {(hasAllTicketsMounted || allTicketsDrawerScope !== null) && (
+        <CitizenTicketsSidePanel
+          isOpen={allTicketsDrawerScope !== null}
+          onClose={() => setAllTicketsDrawerScope(null)}
+          userId={userId}
+          initialScope={allTicketsDrawerScope || 'spoke'}
+          hideRegistryLink={true}
+        />
+      )}
 
-      <TicketDossierSidePanel
-        isOpen={!!selectedTicket}
-        onClose={() => setSelectedTicket(null)}
-        ticket={selectedTicket}
-        tableName={selectedTicket?.table_name || 'keeper_tickets'}
-        isReadOnly={false}
-        canReply={true}
-        availableActions={[]}
-        onReplyAdded={(newMetadata) => {
-          if (selectedTicket && newMetadata) {
-            setSelectedTicket({ ...selectedTicket, metadata: newMetadata });
-          }
-          window.dispatchEvent(new CustomEvent('sanctuary-tickets-updated'));
-        }}
-      />
+      {(hasDossierMounted || !!selectedTicket) && (
+        <TicketDossierSidePanel
+          isOpen={!!selectedTicket}
+          onClose={() => setSelectedTicket(null)}
+          ticket={selectedTicket}
+          tableName={selectedTicket?.table_name || 'keeper_tickets'}
+          isReadOnly={false}
+          canReply={true}
+          availableActions={[]}
+          onReplyAdded={(newMetadata) => {
+            if (selectedTicket && newMetadata) {
+              setSelectedTicket({ ...selectedTicket, metadata: newMetadata });
+            }
+            window.dispatchEvent(new CustomEvent('sanctuary-tickets-updated'));
+          }}
+        />
+      )}
     </div>
   );
 }

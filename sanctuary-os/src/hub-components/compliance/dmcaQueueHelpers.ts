@@ -1,5 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
-import { spokeOversightFrom, supabaseAuth } from "../../supabase";
+import {
+  SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
+  spokeOversightFrom,
+  supabaseAuth,
+} from "../../supabase";
 import { useStore } from "../../store";
 import type { LegalTargetItem } from "../../landing/DmcaAndLegalFlowSteps";
 import type { SpokeTargetPreResolvedMeta } from "../../landing/SpokeTargetDossierSidePanel";
@@ -33,11 +37,15 @@ export const ACTIVE_DMCA_STATUSES = [
 export const SETTLED_DMCA_STATUSES = [
   "RESTORED",
   "REJECTED_INVALID",
+  "VALIDATED_PERMANENT_SUPPRESSION",
+  "ESCALATED_REPORT_ACT_TIER6",
+  "ESCALATED_REPORT_ACT_TIER7",
   "RESOLVED",
   "CLOSED",
 ];
 
 export type DmcaLaneId = "urgent" | "pending" | "settled";
+export type DmcaNoticeTypeFilter = "all" | "dmca_only" | "take_it_down_only";
 
 export interface DmcaActiveTimerInfo {
   kind: "sla" | "counter_window" | "paused" | "settled" | "none";
@@ -45,6 +53,7 @@ export interface DmcaActiveTimerInfo {
   text: string;
   remainingMs: number | null;
   isOverdue: boolean;
+  isDangerWindow: boolean;
 }
 
 export function normalizeExternalUrl(rawUrl?: string | null): string | null {
@@ -81,6 +90,10 @@ export function getNoticeActiveTimerInfo(
 ): DmcaActiveTimerInfo {
   const status = String(notice?.relay_status || "OPEN").toUpperCase();
 
+  const isTakeItDown =
+    String(notice?.notice_type || "").toLowerCase() === "take_it_down_ncii";
+  const FINAL_12H_MS = 12 * 60 * 60 * 1000;
+
   if (SETTLED_DMCA_STATUSES.includes(status)) {
     return {
       kind: "settled",
@@ -88,6 +101,7 @@ export function getNoticeActiveTimerInfo(
       text: t("dmca_timer_settled", "Settled"),
       remainingMs: null,
       isOverdue: false,
+      isDangerWindow: false,
     };
   }
 
@@ -98,6 +112,7 @@ export function getNoticeActiveTimerInfo(
       text: t("dmca_timer_sla_paused", "SLA Paused"),
       remainingMs: null,
       isOverdue: false,
+      isDangerWindow: false,
     };
   }
 
@@ -110,35 +125,46 @@ export function getNoticeActiveTimerInfo(
         text: t("dmca_status_counter_window", "Counter Window (10–14d)"),
         remainingMs: null,
         isOverdue: false,
+        isDangerWindow: false,
       };
     }
     const diffMs = new Date(deadlineIso).getTime() - Date.now();
+    const overdue = Number.isFinite(diffMs) && diffMs <= 0;
     return {
       kind: "counter_window",
       deadlineIso,
       text: formatRemainingWindow(deadlineIso),
       remainingMs: Number.isFinite(diffMs) ? diffMs : null,
-      isOverdue: Number.isFinite(diffMs) && diffMs <= 0,
+      isOverdue: overdue,
+      isDangerWindow: overdue,
     };
   }
 
   const deadlineIso = notice?.sla_deadline_at || notice?.counter_window_ends_at || null;
   if (!deadlineIso) {
+    const overdue = Boolean(notice?.is_sla_overdue);
     return {
       kind: "none",
       deadlineIso: null,
       text: "",
       remainingMs: null,
-      isOverdue: Boolean(notice?.is_sla_overdue),
+      isOverdue: overdue,
+      isDangerWindow: overdue,
     };
   }
   const diffMs = new Date(deadlineIso).getTime() - Date.now();
+  const overdue =
+    Boolean(notice?.is_sla_overdue) || (Number.isFinite(diffMs) && diffMs <= 0);
+  const dangerWindow =
+    overdue ||
+    (isTakeItDown && Number.isFinite(diffMs) && diffMs <= FINAL_12H_MS);
   return {
     kind: notice?.sla_deadline_at ? "sla" : "counter_window",
     deadlineIso,
     text: formatRemainingWindow(deadlineIso),
     remainingMs: Number.isFinite(diffMs) ? diffMs : null,
-    isOverdue: Boolean(notice?.is_sla_overdue) || (Number.isFinite(diffMs) && diffMs <= 0),
+    isOverdue: overdue,
+    isDangerWindow: dangerWindow,
   };
 }
 
@@ -147,15 +173,33 @@ export function filterDmcaNotices(
   options: {
     searchQuery?: string;
     scopeFilter?: string;
+    noticeTypeFilter?: DmcaNoticeTypeFilter;
     resolvedTargetsMap?: Record<string, ResolvedDmcaTargetEntry>;
     gamesMap?: Record<string, any>;
   }
 ): any[] {
-  const { searchQuery = "", scopeFilter = "all", resolvedTargetsMap = {}, gamesMap = {} } = options;
+  const {
+    searchQuery = "",
+    scopeFilter = "all",
+    noticeTypeFilter = "all",
+    resolvedTargetsMap = {},
+    gamesMap = {},
+  } = options;
   const q = searchQuery.trim().toLowerCase();
   const cleanScope = String(scopeFilter || "all").trim();
 
   return (Array.isArray(notices) ? notices : []).filter((n) => {
+    const nt = String(n?.notice_type || "").toLowerCase();
+    if (noticeTypeFilter === "take_it_down_only" && nt !== "take_it_down_ncii") {
+      return false;
+    }
+    if (
+      noticeTypeFilter === "dmca_only" &&
+      nt === "take_it_down_ncii"
+    ) {
+      return false;
+    }
+
     const isSpoke = isSpokeTargetDmcaNotice(n);
     const sid = String(n?.target_spoke_id || "").trim();
 
@@ -284,12 +328,27 @@ export function resolveActiveGatewayGameId(filterGameId?: string): string | unde
 
 export function getNoticeStatusMeta(notice: any, t: (k: string, f?: string) => string) {
   const status = String(notice?.relay_status || "OPEN").toUpperCase();
-  if (notice?.is_sla_overdue) {
+  const isTakeItDown =
+    String(notice?.notice_type || "").toLowerCase() === "take_it_down_ncii";
+  const timer = getNoticeActiveTimerInfo(notice, t);
+
+  if (notice?.is_sla_overdue || timer.isOverdue) {
     return {
-      label: t("dmca_status_sla_overdue", "48h SLA Overdue"),
+      label: isTakeItDown
+        ? t("take_it_down_status_ftc_overdue", "48h FTC Window Overdue")
+        : t("dmca_status_sla_overdue", "48h SLA Overdue"),
       color: "danger" as const,
       variant: "danger" as const,
       iconName: t("icon_gavel", "gavel"),
+      iconColorClass: "text-[var(--danger)]",
+    };
+  }
+  if (isTakeItDown && timer.isDangerWindow) {
+    return {
+      label: t("take_it_down_status_final_12h", "Final 12h FTC Window"),
+      color: "danger" as const,
+      variant: "danger" as const,
+      iconName: t("icon_notification_important", "notification_important"),
       iconColorClass: "text-[var(--danger)]",
     };
   }
@@ -304,7 +363,9 @@ export function getNoticeStatusMeta(notice: any, t: (k: string, f?: string) => s
       };
     case "SPOKE_PENDING_SLA":
       return {
-        label: t("dmca_status_spoke_sla", "48h Spoke SLA"),
+        label: isTakeItDown
+          ? t("take_it_down_status_spoke_48h", "48h TAKE IT DOWN SLA")
+          : t("dmca_status_spoke_sla", "48h Spoke SLA"),
         color: "warning" as const,
         variant: "warning" as const,
         iconName: t("icon_schedule", "schedule"),
@@ -312,11 +373,28 @@ export function getNoticeStatusMeta(notice: any, t: (k: string, f?: string) => s
       };
     case "VALIDATED_HOLD":
       return {
-        label: t("dmca_status_tier1_hold", "Tier 1 Hold (10–14d)"),
+        label: t("dmca_status_tier1_hold", "Tier 1 Soft-Hide (10–14d)"),
         color: "warning" as const,
         variant: "warning" as const,
         iconName: t("icon_policy", "policy"),
         iconColorClass: "text-[var(--warning)]",
+      };
+    case "VALIDATED_PERMANENT_SUPPRESSION":
+      return {
+        label: t("take_it_down_status_t2_suppressed", "Tier 2 Suppressed (TAKE IT DOWN)"),
+        color: "warning" as const,
+        variant: "warning" as const,
+        iconName: t("icon_block", "block"),
+        iconColorClass: "text-[var(--warning)]",
+      };
+    case "ESCALATED_REPORT_ACT_TIER6":
+    case "ESCALATED_REPORT_ACT_TIER7":
+      return {
+        label: t("report_act_status_t7_escalated", "Escalated Tier 7 (REPORT Act)"),
+        color: "danger" as const,
+        variant: "danger" as const,
+        iconName: t("icon_shield_lock", "shield_lock"),
+        iconColorClass: "text-[var(--danger)]",
       };
     case "COUNTER_NOTICE_PENDING_10_14D":
       return {
@@ -357,6 +435,12 @@ export function getNoticeTypeLabel(notice: any, t: (k: string, f?: string) => st
   const nt = String(notice?.notice_type || "").toLowerCase();
   if (nt === "dmca_takedown") {
     return t("dmca_flow_takedown_label", "DMCA Takedown");
+  }
+  if (nt === "take_it_down_ncii") {
+    return t("take_it_down_flow_label", "TAKE IT DOWN Act (48h)");
+  }
+  if (nt === "report_act_csam") {
+    return t("report_act_flow_label", "REPORT Act (§ 2258A)");
   }
   if (nt === "dmca_counter") {
     return t("dmca_flow_counter_label", "Counter-Notice");
@@ -448,15 +532,30 @@ export async function hydrateSpokeTargetsForIdentifiers(
               String(spokeGame.schema_id).toLowerCase() === activeWsSchemaId))
       );
 
+      const getReadOnlyDmcaSpokeClient = (url: string, anonKey: string, spokeKey: string) => {
+        const cleanUrl = url.trim().replace(/\/+$/, "");
+        const w = window as any;
+        if (!w.__sanctuaryDmcaRoClients) w.__sanctuaryDmcaRoClients = new Map();
+        const cacheKey = `${cleanUrl}::${anonKey.slice(0, 16)}`;
+        if (w.__sanctuaryDmcaRoClients.has(cacheKey)) {
+          return w.__sanctuaryDmcaRoClients.get(cacheKey);
+        }
+        const client = createClient(cleanUrl, anonKey.trim(), {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+            storageKey: `sb-dmca-ro-${spokeKey}`,
+          },
+          global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
+        });
+        w.__sanctuaryDmcaRoClients.set(cacheKey, client);
+        return client;
+      };
+
       const spokeClient =
-        spokeGame?.supabase_url && spokeGame?.supabase_anon_key
-          ? createClient(spokeGame.supabase_url, spokeGame.supabase_anon_key, {
-              auth: {
-                persistSession: false,
-                autoRefreshToken: false,
-                detectSessionInUrl: false,
-              },
-            })
+        !isCurrentActiveSpoke && spokeGame?.supabase_url && spokeGame?.supabase_anon_key
+          ? getReadOnlyDmcaSpokeClient(spokeGame.supabase_url, spokeGame.supabase_anon_key, sid)
           : null;
 
       const querySource = isCurrentActiveSpoke
@@ -679,9 +778,21 @@ export async function fetchDmcaQueueNotices(options?: {
             description: rt.description ? String(rt.description) : undefined,
             url: rt.url ? String(rt.url) : undefined,
             status: rt.status ? String(rt.status) : undefined,
+            statusReason: rt.status_reason ? String(rt.status_reason) : undefined,
+            imageUrl: rt.image_url ? String(rt.image_url) : undefined,
+            category: rt.category_override ? String(rt.category_override) : undefined,
+            compatibleVersions: Array.isArray(rt.compatible_versions)
+              ? rt.compatible_versions.map((v: any) => String(v))
+              : undefined,
+            requiredDLC: Array.isArray(rt.requiredDLC)
+              ? rt.requiredDLC.map((d: any) => String(d))
+              : undefined,
+            isPaid: Boolean(rt.is_paid),
+            isEarlyAccess: Boolean(rt.is_early_access),
             complianceTier:
               typeof rt.compliance_tier === "number" ? rt.compliance_tier : 0,
             createdAt: rt.created_at ? String(rt.created_at) : undefined,
+            updatedAt: rt.updated_at ? String(rt.updated_at) : undefined,
             versions: Array.isArray(rt.versions) ? rt.versions : [],
           },
         };

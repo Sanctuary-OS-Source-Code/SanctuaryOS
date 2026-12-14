@@ -13,20 +13,21 @@ import {
   getBrandConfig,
 } from "../supabase";
 import { buildSpokeRelinkToken, parseSpokeRelinkToken } from "../utils/stagingCrypto";
-import { TabContainer, SettingsGrid, SettingsToggle } from "./shared";
+import {
+  TabContainer,
+  SettingsGrid,
+  SettingsBannerOverlay,
+  SettingsTelemetryBanner,
+} from "./shared";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { SchemaChannelPreferenceCard } from "../components/SchemaChannelPreferenceCard";
 import {
-  SidePanelHeroCard,
-  SidePanelPillToggle,
   UniversalGroup,
 } from "../components/universal/UniversalLayout";
 import {
-  ActionButton,
   HoverTooltip,
   SidePanel,
-  VAULT_CHIP_CLASS,
 } from "../shared";
 import { openSanctuaryLogin } from "../AuthWrapper";
 import {
@@ -92,6 +93,8 @@ export default function CoreTab() {
   const [relinkTokenInput, setRelinkTokenInput] = useState("");
   const [claimingRelink, setClaimingRelink] = useState(false);
   const [isProtocolCaptureOpen, setIsProtocolCaptureOpen] = useState(false);
+  const [hasProtocolCaptureMounted, setHasProtocolCaptureMounted] = useState(false);
+  const [hasSecurityPanelMounted, setHasSecurityPanelMounted] = useState(false);
   const enabledProtocolCount = [
     protocolPrefs.nxm,
     protocolPrefs.ror2mm,
@@ -816,192 +819,274 @@ export default function CoreTab() {
       <div className="flex flex-col gap-12 w-full pb-32">
         <TabContainer title={t("settings_auth_title", "Identity & Security")} icon={t("icon_lock", "lock")}>
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={
-                passkeyActionNeeded
-                  ? t("icon_passkey", "passkey")
-                  : t("icon_verified_user", "verified_user")
-              }
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={t("icon_shield", "shield")}
-              badgeLabel={
-                !session?.user?.id
-                  ? t("auto_guest_mode_active_45", "Guest Mode Active")
-                  : isCurrentEmailBlinded
-                    ? t("auth_blind_email_badge", "Blinded Email Alias")
-                    : t("settings_zero_pii_badge", "Zero-PII")
-              }
-              overline={t("settings_identity_guide_overline", "Sovereign Account Security")}
-              title={
-                passkeyActionNeeded
-                  ? t("auth_passkey_required_card_sub", "Action Required: FIDO2 Passkey Needed for Role")
-                  : t("settings_identity_guide_title", "Blinded Identity & Passkey Protection")
-              }
-              description={t(
-                "settings_identity_guide_desc",
-                "Your account supports client-side 600k-iteration PBKDF2 Blinded Email Aliases, FIDO2 Hardware/Phone Passkeys, and cryptographic Spoke Relink Tokens—syncing across rigs without exposing personal identifiers."
-              )}
-              actionLabel={
-                !session?.user?.id
-                  ? t("btn_sign_in", "Sign In")
-                  : passkeyActionNeeded
-                    ? t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")
-                    : undefined
-              }
-              actionIcon={
-                !session?.user?.id
-                  ? t("icon_login", "login")
-                  : t("icon_passkey", "passkey")
-              }
-              actionVariant={passkeyActionNeeded ? "warning" : "glass"}
-              onAction={
-                !session?.user?.id
-                  ? () => openSanctuaryLogin()
-                  : passkeyActionNeeded
-                    ? () => {
-                      resetSecurityInputs();
-                      setActivePanel("2fa");
-                    }
-                    : undefined
-              }
-            />
+            {(!session?.user?.id || passkeyActionNeeded) && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={
+                  passkeyActionNeeded
+                    ? t("icon_passkey", "passkey")
+                    : t("icon_verified_user", "verified_user")
+                }
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t("icon_shield", "shield")}
+                badgeLabel={
+                  !session?.user?.id
+                    ? t("auto_guest_mode_active_45", "Guest Mode Active")
+                    : t("status_action_required", "Action Required")
+                }
+                overline={t("settings_identity_guide_overline", "Sovereign Account Security")}
+                title={
+                  passkeyActionNeeded
+                    ? t("auth_passkey_required_card_sub", "Action Required: FIDO2 Passkey Needed for Role")
+                    : t("settings_identity_guide_title", "Blinded Identity & Passkey Protection")
+                }
+                description={t(
+                  "settings_identity_guide_desc",
+                  "Your account supports client-side 600k-iteration PBKDF2 Blinded Email Aliases, FIDO2 Hardware/Phone Passkeys, and cryptographic Spoke Relink Tokens—syncing across rigs without exposing personal identifiers."
+                )}
+                actionLabel={
+                  !session?.user?.id
+                    ? t("btn_sign_in", "Sign In")
+                    : t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")
+                }
+                actionIcon={
+                  !session?.user?.id
+                    ? t("icon_login", "login")
+                    : t("icon_passkey", "passkey")
+                }
+                actionVariant="warning"
+                onAction={
+                  !session?.user?.id
+                    ? () => openSanctuaryLogin()
+                    : () => {
+                        resetSecurityInputs();
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("2fa");
+                      }
+                }
+              />
+            )}
 
             {session?.user?.id && (
               <>
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("auth_user_id", "System ID")}
                   subtitle={t("auth_user_id_desc", "Your permanent system identifier on the Sanctuary Network.")}
-                  icon={t("icon_badge", "badge")}
-                  actions={
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_fingerprint", "fingerprint")}
-                      </span>
-                      <span>{t("settings_zero_pii_badge", "Zero-PII")}</span>
-                    </span>
-                  }
                   onClick={() => {
                     resetSecurityInputs();
+                    setHasSecurityPanelMounted(true);
                     setActivePanel("system_id");
                   }}
-                  footer={
-                    <ActionButton
-                      variant="glass"
+                  customIcon={
+                    <SettingsTelemetryBanner
                       icon={t("icon_badge", "badge")}
-                      label={t("settings_inspect_system_id_btn", "Manage System ID & Relink")}
-                      className="w-full justify-center pointer-events-none"
+                      tone="accent"
+                      rows={[
+                        {
+                          label: t("identity", "Identity"),
+                          value: `${String(session.user.id).slice(0, 8)}…`,
+                          mono: true,
+                          tone: "accent",
+                        },
+                        {
+                          label: t("bridge", "Migration"),
+                          value: t("settings_relink_ready_chip", "Spoke Relink"),
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone="accent"
+                      statusIcon={t("icon_fingerprint", "fingerprint")}
+                      statusLabel={t("settings_zero_pii_badge", "Zero-PII")}
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("auth_user_id", "System ID")}
+                      onActionClick={() => {
+                        resetSecurityInputs();
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("system_id");
+                      }}
                     />
                   }
                 />
 
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("auth_email", "Update Email")}
-                  subtitle={
-                    session?.user?.email
-                      ? isCurrentEmailBlinded
-                        ? `${t("auth_blind_email_active_badge", "Blinded Email Alias")} • ${maskEmailAddress(session.user.email)}`
-                        : maskEmailAddress(session.user.email)
-                      : t("path_not_set", "Not Set")
-                  }
-                  icon={isCurrentEmailBlinded ? t("icon_visibility_off", "visibility_off") : t("icon_mail", "mail")}
+                  subtitle={t(
+                    "auth_email_card_clean_desc",
+                    "Update your login address or shred your personal email into a client-side PBKDF2 Blinded Email Alias."
+                  )}
                   isActive={Boolean(isCurrentEmailBlinded)}
-                  actions={
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span
-                        className={`material-symbols-outlined !text-[12px] ${
-                          isCurrentEmailBlinded ? "text-[var(--success)]" : "text-[var(--accent)]"
-                        }`}
-                      >
-                        {isCurrentEmailBlinded
-                          ? t("icon_visibility_off", "visibility_off")
-                          : t("icon_mail", "mail")}
-                      </span>
-                      <span>
-                        {isCurrentEmailBlinded
-                          ? t("auth_blind_short", "Blinded")
-                          : t("active", "Active")}
-                      </span>
-                    </span>
-                  }
                   onClick={() => {
                     resetSecurityInputs();
+                    setHasSecurityPanelMounted(true);
                     setActivePanel("email");
                   }}
-                  footer={
-                    <ActionButton
-                      variant="glass"
-                      icon={t("icon_mail", "mail")}
-                      label={t("auth_email", "Update Email")}
-                      className="w-full justify-center pointer-events-none"
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      icon={
+                        isCurrentEmailBlinded
+                          ? t("icon_visibility_off", "visibility_off")
+                          : t("icon_mail", "mail")
+                      }
+                      tone={isCurrentEmailBlinded ? "success" : "accent"}
+                      rows={[
+                        {
+                          label: t("email", "Address"),
+                          value: session?.user?.email
+                            ? maskEmailAddress(session.user.email)
+                            : t("path_not_set", "Not Set"),
+                          mono: true,
+                          tone: isCurrentEmailBlinded ? "success" : "accent",
+                        },
+                        {
+                          label: t("privacy", "Privacy"),
+                          value: isCurrentEmailBlinded
+                            ? t("auth_blind_email_badge", "Blinded Email Alias")
+                            : t("verified", "Verified"),
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone={isCurrentEmailBlinded ? "success" : "accent"}
+                      statusIcon={
+                        isCurrentEmailBlinded
+                          ? t("icon_visibility_off", "visibility_off")
+                          : t("icon_mail", "mail")
+                      }
+                      statusLabel={
+                        isCurrentEmailBlinded
+                          ? t("auth_blind_short", "Blinded")
+                          : t("verified", "Verified")
+                      }
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("auth_email", "Update Email")}
+                      onActionClick={() => {
+                        resetSecurityInputs();
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("email");
+                      }}
                     />
                   }
                 />
 
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("auth_password", "Update Password")}
-                  subtitle={`${t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt")} • ••••••••`}
-                  icon={t("icon_key", "key")}
-                  actions={
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_enhanced_encryption", "enhanced_encryption")}
-                      </span>
-                      <span>{t("auth_pbkdf2_short", "PBKDF2")}</span>
-                    </span>
-                  }
+                  subtitle={t(
+                    "auth_password_card_clean_desc",
+                    "Rotate your account password or generate a high-entropy 256-bit Sovereign Recovery Key."
+                  )}
                   onClick={() => {
                     resetSecurityInputs();
+                    setHasSecurityPanelMounted(true);
                     setActivePanel("password");
                   }}
-                  footer={
-                    <ActionButton
-                      variant="glass"
+                  customIcon={
+                    <SettingsTelemetryBanner
                       icon={t("icon_key", "key")}
-                      label={t("auth_password", "Update Password")}
-                      className="w-full justify-center pointer-events-none"
+                      tone="accent"
+                      rows={[
+                        {
+                          label: t("encryption", "Key Derivation"),
+                          value: t("auth_pbkdf2_short", "PBKDF2"),
+                          tone: "accent",
+                        },
+                        {
+                          label: t("rounds", "Work Factor"),
+                          value: t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt"),
+                          mono: true,
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone="accent"
+                      statusIcon={t("icon_enhanced_encryption", "enhanced_encryption")}
+                      statusLabel={t("auth_pbkdf2_short", "PBKDF2")}
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("auth_password", "Update Password")}
+                      onActionClick={() => {
+                        resetSecurityInputs();
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("password");
+                      }}
                     />
                   }
                 />
 
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")}
                   subtitle={passkeyCardSubtitle}
-                  icon={passkeys.length > 0 ? t("icon_passkey", "passkey") : t("icon_gpp_good", "gpp_good")}
                   isActive={passkeys.length > 0 || totpFactors.length > 0}
                   statusColor={passkeyActionNeeded ? "warning" : undefined}
-                  actions={
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span
-                        className={`material-symbols-outlined !text-[12px] ${
-                          passkeys.length > 0 || totpFactors.length > 0
-                            ? "text-[var(--success)]"
-                            : passkeyActionNeeded
-                              ? "text-[var(--warning)]"
-                              : "text-[var(--subtext)]"
-                        }`}
-                      >
-                        {t("icon_passkey", "passkey")}
-                      </span>
-                      <span>{`${passkeys.length + totpFactors.length} ${t("active", "Active")}`}</span>
-                    </span>
-                  }
                   onClick={() => {
                     resetSecurityInputs();
+                    setHasSecurityPanelMounted(true);
                     setActivePanel("2fa");
                   }}
-                  footer={
-                    <ActionButton
-                      variant="glass"
-                      icon={t("icon_passkey", "passkey")}
-                      label={t("settings_manage_2fa_btn", "Configure Passkeys & 2FA")}
-                      className="w-full justify-center pointer-events-none"
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      icon={
+                        passkeys.length > 0
+                          ? t("icon_passkey", "passkey")
+                          : t("icon_gpp_good", "gpp_good")
+                      }
+                      tone={
+                        passkeyActionNeeded
+                          ? "warning"
+                          : passkeys.length > 0 || totpFactors.length > 0
+                            ? "success"
+                            : "neutral"
+                      }
+                      tileValue={`${passkeys.length + totpFactors.length}`}
+                      rows={[
+                        {
+                          label: t("auth_passkey_fido2_short", "FIDO2"),
+                          value: `${passkeys.length}`,
+                          mono: true,
+                          tone: passkeys.length > 0 ? "success" : "neutral",
+                        },
+                        {
+                          label: t("auth_totp_2fa_short", "TOTP 2FA"),
+                          value: `${totpFactors.length}`,
+                          mono: true,
+                          tone: totpFactors.length > 0 ? "success" : "neutral",
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone={
+                        passkeyActionNeeded
+                          ? "warning"
+                          : passkeys.length > 0 || totpFactors.length > 0
+                            ? "success"
+                            : "neutral"
+                      }
+                      statusIcon={
+                        passkeyActionNeeded
+                          ? t("icon_warning", "warning")
+                          : t("icon_passkey", "passkey")
+                      }
+                      statusLabel={
+                        passkeyActionNeeded
+                          ? t("status_action_required", "Action Required")
+                          : `${passkeys.length + totpFactors.length} ${t("active", "Active")}`
+                      }
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("auth_passkey_2fa_title", "Passkeys & Two-Factor Auth (2FA)")}
+                      onActionClick={() => {
+                        resetSecurityInputs();
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("2fa");
+                      }}
                     />
                   }
                 />
@@ -1016,70 +1101,77 @@ export default function CoreTab() {
           icon={t("icon_security", "security")}
         >
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={
-                localOnly
-                  ? t("icon_wifi_off", "wifi_off")
-                  : t("icon_enhanced_encryption", "enhanced_encryption")
-              }
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={
-                localOnly
-                  ? t("icon_cloud_off", "cloud_off")
-                  : t("icon_verified_user", "verified_user")
-              }
-              badgeLabel={
-                localOnly
-                  ? t("offline", "Offline")
-                  : t("settings_zero_pii_badge", "Zero-PII")
-              }
-              overline={t("settings_privacy_guide_overline", "Zero-Knowledge Architecture")}
-              title={
-                localOnly
-                  ? t("settings_offline_mode_active", "Strict Air-Gapped Offline Mode Active")
-                  : t("settings_privacy_guide_title", "Zero-PII Sync & Threat Telemetry")
-              }
-              description={t(
-                "settings_privacy_guide_desc",
-                "All cross-device Rig Beams, Supporter perks, and Notification states are encrypted locally with AES-256-GCM behind blind SHA-256 tokens before touching the network. Enable Local Network Only at any time to sever all cloud traffic."
-              )}
-              actionLabel={
-                localOnly
-                  ? t("settings_reconnect_network", "Reconnect Cloud Network")
-                  : undefined
-              }
-              actionIcon={t("icon_wifi", "wifi")}
-              actionVariant="warning"
-              onAction={localOnly ? toggleLocalOnly : undefined}
-            />
+            {localOnly && (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t("icon_wifi_off", "wifi_off")}
+                accentVar="var(--warning)"
+                iconColorClass="text-[var(--warning)]"
+                badgeIcon={t("icon_cloud_off", "cloud_off")}
+                badgeLabel={t("offline", "Offline")}
+                overline={t("settings_privacy_guide_overline", "Zero-Knowledge Architecture")}
+                title={t("settings_offline_mode_active", "Strict Air-Gapped Offline Mode Active")}
+                description={t(
+                  "settings_privacy_guide_desc",
+                  "All cross-device Rig Beams, Supporter perks, and Notification states are encrypted locally with AES-256-GCM behind blind SHA-256 tokens before touching the network. Enable Local Network Only at any time to sever all cloud traffic."
+                )}
+                actionLabel={t("settings_reconnect_network", "Reconnect Cloud Network")}
+                actionIcon={t("icon_wifi", "wifi")}
+                actionVariant="warning"
+                onAction={toggleLocalOnly}
+              />
+            )}
 
             <UniversalCard
-              headerStyle="inline"
               title={t("local_only", "Local Network Only")}
               subtitle={t(
-                "local_only_desc",
-                "ON: Blocks all external cloud uploads and downloads (strict offline airgap).\nOFF: Syncs normally over encrypted Zero-PII channels."
+                "local_only_clean_desc",
+                "Severs all external cloud uploads and downloads to run Sanctuary OS inside a strict local offline airgap."
               )}
-              icon={t("icon_wifi_off", "wifi_off")}
               isActive={Boolean(localOnly)}
               statusColor={localOnly ? "warning" : undefined}
               onClick={toggleLocalOnly}
-              actions={<SettingsToggle checked={localOnly} />}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={localOnly ? t("icon_wifi_off", "wifi_off") : t("icon_verified_user", "verified_user")}
+                  tone={localOnly ? "warning" : "success"}
+                  tileValue={localOnly ? t("on", "ON") : t("off", "OFF")}
+                  rows={[
+                    {
+                      label: t("network", "Network"),
+                      value: localOnly ? t("offline", "Offline") : t("settings_zero_pii_badge", "Zero-PII"),
+                      tone: localOnly ? "warning" : "success",
+                    },
+                    {
+                      label: t("mode", "Airgap"),
+                      value: localOnly ? t("enabled", "Enabled") : t("disabled", "Disabled"),
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={localOnly ? "warning" : "success"}
+                  statusIcon={
+                    localOnly ? t("icon_cloud_off", "cloud_off") : t("icon_verified_user", "verified_user")
+                  }
+                  statusLabel={
+                    localOnly ? t("offline", "Offline") : t("settings_zero_pii_badge", "Zero-PII")
+                  }
+                  toggleChecked={Boolean(localOnly)}
+                />
+              }
             />
 
             <div className="relative group/malware flex">
               <UniversalCard
-                headerStyle="inline"
                 className="w-full"
                 title={t("malware_share_title", "Share Malware Reports")}
                 subtitle={t(
-                  "malware_share_on_off_desc",
-                  "ON: Sends anonymous, metadata-only quarantine hashes to Sanctuary security.\nOFF: Keeps malware detections strictly local."
+                  "malware_share_clean_desc",
+                  "Submits anonymous, metadata-only quarantine file hashes to Sanctuary Threat Defense without uploading personal paths."
                 )}
-                icon={t("icon_security", "security")}
                 isActive={Boolean(shareMalwareReports && !isBanned && !localOnly)}
                 onClick={() => {
                   if (isBanned || localOnly) return;
@@ -1087,10 +1179,54 @@ export default function CoreTab() {
                   setShareMalwareReports(val);
                   localStorage.setItem("sanctuary_share_malware_reports", val.toString());
                 }}
-                actions={
-                  <div className={`${isBanned || localOnly ? "opacity-40 grayscale cursor-not-allowed" : ""}`}>
-                    <SettingsToggle checked={Boolean(shareMalwareReports && !localOnly)} />
-                  </div>
+                customIcon={
+                  <SettingsTelemetryBanner
+                    icon={t("icon_security", "security")}
+                    tone={
+                      shareMalwareReports && !localOnly && !isBanned ? "success" : "neutral"
+                    }
+                    tileValue={
+                      shareMalwareReports && !localOnly && !isBanned
+                        ? t("on", "ON")
+                        : t("off", "OFF")
+                    }
+                    rows={[
+                      {
+                        label: t("telemetry", "Payload"),
+                        value: t("settings_hashes_only_short", "SHA-256 Hashes"),
+                      },
+                      {
+                        label: t("status", "Status"),
+                        value:
+                          shareMalwareReports && !localOnly && !isBanned
+                            ? t("enabled", "Enabled")
+                            : t("disabled", "Disabled"),
+                        tone:
+                          shareMalwareReports && !localOnly && !isBanned
+                            ? "success"
+                            : "neutral",
+                      },
+                    ]}
+                  />
+                }
+                imageOverlay={
+                  <SettingsBannerOverlay
+                    tone={
+                      shareMalwareReports && !localOnly && !isBanned ? "success" : "neutral"
+                    }
+                    statusIcon={
+                      shareMalwareReports && !localOnly && !isBanned
+                        ? t("icon_shield", "shield")
+                        : t("icon_lock", "lock")
+                    }
+                    statusLabel={
+                      shareMalwareReports && !localOnly && !isBanned
+                        ? t("enabled", "Enabled")
+                        : t("disabled", "Disabled")
+                    }
+                    toggleChecked={Boolean(shareMalwareReports && !localOnly)}
+                    toggleDisabled={Boolean(isBanned || localOnly)}
+                  />
                 }
               />
               {isBanned && (
@@ -1105,14 +1241,12 @@ export default function CoreTab() {
 
             <div className="relative group/companion flex">
               <UniversalCard
-                headerStyle="inline"
                 className="w-full"
                 title={t("companion_sync_title", "Mobile Companion Cloud Sync")}
                 subtitle={t(
-                  "companion_sync_on_off_desc",
-                  "ON: Uploads encrypted {Vault} & {Blueprint} status snapshots for your paired mobile companion.\nOFF: Keeps all {Vault} and {Blueprint} activity strictly local."
+                  "companion_sync_clean_desc",
+                  "Syncs end-to-end encrypted {Vault} and {Blueprint} readiness snapshots with your paired Mobile Companion app."
                 )}
-                icon={t("icon_devices", "devices")}
                 isActive={Boolean(companionSyncEnabled && session && !isBanned && !localOnly)}
                 onClick={() => {
                   if (!session || isBanned || localOnly) return;
@@ -1120,10 +1254,59 @@ export default function CoreTab() {
                   setCompanionSyncEnabled(val);
                   localStorage.setItem("sanctuary_cloud_companion_sync", val.toString());
                 }}
-                actions={
-                  <div className={`${!session || isBanned || localOnly ? "opacity-40 grayscale cursor-not-allowed" : ""}`}>
-                    <SettingsToggle checked={Boolean(companionSyncEnabled && session && !localOnly)} />
-                  </div>
+                customIcon={
+                  <SettingsTelemetryBanner
+                    icon={t("icon_devices", "devices")}
+                    tone={
+                      companionSyncEnabled && session && !localOnly && !isBanned
+                        ? "success"
+                        : "neutral"
+                    }
+                    tileValue={
+                      companionSyncEnabled && session && !localOnly && !isBanned
+                        ? t("on", "ON")
+                        : t("off", "OFF")
+                    }
+                    rows={[
+                      {
+                        label: t("encryption", "Cipher"),
+                        value: t("crypto_aes_256_gcm", "AES-256-GCM"),
+                        mono: true,
+                      },
+                      {
+                        label: t("status", "Status"),
+                        value:
+                          companionSyncEnabled && session && !localOnly && !isBanned
+                            ? t("enabled", "Enabled")
+                            : t("disabled", "Disabled"),
+                        tone:
+                          companionSyncEnabled && session && !localOnly && !isBanned
+                            ? "success"
+                            : "neutral",
+                      },
+                    ]}
+                  />
+                }
+                imageOverlay={
+                  <SettingsBannerOverlay
+                    tone={
+                      companionSyncEnabled && session && !localOnly && !isBanned
+                        ? "success"
+                        : "neutral"
+                    }
+                    statusIcon={
+                      companionSyncEnabled && session && !localOnly && !isBanned
+                        ? t("icon_phonelink_ring", "phonelink_ring")
+                        : t("icon_phonelink_off", "phonelink_off")
+                    }
+                    statusLabel={
+                      companionSyncEnabled && session && !localOnly && !isBanned
+                        ? t("enabled", "Enabled")
+                        : t("disabled", "Disabled")
+                    }
+                    toggleChecked={Boolean(companionSyncEnabled && session && !localOnly)}
+                    toggleDisabled={Boolean(!session || isBanned || localOnly)}
+                  />
                 }
               />
               {(!session || isBanned) && (
@@ -1146,75 +1329,97 @@ export default function CoreTab() {
           icon={t("icon_keyboard_command_key", "keyboard_command_key")}
         >
           <SettingsGrid>
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={t("icon_keyboard_command_key", "keyboard_command_key")}
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={t("icon_sports_esports", "sports_esports")}
-              badgeLabel={t("os_label", "Core OS")}
-              overline={t("settings_controls_guide_overline", "Client Navigation & Input")}
-              title={t("settings_controls_guide_title", "Browser, Hotkeys & Gamepad")}
-              description={t(
-                "settings_controls_guide_desc",
-                "Configure whether {Mod} download links open in Sanctuary's built-in browser or your default web browser, and customize keyboard shortcuts or Steam Deck / controller input bindings."
-              )}
-            />
-
             {isDesktop() && (
               <>
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("settings_use_internal_browser", "Use the Sanctuary Browser")}
                   subtitle={t(
-                    "use_internal_browser_on_off_desc",
-                    "ON: Opens supported {Mod} download pages in Sanctuary's built-in browser.\nOFF: Opens links in your default browser with your extensions and adblockers."
+                    "use_internal_browser_clean_desc",
+                    "Opens supported {Mod} download pages inside Sanctuary's guided browser, or hands links off to your system default browser."
                   )}
-                  icon={t("icon_language", "language")}
                   isActive={Boolean(useInternalBrowser)}
                   onClick={() => setUseInternalBrowser(!useInternalBrowser)}
-                  actions={<SettingsToggle checked={useInternalBrowser} />}
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      icon={t("icon_language", "language")}
+                      tone={useInternalBrowser ? "success" : "neutral"}
+                      tileValue={useInternalBrowser ? t("on", "ON") : t("off", "OFF")}
+                      rows={[
+                        {
+                          label: t("target", "Target"),
+                          value: useInternalBrowser
+                            ? t("settings_internal_browser_chip", "Sanctuary Browser")
+                            : t("settings_system_browser_chip", "Default Browser"),
+                          tone: useInternalBrowser ? "success" : "neutral",
+                        },
+                        {
+                          label: t("status", "Status"),
+                          value: useInternalBrowser
+                            ? t("enabled", "Enabled")
+                            : t("disabled", "Disabled"),
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone={useInternalBrowser ? "success" : "neutral"}
+                      statusIcon={
+                        useInternalBrowser
+                          ? t("icon_web", "web")
+                          : t("icon_open_in_browser", "open_in_browser")
+                      }
+                      statusLabel={
+                        useInternalBrowser
+                          ? t("settings_internal_browser_chip", "Sanctuary Browser")
+                          : t("settings_system_browser_chip", "Default Browser")
+                      }
+                      toggleChecked={Boolean(useInternalBrowser)}
+                    />
+                  }
                 />
                 <UniversalCard
-                  headerStyle="inline"
                   title={t("settings_proto_capture_card_title", "External {Mod} Manager Links")}
                   subtitle={t(
                     "settings_proto_capture_card_desc",
                     "Choose which external manager URL schemes are intercepted directly by Sanctuary OS."
                   )}
-                  icon={t("icon_link", "link")}
                   isActive={enabledProtocolCount > 0}
-                  onClick={() => setIsProtocolCaptureOpen(true)}
-                  actions={
-                    <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
-                      <span
-                        className={`material-symbols-outlined !text-[12px] ${
-                          enabledProtocolCount > 0
-                            ? "text-[var(--success)]"
-                            : "text-[var(--subtext)]"
-                        }`}
-                      >
-                        {t("icon_link", "link")}
-                      </span>
-                      <span
-                        className={
-                          enabledProtocolCount > 0
-                            ? "text-[var(--success)]"
-                            : "text-[var(--subtext)]"
-                        }
-                      >
-                        {`${enabledProtocolCount}/3`}
-                      </span>
-                    </span>
-                  }
-                  footer={
-                    <ActionButton
-                      variant="glass"
+                  onClick={() => {
+                    setHasProtocolCaptureMounted(true);
+                    setIsProtocolCaptureOpen(true);
+                  }}
+                  customIcon={
+                    <SettingsTelemetryBanner
                       icon={t("icon_link", "link")}
-                      label={t("settings_proto_capture_btn", "Configure Link Handlers")}
-                      onClick={() => setIsProtocolCaptureOpen(true)}
-                      className="w-full justify-center"
+                      tone={enabledProtocolCount > 0 ? "success" : "neutral"}
+                      tileValue={`${enabledProtocolCount}/3`}
+                      rows={[
+                        {
+                          label: t("protocols", "Schemes"),
+                          value: "nxm • ror2mm • curseforge",
+                          mono: true,
+                        },
+                        {
+                          label: t("active", "Active"),
+                          value: `${enabledProtocolCount} / 3`,
+                          mono: true,
+                          tone: enabledProtocolCount > 0 ? "success" : "neutral",
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone={enabledProtocolCount > 0 ? "success" : "neutral"}
+                      statusIcon={t("icon_link", "link")}
+                      statusLabel={`${enabledProtocolCount}/3 ${t("active", "Active")}`}
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("settings_proto_capture_card_title", "External {Mod} Manager Links")}
+                      onActionClick={() => {
+                        setHasProtocolCaptureMounted(true);
+                        setIsProtocolCaptureOpen(true);
+                      }}
                     />
                   }
                 />
@@ -1223,21 +1428,11 @@ export default function CoreTab() {
             )}
 
             <UniversalCard
-              headerStyle="inline"
               title={t("cmd_palette_controls_title", "Hotkeys & Controller Mapping")}
               subtitle={t(
                 "cmd_palette_controls_sub",
                 "Customize Keyboard Shortcuts & Gamepad / Steam Deck Input Bindings"
               )}
-              icon={t("icon_sports_esports", "sports_esports")}
-              actions={
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_public", "public")}
-                  </span>
-                  <span>{t("os_label", "Core OS")}</span>
-                </span>
-              }
               onClick={() => {
                 window.dispatchEvent(
                   new CustomEvent("sanctuary-open-command-palette", {
@@ -1245,19 +1440,37 @@ export default function CoreTab() {
                   })
                 );
               }}
-              footer={
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_keyboard_command_key", "keyboard_command_key")}
-                  label={t("settings_open_keybinds", "Configure Shortcuts & Gamepad")}
-                  onClick={() => {
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t("icon_sports_esports", "sports_esports")}
+                  tone="accent"
+                  rows={[
+                    {
+                      label: t("input", "Input"),
+                      value: t("settings_keybinds_chip", "Keyboard & Gamepad"),
+                      tone: "accent",
+                    },
+                    {
+                      label: t("scope", "Scope"),
+                      value: t("os_label", "Core OS"),
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone="accent"
+                  statusIcon={t("icon_keyboard_command_key", "keyboard_command_key")}
+                  statusLabel={t("settings_keybinds_chip", "Keyboard & Gamepad")}
+                  actionIcon={t("icon_open_in_new", "open_in_new")}
+                  actionTooltip={t("cmd_palette_controls_title", "Hotkeys & Controller Mapping")}
+                  onActionClick={() => {
                     window.dispatchEvent(
                       new CustomEvent("sanctuary-open-command-palette", {
                         detail: { openControls: true },
                       })
                     );
                   }}
-                  className="w-full justify-center"
                 />
               }
             />
@@ -1265,157 +1478,176 @@ export default function CoreTab() {
         </TabContainer>
       </div>
 
-      {/* EMAIL SIDEPANEL */}
-      <CoreSecuritySidePanels
-        t={t}
-        session={session}
-        emailInput={emailInput}
-        setEmailInput={setEmailInput}
-        blindEmailOnSave={blindEmailOnSave}
-        setBlindEmailOnSave={setBlindEmailOnSave}
-        currentPasswordInput={currentPasswordInput}
-        setCurrentPasswordInput={setCurrentPasswordInput}
-        passwordInput={passwordInput}
-        setPasswordInput={setPasswordInput}
-        confirmPasswordInput={confirmPasswordInput}
-        setConfirmPasswordInput={setConfirmPasswordInput}
-        pendingUnenrollFactorId={pendingUnenrollFactorId}
-        setPendingUnenrollFactorId={setPendingUnenrollFactorId}
-        authLoading={authLoading}
-        relinkTokenInput={relinkTokenInput}
-        setRelinkTokenInput={setRelinkTokenInput}
-        claimingRelink={claimingRelink}
-        activePanel={activePanel}
-        factors={factors}
-        passkeys={passkeys}
-        totpFactors={totpFactors}
-        loading2FA={loading2FA}
-        mfaEnrollTab={mfaEnrollTab}
-        setMfaEnrollTab={setMfaEnrollTab}
-        setShowAddPasskeyForm={setShowAddPasskeyForm}
-        qrCode={qrCode}
-        totpSecret={totpSecret}
-        verifyCode={verifyCode}
-        setVerifyCode={setVerifyCode}
-        enrollError={enrollError}
-        enrolling={enrolling}
-        passkeyNameInput={passkeyNameInput}
-        setPasskeyNameInput={setPasskeyNameInput}
-        enrollPasswordInput={enrollPasswordInput}
-        setEnrollPasswordInput={setEnrollPasswordInput}
-        registeringPasskey={registeringPasskey}
-        verifyingStepUp={verifyingStepUp}
-        passkeyError={passkeyError}
-        setPasskeyError={setPasskeyError}
-        citizenPolicy={citizenPolicy}
-        savingPolicy={savingPolicy}
-        isElevatedRole={isElevatedRole}
-        requiresPasskeyStepUp={requiresPasskeyStepUp}
-        isCurrentEmailBlinded={isCurrentEmailBlinded}
-        blindEmailPreview={blindEmailPreview}
-        generatedKeyPreview={generatedKeyPreview}
-        setGeneratedKeyPreview={setGeneratedKeyPreview}
-        handleClosePanel={handleClosePanel}
-        loadFactors={loadFactors}
-        handlePasskeyStepUp={handlePasskeyStepUp}
-        handleRegisterPasskey={handleRegisterPasskey}
-        startEnrollment={startEnrollment}
-        cancelEnrollment={cancelEnrollment}
-        verifyEnrollment={verifyEnrollment}
-        confirmUnenrollFactor={confirmUnenrollFactor}
-        handleToggleCitizenPolicy={handleToggleCitizenPolicy}
-        handleGenerateSovereignKey={handleGenerateSovereignKey}
-        updateAuth={updateAuth}
-        handleCopySystemId={handleCopySystemId}
-        handleCopyRelinkToken={handleCopyRelinkToken}
-        handleClaimLegacySpokeProfile={handleClaimLegacySpokeProfile}
-        activeTabFactors={activeTabFactors}
-        isPasskeyFormOpen={isPasskeyFormOpen}
-      />
+      {/* EMAIL / PASSWORD / PASSKEYS SIDEPANEL */}
+      {(hasSecurityPanelMounted || activePanel !== null) && (
+        <CoreSecuritySidePanels
+          t={t}
+          session={session}
+          emailInput={emailInput}
+          setEmailInput={setEmailInput}
+          blindEmailOnSave={blindEmailOnSave}
+          setBlindEmailOnSave={setBlindEmailOnSave}
+          currentPasswordInput={currentPasswordInput}
+          setCurrentPasswordInput={setCurrentPasswordInput}
+          passwordInput={passwordInput}
+          setPasswordInput={setPasswordInput}
+          confirmPasswordInput={confirmPasswordInput}
+          setConfirmPasswordInput={setConfirmPasswordInput}
+          pendingUnenrollFactorId={pendingUnenrollFactorId}
+          setPendingUnenrollFactorId={setPendingUnenrollFactorId}
+          authLoading={authLoading}
+          relinkTokenInput={relinkTokenInput}
+          setRelinkTokenInput={setRelinkTokenInput}
+          claimingRelink={claimingRelink}
+          activePanel={activePanel}
+          factors={factors}
+          passkeys={passkeys}
+          totpFactors={totpFactors}
+          loading2FA={loading2FA}
+          mfaEnrollTab={mfaEnrollTab}
+          setMfaEnrollTab={setMfaEnrollTab}
+          setShowAddPasskeyForm={setShowAddPasskeyForm}
+          qrCode={qrCode}
+          totpSecret={totpSecret}
+          verifyCode={verifyCode}
+          setVerifyCode={setVerifyCode}
+          enrollError={enrollError}
+          enrolling={enrolling}
+          passkeyNameInput={passkeyNameInput}
+          setPasskeyNameInput={setPasskeyNameInput}
+          enrollPasswordInput={enrollPasswordInput}
+          setEnrollPasswordInput={setEnrollPasswordInput}
+          registeringPasskey={registeringPasskey}
+          verifyingStepUp={verifyingStepUp}
+          passkeyError={passkeyError}
+          setPasskeyError={setPasskeyError}
+          citizenPolicy={citizenPolicy}
+          savingPolicy={savingPolicy}
+          isElevatedRole={isElevatedRole}
+          requiresPasskeyStepUp={requiresPasskeyStepUp}
+          isCurrentEmailBlinded={isCurrentEmailBlinded}
+          blindEmailPreview={blindEmailPreview}
+          generatedKeyPreview={generatedKeyPreview}
+          setGeneratedKeyPreview={setGeneratedKeyPreview}
+          handleClosePanel={handleClosePanel}
+          loadFactors={loadFactors}
+          handlePasskeyStepUp={handlePasskeyStepUp}
+          handleRegisterPasskey={handleRegisterPasskey}
+          startEnrollment={startEnrollment}
+          cancelEnrollment={cancelEnrollment}
+          verifyEnrollment={verifyEnrollment}
+          confirmUnenrollFactor={confirmUnenrollFactor}
+          handleToggleCitizenPolicy={handleToggleCitizenPolicy}
+          handleGenerateSovereignKey={handleGenerateSovereignKey}
+          updateAuth={updateAuth}
+          handleCopySystemId={handleCopySystemId}
+          handleCopyRelinkToken={handleCopyRelinkToken}
+          handleClaimLegacySpokeProfile={handleClaimLegacySpokeProfile}
+          activeTabFactors={activeTabFactors}
+          isPasskeyFormOpen={isPasskeyFormOpen}
+        />
+      )}
 
       {/* EXTERNAL MOD MANAGER LINKS DRAWER */}
-      <SidePanel
-        isOpen={isProtocolCaptureOpen}
-        onClose={() => setIsProtocolCaptureOpen(false)}
-        title={t("settings_proto_capture_card_title", "External {Mod} Manager Links")}
-        subtitle={t("settings_browser_controls_section", "Browser & Controls")}
-        icon={t("icon_link", "link")}
-        iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[600px]"
-      >
-        <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <SidePanelHeroCard
-            icon={t("icon_link", "link")}
-            overline={t("settings_browser_controls_section", "Browser & Controls")}
-            title={t("settings_proto_capture_card_title", "External {Mod} Manager Links")}
-            description={t(
-              "settings_proto_capture_card_desc",
-              "Choose which external manager URL schemes are intercepted directly by Sanctuary OS."
-            )}
-            badge={`${enabledProtocolCount} / 3`}
-            badgeIcon={t("icon_link", "link")}
-            variant={enabledProtocolCount > 0 ? "success" : "accent"}
-          />
-
-          <UniversalGroup
-            title={t("settings_proto_capture_btn", "Configure Link Handlers")}
-            icon={t("icon_tune", "tune")}
-            count={`${enabledProtocolCount}/3`}
-          >
-            <div className="flex flex-col gap-3">
-              {(
-                [
-                  {
-                    key: "nxm" as const,
-                    scheme: "nxm://",
-                    title: t("settings_proto_nxm_title", "Capture nxm:// Manager Links"),
-                    subtitle: t(
-                      "settings_proto_nxm_desc",
-                      "Opt in to intercept external nxm:// {Mod} manager links directly in Sanctuary OS instead of leaving them unassigned."
-                    ),
-                  },
-                  {
-                    key: "ror2mm" as const,
-                    scheme: "ror2mm://",
-                    title: t("settings_proto_ror2mm_title", "Capture ror2mm:// Manager Links"),
-                    subtitle: t(
-                      "settings_proto_ror2mm_desc",
-                      "Opt in to intercept ror2mm:// package install links directly into your Sanctuary {Vault}."
-                    ),
-                  },
-                  {
-                    key: "curseforge" as const,
-                    scheme: "curseforge://",
-                    title: t("settings_proto_curseforge_title", "Capture curseforge:// Manager Links"),
-                    subtitle: t(
-                      "settings_proto_curseforge_desc",
-                      "Opt in to route curseforge:// manager links cleanly into Sanctuary Guided Browser."
-                    ),
-                  },
-                ] as const
-              ).map((item) => (
-                <SidePanelPillToggle
-                  key={item.key}
-                  icon={t("icon_link", "link")}
-                  checked={protocolPrefs[item.key]}
-                  disabled={savingProtocolPrefs}
-                  onChange={() => void handleToggleProtocolPref(item.key)}
-                  variant={protocolPrefs[item.key] ? "success" : "accent"}
-                  label={
-                    <span className="inline-flex items-center gap-2 flex-wrap">
-                      <span>{item.title}</span>
-                      <span className={`${VAULT_CHIP_CLASS} font-mono no-text-case`}>
-                        {item.scheme}
-                      </span>
-                    </span>
-                  }
-                  description={item.subtitle}
-                />
-              ))}
-            </div>
-          </UniversalGroup>
-        </div>
-      </SidePanel>
+      {(hasProtocolCaptureMounted || isProtocolCaptureOpen) && (
+        <SidePanel
+          isOpen={isProtocolCaptureOpen}
+          onClose={() => setIsProtocolCaptureOpen(false)}
+          title={t("settings_proto_capture_card_title", "External {Mod} Manager Links")}
+          subtitle={t(
+            "settings_proto_capture_card_desc",
+            "Choose which external manager URL schemes are intercepted directly by Sanctuary OS."
+          )}
+          icon={t("icon_link", "link")}
+          iconColorClass="theme-text-accent"
+          widthClass="w-[90vw] md:w-[660px]"
+        >
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <UniversalGroup
+              title={t("settings_proto_capture_btn", "Configure Link Handlers")}
+              icon={t("icon_tune", "tune")}
+              count={`${enabledProtocolCount}/3`}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {(
+                  [
+                    {
+                      key: "nxm" as const,
+                      scheme: "nxm://",
+                      title: t("settings_proto_nxm_title", "Capture nxm:// Manager Links"),
+                      subtitle: t(
+                        "settings_proto_nxm_desc",
+                        "Opt in to intercept external nxm:// {Mod} manager links directly in Sanctuary OS instead of leaving them unassigned."
+                      ),
+                    },
+                    {
+                      key: "ror2mm" as const,
+                      scheme: "ror2mm://",
+                      title: t("settings_proto_ror2mm_title", "Capture ror2mm:// Manager Links"),
+                      subtitle: t(
+                        "settings_proto_ror2mm_desc",
+                        "Opt in to intercept ror2mm:// package install links directly into your Sanctuary {Vault}."
+                      ),
+                    },
+                    {
+                      key: "curseforge" as const,
+                      scheme: "curseforge://",
+                      title: t("settings_proto_curseforge_title", "Capture curseforge:// Manager Links"),
+                      subtitle: t(
+                        "settings_proto_curseforge_desc",
+                        "Opt in to route curseforge:// manager links cleanly into Sanctuary Guided Browser."
+                      ),
+                    },
+                  ] as const
+                ).map((item) => {
+                  const isActive = Boolean(protocolPrefs[item.key]);
+                  return (
+                    <UniversalCard
+                      key={item.key}
+                      layout="vertical-compact"
+                      isActive={isActive}
+                      className={savingProtocolPrefs ? "opacity-60 pointer-events-none" : ""}
+                      onClick={() => void handleToggleProtocolPref(item.key)}
+                      title={item.title}
+                      subtitle={item.subtitle}
+                      customIcon={
+                        <SettingsTelemetryBanner
+                          compact={true}
+                          icon={t("icon_link", "link")}
+                          tone={isActive ? "success" : "neutral"}
+                          tileValue={isActive ? t("on", "ON") : t("off", "OFF")}
+                          rows={[
+                            {
+                              label: t("protocol", "Scheme"),
+                              value: item.scheme,
+                              mono: true,
+                              tone: isActive ? "success" : "neutral",
+                            },
+                            {
+                              label: t("status", "Status"),
+                              value: isActive
+                                ? t("enabled", "Enabled")
+                                : t("disabled", "Disabled"),
+                            },
+                          ]}
+                        />
+                      }
+                      imageOverlay={
+                        <SettingsBannerOverlay
+                          tone={isActive ? "success" : "neutral"}
+                          statusIcon={t("icon_link", "link")}
+                          statusLabel={item.scheme}
+                          toggleChecked={isActive}
+                        />
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </UniversalGroup>
+          </div>
+        </SidePanel>
+      )}
     </>
   );
 }

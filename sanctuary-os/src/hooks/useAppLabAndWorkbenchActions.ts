@@ -265,7 +265,7 @@ export function useAppLabAndWorkbenchActions({
     if (!targetMod) return false;
     const isRestrictedOrUnknownMod = (m: any) =>
       !m ||
-      (Number(m.compliance_tier || 0) >= 1 && Number(m.compliance_tier || 0) <= 4) ||
+      Number(m.compliance_tier || 0) >= 1 ||
       !m.isSynced ||
       !m.dbId ||
       String(m.status || "").toLowerCase() === "unverified";
@@ -280,7 +280,7 @@ export function useAppLabAndWorkbenchActions({
       alert(
         t(
           "alert_restricted_no_lab_reports",
-          "Tier 1–5 and unverified/unknown {mods} cannot be submitted to the global Homestead {Lab} database."
+          "Tier 1–8 and unverified/unknown {mods} cannot be submitted to the global Homestead {Lab} database."
         )
       );
       return false;

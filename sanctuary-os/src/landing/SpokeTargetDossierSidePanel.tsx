@@ -2,28 +2,43 @@ import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
-import { spokeOversightFrom } from "../supabase";
+import {
+  SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
+  spokeOversightFrom,
+} from "../supabase";
 import {
   ActionButton,
   handleOpenUrl,
   LoadingScreen,
+  PanelHeaderButton,
   SidePanel,
   SidePanelHeroCard,
   StatBox,
   UniversalGroup,
   VAULT_CHIP_CLASS,
 } from "../shared";
+import ModDossier from "../side-panels/ModDossier";
 import type { LegalTargetItem } from "./DmcaAndLegalFlowSteps";
 
 export interface SpokeTargetPreResolvedMeta {
   description?: string;
   url?: string;
   status?: string;
+  statusReason?: string;
+  imageUrl?: string;
+  category?: string;
+  compatibleVersions?: string[];
+  requiredDLC?: string[];
+  isPaid?: boolean;
+  isEarlyAccess?: boolean;
   complianceTier?: number;
   createdAt?: string;
+  updatedAt?: string;
   versions?: Array<{
     version_label?: string;
     dna_hash?: string;
+    game_version?: string;
+    download_url?: string;
     created_at?: string;
   }>;
 }
@@ -76,7 +91,7 @@ export function SpokeTargetDossierSidePanel({
   const [fetchWarning, setFetchWarning] = useState<string>("");
 
   useEffect(() => {
-    if (!isOpen || !item) {
+    if (!isOpen || !item || item.kind === "mod") {
       setTargetData(null);
       setFetchWarning("");
       return;
@@ -127,7 +142,9 @@ export function SpokeTargetDossierSidePanel({
                   persistSession: false,
                   autoRefreshToken: false,
                   detectSessionInUrl: false,
+                  storageKey: "sb-dossier-ro",
                 },
+                global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
               })
             : null;
         const isHashToken = /^[0-9a-f]{64}$/i.test(item.identifier.trim());
@@ -345,6 +362,77 @@ export function SpokeTargetDossierSidePanel({
   }, [isOpen, item, spokeGame, t, preResolved]);
 
   if (!isOpen || !item) return null;
+
+  if (item.kind === "mod") {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      item.identifier.trim()
+    );
+    const isHash = /^[0-9a-f]{64}$/i.test(item.identifier.trim());
+    const firstVer = preResolved?.versions?.[0];
+    const seedMod = {
+      id: isUuid ? item.identifier.trim() : undefined,
+      dbId: isUuid ? item.identifier.trim() : undefined,
+      hash: isHash ? item.identifier.trim().toLowerCase() : firstVer?.dna_hash || "",
+      name: item.title || item.identifier,
+      displayName: item.title || item.identifier,
+      author: item.subtitle || undefined,
+      master_author: item.subtitle || undefined,
+      description: preResolved?.description || undefined,
+      url: preResolved?.url || undefined,
+      image_url: preResolved?.imageUrl || undefined,
+      category_override: preResolved?.category || undefined,
+      compatible_versions: preResolved?.compatibleVersions || undefined,
+      requiredDLC: preResolved?.requiredDLC || undefined,
+      is_paid: preResolved?.isPaid,
+      is_early_access: preResolved?.isEarlyAccess,
+      status: preResolved?.status || (item.is_held ? "verified" : "stable"),
+      status_reason: preResolved?.statusReason || undefined,
+      compliance_tier:
+        typeof preResolved?.complianceTier === "number"
+          ? preResolved.complianceTier
+          : item.is_held
+            ? 1
+            : 0,
+      created_at: preResolved?.createdAt || undefined,
+      updated_at: preResolved?.updatedAt || preResolved?.createdAt || undefined,
+      version: firstVer?.version_label || undefined,
+      mod_versions: preResolved?.versions || undefined,
+      isNexus: true,
+      isSynced: true,
+      _spokeGameId: spokeGame?.id ? String(spokeGame.id) : undefined,
+    };
+
+    return (
+      <ModDossier
+        mod={seedMod}
+        onClose={onClose}
+        backdropZ={backdropZ}
+        panelZ={panelZ}
+        readOnlyPreview={true}
+        extraHeaderAction={
+          onToggleSelect ? (
+            <PanelHeaderButton
+              icon={
+                isSelected
+                  ? t("icon_remove_circle_outline", "remove_circle_outline")
+                  : t("icon_add_circle_outline", "add_circle_outline")
+              }
+              variant={isSelected ? "danger" : "accent"}
+              tooltip={
+                isSelected
+                  ? t("dmca_dossier_remove_target", "Remove From Takedown Notice")
+                  : t("dmca_dossier_select_target", "Select Reported Content")
+              }
+              onClick={() => {
+                onToggleSelect(item);
+                onClose();
+              }}
+            />
+          ) : undefined
+        }
+      />
+    );
+  }
 
   const kindLabel =
     item.kind === "blueprint"

@@ -49,11 +49,14 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let base_name = path
+    let raw_base_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("sanctuary_atomic");
-    let tmp_path = parent.join(format!(".{}.tmp.{}.{}", base_name, pid, nanos));
+    let tmp_suffix = format!(".tmp.{}.{}", pid, nanos);
+    let max_base_bytes = MAX_SAFE_FILENAME_BYTES.saturating_sub(1 + tmp_suffix.len());
+    let clamped_base = truncate_utf8_to_bytes(raw_base_name, max_base_bytes.max(16));
+    let tmp_path = parent.join(format!(".{}{}", clamped_base, tmp_suffix));
 
     let write_res = (|| -> std::io::Result<()> {
         use std::io::Write;

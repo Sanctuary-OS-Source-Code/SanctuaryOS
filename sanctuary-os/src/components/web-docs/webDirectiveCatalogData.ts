@@ -365,7 +365,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             title: t("sd_guide_s9_c4_title", "Full-OS Malware Lockdown & Secure Shred"),
             desc: t(
               "sd_guide_s9_c4_desc",
-              "If Tier 6 Malware is detected, Sanctuary isolates the file in Quarantine, locks the workspace shell, displays the exact trigger & source in the side panel, and overwrites the file with zeros upon your Secure Shred signature."
+              "If Tier 8 Malware is detected, Sanctuary isolates the file in Quarantine, locks the workspace shell, displays the exact trigger & source in the side panel, and overwrites the file with zeros upon your Secure Shred signature."
             ),
           },
         ],
@@ -503,7 +503,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
           {
             icon: t("icon_tag", "tag"),
             name: t("dir_walk_s4_c3_name", "6-Digit Cloud Uplink (SNCXXX)"),
-            desc: t("dir_walk_s4_c3_desc", "Generates a 6-character share code (SNCXXX) or publishes your {Blueprint} to The Nexus while auto-stripping flagged Tier 1–5 hashes."),
+            desc: t("dir_walk_s4_c3_desc", "Generates a 6-character share code (SNCXXX) or publishes your {Blueprint} to The Nexus while auto-stripping flagged Tier 1–8 hashes."),
           },
         ],
       },
@@ -592,7 +592,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             name: t("dir_walk_s7_c3_name", "Universal AV Quarantine & Threat Manifest"),
             desc: t(
               "dir_walk_s7_c3_desc",
-              "Tier 6 Malware locks the entire OS shell and opens the Quarantine Lockdown drawer with Triggered By diagnostics, Detection Source, and Secure Shred."
+              "Tier 8 Malware locks the entire OS shell and opens the Quarantine Lockdown drawer with Triggered By diagnostics, Detection Source, and Secure Shred."
             ),
           },
         ],
@@ -697,7 +697,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             title: t("dir_role_mas_s4_title", "0%-Cut Supporter Bridge & Static Manifests"),
             desc: t(
               "dir_role_mas_s4_desc",
-              "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish Tier 2–5 or self-hosted Tier 0 {mods} cleanly via decentralized Static Edge manifests."
+              "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish FCL Tiers 3–6 or self-hosted Tier 0 {mods} cleanly via decentralized Static Edge manifests."
             ),
           },
         ],
@@ -728,7 +728,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             title: t("dir_role_arc_s2_title", "Verified {Mason} & Scout Queue Triage"),
             desc: t(
               "dir_role_arc_s2_desc",
-              "Review unknown/unverified community submissions in Dedicated Queues, run Check Hash verification, and escalate Tier 1–5 flags cleanly to Oversight."
+              "Review unknown/unverified community submissions in Dedicated Queues, run Check Hash verification, and escalate FCL Tier 3–6 or statutory flags cleanly to Oversight."
             ),
           },
           {
@@ -758,23 +758,23 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
         badge: t("dir_proto_r4_tier", "Tier 4 • Spoke Security Admin"),
         desc: t(
           "dir_proto_r4_scope",
-            "Unlocks Oversight Command: Tier 1 DMCA / Tiers 2–5 & Pending Flag Confirmation, Spoke Heuristic Signatures, Tier 6 Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, {Mason} Linker, and Spoke Identity Matrix (up to Architect)."
+            "Unlocks Oversight Command: Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h Soft-Hide / Tiers 3–6 FCL & Pending Flag Confirmation, Tier 7 Federal REPORT Act Escalation, Spoke Heuristic Signatures, Tier 8 Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, {Mason} Linker, and Spoke Identity Matrix (up to Architect)."
           ),
           sections: [
             {
               icon: t("icon_security", "security"),
-              title: t("dir_role_ovr_s1_title", "Tier 1–5 Compliance, DMCA & Pending Flag Review"),
+              title: t("dir_role_ovr_s1_title", "Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review"),
               desc: t(
                 "dir_role_ovr_s1_desc",
-                "Exclusive reviewer for Tier 1 Legal/DMCA notices forwarded to the Spoke, escalated Tiers 2–5 records, and Pending community flags—auto-hidden publicly until confirmed or cleared."
+                "Exclusive reviewer for Tier 1 DMCA & Tier 2 48h TAKE IT DOWN notices forwarded to the Spoke, zero-tip-off Tier 7 REPORT Act escalations, Tiers 3–6 FCL records, and Pending community flags."
               ),
             },
             {
               icon: t("icon_gpp_bad", "gpp_bad"),
-              title: t("dir_role_ovr_s2_title", "Spoke Heuristics, Tier 6 Blacklists & DEFCON 1"),
+              title: t("dir_role_ovr_s2_title", "Spoke Heuristics, Tier 8 Blacklists & DEFCON 1"),
               desc: t(
                 "dir_role_ovr_s2_desc",
-                "Author game-specific antivirus signatures, blacklist Tier 6 Malware SHA-256 hashes, and engage DEFCON 1 pre-patch shields."
+                "Author game-specific antivirus signatures, blacklist Tier 8 Malware SHA-256 hashes, and engage DEFCON 1 pre-patch shields."
               ),
             },
           {
@@ -829,10 +829,10 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
           {
             id: "role_way_s3",
             icon: t("icon_manage_accounts", "manage_accounts"),
-            title: t("dir_role_way_s3_title", "Full Identity Matrix & Tier 1–5 Authority"),
+            title: t("dir_role_way_s3_title", "Full Identity Matrix & Tier 1–8 Authority"),
             desc: t(
               "dir_role_way_s3_desc",
-              "Appoint Oversight admins and peer Wayfinders, fulfill Tier 1 DMCA / Tiers 2–5 compliance governance within the Spoke SLA, and oversee Oversight compatibility operations."
+              "Appoint Oversight admins and peer Wayfinders, fulfill Tier 1 DMCA & Tier 2 48h TAKE IT DOWN / Tiers 3–6 FCL compliance governance within the Spoke SLA, and oversee Oversight compatibility operations."
             ),
           },
           {
@@ -1016,8 +1016,8 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             pending: false,
           },
           {
-            title: t("sd_roadmap_p14_m4_title", "Save Doctor, Cloud-Sync Sentinel & Compliance Tiers 0–6"),
-            desc: t("sd_roadmap_p14_m4_desc", "Per-save mod manifests + Crash Autopsy correlation, active OneDrive/Dropbox/iCloud/GDrive reparse guards, opt-in Lab cert & Pocket Radar defaults, 61 Spoke tables, Spoke-routed Tier 1 DMCA, Tiers 2–5 Restricted, Tier 6 Malware, and 87 Rust + 15 Vitest test suites."),
+            title: t("sd_roadmap_p14_m4_title", "Save Doctor, Cloud-Sync Sentinel & Compliance Tiers 0–8"),
+            desc: t("sd_roadmap_p14_m4_desc", "Per-save mod manifests + Crash Autopsy correlation, active OneDrive/Dropbox/iCloud/GDrive reparse guards, opt-in Lab cert & Pocket Radar defaults, 61 Spoke tables, Spoke-routed Tier 1 DMCA & Tier 2 48h TAKE IT DOWN, Tiers 3–6 FCL, Tier 7 REPORT Act Vault, Tier 8 Malware, and 87 Rust + 15 Vitest test suites."),
             pending: false,
           },
           {
@@ -1195,7 +1195,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
         sub: t("sd_roadmap_p9_focus", "Proving Grounds Simulation, macOS Universal Pipeline & Command Hubs"),
         desc: t(
           "sd_roadmap_p9_summary",
-          "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–6."
+          "Transitioned Homestead Proving Grounds into a live simulation laboratory with real-time log monitoring, deployed the Oversight & Wayfinder Command Hubs, automated signed macOS Universal (.dmg) builds, and enforced Compliance Tiers 0–8."
         ),
         milestones: [
           {
@@ -1211,7 +1211,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             desc: t("sd_roadmap_p9_m7_desc", "Interactive ticket dossiers equipped with PII-scrubbed crash logs, response macros, and cross-tier escalation between Architects and Oversight."),
           },
           {
-            title: t("sd_roadmap_p9_m8_title", "Compliance Tiers 0–6 Matrix"),
+            title: t("sd_roadmap_p9_m8_title", "Compliance Tiers 0–8 Matrix"),
             desc: t("sd_roadmap_p9_m8_desc", "Automated public feed scrubbing and Cloud {Blueprint} hash purge triggers protecting public discovery while preserving local {Vault} freedom."),
           },
         ],
@@ -1241,7 +1241,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             desc: t("sd_roadmap_p8_m7_desc", "Real-time network listener that intercepts game launches during breaking engine patches to prompt an emergency {Backups} backup."),
           },
           {
-            title: t("sd_roadmap_p8_m8_title", "Tier 6 Malware Scanner & Secure Shred"),
+            title: t("sd_roadmap_p8_m8_title", "Tier 8 Malware Scanner & Secure Shred"),
             desc: t("sd_roadmap_p8_m8_desc", "Byte-level heuristic malware scanner, {Citizen}-signed zero-fill Secure Shredding, and the privacy-first hardware_bans Nuclear Override."),
           },
         ],

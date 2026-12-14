@@ -102,7 +102,7 @@ describe("Documentation Reconciliation, Legal Alignment & Governance SOPs Parity
     expect(eula.toLowerCase()).not.toMatch(/\brevocable\b/);
   });
 
-  it("enforces Compliance Tiers 0–6 parity across Compliance Protocol, SQL schemas, and client sanitizer", async () => {
+  it("enforces Compliance Tiers 0–8 parity across Compliance Protocol, SQL schemas, and client sanitizer", async () => {
     const { fs, path, repoRoot } = await loadNodeFsAndRepoRoot();
 
     expect(sanitizeComplianceTierForLocal(0)).toBe(0);
@@ -111,24 +111,35 @@ describe("Documentation Reconciliation, Legal Alignment & Governance SOPs Parity
     expect(sanitizeComplianceTierForLocal(3)).toBe(0);
     expect(sanitizeComplianceTierForLocal(4)).toBe(0);
     expect(sanitizeComplianceTierForLocal(5)).toBe(0);
-    expect(sanitizeComplianceTierForLocal(6)).toBe(6);
+    expect(sanitizeComplianceTierForLocal(6)).toBe(0);
+    expect(sanitizeComplianceTierForLocal(7)).toBe(7);
+    expect(sanitizeComplianceTierForLocal(8)).toBe(8);
 
     const complianceProtocol = fs.readFileSync(path.join(repoRoot, "Compliance Protocol.md"), "utf8");
     expect(complianceProtocol).toMatch(/Tier\s*0/i);
     expect(complianceProtocol).toMatch(/Tier\s*1[^\n]*DMCA/i);
-    expect(complianceProtocol).toMatch(/Tier\s*6[^\n]*Malware/i);
+    expect(complianceProtocol).toMatch(/Tier\s*2[^\n]*TAKE\s*IT\s*DOWN/i);
+    expect(complianceProtocol).toMatch(/Tier\s*7[^\n]*REPORT\s*Act/i);
+    expect(complianceProtocol).toMatch(/Tier\s*8[^\n]*Malware/i);
     expect(complianceProtocol).toContain("dmca_compliance_notices");
+    expect(complianceProtocol).toContain("report_act_preservations");
 
     const spokeSchema = fs.readFileSync(path.join(repoRoot, "schema.sql"), "utf8");
-    expect(spokeSchema).toContain("NOT IN (1, 2, 3, 4, 5)");
-    expect(spokeSchema).toContain("0003_compliance_tiers_0_to_6_remapping");
+    expect(spokeSchema).toContain("NOT IN (1, 2, 3, 4, 5, 6, 7)");
+    expect(spokeSchema).toContain("0007_compliance_tiers_0_to_8_take_it_down_split");
+    expect(spokeSchema).toContain("get_quarantine_lockdown_hashes");
 
-    const migration3 = fs.readFileSync(
-      path.join(repoRoot, "migrations/spoke/0002_compliance_tiers_0_to_6_remapping.sql"),
+    const hubSchema = fs.readFileSync(path.join(repoRoot, "schema_os.sql"), "utf8");
+    expect(hubSchema).toContain("report_act_preservations");
+    expect(hubSchema).toContain("trg_enforce_report_act_retention");
+    expect(hubSchema).toContain("take_it_down_36h_auto_purge");
+
+    const migration6 = fs.readFileSync(
+      path.join(repoRoot, "migrations/spoke/0006_compliance_tiers_0_to_8_take_it_down_split.sql"),
       "utf8"
     );
-    expect(migration3).toContain("0003_compliance_tiers_0_to_6_remapping");
-    expect(migration3).toContain("NOT IN (1, 2, 3, 4, 5)");
+    expect(migration6).toContain("0007_compliance_tiers_0_to_8_take_it_down_split");
+    expect(migration6).toContain("NOT IN (1, 2, 3, 4, 5, 6, 7)");
   });
 
   it("ensures repository markdown docs and changelogs never leak local machine file:/// URIs or user home paths", async () => {

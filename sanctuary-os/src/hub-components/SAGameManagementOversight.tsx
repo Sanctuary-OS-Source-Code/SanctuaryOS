@@ -1,11 +1,17 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import {
   SidePanel, CustomDropdown, EmptyState, loadDLCMap, PanelHeaderGroup, PanelHeaderButton, VAULT_CHIP_CLASS
 } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { UniversalGroup, UniversalTextArea, SidePanelHeroCard } from "../components/universal/UniversalLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
@@ -635,6 +641,182 @@ export function GameManagementOversight() {
     />
   );
 
+  const unverifiedVersions = versions.filter(
+    (v: any) =>
+      v?.is_verified === false ||
+      v?.is_draft === true ||
+      ["draft", "unverified", "pending"].includes(
+        String(v?.status || "").toLowerCase()
+      )
+  );
+  const duplicateCategories = categories.filter(
+    (c: any) => Array.isArray(c?._db_ids) && c._db_ids.length > 1
+  );
+  const schemaExpectsDlcs = Boolean(
+    activeGameSchema?.dlc_catalog &&
+      Object.keys(activeGameSchema.dlc_catalog).length > 0
+  );
+  const hasEmptyVersionAnomaly = versions.length === 0;
+  const hasEmptyCategoryAnomaly = categories.length === 0;
+  const hasEmptyDlcAnomaly = dlcs.length === 0 && schemaExpectsDlcs;
+
+  const totalManagedEntries = versions.length + dlcs.length + categories.length;
+  const overviewIssueCount =
+    unverifiedVersions.length +
+    duplicateCategories.length +
+    (hasEmptyVersionAnomaly ? 1 : 0) +
+    (hasEmptyCategoryAnomaly ? 1 : 0) +
+    (hasEmptyDlcAnomaly ? 1 : 0);
+
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber: totalManagedEntries,
+    hasDanger: false,
+    t,
+  });
+
+  const renderOverview = () => {
+    const attentionCards: ReactNode[] = [];
+    if (hasEmptyVersionAnomaly) {
+      attentionCards.push(
+        <UniversalCard
+          key="anom_empty_versions"
+          layout="vertical"
+          icon={t("icon_gamepad", "gamepad")}
+          title={t("sa_game_versions", "Game Versions")}
+          subtitle={t("no_versions", "No Game Versions")}
+          onClick={() => openPanel("add_version")}
+          className="border-[color-mix(in_srgb,var(--warning)_40%,transparent)]"
+          badges={
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                {t("icon_warning", "warning")}
+              </span>
+              <span>{t("btn_register_patch_naked", "Register Patch")}</span>
+            </div>
+          }
+        />
+      );
+    }
+    for (const v of unverifiedVersions) {
+      if (attentionCards.length >= 3) break;
+      attentionCards.push(renderVersionCard(v));
+    }
+    if (hasEmptyCategoryAnomaly && attentionCards.length < 3) {
+      attentionCards.push(renderSeedCategoriesCard());
+    }
+    for (const cat of duplicateCategories) {
+      if (attentionCards.length >= 3) break;
+      attentionCards.push(renderCategoryCard(cat));
+    }
+    if (hasEmptyDlcAnomaly && attentionCards.length < 3) {
+      attentionCards.push(renderDlcLeadCard());
+    }
+
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "add_engine_version",
+        icon: t("icon_gamepad", "gamepad"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("game_mgmt_qa_add_version", "Add Engine Version"),
+        subtitle: `${versions.length} ${t("sa_game_versions", "Game Versions")}`,
+        onClick: () => openPanel("add_version"),
+      },
+      {
+        id: "add_dlc_pack",
+        icon: t("icon_extension", "extension"),
+        iconColorClass: "text-[var(--success)]",
+        title: t("game_mgmt_qa_add_dlc", "Add DLC Pack"),
+        subtitle: `${dlcs.length} ${t("dlc_registry", "DLC Registry")}`,
+        onClick: () => openPanel("add_dlc"),
+      },
+      {
+        id: "add_taxonomy_category",
+        icon: t("icon_category", "category"),
+        iconColorClass: "text-[var(--accent)]",
+        title: t("game_mgmt_qa_add_category", "Add Taxonomy Category"),
+        subtitle: `${categories.length} ${t("categories", "Categories")}`,
+        onClick: () => openPanel("add_category"),
+      },
+      ...(categories.length === 0
+        ? [
+            {
+              id: "seed_starter_categories",
+              icon: t("icon_auto_fix_high", "auto_fix_high"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t("seed_starter_categories", "Seed Starter Categories"),
+              subtitle: t(
+                "seed_starter_categories_short",
+                "Sync preset taxonomy catalog"
+              ),
+              onClick: handleSeedStarterCategories,
+            },
+          ]
+        : []),
+    ];
+
+    return (
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSeverity="warning"
+        needsAttentionSubtitle={t(
+          "game_mgmt_attention_subtitle",
+          "Unverified engine versions or uninitialized taxonomy registries requiring setup."
+        )}
+        quickActions={quickActions}
+      >
+        <HubOverviewSection
+          icon={t("icon_gamepad", "gamepad")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("sa_game_versions", "Game Versions")}
+          subtitle={t(
+            "game_mgmt_versions_section_sub",
+            "Registered engine builds and patch milestones used for {mod} compatibility checks."
+          )}
+          onJump={() => setActiveTab("versions")}
+          jumpTooltip={t("sa_game_versions", "Game Versions")}
+          isEmpty={versions.length === 0}
+          emptyIcon={t("icon_gamepad", "gamepad")}
+          emptyTitle={t("no_versions", "No Game Versions")}
+        >
+          {versions.slice(0, 3).map(renderVersionCard)}
+        </HubOverviewSection>
+        <HubOverviewSection
+          icon={t("icon_extension", "extension")}
+          iconColorClass="text-[var(--success)]"
+          title={t("dlc_registry", "DLC Registry")}
+          subtitle={t(
+            "game_mgmt_dlc_section_sub",
+            "Expansion pack and downloadable content identifiers tracked across dependency manifests."
+          )}
+          onJump={() => setActiveTab("dlc")}
+          jumpTooltip={t("dlc_registry", "DLC Registry")}
+          isEmpty={dlcs.length === 0}
+          emptyIcon={t("icon_extension", "extension")}
+          emptyTitle={t("no_dlc", "No DLC Packs")}
+        >
+          {dlcs.slice(0, 3).map(renderDlcCard)}
+        </HubOverviewSection>
+        <HubOverviewSection
+          icon={t("icon_category", "category")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("categories", "Categories")}
+          subtitle={t(
+            "game_mgmt_taxonomy_section_sub",
+            "Database-driven {mod} taxonomy classifications and nested subcategories."
+          )}
+          onJump={() => setActiveTab("categories")}
+          jumpTooltip={t("categories", "Categories")}
+          isEmpty={categories.length === 0}
+          emptyIcon={t("icon_category", "category")}
+          emptyTitle={t("no_categories", "No Categories")}
+        >
+          {categories.slice(0, 3).map(renderCategoryCard)}
+        </HubOverviewSection>
+      </HubOverviewLanding>
+    );
+  };
+
   return (
     <ElevatedHubLayout
       headerTitle={t("tab_game_versions", "Game Versions")}
@@ -652,7 +834,13 @@ export function GameManagementOversight() {
       searchPlaceholder={t("search_ph", "Search {mods}...")}
       hideSearch={activeTab === 'overview'}
       tabs={[
-        { id: 'overview', label: t("overview", "Overview"), icon: t("icon_dashboard", "dashboard"), number: (versions.length + dlcs.length + categories.length).toString() },
+        {
+          id: 'overview',
+          label: t("overview", "Overview"),
+          icon: overviewTabMeta.icon,
+          number: overviewTabMeta.number,
+          colorClass: overviewTabMeta.colorClass,
+        },
         { id: 'versions', label: t("sa_game_versions", "Game Versions"), icon: t("icon_gamepad", "gamepad"), number: versions.length.toString() },
         { id: 'dlc', label: t("dlc_registry", "DLC Registry"), icon: t("icon_extension", "extension"), number: dlcs.length.toString() },
         { id: 'categories', label: t("categories", "Categories"), icon: t("icon_category", "category"), number: categories.length.toString() }
@@ -683,38 +871,7 @@ export function GameManagementOversight() {
     >
       <div className="flex flex-col gap-8">
 
-        {activeTab === 'overview' && (
-          <HubOverviewLanding>
-            <HubOverviewSection
-              icon={t("icon_gamepad", "gamepad")}
-              iconColorClass="text-[var(--accent)]"
-              title={t("sa_game_versions", "Game Versions")}
-              isEmpty={false}
-            >
-              {renderVersionLeadCard()}
-              {versions.slice(0, 3).map(renderVersionCard)}
-            </HubOverviewSection>
-            <HubOverviewSection
-              icon={t("icon_extension", "extension")}
-              iconColorClass="text-[var(--success)]"
-              title={t("dlc_registry", "DLC Registry")}
-              isEmpty={false}
-            >
-              {renderDlcLeadCard()}
-              {dlcs.slice(0, 3).map(renderDlcCard)}
-            </HubOverviewSection>
-            <HubOverviewSection
-              icon={t("icon_category", "category")}
-              iconColorClass="text-[var(--accent)]"
-              title={t("categories", "Categories")}
-              isEmpty={false}
-            >
-              {renderCategoryLeadCard()}
-              {categories.length === 0 && renderSeedCategoriesCard()}
-              {categories.slice(0, 3).map(renderCategoryCard)}
-            </HubOverviewSection>
-          </HubOverviewLanding>
-        )}
+        {activeTab === 'overview' && renderOverview()}
 
         {activeTab === 'versions' && (
           !versionSearch.trim() || filteredVersions.length > 0 ? (

@@ -4,14 +4,21 @@ import { useStore } from '../store';
 import { supabase } from "../supabase";
 import TicketDossierSidePanel from '../side-panels/TicketDossierSidePanel';
 import { logArchitectAction } from "../lib/audit";
-import { CustomDropdown, EmptyState, HoverTooltip, InlineFilterGroup } from "../shared";
+import { CustomDropdown, EmptyState, InlineFilterGroup } from "../shared";
 import {
   SupportTicketCard,
   sortTicketsPriorityFirst,
   getTicketSupporterFlags,
 } from "../components/universal/SupportTicketCard";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection, HubListGrid } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  HubListGrid,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import SASupportSettings from "./SASupportSettings";
 import {
   isTicketOpenStatus,
@@ -329,16 +336,36 @@ export default function ArchitectSupportTickets({
   };
   const isUnclaimedOpenTicket = (tk: Ticket) => !isClosedTicket(tk) && !isClaimedTicket(tk);
 
-  const newCount = tickets.filter(isUnclaimedOpenTicket).length;
-  const pendingCount = tickets.filter(isClaimedTicket).length;
+  const newTickets = tickets.filter(isUnclaimedOpenTicket);
+  const claimedTickets = tickets.filter(isClaimedTicket);
+  const priorityOpenTickets = tickets.filter(
+    (tk) =>
+      !isClosedTicket(tk) &&
+      (getTicketSupporterFlags(tk).isPriority ||
+        String(tk.status || "").toLowerCase() === "escalated")
+  );
+  const attentionTicketMap = new Map<string, Ticket>();
+  priorityOpenTickets.forEach((tk) => attentionTicketMap.set(tk.id, tk));
+  newTickets.forEach((tk) => {
+    if (!attentionTicketMap.has(tk.id)) attentionTicketMap.set(tk.id, tk);
+  });
+  const attentionTickets = Array.from(attentionTicketMap.values());
+
+  const newCount = newTickets.length;
+  const pendingCount = claimedTickets.length;
   const closedCount = tickets.filter(isClosedTicket).length;
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: attentionTickets.length,
+    fallbackNumber: tickets.length,
+    hasDanger: priorityOpenTickets.length > 0 || newCount > 0,
+    t,
+  });
 
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview") || "Overview",
-      icon: t("icon_dashboard", "dashboard"),
-      number: tickets.length.toString(),
+      ...overviewMeta,
     },
     {
       id: "new",
@@ -411,16 +438,105 @@ export default function ArchitectSupportTickets({
   };
 
   const renderLanding = () => {
-    const claimedTickets = tickets.filter(isClaimedTicket);
-    const newTickets = tickets.filter(isUnclaimedOpenTicket);
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "jump_new",
+        icon: t("icon_new_releases", "new_releases"),
+        title: t("new", "New"),
+        subtitle: `${newCount} ${t("support_qa_unclaimed_sub", "Unclaimed open tickets")}`,
+        isAlert: newCount > 0,
+        iconColorClass: "text-[var(--danger)]",
+        onClick: () => {
+          setPriorityFilter("all");
+          setActiveFilter("new");
+        },
+      },
+      {
+        id: "jump_claimed",
+        icon:
+          userRole === "mason"
+            ? t("icon_pending_actions", "pending_actions")
+            : t("icon_assignment_ind", "assignment_ind"),
+        title:
+          userRole === "mason"
+            ? t("in_progress", "In Progress")
+            : t("ticket_tab_claimed", "Claimed"),
+        subtitle: `${pendingCount} ${t("support_qa_claimed_sub", "Active assigned dossiers")}`,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => {
+          setPriorityFilter("all");
+          setActiveFilter("pending");
+        },
+      },
+      {
+        id: "filter_priority",
+        icon: t("icon_priority_high", "priority_high"),
+        title: t("ticket_filter_queue", "Priority Queue"),
+        subtitle: `${priorityOpenTickets.length} ${t("support_qa_priority_sub", "Priority or escalated tickets")}`,
+        isAlert: priorityOpenTickets.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => {
+          setPriorityFilter("priority");
+          setActiveFilter(
+            newTickets.some((tk) => getTicketSupporterFlags(tk).isPriority)
+              ? "new"
+              : "pending"
+          );
+        },
+      },
+      {
+        id: "jump_closed",
+        icon: t("icon_check_circle", "check_circle"),
+        title: t("filter_closed", "Closed"),
+        subtitle: `${closedCount} ${t("support_qa_closed_sub", "Resolved & archived tickets")}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => {
+          setPriorityFilter("all");
+          setActiveFilter("closed");
+        },
+      },
+      ...(showSettings
+        ? [
+            {
+              id: "jump_settings",
+              icon: t("icon_settings", "settings"),
+              title: t("settings", "Settings"),
+              subtitle: `${settingsCount} ${t("support_qa_settings_sub", "Categories & telemetry sources")}`,
+              iconColorClass: "text-[var(--accent)]",
+              onClick: () => setActiveFilter("settings"),
+            },
+          ]
+        : []),
+    ];
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={attentionTickets.slice(0, 3).map(renderTicketCard)}
+        needsAttentionSubtitle={t(
+          "support_overview_attention_sub",
+          "Escalated, priority, or unclaimed support tickets awaiting triage"
+        )}
+        needsAttentionSeverity={
+          priorityOpenTickets.length > 0 || newCount > 0 ? "danger" : "warning"
+        }
+        quickActions={quickActions}
+      >
         <HubOverviewSection
           title={
             userRole === "mason"
               ? t("in_progress", "In Progress")
               : t("ticket_tab_claimed", "Claimed")
+          }
+          subtitle={
+            userRole === "mason"
+              ? t(
+                  "support_overview_in_progress_sub",
+                  "Active {Mod} reports currently under investigation"
+                )
+              : t(
+                  "support_overview_claimed_sub",
+                  "Tickets assigned to your active triage queue"
+                )
           }
           icon={
             userRole === "mason"
@@ -428,41 +544,35 @@ export default function ArchitectSupportTickets({
               : t("icon_assignment_ind", "assignment_ind")
           }
           iconColorClass="text-[var(--warning)]"
-          headerAction={
-            <button
-              type="button"
-              onClick={() => setActiveFilter("pending")}
-              className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined !text-[16px]">
-                {t("icon_arrow_forward", "arrow_forward")}
-              </span>
-              <HoverTooltip title={t("ticket_tab_claimed", "Claimed")} />
-            </button>
+          onJump={() => {
+            setPriorityFilter("all");
+            setActiveFilter("pending");
+          }}
+          jumpTooltip={
+            userRole === "mason"
+              ? t("in_progress", "In Progress")
+              : t("ticket_tab_claimed", "Claimed")
           }
           isEmpty={claimedTickets.length === 0}
           emptyIcon={t("icon_done_all", "done_all")}
           emptyTitle={t("no_claimed_tickets", "No Claimed Tickets")}
         >
-          {claimedTickets.slice(0, 6).map(renderTicketCard)}
+          {claimedTickets.slice(0, 3).map(renderTicketCard)}
         </HubOverviewSection>
 
         <HubOverviewSection
           title={t("recent_new_reports", "Recent New Reports") || "Recent New"}
+          subtitle={t(
+            "support_overview_new_sub",
+            "Incoming unclaimed reports ready for assignment"
+          )}
           icon={t("icon_new_releases", "new_releases")}
           iconColorClass="text-[var(--danger)]"
-          headerAction={
-            <button
-              type="button"
-              onClick={() => setActiveFilter("new")}
-              className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined !text-[16px]">
-                {t("icon_arrow_forward", "arrow_forward")}
-              </span>
-              <HoverTooltip title={t("recent_new_reports", "Recent New Reports")} />
-            </button>
-          }
+          onJump={() => {
+            setPriorityFilter("all");
+            setActiveFilter("new");
+          }}
+          jumpTooltip={t("recent_new_reports", "Recent New Reports")}
           isEmpty={newTickets.length === 0}
           emptyIcon={t("icon_support_agent", "support_agent")}
           emptyTitle={
@@ -471,7 +581,7 @@ export default function ArchitectSupportTickets({
               : t("no_tickets", "No Support Tickets")
           }
         >
-          {newTickets.slice(0, 6).map(renderTicketCard)}
+          {newTickets.slice(0, 3).map(renderTicketCard)}
         </HubOverviewSection>
       </HubOverviewLanding>
     );

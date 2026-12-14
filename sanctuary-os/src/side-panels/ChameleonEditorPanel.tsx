@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SidePanel, PanelHeaderGroup, PanelHeaderButton } from "../shared";
 import { useLexicon } from "../LexiconContext";
 import { useTheme } from "../ThemeContext";
@@ -21,25 +21,82 @@ export function ChameleonEditorPanel({
   const { currentTheme, activeThemeId, updateActiveTheme, renameTheme } = useTheme();
   const pushStatus = useStore((state) => state.pushStatus);
   const [livePreview, setLivePreview] = useState(true);
+  const [draftTheme, setDraftTheme] = useState<any>(() => currentTheme);
+  const draftThemeRef = useRef<any>(currentTheme);
+  const pendingUpdatesRef = useRef<Record<string, any> | null>(null);
+  const persistTimerRef = useRef<number>(0);
   const initialSnapshotRef = useRef<any>(null);
+
+  const flushPendingThemePersist = useCallback(() => {
+    if (persistTimerRef.current) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = 0;
+    }
+    if (pendingUpdatesRef.current) {
+      const toCommit = pendingUpdatesRef.current;
+      pendingUpdatesRef.current = null;
+      updateActiveTheme(toCommit);
+    }
+  }, [updateActiveTheme]);
+
+  useEffect(() => {
+    if (!pendingUpdatesRef.current) {
+      setDraftTheme(currentTheme);
+      draftThemeRef.current = currentTheme;
+    }
+  }, [currentTheme, activeThemeId]);
 
   useEffect(() => {
     if (isOpen) {
       setLivePreview(true);
+      setDraftTheme(currentTheme);
+      draftThemeRef.current = currentTheme;
       initialSnapshotRef.current = currentTheme
         ? JSON.parse(JSON.stringify(currentTheme))
         : null;
+    } else {
+      flushPendingThemePersist();
     }
   }, [isOpen]);
 
-  const handleUpdateTheme = (updates: any) => {
-    updateActiveTheme(updates);
-  };
+  useEffect(() => {
+    return () => {
+      flushPendingThemePersist();
+    };
+  }, [flushPendingThemePersist]);
+
+  const handleUpdateTheme = useCallback(
+    (updates: any) => {
+      if (!updates || typeof updates !== "object") return;
+      const nextDraft = { ...(draftThemeRef.current || {}), ...updates };
+      draftThemeRef.current = nextDraft;
+      setDraftTheme(nextDraft);
+      pendingUpdatesRef.current = {
+        ...(pendingUpdatesRef.current || {}),
+        ...updates,
+      };
+      if (persistTimerRef.current) {
+        window.clearTimeout(persistTimerRef.current);
+      }
+      persistTimerRef.current = window.setTimeout(() => {
+        persistTimerRef.current = 0;
+        if (pendingUpdatesRef.current) {
+          const toCommit = pendingUpdatesRef.current;
+          pendingUpdatesRef.current = null;
+          updateActiveTheme(toCommit);
+        }
+      }, 220);
+    },
+    [updateActiveTheme]
+  );
+
+  const effectiveTheme = draftTheme || currentTheme;
 
   return (
     <SidePanel
       isOpen={isOpen}
       onClose={() => {
+        flushPendingThemePersist();
         onClose();
       }}
       title={t("ui_theme_editor", "Chameleon Editor")}
@@ -82,7 +139,8 @@ export function ChameleonEditorPanel({
             icon={t("icon_upload", "upload")}
             tooltip={t("btn_export", "Export")}
             onClick={() => {
-              exportThemeWithAssets(currentTheme, {
+              flushPendingThemePersist();
+              exportThemeWithAssets(effectiveTheme, {
                 t,
                 pushStatus,
               });
@@ -93,7 +151,7 @@ export function ChameleonEditorPanel({
             tooltip={t("forge_btn_copy_json", "Copy JSON")}
             onClick={() => {
               try {
-                navigator.clipboard.writeText(JSON.stringify(currentTheme, null, 2));
+                navigator.clipboard.writeText(JSON.stringify(effectiveTheme, null, 2));
                 pushStatus?.(
                   t("forge_status_copied_json", "{Chameleon} JSON copied to clipboard.")
                 );
@@ -117,7 +175,7 @@ export function ChameleonEditorPanel({
     >
       <div className="flex-1 flex flex-col lg:flex-row w-full h-full min-h-0 overflow-hidden">
         <ChameleonControlDashboard
-          currentTheme={currentTheme}
+          currentTheme={effectiveTheme}
           handleUpdateTheme={handleUpdateTheme}
           editingThemeId={activeThemeId}
           renameTheme={renameTheme}
@@ -126,7 +184,7 @@ export function ChameleonEditorPanel({
           isActiveOnOs={true}
           themeBadge={t("ui_system_theme", "System Theme")}
         />
-        <ChameleonSandboxPreview currentTheme={currentTheme} />
+        <ChameleonSandboxPreview currentTheme={effectiveTheme} />
       </div>
     </SidePanel>
   );

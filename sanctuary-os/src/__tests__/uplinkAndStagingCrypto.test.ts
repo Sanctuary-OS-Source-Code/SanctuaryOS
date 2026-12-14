@@ -146,4 +146,71 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     });
     expect(parseSpokeRelinkToken("SRK1.invalid-uuid.short")).toBeNull();
   });
+
+  it("enforces Zero-Tattle Scout Queue privacy with per-hash blind HMAC deduplication and zero submitter_id columns", async () => {
+    const {
+      computeBlindScoutDedupTag,
+      sanitizeScoutWriteRow,
+      stripScoutIdentityFields,
+    } = await import("../../supabase/functions/game-gateway/scoutPrivacy");
+    const { SPOKE_SCHEMA_SQL } = await import("../utils/directivesSync");
+
+    const hubSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const wrongGuessSecret = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    const userA = "3fe881eb-6cf6-457f-b836-349b7ea28af7";
+    const userB = "f0f700de-9976-47dc-8c22-cc31cb7da3d9";
+    const hash1 = "aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff66660000777788889999";
+    const hash2 = "99998888777700006666ffff5555eeee4444dddd3333cccc2222bbbb1111aaaa";
+
+    // Deterministic for same (spoke, dna_hash, user) -> blocks Sybil vote stuffing
+    const tagA1First = await computeBlindScoutDedupTag("spoke-alpha", hash1, userA, hubSecret);
+    const tagA1Repeat = await computeBlindScoutDedupTag("SPOKE-ALPHA", hash1.toUpperCase(), userA.toUpperCase(), hubSecret);
+    expect(tagA1First).toMatch(/^[0-9a-f]{64}$/);
+    expect(tagA1Repeat).toBe(tagA1First);
+
+    // Unlinkable across different artifacts submitted by the same user -> zero cross-mod correlation
+    const tagA2 = await computeBlindScoutDedupTag("spoke-alpha", hash2, userA, hubSecret);
+    expect(tagA2).not.toBe(tagA1First);
+
+    // Distinct across different users on the same hash -> preserves real multi-user consensus
+    const tagB1 = await computeBlindScoutDedupTag("spoke-alpha", hash1, userB, hubSecret);
+    expect(tagB1).not.toBe(tagA1First);
+
+    // Unlinkable across different Spokes & non-reversible without Keepers Core secret
+    const tagOtherSpoke = await computeBlindScoutDedupTag("spoke-beta", hash1, userA, hubSecret);
+    const tagWithoutHubSecret = await computeBlindScoutDedupTag("spoke-alpha", hash1, userA, wrongGuessSecret);
+    expect(tagOtherSpoke).not.toBe(tagA1First);
+    expect(tagWithoutHubSecret).not.toBe(tagA1First);
+
+    // Write & read sanitizers strip submitter_id and dedup_blind_tag cleanly
+    const citizenRow: Record<string, any> = {
+      id: "spoofed-id",
+      dna_hash: hash1,
+      submitter_id: userA,
+      dedup_blind_tag: "spoofed-tag",
+      status: "approved",
+      suggested_name: "Core Utility",
+    };
+    sanitizeScoutWriteRow(citizenRow, false);
+    expect(citizenRow.submitter_id).toBeUndefined();
+    expect(citizenRow.id).toBeUndefined();
+    expect(citizenRow.dedup_blind_tag).toBeUndefined();
+    expect(citizenRow.status).toBe("pending");
+
+    const strippedRead = stripScoutIdentityFields([
+      { id: "row-1", dna_hash: hash1, submitter_id: userA, dedup_blind_tag: tagA1First, suggested_name: "Core Utility" },
+    ]);
+    expect(strippedRead).toEqual([
+      { id: "row-1", dna_hash: hash1, suggested_name: "Core Utility" },
+    ]);
+
+    // Turnkey Spoke schema drops submitter_id from public.scout_suggestions
+    const createTableMatch = SPOKE_SCHEMA_SQL.match(
+      /CREATE TABLE IF NOT EXISTS public\.scout_suggestions\s*\(([\s\S]*?)\);/i
+    );
+    expect(createTableMatch).not.toBeNull();
+    expect(createTableMatch![1]).not.toMatch(/\bSubmitter_id\b/i);
+    expect(createTableMatch![1]).toMatch(/\bdedup_blind_tag\b/i);
+    expect(SPOKE_SCHEMA_SQL).toMatch(/ALTER TABLE IF EXISTS public\.scout_suggestions\s+DROP COLUMN IF EXISTS submitter_id/i);
+  });
 });

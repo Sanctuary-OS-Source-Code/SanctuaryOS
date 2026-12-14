@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import { CustomDropdown, EmptyState, HoverTooltip } from "../../shared";
+import { CustomDropdown, EmptyState } from "../../shared";
 import {
   ElevatedHubLayout,
   HubListGrid,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
 } from "../../components/layouts/ElevatedHubLayout";
 import KeeperSupportSettings from "../KeeperSupportSettings";
 import {
@@ -56,12 +57,18 @@ export default function KeepersSpokeSupportView({
     onEditMetadata,
   });
 
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: newTickets.length,
+    fallbackNumber: activeTickets.length,
+    hasDanger: newTickets.length > 0,
+    t,
+  });
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: activeTickets.length.toString(),
+      ...overviewMeta,
     },
     {
       id: "new",
@@ -263,61 +270,90 @@ export default function KeepersSpokeSupportView({
           onSavedCategories={fetchTickets}
         />
       ) : activeTab === "overview" ? (
-        <HubOverviewLanding>
+        <HubOverviewLanding
+          needsAttention={newTickets.slice(0, 3).map(renderTicketCard)}
+          needsAttentionSeverity="danger"
+          needsAttentionSubtitle={t(
+            "keepers_spoke_support_attention_sub",
+            "Unclaimed Partner Spoke escalations awaiting Keeper triage."
+          )}
+          quickActions={[
+            {
+              id: "qa_unclaimed_escalations",
+              icon: t("icon_new_releases", "new_releases"),
+              iconColorClass: "text-[var(--danger)]",
+              isAlert: newTickets.length > 0,
+              title: t(
+                "keepers_qa_unclaimed_escalations",
+                "Unclaimed Escalations"
+              ),
+              subtitle: `${newTickets.length} ${t("new", "New")}`,
+              onClick: () => setActiveTab("new"),
+            },
+            {
+              id: "qa_claimed_queue",
+              icon: t("icon_assignment_ind", "assignment_ind"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t("keepers_qa_claimed_queue", "Claimed Queue"),
+              subtitle: `${claimedTickets.length} ${t(
+                "ticket_tab_claimed",
+                "Claimed"
+              )}`,
+              onClick: () => setActiveTab("pending"),
+            },
+            {
+              id: "qa_resolved_archive",
+              icon: t("icon_check_circle", "check_circle"),
+              iconColorClass: "text-[var(--success)]",
+              title: t("keepers_qa_resolved_archive", "Resolved Archive"),
+              subtitle: `${resolvedTickets.length} ${t("resolved", "Resolved")}`,
+              onClick: () => setActiveTab("closed"),
+            },
+            {
+              id: "qa_support_settings",
+              icon: t("icon_settings", "settings"),
+              iconColorClass: "text-[var(--subtext)]",
+              title: t(
+                "keepers_qa_support_categories",
+                "Support Categories {Settings}"
+              ),
+              subtitle: `${settingsCount} ${t("all_classes", "All Categories")}`,
+              onClick: () => setActiveTab("settings"),
+            },
+          ]}
+        >
           <HubOverviewSection
             title={t("ticket_tab_claimed", "Claimed")}
+            subtitle={t(
+              "keepers_claimed_escalations_sub",
+              "Active Partner Spoke dossiers currently assigned to Keepers."
+            )}
             icon={t("icon_assignment_ind", "assignment_ind")}
             iconColorClass="text-[var(--warning)]"
-            headerAction={
-              <button
-                type="button"
-                onClick={() => setActiveTab("pending")}
-                className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-                <HoverTooltip title={t("ticket_tab_claimed", "Claimed")} />
-              </button>
-            }
+            onJump={() => setActiveTab("pending")}
+            jumpTooltip={t("ticket_tab_claimed", "Claimed")}
             isEmpty={claimedTickets.length === 0}
-            emptyState={
-              <EmptyState
-                icon={t("icon_done_all", "done_all")}
-                title={t("no_claimed_tickets", "No Claimed Tickets")}
-                className="py-8"
-              />
-            }
+            emptyIcon={t("icon_done_all", "done_all")}
+            emptyTitle={t("no_claimed_tickets", "No Claimed Tickets")}
           >
-            {claimedTickets.slice(0, 6).map(renderTicketCard)}
+            {claimedTickets.slice(0, 3).map(renderTicketCard)}
           </HubOverviewSection>
 
           <HubOverviewSection
             title={t("keepers_spoke_escalations", "Partner Spoke Escalations")}
+            subtitle={t(
+              "keepers_spoke_support_subtitle",
+              "Manage partner spoke escalations and community support routing."
+            )}
             icon={t("icon_hub", "hub")}
             iconColorClass="text-[var(--accent)]"
-            headerAction={
-              <button
-                type="button"
-                onClick={() => setActiveTab("new")}
-                className="px-3 flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-                <HoverTooltip title={t("new", "New")} />
-              </button>
-            }
+            onJump={() => setActiveTab("new")}
+            jumpTooltip={t("new", "New")}
             isEmpty={newTickets.length === 0}
-            emptyState={
-              <EmptyState
-                icon={t("icon_support_agent", "support_agent")}
-                title={t("no_tickets", "No Support Tickets")}
-                className="py-8"
-              />
-            }
+            emptyIcon={t("icon_support_agent", "support_agent")}
+            emptyTitle={t("no_tickets", "No Support Tickets")}
           >
-            {newTickets.slice(0, 6).map(renderTicketCard)}
+            {newTickets.slice(0, 3).map(renderTicketCard)}
           </HubOverviewSection>
         </HubOverviewLanding>
       ) : isLoading ? (

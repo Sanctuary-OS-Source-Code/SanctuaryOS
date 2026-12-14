@@ -284,28 +284,87 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          REQUIRE_STRICT="$(echo "${REQUIRE_MACOS_SIGNING:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          fallback_or_fail() {
+            local MSG="$1"
+            if [ "$REQUIRE_STRICT" = "true" ]; then
+              echo "::error::${MSG} (REQUIRE_MACOS_SIGNING=true)"
+              exit 1
+            fi
+            echo "::warning::${MSG} Falling back to ad-hoc macOS signing ('-')."
+            echo "use_apple_cert=false" >> "$GITHUB_OUTPUT"
+            echo "clean_apple_cert=" >> "$GITHUB_OUTPUT"
+            echo "signing_identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          # Normalize placeholders (e.g. '-', 'none', 'unused') as unset
+          norm_secret() {
+            local VAL="$(printf '%s' "$1" | xargs)"
+            case "$(printf '%s' "$VAL" | tr '[:upper:]' '[:lower:]')" in
+              ""|"-"|"none"|"null"|"false"|"n/a"|"todo"|"changeme"|"placeholder") printf '' ;;
+              *) printf '%s' "$VAL" ;;
+            esac
+          }
+
+          CERT_CLEAN="$(printf '%s' "$APPLE_CERTIFICATE" | sed '/^-----BEGIN /d; /^-----END /d' | tr -d ' \t\r\n')"
+          CERT_RAW="$(norm_secret "$CERT_CLEAN")"
+          PASS_RAW="$(printf '%s' "$APPLE_CERTIFICATE_PASSWORD")"
+          IDENT_RAW="$(norm_secret "$APPLE_SIGNING_IDENTITY")"
+          ID_RAW="$(norm_secret "$APPLE_ID")"
+          APP_PW_RAW="$(norm_secret "$APPLE_PASSWORD")"
+          TEAM_RAW="$(norm_secret "$APPLE_TEAM_ID")"
+
           PRESENT=0
-          for v in "$APPLE_CERTIFICATE" "$APPLE_CERTIFICATE_PASSWORD" "$APPLE_SIGNING_IDENTITY" "$APPLE_ID" "$APPLE_PASSWORD" "$APPLE_TEAM_ID"; do
+          for v in "$CERT_RAW" "$PASS_RAW" "$IDENT_RAW" "$ID_RAW" "$APP_PW_RAW" "$TEAM_RAW"; do
             if [ -n "$v" ]; then
               PRESENT=$((PRESENT + 1))
             fi
           done
-          if [ "$PRESENT" -gt 0 ] && [ "$PRESENT" -lt 6 ]; then
-            echo "::error::Partial Apple Developer signing secrets detected ($PRESENT/6 set). Provide all 6 APPLE_* secrets or none."
-            exit 1
+
+          if [ "$PRESENT" -eq 0 ]; then
+            fallback_or_fail "Apple Developer signing secrets are not configured."
           fi
-          if [ "$PRESENT" -eq 6 ]; then
-            echo "signing_identity=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_OUTPUT"
-          else
-            case "${REQUIRE_MACOS_SIGNING}" in
-              [Tt][Rr][Uu][Ee])
-                echo "::error::REQUIRE_MACOS_SIGNING is true, but Apple Developer signing secrets are not configured."
-                exit 1
-                ;;
-            esac
-            echo "::warning::Apple Developer signing secrets not configured; falling back to ad-hoc macOS signing ('-')."
-            echo "signing_identity=-" >> "$GITHUB_OUTPUT"
+
+          if [ "$PRESENT" -lt 6 ]; then
+            fallback_or_fail "Incomplete Apple Developer signing secrets ($PRESENT/6 configured; provide all 6 APPLE_* secrets for notarized signing)."
           fi
+
+          # Validate base64 PKCS#12 (.p12 / .pfx) payload & test `security import` in a disposable keychain
+          # so malformed/PEM/wrong-password secrets never abort `tauri build` after compiling Rust!
+          TMP_P12="$RUNNER_TEMP/sanctuary-verify-cert.p12"
+          TMP_KC="sanctuary-verify-$$.keychain-db"
+          TMP_KC_PW="$(uuidgen)"
+          cleanup_verify_kc() {
+            rm -f "$TMP_P12"
+            security delete-keychain "$TMP_KC" >/dev/null 2>&1 || true
+          }
+          trap cleanup_verify_kc EXIT
+
+          if ! printf '%s' "$CERT_RAW" | base64 --decode > "$TMP_P12" 2>/dev/null || [ ! -s "$TMP_P12" ]; then
+            cleanup_verify_kc
+            fallback_or_fail "APPLE_CERTIFICATE is not valid base64-encoded PKCS#12 (.p12) data."
+          fi
+
+          FIRST_HEX="$(xxd -p -l 1 "$TMP_P12" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+          if [ "$FIRST_HEX" != "30" ]; then
+            cleanup_verify_kc
+            fallback_or_fail "APPLE_CERTIFICATE decoded bytes do not start with an ASN.1 DER SEQUENCE (0x30) — ensure you exported a .p12 (PKCS#12) bundle with private key, not a .cer or raw text."
+          fi
+
+          security create-keychain -p "$TMP_KC_PW" "$TMP_KC" >/dev/null 2>&1
+          security unlock-keychain -p "$TMP_KC_PW" "$TMP_KC" >/dev/null 2>&1
+          if ! security import "$TMP_P12" -k "$TMP_KC" -P "$PASS_RAW" -T /usr/bin/codesign -f pkcs12 >/dev/null 2>&1; then
+            cleanup_verify_kc
+            fallback_or_fail "macOS 'security import' rejected APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD (SecKeychainItemImport failed — check .p12 export & password)."
+          fi
+          cleanup_verify_kc
+          trap - EXIT
+
+          echo "Verified Apple Developer PKCS#12 certificate & password via macOS Keychain."
+          echo "use_apple_cert=true" >> "$GITHUB_OUTPUT"
+          echo "clean_apple_cert=$CERT_RAW" >> "$GITHUB_OUTPUT"
+          echo "signing_identity=$IDENT_RAW" >> "$GITHUB_OUTPUT"
 
       - name: Run Rust unit tests
         run: cargo test
@@ -358,12 +417,12 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ steps.apple_sign.outputs.signing_identity || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_CERTIFICATE: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && steps.apple_sign.outputs.clean_apple_cert || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ steps.apple_sign.outputs.signing_identity || '-' }}
+          APPLE_ID: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ steps.apple_sign.outputs.use_apple_cert == 'true' && secrets.APPLE_TEAM_ID || '' }}
           SANCTUARY_SKIP_SPOKE_PULL: "1"
           NO_STRIP: true
           NODE_OPTIONS: "--max-old-space-size=4096"

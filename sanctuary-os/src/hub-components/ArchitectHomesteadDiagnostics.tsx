@@ -22,6 +22,8 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
 } from "../components/layouts/ElevatedHubLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import React, { useState, useEffect } from "react";
@@ -823,20 +825,42 @@ export function HomesteadDiagnostics({
     setResolution("");
   };
 
-  let filteredReports = labReports.filter(
-    (mod) =>
-      (mod.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (mod.master_author || "").toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  const seenLabNames = new Set();
-  filteredReports = filteredReports.filter((mod) => {
+  const seenLabNames = new Set<string>();
+  const uniqueLabReports = labReports.filter((mod) => {
     if (!mod.name) return true;
-    const lowerName = mod.name.toLowerCase();
+    const lowerName = String(mod.name).toLowerCase();
     if (seenLabNames.has(lowerName)) return false;
     seenLabNames.add(lowerName);
     return true;
   });
+
+  const allPendingReports = uniqueLabReports.filter(
+    (mod: any) => mod.status === "under_review"
+  );
+  const allCompletedReports = uniqueLabReports.filter(
+    (mod: any) => mod.status !== "under_review"
+  );
+  const failedDiagnosticReports = uniqueLabReports.filter(
+    (mod: any) =>
+      mod.status === "broken" ||
+      mod.status === "corrupted" ||
+      mod.status === "unstable"
+  );
+  const attentionReportMap = new Map<string, any>();
+  [...allPendingReports, ...failedDiagnosticReports].forEach((mod: any) => {
+    const key = String(mod?.id || mod?.dna_hash || mod?.name || "");
+    if (key && !attentionReportMap.has(key)) attentionReportMap.set(key, mod);
+  });
+  const attentionReports = Array.from(attentionReportMap.values());
+  const hasDiagnosticDanger = failedDiagnosticReports.some(
+    (m: any) => m.status === "broken" || m.status === "corrupted"
+  );
+
+  const filteredReports = uniqueLabReports.filter(
+    (mod) =>
+      (mod.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (mod.master_author || "").toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   const pendingReports = filteredReports.filter(
     (mod: any) => mod.status === "under_review"
@@ -850,20 +874,24 @@ export function HomesteadDiagnostics({
     {
       id: "overview",
       label: t("overview", "Overview") || "Overview",
-      icon: t("icon_dashboard", "dashboard"),
-      number: filteredReports.length.toString(),
+      ...formatOverviewTabMeta({
+        issueCount: attentionReports.length,
+        fallbackNumber: uniqueLabReports.length,
+        hasDanger: hasDiagnosticDanger,
+        t,
+      }),
     },
     {
       id: "pending",
       label: t("pending", "Pending") || "Pending",
       icon: t("icon_schedule", "schedule"),
-      number: pendingReports.length.toString(),
+      number: allPendingReports.length.toString(),
     },
     {
       id: "completed",
       label: t("status_completed", "Completed") || "Completed",
       icon: t("icon_check_circle", "check_circle"),
-      number: completedReports.length.toString(),
+      number: allCompletedReports.length.toString(),
     },
     {
       id: "known_errors",
@@ -1030,33 +1058,127 @@ export function HomesteadDiagnostics({
     );
   };
 
-  const renderLanding = () => (
-    <HubOverviewLanding>
-      <HubOverviewSection
-        icon={t("icon_schedule", "schedule")}
-        iconColorClass="text-[var(--accent)]"
-        title={t("recent_pending", "Recent Pending") || "Recent Pending"}
-        isEmpty={pendingReports.length === 0}
-        emptyIcon={t("icon_check_circle", "check_circle")}
-        emptyTitle={t("no_pending", "No Pending") || "No Pending Reports"}
-        gridClassName="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6"
-      >
-        {pendingReports.slice(0, 4).map((mod: any) => renderDiagnosticCard(mod))}
-      </HubOverviewSection>
+  const renderLanding = () => {
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "jump_pending",
+        icon: t("icon_schedule", "schedule"),
+        title: t("pending", "Pending"),
+        subtitle: `${allPendingReports.length} ${t(
+          "diagnostics_qa_pending_sub",
+          "Pending {Lab} diagnostic reports"
+        )}`,
+        isAlert: allPendingReports.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => setFilterTab("pending"),
+      },
+      {
+        id: "inspect_next_diag",
+        icon: t("icon_science", "science"),
+        title: t("diagnostics_qa_next_title", "Inspect Next Report"),
+        subtitle: attentionReports[0]
+          ? getCleanModBaseName(attentionReports[0])
+          : t("no_pending", "No Pending Reports"),
+        isAlert: hasDiagnosticDanger,
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          if (attentionReports[0]) {
+            setActiveReport(attentionReports[0]);
+          } else {
+            setFilterTab("pending");
+          }
+        },
+      },
+      {
+        id: "jump_known_errors",
+        icon: t("icon_rule_settings", "rule_settings"),
+        title: t("exc_rules_user_tab_title", "Known Errors"),
+        subtitle: `${activeExceptionRules.length} ${t(
+          "diagnostics_qa_rules_sub",
+          "Active schema exception signatures"
+        )}`,
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => setFilterTab("known_errors"),
+      },
+      {
+        id: "jump_completed",
+        icon: t("icon_check_circle", "check_circle"),
+        title: t("status_completed", "Completed"),
+        subtitle: `${allCompletedReports.length} ${t(
+          "diagnostics_qa_completed_sub",
+          "Completed certification dossiers"
+        )}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => setFilterTab("completed"),
+      },
+      ...(canRunOrEdit
+        ? [
+            {
+              id: "add_known_error_rule",
+              icon: t("icon_add", "add"),
+              title: t("exc_rules_btn_add_rule", "Add Known Error Rule"),
+              subtitle: t(
+                "diagnostics_qa_add_rule_sub",
+                "Author a new exception log signature"
+              ),
+              iconColorClass: "text-[var(--accent)]",
+              onClick: () => {
+                setFilterTab("known_errors");
+                setTriggerCreateRule((v) => v + 1);
+              },
+            },
+          ]
+        : []),
+    ];
 
-      <HubOverviewSection
-        icon={t("icon_check_circle", "check_circle")}
-        iconColorClass="text-[var(--success)]"
-        title={t("recent_completed", "Recent Completed") || "Recent Completed"}
-        isEmpty={completedReports.length === 0}
-        emptyIcon={t("icon_history", "history")}
-        emptyTitle={t("no_history", "No History") || "No History"}
-        gridClassName="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6"
+    return (
+      <HubOverviewLanding
+        needsAttention={attentionReports.slice(0, 3).map((mod: any) =>
+          renderDiagnosticCard(mod)
+        )}
+        needsAttentionSubtitle={t(
+          "diagnostics_overview_attention_sub",
+          "Unresolved {Lab} diagnostic reports and failed certification runs requiring triage"
+        )}
+        needsAttentionSeverity={hasDiagnosticDanger ? "danger" : "warning"}
+        quickActions={quickActions}
       >
-        {completedReports.slice(0, 4).map((mod: any) => renderDiagnosticCard(mod))}
-      </HubOverviewSection>
-    </HubOverviewLanding>
-  );
+        <HubOverviewSection
+          icon={t("icon_schedule", "schedule")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("recent_pending", "Recent Pending") || "Recent Pending"}
+          subtitle={t(
+            "diagnostics_overview_pending_sub",
+            "{Lab} crash dossiers and loadout reports awaiting verification"
+          )}
+          onJump={() => setFilterTab("pending")}
+          jumpTooltip={t("pending", "Pending")}
+          isEmpty={allPendingReports.length === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("no_pending", "No Pending") || "No Pending Reports"}
+        >
+          {allPendingReports.slice(0, 3).map((mod: any) => renderDiagnosticCard(mod))}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_check_circle", "check_circle")}
+          iconColorClass="text-[var(--success)]"
+          title={t("recent_completed", "Recent Completed") || "Recent Completed"}
+          subtitle={t(
+            "diagnostics_overview_completed_sub",
+            "Completed {Lab} certification runs and diagnostic verdicts"
+          )}
+          onJump={() => setFilterTab("completed")}
+          jumpTooltip={t("status_completed", "Completed")}
+          isEmpty={allCompletedReports.length === 0}
+          emptyIcon={t("icon_history", "history")}
+          emptyTitle={t("no_history", "No History") || "No History"}
+        >
+          {allCompletedReports.slice(0, 3).map((mod: any) => renderDiagnosticCard(mod))}
+        </HubOverviewSection>
+      </HubOverviewLanding>
+    );
+  };
 
   const activeRawLog = scrubLogUserData(testLog || submittedLog || "");
   const activeMatchedRules = matchExceptionRules(activeRawLog, activeGameSchema);

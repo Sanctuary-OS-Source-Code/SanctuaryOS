@@ -121,7 +121,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
               detected_at: parsed.detected_at || undefined,
               quarantine_path: parsed.quarantine_path || undefined,
               status: "QUARANTINED",
-              compliance_tier: 6,
+              compliance_tier: 8,
             };
           }
           return {
@@ -131,7 +131,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             volatile_original_path: volatileOrig || undefined,
             file_size_bytes: typeof detail.size_bytes === "number" ? detail.size_bytes : undefined,
             status: "QUARANTINED",
-            compliance_tier: 6,
+            compliance_tier: 8,
           };
         })
       );
@@ -238,18 +238,26 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       let currentOwnedDLC = ownedDLC;
       let currentMaskedDLC = maskedDLC;
 
-      // Refresh security definitions from cloud (or localStorage when offline) BEFORE scanning disk so removed Tier 6 flags never quarantine files
+      // Refresh security definitions from cloud (or localStorage when offline) BEFORE scanning disk so removed Tier 7 flags never quarantine files
       try {
         const cachedVerified: string[] = JSON.parse(localStorage.getItem("sanctuary_verified_hashes") || "[]");
         if (!isOfflineMode) {
-          const { data: malwareData } = await supabase
-            .from("mod_versions")
-            .select("dna_hash, mods!inner(compliance_tier)")
-            .eq("mods.compliance_tier", 6);
-          if (malwareData) {
-            const malwareHashes = malwareData.map((d: any) => d.dna_hash).filter(Boolean);
-            localStorage.setItem("sanctuary_malware_hashes", JSON.stringify(malwareHashes));
-            await invoke("sync_security_definitions", { malware: malwareHashes, tier2: cachedVerified }).catch(() => { });
+          let quarantineHashes: string[] | null = null;
+          const rpcLockdown = await supabase.rpc("get_quarantine_lockdown_hashes");
+          if (!rpcLockdown.error && Array.isArray(rpcLockdown.data)) {
+            quarantineHashes = rpcLockdown.data.map((d: any) => d?.dna_hash).filter(Boolean);
+          } else {
+            const { data: malwareData } = await supabase
+              .from("mod_versions")
+              .select("dna_hash, mods!inner(compliance_tier)")
+              .in("mods.compliance_tier", [7, 8]);
+            if (malwareData) {
+              quarantineHashes = malwareData.map((d: any) => d.dna_hash).filter(Boolean);
+            }
+          }
+          if (quarantineHashes) {
+            localStorage.setItem("sanctuary_malware_hashes", JSON.stringify(quarantineHashes));
+            await invoke("sync_security_definitions", { malware: quarantineHashes, tier2: cachedVerified }).catch(() => { });
           }
         } else {
           const cachedMalware: string[] = JSON.parse(localStorage.getItem("sanctuary_malware_hashes") || "[]");
@@ -381,7 +389,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       });
       const localMods = Array.from(uniqueMap.values()).filter((m: any) => {
         if (
-          Number(m?.compliance_tier) === 6 ||
+          Number(m?.compliance_tier) >= 7 ||
           String(m?.status || "").toUpperCase() === "QUARANTINED"
         ) {
           return true;
@@ -534,7 +542,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const isCloudMetadataRestricted = (dbM: any) => {
         if (!dbM) return true;
         const tier = Number(dbM.compliance_tier ?? 0);
-        if (tier >= 1 && tier <= 5) return true;
+        if (tier >= 1 && tier <= 7) return true;
         if (String(dbM.status || "").toLowerCase() === "unverified") return true;
         return false;
       };
@@ -543,7 +551,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           .filter((c) => {
             const dbMod = getDbMod(c);
             const h = c?.dna_hash ? String(c.dna_hash).trim() : "";
-            return Boolean(h) && !restrictedHashesSet.has(h) && dbMod && !isCloudMetadataRestricted(dbMod) && Number(dbMod.compliance_tier ?? 0) !== 6;
+            return Boolean(h) && !restrictedHashesSet.has(h) && dbMod && !isCloudMetadataRestricted(dbMod) && Number(dbMod.compliance_tier ?? 0) < 7;
           })
           .map((c) => String(c.dna_hash).trim());
         if (verifiedCloudHashes.length > 0 || restrictedHashesSet.size > 0) {
@@ -1734,7 +1742,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const activePersistentQuarantine = persistentQuarantineItems.filter(
         (q: any) => q?.name && !recentlyShreddedSet.has(q.name)
       );
-      const detectedMalware = masterList.filter((m: any) => (m.compliance_tier === 6 || (typeof m.status === 'string' && m.status.includes("QUARANTINED") && !(Number(m.compliance_tier ?? 0) >= 1 && Number(m.compliance_tier ?? 0) <= 5))) && !m.isVirtual && !m.isLocalOverride);
+      const detectedMalware = masterList.filter((m: any) => (Number(m.compliance_tier) >= 7 || (typeof m.status === 'string' && m.status.includes("QUARANTINED") && !(Number(m.compliance_tier ?? 0) >= 1 && Number(m.compliance_tier ?? 0) <= 6))) && !m.isVirtual && !m.isLocalOverride);
       if (detectedMalware.length > 0) {
         const hydratedDetectedMalware = await Promise.all(
           detectedMalware.map(async (m: any) => {

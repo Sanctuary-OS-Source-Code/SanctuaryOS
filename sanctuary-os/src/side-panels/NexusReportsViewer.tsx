@@ -1,4 +1,11 @@
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection, SidePanelHeroCard } from '../components/layouts/ElevatedHubLayout';
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  SidePanelHeroCard,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from '../components/layouts/ElevatedHubLayout';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from '../shared-components/ContextMenu';
 import { useState, useEffect } from "react";
@@ -617,7 +624,11 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
 
   const filteredReports = reports.filter(r => {
     if (activeStatus !== "ALL" && activeStatus !== "overview" && r.status !== activeStatus) return false;
-    if (activeType !== "ALL" && r.source !== activeType) return false;
+    if (activeType === "assets") {
+      if (r.source !== "nexus" && r.source !== "blueprint") return false;
+    } else if (activeType !== "ALL" && r.source !== activeType) {
+      return false;
+    }
     if (searchTerm) {
       const q = searchTerm.toLowerCase();
       if (!r.title.toLowerCase().includes(q) && !r.description.toLowerCase().includes(q)) return false;
@@ -626,7 +637,21 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
   });
 
   const pendingReports = reports.filter(r => r.status === 'pending');
+  const pendingAssetReports = pendingReports.filter(
+    (r) => r.source === "nexus" || r.source === "blueprint"
+  );
+  const pendingCommReports = pendingReports.filter(
+    (r) => r.source === "comm-link"
+  );
   const completedReports = reports.filter(r => r.status === 'resolved' || r.status === 'dismissed');
+
+  const openReportsCount = pendingReports.length;
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: openReportsCount,
+    fallbackNumber: reports.length,
+    hasDanger: openReportsCount > 0,
+    t,
+  });
 
   const openAssetInspector = (report: UnifiedReport) => {
     if (!report) return;
@@ -840,31 +865,97 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
     );
   };
 
-  const renderLanding = () => (
-    <HubOverviewLanding>
-      <HubOverviewSection
-        icon={t("icon_schedule", "schedule")}
-        iconColorClass="text-[var(--accent)]"
-        title={t("recent_pending", "Recent Pending")}
-        isEmpty={pendingReports.length === 0}
-        emptyIcon={t("icon_check_circle", "check_circle")}
-        emptyTitle={t("no_pending", "No Pending Reports")}
-      >
-        {pendingReports.slice(0, 4).map(renderReportCard)}
-      </HubOverviewSection>
+  const renderLanding = () => {
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "open_asset_reports",
+        icon: t("icon_inventory_2", "inventory_2"),
+        isAlert: pendingAssetReports.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        title: t("reports_qa_asset_reports", "Open Asset Reports"),
+        subtitle: `${pendingAssetReports.length} ${t("pending", "Pending")}`,
+        onClick: () => {
+          setActiveType("assets");
+          setActiveStatus("pending");
+        },
+      },
+      {
+        id: "open_comm_link_flags",
+        icon: t("icon_forum", "forum"),
+        isAlert: pendingCommReports.length > 0,
+        iconColorClass: "text-[var(--accent)]",
+        title: t("reports_qa_comm_flags", "Open Comm-Link Flags"),
+        subtitle: `${pendingCommReports.length} ${t("pending", "Pending")}`,
+        onClick: () => {
+          setActiveType("comm-link");
+          setActiveStatus("pending");
+        },
+      },
+      {
+        id: "resolved_archive",
+        icon: t("icon_check_circle", "check_circle"),
+        iconColorClass: "text-[var(--success)]",
+        title: t("reports_qa_resolved_archive", "Resolved Archive"),
+        subtitle: `${completedReports.length} ${t("completed", "Completed")}`,
+        onClick: () => {
+          setActiveType("ALL");
+          setActiveStatus("resolved");
+        },
+      },
+    ];
 
-      <HubOverviewSection
-        icon={t("icon_check_circle", "check_circle")}
-        iconColorClass="text-[var(--success)]"
-        title={t("recent_completed", "Recent Completed")}
-        isEmpty={completedReports.length === 0}
-        emptyIcon={t("icon_history", "history")}
-        emptyTitle={t("no_history", "No history")}
+    return (
+      <HubOverviewLanding
+        needsAttention={pendingReports.slice(0, 3).map(renderReportCard)}
+        needsAttentionSeverity="danger"
+        needsAttentionSubtitle={t(
+          "reports_attention_subtitle",
+          "Open {Nexus} asset reports and Comm-Link flags awaiting moderation."
+        )}
+        quickActions={quickActions}
       >
-        {completedReports.slice(0, 4).map(renderReportCard)}
-      </HubOverviewSection>
-    </HubOverviewLanding>
-  );
+        <HubOverviewSection
+          icon={t("icon_schedule", "schedule")}
+          iconColorClass="text-[var(--warning)]"
+          title={t("recent_pending", "Recent Pending")}
+          subtitle={t(
+            "reports_pending_section_sub",
+            "Active community flags across {Nexus} assets, {Blueprints}, and Comm-Link posts."
+          )}
+          onJump={() => {
+            setActiveType("ALL");
+            setActiveStatus("pending");
+          }}
+          jumpTooltip={t("pending", "Pending")}
+          isEmpty={pendingReports.length === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("no_pending", "No Pending Reports")}
+        >
+          {pendingReports.slice(0, 3).map(renderReportCard)}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_check_circle", "check_circle")}
+          iconColorClass="text-[var(--success)]"
+          title={t("recent_completed", "Recent Completed")}
+          subtitle={t(
+            "reports_completed_section_sub",
+            "Settled moderation actions, compliance escalations, and dismissed flags."
+          )}
+          onJump={() => {
+            setActiveType("ALL");
+            setActiveStatus("resolved");
+          }}
+          jumpTooltip={t("resolved", "Resolved")}
+          isEmpty={completedReports.length === 0}
+          emptyIcon={t("icon_history", "history")}
+          emptyTitle={t("no_history", "No history")}
+        >
+          {completedReports.slice(0, 3).map(renderReportCard)}
+        </HubOverviewSection>
+      </HubOverviewLanding>
+    );
+  };
 
   return (
     <ElevatedHubLayout
@@ -879,7 +970,13 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
       activeTab={activeStatus}
       onTabChange={(tabId: string) => setActiveStatus(tabId as any)}
       tabs={[
-        { id: "overview", label: t("overview", "Overview"), icon: t("icon_dashboard", "dashboard"), number: reports.length.toString() },
+        {
+          id: "overview",
+          label: t("overview", "Overview"),
+          icon: overviewTabMeta.icon,
+          number: overviewTabMeta.number,
+          colorClass: overviewTabMeta.colorClass,
+        },
         { id: "pending", label: t("pending", "Pending"), icon: t("icon_schedule", "schedule"), number: pendingReports.length.toString() },
         { id: "resolved", label: t("resolved", "Resolved"), icon: t("icon_check_circle", "check_circle"), number: reports.filter(r => r.status === 'resolved').length.toString() },
         { id: "dismissed", label: t("dismissed", "Dismissed"), icon: t("icon_close", "close"), number: reports.filter(r => r.status === 'dismissed').length.toString() }
@@ -899,6 +996,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
                   value={activeType}
                   options={[
                     { id: 'ALL', label: t("all_types", "All Types") },
+                    { id: 'assets', label: t("reports_type_assets_and_blueprints", "{Nexus} & {Blueprints}") },
                     { id: 'nexus', label: t("tab_nexus", "{Nexus}") },
                     { id: 'blueprint', label: t("playsets_title", "{Blueprints}") },
                     { id: 'comm-link', label: t("feed_title", "Comm-Link") }
@@ -1158,7 +1256,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
                         options={[
                           { id: "dismiss", label: t("btn_dismiss_report", "Dismiss Report") },
                           { id: "remove", label: t("btn_remove_asset", "Remove {Mod}") },
-                          { id: "flag_compliance", label: t("btn_flag_compliance_pending", "Flag Compliance (Tier 1–5 → Oversight)") },
+                          { id: "flag_compliance", label: t("btn_flag_compliance_pending", "Flag FCL Compliance (Tier 3–6 → Oversight)") },
                           ...(canBanAuthors
                             ? [{ id: "ban", label: t("btn_revoke_mason", "Revoke {Mason} Privileges") }]
                             : []),
@@ -1171,8 +1269,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
                           <CustomComplianceDropdown
                             value={flagComplianceTier}
                             onChange={(val) => setFlagComplianceTier(val)}
-                            minTier={1}
-                            maxTier={5}
+                            allowedTiers={[3, 4, 5, 6]}
                           />
                           <UniversalInput
                             label={t("target_mod_uuid", "Target {Mod} UUID")}

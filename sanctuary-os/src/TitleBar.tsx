@@ -18,9 +18,9 @@ import { getCommandHotkeys } from "./side-panels/GlobalCommandPalette";
 import { findWorkspaceByIdentifier, getActiveExternalWorkspace } from "./supabase";
 import { getExternalHostname } from "./utils/externalWorkspaces";
 import { VAULT_CHIP_CLASS } from "./shared";
+import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
 
 export function TitleBar({
-  subtitleIndex = 0,
   unreadNotificationCount = 0,
   setIsNotificationSidebarOpen,
   onTriggerShelter,
@@ -50,13 +50,30 @@ export function TitleBar({
 
   const [globalGames, setGlobalGames] = React.useState<any[]>([]);
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = React.useState(false);
+  const [hasMountedWorkspacePanel, setHasMountedWorkspacePanel] = React.useState(false);
   const [workspacePanelFilter, setWorkspacePanelFilter] = React.useState<
     WorkspaceFilterMode | undefined
   >(undefined);
   const [workspacePanelTab, setWorkspacePanelTab] =
     React.useState<WorkspaceDirectoryTab>('partner');
   const [isAddPartnerPanelOpen, setIsAddPartnerPanelOpen] = React.useState(false);
+  const [hasMountedAddPartnerPanel, setHasMountedAddPartnerPanel] = React.useState(false);
   const [isExternalSetupOpen, setIsExternalSetupOpen] = React.useState(false);
+  const [hasMountedExternalSetup, setHasMountedExternalSetup] = React.useState(false);
+  const [hasMountedQueuesPanel, setHasMountedQueuesPanel] = React.useState(false);
+
+  React.useEffect(() => {
+    if (isWorkspacePanelOpen) setHasMountedWorkspacePanel(true);
+  }, [isWorkspacePanelOpen]);
+  React.useEffect(() => {
+    if (isAddPartnerPanelOpen) setHasMountedAddPartnerPanel(true);
+  }, [isAddPartnerPanelOpen]);
+  React.useEffect(() => {
+    if (isExternalSetupOpen) setHasMountedExternalSetup(true);
+  }, [isExternalSetupOpen]);
+  React.useEffect(() => {
+    if (isQueuesPanelOpen) setHasMountedQueuesPanel(true);
+  }, [isQueuesPanelOpen]);
   const [hasDomSidePanel, setHasDomSidePanel] = React.useState(false);
   const [isHubLockdownActive, setIsHubLockdownActive] = React.useState(false);
   const [isMobileHiddenOnScroll, setIsMobileHiddenOnScroll] = React.useState(false);
@@ -140,22 +157,26 @@ export function TitleBar({
       const openPanels = document.querySelectorAll(
         '.sa-side-panel-wrapper.sa-panel-open:not([data-passthrough="true"])'
       );
-      setHasDomSidePanel(openPanels.length > 0);
+      const nextHasOpen = openPanels.length > 0;
+      setHasDomSidePanel((prev) => (prev === nextHasOpen ? prev : nextHasOpen));
       const lockdownPanels = document.querySelectorAll(
         '.sa-side-panel-wrapper.sa-panel-open[data-passthrough="true"]'
       );
-      setIsHubLockdownActive(lockdownPanels.length > 0);
+      const nextLockdown = lockdownPanels.length > 0;
+      setIsHubLockdownActive((prev) => (prev === nextLockdown ? prev : nextLockdown));
     };
     checkPanels();
+    window.addEventListener('sa-side-panel-state', checkPanels);
     const portalRoot = document.getElementById('sa-portals') || document.body;
     const observer = new MutationObserver(checkPanels);
     observer.observe(portalRoot, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'data-passthrough'],
+      subtree: false,
     });
-    return () => observer.disconnect();
+    return () => {
+      window.removeEventListener('sa-side-panel-state', checkPanels);
+      observer.disconnect();
+    };
   }, []);
 
   // Smoothly tuck the floating mobile top capsule when scrolling down and reveal on scroll up
@@ -267,9 +288,6 @@ export function TitleBar({
   const appTitleStr = String(t("sidebar_app_title", "Sanctuary OS") || "Sanctuary OS");
   const appTitleFirst = appTitleStr.split(" ")[0] || "Sanctuary";
   const appTitleRest = appTitleStr.split(" ").slice(1).join(" ") || "OS";
-  const landingSubtitle = String(
-    t(`sidebar_app_subtitle_${subtitleIndex}`, "No Black Boxes") || "No Black Boxes"
-  );
 
   const renderUpperRightCapsule = () => (
     <div className="pointer-events-auto glass-panel sa-floating-glass-pill rounded-2xl shadow-lg divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center h-11 shrink-0 overflow-hidden relative z-20">
@@ -306,9 +324,7 @@ export function TitleBar({
                 <span className="font-black text-[var(--text)]">{appTitleFirst}</span>
                 <span className="font-light text-[var(--text)] opacity-75">{appTitleRest}</span>
               </div>
-              <span className="text-[7px] font-black tracking-[0.14em] text-[var(--accent)] opacity-85 capitalize leading-none mt-0.5 truncate max-w-[140px] sm:max-w-[180px]">
-                {landingSubtitle}
-              </span>
+              <RotatingBrandSubtitle className="text-[7px] font-black tracking-[0.14em] text-[var(--accent)] opacity-85 capitalize leading-none mt-0.5 truncate max-w-[140px] sm:max-w-[180px]" />
             </>
           ) : (
             <>
@@ -625,28 +641,36 @@ export function TitleBar({
         </div>
       </div>
 
-      <WorkspaceSidePanel
-        isOpen={isWorkspacePanelOpen}
-        initialTab={workspacePanelTab}
-        initialFilter={workspacePanelFilter}
-        onClose={() => {
-          setIsWorkspacePanelOpen(false);
-          setWorkspacePanelFilter(undefined);
-        }}
-      />
-      <AddPartnerSpokeSidePanel
-        isOpen={isAddPartnerPanelOpen}
-        onClose={() => setIsAddPartnerPanelOpen(false)}
-      />
-      <ExternalSpokeSetupSidePanel
-        isOpen={isExternalSetupOpen}
-        onClose={() => setIsExternalSetupOpen(false)}
-      />
-      <SystemQueuesSidePanel
-        isOpen={isQueuesPanelOpen}
-        onClose={() => setIsQueuesPanelOpen(false)}
-        onTriggerShelter={onTriggerShelter}
-      />
+      {(hasMountedWorkspacePanel || isWorkspacePanelOpen) && (
+        <WorkspaceSidePanel
+          isOpen={isWorkspacePanelOpen}
+          initialTab={workspacePanelTab}
+          initialFilter={workspacePanelFilter}
+          onClose={() => {
+            setIsWorkspacePanelOpen(false);
+            setWorkspacePanelFilter(undefined);
+          }}
+        />
+      )}
+      {(hasMountedAddPartnerPanel || isAddPartnerPanelOpen) && (
+        <AddPartnerSpokeSidePanel
+          isOpen={isAddPartnerPanelOpen}
+          onClose={() => setIsAddPartnerPanelOpen(false)}
+        />
+      )}
+      {(hasMountedExternalSetup || isExternalSetupOpen) && (
+        <ExternalSpokeSetupSidePanel
+          isOpen={isExternalSetupOpen}
+          onClose={() => setIsExternalSetupOpen(false)}
+        />
+      )}
+      {(hasMountedQueuesPanel || isQueuesPanelOpen) && (
+        <SystemQueuesSidePanel
+          isOpen={isQueuesPanelOpen}
+          onClose={() => setIsQueuesPanelOpen(false)}
+          onTriggerShelter={onTriggerShelter}
+        />
+      )}
     </>
   );
 }

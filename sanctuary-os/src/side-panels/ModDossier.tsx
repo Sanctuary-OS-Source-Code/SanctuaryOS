@@ -54,18 +54,22 @@ export default function ModDossier({
   onToggleInActiveSet,
   onShowYeetAlert,
   onClose,
-  metaInputs,
-  setMetaInputs,
+  metaInputs = {},
+  setMetaInputs = () => {},
   onSaveMetadata,
   onResetMetadata,
   onOpenMasonProfile,
-  editMode,
-  setEditMode,
+  editMode = false,
+  setEditMode = () => {},
   onSendToLab,
   onSecureShred,
-  isCorrecting,
-  setIsCorrecting,
+  isCorrecting = false,
+  setIsCorrecting = () => {},
   onSyncToNetwork,
+  backdropZ = "z-[120000]",
+  panelZ = "z-[120001]",
+  readOnlyPreview = false,
+  extraHeaderAction,
 }: any) {
   const { t } = useLexicon();
   const activeGameSchema = useStore((state) => state.activeGameSchema);
@@ -1109,26 +1113,75 @@ export default function ModDossier({
     }
   };
 
-  const [flagComplianceTier, setFlagComplianceTier] = useState<number>(1);
+  const [flagComplianceTier, setFlagComplianceTier] = useState<number>(3);
   const [flagReasonNotes, setFlagReasonNotes] = useState<string>("");
   const [isSubmittingFlag, setIsSubmittingFlag] = useState<boolean>(false);
+  const [flagTargetMod, setFlagTargetMod] = useState<any | null>(null);
 
-  const handleFlagMod = async (reason: string, customTier?: number) => {
+  const handleFlagMod = async (
+    reason: string,
+    customTier?: number,
+    explicitTargetMod?: any,
+    explicitNotes?: string
+  ) => {
+    const activeTarget = explicitTargetMod || flagTargetMod || mod;
+    const notesToUse =
+      typeof explicitNotes === "string" ? explicitNotes : flagReasonNotes;
+
     if (
       reason === "Outdated Information" ||
-      reason === "Inaccurate Information"
+      reason === "Inaccurate Information" ||
+      reason === "Broken Link"
     ) {
+      if (notesToUse.trim()) {
+        setMetaInputs((prev: any) => ({
+          ...prev,
+          statusMsg: prev?.statusMsg
+            ? `${prev.statusMsg}\n${notesToUse.trim()}`
+            : notesToUse.trim(),
+        }));
+      }
       setShowFlagModal(false);
+      setFlagTargetMod(null);
+      setSelectedKid(null);
       setIsCorrecting(true);
       setEditMode(true);
       return;
     }
 
-    const validLocalSha256 = /^[0-9a-f]{64}$/i.test(String(mod?.hash || "").trim())
-      ? String(mod.hash).trim().toLowerCase()
-      : "";
+    const activeTargetDbId =
+      extractCleanUuid(activeTarget?.dbId) ||
+      extractCleanUuid(activeTarget?.id) ||
+      (Array.isArray(activeTarget?._groupedMods)
+        ? activeTarget._groupedMods
+            .map((gm: any) => extractCleanUuid(gm?.dbId) || extractCleanUuid(gm?.id))
+            .find(Boolean)
+        : "") ||
+      (Array.isArray(activeTarget?.flavors)
+        ? activeTarget.flavors
+            .map((fl: any) => extractCleanUuid(fl?.dbId) || extractCleanUuid(fl?.id))
+            .find(Boolean)
+        : "") ||
+      targetDbId ||
+      "";
 
-    if (!targetDbId && !validLocalSha256) {
+    const candidateHash =
+      [
+        activeTarget?.hash,
+        ...(Array.isArray(activeTarget?._groupedMods)
+          ? activeTarget._groupedMods.map((gm: any) => gm?.hash)
+          : []),
+        ...(Array.isArray(activeTarget?.flavors)
+          ? activeTarget.flavors.map((fl: any) => fl?.hash)
+          : []),
+        mod?.hash,
+      ]
+        .map((h) => String(h || "").trim())
+        .find((h) => /^[0-9a-f]{64}$/i.test(h)) || "";
+
+    const validLocalSha256 = candidateHash ? candidateHash.toLowerCase() : "";
+
+    if (!activeTargetDbId && !validLocalSha256) {
       useStore.getState().pushStatus(t("auto_cannot_flag_local_32", "Cannot flag a local-only {mod}."));
       return;
     }
@@ -1143,10 +1196,15 @@ export default function ModDossier({
       if (reason === "Suspected Malware") {
         const { error: reportError } = await submitThreatManifestToSpoke(
           {
-            artifact_name: mod.name || t("unknown", "Unknown"),
-            detected_hash: mod.hash || "unknown-hash",
-            signature: flagReasonNotes.trim()
-              ? `User Flagged: Suspected Malware — ${flagReasonNotes.trim()}`
+            artifact_name:
+              activeTarget?._groupedTitle ||
+              activeTarget?.displayName ||
+              activeTarget?.name ||
+              mod?.name ||
+              t("unknown", "Unknown"),
+            detected_hash: validLocalSha256 || activeTarget?.hash || mod?.hash || "unknown-hash",
+            signature: notesToUse.trim()
+              ? `User Flagged: Suspected Malware — ${notesToUse.trim()}`
               : "User Flagged: Suspected Malware",
             status: "pending",
             original_exists: true,
@@ -1169,29 +1227,36 @@ export default function ModDossier({
             )
           );
         setShowFlagModal(false);
+        setFlagTargetMod(null);
         setFlagReasonNotes("");
         return;
       }
 
       const resolvedTier = Math.min(
-        5,
+        6,
         Math.max(
-          1,
+          3,
           customTier ??
-          (reason === "adult" || reason === "NSFW" ? 2 : flagComplianceTier || 2)
+            (reason === "adult" || reason === "NSFW" ? 3 : flagComplianceTier || 3)
         )
       );
       const cleanNotes =
-        flagReasonNotes.trim() ||
+        notesToUse.trim() ||
         t("compliance_flag_default_reason", "Flagged for Oversight Compliance review (Tier {tier}).").replace(
           "{tier}",
           String(resolvedTier)
         );
 
       const { error } = await supabase.rpc("flag_mod_for_compliance", {
-        p_mod_id: targetDbId || undefined,
+        p_mod_id: activeTargetDbId || undefined,
         p_dna_hash: validLocalSha256 || undefined,
-        p_mod_name: mod?.displayName || mod?.name || undefined,
+        p_mod_name:
+          activeTarget?._groupedTitle ||
+          activeTarget?.displayName ||
+          activeTarget?.name ||
+          mod?.displayName ||
+          mod?.name ||
+          undefined,
         p_tier: resolvedTier,
         p_reason: cleanNotes,
       });
@@ -1207,6 +1272,7 @@ export default function ModDossier({
             )
           );
         setShowFlagModal(false);
+        setFlagTargetMod(null);
         setFlagReasonNotes("");
         onClose();
       } else {
@@ -1328,7 +1394,6 @@ export default function ModDossier({
             : "Module",
         suggested_game_versions:
           localCompatibleVersions.length > 0 ? localCompatibleVersions : null,
-        submitter_id: null,
         description: metaInputs.desc || null,
         image_url: metaInputs.image || null,
         compliance_tier: 0,
@@ -1495,8 +1560,8 @@ export default function ModDossier({
                 : "text-[var(--accent)]"
         }
         widthClass="w-[820px] max-w-[100vw]"
-        backdropZ="z-[120000]"
-        panelZ="z-[120001]"
+        backdropZ={backdropZ}
+        panelZ={panelZ}
         headerActions={buildModDossierHeaderActions({
           onResetMetadata,
           onOpenMasonProfile,
@@ -1515,6 +1580,10 @@ export default function ModDossier({
           handleClose,
           isSaving,
           setShowFlagModal,
+          onOpenFlagModal: (targetObj: any | null) => {
+            setFlagTargetMod(targetObj);
+            setShowFlagModal(true);
+          },
           isNexusView,
           targetDbId,
           isBanned,
@@ -1528,6 +1597,8 @@ export default function ModDossier({
           canReconfigureInstaller,
           isReconfiguringInstaller,
           handleReconfigureInstaller,
+          readOnlyPreview,
+          extraHeaderAction,
         })}
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
@@ -1662,6 +1733,14 @@ export default function ModDossier({
         setFlagReasonNotes={setFlagReasonNotes}
         isSubmittingFlag={isSubmittingFlag}
         handleFlagMod={handleFlagMod}
+        flagTargetMod={flagTargetMod}
+        setFlagTargetMod={setFlagTargetMod}
+        readOnlyPreview={readOnlyPreview}
+        isBanned={isBanned}
+        onStatutoryFilingSubmitted={() => {
+          setFlagTargetMod(null);
+          onClose();
+        }}
         cleanArtifactTitle={cleanArtifactTitle}
         resolvedVersion={resolvedVersion}
       />

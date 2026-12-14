@@ -1,5 +1,12 @@
 import { PanelHeaderGroup, PanelHeaderButton, ActionButton } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection, SidePanelTitleInput } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  SidePanelTitleInput,
+  formatOverviewTabMeta,
+  type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { UniversalGroup, SidePanelHeroCard, StatBox } from "../components/universal/UniversalLayout";
 import { useState, useEffect } from "react";
 import { fetchAllPaginated } from "../shared";
@@ -130,7 +137,7 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
     }
     setIsProcessing(true);
 
-    const targetTier = Math.min(4, Math.max(0, Number(editForm.compliance_tier || 0)));
+    const targetTier = Math.min(6, Math.max(0, Number(editForm.compliance_tier || 0)));
     const updatedPayload = {
       ...editForm,
       compliance_tier: targetTier,
@@ -213,83 +220,171 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
   };
 
   const verifiedMasonIds = new Set(masonsList.map((m: any) => m.id));
-  const verifiedSubmissions = submissions.filter(
+  const rawVerifiedSubmissions = submissions.filter(
     (s: any) => Number(s?.compliance_tier || 0) === 0 && s.mason_id && verifiedMasonIds.has(s.mason_id)
   );
+  const seenNames = new Set<string>();
+  const verifiedSubmissions = rawVerifiedSubmissions.filter((s: any) => {
+    if (!s.name) return true;
+    const lowerName = String(s.name).toLowerCase();
+    if (seenNames.has(lowerName)) return false;
+    seenNames.add(lowerName);
+    return true;
+  });
   const isPendingStatus = (status: any) =>
     ['under_review', 'pending', 'unverified', 'unknown'].includes(String(status || '').toLowerCase().trim());
   const isCompletedStatus = (status: any) =>
     ['verified', 'stable', 'rejected'].includes(String(status || '').toLowerCase().trim());
+
+  const allPendingSubmissions = verifiedSubmissions.filter((s: any) => isPendingStatus(s.status));
+  const allCompletedSubmissions = verifiedSubmissions.filter((s: any) => isCompletedStatus(s.status));
 
   const activeSubmissions = verifiedSubmissions.filter((s: any) => {
     if (filterTab === 'pending') return isPendingStatus(s.status);
     if (filterTab === 'completed') return isCompletedStatus(s.status);
     return true;
   });
-  let filteredSubmissions = activeSubmissions.filter((s: any) => s.name?.toLowerCase().includes(searchTerm.toLowerCase()));
-
-  const seenNames = new Set();
-  filteredSubmissions = filteredSubmissions.filter((s: any) => {
-    if (!s.name) return true;
-    const lowerName = s.name.toLowerCase();
-    if (seenNames.has(lowerName)) return false;
-    seenNames.add(lowerName);
-    return true;
-  });
-
-  const pendingList = filteredSubmissions.filter(s => isPendingStatus(s.status));
-  const completedList = filteredSubmissions.filter(s => isCompletedStatus(s.status));
+  const filteredSubmissions = activeSubmissions.filter((s: any) =>
+    s.name?.toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: verifiedSubmissions.length.toString()
+      ...formatOverviewTabMeta({
+        issueCount: allPendingSubmissions.length,
+        fallbackNumber: verifiedSubmissions.length,
+        hasDanger: false,
+        t,
+      }),
     },
     {
       id: "pending",
       label: t("pending", "Pending"),
       icon: t("icon_schedule", "schedule"),
-      number: verifiedSubmissions.filter(s => isPendingStatus(s.status)).length.toString()
+      number: allPendingSubmissions.length.toString(),
     },
     {
       id: "completed",
       label: t("status_completed", "Completed"),
       icon: t("icon_check_circle", "check_circle"),
-      number: verifiedSubmissions.filter(s => isCompletedStatus(s.status)).length.toString()
-    }
+      number: allCompletedSubmissions.length.toString(),
+    },
   ];
 
-  const renderLanding = () => (
-    <HubOverviewLanding>
-      <HubOverviewSection
-        icon={t("icon_schedule", "schedule")}
-        iconColorClass="text-[var(--accent)]"
-        title={t("recent_pending", "Recent Pending")}
-        isEmpty={pendingList.length === 0}
-        emptyIcon={t("icon_check_circle", "check_circle")}
-        emptyTitle={t("no_pending_masons", "No Pending {Mason} Submissions")}
-      >
-        {pendingList.slice(0, 4).map((mod: any) => (
-          <ArtifactCard key={mod.id} mod={mod} onClick={() => handleSelect(mod)} masonsList={masonsList} overrideActionLabel={t("btn_view", "View")} />
-        ))}
-      </HubOverviewSection>
-
-      <HubOverviewSection
-        icon={t("icon_check_circle", "check_circle")}
-        iconColorClass="text-[var(--success)]"
-        title={t("recent_completed", "Recent Completed")}
-        isEmpty={completedList.length === 0}
-        emptyIcon={t("icon_history", "history")}
-        emptyTitle={t("no_history", "No history")}
-      >
-        {completedList.slice(0, 4).map((mod: any) => (
-          <ArtifactCard key={mod.id} mod={mod} onClick={() => handleSelect(mod)} masonsList={masonsList} overrideActionLabel={t("btn_view", "View")} />
-        ))}
-      </HubOverviewSection>
-    </HubOverviewLanding>
+  const renderMasonSubmissionCard = (mod: any) => (
+    <ArtifactCard
+      key={mod.id}
+      mod={mod}
+      onClick={() => handleSelect(mod)}
+      masonsList={masonsList}
+      overrideActionLabel={t("btn_view", "View")}
+    />
   );
+
+  const renderLanding = () => {
+    const quickActions: HubOverviewQuickAction[] = [
+      {
+        id: "jump_pending",
+        icon: t("icon_schedule", "schedule"),
+        title: t("pending", "Pending"),
+        subtitle: `${allPendingSubmissions.length} ${t(
+          "mason_queue_qa_pending_sub",
+          "{Mason} submissions awaiting review"
+        )}`,
+        isAlert: allPendingSubmissions.length > 0,
+        iconColorClass: "text-[var(--warning)]",
+        onClick: () => setFilterTab("pending"),
+      },
+      {
+        id: "review_next",
+        icon: t("icon_construction", "construction"),
+        title: t("mason_queue_qa_next_title", "Review Next Submission"),
+        subtitle: allPendingSubmissions[0]
+          ? String(allPendingSubmissions[0].name || "")
+          : t("no_pending_masons", "No Pending {Mason} Submissions"),
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          if (allPendingSubmissions[0]) {
+            void handleSelect(allPendingSubmissions[0]);
+          } else {
+            setFilterTab("pending");
+          }
+        },
+      },
+      {
+        id: "jump_completed",
+        icon: t("icon_check_circle", "check_circle"),
+        title: t("status_completed", "Completed"),
+        subtitle: `${allCompletedSubmissions.length} ${t(
+          "mason_queue_qa_completed_sub",
+          "Processed {Mason} releases"
+        )}`,
+        iconColorClass: "text-[var(--success)]",
+        onClick: () => setFilterTab("completed"),
+      },
+      {
+        id: "refresh_mason_queue",
+        icon: t("icon_sync", "sync"),
+        title: t("refresh", "Refresh"),
+        subtitle: t(
+          "mason_queue_qa_refresh_sub",
+          "Sync latest {Mason} submissions"
+        ),
+        iconColorClass: "text-[var(--accent)]",
+        onClick: () => {
+          void fetchData();
+        },
+      },
+    ];
+
+    return (
+      <HubOverviewLanding
+        needsAttention={allPendingSubmissions.slice(0, 3).map(renderMasonSubmissionCard)}
+        needsAttentionSubtitle={t(
+          "mason_queue_overview_attention_sub",
+          "Verified {Mason} submissions and manifest updates awaiting Architect review"
+        )}
+        needsAttentionSeverity="warning"
+        quickActions={quickActions}
+      >
+        <HubOverviewSection
+          icon={t("icon_schedule", "schedule")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("recent_pending", "Recent Pending")}
+          subtitle={t(
+            "mason_queue_overview_pending_sub",
+            "Fast-lane {Mason} updates queued for {Lab} and metadata verification"
+          )}
+          onJump={() => setFilterTab("pending")}
+          jumpTooltip={t("pending", "Pending")}
+          isEmpty={allPendingSubmissions.length === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("no_pending_masons", "No Pending {Mason} Submissions")}
+        >
+          {allPendingSubmissions.slice(0, 3).map(renderMasonSubmissionCard)}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_check_circle", "check_circle")}
+          iconColorClass="text-[var(--success)]"
+          title={t("recent_completed", "Recent Completed")}
+          subtitle={t(
+            "mason_queue_overview_completed_sub",
+            "Approved or rejected {Mason} submissions in the {Nexus}"
+          )}
+          onJump={() => setFilterTab("completed")}
+          jumpTooltip={t("status_completed", "Completed")}
+          isEmpty={allCompletedSubmissions.length === 0}
+          emptyIcon={t("icon_history", "history")}
+          emptyTitle={t("no_history", "No history")}
+        >
+          {allCompletedSubmissions.slice(0, 3).map(renderMasonSubmissionCard)}
+        </HubOverviewSection>
+      </HubOverviewLanding>
+    );
+  };
 
   return (
     <>
@@ -517,7 +612,7 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
             <UniversalGroup title={t("section_compliance_compatibility", "Compliance & Compatibility")} icon={t("icon_verified", "verified")}>
               <div className="flex flex-col gap-1.5">
                 <label className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest px-1">{t("compliance_tier", "Compliance Tier")}</label>
-                <CustomComplianceDropdown value={editForm.compliance_tier || 0} onChange={(val: number) => setEditForm({ ...editForm, compliance_tier: val })} maxTier={5} />
+                <CustomComplianceDropdown value={editForm.compliance_tier || 0} onChange={(val: number) => setEditForm({ ...editForm, compliance_tier: val })} allowedTiers={[0, 3, 4, 5, 6]} />
               </div>
 
               <div className="flex flex-col gap-1.5">

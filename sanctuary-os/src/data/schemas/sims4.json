@@ -177,7 +177,7 @@
   "load_order": {
     "strategy": "folder_priority",
     "direction": "higher_wins",
-    "asset_overwrite_order": "higher_wins",
+    "asset_overwrite_order": null,
     "manifest_file": "Resource.cfg",
     "prefix_format": "{index:03}_",
     "line_template": "{file}",
@@ -333,7 +333,7 @@
       "preserve_vanilla": false
     }
   ],
-  "schema_version": 19,
+  "schema_version": 20,
   "xbox_store_ids": [],
   "artifact_groups": [
     {

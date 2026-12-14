@@ -10,7 +10,6 @@ import {
   CustomDropdown,
   EmptyState,
   LoadingScreen,
-  formatOverviewMetric,
   PanelHeaderGroup,
   PanelHeaderButton,
   compareVersions,
@@ -31,8 +30,10 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
   SidePanelTitleInput,
 } from "../../components/layouts/ElevatedHubLayout";
+import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
 import {
   NexusFlagResolutionCard,
   auditBlueprintsTier0Compliance,
@@ -444,42 +445,6 @@ export function MasonNexus({
     });
   };
 
-  const tabs = [
-    {
-      id: "overview",
-      label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: formatOverviewMetric(getFilteredAssets(getTabAssets("overview")), "created_at"),
-    },
-    {
-      id: "lexicon",
-      label: t("tab_lexicons", "Lexicons"),
-      icon: t("icon_translate", "translate"),
-      number: getFilteredAssets(getTabAssets("lexicon")).length,
-    },
-    {
-      id: "chameleon",
-      label: t("tab_chameleons", "Chameleons"),
-      icon: t("icon_palette", "palette"),
-      number: getFilteredAssets(getTabAssets("chameleon")).length,
-    },
-    {
-      id: "workbench_template",
-      label: t("tab_templates", "Templates"),
-      icon: t("icon_draw", "draw"),
-      number: getFilteredAssets(getTabAssets("workbench_template")).length,
-    },
-    {
-      id: "blueprint",
-      label: t("tab_blueprints", "{Blueprints}"),
-      icon: t("icon_account_tree", "account_tree"),
-      number: getFilteredAssets(getTabAssets("blueprint")).length,
-    },
-  ];
-
-  const currentTabAssets = getTabAssets(activeTab);
-  const filteredAssets = getFilteredAssets(currentTabAssets);
-
   const isAssetFlagged = (asset: any, isBp: boolean = false) => {
     if (!asset) return false;
     if (isBp) {
@@ -550,6 +515,73 @@ export function MasonNexus({
 
     return false;
   };
+
+  const nexusAttentionItems = [
+    ...assets
+      .filter((a) => isAssetFlagged(a, false) || isAssetOutdated(a, false) || a.is_public === false)
+      .map((a) => ({
+        item: a,
+        isBp: false,
+        flagged: isAssetFlagged(a, false),
+        outdated: isAssetOutdated(a, false),
+      })),
+    ...blueprints
+      .filter(
+        (b) =>
+          isAssetFlagged(b, true) ||
+          isAssetOutdated(b, true) ||
+          b.is_public === false ||
+          b.is_market_listed === false
+      )
+      .map((b) => ({
+        item: b,
+        isBp: true,
+        flagged: isAssetFlagged(b, true),
+        outdated: isAssetOutdated(b, true),
+      })),
+  ].sort((a, b) => Number(b.flagged) - Number(a.flagged) || Number(b.outdated) - Number(a.outdated));
+
+  const hasNexusDangerIssues = nexusAttentionItems.some((entry) => entry.flagged);
+
+  const tabs = [
+    {
+      id: "overview",
+      label: t("overview", "Overview"),
+      ...formatOverviewTabMeta({
+        issueCount: nexusAttentionItems.length,
+        fallbackNumber: assets.length + blueprints.length,
+        hasDanger: hasNexusDangerIssues,
+        t,
+      }),
+    },
+    {
+      id: "lexicon",
+      label: t("tab_lexicons", "{Lexicons}"),
+      icon: t("icon_translate", "translate"),
+      number: getFilteredAssets(getTabAssets("lexicon")).length,
+    },
+    {
+      id: "chameleon",
+      label: t("tab_chameleons", "{Chameleons}"),
+      icon: t("icon_palette", "palette"),
+      number: getFilteredAssets(getTabAssets("chameleon")).length,
+    },
+    {
+      id: "workbench_template",
+      label: t("tab_templates", "Templates"),
+      icon: t("icon_draw", "draw"),
+      number: getFilteredAssets(getTabAssets("workbench_template")).length,
+    },
+    {
+      id: "blueprint",
+      label: t("tab_blueprints", "{Blueprints}"),
+      icon: t("icon_account_tree", "account_tree"),
+      number: getFilteredAssets(getTabAssets("blueprint")).length,
+    },
+  ];
+
+  const currentTabAssets = getTabAssets(activeTab);
+  const filteredAssets = getFilteredAssets(currentTabAssets);
 
   const renderAssetCard = (asset: any, isBp: boolean = false) => {
     const isHidden = asset.is_public === false;
@@ -839,47 +871,106 @@ export function MasonNexus({
   const renderLanding = () => {
     const recentAssets = [...assets]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 5);
+      .slice(0, isVerifiedMason ? 2 : 3);
     const recentBlueprints = [...blueprints]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 5);
+      .slice(0, 3);
 
-    const recentCombined = [
-      ...recentAssets.slice(0, 2).map((a) => ({ item: a, isBp: false })),
-      ...recentBlueprints.slice(0, 2).map((a) => ({ item: a, isBp: true })),
-    ].slice(0, isVerifiedMason ? 3 : 4);
-    const anomalyItems = [
-      ...assets
-        .filter((a) => isAssetFlagged(a, false) || isAssetOutdated(a, false))
-        .map((a) => ({ item: a, isBp: false })),
-      ...blueprints
-        .filter((b) => isAssetFlagged(b, true) || isAssetOutdated(b, true))
-        .map((b) => ({ item: b, isBp: true })),
-    ].slice(0, 4);
+    const lexiconCount = getTabAssets("lexicon").length;
+    const chameleonCount = getTabAssets("chameleon").length;
+    const templateCount = getTabAssets("workbench_template").length;
+
+    const quickActions: HubOverviewQuickAction[] = [
+      ...(isVerifiedMason
+        ? [
+            {
+              id: "qa-upload-nexus",
+              icon: t("icon_cloud_upload", "cloud_upload"),
+              title: t("nexus_upload_lead_title", "Upload to {Nexus}"),
+              subtitle: t(
+                "mason_qa_upload_asset_sub",
+                "Publish {Chameleon}, {Lexicon}, or Template"
+              ),
+              onClick: () => openNewUpload("chameleon"),
+              iconColorClass: "text-[var(--accent)]",
+            },
+          ]
+        : []),
+      {
+        id: "qa-nexus-blueprints",
+        icon: t("icon_account_tree", "account_tree"),
+        title: t("tab_blueprints", "{Blueprints}"),
+        subtitle: `${blueprints.length} ${t("tab_blueprints", "{Blueprints}")}`,
+        onClick: () => setActiveTab("blueprint"),
+      },
+      {
+        id: "qa-nexus-lexicons",
+        icon: t("icon_translate", "translate"),
+        title: t("tab_lexicons", "{Lexicons}"),
+        subtitle: `${lexiconCount} ${t("tab_lexicons", "{Lexicons}")}`,
+        onClick: () => setActiveTab("lexicon"),
+      },
+      {
+        id: "qa-nexus-chameleons",
+        icon: t("icon_palette", "palette"),
+        title: t("tab_chameleons", "{Chameleons}"),
+        subtitle: `${chameleonCount} ${t("tab_chameleons", "{Chameleons}")}`,
+        onClick: () => setActiveTab("chameleon"),
+      },
+      {
+        id: "qa-nexus-templates",
+        icon: t("icon_draw", "draw"),
+        title: t("tab_templates", "Templates"),
+        subtitle: `${templateCount} ${t("tab_templates", "Templates")}`,
+        onClick: () => setActiveTab("workbench_template"),
+      },
+    ];
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={nexusAttentionItems
+          .slice(0, 3)
+          .map(({ item, isBp }) => renderAssetCard(item, isBp))}
+        needsAttentionSubtitle={t(
+          "mason_nexus_attention_sub",
+          "Flagged, outdated, or hidden {Nexus} listings awaiting review"
+        )}
+        needsAttentionSeverity={hasNexusDangerIssues ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
-          icon={t("icon_schedule", "schedule")}
+          icon={t("icon_storefront", "storefront")}
           iconColorClass="text-[var(--accent)]"
-          title={t("chameleons_overview_recent", "Recent")}
-          isEmpty={!isVerifiedMason && recentCombined.length === 0}
+          title={t("mason_nexus_packages_title", "Published Packages")}
+          subtitle={t(
+            "mason_nexus_packages_sub",
+            "Manage your {Chameleons}, {Lexicons}, and Workbench Templates on {Nexus}"
+          )}
+          onJump={() => setActiveTab("chameleon")}
+          jumpTooltip={t("tab_chameleons", "{Chameleons}")}
+          isEmpty={!isVerifiedMason && recentAssets.length === 0}
           emptyIcon={t("icon_storefront", "storefront")}
           emptyTitle={t("market_no_assets", "No Assets Found")}
         >
-          {isVerifiedMason && !searchQuery.trim() && renderUploadLeadCard("chameleon", true)}
-          {recentCombined.map(({ item, isBp }) => renderAssetCard(item, isBp))}
+          {isVerifiedMason && renderUploadLeadCard("chameleon", true)}
+          {recentAssets.map((item) => renderAssetCard(item, false))}
         </HubOverviewSection>
 
         <HubOverviewSection
-          icon={t("icon_warning", "warning")}
-          iconColorClass="text-[var(--warning)]"
-          title={t("chameleons_overview_anomalies", "Anomalies")}
-          isEmpty={anomalyItems.length === 0}
-          emptyIcon={t("icon_check_circle", "check_circle")}
-          emptyTitle={t("no_issues", "No issues detected")}
+          icon={t("icon_account_tree", "account_tree")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("tab_blueprints", "{Blueprints}")}
+          subtitle={t(
+            "mason_nexus_blueprints_sub",
+            "Curated {Blueprint} collections published to {Nexus}"
+          )}
+          onJump={() => setActiveTab("blueprint")}
+          jumpTooltip={t("tab_blueprints", "{Blueprints}")}
+          isEmpty={recentBlueprints.length === 0}
+          emptyIcon={t("icon_account_tree", "account_tree")}
+          emptyTitle={t("market_no_assets", "No Assets Found")}
         >
-          {anomalyItems.map(({ item, isBp }) => renderAssetCard(item, isBp))}
+          {recentBlueprints.map((item) => renderAssetCard(item, true))}
         </HubOverviewSection>
       </HubOverviewLanding>
     );

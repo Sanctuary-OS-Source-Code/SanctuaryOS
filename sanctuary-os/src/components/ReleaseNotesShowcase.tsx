@@ -797,9 +797,28 @@ export function ReleaseNotesShowcase({
           };
           setRevisionsBySlot(nextRevisions);
 
-          // Published-Only Content-Hash Safe Local .md Fallback Sync
+          // Published-Only Content-Hash & Semantic Safe Local .md Fallback Sync
           if (isDesktop() || import.meta.env.DEV) {
             const forceOverwriteLocal = syncDirection === "hub_to_local";
+            const compareLocalPostToPublished = (
+              publishedRecord: KeepersReleasePostRecord
+            ) => (_pubMd: string, localRawMd: string): boolean => {
+              const parsedLocal = parseSeedCommunityBlog(localRawMd);
+              const localAsRecord: Omit<KeepersReleasePostRecord, "id"> = {
+                ...publishedRecord,
+                title: parsedLocal.mainTitle || publishedRecord.title,
+                summary: parsedLocal.summary || publishedRecord.summary,
+                version: (parsedLocal.version || publishedRecord.version)
+                  .replace(/^v/i, "")
+                  .trim(),
+                releaseDate:
+                  parsedLocal.releaseDate || publishedRecord.releaseDate,
+                platform: parsedLocal.platform || publishedRecord.platform,
+                body: (parsedLocal.cleanBody || localRawMd).trim(),
+              };
+              return areReleasePostsEquivalent(publishedRecord, localAsRecord);
+            };
+
             const [pubLocalRes, devLocalRes, clStableRes, clDevRes] =
               await Promise.all([
                 syncPublishedToLocalFallbackIfSafe({
@@ -810,6 +829,8 @@ export function ReleaseNotesShowcase({
                   bundledBaseline: bundledCommunityBlog,
                   localSnapshot: localSnapshots.release_notes_public,
                   forceOverwriteLocal,
+                  isSemanticallyEqual:
+                    compareLocalPostToPublished(resolvedPubPublished),
                 }),
                 syncPublishedToLocalFallbackIfSafe({
                   slug: "release_notes_dev",
@@ -819,6 +840,8 @@ export function ReleaseNotesShowcase({
                   bundledBaseline: bundledDevBlog,
                   localSnapshot: localSnapshots.release_notes_dev,
                   forceOverwriteLocal,
+                  isSemanticallyEqual:
+                    compareLocalPostToPublished(resolvedDevPublished),
                 }),
                 syncPublishedToLocalFallbackIfSafe({
                   slug: "changelog_running",
@@ -826,6 +849,7 @@ export function ReleaseNotesShowcase({
                   bundledBaseline: bundledRunningChangelog,
                   localSnapshot: localSnapshots.changelog_running,
                   forceOverwriteLocal,
+                  isSemanticallyEqual: areChangelogsEquivalent,
                 }),
                 syncPublishedToLocalFallbackIfSafe({
                   slug: "changelog_dev",
@@ -833,6 +857,7 @@ export function ReleaseNotesShowcase({
                   bundledBaseline: bundledNerdChangelog,
                   localSnapshot: localSnapshots.changelog_dev,
                   forceOverwriteLocal,
+                  isSemanticallyEqual: areChangelogsEquivalent,
                 }),
               ]);
 
@@ -1138,6 +1163,8 @@ export function ReleaseNotesShowcase({
 
   const {
     handleImportLocalReleaseMd,
+    handlePushLocalReleaseMdLive,
+    handlePushLocalChannelMdLive,
     handleLoadLatestReleaseFromHub,
     handleLinkAsset,
     handlePublishChannel,
@@ -1432,11 +1459,6 @@ export function ReleaseNotesShowcase({
       ? t("release_notes_github_changelog_title", "Full Change Log")
       : activePostRecord.title;
 
-  const activeGroupTitle =
-    activeView === "changelog"
-      ? t("release_notes_full_changelog_heading", "Full Change Log")
-      : t("release_notes_post_overview_heading", "Release Overview");
-
   const activeMarkdownContent =
     activeView === "changelog"
       ? isDevActive
@@ -1616,6 +1638,21 @@ export function ReleaseNotesShowcase({
                 {stableDateDisplay}
               </span>
               <div className="flex items-center gap-2 shrink-0">
+                {(isDesktop() || import.meta.env.DEV) &&
+                  (localMdBySlot["stable:post"]?.hasLocalChanges ||
+                    localMdBySlot["stable:changelog"]?.hasLocalChanges) && (
+                    <button
+                      type="button"
+                      onClick={(e) => handlePushLocalChannelMdLive("stable", e)}
+                      disabled={isPublishing || isSaving || isSyncing}
+                      className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_publish", "publish")}
+                      </span>
+                      <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
+                    </button>
+                  )}
                 {hasUnpublishedPublic && (
                   <button
                     type="button"
@@ -1629,25 +1666,32 @@ export function ReleaseNotesShowcase({
                     <span>{t("btn_publish", "Publish")}</span>
                   </button>
                 )}
-                <span className="text-[10px] font-black uppercase tracking-widest text-[var(--text)] opacity-80 group-hover:opacity-100 group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                  {t("release_notes_read_notes_cta", "Read Release Notes")}
-                  <span className="material-symbols-outlined !text-[14px]">
-                    {t("icon_arrow_forward", "arrow_forward")}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openKeepersEditor("stable", "post");
+                  }}
+                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--accent)] flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[12px]">
+                    {t("icon_edit", "edit")}
                   </span>
-                </span>
+                  <span>{t("edit", "Edit")}</span>
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Card 2: Dev Build */}
+          {/* Card 2: Dev Build (Distinct Amber Dev Channel Styling) */}
           <div
             onClick={() => openReleasePanel("dev")}
-            className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.35))] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-3 group"
+            className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)] hover:border-[color-mix(in_srgb,var(--warning)_50%,rgba(255,255,255,0.35))] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-3 group"
           >
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined !text-[18px] text-[var(--success)] group-hover:scale-110 transition-transform duration-300">
+                <div className="w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,rgba(255,255,255,0.22))] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined !text-[18px] text-[var(--warning)] group-hover:scale-110 transition-transform duration-300">
                     {t("icon_bolt", "bolt")}
                   </span>
                 </div>
@@ -1664,7 +1708,7 @@ export function ReleaseNotesShowcase({
                   )}
                   {renderKeepersChannelChips("dev")}
                   <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
                       {t("icon_bolt", "bolt")}
                     </span>
                     {t("release_notes_meta_channel_dev", "Dev")} &bull; v{devVersion}
@@ -1672,10 +1716,10 @@ export function ReleaseNotesShowcase({
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
-                <span className="text-[8px] font-black uppercase tracking-widest text-[var(--success)]">
+                <span className="text-[8px] font-black uppercase tracking-widest text-[var(--warning)]">
                   {t("release_notes_dev_channel_badge", "Dev Build")}
                 </span>
-                <h4 className="text-sm font-black text-[var(--text)] group-hover:text-[var(--accent)] transition-colors duration-300 tracking-tight leading-snug line-clamp-1">
+                <h4 className="text-sm font-black text-[var(--text)] group-hover:text-[var(--warning)] transition-colors duration-300 tracking-tight leading-snug line-clamp-1">
                   {devPost.title}
                 </h4>
               </div>
@@ -1691,6 +1735,21 @@ export function ReleaseNotesShowcase({
                 {devDateDisplay}
               </span>
               <div className="flex items-center gap-2 shrink-0">
+                {(isDesktop() || import.meta.env.DEV) &&
+                  (localMdBySlot["dev:post"]?.hasLocalChanges ||
+                    localMdBySlot["dev:changelog"]?.hasLocalChanges) && (
+                    <button
+                      type="button"
+                      onClick={(e) => handlePushLocalChannelMdLive("dev", e)}
+                      disabled={isPublishing || isSaving || isSyncing}
+                      className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_publish", "publish")}
+                      </span>
+                      <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
+                    </button>
+                  )}
                 {hasUnpublishedDev && (
                   <button
                     type="button"
@@ -1704,12 +1763,19 @@ export function ReleaseNotesShowcase({
                     <span>{t("btn_publish", "Publish")}</span>
                   </button>
                 )}
-                <span className="text-[10px] font-black uppercase tracking-widest text-[var(--text)] opacity-80 group-hover:opacity-100 group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                  {t("release_notes_read_dev_cta", "Read Dev Build Notes")}
-                  <span className="material-symbols-outlined !text-[14px]">
-                    {t("icon_arrow_forward", "arrow_forward")}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openKeepersEditor("dev", "post");
+                  }}
+                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[12px]">
+                    {t("icon_edit", "edit")}
                   </span>
-                </span>
+                  <span>{t("edit", "Edit")}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1814,14 +1880,19 @@ export function ReleaseNotesShowcase({
         </div>
       )}
 
-      {/* Comm-Link Style SidePanel with StatTiles (View -> Post / Changelog / On GitHub) */}
+      {/* Comm-Link Style SidePanel with StatTiles (View -> Post / Changelog / Archives) */}
       <SidePanel
         isOpen={activeChannel !== null}
         onClose={() => setActiveChannel(null)}
-        title={t("release_notes_blog_panel_title", "Community Release Notes")}
+        title={
+          isDevActive
+            ? t("release_notes_dev_panel_title", "Dev Build Release Notes")
+            : t("release_notes_public_panel_title", "Public Release Notes")
+        }
         subtitle={`${activeChannelBadge} v${activeVersion}`}
-        icon={isDevActive ? t("icon_bolt", "bolt") : t("icon_forum", "forum")}
-        widthClass="w-[55vw] max-w-5xl"
+        icon={isDevActive ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+        iconColorClass={isDevActive ? "text-[var(--warning)]" : "theme-text-accent"}
+        widthClass="w-[94vw] sm:w-[88vw] lg:w-[860px] xl:w-[960px] max-w-5xl"
         panelZ="z-[50001]"
         backdropZ="z-[50000]"
         panelClass="!border-l-[color-mix(in_srgb,var(--text)_15%,transparent)]"
@@ -1947,21 +2018,11 @@ export function ReleaseNotesShowcase({
                 </SidePanelHeroCard>
 
                 {selectedArchiveEntry.postBody && (
-                  <UniversalGroup
-                    title={t("release_notes_post_overview_heading", "Release Overview")}
-                    icon={t("icon_menu_book", "menu_book")}
-                  >
-                    <StructuredReleaseNotesView content={selectedArchiveEntry.postBody} />
-                  </UniversalGroup>
+                  <StructuredReleaseNotesView content={selectedArchiveEntry.postBody} />
                 )}
 
                 {selectedArchiveEntry.changelogMarkdown && (
-                  <UniversalGroup
-                    title={t("release_notes_full_changelog_heading", "Full Change Log")}
-                    icon={t("icon_terminal", "terminal")}
-                  >
-                    <StructuredReleaseNotesView content={selectedArchiveEntry.changelogMarkdown} />
-                  </UniversalGroup>
+                  <StructuredReleaseNotesView content={selectedArchiveEntry.changelogMarkdown} />
                 )}
               </>
             ) : (
@@ -2128,35 +2189,26 @@ export function ReleaseNotesShowcase({
                 </div>
               </SidePanelHeroCard>
 
-              <UniversalGroup
-                title={activeGroupTitle}
-                icon={
-                  activeView === "changelog"
-                    ? t("icon_terminal", "terminal")
-                    : t("icon_menu_book", "menu_book")
-                }
-              >
-                <div className="flex-1 flex flex-col gap-6 min-w-0">
-                  <StructuredReleaseNotesView content={activeMarkdownContent} />
+              <div className="flex-1 flex flex-col gap-5 min-w-0">
+                <StructuredReleaseNotesView content={activeMarkdownContent} />
 
-                  {activeView === "post" && activePostRecord.codeSnippet && (
-                    <pre className="w-full glass-surface rounded-2xl p-5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] overflow-x-auto custom-scrollbar">
-                      <code>{activePostRecord.codeSnippet}</code>
-                    </pre>
-                  )}
+                {activeView === "post" && activePostRecord.codeSnippet && (
+                  <pre className="w-full glass-panel rounded-2xl p-5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] overflow-x-auto custom-scrollbar">
+                    <code>{activePostRecord.codeSnippet}</code>
+                  </pre>
+                )}
 
-                  {activeView === "post" && activePostRecord.pollData && (
-                    <DispatchPollViewer
-                      post={{
-                        id: activePostRecord.id || `release-post-${activeChannel}`,
-                        poll_data: activePostRecord.pollData,
-                        _sourceTable: "keeper_system_broadcasts",
-                      }}
-                      userId={session?.user?.id || null}
-                    />
-                  )}
-                </div>
-              </UniversalGroup>
+                {activeView === "post" && activePostRecord.pollData && (
+                  <DispatchPollViewer
+                    post={{
+                      id: activePostRecord.id || `release-post-${activeChannel}`,
+                      poll_data: activePostRecord.pollData,
+                      _sourceTable: "keeper_system_broadcasts",
+                    }}
+                    userId={session?.user?.id || null}
+                  />
+                )}
+              </div>
             </>
           )}
         </div>
@@ -2212,6 +2264,7 @@ export function ReleaseNotesShowcase({
             setConflictServerInfo={setConflictServerInfo}
             pendingPublishRef={pendingPublishRef}
             handleImportLocalReleaseMd={handleImportLocalReleaseMd}
+            handlePushLocalReleaseMdLive={handlePushLocalReleaseMdLive}
             handleSaveKeepersPost={handleSaveKeepersPost}
             handleLoadLatestReleaseFromHub={handleLoadLatestReleaseFromHub}
             handleStartNewVersionDraft={handleStartNewVersionDraft}

@@ -32,6 +32,12 @@ const READ_ACTIONS = new Set([
   'poll_device_login_handshake',
   'list_spoke_infractions',
   'list_spoke_dmca_notices',
+  'list_mason_dmca_notices',
+  'list_mason_compliance_flags',
+  'list_spoke_compliance_appeals',
+  'inspect_spoke_dmca_target',
+  'keeper_list_report_act_preservations',
+  'list_spoke_report_act_receipts',
 ]);
 
 const SENSITIVE_PREAUTH_ACTIONS = new Set([
@@ -325,8 +331,8 @@ export async function verifySupabaseJwtLocally(params: {
     typeof claims.aud === 'string'
       ? claims.aud === 'authenticated'
       : Array.isArray(claims.aud)
-      ? claims.aud.includes('authenticated')
-      : false;
+        ? claims.aud.includes('authenticated')
+        : false;
   const sub = String(claims.sub || '').trim();
   if (!audMatches || !JWT_SUB_UUID_REGEX.test(sub)) {
     return { verified: false, user: null, shouldFallbackRemote: false };
@@ -520,13 +526,13 @@ export async function assertServerPasskeyClearance(params: {
         const pkList = Array.isArray(pkJson)
           ? pkJson
           : Array.isArray(pkJson?.passkeys)
-          ? pkJson.passkeys
-          : [];
+            ? pkJson.passkeys
+            : [];
         if (pkList.length === 0) {
           return;
         }
       }
-    } catch {}
+    } catch { }
   }
 
   throw new Error(

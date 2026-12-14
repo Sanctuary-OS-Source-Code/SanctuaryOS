@@ -84,7 +84,6 @@ function App() {
   const isGameDatabasesSynced = useStore((state) => state.isGameDatabasesSynced);
   const detectGameVersion = useStore((state) => state.detectGameVersion);
   const { fetchBackups, restoreGameBackup, deleteBackup, triggerFullEngineBackup, triggerPrePatchSnapshot } = useBackupLogic(() => detectGameVersion());
-  const [subtitleIndex, setSubtitleIndex] = useState(Math.floor(Math.random() * 12) + 1);
 
   useEffect(() => {
     // Prevent cache bleeding: clear global caches when switching workspaces
@@ -129,7 +128,7 @@ function App() {
       // 1. Prefetch Global Feed
       if (now - cache.globalFeed.lastFetch > CACHE_TTL) {
         try {
-          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)').order('created_at', { ascending: false }).limit(100);
+          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(100);
           if (data) {
             cache.globalFeed.posts = data;
             cache.globalFeed.lastFetch = now;
@@ -152,12 +151,8 @@ function App() {
       prefetchHubs();
     }, 1200);
 
-    const interval = setInterval(() => {
-      setSubtitleIndex(Math.floor(Math.random() * 12) + 1);
-    }, 15000);
     return () => {
       window.clearTimeout(idleTimer);
-      clearInterval(interval);
     };
   }, []);
   const getBackupSignature = (filename: string) => {
@@ -1664,7 +1659,6 @@ function App() {
         <TitleBar
           isSidebarCollapsed={isSidebarCollapsed}
           setIsSidebarCollapsed={setIsSidebarCollapsed}
-          subtitleIndex={subtitleIndex}
           unreadNotificationCount={unreadNotificationCount}
           setIsNotificationSidebarOpen={setIsNotificationSidebarOpen}
           onTriggerShelter={triggerShelter}
@@ -1678,7 +1672,6 @@ function App() {
           <Sidebar
             isSidebarCollapsed={isSidebarCollapsed}
             setIsSidebarCollapsed={setIsSidebarCollapsed}
-            subtitleIndex={subtitleIndex}
             isNotificationSidebarOpen={isNotificationSidebarOpen}
             setIsNotificationSidebarOpen={setIsNotificationSidebarOpen}
             unreadNotificationCount={unreadNotificationCount}
@@ -1693,7 +1686,6 @@ function App() {
             restoreGameBackup={restoreGameBackup}
             fetchBackups={fetchBackups}
             deleteBackup={deleteBackup}
-            subtitleIndex={subtitleIndex}
             getBackupSignature={getBackupSignature}
             backupProgress={backupProgress}
             userRole={userRole}
@@ -1930,7 +1922,6 @@ function App() {
       <AppGlobalOverlays
         view={view}
         setView={setView}
-        subtitleIndex={subtitleIndex}
         isGlobalConfigLoaded={isGlobalConfigLoaded}
         t={t}
         currentTheme={currentTheme}

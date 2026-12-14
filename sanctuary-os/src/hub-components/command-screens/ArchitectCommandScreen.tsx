@@ -447,13 +447,13 @@ export function ArchitectCommandScreen({
 
   const {
     stats,
-    broadcasts,
-    urgentBroadcast,
-    recentSupport,
-    recentScanner,
-    recentMasonSubs,
-    recentDiagnostics,
-    recentReports,
+    broadcasts = [],
+    urgentBroadcast = null,
+    recentSupport = [],
+    recentScanner = [],
+    recentMasonSubs = [],
+    recentDiagnostics = [],
+    recentReports = [],
   } = snapshot;
 
   return (

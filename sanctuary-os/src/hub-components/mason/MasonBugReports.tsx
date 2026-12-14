@@ -1,6 +1,12 @@
 import { useState, useEffect } from "react";
 import { EmptyState, VAULT_CHIP_CLASS } from "../../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../../components/layouts/ElevatedHubLayout";
+import {
+    ElevatedHubLayout,
+    HubOverviewLanding,
+    HubOverviewSection,
+    formatOverviewTabMeta,
+} from "../../components/layouts/ElevatedHubLayout";
+import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
 import { supabase } from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import TicketDossierSidePanel from '../../side-panels/TicketDossierSidePanel';
@@ -351,39 +357,134 @@ export default function MasonBugReports({ masonId, onEditMetadata }: { masonId?:
         );
     };
 
-    const renderLanding = () => {
-        const closedTickets = tickets.filter(t => {
-            const status = t.status?.toLowerCase() || 'open';
-            return status === "resolved" || status === "rejected";
-        }).slice(0, 5);
+    const openTickets = tickets.filter((tk) => {
+        const status = tk.status?.toLowerCase() || "open";
+        return status === "open" || status === "new";
+    });
 
-        const openTickets = tickets.filter(t => {
-            const status = t.status?.toLowerCase() || 'open';
-            return status === "open" || status === "new";
-        }).slice(0, 5);
+    const pendingTickets = tickets.filter((tk) => {
+        const status = tk.status?.toLowerCase() || "open";
+        return status === "investigating" || status === "pending" || status === "escalated";
+    });
+
+    const closedTickets = tickets.filter((tk) => {
+        const status = tk.status?.toLowerCase() || "open";
+        return status === "resolved" || status === "rejected" || status === "closed";
+    });
+
+    const isUrgentOrEscalated = (tk: any) =>
+        Boolean(
+            tk?.metadata?.expedited_support ||
+                tk?.metadata?.urgent ||
+                tk?.status?.toLowerCase() === "escalated"
+        );
+
+    const actionableTicketCount = openTickets.length + pendingTickets.length;
+    const hasDangerTickets =
+        openTickets.length > 0 || pendingTickets.some(isUrgentOrEscalated);
+
+    const renderLanding = () => {
+        const attentionTickets = [...openTickets, ...pendingTickets]
+            .sort((a, b) => Number(isUrgentOrEscalated(b)) - Number(isUrgentOrEscalated(a)))
+            .slice(0, 3);
+
+        const quickActions: HubOverviewQuickAction[] = [
+            {
+                id: "qa-open-bugs",
+                icon: t("icon_bug_report", "bug_report"),
+                title: t("mason_qa_open_bugs_title", "Open Reports"),
+                subtitle: `${openTickets.length} ${t("ticket_status_open", "Open")}`,
+                onClick: () => setActiveTab("open"),
+                isAlert: openTickets.length > 0,
+                iconColorClass: "text-[var(--danger)]",
+            },
+            {
+                id: "qa-pending-bugs",
+                icon: t("icon_schedule", "schedule"),
+                title: t("ticket_status_pending", "Pending"),
+                subtitle: `${pendingTickets.length} ${t("ticket_status_pending", "Pending")}`,
+                onClick: () => setActiveTab("pending"),
+                iconColorClass: "text-[var(--warning)]",
+            },
+            {
+                id: "qa-closed-bugs",
+                icon: t("icon_done_all", "done_all"),
+                title: t("filter_closed", "Closed"),
+                subtitle: `${closedTickets.length} ${t("ticket_status_resolved", "Resolved")}`,
+                onClick: () => setActiveTab("closed"),
+                iconColorClass: "text-[var(--success)]",
+            },
+            {
+                id: "qa-refresh-bugs",
+                icon: t("icon_refresh", "refresh"),
+                title: t("btn_refresh", "Refresh"),
+                subtitle: t("mason_qa_refresh_bugs_sub", "Sync latest {Citizen} bug telemetry"),
+                onClick: () => {
+                    void fetchBugReports();
+                },
+                iconColorClass: "text-[var(--accent)]",
+            },
+        ];
 
         return (
-            <HubOverviewLanding>
+            <HubOverviewLanding
+                needsAttention={attentionTickets.map(renderTicketCard)}
+                needsAttentionSubtitle={t(
+                    "mason_bugs_attention_sub",
+                    "Unclaimed, priority, and active {Mod} bug reports awaiting your response"
+                )}
+                needsAttentionSeverity={hasDangerTickets ? "danger" : "warning"}
+                quickActions={quickActions}
+            >
                 <HubOverviewSection
                     title={t("badge_new", "NEW")}
+                    subtitle={t(
+                        "mason_bugs_sub",
+                        "Click any report to inspect diagnostics and reply in-drawer"
+                    )}
                     icon={t("icon_support_agent", "support_agent")}
                     iconColorClass="text-[var(--danger)]"
+                    onJump={() => setActiveTab("open")}
+                    jumpTooltip={t("badge_new", "NEW")}
                     isEmpty={openTickets.length === 0}
                     emptyIcon={t("icon_celebration", "celebration")}
                     emptyTitle={t("no_tickets", "No Support Tickets")}
                 >
-                    {openTickets.map(renderTicketCard)}
+                    {openTickets.slice(0, 3).map(renderTicketCard)}
                 </HubOverviewSection>
+
+                {pendingTickets.length > 0 && (
+                    <HubOverviewSection
+                        title={t("ticket_status_pending", "Pending")}
+                        subtitle={t(
+                            "mason_bugs_pending_sub",
+                            "Reports currently under investigation or escalated review"
+                        )}
+                        icon={t("icon_schedule", "schedule")}
+                        iconColorClass="text-[var(--warning)]"
+                        onJump={() => setActiveTab("pending")}
+                        jumpTooltip={t("ticket_status_pending", "Pending")}
+                        isEmpty={false}
+                    >
+                        {pendingTickets.slice(0, 3).map(renderTicketCard)}
+                    </HubOverviewSection>
+                )}
 
                 <HubOverviewSection
                     title={t("filter_closed", "Closed")}
+                    subtitle={t(
+                        "mason_bugs_closed_sub",
+                        "Resolved and dismissed {Mod} bug reports"
+                    )}
                     icon={t("icon_done_all", "done_all")}
                     iconColorClass="text-[var(--success)]"
+                    onJump={() => setActiveTab("closed")}
+                    jumpTooltip={t("filter_closed", "Closed")}
                     isEmpty={closedTickets.length === 0}
                     emptyIcon={t("icon_celebration", "celebration")}
                     emptyTitle={t("no_tickets", "No Support Tickets")}
                 >
-                    {closedTickets.map(renderTicketCard)}
+                    {closedTickets.slice(0, 3).map(renderTicketCard)}
                 </HubOverviewSection>
             </HubOverviewLanding>
         );
@@ -416,7 +517,7 @@ export default function MasonBugReports({ masonId, onEditMetadata }: { masonId?:
     return (
         <ElevatedHubLayout
             headerTitle={t("mason_hub_title", "{Mason} Workshop")}
-            headerBreadcrumb={t("stat_bugs", "Reports") || "Bug Reports"}
+            headerBreadcrumb={t("stat_bugs", "Reports")}
             headerIcon={t("icon_bug_report", "bug_report")}
             search={searchQuery}
             onSearchChange={setSearchQuery}
@@ -427,7 +528,7 @@ export default function MasonBugReports({ masonId, onEditMetadata }: { masonId?:
                     {
                         id: "refresh",
                         icon: t("icon_refresh", "refresh"),
-                        label: t("btn_refresh", "Refresh") || "Refresh",
+                        label: t("btn_refresh", "Refresh"),
                         onClick: fetchBugReports
                     }
                 ] : undefined
@@ -435,9 +536,37 @@ export default function MasonBugReports({ masonId, onEditMetadata }: { masonId?:
             activeTab={activeTab}
             onTabChange={setActiveTab as any}
             tabs={[
-                { id: 'LANDING', label: t("overview", "Overview") || "Overview", icon: t("icon_dashboard", "dashboard"), colorClass: 'text-[var(--accent)]' },
-                { id: 'open', label: t("badge_new", "NEW"), icon: t("icon_support_agent", "support_agent"), number: tickets.filter(t => { const s = t.status?.toLowerCase(); return s === 'open' || s === 'new'; }).length.toString(), colorClass: 'text-[var(--danger)]' },
-                { id: 'closed', label: t("filter_closed", "Closed"), icon: t("icon_done_all", "done_all"), number: tickets.filter(t => { const s = t.status?.toLowerCase(); return s === 'resolved' || s === 'rejected'; }).length.toString(), colorClass: 'text-[var(--success)]' }
+                {
+                    id: 'LANDING',
+                    label: t("overview", "Overview"),
+                    ...formatOverviewTabMeta({
+                        issueCount: actionableTicketCount,
+                        fallbackNumber: tickets.length,
+                        hasDanger: hasDangerTickets,
+                        t,
+                    }),
+                },
+                {
+                    id: 'open',
+                    label: t("badge_new", "NEW"),
+                    icon: t("icon_support_agent", "support_agent"),
+                    number: openTickets.length.toString(),
+                    colorClass: 'text-[var(--danger)]',
+                },
+                {
+                    id: 'pending',
+                    label: t("ticket_status_pending", "Pending"),
+                    icon: t("icon_schedule", "schedule"),
+                    number: pendingTickets.length.toString(),
+                    colorClass: 'text-[var(--warning)]',
+                },
+                {
+                    id: 'closed',
+                    label: t("filter_closed", "Closed"),
+                    icon: t("icon_done_all", "done_all"),
+                    number: closedTickets.length.toString(),
+                    colorClass: 'text-[var(--success)]',
+                }
             ]}
         >
             <div className="w-full flex flex-col gap-6">

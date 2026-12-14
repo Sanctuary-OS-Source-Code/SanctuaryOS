@@ -2,7 +2,16 @@ import { useState, useEffect, useMemo } from "react";
 import { supabaseServices } from "../lib/supabase-services";
 import { useLexicon } from "../LexiconContext";
 import { SidePanel, CustomDropdown, EmptyState, PanelHeaderGroup, PanelHeaderButton, StatBox, VAULT_CHIP_CLASS } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection, SidePanelHeroCard, SidePanelTitleInput, UniversalGroup } from "../components/layouts/ElevatedHubLayout";
+import {
+    ElevatedHubLayout,
+    HubOverviewLanding,
+    HubOverviewSection,
+    SidePanelHeroCard,
+    SidePanelTitleInput,
+    UniversalGroup,
+    formatOverviewTabMeta,
+    type HubOverviewQuickAction,
+} from "../components/layouts/ElevatedHubLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
@@ -133,12 +142,31 @@ export default function ArchitectTemplateOversight() {
         return fileTemplates.some(t => flaggedTemplateIds.includes(t.id));
     });
 
+    const unverifiedDefaultFiles = trackedFiles.filter(f => {
+        const fileTemplates = templates.filter(
+            tmpl => tmpl.targetFile === f.file_name && tmpl.is_public !== false
+        );
+        return !fileTemplates.some(tmpl => tmpl.is_community_default);
+    });
+
+    const attentionFiles = useMemo(() => {
+        const map = new Map<string, any>();
+        [...flaggedFiles, ...unverifiedDefaultFiles].forEach(f => {
+            if (f?.id && !map.has(String(f.id))) map.set(String(f.id), f);
+        });
+        return Array.from(map.values());
+    }, [flaggedFiles, unverifiedDefaultFiles]);
+
     const tabs = [
         {
             id: "overview",
             label: t("overview", "Overview"),
-            icon: t("icon_dashboard", "dashboard"),
-            number: trackedFiles.length.toString(),
+            ...formatOverviewTabMeta({
+                issueCount: attentionFiles.length,
+                fallbackNumber: trackedFiles.length,
+                hasDanger: flaggedFiles.length > 0,
+                t,
+            }),
         },
         {
             id: "active",
@@ -267,30 +295,96 @@ export default function ArchitectTemplateOversight() {
         />
     );
 
-    const renderLanding = () => (
-        <HubOverviewLanding>
-            <HubOverviewSection
-                icon={t("icon_description", "description")}
-                iconColorClass="text-[var(--accent)]"
-                title={t("recent_active_files", "Recent Active")}
-                isEmpty={false}
-            >
-                {renderTrackFileLeadCard()}
-                {trackedFiles.slice(0, 3).map(renderTrackedFileCard)}
-            </HubOverviewSection>
+    const renderLanding = () => {
+        const quickActions: HubOverviewQuickAction[] = [
+            {
+                id: "track_file",
+                icon: t("icon_add_circle", "add_circle"),
+                title: t("template_track_file_title", "Track Config File"),
+                subtitle: t("templates_qa_track_sub", "Register a new configuration filename"),
+                iconColorClass: "text-[var(--accent)]",
+                onClick: () => setIsAddPanelOpen(true),
+            },
+            {
+                id: "jump_flagged",
+                icon: t("icon_flag", "flag"),
+                title: t("flagged", "Flagged"),
+                subtitle: `${flaggedFiles.length} ${t("templates_qa_flagged_sub", "Files with flagged templates")}`,
+                isAlert: flaggedFiles.length > 0,
+                iconColorClass: "text-[var(--warning)]",
+                onClick: () => setActiveFilterTab("flagged"),
+            },
+            {
+                id: "inspect_unassigned",
+                icon: t("icon_verified", "verified"),
+                title: t("templates_qa_defaults_title", "Pending Defaults"),
+                subtitle: `${unverifiedDefaultFiles.length} ${t("templates_qa_defaults_sub", "Tracked files without a community default")}`,
+                isAlert: unverifiedDefaultFiles.length > 0,
+                iconColorClass: "text-[var(--warning)]",
+                onClick: () => {
+                    if (unverifiedDefaultFiles[0]) {
+                        setSelectedFileGroup(unverifiedDefaultFiles[0].file_name);
+                        setSelectedTemplateForPreview(null);
+                    } else {
+                        setActiveFilterTab("active");
+                    }
+                },
+            },
+            {
+                id: "jump_active",
+                icon: t("icon_description", "description"),
+                title: t("status_active", "Active"),
+                subtitle: `${trackedFiles.length} ${t("templates_qa_active_sub", "Tracked Workbench config files")}`,
+                iconColorClass: "text-[var(--success)]",
+                onClick: () => setActiveFilterTab("active"),
+            },
+        ];
 
-            <HubOverviewSection
-                icon={t("icon_flag", "flag")}
-                iconColorClass="text-[var(--warning)]"
-                title={t("recent_flagged_files", "Recent Flagged")}
-                isEmpty={flaggedFiles.length === 0}
-                emptyIcon={t("icon_flag", "flag")}
-                emptyTitle={t("no_issues", "No Flagged Files")}
+        return (
+            <HubOverviewLanding
+                needsAttention={attentionFiles.slice(0, 3).map(renderTrackedFileCard)}
+                needsAttentionSubtitle={t(
+                    "templates_overview_attention_sub",
+                    "Flagged templates or tracked configuration files awaiting a verified community default"
+                )}
+                needsAttentionSeverity={flaggedFiles.length > 0 ? "danger" : "warning"}
+                quickActions={quickActions}
             >
-                {flaggedFiles.slice(0, 4).map(renderTrackedFileCard)}
-            </HubOverviewSection>
-        </HubOverviewLanding>
-    );
+                <HubOverviewSection
+                    icon={t("icon_description", "description")}
+                    iconColorClass="text-[var(--accent)]"
+                    title={t("recent_active_files", "Recent Active")}
+                    subtitle={t(
+                        "templates_overview_active_sub",
+                        "Tracked configuration files and verified community Workbench defaults"
+                    )}
+                    onJump={() => setActiveFilterTab("active")}
+                    jumpTooltip={t("status_active", "Active")}
+                    isEmpty={false}
+                >
+                    {renderTrackFileLeadCard()}
+                    {trackedFiles.slice(0, 2).map(renderTrackedFileCard)}
+                </HubOverviewSection>
+
+                <HubOverviewSection
+                    icon={t("icon_flag", "flag")}
+                    iconColorClass="text-[var(--warning)]"
+                    title={t("recent_flagged_files", "Recent Flagged")}
+                    subtitle={t(
+                        "templates_overview_flagged_sub",
+                        "Configuration files containing community-flagged Workbench templates"
+                    )}
+                    onJump={() => setActiveFilterTab("flagged")}
+                    jumpTooltip={t("flagged", "Flagged")}
+                    isEmpty={flaggedFiles.length === 0}
+                    emptyIcon={t("icon_flag", "flag")}
+                    emptyTitle={t("no_issues", "No Flagged Files")}
+                >
+                    {flaggedFiles.slice(0, 3).map(renderTrackedFileCard)}
+                </HubOverviewSection>
+            </HubOverviewLanding>
+        );
+    };
 
     return (
         <>
@@ -328,7 +422,12 @@ export default function ArchitectTemplateOversight() {
                     )
                 } : undefined}
             >
-                {activeFilterTab === 'overview' ? renderLanding() : (
+                {isLoading && trackedFiles.length === 0 ? (
+                    <EmptyState
+                        icon={t("icon_sync", "sync")}
+                        title={t("intercepting", "Intercepting {Dispatches}...")}
+                    />
+                ) : activeFilterTab === 'overview' ? renderLanding() : (
                     <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
                         {isLoading ? (
                             <EmptyState

@@ -8,6 +8,7 @@ import { usePwaInstall, PwaInstallPrompt } from './utils/pwaManager';
 import { getActiveGameClient, isStandaloneOrExternalActive } from './supabase';
 import { canAccessArchitectTab, canAccessOversightTab } from './utils/roleScopes';
 import { openSanctuaryLogin } from './AuthWrapper';
+import { RotatingBrandSubtitle } from './utils/rotatingSubtitle';
 
 function MobileNavItem({
   active,
@@ -74,11 +75,9 @@ function MobileNavItem({
 export function MobileBottomNav({
   view,
   setView,
-  subtitleIndex = 0,
 }: {
   view: string;
   setView: (v: string) => void;
-  subtitleIndex?: number;
 }) {
   const { t, osLogoUrl } = useLexicon();
   const session = useStore((state) => state.session);
@@ -434,9 +433,7 @@ export function MobileBottomNav({
                       {t("sidebar_app_title", "Sanctuary OS")?.split(' ').slice(1).join(' ')}
                     </span>
                   </div>
-                  <span className="text-[7.5px] font-black tracking-[0.14em] text-[var(--accent)] opacity-85 capitalize leading-snug mt-0.5">
-                    {t(`sidebar_app_subtitle_${subtitleIndex}`, "No Black Boxes")}
-                  </span>
+                  <RotatingBrandSubtitle className="text-[7.5px] font-black tracking-[0.14em] text-[var(--accent)] opacity-85 capitalize leading-snug mt-0.5" />
                 </div>
               </div>
               <button

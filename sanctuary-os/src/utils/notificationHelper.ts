@@ -721,7 +721,11 @@ export function mapDbNotificationTypeToCategory(
   if (
     rawType === 'support_reply' ||
     rawType === 'ticket_reply' ||
-    rawType === 'report_resolved'
+    rawType === 'report_resolved' ||
+    rawType === 'compliance_flag' ||
+    rawType === 'compliance_flag_cleared' ||
+    rawType === 'compliance_appeal_filed' ||
+    rawType === 'compliance_appeal_resolved'
   ) {
     return 'support';
   }

@@ -8,6 +8,10 @@ import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../utils/envUtils';
 import { logArchitectAction } from '../lib/audit';
+import {
+  ComplianceQuickTemplatePicker,
+  getFclModerationTemplates,
+} from '../hub-components/compliance/complianceTemplates';
 
 export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initialQuery = "", initialHeuristicEdit = null, sourceHub = "Oversight", isMalwareOnly = false, onSuccess }: any) {
   const { t } = useLexicon();
@@ -16,7 +20,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
   const [manualSearchQuery, setManualSearchQuery] = useState("");
   const [manualSearchResults, setManualSearchResults] = useState<any[]>([]);
   const [manualSelectedMod, setManualSelectedMod] = useState<any>(null);
-  const [manualTier, setManualTier] = useState<number>(isMalwareOnly ? 6 : 1);
+  const [manualTier, setManualTier] = useState<number>(isMalwareOnly ? 8 : 3);
   const [registryReason, setRegistryReason] = useState("");
   const [customModName, setCustomModName] = useState("");
   const [customAuthor, setCustomAuthor] = useState("");
@@ -84,7 +88,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
     if (isOpen) {
       setManualSearchQuery(initialQuery);
       setManualSelectedMod(null);
-      setManualTier(isMalwareOnly ? 6 : 1);
+      setManualTier(isMalwareOnly ? 8 : 3);
       setCustomModName("");
       setCustomAuthor("");
       setExtraHashes([]);
@@ -204,7 +208,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
       const accessToken = useStore.getState().session?.access_token || '';
 
       // Oversight manual flags skip Pending and transition directly to Active ('verified' or 'blacklisted')
-      const manualStatus = manualTier === 6 ? 'blacklisted' : 'verified';
+      const manualStatus = manualTier >= 7 ? 'blacklisted' : 'verified';
       const cleanManualReason = registryReason.trim();
       const trimmedName = customModName.trim();
       const trimmedAuthor = customAuthor.trim();
@@ -370,11 +374,33 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
         }
       );
 
+      if (manualTier === 6 && targetId) {
+        const state = useStore.getState();
+        const activeWs = Array.isArray(state.workspaces)
+          ? state.workspaces.find((w: any) => w.id === state.activeWorkspaceId)
+          : null;
+        const targetGameId = activeWs?.game_id || activeWs?.schema_id || state.activeGameSchema?.id;
+        if (accessToken && targetGameId) {
+          const { supabaseAuth } = await import('../supabase');
+          await supabaseAuth.functions.invoke('game-gateway', {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            body: {
+              game_id: String(targetGameId),
+              action: 'escalate_spoke_report_act',
+              payload: {
+                target_identifiers: [targetId],
+                notes: cleanManualReason,
+              },
+            },
+          });
+        }
+      }
+
       useStore.getState().pushStatus(t("comp_manual_alert_success", "{Mod} flagged manually successfully."), "success");
       window.dispatchEvent(new CustomEvent('sanctuary-compliance-updated'));
       onClose();
       if (onSuccess) onSuccess();
-      if (manualTier === 6) {
+      if (manualTier >= 6) {
          window.dispatchEvent(new CustomEvent('force-radar-sweep'));
       }
     } catch (err: any) {
@@ -610,12 +636,19 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
                 <CustomComplianceDropdown
                   value={manualTier}
                   onChange={setManualTier}
-                  maxTier={sourceHub === "Architect" ? 5 : 6}
+                  allowedTiers={sourceHub === "Architect" ? [3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 7, 8]}
                 />
               </div>
             )}
 
-            <div className="relative z-30 mt-4">
+            <div className="relative z-30 mt-4 flex flex-col gap-3">
+              {!isMalwareOnly && (
+                <ComplianceQuickTemplatePicker
+                  templates={getFclModerationTemplates(t, manualTier)}
+                  currentValue={registryReason}
+                  onSelect={setRegistryReason}
+                />
+              )}
               <UniversalTextArea 
                   label={t("reason", "Reason")}
                   value={registryReason}
@@ -806,7 +839,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
               disabled={isSubmitting}
             />
             <ActionButton
-              variant={isMalwareOnly || manualTier === 6 ? "danger" : "primary"}
+              variant={isMalwareOnly || manualTier >= 7 ? "danger" : "primary"}
               icon={t("icon_flag", "flag")}
               label={isSubmitting ? t("btn_submitting", "Submitting...") : t("comp_manual_btn_activate", "Enforce Active Flag")}
               disabled={isSubmitting || ((!manualSelectedMod && !manualSearchQuery.trim()) || !registryReason.trim())}

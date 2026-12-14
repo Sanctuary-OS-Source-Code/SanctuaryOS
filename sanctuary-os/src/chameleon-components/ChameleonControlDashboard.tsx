@@ -14,6 +14,7 @@ import {
   FONT_OPTIONS,
   getLuminance,
   analyzeAndHarmonizeTheme,
+  resolveThemeThumbnailUrl,
 } from './ChameleonShared';
 import { Slider } from '../components/universal/Slider';
 import { DashboardStatTile } from '../hub-components/SharedCommandScreenLayout';
@@ -115,8 +116,14 @@ export function ChameleonControlDashboard({
 
   // Drive the live WebGL2 SDF Liquid Glass Engine AND :root CSS variables ONLY when livePreview is explicitly enabled
   const prevTexKeyRef = useRef<string>('');
+  const prevLiveRadiusRef = useRef<string>('');
   const wasLiveRef = useRef<boolean>(false);
+  const liveGlRafRef = useRef<number>(0);
   useEffect(() => {
+    if (liveGlRafRef.current) {
+      window.cancelAnimationFrame(liveGlRafRef.current);
+      liveGlRafRef.current = 0;
+    }
     if (!livePreview) {
       (window as any).__sanctuaryPreviewTheme = null;
       const restoreTarget = isActiveOnOs
@@ -128,8 +135,12 @@ export function ChameleonControlDashboard({
       if (wasLiveRef.current) {
         wasLiveRef.current = false;
         prevTexKeyRef.current = '';
-        (window as any).__sanctuaryRebuildWebGLGlass?.();
-        (window as any).__sanctuaryRenderWebGLGlass?.(true);
+        prevLiveRadiusRef.current = '';
+        liveGlRafRef.current = window.requestAnimationFrame(() => {
+          liveGlRafRef.current = 0;
+          (window as any).__sanctuaryRebuildWebGLGlass?.();
+          (window as any).__sanctuaryRenderWebGLGlass?.(true);
+        });
       }
       return;
     }
@@ -138,12 +149,25 @@ export function ChameleonControlDashboard({
     (window as any).__sanctuaryPreviewTheme = currentTheme;
     applyThemeCssVarsToRoot(currentTheme);
     const texKey = `${currentTheme?.bgImage || ''}::${currentTheme?.bg || ''}::${Boolean(currentTheme?.transparentWindow)}::${currentTheme?.glassBlur || ''}::${currentTheme?.glassSaturation || ''}::${currentTheme?.ambientOrb ?? true}`;
-    if (!prevTexKeyRef.current || prevTexKeyRef.current !== texKey) {
-      (window as any).__sanctuaryRebuildWebGLGlass?.();
-    } else {
-      (window as any).__sanctuaryRenderWebGLGlass?.(true);
-    }
+    const nextRadius = String(currentTheme?.radius || '');
+    const radiusChanged = prevLiveRadiusRef.current !== nextRadius;
+    prevLiveRadiusRef.current = nextRadius;
+    const needsTexRebuild = !prevTexKeyRef.current || prevTexKeyRef.current !== texKey;
     prevTexKeyRef.current = texKey;
+
+    liveGlRafRef.current = window.requestAnimationFrame(() => {
+      liveGlRafRef.current = 0;
+      if (needsTexRebuild) {
+        (window as any).__sanctuaryRebuildWebGLGlass?.();
+      }
+      (window as any).__sanctuaryRenderWebGLGlass?.(radiusChanged);
+    });
+    return () => {
+      if (liveGlRafRef.current) {
+        window.cancelAnimationFrame(liveGlRafRef.current);
+        liveGlRafRef.current = 0;
+      }
+    };
   }, [currentTheme, livePreview, isActiveOnOs]);
 
   useEffect(() => {
@@ -1726,8 +1750,9 @@ export function ChameleonControlDashboard({
                       >
                         {wp.path ? (
                           <img
-                            src={wp.path}
+                            src={resolveThemeThumbnailUrl(wp.path) || wp.path}
                             alt={t(wp.labelKey, wp.fallbackLabel)}
+                            decoding="async"
                             className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500"
                           />
                         ) : (

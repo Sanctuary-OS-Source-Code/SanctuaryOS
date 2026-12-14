@@ -297,6 +297,7 @@ export function useWebLandingSubmissionFlows({
             action: 'submit_dmca_or_legal_notice',
             payload: {
               notice_type: typedDraft.subType,
+              report_category: typedDraft.reportCategory || 'csam_2258a',
               target_scope: typedDraft.targetScope,
               target_spoke_id:
                 typedDraft.targetScope === 'spoke' ? typedDraft.targetSpokeId : null,
@@ -344,15 +345,25 @@ export function useWebLandingSubmissionFlows({
             .catch(() => {});
         }
         pushToast(
-          data?.relay_status === 'SPOKE_PENDING_SLA'
+          data?.relay_status === 'PENDING_NCMEC_REPORT'
             ? t(
-                'dmca_spoke_relay_toast',
-                'DMCA Notice sealed and routed directly to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
+                'report_act_tier7_sealed_toast',
+                'Emergency REPORT Act filing locked at Tier 7 and sealed in Keepers Core 1-Year Forensic Preservation Vault for NCMEC CyberTipline review.'
               )
-            : t(
-                'landing_contact_toast_success',
-                'Direct inquiry dispatched to the Keepers human review queue.'
-              ),
+            : data?.relay_status === 'SPOKE_PENDING_SLA'
+              ? typedDraft.subType === 'take_it_down_ncii'
+                ? t(
+                    'take_it_down_spoke_relay_toast',
+                    'TAKE IT DOWN Act notice soft-hidden at Tier 2 across identical SHA-256 hashes and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
+                  )
+                : t(
+                    'dmca_spoke_relay_toast',
+                    'Statutory DMCA notice soft-hidden at Tier 1 and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
+                  )
+              : t(
+                  'landing_contact_toast_success',
+                  'Direct inquiry dispatched to the Keepers human review queue.'
+                ),
           'success'
         );
         resetContactFlow();
@@ -396,6 +407,7 @@ export function useWebLandingSubmissionFlows({
         description: `${contactBody.trim()}\n\n---\nReply Contact: ${replyContact}`,
         status: 'NEW',
         metadata: {
+          support_domain: 'platform',
           contact_meta: {
             channel: contactChannel,
             reply_contact: replyContact,

@@ -73,6 +73,8 @@ export function UniversalCard({
   const resolvedTitle = typeof title === "string" && td ? td(title) : title;
   const resolvedSubtitle = typeof subtitle === "string" && td ? td(subtitle) : subtitle;
   const resolvedDescription = typeof description === "string" && td ? td(description) : description;
+  const hasCoverImage = Boolean(image && !imageError);
+  const effectiveHeaderStyle: "banner" | "inline" = headerStyle;
 
   // Base classes for the container
   let layoutClasses = "";
@@ -92,8 +94,8 @@ export function UniversalCard({
       break;
     case "vertical-compact":
       layoutClasses = "flex-col overflow-hidden";
-      imageContainerClasses = headerStyle === "inline" ? "w-full" : "w-full h-[116px]";
-      contentClasses = headerStyle === "inline" ? "flex-col px-4 pb-4 pt-3" : "flex-col p-4";
+      imageContainerClasses = effectiveHeaderStyle === "inline" ? "w-full" : "w-full h-[116px]";
+      contentClasses = effectiveHeaderStyle === "inline" ? "flex-col px-4 pb-4 pt-3" : "flex-col p-4";
       break;
     case "stat":
       layoutClasses = "flex-col items-center justify-center p-4 text-center min-h-[100px] shadow-none";
@@ -102,9 +104,9 @@ export function UniversalCard({
       break;
     case "vertical":
     default:
-      layoutClasses = headerStyle === "inline" ? "flex-col overflow-hidden" : "flex-col";
-      imageContainerClasses = headerStyle === "inline" ? "w-full" : "w-full h-32";
-      contentClasses = headerStyle === "inline" ? "flex-col px-5 pb-5 pt-3.5" : "flex-col p-5";
+      layoutClasses = effectiveHeaderStyle === "inline" ? "flex-col overflow-hidden" : "flex-col";
+      imageContainerClasses = effectiveHeaderStyle === "inline" ? "w-full" : "w-full h-32";
+      contentClasses = effectiveHeaderStyle === "inline" ? "flex-col px-5 pb-5 pt-3.5" : "flex-col p-5";
       break;
   }
 
@@ -126,8 +128,8 @@ export function UniversalCard({
   // The hover effect should only apply if the card is interactive
   const isInteractive = !!onClick || !!onContextMenu;
   const hoverClasses = !isDisabled && isInteractive
-    ? "hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.35))] hover:-translate-y-0.5 transition-all duration-300"
-    : "transition-colors duration-300";
+    ? "hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.35))] hover:-translate-y-0.5 transition-[transform,border-color,background-color,opacity] duration-200"
+    : "transition-colors duration-200";
 
   const containerClasses = `glass-panel rounded-[var(--radius)] relative flex group group/card shrink-0 ${activeClasses} ${ghostBorderClasses} ${opacityClasses} ${hoverClasses} ${layoutClasses} ${isInteractive ? 'cursor-pointer' : ''} ${className}`;
 
@@ -164,7 +166,7 @@ export function UniversalCard({
       );
     }
 
-    if (headerStyle === "inline" && !(image && !imageError)) {
+    if (effectiveHeaderStyle === "inline" && !hasCoverImage) {
       const statusStr = String(statusColor || "").toLowerCase();
       const headerAccentVar =
         statusStr.includes("danger") || statusStr.includes("red")
@@ -187,26 +189,26 @@ export function UniversalCard({
           )}
           <div className={`flex items-center justify-between gap-3 shrink-0 relative z-10 ${padCls} ${innerGhostClasses}`}>
             <div
-              className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0"
             >
               {customIcon ? (
                 customIcon
               ) : (
                 <span
-                  className="material-symbols-outlined !text-[22px] transition-transform duration-300"
+                  className="material-symbols-outlined !text-[20px] transition-transform duration-300"
                   style={{ color: headerAccentVar }}
                 >
                   {icon || t("icon_tune", "tune")}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0 ml-auto">
+            <div className="flex items-center justify-end gap-2 min-w-0 ml-auto">
               {imageOverlay && (
-                <div className="[&_.absolute]:!static [&_.top-3]:!top-auto [&_.right-3]:!right-auto flex items-center">
+                <div className="[&_.absolute]:!static [&_.top-3]:!top-auto [&_.top-2\.5]:!top-auto [&_.left-3]:!left-auto [&_.right-3]:!right-auto [&_.inset-x-3]:!inset-x-auto [&_.max-w-\[75\%\]]:!max-w-none [&_.max-w-\[85\%\]]:!max-w-none flex items-center justify-end min-w-0">
                   {imageOverlay}
                 </div>
               )}
-              {actions && <div className="flex items-center gap-2">{actions}</div>}
+              {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
             </div>
           </div>
         </>
@@ -246,166 +248,64 @@ export function UniversalCard({
               {customIcon ? customIcon : icon ? (() => {
                 const resolvedBannerIcon = icon;
                 const statusStr = String(statusColor || "").toLowerCase();
-                const headerAccentVar =
-                  statusStr.includes("danger") || statusStr.includes("red")
-                    ? "var(--danger)"
-                    : statusStr.includes("warning") || statusStr.includes("amber") || statusStr.includes("orange")
-                      ? "var(--warning)"
-                      : isActive || statusStr.includes("success") || statusStr.includes("emerald")
-                        ? "var(--success)"
-                        : "var(--accent)";
+                const isAlertDanger = statusStr.includes("danger") || statusStr.includes("red");
+                const isAlertWarn =
+                  statusStr.includes("warning") ||
+                  statusStr.includes("amber") ||
+                  statusStr.includes("orange");
+                const isAlertSuccess =
+                  isActive || statusStr.includes("success") || statusStr.includes("emerald");
+                const headerAccentVar = isAlertDanger
+                  ? "var(--danger)"
+                  : isAlertWarn
+                    ? "var(--warning)"
+                    : isAlertSuccess
+                      ? "var(--success)"
+                      : "var(--accent)";
+                const secondaryToneVar = isAlertDanger
+                  ? "var(--warning)"
+                  : isAlertWarn
+                    ? "var(--accent)"
+                    : "var(--success)";
                 const isCompactBanner = layout === "vertical-compact";
-                const extractNodeText = (node: React.ReactNode): string => {
-                  if (typeof node === "string" || typeof node === "number") return String(node);
-                  if (Array.isArray(node)) {
-                    return node
-                      .map(extractNodeText)
-                      .filter(Boolean)
-                      .join(" ")
-                      .replace(/\s+/g, " ")
-                      .trim();
-                  }
-                  if (React.isValidElement(node)) {
-                    if (node.type === "button") return "";
-                    const props = (node.props as any) || {};
-                    const cls = String(props.className || "");
-                    const clsTokens = cls.split(/\s+/);
-                    if (
-                      cls.includes("material-symbols") ||
-                      clsTokens.includes("hidden") ||
-                      clsTokens.includes("invisible") ||
-                      cls.includes("group-hover/tooltip:")
-                    ) {
-                      return "";
-                    }
-                    if (props.children) {
-                      return extractNodeText(props.children);
-                    }
-                  }
-                  return "";
-                };
-                const extractedTitleText = extractNodeText(resolvedTitle).trim();
-                const extractedSubtitleText = extractNodeText(resolvedSubtitle).trim();
-                const subtitleSegments = extractedSubtitleText
-                  ? extractedSubtitleText
-                    .split(/[•·|]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                  : [];
-                const extractedDescriptionText = (
-                  extractNodeText(resolvedDescription) || extractNodeText(children)
-                ).trim();
-                const badgeLabels = Array.isArray(badges)
-                  ? badges
-                    .map((b) =>
-                      typeof b?.label === "string" && b.label.trim()
-                        ? td
-                          ? td(b.label.trim())
-                          : b.label.trim()
-                        : ""
-                    )
-                    .filter(Boolean)
-                  : [];
-                const firstBadgeIcon =
-                  Array.isArray(badges) && typeof badges[0]?.icon === "string" && badges[0].icon.trim()
-                    ? badges[0].icon.trim()
-                    : "";
-                const footerLeftText = (() => {
-                  if (!React.isValidElement(footer)) return "";
-                  let rawChildren = (footer.props as any)?.children;
-                  if (React.isValidElement(rawChildren) && rawChildren.type === React.Fragment) {
-                    rawChildren = (rawChildren.props as any)?.children;
-                  }
-                  const firstChild = Array.isArray(rawChildren) ? rawChildren[0] : rawChildren;
-                  const secondChild = Array.isArray(rawChildren) ? rawChildren[1] : undefined;
-                  const secondRaw = secondChild ? extractNodeText(secondChild).trim() : "";
-                  if (/^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}$/.test(secondRaw)) {
-                    return secondRaw;
-                  }
-                  const raw = extractNodeText(firstChild)
-                    .replace(/^last\s+synchronized:\s*/i, "")
-                    .trim();
-                  return raw.length <= 28 ? raw : "";
-                })();
-                const overlayText = extractNodeText(imageOverlay).trim();
-                const resolvedBannerTop =
-                  typeof bannerTopLabel === "string" && bannerTopLabel.trim()
-                    ? (td ? td(bannerTopLabel.trim()) : bannerTopLabel.trim())
-                    : "";
-                const resolvedBannerTopRight =
-                  typeof bannerTopRightLabel === "string" && bannerTopRightLabel.trim()
-                    ? bannerTopRightLabel.trim()
-                    : "";
-                const resolvedBannerBottom =
-                  typeof bannerBottomLabel === "string" && bannerBottomLabel.trim()
-                    ? (td ? td(bannerBottomLabel.trim()) : bannerBottomLabel.trim())
-                    : "";
-                const topLabel = resolvedBannerTop
-                  ? resolvedBannerTop
-                  : subtitleSegments.length >= 2 && subtitleSegments[1].length <= 48
-                    ? subtitleSegments[1]
-                    : badgeLabels[0]
-                      ? badgeLabels[0]
-                      : subtitleSegments[0] && subtitleSegments[0].length <= 48
-                        ? subtitleSegments[0]
-                        : typeof status === "string" && status.trim() && !status.includes("-")
-                          ? status.trim()
-                          : overlayText && overlayText.length <= 24
-                            ? overlayText
-                            : extractedTitleText && extractedTitleText.length <= 48
-                              ? extractedTitleText
-                              : t("status_active", "Active");
-                const topRightLabel = (() => {
-                  if (resolvedBannerTopRight) return resolvedBannerTopRight;
-                  const normTop = topLabel.toLowerCase();
-                  if (footerLeftText && footerLeftText.toLowerCase() !== normTop) {
-                    return footerLeftText;
-                  }
-                  const distinctBadge = badgeLabels.find((b) => b.toLowerCase() !== normTop);
-                  if (distinctBadge && distinctBadge.length <= 24) {
-                    return distinctBadge;
-                  }
-                  if (
-                    subtitleSegments[0] &&
-                    subtitleSegments[0].toLowerCase() !== normTop &&
-                    subtitleSegments[0].length <= 24
-                  ) {
-                    return subtitleSegments[0];
-                  }
-                  if (
-                    typeof status === "string" &&
-                    status.trim() &&
-                    !status.includes("-") &&
-                    status.trim().toLowerCase() !== normTop
-                  ) {
-                    return status.trim();
-                  }
-                  if (overlayText && overlayText.length <= 22 && overlayText.toLowerCase() !== normTop) {
-                    return overlayText;
-                  }
-                  return "";
-                })();
-                const bottomLabel = resolvedBannerBottom
-                  ? resolvedBannerBottom
-                  : extractedDescriptionText &&
-                    extractedDescriptionText.toLowerCase() !== extractedTitleText.toLowerCase()
-                    ? extractedDescriptionText
-                    : subtitleSegments.length >= 2
-                      ? subtitleSegments.join(" • ")
-                      : subtitleSegments[0] &&
-                        subtitleSegments[0].toLowerCase() !== topLabel.toLowerCase()
-                        ? subtitleSegments[0]
-                        : extractedTitleText
-                          ? extractedTitleText
-                          : t("overview", "Overview");
+                const hasTopOverlay = Boolean(imageOverlay || actions);
+
+                const iconHint = String(resolvedBannerIcon || "").toLowerCase();
+                const schematicVariant: "governance" | "pipeline" | "editorial" | "controls" =
+                  /(gavel|shield|policy|power|warning|error|gpp|coronavirus|security|flag|link_off|admin_panel|verified)/.test(
+                    iconHint
+                  )
+                    ? "governance"
+                    : /(data_object|database|history|router|vpn_key|key|dns|terminal|code|schema|hub|settings_ethernet|account_tree|deployed_code)/.test(
+                        iconHint
+                      )
+                      ? "pipeline"
+                      : /(satellite|campaign|confirmation_number|local_activity|mail|forum|article|menu_book|description|handshake|rss|notifications)/.test(
+                          iconHint
+                        )
+                        ? "editorial"
+                        : "controls";
+
+                const barFillWidth = isAlertDanger
+                  ? "w-[88%]"
+                  : isAlertWarn
+                    ? "w-[68%]"
+                    : isAlertSuccess
+                      ? "w-[78%]"
+                      : "w-[62%]";
 
                 return (
                   <div
-                    className="w-full h-full relative overflow-hidden select-none"
+                    className={`w-full h-full relative overflow-hidden select-none border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] transition-transform duration-500 ${
+                      !isDisabled && isInteractive
+                        ? "group-hover/card:scale-[1.02] group-hover:scale-[1.02]"
+                        : ""
+                    }`}
                     style={{
-                      background: "var(--glass-card-banner-bg, transparent)",
+                      background: `radial-gradient(circle at 82% 20%, color-mix(in srgb, ${headerAccentVar} 20%, transparent) 0%, transparent 62%), var(--glass-card-banner-bg, transparent)`,
                     }}
                   >
+                    {/* Subtle Architectural Watermark */}
                     <span
                       className="material-symbols-outlined absolute -right-2 -bottom-3 !text-[72px] opacity-[0.04] pointer-events-none select-none rotate-[-10deg]"
                       style={{ color: headerAccentVar }}
@@ -413,69 +313,215 @@ export function UniversalCard({
                       {resolvedBannerIcon}
                     </span>
 
+                    {/* Structured Miniature Console Schematic (Matches ThemeCard / WorkbenchTemplateCard Family) */}
                     <div
                       className={`absolute inset-x-3 ${
-                        !imageOverlay
+                        hasTopOverlay
                           ? isCompactBanner
-                            ? "top-1/2 -translate-y-1/2 h-11"
-                            : "top-1/2 -translate-y-1/2 h-12 sm:h-14"
+                            ? "top-[48px] bottom-2.5"
+                            : "top-[54px] bottom-2.5"
                           : isCompactBanner
-                            ? "top-[52px] h-11"
-                            : "top-[58px] h-12 sm:top-[56px] sm:h-[52px]"
+                            ? "top-1/2 -translate-y-1/2 h-12"
+                            : "top-1/2 -translate-y-1/2 h-14"
                       } flex items-stretch gap-2 pointer-events-none z-10`}
                     >
-                      {/* Left Icon Tile (1:1 Square) */}
+                      {/* Left 1:1 Liquid Glass Identity Tile */}
                       <div
                         className={`${
-                          isCompactBanner
-                            ? "w-11 h-11 rounded-lg"
-                            : "w-12 h-12 sm:w-14 sm:h-14 rounded-xl"
-                        } glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.08))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.035))] shadow-[var(--glass-card-icon-shadow)] flex flex-col items-center justify-center p-1 gap-0.5 shrink-0`}
+                          isCompactBanner ? "w-12 rounded-xl" : "w-16 rounded-xl"
+                        } h-full glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex flex-col items-center justify-center p-1.5 gap-1 shrink-0`}
                       >
                         <span
                           className={`material-symbols-outlined ${
-                            isCompactBanner ? "!text-[16px]" : "!text-[18px] sm:!text-[20px]"
-                          } ${!isDisabled && isInteractive ? "group-hover/card:scale-110 group-hover:scale-110" : ""} transition-transform duration-300`}
+                            isCompactBanner ? "!text-[18px]" : "!text-[21px]"
+                          }`}
                           style={{ color: headerAccentVar }}
                         >
                           {resolvedBannerIcon}
                         </span>
+                        <div
+                          className="w-5 h-1 rounded-full opacity-75"
+                          style={{
+                            background: `color-mix(in srgb, ${headerAccentVar} 65%, transparent)`,
+                          }}
+                        />
                       </div>
 
-                      {/* Right Mini-Header Console */}
+                      {/* Right Pure-Visual Micro-UI Schematic Stack (Zero Duplicated Text Pills) */}
                       <div className="flex-1 h-full flex flex-col justify-between gap-1 min-w-0">
-                        <div className="flex items-stretch gap-1 flex-1 min-h-0">
-                          <div className="flex-1 px-2 rounded-lg glass-surface flex items-center gap-1.5 min-w-0">
-                            <span
-                              className="material-symbols-outlined !text-[10px] opacity-85 shrink-0"
-                              style={{ color: headerAccentVar }}
-                            >
-                              {firstBadgeIcon || t("icon_verified", "verified")}
-                            </span>
-                            <span className="text-[7.5px] font-black uppercase tracking-wider text-[var(--text)] opacity-90 truncate">
-                              {topLabel}
-                            </span>
-                          </div>
-                          {topRightLabel && (
-                            <div className="shrink-0 max-w-[46%] px-2 rounded-lg glass-surface flex items-center justify-center min-w-0">
-                              <span className="text-[7px] font-mono font-black uppercase tracking-wider text-[var(--subtext)] opacity-85 truncate">
-                                {topRightLabel}
-                              </span>
+                        {schematicVariant === "pipeline" ? (
+                          <>
+                            <div className="grid grid-cols-2 gap-1 flex-1 min-h-0">
+                              <div className="px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                  <div className="w-8 h-1.5 rounded-full bg-[var(--text)] opacity-70" />
+                                </div>
+                                <div className="w-3.5 h-1.5 rounded-full bg-[var(--subtext)] opacity-35 shrink-0" />
+                              </div>
+                              <div className="px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1.5">
+                                <div className="w-7 h-1.5 rounded-full bg-[var(--subtext)] opacity-55" />
+                                <span
+                                  className="w-2 h-2 rounded-md border shrink-0"
+                                  style={{
+                                    borderColor: secondaryToneVar,
+                                    background: `color-mix(in srgb, ${secondaryToneVar} 30%, transparent)`,
+                                  }}
+                                />
+                              </div>
                             </div>
-                          )}
-                        </div>
-
-                        <div className="flex-1 px-2.5 rounded-lg glass-surface flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="material-symbols-outlined !text-[10px] opacity-80 shrink-0"
-                            style={{ color: headerAccentVar }}
-                          >
-                            {resolvedBannerIcon}
-                          </span>
-                          <span className="text-[7.5px] font-bold text-[var(--subtext)] opacity-90 truncate">
-                            {bottomLabel}
-                          </span>
-                        </div>
+                            <div className="flex-1 min-h-0 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full border shrink-0"
+                                style={{
+                                  borderColor: headerAccentVar,
+                                  background: `color-mix(in srgb, ${headerAccentVar} 35%, transparent)`,
+                                }}
+                              />
+                              <div className="flex-1 h-[2px] rounded-full bg-[color-mix(in_srgb,var(--text)_16%,transparent)] relative overflow-hidden">
+                                <div
+                                  className="w-2/3 h-full rounded-full"
+                                  style={{ background: headerAccentVar }}
+                                />
+                              </div>
+                              <span className="w-2 h-2 rounded-full bg-[color-mix(in_srgb,var(--text)_28%,transparent)] shrink-0" />
+                              <div className="flex-1 h-[2px] rounded-full bg-[color-mix(in_srgb,var(--text)_14%,transparent)]" />
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ background: secondaryToneVar }}
+                              />
+                            </div>
+                          </>
+                        ) : schematicVariant === "editorial" ? (
+                          <>
+                            <div className="flex-1 min-h-0 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ background: headerAccentVar }}
+                                />
+                                <div className="w-14 h-1.5 rounded-full bg-[var(--text)] opacity-75" />
+                              </div>
+                              <div
+                                className="w-5 h-2 rounded-full border flex items-center justify-end px-0.5 shrink-0"
+                                style={{
+                                  borderColor: headerAccentVar,
+                                  background: `color-mix(in srgb, ${headerAccentVar} 28%, transparent)`,
+                                }}
+                              >
+                                <div
+                                  className="w-1.5 h-1.5 rounded-full"
+                                  style={{ background: headerAccentVar }}
+                                />
+                              </div>
+                            </div>
+                            <div className="flex-1 min-h-0 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col justify-center gap-1">
+                              <div className="w-4/5 h-1 rounded-full bg-[var(--subtext)] opacity-55" />
+                              <div className="w-3/5 h-1 rounded-full bg-[var(--subtext)] opacity-35" />
+                            </div>
+                          </>
+                        ) : schematicVariant === "governance" ? (
+                          <>
+                            <div className="grid grid-cols-2 gap-1 flex-1 min-h-0">
+                              <div className="px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1">
+                                <div className="w-7 h-1.5 rounded-full bg-[var(--text)] opacity-75" />
+                                <div
+                                  className="w-4 h-2.5 rounded-full border flex items-center justify-end px-0.5"
+                                  style={{
+                                    borderColor: headerAccentVar,
+                                    background: `color-mix(in srgb, ${headerAccentVar} 30%, transparent)`,
+                                  }}
+                                >
+                                  <div
+                                    className="w-1.5 h-1.5 rounded-full"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1">
+                                <div className="w-6 h-1.5 rounded-full bg-[var(--subtext)] opacity-55" />
+                                <div className="flex items-end gap-0.5 h-2.5">
+                                  <span
+                                    className="w-1 h-1.5 rounded-sm"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                  <span
+                                    className="w-1 h-2 rounded-sm"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                  <span
+                                    className="w-1 h-2.5 rounded-sm opacity-45"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex-1 min-h-0 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-2">
+                              <div className="w-6 h-1.5 rounded-full bg-[var(--subtext)] opacity-60 shrink-0" />
+                              <div className="flex-1 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text)_14%,transparent)] overflow-hidden">
+                                <div
+                                  className={`${barFillWidth} h-full rounded-full`}
+                                  style={{ background: headerAccentVar }}
+                                />
+                              </div>
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ background: headerAccentVar }}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-2 gap-1 flex-1 min-h-0">
+                              <div className="px-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1">
+                                <div className="w-8 h-1.5 rounded-full bg-[var(--text)] opacity-75" />
+                                <div
+                                  className="w-4 h-2.5 rounded-full border flex items-center justify-end px-0.5"
+                                  style={{
+                                    borderColor: secondaryToneVar,
+                                    background: `color-mix(in srgb, ${secondaryToneVar} 32%, transparent)`,
+                                  }}
+                                >
+                                  <div
+                                    className="w-1.5 h-1.5 rounded-full"
+                                    style={{ background: secondaryToneVar }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="px-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1">
+                                <div className="w-7 h-1.5 rounded-full bg-[var(--subtext)] opacity-55" />
+                                <div
+                                  className="w-4 h-2.5 rounded-full border flex items-center justify-end px-0.5"
+                                  style={{
+                                    borderColor: headerAccentVar,
+                                    background: `color-mix(in srgb, ${headerAccentVar} 32%, transparent)`,
+                                  }}
+                                >
+                                  <div
+                                    className="w-1.5 h-1.5 rounded-full"
+                                    style={{ background: headerAccentVar }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex-1 min-h-0 px-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-2">
+                              <div className="w-7 h-1.5 rounded-full bg-[var(--text)] opacity-70 shrink-0" />
+                              <div className="flex-1 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text)_15%,transparent)] relative flex items-center">
+                                <div
+                                  className={`${barFillWidth} h-full rounded-full`}
+                                  style={{ background: headerAccentVar }}
+                                />
+                                <div
+                                  className="w-2.5 h-2.5 rounded-full bg-[var(--text)] border shadow-sm -ml-1"
+                                  style={{ borderColor: headerAccentVar }}
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -485,9 +531,18 @@ export function UniversalCard({
           )}
         </div>
         {imageOverlay && (
-          <div className={`absolute inset-0 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30 ${innerGhostClasses}`}>
-            {imageOverlay}
-          </div>
+          React.isValidElement(imageOverlay) &&
+          (Boolean((imageOverlay.type as any)?.isFullOverlay) ||
+            Boolean((imageOverlay.props as any)?.fullOverlay) ||
+            String((imageOverlay.props as any)?.className || "").includes("absolute")) ? (
+            <div className={`absolute inset-0 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30 ${innerGhostClasses}`}>
+              {imageOverlay}
+            </div>
+          ) : (
+            <div className={`absolute top-3 left-3 max-w-[calc(100%-3.5rem)] flex flex-wrap items-center gap-1.5 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30 ${innerGhostClasses}`}>
+              {imageOverlay}
+            </div>
+          )
         )}
       </div>
     );
@@ -529,7 +584,7 @@ export function UniversalCard({
       {actions &&
         layout !== 'horizontal' &&
         layout !== 'compact' &&
-        !(headerStyle === 'inline' && !(image && !imageError)) && (
+        !(effectiveHeaderStyle === 'inline' && !hasCoverImage) && (
           <div className="absolute z-[70] top-3 right-3 flex items-center gap-2">
             {actions}
           </div>
@@ -554,7 +609,7 @@ export function UniversalCard({
             <div className={`flex min-w-0 w-full ${layout === 'stat' ? 'justify-center flex-col items-center gap-3 mb-2' : 'items-center gap-2'} relative group/title`}>
               {/* Removed large inline icon since it now renders in the banner */}
 
-              <span className={`flex-none min-w-0 w-full break-words font-bold tracking-tight text-[var(--text)] ${headerStyle === 'inline' ? 'text-[15px] md:text-base leading-snug' : layout === 'compact' ? 'text-sm truncate' : layout === 'horizontal' ? 'text-sm line-clamp-2 leading-snug' : layout === 'vertical-compact' ? 'text-[15px] line-clamp-2 leading-snug' : layout === 'stat' ? 'text-base' : 'text-[15px] md:text-base line-clamp-2 leading-snug'} sanctuary-title ${!isDisabled && isInteractive ? 'group-hover/card:text-[var(--accent)] group-hover:text-[var(--accent)]' : ''} transition-colors duration-300`}>
+              <span className={`flex-none min-w-0 w-full break-words font-bold tracking-tight text-[var(--text)] ${effectiveHeaderStyle === 'inline' ? 'text-[15px] md:text-base leading-snug' : layout === 'compact' ? 'text-sm truncate' : layout === 'horizontal' ? 'text-sm line-clamp-2 leading-snug' : layout === 'vertical-compact' ? 'text-[15px] line-clamp-2 leading-snug' : layout === 'stat' ? 'text-base' : 'text-[15px] md:text-base line-clamp-2 leading-snug'} sanctuary-title ${!isDisabled && isInteractive ? 'group-hover/card:text-[var(--accent)] group-hover:text-[var(--accent)]' : ''} transition-colors duration-300`}>
                 {resolvedTitle}
               </span>
               {/* layout !== 'stat' && typeof title === 'string' && (
@@ -563,7 +618,7 @@ export function UniversalCard({
             </div>
 
             {resolvedSubtitle && layout !== 'stat' && (
-              headerStyle === 'inline' && typeof resolvedSubtitle === 'string' && resolvedSubtitle.includes('\n') ? (
+              effectiveHeaderStyle === 'inline' && typeof resolvedSubtitle === 'string' && resolvedSubtitle.includes('\n') ? (
                 <div className="flex flex-col gap-1.5 text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed break-words relative group/subtitle w-full">
                   {resolvedSubtitle.split('\n').filter((line) => line.trim().length > 0).map((line, idx) => {
                     const prefixMatch = line.match(/^(ON:|OFF:)\s*(.*)$/i);
@@ -592,7 +647,7 @@ export function UniversalCard({
               ) : (
                 <div
                   className={`${
-                    headerStyle === 'inline'
+                    effectiveHeaderStyle === 'inline'
                       ? 'whitespace-pre-line break-words opacity-85'
                       : 'sanctuary-subtitle line-clamp-3 opacity-80'
                   } text-xs font-medium text-[var(--subtext)] leading-relaxed relative group/subtitle w-full`}
@@ -605,7 +660,7 @@ export function UniversalCard({
             {resolvedDescription && layout !== 'stat' && (
               <div
                 className={`text-xs font-medium text-[var(--subtext)] leading-relaxed w-full ${
-                  headerStyle === 'inline'
+                  effectiveHeaderStyle === 'inline'
                     ? 'whitespace-pre-line break-words opacity-85'
                     : 'line-clamp-3 opacity-80'
                 }`}

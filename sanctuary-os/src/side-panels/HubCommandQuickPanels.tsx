@@ -278,7 +278,7 @@ export function CommandScoutReviewSidePanel({
                 <CustomComplianceDropdown
                   value={complianceTier}
                   onChange={(val) => setComplianceTier(val)}
-                  maxTier={5}
+                  allowedTiers={[0, 3, 4, 5, 6]}
                 />
               </div>
               <UniversalTextArea
@@ -340,14 +340,14 @@ export function CommandMasonSubmissionSidePanel({
 
   useEffect(() => {
     setRejectReason("");
-    setComplianceTier(Math.min(4, Math.max(0, Number(submission?.compliance_tier || 0))));
+    setComplianceTier(Math.min(6, Math.max(0, Number(submission?.compliance_tier || 0))));
   }, [submission]);
 
   const handleApprove = async () => {
     if (!submission) return;
     setIsProcessing(true);
     try {
-      const targetTier = Math.min(4, Math.max(0, Number(complianceTier || 0)));
+      const targetTier = Math.min(6, Math.max(0, Number(complianceTier || 0)));
       const targetStatus = targetTier >= 1 ? "pending" : "verified";
       const updatePayload: any = {
         compliance_tier: targetTier,
@@ -516,7 +516,7 @@ export function CommandMasonSubmissionSidePanel({
             <CustomComplianceDropdown
               value={complianceTier}
               onChange={(val) => setComplianceTier(val)}
-              maxTier={5}
+              allowedTiers={[0, 3, 4, 5, 6]}
             />
           </UniversalGroup>
 
@@ -1088,7 +1088,29 @@ export function CommandComplianceReviewSidePanel({
 
     setIsSubmitting(true);
     try {
-      const nextStatus = editTier === 6 ? "blacklisted" : "verified";
+      const nextStatus = editTier >= 7 ? "blacklisted" : "verified";
+      if (editTier === 7) {
+        const state = useStore.getState();
+        const token = state.session?.access_token || "";
+        const activeWs = Array.isArray(state.workspaces)
+          ? state.workspaces.find((w: any) => w.id === state.activeWorkspaceId)
+          : null;
+        const targetGameId = activeWs?.game_id || activeWs?.schema_id || state.activeGameSchema?.id;
+        if (token && targetGameId) {
+          const { supabaseAuth } = await import("../supabase");
+          await supabaseAuth.functions.invoke("game-gateway", {
+            headers: { Authorization: `Bearer ${token}` },
+            body: {
+              game_id: String(targetGameId),
+              action: "escalate_spoke_report_act",
+              payload: {
+                target_identifiers: [modItem.id],
+                notes: editReason.trim(),
+              },
+            },
+          });
+        }
+      }
       const { error } = await supabase.rpc("secure_upsert_cloud_file", {
         p_token: useStore.getState().session?.access_token || "",
         p_target: "mods",
@@ -1194,7 +1216,7 @@ export function CommandComplianceReviewSidePanel({
                 <CustomComplianceDropdown
                   value={editTier}
                   onChange={setEditTier}
-                  maxTier={6}
+                  maxTier={8}
                 />
               </div>
               <UniversalTextArea

@@ -237,9 +237,42 @@ pub fn is_protected_save_or_airgap_path(
     false
 }
 
+pub const MAX_SAFE_FILENAME_BYTES: usize = 255;
+
+/// Truncates `s` cleanly on a valid UTF-8 `char` boundary so its UTF-8 byte length is `<= max_bytes`.
+pub fn truncate_utf8_to_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Clamps a filename (preserving `ext_with_dot` and appending `required_suffix` before the extension)
+/// so the resulting leaf filename never exceeds `max_total_bytes` (e.g. POSIX/APFS/ext4/Btrfs `255` UTF-8 bytes).
+pub fn clamp_filename_preserving_ext(
+    stem: &str,
+    required_suffix: &str,
+    ext_with_dot: &str,
+    max_total_bytes: usize,
+) -> String {
+    let fixed_bytes = required_suffix.len().saturating_add(ext_with_dot.len());
+    if fixed_bytes >= max_total_bytes {
+        let fallback = format!("{}{}", required_suffix, ext_with_dot);
+        return truncate_utf8_to_bytes(&fallback, max_total_bytes).to_string();
+    }
+    let max_stem_bytes = max_total_bytes - fixed_bytes;
+    let clamped_stem = truncate_utf8_to_bytes(stem, max_stem_bytes);
+    format!("{}{}{}", clamped_stem, required_suffix, ext_with_dot)
+}
+
 pub fn is_safe_single_filename(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
+        && trimmed.len() <= MAX_SAFE_FILENAME_BYTES
         && trimmed != "."
         && trimmed != ".."
         && !trimmed.contains("..")
@@ -1149,18 +1182,37 @@ pub fn normalize_existing_case_path(full_path: &Path) -> PathBuf {
 
 /// Computes a collision-free quarantine filename inside `q_dir` and `reports_dir`,
 /// suffixing a short SHA-256 fragment (and numeric counter if needed) when an existing
-/// file or manifest already claims the leaf filename.
+/// file or manifest already claims the leaf filename, while clamping UTF-8 byte length so
+/// `<name>.manifest.json` never exceeds the 255-byte `NAME_MAX` filesystem limit.
 pub fn resolve_unique_quarantine_filename(
     q_dir: &Path,
     reports_dir: &Path,
     raw_name: &str,
     dna_hash: &str,
 ) -> String {
-    let base_name = Path::new(raw_name)
+    // Reserve 14 bytes for `.manifest.json` so both the quarantined binary and its JSON manifest fit <= 255 bytes
+    const MAX_QUARANTINE_LEAF_BYTES: usize = MAX_SAFE_FILENAME_BYTES - ".manifest.json".len();
+
+    let raw_base_name = Path::new(raw_name)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| "quarantined_artifact".to_string());
+
+    let raw_path_obj = Path::new(&raw_base_name);
+    let stem = raw_path_obj
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_base_name.as_str());
+    let ext_suffix = raw_path_obj
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 32)
+        .map(|e| format!(".{}", e))
+        .unwrap_or_default();
+
+    let base_name = clamp_filename_preserving_ext(stem, "", &ext_suffix, MAX_QUARANTINE_LEAF_BYTES);
 
     let collides = |candidate: &str| -> bool {
         q_dir.join(candidate).exists()
@@ -1170,19 +1222,6 @@ pub fn resolve_unique_quarantine_filename(
     if !collides(&base_name) {
         return base_name;
     }
-
-    let path_obj = Path::new(&base_name);
-    let stem = path_obj
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(base_name.as_str());
-    let ext_suffix = path_obj
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty())
-        .map(|e| format!(".{}", e))
-        .unwrap_or_default();
 
     let clean_hash: String = dna_hash
         .chars()
@@ -1195,22 +1234,49 @@ pub fn resolve_unique_quarantine_filename(
         clean_hash
     };
 
-    let hashed_name = format!("{}_{}{}", stem, tag, ext_suffix);
+    let hashed_name = clamp_filename_preserving_ext(
+        stem,
+        &format!("_{}", tag),
+        &ext_suffix,
+        MAX_QUARANTINE_LEAF_BYTES,
+    );
     if !collides(&hashed_name) {
         return hashed_name;
     }
 
     for idx in 1..=1000usize {
-        let numbered = format!("{}_{}_{}{}", stem, tag, idx, ext_suffix);
+        let numbered = clamp_filename_preserving_ext(
+            stem,
+            &format!("_{}_{}", tag, idx),
+            &ext_suffix,
+            MAX_QUARANTINE_LEAF_BYTES,
+        );
         if !collides(&numbered) {
             return numbered;
         }
     }
-    format!(
-        "{}_{}_{}{}",
+    clamp_filename_preserving_ext(
         stem,
-        tag,
-        crate::utils::current_epoch_ms(),
-        ext_suffix
+        &format!("_{}_{}", tag, crate::utils::current_epoch_ms()),
+        &ext_suffix,
+        MAX_QUARANTINE_LEAF_BYTES,
     )
+}
+
+#[cfg(test)]
+mod filename_limit_tests {
+    use super::*;
+
+    #[test]
+    fn enforces_255_byte_name_max_on_utf8_clamping_and_quarantine_manifests() {
+        // Multi-byte UTF-8 characters (4-byte emoji / CJK) never panic on char boundaries and stay <= max_bytes
+        let long_multibyte = "模组测试📦".repeat(40); // 40 * 16 bytes = 640 UTF-8 bytes
+        let clamped = clamp_filename_preserving_ext(&long_multibyte, "_a1b2c3d4e5f6", ".zip", 241);
+        assert!(clamped.len() <= 241);
+        assert!(clamped.ends_with("_a1b2c3d4e5f6.zip"));
+        assert!(format!("{}.manifest.json", clamped).len() <= MAX_SAFE_FILENAME_BYTES);
+
+        assert!(is_safe_single_filename(&"a".repeat(255)));
+        assert!(!is_safe_single_filename(&"a".repeat(256)));
+    }
 }

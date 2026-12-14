@@ -94,6 +94,7 @@ export function DirectivesEditorSidePanel({
   closeEditor,
   handleDiscardChanges,
   handleImportLocalMdToDraft,
+  handlePushActiveLocalMdLive,
   handleLoadLatestFromHub,
   handleOverwriteHubWithMine,
   handleResetBuilderToDefault,
@@ -310,6 +311,8 @@ export function DirectivesEditorSidePanel({
                   : undefined)
               }
               onImportLocalMd={handleImportLocalMdToDraft}
+              onPushLocalMdLive={handlePushActiveLocalMdLive}
+              isPushingLocalMd={isSubmitting || isSyncing}
               conflictInfo={
                 conflictServerRow
                   ? {

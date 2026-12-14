@@ -28,7 +28,7 @@ export function SchemaIdentityAndRoutingTabs({
             title={t("schema_studio_sec_identity", "Identity & Core")}
             icon={t("icon_badge", "badge")}
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 w-full">
+            <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-3.5 w-full">
               <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2 min-w-0">
                 <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                   {t("schema_studio_id", "Schema ID")}
@@ -123,7 +123,7 @@ export function SchemaIdentityAndRoutingTabs({
                 />
               </div>
 
-              <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2 min-w-0 @[780px]:col-span-2">
+              <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2 min-w-0 @[560px]:col-span-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                   {t("schema_studio_install_folders", "Storefront Install Folder Names")}
                 </label>

@@ -14,7 +14,7 @@ If your community wants to fork Sanctuary OS into a standalone desktop/web appli
 ### Step 1: Set Up Your Single Supabase Database (`schema.sql`)
 1. Create a free project at [supabase.com](https://supabase.com).
 2. Open the **SQL Editor** in your Supabase Dashboard.
-3. Copy and paste the entire contents of [`schema.sql`](./schema.sql) (62 tables; available via the **Copy `schema.sql`** button inside **Wayfinder Operations -> Spoke Control -> Forking Help & Walkthrough**, on the Landing Page Forking Matrix, or in the repository root) and click **Run**. For existing databases, run incremental upgrades in [`migrations/spoke/`](./migrations/spoke) (`0002_compliance_tiers_0_to_6_remapping`, `0003_role_scopes_specialist_tickets_and_schema_slots`).
+3. Copy and paste the entire contents of [`schema.sql`](./schema.sql) (62 tables; available via the **Copy `schema.sql`** button inside **Wayfinder Operations -> Spoke Control -> Forking Help & Walkthrough**, on the Landing Page Forking Matrix, or in the repository root) and click **Run**. For existing databases, run incremental upgrades in [`migrations/spoke/`](./migrations/spoke) (`v1..v8`, including `0006_compliance_tiers_0_to_8_take_it_down_split.sql` and `0007_zero_tattle_scout_queue_privacy.sql`).
    - This single script provisions all 62 Spoke tables, foreign-key indexes, triggers, `sanctuary_internal` RBAC helpers, non-permissive Row-Level Security (RLS) policies, `spoke_relink_commitments`, `dmca_compliance_notices`, `sanctuary_ticket_internal_notes`, `counter_shards`, `schema_migrations`, and the `on_auth_user_created_spoke` trigger (which automatically promotes the **very first user who signs up** in your forked app to `role = 'wayfinder'`).
 
 ### Step 2: Configure `sanctuary-os/sanctuary.fork.json` (Zero-Conflict CLI)
@@ -95,7 +95,7 @@ If you are joining the official Sanctuary OS multi-game network rather than fork
    - **Zero-Knowledge Seal, FIDO2 Security Vault & CNSA 1.0 Cross-Device Sign-In:** Citizens authenticate once against the Core OS Hub (`profiles` holds global `id`, `username`, `role = 'citizen' | 'keeper'`, and protected Supporter / **Nuclear Override** ledger state; `user_passkeys` & `device_login_handshakes` back WebAuthn/FIDO2 hardware passkeys and phishing-proof **ECDH P-384 + HKDF-SHA-384 + AES-256-GCM** `QR + 6-Digit Rig Code` sign-in with 2-digit reverse number matching).
    - **Mirror Uplink, Wayfinder Alert Pipeline & Assets:** Hosts the baseline `default.json` **Universal Master Schema** in `sanctuary_schemas`, `system_directives` (bidirectionally synced via **Mirror Uplink** with codebase `.md` files), `keeper_system_broadcasts` (including clean attachable `forwardable_template` Citizen copy for Wayfinders), immutable `dmca_compliance_notices` + `spoke_compliance_infractions` SLA ledgers, core `sanctuary_lexicons` (`en-default`, `en-sanctuary`), the 7 universal Core OS `sanctuary_themes`, and `keeper_heuristic_signatures` (**Bytecode Hound**).
    - **Spoke Directory, 4-Stage Launch Visibility & Split-Custody Vault (`sanctuary_games` & `sanctuary_internal.spoke_credentials`):** `public.sanctuary_games` maps each active community workspace (`schema_id`, `supabase_url`, `supabase_anon_key`, 4-stage `launch_stage` across `keepers_only` / `staff_testing` / `live` / `hidden` with `spoke_onboarding_staff` pre-launch access, and Wayfinder-governed non-custodial `donation_url` / `payment_processor`), while Spoke `spk_gw_*` gateway tokens are sealed via **HKDF-SHA256 + AES-256-GCM** bound AAD (`SPOKE_VAULT_MASTER_KEY`) and Supabase Vault (`vault.secrets`) inside `service_role`-only `sanctuary_internal.spoke_credentials` so neither DB leaks nor client queries can expose usable Spoke credentials.
-   - **Batch-Coalesced API Gateway (`game-gateway` Edge Function):** Validates the Citizen's Hub JWT (with local WebCrypto JWKS verification + rate limiting), enforces 5-tier Spoke RBAC across `spoke_query` and sub-second `spoke_query_batch` requests, issues Spoke-owned wallpaper Storage URLs, forwards Tier 1 DMCA holds under the `48h` SLA, and executes bilateral severance.
+   - **Batch-Coalesced API Gateway (`game-gateway` Edge Function):** Validates the Citizen's Hub JWT (with local WebCrypto JWKS verification + rate limiting), enforces 5-tier Spoke RBAC across `spoke_query` and sub-second `spoke_query_batch` requests, computes Zero-Tattle `scout_suggestions` blind HMAC dedup tags (`dedup_blind_tag`), issues Spoke-owned wallpaper Storage URLs, forwards Tier 1 DMCA & Tier 2 TAKE IT DOWN holds under the `48h` SLA (with Hour-36 TAKE IT DOWN duplicate-hash auto-purge and 1-year encrypted Tier 7 REPORT Act preservation), and executes bilateral severance.
 
 2. **The Community Spoke ([`schema.sql`](./schema.sql)) — Owned 100% by the Community (Wayfinder):**
    - **Sovereign Supabase Instance:** The community creates and owns their own Supabase project, with community donation fields protected by Postgres triggers (`protect_spoke_donation_fields`) so only the Spoke's Wayfinder can modify them.
@@ -216,20 +216,20 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
 {
   "slug": "forking_guide",
   "_schemaVersion": 88,
-  "title": "Forking & Spoke Provisioning Matrix",
-  "summary": "Interactive schematic for deploying a Sovereign Community Spoke (SANCTUARY-UPLINK://), reviewing Partner Covenants, launching a 1-file Standalone Codebase Fork (src/supabase.ts), or building cross-platform Master Schemas.",
+  "title": "Forking & Spoke Architecture Guide",
+  "summary": "Sanctuary OS is architected to support three seamless deployment and forking models across Windows, macOS, and Linux / SteamOS (Steam Deck):",
   "tabs": [
     {
       "id": "spoke",
       "icon": "hub",
-      "label": "STEP 1",
+      "label": "Step 1",
       "value": "Spoke Setup",
       "cards": [
         {
           "id": "fork_spoke_setup",
           "icon": "hub",
-          "overline": "OFFICIAL PARTNER NETWORK • ZERO CODE EDITS",
-          "badge": "Active",
+          "overline": "Official Partner Network • Zero Code Edits",
+          "badge": "Online",
           "title": "Connect a Sovereign Community Spoke in 3 Steps",
           "footerMeta": "SANCTUARY-UPLINK:// • schema.sql",
           "desc": "Join the official Sanctuary OS multi-game network while retaining 100% ownership of your community's Supabase PostgreSQL database. No client forking or code edits required.",
@@ -257,7 +257,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_spoke_covenants",
           "icon": "gavel",
-          "overline": "PARTNER APPLICATION • SOVEREIGN COVENANTS",
+          "overline": "Partner Application • Sovereign Covenants",
           "badge": "Verified",
           "title": "Readiness-Gated Partner Application & Sovereign Covenants",
           "footerMeta": "Partners Agreement • Compliance Protocol",
@@ -279,7 +279,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
               "id": "fork_cov_s3",
               "icon": "volunteer_activism",
               "title": "0% Platform Tax & Non-Custodial Community Donations",
-              "desc": "Sanctuary OS takes 0% of {mason} Patreon/Ko-fi revenue and 0% of Partner community donations. Export your SANCTUARY-UPLINK:// bundle at any time."
+              "desc": "Sanctuary OS takes 0% of mason Patreon/Ko-fi revenue and 0% of Partner community donations. Export your SANCTUARY-UPLINK:// bundle at any time."
             }
           ]
         }
@@ -288,13 +288,13 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
     {
       "id": "standalone",
       "icon": "call_split",
-      "label": "FORK MODES",
+      "label": "Fork Modes",
       "value": "Standalone & Hub",
       "cards": [
         {
           "id": "fork_mode_standalone",
           "icon": "call_split",
-          "overline": "MODE 1 • 1-DATABASE STANDALONE",
+          "overline": "Mode 1 • 1-Database Standalone",
           "badge": "1-File Fork",
           "title": "1-File Standalone Fork (Single Database)",
           "footerMeta": "schema.sql • src/supabase.ts",
@@ -310,7 +310,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
               "id": "fork_m1_s2",
               "icon": "verified",
               "title": "2. Founding Wayfinder & Cryptographic Spoke Profile Relinking",
-              "desc": "In federated mode, auth.users lives on the Hub while Spokes store public.profiles and zero-PII SHA-256 relink commitments. When transitioning a severed Spoke to a Standalone Fork, on_auth_user_created_spoke promotes the first local auth.users signup to Wayfinder, and {Citizens} or {Masons} verify their Spoke Relink Token (SRK1.<uuid>.<secret>) at sign-up or in {Settings} -> System ID to cryptographically reclaim their legacy Spoke profile, {Mason} studio, and {Blueprints} without username hijacking."
+              "desc": "In federated mode, auth.users lives on the Hub while Spokes store public.profiles and zero-PII SHA-256 relink commitments. When transitioning a severed Spoke to a Standalone Fork, on_auth_user_created_spoke promotes the first local auth.users signup to Wayfinder, and Citizens or Masons verify their Spoke Relink Token (SRK1.<uuid>.<secret>) at sign-up or in System Preferences -> System ID to cryptographically reclaim their legacy Spoke profile, Mason studio, and Blueprints without username hijacking."
             },
             {
               "id": "fork_m1_s3",
@@ -323,7 +323,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_mode_hub",
           "icon": "hub",
-          "overline": "MODE 2 • FULL HUB & SPOKE FEDERATION",
+          "overline": "Mode 2 • Full Hub & Spoke Federation",
           "badge": "Hub & Spokes",
           "title": "Full Hub & Spoke Multi-Game Fork (Hub + Child Spokes)",
           "footerMeta": "schema_os.sql + schema.sql • game-gateway",
@@ -358,7 +358,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_mode_schema",
           "icon": "schema",
-          "overline": "MODE 3 • MASTER GAME SCHEMAS & CROSS-PLATFORM",
+          "overline": "Mode 3 • Master Game Schemas & Cross-Platform",
           "badge": "27 Engine Presets",
           "title": "Master Schema Studio & Windows/macOS/Linux Build Pipeline",
           "footerMeta": "schema.json • Windows .msi, Darwin .dmg & Linux / SteamOS .AppImage/.deb",
@@ -383,13 +383,13 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
     {
       "id": "deploy",
       "icon": "language",
-      "label": "STEP 3",
+      "label": "Step 3",
       "value": "Deploy & Domains",
       "cards": [
         {
           "id": "fork_deploy_branding",
           "icon": "palette",
-          "overline": "WHITE-LABEL BRANDING • ZERO SCATTERED EDITS",
+          "overline": "White-Label Branding • Zero Scattered Edits",
           "badge": "Title Area Studio",
           "title": "Centralized Brand Identity (SANCTUARY_CONFIG.branding & Database Title Area)",
           "footerMeta": "src/supabase.ts • VITE_APP_TITLE • sanctuary_themes",
@@ -412,7 +412,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_deploy_targets",
           "icon": "devices",
-          "overline": "SHARED CODEBASE • DESKTOP, PWA & WEB",
+          "overline": "Shared Codebase • Desktop, PWA & Web",
           "badge": "Single Repo",
           "title": "Build Desktop App, Installable PWA & Web Portal From One Codebase",
           "footerMeta": "package.json • dist/ • src-tauri/target/",
@@ -435,7 +435,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_deploy_domains",
           "icon": "dns",
-          "overline": "CUSTOM DOMAINS • AUTH & PASSKEYS",
+          "overline": "Custom Domains • Auth & Passkeys",
           "badge": "HTTPS + WebAuthn",
           "title": "Domain DNS, Supabase Auth Redirects & Cross-Platform Passkeys",
           "footerMeta": "CNAME / ALIAS • Auth Redirects • rp_id",
@@ -460,7 +460,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
     {
       "id": "sql",
       "icon": "database",
-      "label": "STEP 4",
+      "label": "Step 4",
       "value": "SQL Schemas",
       "cards": [
         {
@@ -486,7 +486,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
       ]
     }
   ],
-  "_bodySig": 4079949933,
+  "_bodySig": 2389851746,
   "isActive": true
 }
 -->

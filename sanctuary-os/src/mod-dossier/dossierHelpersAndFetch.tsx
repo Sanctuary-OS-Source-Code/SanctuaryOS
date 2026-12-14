@@ -1,5 +1,6 @@
 import { sanitizeComplianceTierForLocal } from "../utils/blueprintOverrideUtils";
-import { supabase } from "../supabase";
+import { supabase, supabaseAuth } from "../supabase";
+import { useStore } from "../store";
 import { toHighlanderSlotSlug, formatHighlanderSlotLabel } from "../shared";
 import { normalizeModGroupTitle, formatCleanModTitle } from "../side-panels/CommandIncompatiblePanel";
 
@@ -14,39 +15,51 @@ export function getComplianceTierDisplay(
   const rawTier = item?.compliance_tier;
   const hasTier = rawTier !== null && rawTier !== undefined && rawTier !== "";
   const tier = hasTier ? Number(rawTier) : -1;
+  if (tier === 8) {
+    return {
+      value: t("tier_8_malware_label", "Confirmed Malware / Security Threat (T8)"),
+      color: "text-[var(--danger)]",
+    };
+  }
+  if (tier === 7) {
+    return {
+      value: t("tier_7_report_act_label", "REPORT Act — 18 U.S.C. § 2258A / 1-Yr NCMEC Vault (T7)"),
+      color: "text-[var(--danger)]",
+    };
+  }
   if (tier === 6) {
     return {
-      value: t("tier_6_label", "Malware / Security Threat (T6)"),
+      value: t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)"),
       color: "text-[var(--danger)]",
     };
   }
   if (tier === 5) {
     return {
-      value: t("tier_5_label", "Taboo / Prohibited (T5)"),
+      value: t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)"),
       color: "text-[var(--danger)]",
     };
   }
   if (tier === 4) {
     return {
-      value: t("tier_4_label", "Extreme Violence (T4)"),
-      color: "text-[var(--danger)]",
+      value: t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)"),
+      color: "text-[var(--warning)]",
     };
   }
   if (tier === 3) {
     return {
-      value: t("tier_3_label", "Illicit / Substance (T3)"),
+      value: t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)"),
       color: "text-[var(--warning)]",
     };
   }
   if (tier === 2) {
     return {
-      value: t("tier_2_label", "Explicit Content (T2)"),
-      color: "text-[var(--warning)]",
+      value: t("tier_2_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T2)"),
+      color: "text-[var(--danger)]",
     };
   }
   if (tier === 1) {
     return {
-      value: t("tier_1_label", "Legal / DMCA Hold (T1)"),
+      value: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)"),
       color: "text-[var(--warning)]",
     };
   }
@@ -209,9 +222,10 @@ export function getDossierTargetCacheKey(targetMod: any): string {
     targetMod.familyId,
     targetMod.name
   );
+  const spokePart = String(targetMod._spokeGameId || "").trim();
   const hashPart = String(targetMod.hash || "").trim();
   const namePart = String(targetMod.name || targetMod.displayName || "").trim();
-  return `${idPart}::${hashPart}::${namePart}`.toLowerCase();
+  return `${spokePart}::${idPart}::${hashPart}::${namePart}`.toLowerCase();
 }
 
 export function getCachedGroupTitles(rawStr: string): { cleanTitle: string; groupTitle: string } {
@@ -294,8 +308,32 @@ export async function fetchSpokeModMetadata(targetMod: any, t?: any): Promise<an
   const candidateName = UUID_REGEX.test(rawNameStr.split("@")[0]) ? "" : rawNameStr;
 
   let matchedMods: any[] = [];
+  let gatewayHydratedPayload: any = null;
+  const explicitSpokeGameId = String(targetMod._spokeGameId || "").trim();
 
-  if (candidateIds.length > 0) {
+  if (explicitSpokeGameId && UUID_REGEX.test(explicitSpokeGameId) && (candidateIds[0] || candidateHash)) {
+    try {
+      const token = useStore.getState().session?.access_token || "";
+      const { data: gwRes, error: gwErr } = await supabaseAuth.functions.invoke("game-gateway", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: {
+          action: "inspect_spoke_dmca_target",
+          payload: {
+            target_spoke_id: explicitSpokeGameId,
+            identifier: candidateIds[0] || candidateHash,
+          },
+        },
+      });
+      if (!gwErr && gwRes?.ok && gwRes?.mod) {
+        matchedMods = [gwRes.mod];
+        gatewayHydratedPayload = gwRes;
+      }
+    } catch {
+      // Fall back to direct active Spoke client lookup
+    }
+  }
+
+  if (matchedMods.length === 0 && candidateIds.length > 0) {
     let { data, error } = await supabase
       .from("mods")
       .select(MOD_SELECT)
@@ -365,7 +403,61 @@ export async function fetchSpokeModMetadata(targetMod: any, t?: any): Promise<an
   let hydratedTwins: any[] = [];
   let hydratedCollectionChildren: any[] = [];
 
-  if (allKnownIds.length > 0) {
+  if (gatewayHydratedPayload) {
+    const gwTwins = Array.isArray(gatewayHydratedPayload.twins) ? gatewayHydratedPayload.twins : [];
+    const gwReqs = Array.isArray(gatewayHydratedPayload.requirements) ? gatewayHydratedPayload.requirements : [];
+    const gwKids = Array.isArray(gatewayHydratedPayload.collection_children)
+      ? gatewayHydratedPayload.collection_children
+      : [];
+    relatedMods = [...gwTwins, ...gwReqs, ...gwKids];
+    hydratedRequirements = gwReqs.map((m: any) => ({
+      id: String(m.id),
+      dbId: String(m.id),
+      name: m?.name || String(m.id),
+      displayName: m?.name || String(m.id),
+      url: m?.url || null,
+      author: pickFirstValidAuthor(t, m) || undefined,
+    }));
+    hydratedTwins = gwTwins.map((m: any) => ({
+      id: String(m.id),
+      dbId: String(m.id),
+      name: m?.name || String(m.id),
+      displayName: m?.name || String(m.id),
+      url: m?.url || null,
+      author: pickFirstValidAuthor(t, m) || undefined,
+    }));
+    const suitePool = [...matchedMods, ...gwTwins, ...gwKids];
+    if (gwTwins.length > 0 || gwKids.length > 0) {
+      hydratedCollectionChildren = suitePool.map((m: any) => {
+        const latestV =
+          Array.isArray(m.mod_versions) && m.mod_versions.length > 0
+            ? m.mod_versions.find((mv: any) => !isPlaceholderVersionStr(mv?.version_label, t)) ||
+            m.mod_versions[0]
+            : null;
+        return {
+          id: String(m.id),
+          dbId: String(m.id),
+          hash: latestV?.dna_hash || undefined,
+          name: m.name || String(m.id),
+          displayName: m.name || String(m.id),
+          url: m.url || null,
+          author: pickFirstValidAuthor(t, m) || undefined,
+          mason_id: m.mason_id || undefined,
+          category_override: m.category_override || undefined,
+          description: m.description || undefined,
+          image_url: m.image_url || undefined,
+          compatible_versions: m.compatible_versions || undefined,
+          created_at: m.created_at || latestV?.created_at || undefined,
+          updated_at: latestV?.created_at || m.created_at || undefined,
+          version: !isPlaceholderVersionStr(latestV?.version_label, t)
+            ? latestV?.version_label
+            : undefined,
+          status: m.status || "stable",
+          mod_versions: m.mod_versions || undefined,
+        };
+      });
+    }
+  } else if (allKnownIds.length > 0) {
     const [
       { data: relParentRows },
       { data: relChildRows },
@@ -846,16 +938,16 @@ export function mergeHydratedMod(
     localOvr?.author !== undefined
       ? String(localOvr.author || "")
       : pickFirstValidAuthor(
-          t,
-          baseMod.author,
-          baseMod.master_author,
-          hydratedMeta?.author,
-          hydratedMeta?.master_author,
-          ...childSources
-        ) ||
-        hydratedMeta?.author ||
-        baseMod.author ||
-        "";
+        t,
+        baseMod.author,
+        baseMod.master_author,
+        hydratedMeta?.author,
+        hydratedMeta?.master_author,
+        ...childSources
+      ) ||
+      hydratedMeta?.author ||
+      baseMod.author ||
+      "";
 
   const resolvedMasonId =
     baseMod.mason_id ||
@@ -920,19 +1012,19 @@ export function mergeHydratedMod(
       : localOvr?.desc !== undefined
         ? String(localOvr.desc || "")
         : baseMod.description ||
-          baseMod.desc ||
-          hydratedMeta?.description ||
-          childSources.find((cs: any) => cs?.description && String(cs.description).trim() !== "")
-            ?.description ||
-          "";
+        baseMod.desc ||
+        hydratedMeta?.description ||
+        childSources.find((cs: any) => cs?.description && String(cs.description).trim() !== "")
+          ?.description ||
+        "";
 
   const resolvedUrl =
     localOvr?.url !== undefined
       ? String(localOvr.url || "")
       : baseMod.url ||
-        hydratedMeta?.url ||
-        childSources.find((cs: any) => cs?.url)?.url ||
-        "";
+      hydratedMeta?.url ||
+      childSources.find((cs: any) => cs?.url)?.url ||
+      "";
 
   const resolvedImageUrl =
     localOvr?.image_url !== undefined
@@ -940,10 +1032,10 @@ export function mergeHydratedMod(
       : localOvr?.imageUrl !== undefined
         ? String(localOvr.imageUrl || "")
         : baseMod.image_url ||
-          baseMod.imageUrl ||
-          hydratedMeta?.image_url ||
-          childSources.find((cs: any) => cs?.image_url || cs?.imageUrl)?.image_url ||
-          "";
+        baseMod.imageUrl ||
+        hydratedMeta?.image_url ||
+        childSources.find((cs: any) => cs?.image_url || cs?.imageUrl)?.image_url ||
+        "";
 
   return {
     ...baseMod,
@@ -970,16 +1062,16 @@ export function mergeHydratedMod(
       localOvr?.status !== undefined
         ? String(localOvr.status || "")
         : baseMod.status ||
-          hydratedMeta?.status ||
-          childSources.find((cs: any) => cs?.status)?.status ||
-          (baseMod.isNexusView ? "stable" : ""),
+        hydratedMeta?.status ||
+        childSources.find((cs: any) => cs?.status)?.status ||
+        (baseMod.isNexusView ? "stable" : ""),
     status_reason:
       localOvr?.status_reason !== undefined
         ? (localOvr.status_reason || undefined)
         : baseMod.status_reason ||
-          hydratedMeta?.status_reason ||
-          childSources.find((cs: any) => cs?.status_reason)?.status_reason ||
-          undefined,
+        hydratedMeta?.status_reason ||
+        childSources.find((cs: any) => cs?.status_reason)?.status_reason ||
+        undefined,
     compliance_tier: (() => {
       const rawTier =
         baseMod.compliance_tier ??
@@ -992,18 +1084,18 @@ export function mergeHydratedMod(
       localOvr?.is_paid !== undefined
         ? Boolean(localOvr.is_paid)
         : Boolean(
-            baseMod.is_paid ||
-            hydratedMeta?.is_paid ||
-            childSources.some((cs: any) => Boolean(cs?.is_paid))
-          ),
+          baseMod.is_paid ||
+          hydratedMeta?.is_paid ||
+          childSources.some((cs: any) => Boolean(cs?.is_paid))
+        ),
     is_early_access:
       localOvr?.is_early_access !== undefined
         ? Boolean(localOvr.is_early_access)
         : Boolean(
-            baseMod.is_early_access ||
-            hydratedMeta?.is_early_access ||
-            childSources.some((cs: any) => Boolean(cs?.is_early_access))
-          ),
+          baseMod.is_early_access ||
+          hydratedMeta?.is_early_access ||
+          childSources.some((cs: any) => Boolean(cs?.is_early_access))
+        ),
     highlanderGroupId:
       baseMod.highlanderGroupId ||
       baseMod.highlander_group_id ||
@@ -1015,18 +1107,18 @@ export function mergeHydratedMod(
       localOvr?.highlanderSlotKey !== undefined
         ? (localOvr.highlanderSlotKey || undefined)
         : baseMod.highlanderSlotKey ||
-          baseMod.highlander_slot_key ||
-          hydratedMeta?.highlanderSlotKey ||
-          childSources.find((cs: any) => cs?.highlanderSlotKey)?.highlanderSlotKey ||
-          undefined,
+        baseMod.highlander_slot_key ||
+        hydratedMeta?.highlanderSlotKey ||
+        childSources.find((cs: any) => cs?.highlanderSlotKey)?.highlanderSlotKey ||
+        undefined,
     highlanderSlotName:
       localOvr?.highlanderSlotName !== undefined
         ? (localOvr.highlanderSlotName || undefined)
         : baseMod.highlanderSlotName ||
-          baseMod.highlander_slot_name ||
-          hydratedMeta?.highlanderSlotName ||
-          childSources.find((cs: any) => cs?.highlanderSlotName)?.highlanderSlotName ||
-          undefined,
+        baseMod.highlander_slot_name ||
+        hydratedMeta?.highlanderSlotName ||
+        childSources.find((cs: any) => cs?.highlanderSlotName)?.highlanderSlotName ||
+        undefined,
     mod_versions:
       baseMod.mod_versions ||
       hydratedMeta?.mod_versions ||
@@ -1051,10 +1143,10 @@ export function mergeHydratedMod(
     ...(localOvr?.folder_structure !== undefined ? { folder_structure: localOvr.folder_structure } : {}),
     ...(localOvr?.category_override !== undefined
       ? {
-          category: localOvr.category_override,
-          category_override: localOvr.category_override,
-          type: localOvr.category_override,
-        }
+        category: localOvr.category_override,
+        category_override: localOvr.category_override,
+        type: localOvr.category_override,
+      }
       : {}),
     ...(localOvr?.version !== undefined ? { version: String(localOvr.version || "") } : {}),
     hydratedCollectionChildren:

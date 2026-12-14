@@ -30,6 +30,47 @@ export const rgbToHex = (r: number, g: number, b: number) => {
 };
 export const RGBToHex = rgbToHex;
 
+const KNOWN_BUILTIN_THEME_THUMBS = [
+  'architect',
+  'aurora',
+  'bunker',
+  'dracula',
+  'radiant',
+  'sims4',
+  'sims4_dark',
+  'synthwave',
+] as const;
+
+const KNOWN_BUILTIN_THEME_THUMB_SET = new Set<string>(KNOWN_BUILTIN_THEME_THUMBS);
+
+// Pre-decode all ~20KB built-in theme thumbnails once during idle boot so opening or scrolling any theme panel has zero mid-scroll image decode work
+if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
+  const prewarmBuiltinThumbs = () => {
+    for (const slug of KNOWN_BUILTIN_THEME_THUMBS) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = `/themes/thumbs/${slug}.jpg`;
+    }
+  };
+  if (typeof (window as any).requestIdleCallback === 'function') {
+    (window as any).requestIdleCallback(prewarmBuiltinThumbs, { timeout: 1500 });
+  } else {
+    window.setTimeout(prewarmBuiltinThumbs, 600);
+  }
+}
+
+export function resolveThemeThumbnailUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === 'none' || trimmed === 'transparent') return null;
+  if (trimmed.startsWith('/themes/thumbs/')) return trimmed;
+  const match = trimmed.match(/(?:^|\/)([a-z0-9_-]+)\.(?:png|webp|jpe?g)(?:[?#].*)?$/i);
+  if (match && KNOWN_BUILTIN_THEME_THUMB_SET.has(match[1].toLowerCase())) {
+    return `/themes/thumbs/${match[1].toLowerCase()}.jpg`;
+  }
+  return trimmed;
+}
+
 export const PRESET_COLORS = [
   '#38bdf8', '#0284c7', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#ec4899', '#f43f5e',
   '#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#10b981', '#14b8a6',

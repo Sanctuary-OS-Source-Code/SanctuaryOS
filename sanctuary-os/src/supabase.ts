@@ -79,6 +79,7 @@ function buildBaseSanctuaryConfig(forkOverlay?: SanctuaryForkOverlay | null) {
     const isStandaloneLike = mode === "standalone" || /^sanctuary-uplink:\/\//i.test(uplinkBundle);
 
     const supabaseUrl =
+        env.VITE_SUPABASE_PRIVACY_RELAY_URL ||
         env.VITE_SUPABASE_URL ||
         env.VITE_SPOKE_SUPABASE_URL ||
         fork?.supabaseUrl ||
@@ -295,11 +296,49 @@ const authKey = RESOLVED_SANCTUARY_CONFIG.supabaseAnonKey;
 
 export const sanctuaryAuthStorage = createQuotaResilientAuthStorage();
 
+/**
+ * Privacy-hardened fetch & client headers for all Supabase clients:
+ * - Forces `referrerPolicy: "no-referrer"` and empty `referrer` so local/web origin URLs are never logged in API Gateway headers.
+ * - Neutralizes `x-client-info` so runtime/SDK version fingerprints are not broadcast.
+ */
+export const sanctuaryPrivacyFetch: typeof fetch = (input, init) => {
+    const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+    headers.set("x-client-info", "sanctuary");
+    return fetch(input, {
+        ...init,
+        headers,
+        referrer: "",
+        referrerPolicy: "no-referrer",
+    });
+};
+
+export const SANCTUARY_SUPABASE_GLOBAL_OPTIONS = {
+    headers: {
+        "x-client-info": "sanctuary",
+    },
+    fetch: sanctuaryPrivacyFetch,
+};
+
 const rawAuthClient = createClient(authUrl, authKey, {
     auth: {
         storageKey: "sanctuary-os-auth-token",
         storage: sanctuaryAuthStorage,
-    }
+    },
+    global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
+});
+
+/**
+ * Zero-JWT anonymous Hub client for public reads (e.g., PipelineConfig, release metadata,
+ * monthly server-goal summaries) so Supabase API Gateway logs cannot tag public polls with a user UUID.
+ */
+const rawPublicHubClient = createClient(authUrl, authKey, {
+    auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: "sanctuary-public-hub-anon",
+    },
+    global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
 });
 
 const createStaticPostgrestBuilder = (staticData: any = [], countOverride?: number) => {
@@ -412,6 +451,24 @@ export const supabaseAuth: SupabaseClient = new Proxy(rawAuthClient, {
     }
 });
 
+export const supabasePublicHub: SupabaseClient = new Proxy(rawPublicHubClient, {
+    get(target, prop) {
+        if (isStandaloneFork && prop === 'from') {
+            return (table: string) => {
+                if (table === 'sanctuary_games') {
+                    return createStaticPostgrestBuilder([getStandaloneWorkspaceRow()]);
+                }
+                if (table === 'keeper_system_broadcasts') {
+                    return target.from('system_broadcasts');
+                }
+                return target.from(table);
+            };
+        }
+        const value = (target as any)[prop];
+        return typeof value === 'function' ? value.bind(target) : value;
+    }
+});
+
 // Dynamic Game Client variables
 let currentGameClient: SupabaseClient | null = null;
 let currentGameId = "";
@@ -449,6 +506,7 @@ export function getExternalSpokeClient(extWs: {
             autoRefreshToken: true,
             detectSessionInUrl: false,
         },
+        global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
     });
     externalSpokeClientCache.set(cacheKey, client);
     return client;
@@ -587,7 +645,8 @@ export function getActiveGameClient(): SupabaseClient {
                 autoRefreshToken: false,
                 detectSessionInUrl: false,
                 storageKey: `sb-spoke-client-${activeWs.id}`,
-            }
+            },
+            global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
         };
 
         // In Hub-and-Spoke mode, we DO NOT inject the Hub JWT token into external Spoke clients
@@ -945,7 +1004,7 @@ async function executeStandaloneDirectRpc(
             let modId = String(args?.p_mod_id || args?.mod_id || '').trim();
             const dnaHash = String(args?.p_dna_hash || args?.dna_hash || '').trim().toLowerCase();
             const modName = String(args?.p_mod_name || args?.mod_name || '').trim() || 'Unindexed Flagged Artifact';
-            const requestedTier = Math.min(5, Math.max(1, Math.round(Number(args?.p_tier || args?.tier || 1))));
+            const requestedTier = Math.min(6, Math.max(3, Math.round(Number(args?.p_tier || args?.tier || 3))));
             const cleanReason = String(args?.p_reason || args?.reason || '').trim() || `Flagged Tier ${requestedTier} for Compliance Review`;
 
             if (!modId && dnaHash) {
@@ -983,12 +1042,13 @@ async function executeStandaloneDirectRpc(
                 .select('id, status, compliance_tier')
                 .eq('id', modId)
                 .maybeSingle();
-            const nextStatus = Number(existing?.compliance_tier ?? 0) === 6 && String(existing?.status || '').toLowerCase() === 'blacklisted'
+            const existingTierNum = Number(existing?.compliance_tier ?? 0);
+            const nextStatus = existingTierNum >= 7 && String(existing?.status || '').toLowerCase() === 'blacklisted'
                 ? 'blacklisted'
-                : Number(existing?.compliance_tier ?? 0) >= 1 && Number(existing?.compliance_tier ?? 0) <= 5 && String(existing?.status || '').toLowerCase() === 'verified'
+                : existingTierNum >= 1 && existingTierNum <= 6 && String(existing?.status || '').toLowerCase() === 'verified'
                     ? 'verified'
                     : 'pending';
-            const nextTier = Number(existing?.compliance_tier ?? 0) === 6 ? 6 : requestedTier;
+            const nextTier = existingTierNum >= 7 ? existingTierNum : requestedTier;
             const { data: updated, error: updErr } = await targetClient
                 .from('mods')
                 .update({
@@ -1906,6 +1966,7 @@ export async function getSpokeClientById(targetSpokeId?: string): Promise<Supaba
                     detectSessionInUrl: false,
                     storageKey: `sb-spoke-client-${creds.schema_id || wsId}`,
                 },
+                global: SANCTUARY_SUPABASE_GLOBAL_OPTIONS,
             });
             spokeClientCache.set(cacheKey, client);
             return client;

@@ -28,7 +28,7 @@ import {
   partitionDmcaNoticesByLane,
   type DmcaLaneId,
 } from "../compliance/dmcaQueueHelpers";
-import { EmptyState, ActionButton, VAULT_CHIP_CLASS } from "../../shared";
+import { EmptyState, VAULT_CHIP_CLASS } from "../../shared";
 import {
   WAYFINDER_DIRECTIVE_CATEGORIES,
   copyKeeperTemplateToWayfinderPost,
@@ -38,11 +38,12 @@ import {
 import {
   acknowledgeWayfinderSpokeInfraction,
   fetchSpokeComplianceInfractions,
-  formatInfractionSeverityMeta,
-  formatInfractionStatusMeta,
-  formatInfractionTypeLabel,
   type SpokeComplianceInfraction,
 } from "../../utils/spokeInfractionsClient";
+import {
+  SpokeInfractionCard,
+  SpokeInfractionDossierSidePanel,
+} from "../../side-panels/SpokeInfractionDossierSidePanel";
 import {
   CommandScreenLayout,
   CommandScreenBody,
@@ -183,8 +184,9 @@ export function WayfinderCommandScreen({
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
   const [selectedDmcaNotice, setSelectedDmcaNotice] = useState<any | null>(null);
   const [allDmcaLane, setAllDmcaLane] = useState<DmcaLaneId | null>(null);
+  const [selectedInfraction, setSelectedInfraction] =
+    useState<SpokeComplianceInfraction | null>(null);
   const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
-  const [ackNotesMap, setAckNotesMap] = useState<Record<string, string>>({});
 
   const handleCopyKeeperTemplate = useCallback(
     (post: any) => {
@@ -199,12 +201,15 @@ export function WayfinderCommandScreen({
     [setTab, t]
   );
 
-  const handleAcknowledgeInfraction = async (inf: SpokeComplianceInfraction) => {
+  const handleAcknowledgeInfraction = async (
+    inf: SpokeComplianceInfraction,
+    note: string
+  ) => {
     setAcknowledgingId(inf.id);
     try {
       await acknowledgeWayfinderSpokeInfraction({
         infraction_id: inf.id,
-        acknowledgment_note: ackNotesMap[inf.id] || "",
+        acknowledgment_note: note || "",
         spoke_id: inf.spoke_id,
       });
       useStore
@@ -216,6 +221,15 @@ export function WayfinderCommandScreen({
           ),
           "success"
         );
+      setSelectedInfraction((prev) =>
+        prev && prev.id === inf.id
+          ? {
+              ...prev,
+              status: "acknowledged",
+              acknowledgment_note: note || prev.acknowledgment_note,
+            }
+          : prev
+      );
       await refreshWayfinderDashboard();
     } catch (err: any) {
       useStore
@@ -277,7 +291,7 @@ export function WayfinderCommandScreen({
           count: "exact",
         })
         .gte("compliance_tier", 1)
-        .lte("compliance_tier", 5)
+        .lte("compliance_tier", 7)
         .order("updated_at", { ascending: false })
         .limit(6),
       spokeOversightFrom("mods")
@@ -285,13 +299,13 @@ export function WayfinderCommandScreen({
           count: "exact",
         })
         .gte("compliance_tier", 1)
-        .lte("compliance_tier", 5)
+        .lte("compliance_tier", 7)
         .in("status", ["pending", "under_review", "unverified"])
         .order("updated_at", { ascending: false })
         .limit(6),
       spokeOversightFrom("mods")
         .select("id", { count: "exact", head: true })
-        .eq("compliance_tier", 6),
+        .eq("compliance_tier", 8),
       supabase
         .from("malware_reports")
         .select("*", { count: "exact" })
@@ -479,12 +493,12 @@ export function WayfinderCommandScreen({
 
   const {
     stats,
-    broadcasts,
-    urgentBroadcast,
-    recentSupport,
-    recentMalware,
-    recentCompliance,
-    recentReports,
+    broadcasts = [],
+    urgentBroadcast = null,
+    recentSupport = [],
+    recentMalware = [],
+    recentCompliance = [],
+    recentReports = [],
   } = snapshot;
 
   const dmcaLanes = partitionDmcaNoticesByLane(snapshot.dmcaNotices || [], t);
@@ -608,116 +622,16 @@ export function WayfinderCommandScreen({
                     "Formal SLA & compliance violations recorded by Keepers Core requiring immediate Wayfinder remediation"
                   )}
                 />
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 w-full">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
                   {snapshot.spokeInfractions
                     .filter((inf) => inf.status !== "resolved")
-                    .map((inf) => {
-                      const sevMeta = formatInfractionSeverityMeta(inf.severity, t);
-                      const statusMeta = formatInfractionStatusMeta(inf.status, t);
-                      const linkedNotice = inf.dmca_notice_id
-                        ? (snapshot.dmcaNotices || []).find(
-                            (n: any) => String(n?.id) === String(inf.dmca_notice_id)
-                          )
-                        : null;
-                      return (
-                        <div
-                          key={inf.id}
-                          className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_32%,transparent)] flex flex-col gap-3"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex flex-col gap-1 min-w-0">
-                              <span className="text-xs font-black text-[var(--text)] break-words">
-                                {inf.title}
-                              </span>
-                              <span className="text-[11px] font-mono text-[var(--subtext)]">
-                                {`${formatInfractionTypeLabel(inf.infraction_type, t)} • ${formatSanctuaryDate(inf.created_at, dateFormat)}`}
-                              </span>
-                            </div>
-                            <div className="ml-auto flex items-center gap-1.5 shrink-0">
-                              <span className={VAULT_CHIP_CLASS}>
-                                <span
-                                  className={`material-symbols-outlined !text-[12px] ${sevMeta.colorClass}`}
-                                >
-                                  {sevMeta.iconName}
-                                </span>
-                                <span className={sevMeta.colorClass}>{sevMeta.label}</span>
-                              </span>
-                              <span className={VAULT_CHIP_CLASS}>
-                                <span
-                                  className={`material-symbols-outlined !text-[12px] ${statusMeta.colorClass}`}
-                                >
-                                  {statusMeta.iconName}
-                                </span>
-                                <span className={statusMeta.colorClass}>{statusMeta.label}</span>
-                              </span>
-                            </div>
-                          </div>
-
-                          <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 whitespace-pre-wrap break-words">
-                            {inf.reason}
-                          </p>
-
-                          {inf.status === "open" ? (
-                            <div className="flex flex-col gap-2 pt-1">
-                              <input
-                                type="text"
-                                value={ackNotesMap[inf.id] || ""}
-                                onChange={(e) =>
-                                  setAckNotesMap((prev) => ({
-                                    ...prev,
-                                    [inf.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder={t(
-                                  "wayfinder_infraction_ack_note_ph",
-                                  "Optional remediation note for Keepers Core..."
-                                )}
-                                className="w-full glass-surface rounded-xl px-3.5 py-2 text-xs font-medium text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
-                              />
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                {linkedNotice && (
-                                  <ActionButton
-                                    variant="glass"
-                                    icon={t("icon_gavel", "gavel")}
-                                    label={t("review_dmca_notice", "Review DMCA Notice")}
-                                    onClick={() => setSelectedDmcaNotice(linkedNotice)}
-                                  />
-                                )}
-                                <ActionButton
-                                  variant="accent"
-                                  icon={t("icon_task_alt", "task_alt")}
-                                  disabled={acknowledgingId === inf.id}
-                                  label={
-                                    acknowledgingId === inf.id
-                                      ? t("loading", "Loading...")
-                                      : t("acknowledge_infraction_btn", "Acknowledge Infraction")
-                                  }
-                                  onClick={() => handleAcknowledgeInfraction(inf)}
-                                />
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--subtext)]">
-                              <span className="truncate">
-                                {inf.acknowledgment_note ||
-                                  t(
-                                    "infraction_acknowledged_awaiting_keeper",
-                                    "Acknowledged — awaiting Keepers Core verification"
-                                  )}
-                              </span>
-                              {linkedNotice && (
-                                <ActionButton
-                                  variant="glass"
-                                  icon={t("icon_gavel", "gavel")}
-                                  label={t("review_dmca_notice", "Review DMCA Notice")}
-                                  onClick={() => setSelectedDmcaNotice(linkedNotice)}
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                    .map((inf) => (
+                      <SpokeInfractionCard
+                        key={inf.id}
+                        infraction={inf}
+                        onSelect={setSelectedInfraction}
+                      />
+                    ))}
                 </div>
               </div>
             )}
@@ -782,18 +696,13 @@ export function WayfinderCommandScreen({
                 title={t("master_schema_studio_card", "Master Schema Studio")}
                 subtitle={`v${schemaVersion} • ${schemaExtensionsCount} ${t("extensions", "Extensions")} • ${schemaRoutesCount} ${t("routes", "Routes")}`}
                 onClick={() => setTab("schemas")}
-                badges={
-                  <>
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_verified", "verified")}
-                      </span>
-                      <span>v{schemaVersion}</span>
+                imageOverlay={
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                      {t("icon_verified", "verified")}
                     </span>
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span>{schemaExtensionsCount} {t("extensions", "Extensions")}</span>
-                    </span>
-                  </>
+                    <span>v{schemaVersion}</span>
+                  </span>
                 }
                 footer={
                   <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1">
@@ -818,21 +727,13 @@ export function WayfinderCommandScreen({
                 title={t("wf_tab_spoke_aesthetics", "Spoke Aesthetics")}
                 subtitle={`${stats.spokeThemes} ${t("term_chameleons", "{Chameleons}")} • ${stats.spokeLexicons} ${t("term_lexicons", "{Lexicons}")}`}
                 onClick={() => setTab("chameleons")}
-                badges={
-                  <>
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_palette", "palette")}
-                      </span>
-                      <span>{stats.spokeThemes} {t("term_chameleons", "{Chameleons}")}</span>
+                imageOverlay={
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                      {t("icon_palette", "palette")}
                     </span>
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                        {t("icon_translate", "translate")}
-                      </span>
-                      <span>{stats.spokeLexicons} {t("term_lexicons", "{Lexicons}")}</span>
-                    </span>
-                  </>
+                    <span>{stats.spokeThemes} {t("term_chameleons", "{Chameleons}")}</span>
+                  </span>
                 }
                 footer={
                   <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1">
@@ -856,13 +757,13 @@ export function WayfinderCommandScreen({
                 icon={t("icon_volunteer_activism", "volunteer_activism")}
                 title={t("spoke_sovereignty_card", "Spoke Uplink & Community Funding")}
                 subtitle={`${stats.networkStatus} (${stats.networkLatency}ms)`}
-                onClick={() => setTab("ide")}
-                badges={
-                  <span className={`${VAULT_CHIP_CLASS} !text-[var(--success)] !border-[color-mix(in_srgb,var(--success)_35%,transparent)]`}>
-                    <span className="material-symbols-outlined !text-[12px]">
+                onClick={() => setTab("spoke_setup")}
+                imageOverlay={
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
                       {t("icon_check_circle", "check_circle")}
                     </span>
-                    <span>{stats.networkStatus}</span>
+                    <span className="text-[var(--success)]">{stats.networkStatus}</span>
                   </span>
                 }
                 footer={
@@ -906,12 +807,12 @@ export function WayfinderCommandScreen({
                     bannerTopLabel={String(tk.status || "OPEN").toUpperCase()}
                     bannerTopRightLabel={formatSanctuaryDate(tk.created_at, dateFormat)}
                     onClick={() => setSelectedTicket(tk)}
-                    badges={
-                      <span className={`${VAULT_CHIP_CLASS} !text-[var(--danger)] !border-[color-mix(in_srgb,var(--danger)_35%,transparent)]`}>
-                        <span className="material-symbols-outlined !text-[12px]">
+                    imageOverlay={
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
                           {t("icon_confirmation_number", "confirmation_number")}
                         </span>
-                        <span>{String(tk.status || "OPEN").toUpperCase()}</span>
+                        <span className="text-[var(--danger)]">{String(tk.status || "OPEN").toUpperCase()}</span>
                       </span>
                     }
                     footer={
@@ -1312,6 +1213,18 @@ export function WayfinderCommandScreen({
         gamesMap={snapshot.dmcaGamesMap || {}}
         onSelectNotice={setSelectedDmcaNotice}
         onRefresh={refreshWayfinderDashboard}
+      />
+
+      <SpokeInfractionDossierSidePanel
+        infraction={selectedInfraction}
+        isOpen={Boolean(selectedInfraction)}
+        onClose={() => setSelectedInfraction(null)}
+        onAcknowledge={handleAcknowledgeInfraction}
+        acknowledgingId={acknowledgingId}
+        prefetchedDmcaNotices={snapshot.dmcaNotices || []}
+        prefetchedResolvedTargetsMap={snapshot.dmcaResolvedTargetsMap || {}}
+        prefetchedGamesMap={snapshot.dmcaGamesMap || {}}
+        onDmcaTriageCompleted={refreshWayfinderDashboard}
       />
 
       <DmcaNoticeReviewSidePanel

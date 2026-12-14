@@ -6,8 +6,8 @@ import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import MasonPostCard from "../hub-components/mason/MasonPostCard";
 import MasonPostViewer from "../side-panels/MasonPostViewer";
 import { useStore } from '../store';
+import { useModalStore } from "../store/modalStore";
 import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSidebar, DashboardStatTile, CommandScreenQuickLink, CommandScreenSectionHeading, StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
-import MasonRecentRepliesSidePanel from "../side-panels/MasonRecentRepliesSidePanel";
 import MasonRecentPostsSidePanel from "../side-panels/MasonRecentPostsSidePanel";
 import MasonFollowingSidePanel from "../side-panels/MasonFollowingSidePanel";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -31,14 +31,11 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPost, setSelectedPost] = useState<any>(null);
-  const [selectedReplyId, setSelectedReplyId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"OVERVIEW" | "DISCOVER" | "FOLLOWING">("OVERVIEW");
   const [userId, setUserId] = useState<string | null>(null);
   const [activeAsset, setActiveAsset] = useState<{ type: string; id: string } | null>(null);
-  const [isRepliesOpen, setIsRepliesOpen] = useState(false);
   const [isPostsOpen, setIsPostsOpen] = useState(false);
   const [isFollowingPanelOpen, setFollowingPanelOpen] = useState(false);
-  const [masonProfileId, setMasonProfileId] = useState<string | null>(null);
   const [overviewStats, setOverviewStats] = useState({ nodes: 0, posts: 0, likes: 0, replies: 0, followingPosts: 0, followingMasons: 0 });
 
   const [isOffline, setIsOffline] = useState(!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true");
@@ -69,7 +66,6 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
           }
 
           const { data: masonData } = userId ? await supabase.from('masons').select('id').eq('profile_id', userId).maybeSingle() : { data: null };
-        if (masonData) setMasonProfileId(masonData.id);
 
         const [masonsRes, postsRes] = await Promise.all([
           supabase.from('masons').select('id', { count: 'exact', head: true }),
@@ -79,7 +75,6 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
         let followingPostsCount = 0;
         let followingMasonsCount = 0;
         let myLikesCount = 0;
-        let myRepliesCount = 0;
         
         if (userId) {
           const { data: followData } = await supabase.from('mason_followers').select('mason_id').eq('user_id', userId);
@@ -99,12 +94,8 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
             const { data: myPosts } = await supabase.from('mason_posts').select('id').eq('mason_id', masonData.id);
             if (myPosts && myPosts.length > 0) {
               const postIds = myPosts.map(p => p.id);
-              const [likesRes, repliesRes] = await Promise.all([
-                supabase.from('mason_post_likes').select('id', { count: 'exact', head: true }).in('post_id', postIds).neq('user_id', userId),
-                supabase.from('mason_post_comments').select('id', { count: 'exact', head: true }).in('post_id', postIds).neq('author_id', userId)
-              ]);
+              const likesRes = await supabase.from('mason_post_likes').select('id', { count: 'exact', head: true }).in('post_id', postIds).neq('user_id', userId);
               myLikesCount = likesRes.count || 0;
-              myRepliesCount = repliesRes.count || 0;
             }
           }
         }
@@ -113,7 +104,7 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
             nodes: masonsRes.count || 0,
             posts: postsRes.count || 0,
             likes: myLikesCount,
-            replies: myRepliesCount,
+            replies: 0,
             followingPosts: followingPostsCount,
             followingMasons: followingMasonsCount
           };
@@ -160,7 +151,7 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
           setLoading(false);
           return;
         }
-        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(100);
+        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(100);
         if (error) console.error(error);
         if (data) setPosts(data);
       } else if (activeTab === "OVERVIEW") {
@@ -171,14 +162,14 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
         }
         let data, error;
         if (followedIds.length > 0) {
-          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(4));
+          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(4));
         } else {
-          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)').order('created_at', { ascending: false }).limit(4));
+          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(4));
         }
         if (error) console.error(error);
         if (data) setPosts(data);
       } else {
-        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count), comments:mason_post_comments(count)').order('created_at', { ascending: false }).limit(100);
+        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(100);
         if (error) {
           console.error("GlobalFeed Error:", error);
           useStore.getState().pushStatus("GlobalFeed Error: " + error.message);
@@ -464,9 +455,16 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
 
               <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_explore", "explore")}>
                   <CommandScreenQuickLink icon={t("icon_explore", "explore")} title={t("feed_btn_discover", "Discover")} subtitle={`${overviewStats.posts} ${t("tab_posts", "{Dispatches}") || "Posts"}`} onClick={() => { setActiveTab("DISCOVER"); setStartDate(null); setEndDate(null); }} />
-                  {masonProfileId && (
-                    <CommandScreenQuickLink icon={t("icon_favorite", "favorite") || "favorite"} title={t("feed_stat_activity", "Interactions") || "Interactions"} subtitle={`${overviewStats.likes + overviewStats.replies} ${t("tab_interactions", "Total Interactions") || "Total"}`} onClick={() => setIsRepliesOpen(true)} dotColorClass="bg-amber-500 shadow-md" textColorClass="text-amber-500" hoverTextColorClass="group-hover:text-amber-400" iconShadowClass="drop-shadow-md text-amber-500" iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]" />
-                  )}
+                  <CommandScreenQuickLink
+                    icon={t("icon_contact_support", "contact_support")}
+                    title={t("open_support_ticket_btn", "Open Support Ticket")}
+                    subtitle={t("feed_support_ticket_sub", "Tier 0 Guarded {Mason} Support")}
+                    onClick={() => {
+                      const modalState = useModalStore.getState();
+                      modalState.setSupportPanelStream("community");
+                      modalState.setIsSupportPanelOpen(true);
+                    }}
+                  />
                   <CommandScreenQuickLink icon={t("icon_diversity_1", "diversity_1")} title={t("feed_stat_following", "Following (Past 30 Days)") || "Following Feed"} subtitle={`${overviewStats.followingPosts} ${t("tab_posts", "{Dispatches}") || "Posts"}`} onClick={() => { setActiveTab("FOLLOWING"); setStartDate(null); setEndDate(null); }} dotColorClass="bg-emerald-500 shadow-md" textColorClass="text-emerald-500" hoverTextColorClass="group-hover:text-emerald-400" iconShadowClass="drop-shadow-md text-emerald-500" iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--success)_30%,transparent)]" />
                   <CommandScreenQuickLink icon={t("icon_group", "group")} title={t("feed_stat_network", "Your Network") || "Your Network"} subtitle={`${overviewStats.followingMasons} ${t("tab_masons", "Following") || "Following"}`} onClick={() => setFollowingPanelOpen(true)} dotColorClass="bg-purple-500 shadow-md" textColorClass="text-purple-500" hoverTextColorClass="group-hover:text-purple-400" iconShadowClass="drop-shadow-md text-purple-500" iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]" />
               </CommandScreenSidebar>
@@ -541,19 +539,6 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
         />
       )}
 
-      {isRepliesOpen && (
-        <MasonRecentRepliesSidePanel
-          isOpen={isRepliesOpen}
-          onClose={() => setIsRepliesOpen(false)}
-          masonId={masonProfileId || undefined}
-          userProfileId={userId || undefined}
-          onReplyClick={(post, replyId) => {
-            if (post) setSelectedPost(post);
-            if (replyId) setSelectedReplyId(replyId);
-          }}
-        />
-      )}
-
       {isPostsOpen && (
         <MasonRecentPostsSidePanel
           isOpen={isPostsOpen}
@@ -573,11 +558,10 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
       {selectedPost && (
         <MasonPostViewer
           post={selectedPost}
-          onClose={() => { setSelectedPost(null); setSelectedReplyId(null); }}
+          onClose={() => setSelectedPost(null)}
           onOpenMasonProfile={onOpenMasonProfile}
           onAssetClick={(type, id) => setActiveAsset({ type, id })}
           userId={userId}
-          initialFocusCommentId={selectedReplyId}
         />
       )}
 

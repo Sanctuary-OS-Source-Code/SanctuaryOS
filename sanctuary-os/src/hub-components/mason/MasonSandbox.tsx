@@ -24,9 +24,11 @@ import {
   ElevatedHubLayout,
   HubOverviewLanding,
   HubOverviewSection,
+  formatOverviewTabMeta,
   SidePanelTitleInput,
   SidePanelPillToggle,
 } from "../../components/layouts/ElevatedHubLayout";
+import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
 import { ArtifactCard } from "../../shared-components/Cards";
 import { MasonStatusDropdown } from "../../views/MasonHub";
 import { LiquidGlassAlertCard } from "../../components/BlueprintPatchReadiness";
@@ -48,6 +50,20 @@ import {
   isUuid,
 } from "../../components/ArtifactStudioTabs";
 import { StaticPollingGuideSidePanel } from "../../side-panels/StaticPollingGuideSidePanel";
+import {
+  MasonComplianceAppealSidePanel,
+  MasonComplianceFlagCard,
+  fetchMasonComplianceFlags,
+  isMasonComplianceFlagActive,
+  type MasonComplianceFlagRecord,
+} from "../../side-panels/MasonComplianceAppealSidePanel";
+import {
+  MasonDmcaClaimCard,
+  MasonDmcaDisputeSidePanel,
+  fetchMasonDmcaNotices,
+  isMasonDmcaNoticeActive,
+  type MasonDmcaNoticeRecord,
+} from "../../side-panels/MasonDmcaDisputeSidePanel";
 
 export function MasonSandbox({
   masonId,
@@ -81,6 +97,13 @@ export function MasonSandbox({
   const [isActiveModLabVerified, setIsActiveModLabVerified] = useState<boolean>(false);
   const [sandboxMods, setSandboxMods] = useState<any[]>([]);
   const [existingMods, setExistingMods] = useState<any[]>([]);
+  const [softFlaggedTier0Mods, setSoftFlaggedTier0Mods] = useState<any[]>([]);
+  const [complianceFlags, setComplianceFlags] = useState<MasonComplianceFlagRecord[]>([]);
+  const [dmcaNotices, setDmcaNotices] = useState<MasonDmcaNoticeRecord[]>([]);
+  const [selectedComplianceFlag, setSelectedComplianceFlag] =
+    useState<MasonComplianceFlagRecord | null>(null);
+  const [selectedDmcaNotice, setSelectedDmcaNotice] =
+    useState<MasonDmcaNoticeRecord | null>(null);
   const [existingHashes, setExistingHashes] = useState<Set<string>>(new Set());
   const [hashToModMap, setHashToModMap] = useState<Map<string, any>>(new Map());
   const [cloudRelRows, setCloudRelRows] = useState<any[]>([]);
@@ -120,13 +143,18 @@ export function MasonSandbox({
 
   const fetchExistingMods = async () => {
     if (!isVerifiedMason) return;
-    const { data } = await supabase
-      .from("mods")
-      .select("*, mod_versions(id, dna_hash, version_label, game_version)")
-      .eq("mason_id", masonId)
-      .eq("compliance_tier", 0)
-      .eq("has_pending_flag", false)
-      .order("name");
+    const [{ data }, fetchedComplianceFlags, fetchedDmcaNotices] = await Promise.all([
+      supabase
+        .from("mods")
+        .select("*, mod_versions(id, dna_hash, version_label, game_version)")
+        .eq("mason_id", masonId)
+        .eq("compliance_tier", 0)
+        .order("name"),
+      fetchMasonComplianceFlags().catch(() => [] as MasonComplianceFlagRecord[]),
+      fetchMasonDmcaNotices().catch(() => [] as MasonDmcaNoticeRecord[]),
+    ]);
+    setComplianceFlags(fetchedComplianceFlags || []);
+    setDmcaNotices(fetchedDmcaNotices || []);
     if (data) {
       const blockedSandboxCloudStatuses = new Set([
         "unverified",
@@ -146,6 +174,9 @@ export function MasonSandbox({
           if (!sLower || blockedSandboxCloudStatuses.has(sLower)) return false;
           return true;
         })
+      );
+      setSoftFlaggedTier0Mods(
+        data.filter((m: any) => isStrictTier0Value(m?.compliance_tier) && m?.has_pending_flag === true)
       );
       const hashes = new Set<string>();
       const hMap = new Map<string, any>();
@@ -1238,24 +1269,121 @@ export function MasonSandbox({
       });
   }, [existingMods, cloudRelRows, openTicketMap, groupFamilies, statusFilter, activeCategory, activeSubType, modCategories, searchTerm]);
 
-  // Flagged Mods (unstable, corrupted, under_review, or open citizen bug/flag reports)
-  const flaggedMods = useMemo(() => {
-    return filteredNexusMods.filter(
-      (m) =>
-        m.status === "unstable" ||
-        m.status === "corrupted" ||
-        m.status === "under_review" ||
-        (m._openTickets && m._openTickets.length > 0)
+  const filteredComplianceFlags = useMemo(() => {
+    const activeList = (complianceFlags || []).filter(isMasonComplianceFlagActive);
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return activeList;
+    return activeList.filter(
+      (item) =>
+        (item.mod_name || "").toLowerCase().includes(q) ||
+        (item.mod_id || "").toLowerCase().includes(q) ||
+        (item.status_reason || "").toLowerCase().includes(q)
     );
-  }, [filteredNexusMods]);
+  }, [complianceFlags, searchTerm]);
+
+  const filteredModDmcaNotices = useMemo(() => {
+    const activeList = (dmcaNotices || []).filter((n) => {
+      if (!isMasonDmcaNoticeActive(n)) return false;
+      if (!Array.isArray(n.resolved_targets) || n.resolved_targets.length === 0) return true;
+      return n.resolved_targets.some((rt) => !rt.kind || rt.kind === "mod");
+    });
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return activeList;
+    return activeList.filter(
+      (n) =>
+        (n.id || "").toLowerCase().includes(q) ||
+        (n.work_description || "").toLowerCase().includes(q) ||
+        (n.resolved_targets || []).some(
+          (rt) =>
+            (rt.title || "").toLowerCase().includes(q) ||
+            (rt.identifier || "").toLowerCase().includes(q)
+        )
+    );
+  }, [dmcaNotices, searchTerm]);
+
+  // Flagged Mods (unstable, corrupted, broken, under_review, soft-flagged Tier 0, or open citizen bug/flag reports)
+  const flaggedMods = useMemo(() => {
+    const coveredComplianceIds = new Set<string>(
+      (complianceFlags || []).filter(isMasonComplianceFlagActive).map((f) => String(f.mod_id))
+    );
+    for (const notice of dmcaNotices || []) {
+      if (!isMasonDmcaNoticeActive(notice)) continue;
+      for (const rt of notice.resolved_targets || []) {
+        if ((!rt.kind || rt.kind === "mod") && rt.identifier) {
+          coveredComplianceIds.add(String(rt.identifier));
+        }
+      }
+    }
+
+    const baseFlagged = filteredNexusMods.filter(
+      (m) =>
+        !coveredComplianceIds.has(String(m.id)) &&
+        (m.status === "unstable" ||
+          m.status === "corrupted" ||
+          m.status === "broken" ||
+          m.status === "under_review" ||
+          m.has_pending_flag === true ||
+          (m._openTickets && m._openTickets.length > 0))
+    );
+    const seenIds = new Set(baseFlagged.map((m) => String(m.id)));
+    const q = searchTerm.trim().toLowerCase();
+    const extraSoftFlagged = (softFlaggedTier0Mods || [])
+      .filter((m) => {
+        if (!m?.id || seenIds.has(String(m.id)) || coveredComplianceIds.has(String(m.id))) return false;
+        if (q && !(m.name || "").toLowerCase().includes(q) && !String(m.id).toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      })
+      .map((mod) => ({
+        ...mod,
+        _openTickets: openTicketMap.get(mod.id) || [],
+      }));
+
+    return [...baseFlagged, ...extraSoftFlagged];
+  }, [filteredNexusMods, softFlaggedTier0Mods, complianceFlags, dmcaNotices, openTicketMap, searchTerm]);
+
+  const totalFlaggedIssuesCount =
+    flaggedMods.length + filteredComplianceFlags.length + filteredModDmcaNotices.length;
+
+  // Unverified / unsynced local Sandbox builds awaiting verification or release
+  const unsyncedSandboxMods = useMemo(() => {
+    return filteredSandboxMods.filter((m) => !m.hash || !existingHashes.has(m.hash));
+  }, [filteredSandboxMods, existingHashes]);
+
+  const hasDangerModIssues = useMemo(
+    () =>
+      (isVerifiedMason &&
+        (filteredModDmcaNotices.length > 0 ||
+          filteredComplianceFlags.some(
+            (f) => Number(f.compliance_tier) === 2 || Number(f.compliance_tier) >= 5
+          ) ||
+          flaggedMods.some(
+            (m) =>
+              m.status === "corrupted" ||
+              m.status === "broken" ||
+              (m._openTickets && m._openTickets.length > 0)
+          ))) ||
+      false,
+    [isVerifiedMason, flaggedMods, filteredComplianceFlags, filteredModDmcaNotices]
+  );
+
+  const totalOverviewIssues =
+    (isVerifiedMason ? totalFlaggedIssuesCount : 0) + unsyncedSandboxMods.length;
+  const totalModsCount =
+    filteredSandboxMods.length + (isVerifiedMason ? filteredNexusMods.length : 0);
 
   // 4 Top StatTileCarousel Tabs
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: String(filteredSandboxMods.length + (isVerifiedMason ? filteredNexusMods.length : 0)),
+      ...formatOverviewTabMeta({
+        issueCount: totalOverviewIssues,
+        fallbackNumber: totalModsCount,
+        hasDanger: hasDangerModIssues,
+        t,
+      }),
     },
     {
       id: "sandbox",
@@ -1275,7 +1403,7 @@ export function MasonSandbox({
           id: "flagged",
           label: t("mason_mods_tab_flagged", "Flagged & Issues"),
           icon: t("icon_warning", "warning"),
-          number: String(flaggedMods.length),
+          number: String(totalFlaggedIssuesCount),
         },
       ]
       : []),
@@ -1356,54 +1484,148 @@ export function MasonSandbox({
   );
 
   const renderLanding = () => {
-    const maxTotalRecent = vaultPath ? 3 : 4;
-    const recentSandboxSlice = filteredSandboxMods.slice(0, isVerifiedMason ? (vaultPath ? 2 : 2) : maxTotalRecent);
-    const recentNexusSlice = isVerifiedMason
-      ? filteredNexusMods.slice(0, Math.max(0, maxTotalRecent - recentSandboxSlice.length))
+    const attentionComplianceCards = isVerifiedMason
+      ? [
+          ...filteredComplianceFlags.map((flagItem) => (
+            <MasonComplianceFlagCard
+              key={`attn_comp_${flagItem.mod_id}`}
+              item={flagItem}
+              onSelect={setSelectedComplianceFlag}
+            />
+          )),
+          ...filteredModDmcaNotices.map((notice) => (
+            <MasonDmcaClaimCard
+              key={`attn_dmca_${notice.id}`}
+              notice={notice}
+              onSelect={setSelectedDmcaNotice}
+            />
+          )),
+        ].slice(0, 3)
       : [];
-    const hasRecent = recentSandboxSlice.length > 0 || recentNexusSlice.length > 0;
+    const remainingForCloud = Math.max(0, 3 - attentionComplianceCards.length);
+    const attentionCloudSlice = isVerifiedMason ? flaggedMods.slice(0, remainingForCloud) : [];
+    const attentionSandboxSlice = unsyncedSandboxMods.slice(
+      0,
+      Math.max(0, 3 - attentionComplianceCards.length - attentionCloudSlice.length)
+    );
+    const needsAttentionCards = [
+      ...attentionComplianceCards,
+      ...attentionCloudSlice.map((mod: any) => (
+        <ArtifactCard
+          key={`attn_cloud_${mod.id}`}
+          mod={mod}
+          activeModId={activeMod?.id}
+          onClick={() => openCloudMod(mod)}
+        />
+      )),
+      ...attentionSandboxSlice.map((mod: any) => renderSandboxCard(mod)),
+    ];
+
+    const sandboxPreviewSlice = filteredSandboxMods.slice(0, vaultPath ? 2 : 3);
+    const nexusPreviewSlice = isVerifiedMason ? filteredNexusMods.slice(0, 3) : [];
+
+    const quickActions: HubOverviewQuickAction[] = [
+      ...(isVerifiedMason && totalFlaggedIssuesCount > 0
+        ? [
+            {
+              id: "qa-flagged-mods",
+              icon: t("icon_warning", "warning"),
+              title: t("mason_mods_tab_flagged", "Flagged & Issues"),
+              subtitle: `${totalFlaggedIssuesCount} ${
+                totalFlaggedIssuesCount === 1
+                  ? t("issue_singular", "Issue")
+                  : t("issues_plural", "Issues")
+              }`,
+              onClick: () => setHubTab("flagged"),
+              isAlert: hasDangerModIssues || filteredComplianceFlags.length > 0,
+              iconColorClass: "text-[var(--warning)]",
+            },
+          ]
+        : []),
+      {
+        id: "qa-import-sandbox",
+        icon: t("icon_upload", "upload"),
+        title: t("mason_import_sandbox_title", "Import {Mod}"),
+        subtitle: t("mason_qa_import_sandbox_sub", "Stage local files in Sandbox"),
+        onClick: () => {
+          if (!isImporting) handleImportToSandbox();
+        },
+        iconColorClass: "text-[var(--accent)]",
+      },
+      {
+        id: "qa-open-sandbox",
+        icon: t("icon_science", "science"),
+        title: t("mason_mods_tab_sandbox", "Sandbox (Local)"),
+        subtitle: `${filteredSandboxMods.length} ${t("term_mods", "{Mods}")}`,
+        onClick: () => setHubTab("sandbox"),
+      },
+      ...(isVerifiedMason
+        ? [
+            {
+              id: "qa-open-nexus-mods",
+              icon: t("icon_cloud_done", "cloud_done"),
+              title: t("mason_mods_tab_nexus", "Nexus Uploads"),
+              subtitle: `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`,
+              onClick: () => setHubTab("nexus"),
+              iconColorClass: "text-[var(--success)]",
+            },
+          ]
+        : []),
+    ];
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={needsAttentionCards}
+        needsAttentionSubtitle={t(
+          "mason_sandbox_attention_sub",
+          "Flagged {mods}, open reports, and unverified sandbox builds awaiting action"
+        )}
+        needsAttentionSeverity={hasDangerModIssues ? "danger" : "warning"}
+        quickActions={quickActions}
+      >
         <HubOverviewSection
-          icon={t("icon_schedule", "schedule")}
+          icon={t("icon_science", "science")}
           iconColorClass="text-[var(--accent)]"
-          title={t("chameleons_overview_recent", "Recent")}
-          isEmpty={!vaultPath && !hasRecent}
+          title={t("mason_mods_tab_sandbox", "Sandbox (Local)")}
+          subtitle={t(
+            "mason_sandbox_section_sub",
+            "Stage, verify, and package local {mod} builds before release"
+          )}
+          onJump={() => setHubTab("sandbox")}
+          jumpTooltip={t("mason_mods_tab_sandbox", "Sandbox (Local)")}
+          isEmpty={!vaultPath && sandboxPreviewSlice.length === 0}
           emptyIcon={t("icon_deployed_code", "deployed_code")}
           emptyTitle={t("registry_no_mods", "No {Mods} Found")}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
         >
           {vaultPath && renderImportSandboxLeadCard()}
-          {recentSandboxSlice.map((mod) => renderSandboxCard(mod))}
-          {recentNexusSlice.map((mod: any) => (
-            <ArtifactCard
-              key={mod.id}
-              mod={mod}
-              activeModId={activeMod?.id}
-              onClick={() => openCloudMod(mod)}
-            />
-          ))}
+          {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod))}
         </HubOverviewSection>
 
-        <HubOverviewSection
-          icon={t("icon_warning", "warning")}
-          iconColorClass="text-[var(--warning)]"
-          title={t("chameleons_overview_anomalies", "Anomalies")}
-          isEmpty={flaggedMods.length === 0}
-          emptyIcon={t("icon_check_circle", "check_circle")}
-          emptyTitle={t("no_issues", "No issues detected")}
-          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
-        >
-          {flaggedMods.slice(0, 4).map((mod: any) => (
-            <ArtifactCard
-              key={mod.id}
-              mod={mod}
-              activeModId={activeMod?.id}
-              onClick={() => openCloudMod(mod)}
-            />
-          ))}
-        </HubOverviewSection>
+        {isVerifiedMason && (
+          <HubOverviewSection
+            icon={t("icon_cloud_done", "cloud_done")}
+            iconColorClass="text-[var(--success)]"
+            title={t("mason_mods_tab_nexus", "Nexus Uploads")}
+            subtitle={t(
+              "mason_recent_mods_sub",
+              "Click any {mod} to edit cloud metadata directly"
+            )}
+            onJump={() => setHubTab("nexus")}
+            jumpTooltip={t("mason_mods_tab_nexus", "Nexus Uploads")}
+            isEmpty={nexusPreviewSlice.length === 0}
+            emptyIcon={t("icon_deployed_code", "deployed_code")}
+            emptyTitle={t("registry_no_mods", "No {Mods} Found")}
+          >
+            {nexusPreviewSlice.map((mod: any) => (
+              <ArtifactCard
+                key={mod.id}
+                mod={mod}
+                activeModId={activeMod?.id}
+                onClick={() => openCloudMod(mod)}
+              />
+            ))}
+          </HubOverviewSection>
+        )}
       </HubOverviewLanding>
     );
   };
@@ -1540,7 +1762,40 @@ export function MasonSandbox({
           )}
         </div>
       ) : hubTab === "flagged" ? (
-        renderNexusUploadsView(flaggedMods)
+        totalFlaggedIssuesCount === 0 ? (
+          <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <EmptyState
+              icon={t("icon_deployed_code", "deployed_code")}
+              title={t("registry_no_mods", "No {Mods} Found")}
+              className="py-12"
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            {filteredComplianceFlags.map((flagItem) => (
+              <MasonComplianceFlagCard
+                key={`comp_${flagItem.mod_id}`}
+                item={flagItem}
+                onSelect={setSelectedComplianceFlag}
+              />
+            ))}
+            {filteredModDmcaNotices.map((notice) => (
+              <MasonDmcaClaimCard
+                key={`dmca_${notice.id}`}
+                notice={notice}
+                onSelect={setSelectedDmcaNotice}
+              />
+            ))}
+            {flaggedMods.slice(0, 80).map((mod: any) => (
+              <ArtifactCard
+                key={mod.id}
+                mod={mod}
+                activeModId={activeMod?.id}
+                onClick={() => openCloudMod(mod)}
+              />
+            ))}
+          </div>
+        )
       ) : (
         renderNexusUploadsView(filteredNexusMods)
       )}
@@ -1876,6 +2131,20 @@ export function MasonSandbox({
         onClose={() => setIsStaticGuideOpen(false)}
         mod={activeMod}
         masonName={masonName}
+      />
+
+      <MasonComplianceAppealSidePanel
+        item={selectedComplianceFlag}
+        isOpen={Boolean(selectedComplianceFlag)}
+        onClose={() => setSelectedComplianceFlag(null)}
+        onAppealSubmitted={() => fetchExistingMods()}
+      />
+
+      <MasonDmcaDisputeSidePanel
+        notice={selectedDmcaNotice}
+        isOpen={Boolean(selectedDmcaNotice)}
+        onClose={() => setSelectedDmcaNotice(null)}
+        onCounterSubmitted={() => fetchExistingMods()}
       />
     </ElevatedHubLayout>
   );

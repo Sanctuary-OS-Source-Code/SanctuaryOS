@@ -590,6 +590,18 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW())
 );
 
+-- Ensure legacy Spoke deployments migrated from pre-Hub SSO point audit_logs & content FKs to public.profiles(id)
+ALTER TABLE IF EXISTS public.audit_logs
+    DROP CONSTRAINT IF EXISTS audit_logs_actor_id_fkey;
+ALTER TABLE IF EXISTS public.audit_logs
+    ADD CONSTRAINT audit_logs_actor_id_fkey
+    FOREIGN KEY (actor_id) REFERENCES public.profiles(id) ON DELETE SET NULL;
+ALTER TABLE IF EXISTS public.mods
+    DROP CONSTRAINT IF EXISTS mods_last_updated_by_fkey;
+ALTER TABLE IF EXISTS public.mods
+    ADD CONSTRAINT mods_last_updated_by_fkey
+    FOREIGN KEY (last_updated_by) REFERENCES public.profiles(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS public.content_flags (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     content_type TEXT NOT NULL,
@@ -663,7 +675,7 @@ CREATE TABLE IF NOT EXISTS public.scout_suggestions (
     suggested_author TEXT,
     suggested_type TEXT,
     suggested_url TEXT,
-    submitter_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    dedup_blind_tag TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     status TEXT DEFAULT 'pending',
     suggested_bonded_to TEXT,
@@ -674,6 +686,9 @@ CREATE TABLE IF NOT EXISTS public.scout_suggestions (
     compliance_tier TEXT,
     suggested_sub_type TEXT
 );
+
+ALTER TABLE IF EXISTS public.scout_suggestions
+    ADD COLUMN IF NOT EXISTS dedup_blind_tag TEXT;
 
 CREATE TABLE IF NOT EXISTS public.sanctuary_support_categories (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -985,7 +1000,10 @@ CREATE INDEX IF NOT EXISTS idx_spoke_content_flags_resolved_by ON public.content
 
 CREATE INDEX IF NOT EXISTS idx_scout_suggestions_dna_hash ON public.scout_suggestions(dna_hash);
 CREATE INDEX IF NOT EXISTS idx_scout_suggestions_status ON public.scout_suggestions(status);
-CREATE INDEX IF NOT EXISTS idx_spoke_scout_suggestions_submitter_id ON public.scout_suggestions(submitter_id);
+DROP INDEX IF EXISTS public.idx_spoke_scout_suggestions_submitter_id;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scout_suggestions_hash_blind_dedup
+    ON public.scout_suggestions(dna_hash, dedup_blind_tag)
+    WHERE dedup_blind_tag IS NOT NULL AND status = 'pending';
 
 CREATE INDEX IF NOT EXISTS idx_spoke_sanctuary_tickets_author_id ON public.sanctuary_tickets(author_id);
 CREATE INDEX IF NOT EXISTS idx_spoke_sanctuary_tickets_assigned_to ON public.sanctuary_tickets(assigned_to);
@@ -1074,7 +1092,7 @@ AS $$
         SELECT 1
         FROM public.mods m
         WHERE m.id = p_mod_id
-          AND COALESCE(m.compliance_tier, 0) NOT IN (1, 2, 3, 4, 5)
+          AND COALESCE(m.compliance_tier, 0) NOT IN (1, 2, 3, 4, 5, 6, 7)
     );
 $$;
 
@@ -1488,7 +1506,6 @@ BEGIN
     UPDATE public.audit_logs SET actor_id = p_new_uid WHERE actor_id = p_legacy_uuid;
     UPDATE public.content_flags SET reporter_id = p_new_uid WHERE reporter_id = p_legacy_uuid;
     UPDATE public.content_flags SET resolved_by = p_new_uid WHERE resolved_by = p_legacy_uuid;
-    UPDATE public.scout_suggestions SET submitter_id = p_new_uid WHERE submitter_id = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET assigned_to = p_new_uid WHERE assigned_to = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET specialist_ids = array_replace(specialist_ids, p_legacy_uuid, p_new_uid) WHERE p_legacy_uuid = ANY(specialist_ids);
@@ -2004,18 +2021,18 @@ DECLARE
     v_old_confirmed BOOLEAN := false;
 BEGIN
     v_new_confirmed := (
-        NEW.compliance_tier = 6
+        NEW.compliance_tier IN (7, 8)
         OR (
-            NEW.compliance_tier BETWEEN 1 AND 5
+            NEW.compliance_tier BETWEEN 1 AND 6
             AND LOWER(COALESCE(NEW.status, '')) NOT IN ('pending', 'under_review', 'unverified')
         )
     );
 
     IF TG_OP = 'UPDATE' THEN
         v_old_confirmed := (
-            OLD.compliance_tier = 6
+            OLD.compliance_tier IN (7, 8)
             OR (
-                OLD.compliance_tier BETWEEN 1 AND 5
+                OLD.compliance_tier BETWEEN 1 AND 6
                 AND LOWER(COALESCE(OLD.status, '')) NOT IN ('pending', 'under_review', 'unverified')
             )
         );
@@ -2373,7 +2390,7 @@ AS $$
     FROM public.mods m
     WHERE m.id = ANY(p_ids)
       AND (
-          COALESCE(m.compliance_tier, 0) NOT IN (1, 2, 3, 4, 5)
+          COALESCE(m.compliance_tier, 0) NOT IN (1, 2, 3, 4, 5, 6, 7)
           OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
       );
 $$;
@@ -2389,7 +2406,7 @@ AS $$
     FROM public.mod_versions mv
     INNER JOIN public.mods m ON m.id = mv.mod_id
     WHERE mv.dna_hash = ANY(p_hashes)
-      AND COALESCE(m.compliance_tier, 0) IN (1, 2, 3, 4, 5);
+      AND COALESCE(m.compliance_tier, 0) IN (1, 2, 3, 4, 5, 6, 7);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_compliance_restricted_hashes(TEXT[]) FROM PUBLIC;
@@ -2407,13 +2424,34 @@ AS $$
     FROM public.mod_versions mv
     INNER JOIN public.mods m ON m.id = mv.mod_id
     WHERE LOWER(mv.dna_hash) = ANY(SELECT LOWER(unnest(COALESCE(p_hashes, ARRAY[]::TEXT[]))))
-      AND COALESCE(m.compliance_tier, 0) BETWEEN 1 AND 6
+      AND COALESCE(m.compliance_tier, 0) BETWEEN 1 AND 8
       AND LOWER(COALESCE(m.status, '')) NOT IN ('rejected', 'pending', 'under_review', 'unverified')
     GROUP BY LOWER(mv.dna_hash);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_compliance_hash_tiers(TEXT[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_compliance_hash_tiers(TEXT[]) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_quarantine_lockdown_hashes()
+RETURNS TABLE(dna_hash TEXT, compliance_tier SMALLINT)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT LOWER(mv.dna_hash) AS dna_hash,
+           MAX(COALESCE(m.compliance_tier, 0))::SMALLINT AS compliance_tier
+    FROM public.mod_versions mv
+    INNER JOIN public.mods m ON m.id = mv.mod_id
+    WHERE COALESCE(m.compliance_tier, 0) IN (7, 8)
+      AND LOWER(COALESCE(m.status, '')) NOT IN ('rejected', 'pending', 'under_review', 'unverified')
+      AND mv.dna_hash IS NOT NULL
+      AND btrim(mv.dna_hash) <> ''
+    GROUP BY LOWER(mv.dna_hash);
+$$;
+
+REVOKE ALL ON FUNCTION public.get_quarantine_lockdown_hashes() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_quarantine_lockdown_hashes() TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.flag_mod_for_compliance(
     p_mod_id UUID DEFAULT NULL,
@@ -2432,7 +2470,10 @@ DECLARE
     v_is_gateway BOOLEAN := sanctuary_internal.is_verified_hub_gateway();
     v_role TEXT := sanctuary_internal.spoke_user_role();
     v_is_oversight BOOLEAN := v_is_gateway OR (v_role IN ('wayfinder', 'oversight', 'admin'));
-    v_tier INTEGER := LEAST(5, GREATEST(1, COALESCE(p_tier, 1)));
+    v_tier INTEGER := CASE
+        WHEN v_is_oversight THEN LEAST(8, GREATEST(1, COALESCE(p_tier, 3)))
+        ELSE LEAST(6, GREATEST(3, COALESCE(p_tier, 3)))
+    END;
     v_reason TEXT := COALESCE(NULLIF(btrim(p_reason), ''), 'Flagged Tier ' || v_tier || ' for Compliance Review');
     v_tagged_reason TEXT := '[' || CASE WHEN v_role <> '' THEN upper(v_role) WHEN v_is_gateway THEN 'WAYFINDER' ELSE 'CITIZEN' END || ' FLAG - TIER ' || v_tier || '] ' || left(v_reason, 1000);
     v_hash TEXT := lower(btrim(COALESCE(p_dna_hash, '')));
@@ -2468,7 +2509,11 @@ BEGIN
         END IF;
         v_slug := v_slug || '-' || left(v_hash, 8);
 
-        v_next_status := CASE WHEN v_is_oversight THEN 'verified' ELSE 'pending' END;
+        v_next_status := CASE
+            WHEN v_is_oversight AND v_tier IN (7, 8) THEN 'blacklisted'
+            WHEN v_is_oversight THEN 'verified'
+            ELSE 'pending'
+        END;
 
         INSERT INTO public.mods (
             id,
@@ -2476,6 +2521,7 @@ BEGIN
             slug,
             status,
             compliance_tier,
+            has_pending_flag,
             status_reason,
             updated_at
         ) VALUES (
@@ -2484,6 +2530,7 @@ BEGIN
             v_slug,
             v_next_status,
             v_tier,
+            NOT v_is_oversight,
             v_tagged_reason,
             NOW()
         )
@@ -2504,6 +2551,7 @@ BEGIN
         IF NOT v_is_confirmed OR (v_tier > COALESCE(v_existing.compliance_tier, 0)) THEN
             v_next_tier := CASE WHEN v_is_pending THEN GREATEST(COALESCE(v_existing.compliance_tier, 0), v_tier) ELSE v_tier END;
             v_next_status := CASE
+                WHEN v_is_oversight AND v_next_tier IN (7, 8) THEN 'blacklisted'
                 WHEN v_is_oversight THEN (CASE WHEN v_is_pending THEN 'pending' ELSE 'verified' END)
                 ELSE 'pending'
             END;
@@ -2511,6 +2559,7 @@ BEGIN
             UPDATE public.mods
             SET compliance_tier = v_next_tier,
                 status = v_next_status,
+                has_pending_flag = CASE WHEN v_is_oversight THEN false ELSE true END,
                 status_reason = CASE
                     WHEN COALESCE(btrim(status_reason), '') <> '' AND v_is_confirmed AND v_tier > COALESCE(v_existing.compliance_tier, 0)
                         THEN status_reason || E'\n' || v_tagged_reason
@@ -3995,7 +4044,7 @@ CREATE POLICY "spoke_collections_select" ON public.collections
     FOR SELECT TO public
     USING (
         (SELECT sanctuary_internal.is_verified_hub_gateway())
-        OR COALESCE(compliance_tier, 0) NOT IN (1, 2, 3, 4, 5)
+        OR COALESCE(compliance_tier, 0) NOT IN (1, 2, 3, 4, 5, 6, 7)
         OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
     );
 DROP POLICY IF EXISTS "spoke_collections_insert" ON public.collections;
@@ -4219,24 +4268,34 @@ CREATE POLICY "spoke_homestead_lab_logs_delete" ON public.homestead_lab_logs
     USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff());
 
 DROP POLICY IF EXISTS "spoke_scout_suggestions_select" ON public.scout_suggestions;
-CREATE POLICY "spoke_scout_suggestions_select" ON public.scout_suggestions
-    FOR SELECT TO public USING (true);
 DROP POLICY IF EXISTS "spoke_scout_suggestions_insert" ON public.scout_suggestions;
+DROP POLICY IF EXISTS "spoke_scout_suggestions_update" ON public.scout_suggestions;
+DROP POLICY IF EXISTS "spoke_scout_suggestions_delete" ON public.scout_suggestions;
+
+ALTER TABLE IF EXISTS public.scout_suggestions
+    DROP COLUMN IF EXISTS submitter_id;
+ALTER TABLE IF EXISTS public.scout_suggestions
+    ADD COLUMN IF NOT EXISTS dedup_blind_tag TEXT;
+DROP INDEX IF EXISTS public.idx_spoke_scout_suggestions_submitter_id;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scout_suggestions_hash_blind_dedup
+    ON public.scout_suggestions(dna_hash, dedup_blind_tag)
+    WHERE dedup_blind_tag IS NOT NULL AND status = 'pending';
+
+CREATE POLICY "spoke_scout_suggestions_select" ON public.scout_suggestions
+    FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "spoke_scout_suggestions_insert" ON public.scout_suggestions
     FOR INSERT TO anon, authenticated
     WITH CHECK (
         (SELECT sanctuary_internal.is_verified_hub_gateway())
-        OR ((SELECT auth.uid()) IS NOT NULL AND (submitter_id IS NULL OR submitter_id = (SELECT auth.uid())))
+        OR (SELECT auth.uid()) IS NOT NULL
     );
-DROP POLICY IF EXISTS "spoke_scout_suggestions_update" ON public.scout_suggestions;
 CREATE POLICY "spoke_scout_suggestions_update" ON public.scout_suggestions
     FOR UPDATE TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR submitter_id = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_creator_or_staff())
-    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR submitter_id = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_creator_or_staff());
-DROP POLICY IF EXISTS "spoke_scout_suggestions_delete" ON public.scout_suggestions;
+    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff())
+    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff());
 CREATE POLICY "spoke_scout_suggestions_delete" ON public.scout_suggestions
     FOR DELETE TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR submitter_id = (SELECT auth.uid()) OR sanctuary_internal.is_spoke_creator_or_staff());
+    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff());
 
 DROP POLICY IF EXISTS "spoke_sanctuary_tickets_select" ON public.sanctuary_tickets;
 CREATE POLICY "spoke_sanctuary_tickets_select" ON public.sanctuary_tickets
@@ -4717,13 +4776,13 @@ BEGIN
     END LOOP;
 END $$;
 
--- Strict Zero-Sync Tier 1-5 Protection: hide Tier 1-5 Artifact & Version metadata from anon/Citizens/Masons/Architects
+-- Strict Zero-Sync Tier 1-6 Protection: hide Tier 1-6 Artifact & Version metadata from anon/Citizens/Masons/Architects
 DROP POLICY IF EXISTS "spoke_mods_select" ON public.mods;
 CREATE POLICY "spoke_mods_select" ON public.mods
     FOR SELECT TO public
     USING (
         (SELECT sanctuary_internal.is_verified_hub_gateway())
-        OR COALESCE(compliance_tier, 0) NOT IN (1, 2, 3, 4, 5)
+        OR COALESCE(compliance_tier, 0) NOT IN (1, 2, 3, 4, 5, 6, 7)
         OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
     );
 
@@ -4960,13 +5019,36 @@ BEGIN
     IF to_regclass('public.sanctuary_tickets') IS NOT NULL THEN
         ALTER TABLE public.sanctuary_tickets ALTER COLUMN author_id DROP NOT NULL;
     END IF;
-    IF EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'scout_suggestions' AND column_name = 'submitter_id'
-    ) THEN
-        ALTER TABLE public.scout_suggestions ALTER COLUMN submitter_id DROP NOT NULL;
-    END IF;
 END $$;
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.scrub_anonymous_report_identity()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+    NEW.reporter_id := NULL;
+    IF TG_TABLE_NAME IN ('nexus_reports', 'blueprint_reports') THEN
+        NEW.reporter_name := 'Anonymous';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_scrub_nexus_report_identity ON public.nexus_reports;
+CREATE TRIGGER trg_scrub_nexus_report_identity
+    BEFORE INSERT OR UPDATE ON public.nexus_reports
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_anonymous_report_identity();
+
+DROP TRIGGER IF EXISTS trg_scrub_blueprint_report_identity ON public.blueprint_reports;
+CREATE TRIGGER trg_scrub_blueprint_report_identity
+    BEFORE INSERT OR UPDATE ON public.blueprint_reports
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_anonymous_report_identity();
+
+DROP TRIGGER IF EXISTS trg_scrub_content_flag_identity ON public.content_flags;
+CREATE TRIGGER trg_scrub_content_flag_identity
+    BEFORE INSERT OR UPDATE ON public.content_flags
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_anonymous_report_identity();
 
 DROP POLICY IF EXISTS "spoke_content_flags_insert" ON public.content_flags;
 CREATE POLICY "spoke_content_flags_insert" ON public.content_flags
@@ -5389,7 +5471,10 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (2, '0002_spoke_batched_push_sharded_counters_and_storage'),
     (3, '0003_compliance_tiers_0_to_6_remapping'),
     (4, '0004_spoke_role_scopes_and_ticket_specialists'),
-    (5, '0005_spoke_schema_channels_and_test_roles')
+    (5, '0005_spoke_schema_channels_and_test_roles'),
+    (6, '0006_compliance_tiers_0_to_7_and_report_act'),
+    (7, '0007_compliance_tiers_0_to_8_take_it_down_split'),
+    (8, '0008_zero_tattle_scout_queue_privacy')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()
@@ -5399,7 +5484,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 5);
+    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 8);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_spoke_schema_version() FROM PUBLIC;

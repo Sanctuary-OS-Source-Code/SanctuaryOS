@@ -2,6 +2,7 @@ import {
   supabase,
   supabaseAuth,
   getActiveGameClient,
+  findWorkspaceByIdentifier,
   isActiveWorkspaceExternalStandalone,
   isStandaloneOrExternalActive,
   RESOLVED_SANCTUARY_CONFIG,
@@ -77,6 +78,7 @@ export const CORE_ONLY_AUDIT_TABLES = new Set([
   "keeper_tickets",
   "keeper_support_categories",
   "keeper_heuristic_signatures",
+  "report_act_preservations",
   "system_directives",
   "sanctuary_games",
 ]);
@@ -227,9 +229,74 @@ function truncateAuditVal(val: any, maxLen = AUDIT_STORAGE_FIELD_MAX_LEN): any {
   return String(val);
 }
 
+function balanceTruncatedParagraphMarkdown(paragraph: string): string {
+  let out = paragraph;
+  const fenceCount = (out.match(/```/g) || []).length;
+  if (fenceCount % 2 === 1) {
+    out = `${out}\n\`\`\``;
+    return out;
+  }
+  const withoutFences = out.replace(/```[\s\S]*?```/g, "");
+  const backtickCount = (withoutFences.match(/`/g) || []).length;
+  if (backtickCount % 2 === 1) {
+    out = /\.\.\.$/.test(out)
+      ? out.replace(/\.\.\.$/, "`...")
+      : `${out}\``;
+  }
+  const boldCount = (out.match(/\*\*/g) || []).length;
+  if (boldCount % 2 === 1) {
+    out = /\.\.\.$/.test(out)
+      ? out.replace(/\.\.\.$/, "**...")
+      : `${out}**`;
+  }
+  return out;
+}
+
+export function cleanAuditBodyForReader(raw?: string): string {
+  if (!raw) return "";
+  const stripped = String(raw)
+    .replace(/\r\n/g, "\n")
+    .replace(/<!--\s*SANCTUARY_DIRECTIVE_BUILDER_JSON[\s\S]*?-->/gi, "")
+    .replace(/\[IMG:[^\]]*\]\s*/gi, "")
+    .replace(
+      /\[(?:AUDIENCE|TARGET_AUDIENCE|CATEGORY|INTERVENTION|DISPATCH_TYPE|POLL_JSON|CITIZEN_TEMPLATE_JSON):[^\]]*\]\s*/gi,
+      ""
+    )
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!stripped) return "";
+  if (
+    (stripped.startsWith("{") && stripped.endsWith("}")) ||
+    (stripped.startsWith("[") && stripped.endsWith("]"))
+  ) {
+    return stripped;
+  }
+  return stripped
+    .split(/\n\n/)
+    .map(balanceTruncatedParagraphMarkdown)
+    .join("\n\n");
+}
+
+export function cleanAuditBoilerplateReason(raw?: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (
+    /^automated\s+from\s+(?:the\s+)?[\w\s&/()-]+\.?$/i.test(trimmed) ||
+    /^system\s+action\.?$/i.test(trimmed) ||
+    /^updated\s+via\s+[\w\s&/()-]+\.?$/i.test(trimmed)
+  ) {
+    return "";
+  }
+  return trimmed;
+}
+
 function makeSingleLinePreview(val: string | undefined, maxLen = AUDIT_PREVIEW_MAX_LEN): string | undefined {
   if (val === undefined) return undefined;
-  const flat = val.replace(/\s+/g, " ").trim();
+  const cleaned = cleanAuditBodyForReader(val);
+  const flat = (cleaned || val)
+    .replace(/[#*_`>~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return flat.length > maxLen ? `${flat.slice(0, maxLen)}...` : flat;
 }
 
@@ -478,6 +545,373 @@ export function computeAuditBodyDiff(
   };
 }
 
+export interface ProseDiffParagraph {
+  kind: "same" | "remove" | "add" | "modify";
+  text?: string;
+  spans?: InlineDiffSpan[];
+}
+
+export function computeAuditProseDiff(
+  fromText?: string,
+  toText?: string
+): {
+  paragraphs: ProseDiffParagraph[];
+  addedWords: number;
+  removedWords: number;
+  charDelta: number;
+} {
+  const cleanOld = cleanAuditBodyForReader(fromText);
+  const cleanNew = cleanAuditBodyForReader(toText);
+  const oldParas = cleanOld
+    ? cleanOld
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const newParas = cleanNew
+    ? cleanNew
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+
+  const countWords = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+  let addedWords = 0;
+  let removedWords = 0;
+  const paragraphs: ProseDiffParagraph[] = [];
+
+  const m = oldParas.length;
+  const n = newParas.length;
+  const ops: Array<{ kind: "same" | "remove" | "add"; text: string }> = [];
+
+  if (m * n <= 40_000) {
+    const w = n + 1;
+    const dp = new Uint16Array((m + 1) * w);
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (oldParas[i] === newParas[j]) {
+          dp[i * w + j] = dp[(i + 1) * w + (j + 1)] + 1;
+        } else {
+          const a = dp[(i + 1) * w + j];
+          const b = dp[i * w + (j + 1)];
+          dp[i * w + j] = a >= b ? a : b;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (oldParas[i] === newParas[j]) {
+        ops.push({ kind: "same", text: oldParas[i] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * w + j] >= dp[i * w + (j + 1)]) {
+        ops.push({ kind: "remove", text: oldParas[i++] });
+      } else {
+        ops.push({ kind: "add", text: newParas[j++] });
+      }
+    }
+    while (i < m) ops.push({ kind: "remove", text: oldParas[i++] });
+    while (j < n) ops.push({ kind: "add", text: newParas[j++] });
+  } else {
+    for (const p of oldParas) ops.push({ kind: "remove", text: p });
+    for (const p of newParas) ops.push({ kind: "add", text: p });
+  }
+
+  let idx = 0;
+  while (idx < ops.length) {
+    if (ops[idx].kind === "same") {
+      paragraphs.push({ kind: "same", text: ops[idx].text });
+      idx++;
+      continue;
+    }
+    const rem: string[] = [];
+    const add: string[] = [];
+    while (idx < ops.length && ops[idx].kind !== "same") {
+      if (ops[idx].kind === "remove") rem.push(ops[idx].text);
+      else add.push(ops[idx].text);
+      idx++;
+    }
+    const pairLen = Math.min(rem.length, add.length);
+    for (let p = 0; p < pairLen; p++) {
+      const { oldSpans, newSpans } = computeWordDiffSpans(rem[p], add[p]);
+      const merged: InlineDiffSpan[] = [];
+      let oi = 0;
+      let ni = 0;
+      while (oi < oldSpans.length || ni < newSpans.length) {
+        if (
+          oi < oldSpans.length &&
+          !oldSpans[oi].changed &&
+          ni < newSpans.length &&
+          !newSpans[ni].changed
+        ) {
+          merged.push({ text: newSpans[ni].text, changed: false });
+          oi++;
+          ni++;
+        } else {
+          if (oi < oldSpans.length && oldSpans[oi].changed) {
+            removedWords += countWords(oldSpans[oi].text);
+            merged.push({ text: `\u0000DEL\u0000${oldSpans[oi].text}`, changed: true });
+            oi++;
+          }
+          if (ni < newSpans.length && newSpans[ni].changed) {
+            addedWords += countWords(newSpans[ni].text);
+            merged.push({ text: `\u0000ADD\u0000${newSpans[ni].text}`, changed: true });
+            ni++;
+          }
+          if (
+            oi < oldSpans.length &&
+            !oldSpans[oi].changed &&
+            (ni >= newSpans.length || newSpans[ni].changed)
+          ) {
+            merged.push({ text: oldSpans[oi].text, changed: false });
+            oi++;
+          } else if (
+            ni < newSpans.length &&
+            !newSpans[ni].changed &&
+            (oi >= oldSpans.length || oldSpans[oi].changed)
+          ) {
+            merged.push({ text: newSpans[ni].text, changed: false });
+            ni++;
+          }
+        }
+      }
+      paragraphs.push({ kind: "modify", spans: merged });
+    }
+    for (let p = pairLen; p < rem.length; p++) {
+      removedWords += countWords(rem[p]);
+      paragraphs.push({ kind: "remove", text: rem[p] });
+    }
+    for (let p = pairLen; p < add.length; p++) {
+      addedWords += countWords(add[p]);
+      paragraphs.push({ kind: "add", text: add[p] });
+    }
+  }
+
+  return {
+    paragraphs,
+    addedWords,
+    removedWords,
+    charDelta: cleanNew.length - cleanOld.length,
+  };
+}
+
+export interface AuditEventVisualMeta {
+  icon: string;
+  tone: "danger" | "warning" | "success" | "accent";
+  textClass: string;
+  categoryLabel: string;
+}
+
+export function getAuditEventVisualMeta(
+  log: any,
+  t: (k: string, fb: string) => string
+): AuditEventVisualMeta {
+  const actionLower = String(log?.action || "").toLowerCase();
+  const tableLower = String(log?.target_table || "").trim().toLowerCase();
+  const categoryLabel = log?.target_table
+    ? formatAuditTableLabel(log.target_table, t)
+    : t("system", "System");
+
+  const make = (
+    icon: string,
+    tone: "danger" | "warning" | "success" | "accent"
+  ): AuditEventVisualMeta => ({
+    icon,
+    tone,
+    textClass:
+      tone === "danger"
+        ? "text-[var(--danger)]"
+        : tone === "warning"
+          ? "text-[var(--warning)]"
+          : tone === "success"
+            ? "text-[var(--success)]"
+            : "text-[var(--accent)]",
+    categoryLabel,
+  });
+
+  if (tableLower === "global_network_status" || actionLower.includes("defcon")) {
+    if (actionLower.includes("stood down") || actionLower.includes("normal")) {
+      return make(t("icon_verified_user", "verified_user"), "success");
+    }
+    return make(t("icon_crisis_alert", "crisis_alert"), "danger");
+  }
+
+  if (
+    tableLower === "spoke_gateway_tokens" ||
+    tableLower === "spoke_credentials" ||
+    tableLower === "api_keys" ||
+    actionLower.includes("gateway token") ||
+    actionLower.includes("uplink key")
+  ) {
+    if (actionLower.includes("revoke") || actionLower.includes("purge")) {
+      return make(t("icon_key_off", "key_off"), "danger");
+    }
+    return make(t("icon_vpn_key", "vpn_key"), "warning");
+  }
+
+  if (
+    tableLower === "malware_reports" ||
+    tableLower.includes("heuristic") ||
+    actionLower.includes("malware") ||
+    actionLower.includes("sever") ||
+    actionLower.includes("ban") ||
+    actionLower.includes("purge")
+  ) {
+    if (actionLower.includes("cleared") || actionLower.includes("unban")) {
+      return make(t("icon_task_alt", "task_alt"), "success");
+    }
+    return make(t("icon_gpp_bad", "gpp_bad"), "danger");
+  }
+
+  if (
+    tableLower === "system_broadcasts" ||
+    tableLower === "keeper_system_broadcasts" ||
+    actionLower.includes("dispatch") ||
+    actionLower.includes("broadcast")
+  ) {
+    if (actionLower.includes("delete")) {
+      return make(t("icon_delete", "delete"), "danger");
+    }
+    if (actionLower.includes("create") || actionLower.includes("publish")) {
+      return make(t("icon_campaign", "campaign"), "success");
+    }
+    return make(t("icon_satellite_alt", "satellite_alt"), "accent");
+  }
+
+  if (
+    tableLower === "dmca_compliance_notices" ||
+    actionLower.includes("dmca") ||
+    actionLower.includes("take it down") ||
+    actionLower.includes("counter-notice")
+  ) {
+    if (
+      actionLower.includes("restore") ||
+      actionLower.includes("reject") ||
+      actionLower.includes("cleared")
+    ) {
+      return make(t("icon_verified", "verified"), "success");
+    }
+    return make(t("icon_gavel", "gavel"), "warning");
+  }
+
+  if (
+    tableLower === "report_act_preservations" ||
+    actionLower.includes("report act") ||
+    actionLower.includes("2258a") ||
+    actionLower.includes("ncmec")
+  ) {
+    return make(t("icon_policy", "policy"), "danger");
+  }
+
+  if (
+    tableLower === "spoke_compliance_infractions" ||
+    actionLower.includes("infraction")
+  ) {
+    if (actionLower.includes("resolved") || actionLower.includes("acknowledged")) {
+      return make(t("icon_task_alt", "task_alt"), "accent");
+    }
+    return make(t("icon_report", "report"), "warning");
+  }
+
+  if (
+    tableLower === "compliance_appeals" ||
+    actionLower.includes("compliance appeal")
+  ) {
+    if (actionLower.includes("approved") || actionLower.includes("cleared")) {
+      return make(t("icon_check_circle", "check_circle"), "success");
+    }
+    return make(t("icon_rate_review", "rate_review"), "accent");
+  }
+
+  if (
+    tableLower === "system_directives" ||
+    actionLower.includes("directive") ||
+    actionLower.includes("legal") ||
+    actionLower.includes("covenant")
+  ) {
+    return make(t("icon_menu_book", "menu_book"), "accent");
+  }
+
+  if (tableLower === "sanctuary_schemas" || actionLower.includes("schema")) {
+    return make(t("icon_data_object", "data_object"), "accent");
+  }
+
+  if (
+    tableLower === "game_versions" ||
+    tableLower === "dlc_registry" ||
+    actionLower.includes("game version") ||
+    actionLower.includes("dlc")
+  ) {
+    return make(
+      t("icon_sports_esports", "sports_esports"),
+      actionLower.includes("delete") ? "danger" : "accent"
+    );
+  }
+
+  if (
+    tableLower === "profiles" ||
+    tableLower === "masons" ||
+    actionLower.includes("role") ||
+    actionLower.includes("identity")
+  ) {
+    return make(
+      t("icon_manage_accounts", "manage_accounts"),
+      actionLower.includes("role") ? "warning" : "accent"
+    );
+  }
+
+  if (tableLower === "blueprints" || actionLower.includes("blueprint")) {
+    return make(
+      t("icon_architecture", "architecture"),
+      actionLower.includes("delete") ? "danger" : "accent"
+    );
+  }
+
+  if (tableLower.includes("ticket") || actionLower.includes("ticket")) {
+    return make(t("icon_confirmation_number", "confirmation_number"), "warning");
+  }
+  if (tableLower === "scout_suggestions" || actionLower.includes("scout")) {
+    return make(
+      t("icon_radar", "radar"),
+      actionLower.includes("reject") ? "danger" : "success"
+    );
+  }
+
+  if (
+    tableLower === "mods" ||
+    tableLower === "mod_versions" ||
+    tableLower === "collections" ||
+    actionLower.includes("mod") ||
+    actionLower.includes("artifact") ||
+    actionLower.includes("collection")
+  ) {
+    if (actionLower.includes("delete") || actionLower.includes("remove")) {
+      return make(t("icon_delete", "delete"), "danger");
+    }
+    if (actionLower.includes("flag")) {
+      return make(t("icon_flag", "flag"), "warning");
+    }
+    if (
+      actionLower.includes("verify") ||
+      actionLower.includes("approve") ||
+      actionLower.includes("create") ||
+      actionLower.includes("add")
+    ) {
+      return make(t("icon_deployed_code", "deployed_code"), "success");
+    }
+    return make(t("icon_deployed_code", "deployed_code"), "accent");
+  }
+
+  if (actionLower.includes("delete") || actionLower.includes("remove")) {
+    return make(t("icon_delete", "delete"), "danger");
+  }
+  if (actionLower.includes("create") || actionLower.includes("add")) {
+    return make(t("icon_add_circle", "add_circle"), "success");
+  }
+  return make(t("icon_tune", "tune"), "accent");
+}
+
 const AUDIT_FIELD_LABELS: Record<string, string> = {
   is_pinned: "Pinned",
   is_active: "Active",
@@ -578,6 +1012,32 @@ export function formatAuditTableLabel(
       return t
         ? t("audit_table_gateway_tokens", "Gateway Tokens")
         : "Gateway Tokens";
+    case "spoke_node_status":
+      return t
+        ? t("audit_table_spoke_node", "Spoke Node")
+        : "Spoke Node";
+    case "dmca_compliance_notices":
+      return t
+        ? t("dmca_tab_label", "DMCA & Legal")
+        : "DMCA & Legal";
+    case "spoke_compliance_infractions":
+      return t
+        ? t("audit_table_infractions", "Compliance Infractions")
+        : "Compliance Infractions";
+    case "compliance_appeals":
+      return t
+        ? t("audit_table_compliance_appeals", "Compliance Appeals")
+        : "Compliance Appeals";
+    case "report_act_preservations":
+      return t
+        ? t("audit_table_report_act", "REPORT Act Vault")
+        : "REPORT Act Vault";
+    case "content_flags":
+    case "nexus_reports":
+    case "blueprint_reports":
+      return t
+        ? t("audit_table_community_flags", "Community Flags")
+        : "Community Flags";
     case "system_directives":
       return t
         ? t("audit_table_directives", "System Directives")
@@ -602,7 +1062,7 @@ export function formatAuditTargetLabel(
 
 export function formatAuditValueDisplay(val: any): string {
   if (val === undefined || val === null || val === "") return "—";
-  if (typeof val === "boolean") return val ? "True" : "False";
+  if (typeof val === "boolean") return val ? "Yes" : "No";
   if (typeof val === "object") {
     if (!Array.isArray(val)) {
       const displayProp =
@@ -618,8 +1078,12 @@ export function formatAuditValueDisplay(val: any): string {
     }
   }
   const str = String(val);
-  if (PURE_SNAKE_CASE_RE.test(str.trim())) {
-    return humanizeSnakeCase(str.trim());
+  const trimmed = str.trim();
+  if (/^(true|false)$/i.test(trimmed)) {
+    return trimmed.toLowerCase() === "true" ? "Yes" : "No";
+  }
+  if (PURE_SNAKE_CASE_RE.test(trimmed)) {
+    return humanizeSnakeCase(trimmed);
   }
   return str;
 }
@@ -750,16 +1214,33 @@ export function parseAuditLogEntry(log: any): {
 } {
   const rawReason = String(log?.reason || "");
   const parts = rawReason.split(AUDIT_DIFF_MARKER);
-  const cleanReason = parts[0].trim();
+  const cleanReason = cleanAuditBoilerplateReason(parts[0].trim());
   const editsMap = new Map<string, ParsedAuditEdit>();
 
   const addEdit = (field: string, fromVal?: any, toVal?: any) => {
     const cleanKey = String(field || "").trim();
     if (!cleanKey) return;
+    const keyLower = cleanKey.toLowerCase();
+    if (
+      keyLower === "mason_id" &&
+      String(toVal ?? fromVal ?? "").trim().toLowerCase() === "system"
+    ) {
+      return;
+    }
     const formattedFrom =
       fromVal !== undefined && fromVal !== null ? formatAuditValueDisplay(fromVal) : undefined;
     const formattedTo =
       toVal !== undefined && toVal !== null ? formatAuditValueDisplay(toVal) : undefined;
+    if (formattedFrom === "—" && formattedTo === "—") return;
+    if (
+      formattedFrom !== undefined &&
+      formattedTo !== undefined &&
+      (formattedFrom.trim() === formattedTo.trim() ||
+        (formattedFrom.length <= 48 &&
+          formattedFrom.trim().toLowerCase() === formattedTo.trim().toLowerCase()))
+    ) {
+      return;
+    }
     const isLegacyTruncatedFrom = detectLegacyTruncatedValue(formattedFrom);
     const isLegacyTruncatedTo = detectLegacyTruncatedValue(formattedTo);
     const isLong = Boolean(
@@ -916,13 +1397,13 @@ export function parseAuditLogEntry(log: any): {
       addEdit("status", "flagged", "purged");
       if (targetName) addEdit("artifact", targetName, "Deleted");
     } else if (editsMap.size === 0 && actionLower.startsWith("cleared malware flag")) {
-      addEdit("compliance_tier", "6", "0");
+      addEdit("compliance_tier", "7", "0");
       addEdit("status", "flagged", "verified");
     } else if (editsMap.size === 0 && actionLower.startsWith("confirmed malware flag")) {
-      addEdit("compliance_tier", "0", "6");
+      addEdit("compliance_tier", "0", "7");
       addEdit("status", "under_review", "blacklisted");
     } else if (editsMap.size === 0 && actionLower.startsWith("cleared compliance flag")) {
-      addEdit("compliance_tier", "2", "0");
+      addEdit("compliance_tier", "3", "0");
       addEdit("status", "flagged", "verified");
     } else if (editsMap.size === 0 && actionLower.startsWith("flagged artifact")) {
       const flaggedName = actionStr.split(":").slice(1).join(":").trim() || targetName;
@@ -932,47 +1413,12 @@ export function parseAuditLogEntry(log: any): {
 
     // Pattern L: Collections ("Added Mod ID X to Collection", "Removed Mod X from Collection", "Created/Updated/Deleted Collection")
     if (editsMap.size === 0 && targetTable === "collections") {
-      if (targetName) addEdit("collection", undefined, targetName);
       const addedModMatch = actionStr.match(/added\s+mod(?:\s+id)?\s+(.+?)\s+to\s+collection/i);
       const removedModMatch = actionStr.match(/removed\s+mod\s+(.+?)\s+from\s+collection/i);
       if (addedModMatch) {
         addEdit("member_mod", undefined, addedModMatch[1]);
       } else if (removedModMatch) {
         addEdit("member_mod", removedModMatch[1], "Removed");
-      } else {
-        addEdit("operation", undefined, actionStr);
-      }
-    }
-
-    // Pattern M: Dispatches & Broadcasts (legacy rows without embedded diff)
-    if (
-      editsMap.size === 0 &&
-      (targetTable === "system_broadcasts" ||
-        targetTable === "keeper_system_broadcasts" ||
-        actionLower.includes("dispatch") ||
-        actionLower.includes("broadcast") ||
-        actionLower.includes("legal doc"))
-    ) {
-      if (targetName) {
-        if (actionLower.startsWith("deleted")) {
-          addEdit("title", targetName, "Deleted");
-        } else {
-          addEdit("title", actionLower.startsWith("updated") ? targetName : undefined, targetName);
-        }
-      }
-      addEdit("status", undefined, actionLower.startsWith("deleted") ? "Deleted" : "Published");
-    }
-
-    // Pattern N: Mod Metadata / DLC Protocols / Generic legacy Spoke updates
-    if (editsMap.size === 0 && (targetTable === "mods" || targetName)) {
-      if (targetName) {
-        addEdit("name", actionLower.startsWith("updated") ? targetName : undefined, targetName);
-      }
-      if (targetTable === "mods") {
-        addEdit("status", undefined, "Verified / Active");
-      }
-      if (actionStr) {
-        addEdit("operation", undefined, actionStr);
       }
     }
   }
@@ -1060,20 +1506,30 @@ async function writeSpokeAndCoreAuditLog(params: {
     return;
   }
 
-  // 2. Spoke edits write strictly to the Spoke Database (Keepers = Hub / Platform only; no Spoke operational surveillance)
+  // 2. Spoke edits write directly to the active Partner Spoke Database (via game-gateway proxy or active Spoke client)
   const state = useStore.getState();
-  const activeWs = state.workspaces?.find((w: any) => w.id === state.activeWorkspaceId);
+  const activeWs = findWorkspaceByIdentifier(
+    state.workspaces,
+    state.activeWorkspaceId
+  );
 
-  const cleanCoreUrl = (RESOLVED_SANCTUARY_CONFIG.supabaseUrl || "").trim().replace(/\/+$/, "");
-  const cleanSpokeUrl = (activeWs?.supabase_url || "").trim().replace(/\/+$/, "");
-  const isSharedDevDatabase =
-    isStandaloneFork || !cleanSpokeUrl || cleanSpokeUrl === cleanCoreUrl;
+  const cleanCoreUrl = (RESOLVED_SANCTUARY_CONFIG.supabaseUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const cleanSpokeUrl = (activeWs?.supabase_url || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const isStandaloneSingleDb = Boolean(
+    isStandaloneFork || (cleanSpokeUrl && cleanSpokeUrl === cleanCoreUrl)
+  );
 
-  if (!isSharedDevDatabase) {
+  if (!isStandaloneSingleDb) {
     let spokeWriteSucceeded = false;
-    const spokeClient = getActiveGameClient();
+    const spokeClient = getActiveGameClient() || supabase;
     if (spokeClient) {
-      const { error: directErr } = await spokeClient.from("audit_logs").insert(spokePayload);
+      const { error: directErr } = await spokeClient
+        .from("audit_logs")
+        .insert(spokePayload);
       if (!directErr) {
         spokeWriteSucceeded = true;
       }
@@ -1091,7 +1547,10 @@ async function writeSpokeAndCoreAuditLog(params: {
   // Fallback only in standalone single-database mode
   await supabaseAuth.from("audit_logs").insert({
     ...spokePayload,
-    game_name: activeWs?.name || state.activeGameSchema?.display_name || "Spoke Workspace",
+    game_name:
+      activeWs?.name ||
+      state.activeGameSchema?.display_name ||
+      "Spoke Workspace",
   });
 }
 

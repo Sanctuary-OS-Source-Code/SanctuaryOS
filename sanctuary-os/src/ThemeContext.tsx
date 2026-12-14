@@ -1,4 +1,14 @@
-import { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { mkdir, writeFile, readFile, exists } from '@tauri-apps/plugin-fs';
 import { joinLocalPath } from './utils/localTemplateInspector';
@@ -649,14 +659,28 @@ export function sanitizeThemeBgImageUrl(rawInput: unknown): string {
   const trimmed = rawInput.trim().replace(/[\r\n\0]/g, '');
   if (!trimmed || trimmed === 'none' || trimmed === 'transparent') return '';
 
-  // Allow bundled relative theme wallpapers (/themes/...)
+  // Allow bundled relative theme wallpapers (/themes/... and /themes/thumbs/...)
   if (/^\/themes\/[A-Za-z0-9._/?=&-]+$/.test(trimmed) && !trimmed.includes('..')) {
     return trimmed;
   }
 
-  // Allow raster base64 data URIs (block SVG to prevent embedded script payloads)
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
-    return trimmed.replace(/\s+/g, '');
+  // Allow same-origin ephemeral Blob URLs created from local Vault companion images
+  if (trimmed.startsWith('blob:') && !/[\s"'<>()\\]/.test(trimmed)) {
+    return trimmed;
+  }
+
+  // Allow raster base64 data URIs (fast prefix + whitespace check to avoid multi-MB regex stalls)
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed)) {
+    const commaIdx = trimmed.indexOf(',');
+    const payload = trimmed.slice(commaIdx + 1);
+    if (!payload) return '';
+    if (/\s/.test(payload)) {
+      const compactPayload = payload.replace(/\s+/g, '');
+      return /^[A-Za-z0-9+/=]+$/.test(compactPayload)
+        ? `${trimmed.slice(0, commaIdx + 1)}${compactPayload}`
+        : '';
+    }
+    return /^[A-Za-z0-9+/=]+$/.test(payload) ? trimmed : '';
   }
 
   // Allow Tauri local asset protocol
@@ -746,9 +770,22 @@ export function sanitizeThemeObject<T extends Record<string, any>>(rawTheme: T):
   return clean as T;
 }
 
+let themeSwitchTransitionRaf1 = 0;
+let themeSwitchTransitionRaf2 = 0;
+
 export function applyThemeCssVarsToRoot(themeObj: any): 'light' | 'dark' {
   if (!themeObj || typeof document === 'undefined') return 'dark';
   const root = document.documentElement;
+  root.setAttribute('data-sa-theme-switching', 'true');
+  if (themeSwitchTransitionRaf1) window.cancelAnimationFrame(themeSwitchTransitionRaf1);
+  if (themeSwitchTransitionRaf2) window.cancelAnimationFrame(themeSwitchTransitionRaf2);
+  themeSwitchTransitionRaf1 = window.requestAnimationFrame(() => {
+    themeSwitchTransitionRaf1 = 0;
+    themeSwitchTransitionRaf2 = window.requestAnimationFrame(() => {
+      themeSwitchTransitionRaf2 = 0;
+      root.removeAttribute('data-sa-theme-switching');
+    });
+  });
   const safeTheme = sanitizeThemeObject(themeObj);
   Object.entries(safeTheme).forEach(([key, val]) => {
     if (
@@ -876,11 +913,57 @@ async function resolveVaultThemeRoots(): Promise<{ masterVault: string; spokeVau
   return { masterVault: masterVault || spokeVault, spokeVault };
 }
 
+function inlineDataUrlToObjectUrl(rawVal: unknown): string | null {
+  if (typeof rawVal !== 'string' || rawVal.length <= 16384 || !rawVal.startsWith('data:image/')) {
+    return null;
+  }
+  const commaIdx = rawVal.indexOf(',');
+  if (commaIdx < 0) return null;
+  const header = rawVal.slice(5, commaIdx);
+  const semiIdx = header.indexOf(';');
+  if (semiIdx < 0 || !header.toLowerCase().endsWith(';base64')) return null;
+  const mime = header.slice(0, semiIdx) || 'image/webp';
+  try {
+    const binStr = atob(rawVal.slice(commaIdx + 1));
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch {
+    return null;
+  }
+}
+
+function hydrateThemeMapBlobUrls(rawMap: Record<string, any>): Record<string, any> {
+  if (!rawMap || typeof rawMap !== 'object') return {};
+  const next: Record<string, any> = {};
+  for (const [k, th] of Object.entries(rawMap)) {
+    if (!th || typeof th !== 'object') continue;
+    const bgBlob = inlineDataUrlToObjectUrl(th.bgImage);
+    const prevBlob = inlineDataUrlToObjectUrl(th.previewImage);
+    if (bgBlob || prevBlob) {
+      next[k] = {
+        ...th,
+        ...(bgBlob ? { bgImage: bgBlob } : {}),
+        ...(prevBlob ? { previewImage: prevBlob } : {}),
+      };
+    } else {
+      next[k] = th;
+    }
+  }
+  return next;
+}
+
 function readSharedThemeMap(wsId: string, suffix: 'custom_themes' | 'dev_themes'): Record<string, any> {
   try {
     const globalRaw = JSON.parse(localStorage.getItem(`sanctuary_global_${suffix}`) || '{}');
     const wsRaw = JSON.parse(localStorage.getItem(`sanctuary_${wsId}_${suffix}`) || '{}');
-    return { ...(typeof wsRaw === 'object' && wsRaw ? wsRaw : {}), ...(typeof globalRaw === 'object' && globalRaw ? globalRaw : {}) };
+    const merged = {
+      ...(typeof wsRaw === 'object' && wsRaw ? wsRaw : {}),
+      ...(typeof globalRaw === 'object' && globalRaw ? globalRaw : {}),
+    };
+    return hydrateThemeMapBlobUrls(merged);
   } catch {
     return {};
   }
@@ -898,8 +981,8 @@ function writeSharedThemeMap(wsId: string, suffix: 'custom_themes' | 'dev_themes
           typeof th.bgImageFile === 'string' &&
           th.bgImageFile.trim() !== '' &&
           typeof th.bgImage === 'string' &&
-          th.bgImage.startsWith('data:image/') &&
-          th.bgImage.length > 16384
+          (th.bgImage.startsWith('blob:') ||
+            (th.bgImage.startsWith('data:image/') && th.bgImage.length > 16384))
         ) {
           compact[k] = {
             ...th,
@@ -915,6 +998,52 @@ function writeSharedThemeMap(wsId: string, suffix: 'custom_themes' | 'dev_themes
     localStorage.setItem(`sanctuary_global_${suffix}`, serialized);
     localStorage.setItem(`sanctuary_${wsId}_${suffix}`, serialized);
   } catch {}
+}
+
+export interface ThemePreviewSnapshot {
+  previewThemeId: string | null;
+  previewThemeName: string | null;
+  previewThemeData: any | null;
+}
+
+const EMPTY_THEME_PREVIEW: ThemePreviewSnapshot = {
+  previewThemeId: null,
+  previewThemeName: null,
+  previewThemeData: null,
+};
+
+let themePreviewSnapshot: ThemePreviewSnapshot = EMPTY_THEME_PREVIEW;
+const themePreviewListeners = new Set<() => void>();
+
+function setThemePreviewSnapshot(next: ThemePreviewSnapshot) {
+  if (
+    themePreviewSnapshot.previewThemeId === next.previewThemeId &&
+    themePreviewSnapshot.previewThemeName === next.previewThemeName &&
+    themePreviewSnapshot.previewThemeData === next.previewThemeData
+  ) {
+    return;
+  }
+  themePreviewSnapshot = next;
+  themePreviewListeners.forEach((l) => l());
+}
+
+function subscribeThemePreview(listener: () => void) {
+  themePreviewListeners.add(listener);
+  return () => {
+    themePreviewListeners.delete(listener);
+  };
+}
+
+function getThemePreviewSnapshot(): ThemePreviewSnapshot {
+  return themePreviewSnapshot;
+}
+
+export function useThemePreview(): ThemePreviewSnapshot {
+  return useSyncExternalStore(
+    subscribeThemePreview,
+    getThemePreviewSnapshot,
+    getThemePreviewSnapshot
+  );
 }
 
 export const ThemeProvider = ({ children }: any) => {
@@ -987,11 +1116,6 @@ export const ThemeProvider = ({ children }: any) => {
     }
     return readWorkspaceStoredThemeId(wsId) || "architect";
   });
-  const [previewThemeState, setPreviewThemeState] = useState<{
-    id: string;
-    name: string;
-    data: any;
-  } | null>(null);
 
   const setUseGlobalTheme = useCallback((val: boolean) => {
     setUseGlobalThemeState(val);
@@ -1007,8 +1131,8 @@ export const ThemeProvider = ({ children }: any) => {
   }, [wsId, activeThemeIdState, readWorkspaceStoredThemeId]);
 
   const setActiveThemeId = useCallback((id: string) => {
-    setPreviewThemeState(null);
     (window as any).__sanctuaryPreviewTheme = null;
+    setThemePreviewSnapshot(EMPTY_THEME_PREVIEW);
     setActiveThemeIdState(id);
     if (useGlobalThemeState) {
       localStorage.setItem('sanctuary_global_theme', id);
@@ -1019,8 +1143,8 @@ export const ThemeProvider = ({ children }: any) => {
   }, [useGlobalThemeState, wsId]);
 
   const setGlobalThemeId = useCallback((id: string) => {
-    setPreviewThemeState(null);
     (window as any).__sanctuaryPreviewTheme = null;
+    setThemePreviewSnapshot(EMPTY_THEME_PREVIEW);
     localStorage.setItem('sanctuary_global_theme', id);
     if (useGlobalThemeState) {
       setActiveThemeIdState(id);
@@ -1034,8 +1158,8 @@ export const ThemeProvider = ({ children }: any) => {
 
   const setWorkspaceThemeId = useCallback((targetWsId: string, id: string) => {
     const cleanTarget = String(targetWsId || 'default_workspace').trim() || 'default_workspace';
-    setPreviewThemeState(null);
     (window as any).__sanctuaryPreviewTheme = null;
+    setThemePreviewSnapshot(EMPTY_THEME_PREVIEW);
     localStorage.setItem(`sanctuary_${cleanTarget}_active_theme`, id);
     if (cleanTarget === 'default_workspace' || cleanTarget === 'default') {
       localStorage.setItem('sanctuary_default_workspace_active_theme', id);
@@ -1405,18 +1529,15 @@ export const ThemeProvider = ({ children }: any) => {
               try {
                 const rawBytes = await readFile(candidatePath);
                 const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
-                let binary = '';
-                const chunkSize = 0x8000;
-                for (let i = 0; i < bytes.length; i += chunkSize) {
-                  binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
-                }
                 const ext = companionFile.split('.').pop()?.toLowerCase() || 'webp';
                 const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/webp';
                 if (rawBgImg.startsWith('https://') && !parsedTheme.bgRemoteUrl) {
                   parsedTheme.bgRemoteUrl = rawBgImg;
                 }
                 parsedTheme.bgImageFile = companionFile;
-                parsedTheme.bgImage = `data:${mime};base64,${btoa(binary)}`;
+                parsedTheme.bgImage = URL.createObjectURL(
+                  new Blob([bytes as unknown as BlobPart], { type: mime })
+                );
               } catch {
                 // ignore companion read error
               }
@@ -1514,21 +1635,54 @@ export const ThemeProvider = ({ children }: any) => {
     }
   }, [customThemes, activeThemeIdState, wsId]);
 
-  useLayoutEffect(() => {
-    const effectiveTheme = previewThemeState?.data || currentTheme;
-    if (previewThemeState?.data) {
-      (window as any).__sanctuaryPreviewTheme = previewThemeState.data;
-    }
-    const colorScheme = applyThemeCssVarsToRoot(effectiveTheme);
-    (window as any).__sanctuaryRebuildWebGLGlass?.();
-    (window as any).__sanctuaryRenderWebGLGlass?.(true);
+  const currentThemeRef = useRef<any>(currentTheme);
+  currentThemeRef.current = currentTheme;
+  const lastAppliedRadiusRef = useRef<string>('');
+  const lastWindowSchemeRef = useRef<'light' | 'dark' | ''>('');
+  const pendingThemeGlRafRef = useRef<number>(0);
 
-    if (isDesktop()) {
-      import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-        getCurrentWindow().setTheme(colorScheme).catch(() => { });
-      }).catch(() => { });
+  const applyEffectiveThemeImperatively = useCallback((effectiveTheme: any) => {
+    const colorScheme = applyThemeCssVarsToRoot(effectiveTheme);
+    const nextRadius = String(effectiveTheme?.radius || '');
+    const radiusChanged = lastAppliedRadiusRef.current !== nextRadius;
+    lastAppliedRadiusRef.current = nextRadius;
+
+    if (pendingThemeGlRafRef.current) {
+      window.cancelAnimationFrame(pendingThemeGlRafRef.current);
+      pendingThemeGlRafRef.current = 0;
     }
-  }, [activeThemeIdState, currentTheme, previewThemeState, GLASS_OPTICS_REV]);
+
+    if ((window as any).__sanctuaryBootRevealed) {
+      pendingThemeGlRafRef.current = window.requestAnimationFrame(() => {
+        pendingThemeGlRafRef.current = 0;
+        (window as any).__sanctuaryRebuildWebGLGlass?.();
+        (window as any).__sanctuaryRenderWebGLGlass?.(radiusChanged);
+      });
+    } else {
+      (window as any).__sanctuaryRebuildWebGLGlass?.();
+      (window as any).__sanctuaryRenderWebGLGlass?.(true);
+    }
+
+    if (isDesktop() && lastWindowSchemeRef.current !== colorScheme) {
+      lastWindowSchemeRef.current = colorScheme;
+      import('@tauri-apps/api/window')
+        .then(({ getCurrentWindow }) => {
+          getCurrentWindow().setTheme(colorScheme).catch(() => {});
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const effectiveTheme = themePreviewSnapshot.previewThemeData || currentTheme;
+    applyEffectiveThemeImperatively(effectiveTheme);
+    return () => {
+      if (pendingThemeGlRafRef.current) {
+        window.cancelAnimationFrame(pendingThemeGlRafRef.current);
+        pendingThemeGlRafRef.current = 0;
+      }
+    };
+  }, [activeThemeIdState, currentTheme, GLASS_OPTICS_REV, applyEffectiveThemeImperatively]);
 
   const startThemePreview = useCallback((id: string, name: string, rawThemeData: any) => {
     let parsed = rawThemeData;
@@ -1563,16 +1717,24 @@ export const ThemeProvider = ({ children }: any) => {
       textCase: sanitizedParsed?.textCase || 'capitalize',
     };
     (window as any).__sanctuaryPreviewTheme = normalized;
-    setPreviewThemeState({ id: String(id), name: String(name || normalized.name), data: normalized });
-  }, []);
+    setThemePreviewSnapshot({
+      previewThemeId: String(id),
+      previewThemeName: String(name || normalized.name),
+      previewThemeData: normalized,
+    });
+    applyEffectiveThemeImperatively(normalized);
+  }, [applyEffectiveThemeImperatively]);
 
   const stopThemePreview = useCallback(() => {
+    const hadPreview =
+      Boolean((window as any).__sanctuaryPreviewTheme) ||
+      Boolean(themePreviewSnapshot.previewThemeId);
     (window as any).__sanctuaryPreviewTheme = null;
-    setPreviewThemeState(null);
-    applyThemeCssVarsToRoot(currentTheme);
-    (window as any).__sanctuaryRebuildWebGLGlass?.();
-    (window as any).__sanctuaryRenderWebGLGlass?.(true);
-  }, [currentTheme]);
+    setThemePreviewSnapshot(EMPTY_THEME_PREVIEW);
+    if (hadPreview) {
+      applyEffectiveThemeImperatively(currentThemeRef.current);
+    }
+  }, [applyEffectiveThemeImperatively]);
 
   const saveThemeToVault = useCallback((id: string, json: any, isDev: boolean = false) => {
     (async () => {
@@ -1612,17 +1774,26 @@ export const ThemeProvider = ({ children }: any) => {
               isDev,
             });
 
+            const localBlobUrl = URL.createObjectURL(
+              new Blob([bytes as unknown as BlobPart], { type: match[1] })
+            );
             if (isDev) {
               setDevThemes((prev: Record<string, any>) => {
                 if (!prev[safeId]) return prev;
-                const next = { ...prev, [safeId]: { ...prev[safeId], bgImageFile: companionName } };
+                const next = {
+                  ...prev,
+                  [safeId]: { ...prev[safeId], bgImage: localBlobUrl, bgImageFile: companionName },
+                };
                 writeSharedThemeMap(wsId, 'dev_themes', next);
                 return next;
               });
             } else {
               setCustomThemes((prev: Record<string, any>) => {
                 if (!prev[safeId]) return prev;
-                const next = { ...prev, [safeId]: { ...prev[safeId], bgImageFile: companionName } };
+                const next = {
+                  ...prev,
+                  [safeId]: { ...prev[safeId], bgImage: localBlobUrl, bgImageFile: companionName },
+                };
                 writeSharedThemeMap(wsId, 'custom_themes', next);
                 return next;
               });
@@ -1663,12 +1834,9 @@ export const ThemeProvider = ({ children }: any) => {
                     isDev,
                   });
 
-                  let binary = '';
-                  const chunkSize = 0x8000;
-                  for (let i = 0; i < bytes.length; i += chunkSize) {
-                    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
-                  }
-                  const localDataUrl = `data:${mime};base64,${btoa(binary)}`;
+                  const localBlobUrl = URL.createObjectURL(
+                    new Blob([bytes as unknown as BlobPart], { type: mime })
+                  );
                   if (isDev) {
                     setDevThemes((prev: Record<string, any>) => {
                       if (!prev[safeId]) return prev;
@@ -1676,7 +1844,7 @@ export const ThemeProvider = ({ children }: any) => {
                         ...prev,
                         [safeId]: {
                           ...prev[safeId],
-                          bgImage: localDataUrl,
+                          bgImage: localBlobUrl,
                           bgImageFile: companionName,
                           bgRemoteUrl: safeRemote,
                         },
@@ -1691,7 +1859,7 @@ export const ThemeProvider = ({ children }: any) => {
                         ...prev,
                         [safeId]: {
                           ...prev[safeId],
-                          bgImage: localDataUrl,
+                          bgImage: localBlobUrl,
                           bgImageFile: companionName,
                           bgRemoteUrl: safeRemote,
                         },
@@ -1709,6 +1877,9 @@ export const ThemeProvider = ({ children }: any) => {
           return;
         }
 
+        if (rawBg.startsWith('blob:') && diskJson.bgImageFile) {
+          diskJson.bgImage = typeof diskJson.bgRemoteUrl === 'string' ? diskJson.bgRemoteUrl : '';
+        }
         await invoke('save_vault_theme', {
           vaultPath: masterVault,
           fileName: `${safeId}.json`,
@@ -1878,8 +2049,8 @@ export const ThemeProvider = ({ children }: any) => {
   }, [CORE_THEMES, customThemes, devThemes, wsId, setActiveThemeId, saveThemeToVault]);
 
   const importTheme = useCallback((rawJson: any) => {
-    setPreviewThemeState(null);
     (window as any).__sanctuaryPreviewTheme = null;
+    setThemePreviewSnapshot(EMPTY_THEME_PREVIEW);
     let json = rawJson;
     if (typeof rawJson === 'string') {
       try {
@@ -1935,8 +2106,12 @@ export const ThemeProvider = ({ children }: any) => {
     getWorkspaceThemeId,
     setWorkspaceThemeId,
     activeSpaceKey: wsId,
-    previewThemeId: previewThemeState?.id || null,
-    previewThemeName: previewThemeState?.name || null,
+    get previewThemeId() {
+      return themePreviewSnapshot.previewThemeId;
+    },
+    get previewThemeName() {
+      return themePreviewSnapshot.previewThemeName;
+    },
     startThemePreview,
     stopThemePreview,
     importTheme,
@@ -1963,8 +2138,6 @@ export const ThemeProvider = ({ children }: any) => {
     getWorkspaceThemeId,
     setWorkspaceThemeId,
     wsId,
-    previewThemeState?.id,
-    previewThemeState?.name,
     startThemePreview,
     stopThemePreview,
     importTheme,

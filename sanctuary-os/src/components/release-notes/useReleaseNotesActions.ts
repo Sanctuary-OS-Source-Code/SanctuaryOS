@@ -125,6 +125,84 @@ export function useReleaseNotesActions({
       );
   };
 
+  const buildReleasePostFromLocalMd = (
+    channel: "stable" | "dev",
+    rawMd: string
+  ): KeepersReleasePostRecord => {
+    const base = channel === "dev" ? workingDevPost : workingPublicPost;
+    const parsed = parseSeedCommunityBlog(rawMd);
+    return {
+      ...base,
+      title: parsed.mainTitle || base.title,
+      summary: parsed.summary || base.summary,
+      version: (parsed.version || base.version).replace(/^v/i, "").trim(),
+      releaseDate: parsed.releaseDate || base.releaseDate,
+      platform: parsed.platform || base.platform,
+      body: (parsed.cleanBody || rawMd).trim(),
+    };
+  };
+
+  const handlePushLocalChannelMdLive = async (
+    channel: "stable" | "dev",
+    e?: React.MouseEvent
+  ) => {
+    if (e) e.stopPropagation();
+    const postSlot = localMdBySlot[`${channel}:post` as ReleaseDocSlotKey];
+    const clSlot = localMdBySlot[`${channel}:changelog` as ReleaseDocSlotKey];
+
+    const nextPost =
+      postSlot?.hasLocalChanges && postSlot.localContent.trim()
+        ? buildReleasePostFromLocalMd(channel, postSlot.localContent)
+        : channel === "dev"
+          ? workingDevPost
+          : workingPublicPost;
+
+    const nextCl =
+      clSlot?.hasLocalChanges && clSlot.localContent.trim()
+        ? clSlot.localContent.trim()
+        : channel === "dev"
+          ? workingDevChangelog
+          : workingStableChangelog;
+
+    if (channel === "dev") {
+      setWorkingDevPost(nextPost);
+      setWorkingDevChangelog(nextCl);
+    } else {
+      setWorkingPublicPost(nextPost);
+      setWorkingStableChangelog(nextCl);
+    }
+
+    const postDraftKey = getScopedReleaseDraftKey(channel, "post");
+    const clDraftKey = getScopedReleaseDraftKey(channel, "changelog");
+    setWayfinderDrafts((prev: any) => {
+      const next = { ...prev };
+      delete next[postDraftKey];
+      delete next[clDraftKey];
+      return next;
+    });
+
+    await handlePublishChannel(channel, undefined, nextPost, nextCl);
+
+    if (editorChannel === channel) {
+      if (editorDocType === "changelog") {
+        setDraftBody(nextCl);
+      } else {
+        setDraftTitle(nextPost.title);
+        setDraftSummary(nextPost.summary);
+        setDraftVersion(nextPost.version);
+        setDraftReleaseDate(nextPost.releaseDate);
+        setDraftPlatform(nextPost.platform);
+        setDraftBody(nextPost.body);
+      }
+      setEditorSyncSeq((n: any) => n + 1);
+      setIsDirty(false);
+    }
+  };
+
+  const handlePushLocalReleaseMdLive = async () => {
+    await handlePushLocalChannelMdLive(editorChannel);
+  };
+
   const handleLoadLatestReleaseFromHub = async () => {
     const draftKey = getScopedReleaseDraftKey(editorChannel, editorDocType);
     setWayfinderDrafts((prev: any) => {
@@ -1086,6 +1164,8 @@ export function useReleaseNotesActions({
 
   return {
     handleImportLocalReleaseMd,
+    handlePushLocalReleaseMdLive,
+    handlePushLocalChannelMdLive,
     handleLoadLatestReleaseFromHub,
     handleLinkAsset,
     handlePublishChannel,

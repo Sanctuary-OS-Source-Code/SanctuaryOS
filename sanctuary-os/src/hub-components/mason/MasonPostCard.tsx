@@ -36,14 +36,11 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
 
   const { content, description, imageUrl, parsedAudience } = parsePostContent(post);
   const isNew = new Date(post.created_at).getTime() > Date.now() - 86400000;
-  const hashtags = (content.match(/#[a-zA-Z0-9_]+/g) || []).slice(0, 3);
 
-  const masonCommentDrafts = useStore(state => state.masonCommentDrafts);
   const showCommLinkImages = useStore(state => state.showCommLinkImages);
   const dateFormat = useStore(state => state.dateFormat);
   const formattedDate = formatSanctuaryDate(post.created_at, dateFormat);
-  const hasUnsavedReply = !!masonCommentDrafts[post.id];
-  const hasUnsaved = Boolean(hasUnsavedEdits || hasUnsavedReply);
+  const hasUnsaved = Boolean(hasUnsavedEdits);
   const rawIsPinned = post.is_pinned === true || post.is_pinned === 'true';
   const isPinned = !hidePinBadge && rawIsPinned;
   const hasPoll = Boolean(post.poll_data?.question);
@@ -143,84 +140,41 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
     };
   })();
 
-  const badgeNodes = [
-    post.category ? (
-      <span key="category" className={VAULT_CHIP_CLASS}>
-        <span className={`material-symbols-outlined !text-[12px] ${isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}`}>
-          {isAlert ? t("icon_warning", "warning") : t("icon_category", "category")}
-        </span>
-        <span>{post.category}</span>
-      </span>
-    ) : null,
-    (post.target_audience || parsedAudience) ? (() => {
-      const rawAudiences = String(post.target_audience || parsedAudience || "")
-        .split(",")
-        .map((s) => {
-          const trimmed = s.trim();
-          return trimmed.toLowerCase() === "senior architects"
-            ? t("role_oversight", "Oversight")
-            : trimmed;
-        })
-        .filter(Boolean);
-      const lowerSet = new Set(rawAudiences.map((a) => a.toLowerCase()));
-      const hasAllRoles =
-        lowerSet.has("citizens") &&
-        lowerSet.has("masons") &&
-        (lowerSet.has("oversight") || lowerSet.has("senior architects")) &&
-        lowerSet.has("wayfinders");
-      const isGlobalAudience =
-        rawAudiences.length === 0 ||
-        hasAllRoles ||
-        isAllBroadcastWayfindersSelected(post.target_audience || parsedAudience, knownSpokeNames) ||
-        rawAudiences.some((a) =>
-          /^(all(\s+communities|\s+citizens|\s+roles|\s+users)?|global|public|everyone)$/i.test(a)
-        );
-      return (
-        <span key="audience" className={`${VAULT_CHIP_CLASS} relative group/aud`}>
-          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-            {isGlobalAudience ? t("icon_public", "public") : t("icon_groups", "groups")}
-          </span>
-          <span>
-            {isGlobalAudience
-              ? t("audience_global", "Global")
-              : t("audience_targeted", "Targeted Audience")}
-          </span>
-          {!isGlobalAudience && rawAudiences.length > 0 && (
-            <HoverTooltip
-              title={t("wf_target_audience", "Target Audience")}
-              subtitle={rawAudiences.join(" • ")}
-              icon={t("icon_groups", "groups")}
-              delay={120}
-            />
-          )}
-        </span>
+  const audienceSummaryLabel = (() => {
+    if (!(post.target_audience || parsedAudience)) return "";
+    const rawAudiences = String(post.target_audience || parsedAudience || "")
+      .split(",")
+      .map((s) => {
+        const trimmed = s.trim();
+        return trimmed.toLowerCase() === "senior architects"
+          ? t("role_oversight", "Oversight")
+          : trimmed;
+      })
+      .filter(Boolean);
+    const lowerSet = new Set(rawAudiences.map((a) => a.toLowerCase()));
+    const hasAllRoles =
+      lowerSet.has("citizens") &&
+      lowerSet.has("masons") &&
+      (lowerSet.has("oversight") || lowerSet.has("senior architects")) &&
+      lowerSet.has("wayfinders");
+    const isGlobalAudience =
+      rawAudiences.length === 0 ||
+      hasAllRoles ||
+      isAllBroadcastWayfindersSelected(post.target_audience || parsedAudience, knownSpokeNames) ||
+      rawAudiences.some((a) =>
+        /^(all(\s+communities|\s+citizens|\s+roles|\s+users)?|global|public|everyone)$/i.test(a)
       );
-    })() : null,
-    isPinned && topOverlayMeta.key !== 'pinned' && topOverlayMeta.key !== 'urgent' ? (
-      <span key="pinned" className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">{t("icon_keep", "keep")}</span>
-        <span>{t("pinned", "Pinned")}</span>
-      </span>
-    ) : null,
-    hasPoll && topOverlayMeta.key !== 'poll' ? (
-      <span key="poll" className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">{t("icon_poll", "poll")}</span>
-        <span>{t("poll_badge_active", "Poll")}</span>
-      </span>
-    ) : null,
-    hasUnsaved && topOverlayMeta.key !== 'unsaved' ? (
-      <span key="unsaved" className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">{t("icon_edit_note", "edit_note")}</span>
-        <span>{t("unsaved", "Unsaved")}</span>
-      </span>
-    ) : null,
-    ...hashtags.map((tag: string) => (
-      <span key={tag} className={VAULT_CHIP_CLASS}>
-        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">{t("icon_tag", "tag")}</span>
-        <span className="text-[var(--subtext)]">{tag.replace(/^#/, "")}</span>
-      </span>
-    )),
-  ].filter(Boolean);
+    return isGlobalAudience
+      ? t("audience_global", "Global")
+      : t("audience_targeted", "Targeted Audience");
+  })();
+
+  const inlineMetaSuffix = [
+    post.category ? String(post.category).trim() : "",
+    audienceSummaryLabel,
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
   const footer = (
     <div className="flex items-center justify-between flex-wrap gap-y-3 w-full">
@@ -238,14 +192,6 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
           <HoverTooltip
             title={t("ui_likes", "Likes")}
             icon={t("icon_favorite", "favorite")}
-            delay={120}
-          />
-        </span>
-        <span className="relative flex items-center gap-1.5 hover:text-[var(--text)] cursor-pointer">
-          <span className="material-symbols-outlined !text-[16px]">{t("icon_chat", "chat")}</span> {(post.comments?.[0]?.count || 0).toLocaleString()}
-          <HoverTooltip
-            title={t("ui.replies", "Replies")}
-            icon={t("icon_chat", "chat")}
             delay={120}
           />
         </span>
@@ -268,31 +214,38 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
       title={td ? td(post.title || "") : post.title}
       subtitle={
         canOpenProfile ? (
-          <span
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenMasonProfile(post.mason_id);
-            }}
-            className="relative inline-flex items-center gap-1 hover:text-[var(--accent)] transition-colors cursor-pointer"
-          >
-            <span>{`${t("by_author", "By")} ${authorName}`}</span>
-            <HoverTooltip
-              title={t("btn_view_profile", "View Profile")}
-              subtitle={authorName}
-              icon={t("icon_person", "person")}
-              delay={120}
-            />
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMasonProfile(post.mason_id);
+              }}
+              className="relative inline-flex items-center gap-1 hover:text-[var(--accent)] transition-colors cursor-pointer"
+            >
+              <span>{`${t("by_author", "By")} ${authorName}`}</span>
+              <HoverTooltip
+                title={t("btn_view_profile", "View Profile")}
+                subtitle={authorName}
+                icon={t("icon_person", "person")}
+                delay={120}
+              />
+            </span>
+            {inlineMetaSuffix && <span>{`• ${inlineMetaSuffix}`}</span>}
           </span>
         ) : (
-          `${t("by_author", "By")} ${authorName}`
+          [
+            `${t("by_author", "By")} ${authorName}`,
+            inlineMetaSuffix,
+          ]
+            .filter(Boolean)
+            .join(" • ")
         )
       }
       bannerTopLabel={`${t("by_author", "By")} ${authorName}`}
       bannerTopRightLabel={formattedDate}
       image={showImage ? imageUrl : undefined}
-      icon={!showImage ? t("icon_cell_tower", "cell_tower") : undefined}
+      icon={!showImage ? (isAlert ? t("icon_warning", "warning") : t("icon_cell_tower", "cell_tower")) : undefined}
       statusColor={isAlert ? 'border-[color-mix(in_srgb,var(--danger)_30%,transparent)] shadow-[0_0_20px_rgba(239,68,68,0.1)]' : undefined}
-      badges={badgeNodes.length > 0 ? <>{badgeNodes}</> : undefined}
       footer={footer}
       actions={actions}
       imageOverlay={imageOverlay}

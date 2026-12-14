@@ -1,16 +1,16 @@
 import React from 'react';
 import { useLexicon } from '../LexiconContext';
-import { getLuminance } from './ChameleonShared';
+import { getLuminance, resolveThemeThumbnailUrl } from './ChameleonShared';
 import { DEFAULT_CORE_THEMES, computeGlassOpticalVars } from '../ThemeContext';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import {
-  HoverTooltip,
   isScriptExtension,
   getExtensionRegex,
   VAULT_CHIP_CLASS,
   filterBlueprintModArtifacts,
 } from '../shared';
 import { useStore } from '../store';
+import { useTooltipStore } from '../store/tooltipStore';
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from '../shared-components/ContextMenu';
 
 export function resolveThemePreviewData(raw: any): any {
@@ -56,7 +56,191 @@ export function resolveThemePreviewData(raw: any): any {
   return inner;
 }
 
-export function DynamicThemePreviewBanner({
+const BANNER_THUMB_CACHE = new Map<string, string>();
+const BANNER_THUMB_PENDING = new Map<string, Set<(thumbUrl: string) => void>>();
+const BANNER_THUMB_QUEUE: string[] = [];
+let bannerThumbQueueTimer = 0;
+let bannerThumbWorkerBusy = false;
+
+function pumpBannerThumbQueue() {
+  if (bannerThumbWorkerBusy || BANNER_THUMB_QUEUE.length === 0) return;
+  const nextUrl = BANNER_THUMB_QUEUE.shift();
+  if (!nextUrl) return;
+  const listeners = BANNER_THUMB_PENDING.get(nextUrl);
+  if (!listeners || listeners.size === 0) {
+    if (BANNER_THUMB_QUEUE.length > 0) {
+      bannerThumbQueueTimer = window.setTimeout(pumpBannerThumbQueue, 32);
+    }
+    return;
+  }
+
+  bannerThumbWorkerBusy = true;
+  const finish = (finalUrl: string) => {
+    BANNER_THUMB_CACHE.set(nextUrl, finalUrl);
+    const activeListeners = BANNER_THUMB_PENDING.get(nextUrl);
+    if (activeListeners) {
+      activeListeners.forEach((cb) => cb(finalUrl));
+      BANNER_THUMB_PENDING.delete(nextUrl);
+    }
+    bannerThumbWorkerBusy = false;
+    if (BANNER_THUMB_QUEUE.length > 0) {
+      bannerThumbQueueTimer = window.setTimeout(pumpBannerThumbQueue, 24);
+    }
+  };
+
+  const encodeSourceToThumb = (source: CanvasImageSource, nw: number, nh: number) => {
+    try {
+      if (nw > 420 || nh > 220) {
+        const tw = 384;
+        const th = 216;
+        const canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const srcAspect = nw / Math.max(1, nh);
+          const dstAspect = tw / th;
+          let sx = 0;
+          let sy = 0;
+          let sw = nw;
+          let sh = nh;
+          if (srcAspect > dstAspect) {
+            sw = nh * dstAspect;
+            sx = (nw - sw) * 0.5;
+          } else {
+            sh = nw / dstAspect;
+            sy = (nh - sh) * 0.5;
+          }
+          ctx.drawImage(source, sx, sy, sw, sh, 0, 0, tw, th);
+          if ('close' in source && typeof (source as ImageBitmap).close === 'function') {
+            (source as ImageBitmap).close();
+          }
+          if (typeof canvas.toBlob === 'function') {
+            canvas.toBlob(
+              (blob) => {
+                if (blob) {
+                  finish(URL.createObjectURL(blob));
+                } else {
+                  finish(nextUrl);
+                }
+              },
+              'image/jpeg',
+              0.84
+            );
+            return;
+          }
+        }
+      }
+    } catch {
+      // Cross-origin or unsupported canvas readback: keep raw URL cached
+    }
+    if ('close' in source && typeof (source as ImageBitmap).close === 'function') {
+      (source as ImageBitmap).close();
+    }
+    finish(nextUrl);
+  };
+
+  // Prefer worker-thread createImageBitmap decoding for blob:/data:/https: custom wallpapers so 4K custom PNGs never decode on the main thread
+  if (
+    typeof createImageBitmap === 'function' &&
+    (nextUrl.startsWith('blob:') || nextUrl.startsWith('data:') || nextUrl.startsWith('https://'))
+  ) {
+    fetch(nextUrl)
+      .then((r) => r.blob())
+      .then((b) => createImageBitmap(b))
+      .then((bmp) => encodeSourceToThumb(bmp, bmp.width || 0, bmp.height || 0))
+      .catch(() => {
+        finish(nextUrl);
+      });
+    return;
+  }
+
+  const img = new Image();
+  if (/^https?:\/\//i.test(nextUrl)) {
+    img.crossOrigin = 'anonymous';
+  }
+  img.decoding = 'async';
+  img.onload = () => encodeSourceToThumb(img, img.naturalWidth || 0, img.naturalHeight || 0);
+  img.onerror = () => {
+    BANNER_THUMB_PENDING.delete(nextUrl);
+    bannerThumbWorkerBusy = false;
+    if (BANNER_THUMB_QUEUE.length > 0) {
+      bannerThumbQueueTimer = window.setTimeout(pumpBannerThumbQueue, 16);
+    }
+  };
+  img.src = nextUrl;
+}
+
+function scheduleBannerThumbWork() {
+  if (bannerThumbQueueTimer) return;
+  bannerThumbQueueTimer = window.setTimeout(() => {
+    bannerThumbQueueTimer = 0;
+    pumpBannerThumbQueue();
+  }, 16);
+}
+
+function useCachedBannerThumb(rawUrl: string | null | undefined, expanded: boolean): string | null {
+  const mappedUrl = React.useMemo(() => {
+    if (!rawUrl || typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+    const trimmed = rawUrl.trim();
+    return expanded ? trimmed : resolveThemeThumbnailUrl(trimmed);
+  }, [rawUrl, expanded]);
+
+  const isPrebuiltThumb = Boolean(mappedUrl && mappedUrl.startsWith('/themes/thumbs/'));
+  const needsDownscale = Boolean(mappedUrl && !expanded && !isPrebuiltThumb);
+
+  const [resolvedUrl, setResolvedUrl] = React.useState<string | null>(() => {
+    if (!mappedUrl) return null;
+    if (!needsDownscale) return mappedUrl;
+    // Never mount raw multi-MB 4K custom wallpapers inside a 320x128 card while awaiting the worker thumbnail
+    return BANNER_THUMB_CACHE.get(mappedUrl) || null;
+  });
+
+  React.useEffect(() => {
+    if (!mappedUrl) {
+      setResolvedUrl(null);
+      return;
+    }
+    if (!needsDownscale) {
+      setResolvedUrl(mappedUrl);
+      return;
+    }
+    const cached = BANNER_THUMB_CACHE.get(mappedUrl);
+    if (cached) {
+      setResolvedUrl(cached);
+      return;
+    }
+    setResolvedUrl(null);
+
+    let cancelled = false;
+    const onReady = (thumb: string) => {
+      if (!cancelled) setResolvedUrl(thumb);
+    };
+
+    const existingListeners = BANNER_THUMB_PENDING.get(mappedUrl);
+    if (existingListeners) {
+      existingListeners.add(onReady);
+      return () => {
+        cancelled = true;
+        existingListeners.delete(onReady);
+      };
+    }
+
+    const listeners = new Set<(thumbUrl: string) => void>([onReady]);
+    BANNER_THUMB_PENDING.set(mappedUrl, listeners);
+    BANNER_THUMB_QUEUE.push(mappedUrl);
+    scheduleBannerThumbWork();
+
+    return () => {
+      cancelled = true;
+      listeners.delete(onReady);
+    };
+  }, [mappedUrl, needsDownscale]);
+
+  return needsDownscale ? resolvedUrl : mappedUrl;
+}
+
+export const DynamicThemePreviewBanner = React.memo(function DynamicThemePreviewBanner({
   data: rawData,
   heightClass = 'h-32',
   insetTopClass = 'top-11',
@@ -70,8 +254,8 @@ export function DynamicThemePreviewBanner({
   children?: React.ReactNode;
 }) {
   const { t } = useLexicon();
-  const data = resolveThemePreviewData(rawData);
-  const opticalVars = computeGlassOpticalVars(data);
+  const data = React.useMemo(() => resolveThemePreviewData(rawData), [rawData]);
+  const opticalVars = React.useMemo(() => computeGlassOpticalVars(data), [data]);
 
   const bgHex = data?.bg && data.bg !== 'transparent' ? data.bg : '#060b14';
   const sidebartextHex = data?.sidebartext || data?.text || '#f8fafc';
@@ -109,11 +293,17 @@ export function DynamicThemePreviewBanner({
             ? data.image_url
             : null;
 
+  const [useRawFallback, setUseRawFallback] = React.useState(false);
   const [imgFailed, setImgFailed] = React.useState(false);
   React.useEffect(() => {
+    setUseRawFallback(false);
     setImgFailed(false);
   }, [rawBgImageUrl]);
-  const bgImageUrl = imgFailed ? null : rawBgImageUrl;
+  const thumbBgImageUrl = useCachedBannerThumb(
+    imgFailed ? null : rawBgImageUrl,
+    expanded || useRawFallback
+  );
+  const bgImageUrl = imgFailed ? null : thumbBgImageUrl;
 
   const hasOrbs =
     Boolean(data?.ambientOrb) ||
@@ -131,31 +321,45 @@ export function DynamicThemePreviewBanner({
         ? `radial-gradient(circle at 82% 18%, ${accentHex}42 0%, transparent 58%), radial-gradient(circle at 18% 88%, ${successHex}28 0%, transparent 55%)`
         : 'none';
 
-  const miniPanelStyle: React.CSSProperties = {
-    backgroundColor: opticalVars['--glass-base-fill'],
-    backgroundImage: `${opticalVars['--glass-meniscus-top']}, ${opticalVars['--glass-sheen']}`,
-    borderTop: `1px solid ${opticalVars['--glass-border-top']}`,
-    borderLeft: `1px solid ${opticalVars['--glass-border-left']}`,
-    borderRight: `1px solid ${opticalVars['--glass-border-right']}`,
-    borderBottom: `1px solid ${opticalVars['--glass-border-bottom']}`,
-    boxShadow: `${opticalVars['--glass-inset-highlight']}, 0 6px 16px rgba(0,0,0,0.22)`,
-    borderRadius: `calc(${radiusVal} * 0.52)`,
-  };
+  // Use uniform 1px borders + flat glass fills when !expanded so Chromium/Skia uses its 10x faster hardware drawRRect primitive instead of 4-quadrant border clip tessellation & Gaussian blur shadows across hundreds of inner tiles
+  const miniPanelStyle: React.CSSProperties = expanded
+    ? {
+        backgroundColor: opticalVars['--glass-base-fill'],
+        backgroundImage: `${opticalVars['--glass-meniscus-top']}, ${opticalVars['--glass-sheen']}`,
+        borderTop: `1px solid ${opticalVars['--glass-border-top']}`,
+        borderLeft: `1px solid ${opticalVars['--glass-border-left']}`,
+        borderRight: `1px solid ${opticalVars['--glass-border-right']}`,
+        borderBottom: `1px solid ${opticalVars['--glass-border-bottom']}`,
+        boxShadow: `${opticalVars['--glass-inset-highlight']}, 0 6px 16px rgba(0,0,0,0.22)`,
+        borderRadius: `calc(${radiusVal} * 0.52)`,
+      }
+    : {
+        backgroundColor: opticalVars['--glass-base-fill'],
+        border: `1px solid ${opticalVars['--glass-border-top']}`,
+        borderRadius: `calc(${radiusVal} * 0.52)`,
+      };
 
-  const miniSurfaceStyle: React.CSSProperties = {
-    backgroundColor: opticalVars['--glass-card-icon-bg'],
-    borderTop: `1px solid ${opticalVars['--glass-border-top']}`,
-    borderLeft: `1px solid ${opticalVars['--glass-border-left']}`,
-    borderRight: `1px solid ${opticalVars['--glass-surface-border']}`,
-    borderBottom: `1px solid ${opticalVars['--glass-surface-border']}`,
-    boxShadow: opticalVars['--glass-surface-inset-highlight'],
-    borderRadius: `calc(${radiusVal} * 0.36)`,
-  };
+  const miniSurfaceStyle: React.CSSProperties = expanded
+    ? {
+        backgroundColor: opticalVars['--glass-card-icon-bg'],
+        borderTop: `1px solid ${opticalVars['--glass-border-top']}`,
+        borderLeft: `1px solid ${opticalVars['--glass-border-left']}`,
+        borderRight: `1px solid ${opticalVars['--glass-surface-border']}`,
+        borderBottom: `1px solid ${opticalVars['--glass-surface-border']}`,
+        boxShadow: opticalVars['--glass-surface-inset-highlight'],
+        borderRadius: `calc(${radiusVal} * 0.36)`,
+      }
+    : {
+        backgroundColor: opticalVars['--glass-card-icon-bg'],
+        border: `1px solid ${opticalVars['--glass-surface-border']}`,
+        borderRadius: `calc(${radiusVal} * 0.36)`,
+      };
 
   return (
     <div
       className={`w-full ${heightClass} relative overflow-hidden select-none`}
       style={{
+        contain: 'layout paint',
         backgroundColor: isPassthrough ? 'rgba(6, 11, 20, 0.32)' : bgHex,
         backgroundImage: bgGradient,
         ...(isPassthrough
@@ -171,9 +375,15 @@ export function DynamicThemePreviewBanner({
         <img
           src={bgImageUrl}
           alt=""
-          onError={() => setImgFailed(true)}
+          draggable={false}
+          onError={() => {
+            if (!useRawFallback && bgImageUrl !== rawBgImageUrl && rawBgImageUrl) {
+              setUseRawFallback(true);
+            } else {
+              setImgFailed(true);
+            }
+          }}
           className="absolute inset-0 w-full h-full object-cover object-center"
-          loading="lazy"
           decoding="async"
         />
       )}
@@ -195,7 +405,7 @@ export function DynamicThemePreviewBanner({
         >
           {/* Mini Floating Public Sidebar */}
           <div
-            className={`${expanded ? 'w-16' : 'w-14'} h-full flex flex-col justify-between p-1.5 backdrop-blur-md shrink-0`}
+            className={`${expanded ? 'w-16' : 'w-14'} h-full flex flex-col justify-between p-1.5 shrink-0`}
             style={{
               ...miniPanelStyle,
               backgroundColor: opticalVars['--glass-sidebar-bg'],
@@ -207,12 +417,19 @@ export function DynamicThemePreviewBanner({
                 className="w-full h-3.5 px-1 flex items-center gap-1"
                 style={miniSurfaceStyle}
               >
-                <span
-                  className="material-symbols-outlined !text-[8px] leading-none shrink-0"
-                  style={{ color: accentHex }}
-                >
-                  {t('icon_shield', 'shield')}
-                </span>
+                {expanded ? (
+                  <span
+                    className="material-symbols-outlined !text-[8px] leading-none shrink-0"
+                    style={{ color: accentHex }}
+                  >
+                    {t('icon_shield', 'shield')}
+                  </span>
+                ) : (
+                  <span
+                    className="w-1.5 h-1.5 rounded-sm shrink-0"
+                    style={{ backgroundColor: accentHex }}
+                  />
+                )}
                 <div
                   className="w-6 h-1 rounded-full opacity-90"
                   style={{ backgroundColor: sidebartextHex }}
@@ -221,44 +438,71 @@ export function DynamicThemePreviewBanner({
               {/* Active Public Nav Item: Command Center */}
               <div
                 className="w-full h-3.5 px-1 flex items-center gap-1"
-                style={{
-                  backgroundColor: opticalVars['--glass-nav-active-bg'],
-                  backgroundImage: opticalVars['--glass-nav-active-sheen'],
-                  borderTop: `1px solid ${opticalVars['--glass-nav-active-border-top']}`,
-                  borderLeft: `1px solid ${opticalVars['--glass-nav-active-border-left']}`,
-                  borderRight: `1px solid ${opticalVars['--glass-nav-active-border-right']}`,
-                  borderBottom: `1px solid ${opticalVars['--glass-nav-active-border-bottom']}`,
-                  boxShadow: opticalVars['--glass-nav-active-shadow'],
-                  borderRadius: `calc(${radiusVal} * 0.34)`,
-                }}
+                style={
+                  expanded
+                    ? {
+                        backgroundColor: opticalVars['--glass-nav-active-bg'],
+                        backgroundImage: opticalVars['--glass-nav-active-sheen'],
+                        borderTop: `1px solid ${opticalVars['--glass-nav-active-border-top']}`,
+                        borderLeft: `1px solid ${opticalVars['--glass-nav-active-border-left']}`,
+                        borderRight: `1px solid ${opticalVars['--glass-nav-active-border-right']}`,
+                        borderBottom: `1px solid ${opticalVars['--glass-nav-active-border-bottom']}`,
+                        boxShadow: opticalVars['--glass-nav-active-shadow'],
+                        borderRadius: `calc(${radiusVal} * 0.34)`,
+                      }
+                    : {
+                        backgroundColor: opticalVars['--glass-nav-active-bg'],
+                        border: `1px solid ${opticalVars['--glass-nav-active-border-top']}`,
+                        borderRadius: `calc(${radiusVal} * 0.34)`,
+                      }
+                }
               >
-                <span
-                  className="material-symbols-outlined !text-[8px] leading-none shrink-0"
-                  style={{ color: accentHex }}
-                >
-                  {t('icon_desktop_windows', 'desktop_windows')}
-                </span>
+                {expanded ? (
+                  <span
+                    className="material-symbols-outlined !text-[8px] leading-none shrink-0"
+                    style={{ color: accentHex }}
+                  >
+                    {t('icon_desktop_windows', 'desktop_windows')}
+                  </span>
+                ) : (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: accentHex }}
+                  />
+                )}
                 <div
                   className="w-6 h-1 rounded-full opacity-95"
                   style={{ backgroundColor: sidebartextHex }}
                 />
               </div>
               {/* Inactive Public Nav Items: Your Vault, The Nexus, Blueprints */}
-              {[
-                { icon: t('icon_account_balance', 'account_balance'), w: 'w-5', op: 'opacity-70' },
-                { icon: t('icon_hub', 'hub'), w: 'w-4', op: 'opacity-60' },
-                { icon: t('icon_map', 'map'), w: 'w-5', op: 'opacity-50' },
-                ...(expanded
-                  ? [{ icon: t('icon_podcasts', 'podcasts'), w: 'w-4', op: 'opacity-45' }]
-                  : []),
-              ].map((nav, nIdx) => (
+              {(expanded
+                ? [
+                    { icon: t('icon_account_balance', 'account_balance'), w: 'w-5', op: 'opacity-70' },
+                    { icon: t('icon_hub', 'hub'), w: 'w-4', op: 'opacity-60' },
+                    { icon: t('icon_map', 'map'), w: 'w-5', op: 'opacity-50' },
+                    { icon: t('icon_podcasts', 'podcasts'), w: 'w-4', op: 'opacity-45' },
+                  ]
+                : [
+                    { icon: '', w: 'w-5', op: 'opacity-70' },
+                    { icon: '', w: 'w-4', op: 'opacity-60' },
+                    { icon: '', w: 'w-5', op: 'opacity-50' },
+                  ]
+              ).map((nav, nIdx) => (
                 <div key={nIdx} className={`px-1 flex items-center gap-1 ${nav.op}`}>
-                  <span
-                    className="material-symbols-outlined !text-[7px] leading-none shrink-0"
-                    style={{ color: sidebartextHex }}
-                  >
-                    {nav.icon}
-                  </span>
+                  {expanded ? (
+                    <span
+                      className="material-symbols-outlined !text-[7px] leading-none shrink-0"
+                      style={{ color: sidebartextHex }}
+                    >
+                      {nav.icon}
+                    </span>
+                  ) : (
+                    <span
+                      className="w-1 h-1 rounded-full shrink-0 opacity-80"
+                      style={{ backgroundColor: sidebartextHex }}
+                    />
+                  )}
                   <div
                     className={`${nav.w} h-1 rounded-full`}
                     style={{ backgroundColor: subtextHex }}
@@ -268,18 +512,25 @@ export function DynamicThemePreviewBanner({
             </div>
             {/* Quick Launch Footer */}
             <div
-              className="w-full h-3.5 flex items-center justify-center gap-0.5"
+              className="w-full h-3.5 flex items-center justify-center gap-1"
               style={{
                 ...miniSurfaceStyle,
                 borderColor: `${successHex}55`,
               }}
             >
-              <span
-                className="material-symbols-outlined !text-[7px] leading-none"
-                style={{ color: successHex }}
-              >
-                {t('icon_rocket_launch', 'rocket_launch')}
-              </span>
+              {expanded ? (
+                <span
+                  className="material-symbols-outlined !text-[7px] leading-none"
+                  style={{ color: successHex }}
+                >
+                  {t('icon_rocket_launch', 'rocket_launch')}
+                </span>
+              ) : (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: successHex }}
+                />
+              )}
               <div
                 className="w-5 h-0.5 rounded-full opacity-90"
                 style={{ backgroundColor: successHex }}
@@ -293,7 +544,7 @@ export function DynamicThemePreviewBanner({
             {expanded && (
               <div className="flex items-center justify-between gap-2 shrink-0">
                 <div
-                  className="px-2 py-1 flex items-center gap-1.5 backdrop-blur-md"
+                  className="px-2 py-1 flex items-center gap-1.5"
                   style={miniPanelStyle}
                 >
                   <div
@@ -320,7 +571,7 @@ export function DynamicThemePreviewBanner({
                 </div>
 
                 <div
-                  className="px-2 py-1 flex items-center gap-1.5 backdrop-blur-md"
+                  className="px-2 py-1 flex items-center gap-1.5"
                   style={miniPanelStyle}
                 >
                   <span
@@ -346,25 +597,32 @@ export function DynamicThemePreviewBanner({
             {/* Mini Public 3-Tile StatTileCarousel Row */}
             <div className="grid grid-cols-3 gap-1.5 shrink-0">
               {[
-                { icon: t('icon_verified', 'verified'), color: successHex, w: 'w-3.5' },
-                { icon: t('icon_account_balance', 'account_balance'), color: textHex, w: 'w-5' },
-                { icon: t('icon_hub', 'hub'), color: accentHex, w: 'w-4' },
+                { icon: expanded ? t('icon_verified', 'verified') : '', color: successHex, w: 'w-3.5' },
+                { icon: expanded ? t('icon_account_balance', 'account_balance') : '', color: textHex, w: 'w-5' },
+                { icon: expanded ? t('icon_hub', 'hub') : '', color: accentHex, w: 'w-4' },
               ].map((tile, tIdx) => (
                 <div
                   key={tIdx}
-                  className="px-1.5 py-1 flex items-center gap-1.5 backdrop-blur-md min-w-0"
+                  className="px-1.5 py-1 flex items-center gap-1.5 min-w-0"
                   style={miniPanelStyle}
                 >
                   <div
                     className="w-3.5 h-3.5 flex items-center justify-center shrink-0"
                     style={miniSurfaceStyle}
                   >
-                    <span
-                      className="material-symbols-outlined !text-[8px] leading-none"
-                      style={{ color: tile.color }}
-                    >
-                      {tile.icon}
-                    </span>
+                    {expanded ? (
+                      <span
+                        className="material-symbols-outlined !text-[8px] leading-none"
+                        style={{ color: tile.color }}
+                      >
+                        {tile.icon}
+                      </span>
+                    ) : (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: tile.color }}
+                      />
+                    )}
                   </div>
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <div
@@ -384,13 +642,13 @@ export function DynamicThemePreviewBanner({
             <div className="flex-1 grid grid-cols-2 gap-1.5 min-h-0">
               {[
                 {
-                  icon: t('icon_extension', 'extension'),
+                  icon: expanded ? t('icon_extension', 'extension') : '',
                   statusColor: successHex,
                   titleW: 'w-10',
                   subW: 'w-6',
                 },
                 {
-                  icon: t('icon_map', 'map'),
+                  icon: expanded ? t('icon_map', 'map') : '',
                   statusColor: accentHex,
                   titleW: 'w-9',
                   subW: 'w-5',
@@ -398,7 +656,7 @@ export function DynamicThemePreviewBanner({
               ].map((card, cIdx) => (
                 <div
                   key={cIdx}
-                  className="p-1.5 flex flex-col justify-between gap-1 backdrop-blur-md min-w-0 overflow-hidden"
+                  className="p-1.5 flex flex-col justify-between gap-1 min-w-0 overflow-hidden"
                   style={miniPanelStyle}
                 >
                   <div className="flex items-start justify-between gap-1 min-w-0">
@@ -407,12 +665,19 @@ export function DynamicThemePreviewBanner({
                         className="w-4 h-4 flex items-center justify-center shrink-0"
                         style={miniSurfaceStyle}
                       >
-                        <span
-                          className="material-symbols-outlined !text-[9px] leading-none"
-                          style={{ color: accentHex }}
-                        >
-                          {card.icon}
-                        </span>
+                        {expanded ? (
+                          <span
+                            className="material-symbols-outlined !text-[9px] leading-none"
+                            style={{ color: accentHex }}
+                          >
+                            {card.icon}
+                          </span>
+                        ) : (
+                          <span
+                            className="w-1.5 h-1.5 rounded-sm"
+                            style={{ backgroundColor: accentHex }}
+                          />
+                        )}
                       </div>
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <div
@@ -454,12 +719,19 @@ export function DynamicThemePreviewBanner({
                       className="px-1.5 py-0.5 flex items-center gap-0.5"
                       style={miniSurfaceStyle}
                     >
-                      <span
-                        className="material-symbols-outlined !text-[7px] leading-none"
-                        style={{ color: accentHex }}
-                      >
-                        {t('icon_download', 'download')}
-                      </span>
+                      {expanded ? (
+                        <span
+                          className="material-symbols-outlined !text-[7px] leading-none"
+                          style={{ color: accentHex }}
+                        >
+                          {t('icon_download', 'download')}
+                        </span>
+                      ) : (
+                        <span
+                          className="w-1 h-1 rounded-full"
+                          style={{ backgroundColor: accentHex }}
+                        />
+                      )}
                       <div
                         className="w-3 h-0.5 rounded-full opacity-90"
                         style={{ backgroundColor: textHex }}
@@ -476,9 +748,9 @@ export function DynamicThemePreviewBanner({
       {children}
     </div>
   );
-}
+});
 
-export function DynamicLexiconPreviewBanner({
+export const DynamicLexiconPreviewBanner = React.memo(function DynamicLexiconPreviewBanner({
   data,
   heightClass = 'h-32',
   children,
@@ -591,7 +863,7 @@ export function DynamicLexiconPreviewBanner({
       {children}
     </div>
   );
-}
+});
 
 export const DynamicBlueprintPreviewBanner = React.memo(function DynamicBlueprintPreviewBanner({
   data,
@@ -1111,7 +1383,39 @@ export function DynamicArtifactPreviewBanner({
   );
 }
 
-export function ThemeCard({ id, data, theme, isDev = false, isFav = false, isCloud = false, isFlagged = false, flagReason = '', activeThemeId, setActiveThemeId, onClick, CORE_THEMES, handleOpenThemeEditor, toggleFavoriteTheme, handleExportTheme, setNewThemeName, setEditingThemeId, editingThemeId, newThemeName, renameTheme, confirmDelete, setConfirmDelete, deleteTheme, onDelete }: any) {
+let cardBtnTooltipTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showCardActionTooltip(
+  e: React.MouseEvent<HTMLElement>,
+  title: string,
+  variant: 'accent' | 'danger' = 'accent'
+) {
+  if (cardBtnTooltipTimer) clearTimeout(cardBtnTooltipTimer);
+  const el = e.currentTarget;
+  cardBtnTooltipTimer = setTimeout(() => {
+    cardBtnTooltipTimer = null;
+    if (!el.isConnected) return;
+    const rect = el.getBoundingClientRect();
+    useTooltipStore.getState().setTooltip({
+      title,
+      variant,
+      x: rect.left + rect.width / 2,
+      y: rect.bottom + 8,
+      align: 'center',
+      vAlign: 'bottom',
+    });
+  }, 260);
+}
+
+function hideCardActionTooltip() {
+  if (cardBtnTooltipTimer) {
+    clearTimeout(cardBtnTooltipTimer);
+    cardBtnTooltipTimer = null;
+  }
+  useTooltipStore.getState().clearTooltip();
+}
+
+export const ThemeCard = React.memo(function ThemeCard({ id, data, theme, isDev = false, isFav = false, isCloud = false, isFlagged = false, flagReason = '', isSelected, activeThemeId, setActiveThemeId, onClick, CORE_THEMES, handleOpenThemeEditor, toggleFavoriteTheme, handleExportTheme, setNewThemeName, setEditingThemeId, editingThemeId, newThemeName, renameTheme, confirmDelete, setConfirmDelete, deleteTheme, onDelete }: any) {
   const { t } = useLexicon();
   const raw = data || theme;
   if (!raw) return null;
@@ -1133,7 +1437,7 @@ export function ThemeCard({ id, data, theme, isDev = false, isFav = false, isClo
     name: parsedInner?.name || raw?.name || id,
   };
   const resolvedDelete = deleteTheme || onDelete;
-  const isActive = activeThemeId === id;
+  const isActive = typeof isSelected === "boolean" ? isSelected : activeThemeId === id;
 
   const getThemeBadge = (themeId: string, themeData: any) => {
     if (themeData.badgeKey) return t(themeData.badgeKey, "Community");
@@ -1356,56 +1660,61 @@ export function ThemeCard({ id, data, theme, isDev = false, isFav = false, isClo
                 {!isDev && toggleFavoriteTheme && (
                   <button
                     type="button"
-                    onClick={e => { e.stopPropagation(); toggleFavoriteTheme(id, e); }}
-                    className={`relative w-7 h-7 rounded-lg transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] cursor-pointer shadow-sm ${isFav ? 'text-[var(--accent)] border-[var(--accent)]' : 'text-[var(--subtext)] hover:text-[var(--text)]'}`}
+                    onMouseEnter={e => showCardActionTooltip(e, t("favorite", "Favorite"), "accent")}
+                    onMouseLeave={hideCardActionTooltip}
+                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); toggleFavoriteTheme(id, e); }}
+                    className={`relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] cursor-pointer shadow-sm ${isFav ? 'text-[var(--accent)] border-[var(--accent)]' : 'text-[var(--subtext)] hover:text-[var(--text)]'}`}
                   >
                     <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ fontVariationSettings: isFav ? "'FILL' 1" : "'FILL' 0" }}>{t("icon_star", "star")}</span>
-                    <HoverTooltip title={t("favorite", "Favorite")} variant="accent" vAlign="bottom" />
                   </button>
                 )}
                 {handleExportTheme && (
                   <button
                     type="button"
-                    onClick={e => { e.stopPropagation(); handleExportTheme(e, resolvedData, isDev); }}
-                    className="relative w-7 h-7 rounded-lg transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
+                    onMouseEnter={e => showCardActionTooltip(e, t("btn_export", "Export"), "accent")}
+                    onMouseLeave={hideCardActionTooltip}
+                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); handleExportTheme(e, resolvedData, isDev); }}
+                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
                   >
                     <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_save", "save")}</span>
-                    <HoverTooltip title={t("btn_export", "Export")} variant="accent" vAlign="bottom" />
                   </button>
                 )}
                 {(handleOpenThemeEditor || onClick) && (
                   <button
                     type="button"
+                    onMouseEnter={e => showCardActionTooltip(e, t("btn_open_theme_forge", "Open Theme Forge"), "accent")}
+                    onMouseLeave={hideCardActionTooltip}
                     onClick={e => {
+                      hideCardActionTooltip();
                       e.stopPropagation();
                       if (handleOpenThemeEditor) handleOpenThemeEditor(e, id, resolvedData);
                       else if (onClick) onClick();
                     }}
-                    className="relative w-7 h-7 rounded-lg transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] theme-text-accent cursor-pointer shadow-sm"
+                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] theme-text-accent cursor-pointer shadow-sm"
                   >
                     <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_tune", "tune")}</span>
-                    <HoverTooltip title={t("btn_open_theme_forge", "Open Theme Forge")} variant="accent" vAlign="bottom" />
                   </button>
                 )}
                 {setNewThemeName && setEditingThemeId && (
                   <button
                     type="button"
-                    onClick={e => { e.stopPropagation(); setNewThemeName(resolvedData.name); setEditingThemeId(id); }}
-                    className="relative w-7 h-7 rounded-lg transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
+                    onMouseEnter={e => showCardActionTooltip(e, t("edit", "Edit"), "accent")}
+                    onMouseLeave={hideCardActionTooltip}
+                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); setNewThemeName(resolvedData.name); setEditingThemeId(id); }}
+                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
                   >
                     <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_edit", "edit")}</span>
-                    <HoverTooltip title={t("edit", "Edit")} variant="accent" vAlign="bottom" />
                   </button>
                 )}
                 {(!CORE_THEMES || !CORE_THEMES[id]) && !isCloud && resolvedDelete && setConfirmDelete && (
                   <button
                     type="button"
-                    onClick={e => { e.stopPropagation(); if (confirmDelete === id) { resolvedDelete(id); setConfirmDelete(false); } else setConfirmDelete(id); }}
-                    onMouseLeave={() => setConfirmDelete(false)}
-                    className={`relative w-7 h-7 rounded-lg transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] cursor-pointer shadow-sm ${confirmDelete === id ? 'border-[var(--danger)] text-[var(--danger)] scale-105' : 'hover:border-[color-mix(in_srgb,var(--danger)_50%,transparent)] theme-text-danger'}`}
+                    onMouseEnter={e => showCardActionTooltip(e, t("delete", "Delete"), "danger")}
+                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); if (confirmDelete === id) { resolvedDelete(id); setConfirmDelete(false); } else setConfirmDelete(id); }}
+                    onMouseLeave={() => { hideCardActionTooltip(); setConfirmDelete(false); }}
+                    className={`relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] cursor-pointer shadow-sm ${confirmDelete === id ? 'border-[var(--danger)] text-[var(--danger)] scale-105' : 'hover:border-[color-mix(in_srgb,var(--danger)_50%,transparent)] theme-text-danger'}`}
                   >
                     <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{confirmDelete === id ? t("icon_warning", "warning") : t("icon_delete", "delete")}</span>
-                    <HoverTooltip title={t("delete", "Delete")} variant="danger" vAlign="bottom" />
                   </button>
                 )}
               </div>
@@ -1441,4 +1750,4 @@ export function ThemeCard({ id, data, theme, isDev = false, isFav = false, isClo
       ) : undefined}
     </UniversalCard>
   );
-}
+});

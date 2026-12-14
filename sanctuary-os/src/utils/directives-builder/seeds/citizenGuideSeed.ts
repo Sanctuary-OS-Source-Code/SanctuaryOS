@@ -180,7 +180,7 @@ export function buildCitizenGuideSchema(
                   title: t("dir_walk_s4_c3_name", "6-Digit Cloud Uplink (SNCXXX)"),
                   desc: t(
                     "dir_walk_s4_c3_desc",
-                    "Generates a 6-character share code (SNCXXX) or publishes your {Blueprint} to The Nexus while auto-stripping flagged Tier 1–5 hashes."
+                    "Generates a 6-character share code (SNCXXX) or publishes your {Blueprint} to The Nexus while auto-stripping flagged Tier 1–8 hashes."
                   ),
                 },
               ],
@@ -866,7 +866,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_gpp_bad", "gpp_bad"),
                   title: g("Zero-Choice Lockdown"),
                   desc: g(
-                    "If Tier 6 Malware is detected, Sanctuary isolates the file in Quarantine, locks the workspace shell, displays the exact trigger & source in the side panel, and overwrites the file with zeros upon your Secure Shred signature."
+                    "If Tier 8 Malware is detected, Sanctuary isolates the file in Quarantine, locks the workspace shell, displays the exact trigger & source in the side panel, and overwrites the file with zeros upon your Secure Shred signature."
                   ),
                 },
               ],
@@ -879,7 +879,7 @@ export function buildCitizenGuideSchema(
               title: g("Edge Pulse & Catalog Distribution"),
               footerMeta: g(".SANCTUARY.MANIFEST.JSON • CATALOG.JSON • EDGE DIRECT PUSH"),
               desc: g(
-                "Zero-server update distribution for independent {Masons} and Tier 2–5 creators (or self-hosted Tier 0)—supporting 1-click Edge Direct Push, automatic SHA-256 lineage rollover, and in-place {Vault} upgrades."
+                "Zero-server update distribution for independent {Masons} and FCL Tiers 3–6 creators (or self-hosted Tier 0)—supporting 1-click Edge Direct Push, automatic SHA-256 lineage rollover, and in-place {Vault} upgrades."
               ),
               tip: g(
                 "Use a single catalog.json URL across your entire {mod} portfolio so {Citizens} receive update pings for every {mod} from one static file."

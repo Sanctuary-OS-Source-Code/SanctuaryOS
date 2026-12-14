@@ -13,7 +13,12 @@ import {
   PanelHeaderGroup, PanelHeaderButton, LinkAssetSidePanel,
   SidePanelHeroCard, UniversalGroup
 } from "../shared";
-import { ElevatedHubLayout, HubOverviewLanding, HubOverviewSection } from "../components/layouts/ElevatedHubLayout";
+import {
+  ElevatedHubLayout,
+  HubOverviewLanding,
+  HubOverviewSection,
+  formatOverviewTabMeta,
+} from "../components/layouts/ElevatedHubLayout";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import MasonPostCard from "./mason/MasonPostCard";
 import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
@@ -563,24 +568,62 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
     );
   };
 
+  const activePosts = useMemo(() => posts.filter(p => p.is_active !== false), [posts]);
+  const inactivePosts = useMemo(() => posts.filter(p => p.is_active === false), [posts]);
+  const urgentAlertPosts = useMemo(
+    () => activePosts.filter(p => isPostPinned(p)),
+    [activePosts]
+  );
+  const activeAlertPosts = useMemo(
+    () =>
+      activePosts.filter(
+        p => isPostPinned(p) || String(p.category || "").toLowerCase().includes("alert")
+      ),
+    [activePosts]
+  );
+  const draftPostList = useMemo(() => {
+    const draftSet = new Set(draftKeysStr.split(',').filter(Boolean));
+    return posts.filter(p => draftSet.has(p.id));
+  }, [posts, draftKeysStr]);
+  const hasNewDraft = Boolean(wayfinderDrafts['new']);
+
+  const dedupedAttentionPosts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: any[] = [];
+    for (const p of [...urgentAlertPosts, ...draftPostList]) {
+      if (p?.id && !seen.has(p.id)) {
+        seen.add(p.id);
+        list.push(p);
+      }
+    }
+    return list;
+  }, [urgentAlertPosts, draftPostList]);
+
+  const overviewIssueCount = dedupedAttentionPosts.length + (hasNewDraft ? 1 : 0);
+  const overviewMeta = formatOverviewTabMeta({
+    issueCount: overviewIssueCount,
+    fallbackNumber: posts.length,
+    hasDanger: urgentAlertPosts.length > 0,
+    t,
+  });
+
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
-      icon: t("icon_dashboard", "dashboard"),
-      number: posts.length.toString(),
+      ...overviewMeta,
     },
     {
       id: "Active",
       label: t("status_active", "Active"),
       icon: t("icon_cell_tower", "cell_tower"),
-      number: posts.filter(p => p.is_active !== false).length.toString(),
+      number: activePosts.length.toString(),
     },
     {
       id: "Inactive",
       label: t("tab_inactive", "Inactive"),
       icon: t("icon_portable_wifi_off", "portable_wifi_off"),
-      number: posts.filter(p => p.is_active === false).length.toString(),
+      number: inactivePosts.length.toString(),
     }
   ];
 
@@ -590,6 +633,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
       : t("post_broadcast", "New {Dispatch}");
     return (
       <LiquidGlassAlertCard
+        key="new-dispatch-lead"
         isAlertCard={true}
         tintedBorder={true}
         icon={t("icon_add_circle", "add_circle")}
@@ -613,30 +657,110 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
   };
 
   const renderLanding = () => {
-    const activePosts = posts.filter(p => p.is_active !== false);
-    const inactivePosts = posts.filter(p => p.is_active === false);
+    const attentionCards = [
+      ...(hasNewDraft ? [renderNewDispatchLeadCard()] : []),
+      ...dedupedAttentionPosts.map(renderPostCard),
+    ].slice(0, 3);
 
     return (
-      <HubOverviewLanding>
+      <HubOverviewLanding
+        needsAttention={attentionCards}
+        needsAttentionSeverity={urgentAlertPosts.length > 0 ? "danger" : "warning"}
+        needsAttentionSubtitle={t(
+          "keepers_dispatch_attention_sub",
+          "Active urgent alerts and unsaved {dispatch} drafts requiring review."
+        )}
+        quickActions={[
+          {
+            id: "qa_new_broadcast",
+            icon: t("icon_add_circle", "add_circle"),
+            iconColorClass: "text-[var(--warning)]",
+            title: hasNewDraft
+              ? t("action_unsaved_draft", "Resume Draft")
+              : t("post_broadcast", "New {Dispatch}"),
+            subtitle: t(
+              "keepers_qa_new_broadcast_sub",
+              "Compose a system broadcast or Wayfinder directive"
+            ),
+            onClick: () => openEditor(),
+          },
+          {
+            id: "qa_active_alerts",
+            icon: t("icon_campaign", "campaign"),
+            iconColorClass: "text-[var(--danger)]",
+            isAlert: urgentAlertPosts.length > 0,
+            title: t("keepers_qa_global_alerts_title", "Active Global Alerts"),
+            subtitle: `${activeAlertPosts.length} ${t("status_active", "Active")}${
+              urgentAlertPosts.length > 0
+                ? ` • ${urgentAlertPosts.length} ${t("urgent", "Urgent")}`
+                : ""
+            }`,
+            onClick: () => {
+              setFilterCategory("Alert");
+              setFilterStatus("Active");
+            },
+          },
+          {
+            id: "qa_community_dispatches",
+            icon: t("icon_cell_tower", "cell_tower"),
+            iconColorClass: "text-[var(--accent)]",
+            title: t("keepers_qa_community_dispatches", "Community {Dispatches}"),
+            subtitle: `${activePosts.length} ${t("status_active", "Active")}`,
+            onClick: () => {
+              setFilterCategory("All");
+              setFilterStatus("Active");
+            },
+          },
+          {
+            id: "qa_inactive_archive",
+            icon: t("icon_portable_wifi_off", "portable_wifi_off"),
+            iconColorClass: "text-[var(--subtext)]",
+            title: t("keepers_qa_inactive_archive", "Inactive Archive"),
+            subtitle: `${inactivePosts.length} ${t("tab_inactive", "Inactive")}`,
+            onClick: () => {
+              setFilterCategory("All");
+              setFilterStatus("Inactive");
+            },
+          },
+        ]}
+      >
         <HubOverviewSection
           icon={t("icon_cell_tower", "cell_tower")}
           iconColorClass="text-[var(--accent)]"
           title={t("recent_active_transmissions", "Recent Active {Dispatches}")}
+          subtitle={t(
+            "dispatch_hub_desc",
+            "Broadcast system updates, alerts, and telemetry across the network."
+          )}
+          onJump={() => {
+            setFilterCategory("All");
+            setFilterStatus("Active");
+          }}
+          jumpTooltip={t("status_active", "Active")}
           isEmpty={false}
         >
           {renderNewDispatchLeadCard()}
-          {activePosts.slice(0, 3).map(renderPostCard)}
+          {activePosts.slice(0, 2).map(renderPostCard)}
         </HubOverviewSection>
 
         <HubOverviewSection
           icon={t("icon_portable_wifi_off", "portable_wifi_off")}
           iconColorClass="text-[var(--subtext)]"
           title={t("recent_inactive_transmissions", "Recent Archived {Dispatches}")}
+          subtitle={t(
+            "keepers_inactive_dispatches_sub",
+            "Retired broadcasts and historical system notices."
+          )}
+          onJump={() => {
+            setFilterCategory("All");
+            setFilterStatus("Inactive");
+          }}
+          jumpTooltip={t("tab_inactive", "Inactive")}
           isEmpty={inactivePosts.length === 0}
           emptyIcon={t("icon_feed", "feed")}
           emptyTitle={t("no_transmissions", "No {Dispatches} Found")}
         >
-          {inactivePosts.slice(0, 4).map(renderPostCard)}
+          {inactivePosts.slice(0, 3).map(renderPostCard)}
         </HubOverviewSection>
       </HubOverviewLanding>
     );
