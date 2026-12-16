@@ -45,6 +45,22 @@ import {
   SpokeInfractionDossierSidePanel,
 } from "../../side-panels/SpokeInfractionDossierSidePanel";
 import {
+  MasonApplicationCard,
+  MasonApplicationReviewSidePanel,
+} from "../../side-panels/MasonApplicationReviewSidePanel";
+import {
+  fetchSpokeMasonApplications,
+  type MasonVerificationApplication,
+} from "../../utils/masonVerificationClient";
+import {
+  fetchSpokeStaffApplicationsForReview,
+  type SpokeStaffApplication,
+} from "../../utils/spokeStaffApplicationsClient";
+import {
+  SpokeStaffApplicationCard,
+  SpokeStaffApplicationReviewSidePanel,
+} from "../../side-panels/SpokeStaffApplicationSidePanels";
+import {
   CommandScreenLayout,
   CommandScreenBody,
   CommandScreenSidebar,
@@ -187,6 +203,43 @@ export function WayfinderCommandScreen({
   const [selectedInfraction, setSelectedInfraction] =
     useState<SpokeComplianceInfraction | null>(null);
   const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const [pendingMasonApps, setPendingMasonApps] = useState<MasonVerificationApplication[]>([]);
+  const [selectedMasonApp, setSelectedMasonApp] =
+    useState<MasonVerificationApplication | null>(null);
+  const [pendingStaffApps, setPendingStaffApps] = useState<SpokeStaffApplication[]>([]);
+  const [selectedStaffApp, setSelectedStaffApp] =
+    useState<SpokeStaffApplication | null>(null);
+
+  const loadPendingMasonApps = useCallback(() => {
+    if (!userId) {
+      setPendingMasonApps([]);
+      setPendingStaffApps([]);
+      return;
+    }
+    fetchSpokeMasonApplications()
+      .then((rows) => {
+        setPendingMasonApps(rows.filter((r) => r.status === "pending"));
+      })
+      .catch(() => {});
+    fetchSpokeStaffApplicationsForReview()
+      .then((res) => {
+        setPendingStaffApps(
+          (res.applications || []).filter((r) => r.status === "pending")
+        );
+      })
+      .catch(() => {});
+  }, [userId]);
+
+  useEffect(() => {
+    loadPendingMasonApps();
+    const handler = () => loadPendingMasonApps();
+    window.addEventListener("sanctuary-mason-applications-updated", handler);
+    window.addEventListener("sanctuary-staff-applications-updated", handler);
+    return () => {
+      window.removeEventListener("sanctuary-mason-applications-updated", handler);
+      window.removeEventListener("sanctuary-staff-applications-updated", handler);
+    };
+  }, [loadPendingMasonApps]);
 
   const handleCopyKeeperTemplate = useCallback(
     (post: any) => {
@@ -589,6 +642,39 @@ export function WayfinderCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
+          {/* Pending Verified {Mason} & Staff Zero-PII Applications */}
+          {(pendingMasonApps.length > 0 || pendingStaffApps.length > 0) && (
+            <div className="flex flex-col gap-4">
+              <CommandScreenSectionHeading
+                icon={t("icon_verified_user", "verified_user")}
+                iconColorClass="text-[var(--warning)]"
+                title={t("identity_pending_all_clearances_heading", "{Mason} & Staff Applications")}
+                subtitle={t(
+                  "spoke_mason_apps_section_sub",
+                  "Incoming Zero-PII creator verification requests and unlinked {Mason} profile claims."
+                )}
+                onJump={() => setTab("identities")}
+                jumpTooltip={`${t("identities_and_masons_title", "Identity & {Masons}")} (${pendingMasonApps.length + pendingStaffApps.length})`}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+                {pendingMasonApps.slice(0, 2).map((app) => (
+                  <MasonApplicationCard
+                    key={app.id}
+                    app={app}
+                    onSelect={setSelectedMasonApp}
+                  />
+                ))}
+                {pendingStaffApps.slice(0, 3 - Math.min(2, pendingMasonApps.length)).map((app) => (
+                  <SpokeStaffApplicationCard
+                    key={app.id}
+                    app={app}
+                    onSelect={setSelectedStaffApp}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Keepers Core Global Alerts & Directives */}
           <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
@@ -1033,6 +1119,15 @@ export function WayfinderCommandScreen({
             subtitle={t("wf_keeper_support_subtitle", "Direct Escalation Channel to Sanctuary Keepers")}
             onClick={() => setIsKeeperSupportOpen(true)}
           />
+          {pendingMasonApps.length > 0 && (
+            <CommandScreenQuickLink
+              icon={t("icon_verified_user", "verified_user")}
+              title={t("spoke_tab_mason_apps", "{Mason} Applications")}
+              subtitle={`${pendingMasonApps.length} ${t("pending", "Pending")}`}
+              isAlert={true}
+              onClick={() => setSelectedMasonApp(pendingMasonApps[0])}
+            />
+          )}
           {onOpenVerifyHash && (
             <CommandScreenQuickLink
               icon={t("icon_verified_user", "verified_user")}
@@ -1202,6 +1297,26 @@ export function WayfinderCommandScreen({
         report={selectedReport}
         onCompleted={refreshWayfinderDashboard}
         onOpenFullReports={() => setTab("reports")}
+      />
+
+      <MasonApplicationReviewSidePanel
+        application={selectedMasonApp}
+        isOpen={Boolean(selectedMasonApp)}
+        onClose={() => setSelectedMasonApp(null)}
+        onReviewed={() => {
+          loadPendingMasonApps();
+          refreshWayfinderDashboard();
+        }}
+      />
+
+      <SpokeStaffApplicationReviewSidePanel
+        application={selectedStaffApp}
+        isOpen={Boolean(selectedStaffApp)}
+        onClose={() => setSelectedStaffApp(null)}
+        onReviewed={() => {
+          loadPendingMasonApps();
+          refreshWayfinderDashboard();
+        }}
       />
 
       <DmcaAllNoticesSidePanel

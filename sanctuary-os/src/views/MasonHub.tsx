@@ -11,6 +11,7 @@ import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEdit
 import { useStore } from "../store";
 import { MasonCommandScreen } from "../hub-components/command-screens/MasonCommandScreen";
 import { MasonSettingsSidePanel } from "../side-panels/MasonSettingsSidePanel";
+import { MasonVerificationApplicationSidePanel } from "../side-panels/MasonVerificationApplicationSidePanel";
 import { ElevatedPasskeyGate } from "../components/ElevatedPasskeyGate";
 import { getCachedMasonProfile, setCachedMasonProfile } from "../utils/hubCommandCache";
 
@@ -50,6 +51,7 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
   const [masonProfile, setMasonProfile] = useState<any>(initialCachedProfile ?? null);
   const [loading, setLoading] = useState(initialCachedProfile === undefined);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isApplyMasonOpen, setIsApplyMasonOpen] = useState(false);
   const [isNotepadOpen, setIsNotepadOpen] = useState(false);
   const [isSupportDeskOpen, setIsSupportDeskOpen] = useState(false);
   const [supportTicketInitialId, setSupportTicketInitialId] = useState<string | undefined>(undefined);
@@ -171,6 +173,16 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
           }
           onTitleClick={() => setMasonActiveTab("command_center")}
           hubActions={[
+            ...(!isVerifiedMason && session?.user?.id
+              ? [
+                  {
+                    id: "mason_apply_verified",
+                    icon: t("icon_verified_user", "verified_user") || "verified_user",
+                    label: t("mason_apply_cta_card_title", "Apply for Verified {Mason}"),
+                    onClick: () => setIsApplyMasonOpen(true),
+                  },
+                ]
+              : []),
             ...(isVerifiedMason ? [{
               id: "mason_view_profile",
               icon: t("icon_visibility", "visibility") || "visibility",
@@ -378,6 +390,10 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
           isOpen={isMetadataEditorOpen}
           onClose={() => setIsMetadataEditorOpen(false)}
           initialModId={metadataEditorInitialId}
+        />
+        <MasonVerificationApplicationSidePanel
+          isOpen={isApplyMasonOpen}
+          onClose={() => setIsApplyMasonOpen(false)}
         />
       </div>
     </ElevatedPasskeyGate>

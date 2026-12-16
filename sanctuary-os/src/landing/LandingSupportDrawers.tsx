@@ -976,13 +976,13 @@ export function LandingSupportDrawers({
                 <span className="text-xs font-black text-[var(--warning)] leading-snug no-text-case">
                   {t(
                     'dmca_deterrent_banner_title',
-                    'Immediate Tier 1 Soft-Hide • Full Legal Identity Forwarded to Accused {Mason}'
+                    'Immediate Tier 5 Soft-Hide • Full Legal Identity Forwarded to Accused {Mason}'
                   )}
                 </span>
                 <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
                   {t(
                     'dmca_deterrent_forwarding_body',
-                    'Sworn notices immediately soft-hide reported {Mods} at Tier 1 pending human staff audit—never automated permanent deletions. If validated, your Full Legal Name, Physical Mailing Address, and Email Address are forwarded directly to the accused {Mason} so they may contest the claim or file a § 512(g) counter-notice.'
+                    'Sworn notices immediately soft-hide reported {Mods} at Tier 5 pending human staff audit—never automated permanent deletions. If validated, your Full Legal Name, Physical Mailing Address, and Email Address are forwarded directly to the accused {Mason} so they may contest the claim or file a § 512(g) counter-notice.'
                   )}
                 </p>
                 <p className="text-[11px] text-[var(--subtext)] leading-relaxed m-0 no-text-case">
@@ -1003,14 +1003,14 @@ export function LandingSupportDrawers({
               <div className="flex flex-col gap-1.5 min-w-0 flex-1 no-text-case">
                 <span className="text-xs font-black text-[var(--accent)] leading-snug no-text-case">
                   {t(
-                    'take_it_down_tier2_privacy_banner_title',
-                    'Federal TAKE IT DOWN Act (Pub. L. 119-12) • Immediate Tier 2 Soft-Hide & Victim Privacy Shield'
+                    'take_it_down_tier6_privacy_banner_title',
+                    'Federal TAKE IT DOWN Act (Pub. L. 119-12) • Immediate Tier 6 Soft-Hide & Victim Privacy Shield'
                   )}
                 </span>
                 <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
                   {t(
-                    'take_it_down_tier2_privacy_banner_body',
-                    'Reported authentic or AI-generated non-consensual intimate depictions are immediately soft-hidden at Tier 2 and scrubbed across identical SHA-256 hashes within the mandatory 48-hour statutory window. Your identity and contact information remain sealed in Keepers Core and are never disclosed to the uploader.'
+                    'take_it_down_tier6_privacy_banner_body',
+                    'Reported authentic or AI-generated non-consensual intimate depictions are immediately soft-hidden at Tier 6 and scrubbed across identical SHA-256 hashes within the mandatory 48-hour statutory window. Your identity and contact information remain sealed in Keepers Core and are never disclosed to the uploader.'
                   )}
                 </p>
               </div>

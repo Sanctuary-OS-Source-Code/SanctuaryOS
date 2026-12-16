@@ -559,7 +559,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
         }
         const { error: flagErr } = await supabase.rpc('flag_mod_for_compliance', {
           p_mod_id: candidateModId,
-          p_tier: Math.min(5, Math.max(1, Number(flagComplianceTier || 1))),
+          p_tier: Math.min(4, Math.max(1, Number(flagComplianceTier || 1))),
           p_reason: resolutionReason || selectedReport.description || 'Escalated from Reports Console',
         });
         if (flagErr) throw flagErr;
@@ -767,14 +767,6 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
               </span>
               <span>{statusLabel}</span>
             </div>
-            {report.metadata?.is_public === false && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--warning)]">
-                  {t("icon_visibility_off", "visibility_off")}
-                </span>
-                <span>{t("reply_hidden", "Hidden")}</span>
-              </div>
-            )}
           </div>
         }
         badges={
@@ -785,32 +777,21 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
               </span>
               <span>{getAssetSubtypeLabel(report)}</span>
             </div>
-            {report.source === "blueprint" && typeof report.metadata?.mod_count === "number" && report.metadata.mod_count > 0 && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--subtext)]">
-                  {t("icon_inventory_2", "inventory_2")}
-                </span>
-                <span>
-                  {report.metadata.mod_count.toLocaleString()} {t("mods", "{Mods}")}
-                </span>
-              </div>
-            )}
-            {report.source === "nexus" && report.metadata?.version && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--subtext)]">
-                  {t("icon_sell", "sell")}
-                </span>
-                <span>v{report.metadata.version}</span>
-              </div>
-            )}
-            {report.metadata?.issue_badge_label && (
+            {(report.metadata?.diagnostic_callout || report.metadata?.issue_badge_label) ? (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--danger)]">
-                  {t("icon_gpp_bad", "gpp_bad")}
+                  {t("icon_report_problem", "report_problem")}
                 </span>
-                <span>{report.metadata.issue_badge_label}</span>
+                <span>{report.metadata.diagnostic_callout || report.metadata.issue_badge_label}</span>
               </div>
-            )}
+            ) : report.metadata?.is_public === false ? (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--warning)]">
+                  {t("icon_visibility_off", "visibility_off")}
+                </span>
+                <span>{t("reply_hidden", "Hidden")}</span>
+              </div>
+            ) : null}
           </>
         }
         footer={
@@ -821,46 +802,20 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
               </span>
               {new Date(report.created_at).toLocaleDateString()}
             </span>
-            <div className="flex items-center gap-2 shrink-0">
-              {canOpenAsset && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openAssetInspector(report);
-                  }}
-                  className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_open_in_new", "open_in_new")}
-                  </span>
-                  <span>{t("open", "Open")}</span>
-                </button>
-              )}
-              <span className="text-[var(--text)] group-hover:text-[var(--accent)] transition-all flex items-center gap-1 shrink-0">
-                {t("btn_inspect", "Inspect")} <span className="text-base leading-none">&rarr;</span>
+            <span className="text-[var(--text)] group-hover:text-[var(--accent)] transition-all flex items-center gap-1 shrink-0">
+              {t("btn_inspect", "Inspect")}
+              <span className="material-symbols-outlined !text-[14px] leading-none">
+                {t("icon_arrow_forward", "arrow_forward")}
               </span>
-            </div>
+            </span>
           </div>
         }
       >
-        <div className="flex flex-col gap-2 w-full">
-          {(report.clean_summary || report.description) && (
-            <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2">
-              {report.clean_summary || report.description}
-            </p>
-          )}
-          {report.metadata?.diagnostic_callout && (
-            <div className="w-full px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-2 min-w-0">
-              <span className="material-symbols-outlined !text-[14px] text-[var(--danger)] shrink-0">
-                {t("icon_report_problem", "report_problem")}
-              </span>
-              <span className="text-[11px] font-bold text-[var(--text)] leading-snug break-words">
-                {report.metadata.diagnostic_callout}
-              </span>
-            </div>
-          )}
-        </div>
+        {(report.clean_summary || report.description) && (
+          <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
+            {report.clean_summary || report.description}
+          </p>
+        )}
       </UniversalCard>
     );
   };
@@ -1256,7 +1211,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
                         options={[
                           { id: "dismiss", label: t("btn_dismiss_report", "Dismiss Report") },
                           { id: "remove", label: t("btn_remove_asset", "Remove {Mod}") },
-                          { id: "flag_compliance", label: t("btn_flag_compliance_pending", "Flag FCL Compliance (Tier 3–6 → Oversight)") },
+                          { id: "flag_compliance", label: t("btn_flag_compliance_pending", "Flag FCL Compliance (Tier 1–4 → Oversight)") },
                           ...(canBanAuthors
                             ? [{ id: "ban", label: t("btn_revoke_mason", "Revoke {Mason} Privileges") }]
                             : []),
@@ -1269,7 +1224,7 @@ export function NexusReportsViewer({ onOpenDossier, setStatus, hubRole }: any) {
                           <CustomComplianceDropdown
                             value={flagComplianceTier}
                             onChange={(val) => setFlagComplianceTier(val)}
-                            allowedTiers={[3, 4, 5, 6]}
+                            allowedTiers={[1, 2, 3, 4]}
                           />
                           <UniversalInput
                             label={t("target_mod_uuid", "Target {Mod} UUID")}

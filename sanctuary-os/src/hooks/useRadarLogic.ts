@@ -508,7 +508,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
 
         restrictedHashTierMap = resolvedTierMap;
         resolvedTierMap.forEach((tier, normH) => {
-          if (tier >= 1 && tier <= 5) {
+          if (tier >= 1 && tier <= 6) {
             restrictedHashesSet.add(normH);
           }
         });
@@ -519,8 +519,8 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           const rawHash = row?.dna_hash ? String(row.dna_hash).trim() : "";
           const normHash = normalizeComplianceHash(rawHash);
           const rpcTier = normHash ? restrictedHashTierMap.get(normHash) : undefined;
-          const isTValRestricted = tVal >= 1 && tVal <= 5;
-          const isRpcRestricted = typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 5;
+          const isTValRestricted = tVal >= 1 && tVal <= 6;
+          const isRpcRestricted = typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 6;
           if (isTValRestricted || isRpcRestricted) {
             const effTier = isTValRestricted ? tVal : Number(rpcTier);
             if (rawHash) restrictedHashesSet.add(rawHash);
@@ -1593,9 +1593,25 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const localOvr = JSON.parse(
         localStorage.getItem("sanctuary_local_overrides") || "{}",
       );
-      const localSts = JSON.parse(
-        localStorage.getItem(`sanctuary_${useStore.getState().activeWorkspaceId}_playsets`) || "[]",
+      const wsStorageKey = `sanctuary_${useStore.getState().activeWorkspaceId}_playsets`;
+      const rawLocalSts = JSON.parse(
+        localStorage.getItem(wsStorageKey) || "[]",
       );
+      const localSts = Array.isArray(rawLocalSts)
+        ? rawLocalSts.filter((entry: any) => {
+            if (!entry || !String(entry.id || "").startsWith("f_")) return true;
+            if (Array.isArray(entry.mods)) return true;
+            const hasName = Boolean(String(entry.name || "").trim());
+            const hasItems = Array.isArray(entry.items) && entry.items.length > 0;
+            return hasName || hasItems;
+          })
+        : [];
+      if (Array.isArray(rawLocalSts) && localSts.length !== rawLocalSts.length) {
+        try {
+          localStorage.setItem(wsStorageKey, JSON.stringify(localSts));
+        } catch {}
+        useStore.getState().setPlaySets(localSts);
+      }
       let overriddenMods = physicalMods.map((m: any) =>
         localOvr[m.hash]
           ? { ...m, ...localOvr[m.hash], isLocalOverride: true }
@@ -1607,11 +1623,13 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         if (!set || !set.id || !Array.isArray(set.items) || Array.isArray(set.mods)) return;
         const setIdStr = String(set.id);
         if (!setIdStr.startsWith("f_") && !setIdStr.startsWith("local_")) return;
+        const cleanSetName = String(set.name || "").trim();
         const setItemHashes = new Set<string>(set.items);
-        setItemHashes.forEach((h) => modToPlaysetMap.set(h, set.id));
         const setMembers = overriddenMods.filter((m: any) =>
           setItemHashes.has(m.hash),
         );
+        if (!cleanSetName && setMembers.length === 0) return;
+        setItemHashes.forEach((h) => modToPlaysetMap.set(h, set.id));
         const isSet = !!set.isCollection;
         const brokenCount = setMembers.filter((m: any) => typeof m.status === 'string' && m.status.toLowerCase().includes("broken")).length;
         const unstableCount = setMembers.filter((m: any) => typeof m.status === 'string' && m.status.toLowerCase().includes("unstable")).length;

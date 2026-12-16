@@ -47,6 +47,22 @@ import {
   handleSubmitMasonComplianceAppeal,
   notifyLinkedMasonOnComplianceChange,
 } from './complianceAppealActions.ts'
+import {
+  handleGetMyMasonApplicationState,
+  handleListSpokeMasonApplications,
+  handleReviewSpokeMasonApplication,
+  handleSubmitMasonApplication,
+  handleVerifyMasonProofUrl,
+  handleWithdrawMasonApplication,
+} from './masonVerificationActions.ts'
+import {
+  handleGetMySpokeStaffApplicationState,
+  handleListSpokeStaffApplications,
+  handleReviewSpokeStaffApplication,
+  handleSetSpokeStaffRecruitingConfig,
+  handleSubmitSpokeStaffApplication,
+  handleWithdrawSpokeStaffApplication,
+} from './spokeStaffApplicationActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import { fetchAllPaginatedRows } from './rateLimitAndAuth.ts'
 
@@ -650,11 +666,11 @@ export async function handleSpokeMutationAction(ctx: {
         })
       }
 
-      // Architects flagging FCL Tier 3-6 on mods/collections always route to Oversight Compliance as 'pending'
+      // Architects flagging FCL Tier 1-4 on mods/collections always route to Oversight Compliance as 'pending'
       if (isArchitectOnlyStaff && (cleanTable === 'mods' || cleanTable === 'collections')) {
         for (const row of rawRows) {
           if (row && typeof row === 'object' && Number(row.compliance_tier || 0) >= 1) {
-            row.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(row.compliance_tier))))
+            row.compliance_tier = Math.min(4, Math.max(1, Math.round(Number(row.compliance_tier))))
             row.status = 'pending'
           }
         }
@@ -1143,7 +1159,7 @@ export async function handleSpokeMutationAction(ctx: {
               prevTier !== nextTier ||
               (nextTier >= 1 && prevPending && !nextPending)
 
-            if (complianceChanged && nextTier !== 6) {
+            if (complianceChanged && nextTier !== 7) {
               const hubAction =
                 nextTier === 0
                   ? `Cleared Compliance Flag (Tier 0): ${savedMod.name || savedMod.id}`
@@ -1601,11 +1617,11 @@ export async function handleSpokeMutationAction(ctx: {
         callerSpokeRole === 'wayfinder' ||
         callerSpokeRole === 'admin' ||
         isFoundryTestNodeKeeper
-      const rawTier = Math.round(Number(payload?.tier || 3))
+      const rawTier = Math.round(Number(payload?.tier || 1))
       const requestedTier =
-        canApproveCompliance && (rawTier === 1 || rawTier === 2 || rawTier === 7 || rawTier === 8)
+        canApproveCompliance && (rawTier === 5 || rawTier === 6 || rawTier === 7 || rawTier === 8)
           ? rawTier
-          : Math.min(6, Math.max(3, Number.isFinite(rawTier) ? rawTier : 3))
+          : Math.min(4, Math.max(1, Number.isFinite(rawTier) ? rawTier : 1))
       const cleanReason = String(payload?.reason || '').trim().slice(0, 1000) || `Flagged Tier ${requestedTier} for Compliance Review`
 
       // Tier 7 Federal REPORT Act (18 U.S.C. § 2258A) flags route immediately through the 1-Year Forensic Preservation Vault with zero suspect tip-off
@@ -1714,9 +1730,9 @@ export async function handleSpokeMutationAction(ctx: {
         const isConfirmedActiveOrBlocked = currentTier >= 1 && !isCurrentlyPending
 
         updatedMod = existingMod
-        if (!isConfirmedActiveOrBlocked || requestedTier > currentTier || (canApproveCompliance && (requestedTier === 1 || requestedTier === 2 || requestedTier === 8))) {
+        if (!isConfirmedActiveOrBlocked || requestedTier > currentTier || (canApproveCompliance && (requestedTier === 5 || requestedTier === 6 || requestedTier === 8))) {
           const nextTier =
-            (requestedTier === 1 || requestedTier === 2 || requestedTier === 8) && canApproveCompliance
+            (requestedTier === 5 || requestedTier === 6 || requestedTier === 8) && canApproveCompliance
               ? requestedTier
               : isCurrentlyPending
                 ? Math.max(currentTier, requestedTier)
@@ -2236,6 +2252,137 @@ export async function handleSpokeMutationAction(ctx: {
     }
     case 'resolve_spoke_compliance_appeal': {
       resultData = await handleResolveSpokeComplianceAppeal({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        callerSpokeRole,
+        callerRoleScopes,
+        isFoundryTestNodeKeeper,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'get_my_mason_application_state': {
+      resultData = await handleGetMyMasonApplicationState({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        callerSpokeProfile,
+        hubUsername,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'verify_mason_proof_url': {
+      resultData = await handleVerifyMasonProofUrl({
+        payload: payload || {},
+        game,
+        v_user_id,
+      })
+      break
+    }
+    case 'submit_mason_application': {
+      resultData = await handleSubmitMasonApplication({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        callerSpokeProfile,
+        hubUsername,
+        isCallerBanned,
+        hubCloudPublishingRevoked,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'withdraw_mason_application': {
+      resultData = await handleWithdrawMasonApplication({
+        payload: payload || {},
+        gameDb,
+        v_user_id,
+      })
+      break
+    }
+    case 'list_spoke_mason_applications': {
+      resultData = await handleListSpokeMasonApplications({
+        gameDb,
+        callerSpokeRole,
+        callerRoleScopes,
+        isFoundryTestNodeKeeper,
+      })
+      break
+    }
+    case 'review_spoke_mason_application': {
+      resultData = await handleReviewSpokeMasonApplication({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        callerSpokeRole,
+        callerRoleScopes,
+        isFoundryTestNodeKeeper,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'get_my_spoke_staff_application_state': {
+      resultData = await handleGetMySpokeStaffApplicationState({
+        gameDb,
+        v_user_id,
+        callerSpokeProfile,
+        callerSpokeRole,
+        isCallerBanned,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'submit_spoke_staff_application': {
+      resultData = await handleSubmitSpokeStaffApplication({
+        payload: payload || {},
+        gameDb,
+        v_user_id,
+        callerSpokeProfile,
+        callerSpokeRole,
+        hubUsername,
+        isCallerBanned,
+        hubCloudPublishingRevoked,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'withdraw_spoke_staff_application': {
+      resultData = await handleWithdrawSpokeStaffApplication({
+        payload: payload || {},
+        gameDb,
+        v_user_id,
+      })
+      break
+    }
+    case 'set_spoke_staff_recruiting_config': {
+      resultData = await handleSetSpokeStaffRecruitingConfig({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        callerSpokeRole,
+        isFoundryTestNodeKeeper,
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'list_spoke_staff_applications': {
+      resultData = await handleListSpokeStaffApplications({
+        gameDb,
+        callerSpokeRole,
+        callerRoleScopes,
+        isFoundryTestNodeKeeper,
+      })
+      break
+    }
+    case 'review_spoke_staff_application': {
+      resultData = await handleReviewSpokeStaffApplication({
         payload: payload || {},
         game,
         gameDb,

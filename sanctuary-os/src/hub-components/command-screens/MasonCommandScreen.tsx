@@ -18,6 +18,14 @@ import {
   isMasonComplianceFlagActive,
   type MasonComplianceFlagRecord,
 } from "../../side-panels/MasonComplianceAppealSidePanel";
+import {
+  MasonVerificationApplicationSidePanel,
+  getMasonProofStatusMeta,
+} from "../../side-panels/MasonVerificationApplicationSidePanel";
+import {
+  fetchMyMasonApplicationState,
+  type MasonVerificationApplication,
+} from "../../utils/masonVerificationClient";
 import { stripMarkdown, EmptyState, openModDossier, VAULT_CHIP_CLASS } from "../../shared";
 import {
   CommandScreenLayout,
@@ -150,6 +158,36 @@ export function MasonCommandScreen({
     useState<MasonDmcaNoticeRecord | null>(null);
   const [selectedComplianceFlag, setSelectedComplianceFlag] =
     useState<MasonComplianceFlagRecord | null>(null);
+  const [isApplyMasonOpen, setIsApplyMasonOpen] = useState(false);
+  const [myMasonApp, setMyMasonApp] =
+    useState<MasonVerificationApplication | null>(null);
+
+  const loadMyMasonApp = useCallback(() => {
+    if (isVerifiedMason || !userId) {
+      setMyMasonApp(null);
+      return;
+    }
+    fetchMyMasonApplicationState()
+      .then((res) => {
+        if (res) {
+          setMyMasonApp(
+            res.latest_application && res.latest_application.status !== "withdrawn"
+              ? res.latest_application
+              : null
+          );
+        }
+      })
+      .catch(() => {});
+  }, [isVerifiedMason, userId]);
+
+  useEffect(() => {
+    loadMyMasonApp();
+    const handler = () => loadMyMasonApp();
+    window.addEventListener("sanctuary-mason-applications-updated", handler);
+    return () => {
+      window.removeEventListener("sanctuary-mason-applications-updated", handler);
+    };
+  }, [loadMyMasonApp]);
 
   const localSandboxCount = Array.isArray(modList) ? modList.length : 0;
 
@@ -565,6 +603,131 @@ export function MasonCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
+          {/* Citizen -> Verified {Mason} Zero-PII Verification Banner & Live Tracker */}
+          {!isVerifiedMason && Boolean(userId) && (
+            <div className="flex flex-col gap-4">
+              <CommandScreenSectionHeading
+                icon={t("icon_verified_user", "verified_user")}
+                iconColorClass={
+                  myMasonApp?.status === "pending"
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--warning)]"
+                }
+                title={t(
+                  "mason_verification_section_heading",
+                  "Verified {Mason} Clearance"
+                )}
+                subtitle={t(
+                  "mason_verification_section_sub",
+                  "Prove creator ownership with Zero PII to unlock {Nexus} publishing, Comm-Link {Dispatches}, and public {Mason} profiles"
+                )}
+              />
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                {(() => {
+                  const isPendingApp = myMasonApp?.status === "pending";
+                  const isRejectedApp = myMasonApp?.status === "rejected";
+                  const proofMeta = getMasonProofStatusMeta(
+                    myMasonApp?.proof_check_status,
+                    t
+                  );
+                  return (
+                    <UniversalCard
+                      layout="vertical"
+                      statusColor={isPendingApp ? "var(--accent)" : "var(--warning)"}
+                      icon={
+                        isPendingApp
+                          ? t("icon_hourglass_top", "hourglass_top")
+                          : isRejectedApp
+                            ? t("icon_rate_review", "rate_review")
+                            : t("icon_verified_user", "verified_user")
+                      }
+                      bannerTopLabel={
+                        isPendingApp
+                          ? t("mason_app_status_pending", "Pending Oversight Review")
+                          : isRejectedApp
+                            ? t("mason_app_status_feedback", "Action Needed")
+                            : t("mason_apply_hero_overline", "Zero-PII Creator Clearance")
+                      }
+                      bannerTopRightLabel={
+                        myMasonApp?.updated_at
+                          ? formatSanctuaryDate(myMasonApp.updated_at, dateFormat)
+                          : t("zero_pii_badge", "Zero PII")
+                      }
+                      title={
+                        isPendingApp
+                          ? `${myMasonApp?.requested_mason_name} — ${t("pending", "Pending")}`
+                          : isRejectedApp
+                            ? `${myMasonApp?.requested_mason_name} — ${t("mason_app_revise_title", "Revise Proof")}`
+                            : t("mason_apply_cta_card_title", "Apply for Verified {Mason}")
+                      }
+                      subtitle={
+                        isPendingApp
+                          ? myMasonApp?.application_mode === "claim_unlinked"
+                            ? t("mason_apply_mode_claim", "Claim Unlinked {Mason}")
+                            : t("mason_apply_mode_new", "New {Mason} Handle")
+                          : t(
+                              "mason_apply_cta_card_sub",
+                              "FIDO2 Passkey + Cryptographic Challenge Token"
+                            )
+                      }
+                      onClick={() => setIsApplyMasonOpen(true)}
+                      badges={
+                        myMasonApp ? (
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span
+                              className={`material-symbols-outlined !text-[12px] ${proofMeta.textColorClass}`}
+                            >
+                              {proofMeta.icon}
+                            </span>
+                            <span className={proofMeta.textColorClass}>
+                              {proofMeta.label}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                              {t("icon_shield_lock", "shield_lock")}
+                            </span>
+                            <span className="text-[var(--warning)]">
+                              {t("zero_pii_badge", "Zero PII")}
+                            </span>
+                          </span>
+                        )
+                      }
+                      footer={
+                        <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1 ml-auto">
+                          {isPendingApp
+                            ? t("mason_apply_btn_inspect_status", "Inspect / Update Proof")
+                            : isRejectedApp
+                              ? t("mason_apply_btn_resubmit", "Review Feedback & Resubmit")
+                              : t("mason_apply_btn_start", "Start Verification")}
+                          <span className="material-symbols-outlined !text-[12px]">
+                            {t("icon_arrow_forward", "arrow_forward")}
+                          </span>
+                        </span>
+                      }
+                    >
+                      <p className="text-xs text-[var(--subtext)] opacity-85 line-clamp-3 leading-relaxed">
+                        {isRejectedApp && myMasonApp?.review_notes
+                          ? myMasonApp.review_notes
+                          : isPendingApp
+                            ? myMasonApp?.proof_check_detail ||
+                              t(
+                                "mason_app_pending_card_desc",
+                                "Your Zero-PII ownership proof is queued for Spoke Oversight 1-click verification."
+                              )
+                            : t(
+                                "mason_apply_cta_card_desc",
+                                "Register a brand-new {Mason} handle or claim your existing unlinked catalog {Mods} using a cryptographic manifest/repo token, public creator bio code, or Sandbox SHA-256 DNA."
+                              )}
+                      </p>
+                    </UniversalCard>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           {/* Active / Recent Compliance Flags & Appeals on Linked Mason Assets */}
           {visibleComplianceFlags.length > 0 && (
             <div className="flex flex-col gap-4">
@@ -1208,6 +1371,23 @@ export function MasonCommandScreen({
               onClick={() => setSelectedDmcaNotice(visibleDmcaNotices[0])}
             />
           )}
+          {!isVerifiedMason && Boolean(userId) && (
+            <CommandScreenQuickLink
+              icon={t("icon_verified_user", "verified_user")}
+              title={
+                myMasonApp?.status === "pending"
+                  ? t("mason_app_status_pending", "Pending Oversight Review")
+                  : t("mason_apply_cta_card_title", "Apply for Verified {Mason}")
+              }
+              subtitle={
+                myMasonApp?.status === "pending"
+                  ? myMasonApp.requested_mason_name
+                  : t("mason_apply_quicklink_sub", "Zero-PII Creator Verification")
+              }
+              isAlert={myMasonApp?.status === "rejected"}
+              onClick={() => setIsApplyMasonOpen(true)}
+            />
+          )}
           {onOpenSupportDesk && (
             <CommandScreenQuickLink
               icon={t("icon_confirmation_number", "confirmation_number")}
@@ -1253,6 +1433,15 @@ export function MasonCommandScreen({
         isOpen={Boolean(selectedComplianceFlag)}
         onClose={() => setSelectedComplianceFlag(null)}
         onAppealSubmitted={() => refreshMasonDashboard()}
+      />
+
+      <MasonVerificationApplicationSidePanel
+        isOpen={isApplyMasonOpen}
+        onClose={() => setIsApplyMasonOpen(false)}
+        onSubmitted={() => {
+          loadMyMasonApp();
+          refreshMasonDashboard();
+        }}
       />
 
       <TicketDossierSidePanel

@@ -111,15 +111,20 @@ export async function writeSafeAuditLog(
 export async function writeDualAuditLog(params: {
   supabaseAdmin?: any
   gameDb?: any
+  gameId?: string | null
   gameName?: string | null
   actorId?: string | null
+  actorRole?: string | null
   action: string
-  hubTable: string
+  hubTable?: string
   spokeTable?: string
+  targetType?: string
+  targetId?: string | null
   targetName?: string | null
   hubTargetName?: string | null
   spokeTargetName?: string | null
   reason?: string | null
+  details?: Record<string, unknown> | null
   changes?: GatewayAuditChanges | null
 }): Promise<void> {
   const {
@@ -130,12 +135,23 @@ export async function writeDualAuditLog(params: {
     action,
     hubTable,
     spokeTable,
+    targetType,
+    targetId,
     targetName,
     hubTargetName,
     spokeTargetName,
     reason,
+    details,
     changes,
   } = params
+
+  const resolvedHubTable = hubTable || targetType || 'audit_logs'
+  const resolvedTargetName = targetName ?? targetId ?? null
+  const resolvedReason =
+    reason ??
+    (details && typeof details === 'object'
+      ? JSON.stringify(details).slice(0, 380)
+      : action)
 
   const tasks: Promise<boolean>[] = []
 
@@ -143,10 +159,10 @@ export async function writeDualAuditLog(params: {
     tasks.push(
       writeSafeAuditLog(supabaseAdmin, {
         action,
-        target_table: hubTable,
-        target_name: hubTargetName ?? targetName ?? null,
+        target_table: resolvedHubTable,
+        target_name: hubTargetName ?? resolvedTargetName,
         actor_id: actorId ?? null,
-        reason: reason ?? action,
+        reason: resolvedReason,
         game_name: gameName || 'Keepers Core',
         changes: changes ?? null,
       })
@@ -157,10 +173,10 @@ export async function writeDualAuditLog(params: {
     tasks.push(
       writeSafeAuditLog(gameDb, {
         action,
-        target_table: spokeTable || hubTable,
-        target_name: spokeTargetName ?? targetName ?? null,
+        target_table: spokeTable || resolvedHubTable,
+        target_name: spokeTargetName ?? resolvedTargetName,
         actor_id: actorId ?? null,
-        reason: reason ?? action,
+        reason: resolvedReason,
         changes: changes ?? null,
       })
     )

@@ -692,7 +692,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         notice_id: reportRes.preservation_id,
         relay_status: 'PENDING_NCMEC_REPORT',
         auto_flagged: true,
-        auto_hidden_tier: 6,
+        auto_hidden_tier: 7,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     )
@@ -948,18 +948,18 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       ].filter(Boolean)
       targetTitlesSummary = allTitles.slice(0, 3).join(', ')
 
-      // Always auto-hide immediately on valid sworn statutory filings (T1 DMCA vs. T2 TAKE IT DOWN, including linked suite/twin & duplicate hash modules!)
+      // Always auto-hide immediately on valid sworn statutory filings (T5 DMCA vs. T6 TAKE IT DOWN, including linked suite/twin & duplicate hash modules!)
       if (isStatutoryTakedown) {
-        const targetSoftHideTier = noticeType === 'take_it_down_ncii' ? 2 : 1
+        const targetSoftHideTier = noticeType === 'take_it_down_ncii' ? 6 : 5
         const softHideReason =
           noticeType === 'take_it_down_ncii'
-            ? `[TAKE IT DOWN ACT - TIER 2] Soft-hidden from public Nexus under 48h federal NCII/Deepfake removal mandate (47 U.S.C. § 223a • Notice #${noticeId.slice(0, 8)})`
-            : `[DMCA AUTO SOFT-HIDE - TIER 1] Soft-hidden from public Nexus pending 48h statutory review (Notice #${noticeId.slice(0, 8)})`
+            ? `[TAKE IT DOWN ACT - TIER 6] Soft-hidden from public Nexus under 48h federal NCII/Deepfake removal mandate (47 U.S.C. § 223a • Notice #${noticeId.slice(0, 8)})`
+            : `[DMCA AUTO SOFT-HIDE - TIER 5] Soft-hidden from public Nexus pending 48h statutory review (Notice #${noticeId.slice(0, 8)})`
 
         const eligibleModIds = matchedMods
           .filter((m) => {
             const cur = Number(m?.compliance_tier || 0)
-            return cur === 0 || cur === 1 || cur === 2 || (cur <= 6 && targetSoftHideTier === 2)
+            return cur <= targetSoftHideTier
           })
           .map((m) => String(m.id))
         if (eligibleModIds.length > 0) {
@@ -983,7 +983,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         const eligibleBpIds = matchedBlueprints
           .filter((b) => {
             const cur = Number(b?.compliance_tier || 0)
-            return cur === 0 || cur === 1 || cur === 2
+            return cur <= targetSoftHideTier
           })
           .map((b) => Number(b.id))
         if (eligibleBpIds.length > 0) {
@@ -1002,7 +1002,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         const eligibleColIds = matchedCollections
           .filter((c) => {
             const cur = Number(c?.compliance_tier || 0)
-            return cur === 0 || cur === 1 || cur === 2
+            return cur <= targetSoftHideTier
           })
           .map((c) => String(c.id))
         if (eligibleColIds.length > 0) {
@@ -1028,20 +1028,20 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
                 user_id: linkedMason.profile_id,
                 actor_id: user?.id || null,
                 type: 'take_it_down_filed',
-                title: `TAKE IT DOWN Act Removal Notice (Tier 2) — #${noticeId.slice(0, 8)}`,
+                title: `TAKE IT DOWN Act Removal Notice (Tier 6) — #${noticeId.slice(0, 8)}`,
                 message: `A sworn federal TAKE IT DOWN Act (47 U.S.C. § 223a / Pub. L. 119-12) notice was filed referencing ${
                   targetTitlesSummary || `Notice #${noticeId.slice(0, 8)}`
-                }. Public visibility and duplicate SHA-256 hashes have been soft-hidden (Tier 2) pending mandatory 48-hour Oversight verification while local Vault files remain untouched.`,
+                }. Public visibility and duplicate SHA-256 hashes have been soft-hidden (Tier 6) pending mandatory 48-hour Oversight verification while local Vault files remain untouched.`,
               })
             } else {
               await preSpokeDb.from('notifications').insert({
                 user_id: linkedMason.profile_id,
                 actor_id: user?.id || null,
                 type: 'dmca_claim_filed',
-                title: `DMCA Claim Filed (Tier 1 Soft-Hide) — #${noticeId.slice(0, 8)}`,
+                title: `DMCA Claim Filed (Tier 5 Soft-Hide) — #${noticeId.slice(0, 8)}`,
                 message: `A sworn 17 U.S.C. § 512(c)(3) copyright notice was filed referencing ${
                   targetTitlesSummary || `Notice #${noticeId.slice(0, 8)}`
-                }. The item has been soft-hidden as Tier 1 pending 48-hour Wayfinder/Oversight review while local Vault files remain untouched. Open Mason Workshop to inspect the claim or file a § 512(g)(3) counter-notice.`,
+                }. The item has been soft-hidden as Tier 5 pending 48-hour Wayfinder/Oversight review while local Vault files remain untouched. Open Mason Workshop to inspect the claim or file a § 512(g)(3) counter-notice.`,
               })
             }
           } catch {
@@ -1102,7 +1102,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     workUrl ? `Original Work URL: ${workUrl}` : null,
     autoFlagged
       ? `Auto-Filter Status: Immediately Soft-Hidden as Tier ${
-          noticeType === 'take_it_down_ncii' ? 2 : 1
+          noticeType === 'take_it_down_ncii' ? 6 : 5
         } Pending 48h Statutory Review`
       : null,
     authorityCheckRecommended ? `Authority Verification Flag: Organization claimed with consumer webmail domain — verify claimant authority` : null,
@@ -1196,6 +1196,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         target_spoke_name: spokeName,
         auto_flagged: autoFlagged,
         auto_hidden_tier1: autoFlagged,
+        auto_hidden_tier: autoFlagged ? (noticeType === 'take_it_down_ncii' ? 6 : 5) : null,
         auto_flagged_at: autoFlagged ? nowIso : null,
         auto_flagged_mod_ids: autoFlaggedModIds,
         auto_flagged_blueprint_ids: autoFlaggedBlueprintIds,
@@ -1373,7 +1374,9 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     changes: {
       notice_type: { to: noticeType },
       relay_status: { to: relayStatus },
-      ...(autoFlagged ? { compliance_tier: { from: 0, to: 1 } } : {}),
+      ...(autoFlagged
+        ? { compliance_tier: { from: 0, to: noticeType === 'take_it_down_ncii' ? 6 : 5 } }
+        : {}),
       ...(parentTakedownNotice?.id
         ? { parent_notice: { to: `#${String(parentTakedownNotice.id).slice(0, 8)}` } }
         : {}),
@@ -1496,13 +1499,13 @@ export async function handleListSpokeDmcaNotices(ctx: {
         await findMatchingSpokeTargets(spokeEntry.db, row.target_identifiers || [], {
           sweepIdenticalHashes: true,
         })
-      const safeguardReason = `[TAKE IT DOWN ACT - TIER 2 • 36H AUTO-SAFEGUARD] Duplicate SHA-256 hashes scrubbed automatically inside final 12h of 48h federal deadline (Notice #${String(row.id).slice(0, 8)})`
+      const safeguardReason = `[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Duplicate SHA-256 hashes scrubbed automatically inside final 12h of 48h federal deadline (Notice #${String(row.id).slice(0, 8)})`
 
       if (matchedMods.length > 0) {
         await spokeEntry.db
           .from('mods')
           .update({
-            compliance_tier: 2,
+            compliance_tier: 6,
             has_pending_flag: false,
             status_reason: safeguardReason,
           })
@@ -1515,7 +1518,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
         await spokeEntry.db
           .from('blueprints')
           .update({
-            compliance_tier: 2,
+            compliance_tier: 6,
             is_public: false,
             has_pending_flag: false,
           })
@@ -1528,7 +1531,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
         await spokeEntry.db
           .from('collections')
           .update({
-            compliance_tier: 2,
+            compliance_tier: 6,
             has_pending_flag: false,
           })
           .in(
@@ -1550,7 +1553,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
         '',
         `Notice **${shortRef}** on **${spokeDisplayName}** entered the final 12 hours of the mandatory 48-hour federal statutory window (\`47 U.S.C. § 223a\` / \`Pub. L. 119-12\`, FTC civil penalty exposure) without Spoke Wayfinder triage.`,
         '',
-        `- **Keepers Core Automated Safeguard:** Scrubbed **${hashTokens.length}** duplicate SHA-256 hash(es) across **${matchedMods.length}** catalog record(s) and **${strippedBps}** public Cloud Blueprint(s) at **Compliance Tier 2**.`,
+        `- **Keepers Core Automated Safeguard:** Scrubbed **${hashTokens.length}** duplicate SHA-256 hash(es) across **${matchedMods.length}** catalog record(s) and **${strippedBps}** public Cloud Blueprint(s) at **Compliance Tier 6**.`,
         `- **Required Action:** Open **Wayfinder / Oversight -> Compliance -> Take It Down** immediately to complete human verification before Hour 48.`,
       ].join('\n')
 
@@ -1580,7 +1583,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
         infraction_type: 'take_it_down_36h_auto_purge',
         severity: 'warning',
         title: `TAKE IT DOWN Act 36h Safeguard Triggered (${shortRef})`,
-        reason: `Notice ${shortRef} reached Hour 36 (<= 12h left before 48h federal deadline) untriaged; Keepers Core automatically scrubbed ${hashTokens.length} duplicate SHA-256 hash(es) at Tier 2.`,
+        reason: `Notice ${shortRef} reached Hour 36 (<= 12h left before 48h federal deadline) untriaged; Keepers Core automatically scrubbed ${hashTokens.length} duplicate SHA-256 hash(es) at Tier 6.`,
         status: 'open',
       })
 
@@ -1597,7 +1600,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
             type: 'system_broadcast',
             reference_id: createdBroadcast?.id || row.id,
             title: broadcastTitle,
-            message: `Keepers Core executed the Hour-36 TAKE IT DOWN Act duplicate-hash purge (${hashTokens.length} hashes at Tier 2) on Notice ${shortRef}. Triage immediately before Hour 48.`,
+            message: `Keepers Core executed the Hour-36 TAKE IT DOWN Act duplicate-hash purge (${hashTokens.length} hashes at Tier 6) on Notice ${shortRef}. Triage immediately before Hour 48.`,
           }))
         if (staffNotifs.length > 0) {
           await spokeEntry.db.from('notifications').insert(staffNotifs)
@@ -2107,10 +2110,10 @@ export async function handleExecuteDmcaTriageAction(ctx: {
 
   if (subAction === 'VALIDATE_TAKEDOWN') {
     const isTakeItDownAct = String(notice.notice_type || '').toLowerCase() === 'take_it_down_ncii'
-    const validatedTier = isTakeItDownAct ? 2 : 1
+    const validatedTier = isTakeItDownAct ? 6 : 5
     const holdReason = isTakeItDownAct
-      ? `[TAKE IT DOWN ACT - TIER 2] ${resolutionNotes || 'Validated 48h Federal NCII/Deepfake Permanent Suppression (47 U.S.C. § 223a / Pub. L. 119-12)'}`
-      : `[DMCA HOLD - TIER 1] ${resolutionNotes || '17 U.S.C. § 512(c)(3) Validated Takedown Hold (10-14 business day window)'}`
+      ? `[TAKE IT DOWN ACT - TIER 6] ${resolutionNotes || 'Validated 48h Federal NCII/Deepfake Permanent Suppression (47 U.S.C. § 223a / Pub. L. 119-12)'}`
+      : `[DMCA HOLD - TIER 5] ${resolutionNotes || '17 U.S.C. § 512(c)(3) Validated Takedown Hold (10-14 business day window)'}`
     if (gameDb) {
       const { hashTokens, matchedMods, matchedBlueprints, matchedCollections } =
         await findMatchingSpokeTargets(gameDb, notice.target_identifiers || [], {
@@ -2243,7 +2246,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
               title: publishingRevokedNow
                 ? 'TAKE IT DOWN Act Removal & Cloud Publishing Revoked'
                 : `TAKE IT DOWN Act Removal Confirmed (Strike ${nextStrikes}/3)`,
-              message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(0, 8)} has been permanently suppressed (Tier 2) and duplicate SHA-256 hashes scrubbed from public Cloud Blueprints.${
+              message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(0, 8)} has been permanently suppressed (Tier 6) and duplicate SHA-256 hashes scrubbed from public Cloud Blueprints.${
                 publishingRevokedNow
                   ? '\n\nCloud publishing privileges have been automatically revoked upon reaching 3 strikes.'
                   : ''
@@ -2257,7 +2260,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
               title: publishingRevokedNow
                 ? 'DMCA Takedown & Cloud Publishing Revoked (§ 512(i))'
                 : `DMCA Takedown Hold Placed (Strike ${nextStrikes}/3)`,
-              message: `Material referenced under DMCA Notice #${noticeId.slice(0, 8)} has been soft-delisted (Tier 1). You have 10–14 business days to file a § 512(g)(3) counter-notice.${
+              message: `Material referenced under DMCA Notice #${noticeId.slice(0, 8)} has been soft-delisted (Tier 5). You have 10–14 business days to file a § 512(g)(3) counter-notice.${
                 claimantIdentityParts.length > 0
                   ? `\n\nClaimant Contact Disclosure (17 U.S.C. § 512(c)(3)(A)(iv)):\n${claimantIdentityParts.join('\n')}`
                   : ''

@@ -346,6 +346,7 @@ export function ContextMenu() {
   const [isVisible, setIsVisible] = useState(false);
   const [cardMenu, setCardMenu] = useState<{ x: number; y: number; config: SanctuaryContextMenuConfig } | null>(null);
   const [activeSubmenuIdx, setActiveSubmenuIdx] = useState<number | null>(null);
+  const [submenuAnchorTop, setSubmenuAnchorTop] = useState<number>(0);
   const [targetElement, setTargetElement] = useState<HTMLElement | null>(null);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [isMonacoTarget, setIsMonacoTarget] = useState(false);
@@ -958,7 +959,8 @@ export function ContextMenu() {
           zIndex: 120000,
           pointerEvents: "auto",
         }}
-        className="flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+        className="relative flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+        onMouseLeave={() => setActiveSubmenuIdx(null)}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onContextMenu={(e) => {
@@ -967,8 +969,7 @@ export function ContextMenu() {
         }}
       >
         <div
-          style={{ overflow: "visible" }}
-          className="w-full h-full glass-panel portal-glass-fix sa-dropdown-popover !overflow-visible rounded-2xl p-2 flex flex-col gap-1"
+          className="w-full h-full glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl p-2 flex flex-col gap-1"
         >
           {/* Liquid Glass Context Header Card */}
           <div className="flex items-center gap-3 p-2.5 mb-1 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
@@ -1031,13 +1032,17 @@ export function ContextMenu() {
                 {hasSubmenu ? (
                   <div
                     className="relative"
-                    onMouseEnter={() => setActiveSubmenuIdx(idx)}
-                    onMouseLeave={() => setActiveSubmenuIdx(null)}
+                    onMouseEnter={(e) => {
+                      setSubmenuAnchorTop(e.currentTarget.offsetTop);
+                      setActiveSubmenuIdx(idx);
+                    }}
                   >
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        const rowEl = e.currentTarget.parentElement;
+                        if (rowEl) setSubmenuAnchorTop(rowEl.offsetTop);
                         setActiveSubmenuIdx((prev) => (prev === idx ? null : idx));
                       }}
                       className={menuBtnClass}
@@ -1054,70 +1059,12 @@ export function ContextMenu() {
                         {t("icon_chevron_right", "chevron_right")}
                       </span>
                     </button>
-                    {activeSubmenuIdx === idx && (
-                      <div
-                        className={`absolute top-0 w-64 pt-0 z-50 ${
-                          openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
-                        }`}
-                      >
-                        <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl overflow-hidden flex flex-col max-h-64 animate-in fade-in zoom-in-95 duration-150">
-                          <div className="p-2 flex flex-col gap-1 overflow-y-auto custom-scrollbar max-h-full">
-                          {item.submenu!.map((sub, sIdx) => {
-                            const subDanger = sub.variant === "danger";
-                            const subIconColor =
-                              sub.iconColorClass ||
-                              (sub.variant === "danger"
-                                ? "text-[var(--danger)]"
-                                : sub.variant === "success"
-                                  ? "text-[var(--success)]"
-                                  : sub.variant === "warning"
-                                    ? "text-[var(--warning)]"
-                                    : "text-[var(--accent)]");
-                            return (
-                              <React.Fragment key={sub.id || `${sub.label}_${sIdx}`}>
-                                {sub.dividerBefore && (
-                                  <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={sub.disabled}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (sub.disabled) return;
-                                    setCardMenu(null);
-                                    setActiveSubmenuIdx(null);
-                                    sub.onClick?.();
-                                  }}
-                                  className={`${subDanger ? dangerMenuBtnClass : menuBtnClass} ${
-                                    sub.disabled ? "opacity-45 cursor-not-allowed" : ""
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className={`${iconWellClass} ${subIconColor}`}>
-                                      <span className="material-symbols-outlined !text-[15px]">
-                                        {sub.icon}
-                                      </span>
-                                    </div>
-                                    <span className="truncate">{sub.label}</span>
-                                  </div>
-                                  {sub.badge && (
-                                    <span className="text-[10px] font-mono text-[var(--subtext)] opacity-75 shrink-0">
-                                      {sub.badge}
-                                    </span>
-                                  )}
-                                </button>
-                              </React.Fragment>
-                            );
-                          })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <button
                     type="button"
                     disabled={item.disabled}
+                    onMouseEnter={() => setActiveSubmenuIdx(null)}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (item.disabled) return;
@@ -1148,6 +1095,68 @@ export function ContextMenu() {
             );
           })}
         </div>
+        {activeSubmenuIdx !== null &&
+          Array.isArray(cardMenu.config.items[activeSubmenuIdx]?.submenu) &&
+          cardMenu.config.items[activeSubmenuIdx]!.submenu!.length > 0 && (
+            <div
+              style={{ top: submenuAnchorTop }}
+              className={`absolute w-64 pt-0 z-50 pointer-events-auto ${
+                openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
+              }`}
+            >
+              <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl overflow-hidden flex flex-col max-h-64 animate-in fade-in zoom-in-95 duration-150">
+                <div className="p-2 flex flex-col gap-1 overflow-y-auto custom-scrollbar max-h-full">
+                  {cardMenu.config.items[activeSubmenuIdx]!.submenu!.map((sub, sIdx) => {
+                    const subDanger = sub.variant === "danger";
+                    const subIconColor =
+                      sub.iconColorClass ||
+                      (sub.variant === "danger"
+                        ? "text-[var(--danger)]"
+                        : sub.variant === "success"
+                          ? "text-[var(--success)]"
+                          : sub.variant === "warning"
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--accent)]");
+                    return (
+                      <React.Fragment key={sub.id || `${sub.label}_${sIdx}`}>
+                        {sub.dividerBefore && (
+                          <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
+                        )}
+                        <button
+                          type="button"
+                          disabled={sub.disabled}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (sub.disabled) return;
+                            setCardMenu(null);
+                            setActiveSubmenuIdx(null);
+                            sub.onClick?.();
+                          }}
+                          className={`${subDanger ? dangerMenuBtnClass : menuBtnClass} ${
+                            sub.disabled ? "opacity-45 cursor-not-allowed" : ""
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className={`${iconWellClass} ${subIconColor}`}>
+                              <span className="material-symbols-outlined !text-[15px]">
+                                {sub.icon}
+                              </span>
+                            </div>
+                            <span className="truncate">{sub.label}</span>
+                          </div>
+                          {sub.badge && (
+                            <span className="text-[10px] font-mono text-[var(--subtext)] opacity-75 shrink-0">
+                              {sub.badge}
+                            </span>
+                          )}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
       </div>,
       document.getElementById("sa-portals") || document.body
     );

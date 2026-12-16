@@ -43,7 +43,13 @@ export function useWayfinderOverviewCards({
   spokeInfractions = [],
 }: any) {
   const renderSpokeSetupCard = () => {
-    const isConnected = Boolean(activeWs?.supabase_url || uplinkUrl);
+    const rawEndpoint = String(activeWs?.supabase_url || uplinkUrl || "").trim();
+    const isConnected = Boolean(rawEndpoint);
+    const compactHost = rawEndpoint
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/+$/, "")
+      .toLowerCase();
+    const schemaTag = activeWs?.schema_id || activeWorkspaceId || null;
     return (
       <UniversalCard
         key="spoke_op_setup"
@@ -66,14 +72,15 @@ export function useWayfinderOverviewCards({
         icon={t("icon_router", "router")}
         title={t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")}
         subtitle={
-          [
-            activeWs?.schema_id || activeWorkspaceId || null,
-            activeWs?.supabase_url ||
-              uplinkUrl ||
-              t("wf_uplink_node_telemetry", "Spoke Node Telemetry"),
-          ]
-            .filter(Boolean)
-            .join(" • ")
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {schemaTag && <span>{schemaTag}</span>}
+            {schemaTag && <span>•</span>}
+            {compactHost ? (
+              <span className="no-text-case font-mono">{compactHost}</span>
+            ) : (
+              <span>{t("wf_uplink_node_telemetry", "Spoke Node Telemetry")}</span>
+            )}
+          </span>
         }
         imageOverlay={
           <div className={VAULT_CHIP_CLASS}>

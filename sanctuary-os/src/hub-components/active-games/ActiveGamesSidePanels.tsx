@@ -16,6 +16,7 @@ import {
 import { SidePanelTitleInput, SidePanelPillToggle } from "../../components/layouts/ElevatedHubLayout";
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
 import { KeeperSpokeInfractionsSidePanel } from "../../side-panels/KeeperSpokeInfractionsSidePanel";
+import { SpokeDatabaseHealthCard } from "../../components/SpokeDatabaseHealthCard";
 import { resolveEffectiveLaunchStage } from "../../utils/roleScopes";
 import {
   fetchSpokeComplianceInfractions,
@@ -67,6 +68,7 @@ export function ActiveGamesSidePanels({
   updatingPartnerStage,
   handleUpdatePartnerSpokeStage,
   openSeverSpokePanel,
+  handleDeleteGame,
   overdueDmcaBySpoke = {},
 }: any) {
   const partnerGovStage = partnerGovGame ? resolveEffectiveLaunchStage(partnerGovGame) : "live";
@@ -382,33 +384,41 @@ export function ActiveGamesSidePanels({
               const isLegacy = hasCred && editingGameRec?.credential_kind !== "spoke_gateway";
               return (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div
-                    className={`${VAULT_CHIP_CLASS} ${
-                      !hasCred
-                        ? "!text-[var(--danger)] !border-[var(--danger)]/30"
-                        : isLegacy
-                          ? "!text-[var(--warning)] !border-[var(--warning)]/30"
-                          : "!text-[var(--success)] !border-[var(--success)]/30"
-                    }`}
-                  >
-                    <span className="material-symbols-outlined !text-[12px]">
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span
+                      className={`material-symbols-outlined !text-[12px] ${
+                        !hasCred
+                          ? "text-[var(--danger)]"
+                          : isLegacy
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                      }`}
+                    >
                       {hasCred
                         ? t("icon_encrypted", "encrypted")
                         : t("icon_warning", "warning")}
                     </span>
-                    <span>
+                    <span
+                      className={
+                        !hasCred
+                          ? "text-[var(--danger)]"
+                          : isLegacy
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                      }
+                    >
                       {hasCred
                         ? isLegacy
                           ? t("spoke_cred_legacy_sealed", "Legacy Key Sealed")
                           : t("spoke_cred_vault_sealed", "Envelope + Vault Sealed")
                         : t("spoke_cred_missing", "No Uplink Token Sealed")}
+                      {editingGameRec?.key_fingerprint ? (
+                        <span className="no-text-case font-mono opacity-80 ml-1">
+                          ({editingGameRec.key_fingerprint})
+                        </span>
+                      ) : null}
                     </span>
-                    {editingGameRec?.key_fingerprint && (
-                      <span className="font-mono opacity-80">
-                        ({editingGameRec.key_fingerprint})
-                      </span>
-                    )}
-                  </div>
+                  </span>
                   {hasCred && (
                     <ActionButton
                       variant="glass"
@@ -471,6 +481,56 @@ export function ActiveGamesSidePanels({
               )}
             />
           </UniversalGroup>
+
+          {(sidePanelMode === "edit" || formData.supabase_url) && (
+            <SpokeDatabaseHealthCard
+              gameId={sidePanelMode === "edit" ? formData.id : undefined}
+              supabaseUrl={formData.supabase_url}
+              supabaseAnonKey={formData.supabase_anon_key}
+              spokeGatewayToken={formData.spoke_gateway_token}
+              autoRunOnMount={sidePanelMode === "edit"}
+              onHealthResult={() => {
+                if (sidePanelMode === "edit") fetchGames?.();
+              }}
+            />
+          )}
+
+          {sidePanelMode === "edit" && formData.id && (
+            <UniversalGroup
+              title={t("danger_zone", "Danger Zone")}
+              icon={t("icon_warning", "warning")}
+              headerColorClass="text-[var(--danger)]"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_link_off", "link_off")}
+                  onClick={() => {
+                    const targetRec = games.find((g: any) => g.id === formData.id) || formData;
+                    openSeverSpokePanel?.(targetRec);
+                  }}
+                  className="w-full justify-center !py-2.5 !text-[var(--danger)]"
+                >
+                  {t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")}
+                </ActionButton>
+                {handleDeleteGame && (
+                  <ActionButton
+                    variant="danger"
+                    icon={t("icon_delete", "delete")}
+                    onClick={() => {
+                      const targetId = formData.id;
+                      const targetName = formData.name;
+                      setSidePanelMode(null);
+                      handleDeleteGame(targetId, targetName);
+                    }}
+                    className="w-full justify-center !py-2.5"
+                  >
+                    {t("btn_delete", "{Delete}")}
+                  </ActionButton>
+                )}
+              </div>
+            </UniversalGroup>
+          )}
         </div>
       </SidePanel>
 
@@ -740,6 +800,16 @@ export function ActiveGamesSidePanels({
                     ? t("icon_visibility_off", "visibility_off")
                     : t("icon_public", "public")
               }
+            />
+
+            <SpokeDatabaseHealthCard
+              gameId={String(partnerGovGame.id)}
+              supabaseUrl={partnerGovGame.supabase_url}
+              supabaseAnonKey={partnerGovGame.supabase_anon_key}
+              autoRunOnMount={Boolean(partnerGovGame.supabase_url)}
+              onHealthResult={() => {
+                fetchGames?.();
+              }}
             />
 
             <UniversalGroup

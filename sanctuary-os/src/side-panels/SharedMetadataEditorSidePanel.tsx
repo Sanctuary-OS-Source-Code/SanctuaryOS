@@ -247,7 +247,7 @@ export function SharedMetadataEditorSidePanel({
         compatible_versions: modForm.compatible_versions,
         family_slug: modForm.family_slug,
         mason_id: modForm.mason_id,
-        compliance_tier: shouldRoutePending ? Math.min(6, targetTier) : targetTier,
+        compliance_tier: shouldRoutePending ? Math.min(4, targetTier) : targetTier,
         folder_structure: modForm.folder_structure || [],
         is_paid: modForm.is_paid || false,
         is_early_access: modForm.is_early_access || false,
@@ -556,8 +556,8 @@ export function SharedMetadataEditorSidePanel({
                     onChange={(newTier: number) =>
                       setModForm({ ...modForm, compliance_tier: newTier })
                     }
-                    maxTier={isOversight ? 8 : 6}
-                    allowedTiers={isOversight ? undefined : [0, 3, 4, 5, 6]}
+                    maxTier={isOversight ? 8 : 4}
+                    allowedTiers={isOversight ? undefined : [0, 1, 2, 3, 4]}
                   />
                 </div>
               </div>

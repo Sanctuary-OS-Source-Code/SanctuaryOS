@@ -1,6 +1,7 @@
 import React from 'react';
 import { formatDisplayName, getExtensionRegex, isScriptExtension, EmptyState, AccordionDrawer, stripPriorityTierPrefix, ActionPill, resolveModHighlanderSlot } from '../../shared';
 import { ModCard } from '../../shared-components/ModCard';
+import { useVirtualWindow } from '../../hooks/useVirtualWindow';
 
 function DrawerFilterSection({ title, options, value, onChange, t }: any) {
   if (!options || options.length === 0) return null;
@@ -38,8 +39,54 @@ function DrawerFilterSection({ title, options, value, onChange, t }: any) {
 }
 
 export function VaultGrid(props: any) {
-  const { vaultLayout = "standard", paginatedMods, t, playSets, activePlaySetIndex, activeGameSchema, anarchyRules, isBulkMode, selectedMods, setDrawerConfirmHash, toggleInActiveSet, isVersionMatch, selectedVersion, setMetaNameInput, setMetaAuthorInput, setMetaVersionInput, setMetaDescInput, setMetaImageInput, setMetaAllowWriteInput, setActiveDossier, drawerConfirmHash, currentPage, setCurrentPage, totalPages, equippedDisplayMods, modListIndex, dependencyGraph, uppercaseEquippedMods, localConflictsMemo = [], ownedDLC, maskedDLC, displayModList, supabase, setMetaUrlInput, applyConflictOverride, setActiveTier3Conflict, expandedFolder, setExpandedFolder, hideGhostCards, hasActiveFilters, onResetFilters, setSelectedMods } = props;
+  const { vaultLayout = "standard", paginatedMods, t, playSets, activePlaySetIndex, activeGameSchema, anarchyRules, isBulkMode, selectedMods, setDrawerConfirmHash, toggleInActiveSet, isVersionMatch, selectedVersion, setMetaNameInput, setMetaAuthorInput, setMetaVersionInput, setMetaDescInput, setMetaImageInput, setMetaAllowWriteInput, setActiveDossier, drawerConfirmHash, equippedDisplayMods, modListIndex, dependencyGraph, uppercaseEquippedMods, localConflictsMemo = [], ownedDLC, maskedDLC, displayModList, supabase, setMetaUrlInput, applyConflictOverride, setActiveTier3Conflict, expandedFolder, setExpandedFolder, hideGhostCards, hasActiveFilters, onResetFilters, setSelectedMods } = props;
+  const sourceMods: any[] = Array.isArray(props.allVisibleMods)
+    ? props.allVisibleMods
+    : Array.isArray(paginatedMods)
+      ? paginatedMods
+      : [];
   const localSets = Array.isArray(playSets) ? playSets : [];
+  const lastClickedIndexRef = React.useRef<number | null>(null);
+  const selectedModsSet = React.useMemo(
+    () => new Set<string>(Array.isArray(selectedMods) ? selectedMods : []),
+    [selectedMods]
+  );
+
+  React.useEffect(() => {
+    if (!isBulkMode) {
+      lastClickedIndexRef.current = null;
+    }
+  }, [isBulkMode]);
+
+  const expandedModEntry = React.useMemo(() => {
+    if (!expandedFolder) return null;
+    for (let index = 0; index < sourceMods.length; index++) {
+      const mod = sourceMods[index];
+      const stableKey = String(mod?.hash || mod?.name || index);
+      const legacyKey = `${mod?.hash || mod?.name}-${index}`;
+      if (stableKey === expandedFolder || legacyKey === expandedFolder) {
+        return { mod, index, mainKey: expandedFolder };
+      }
+    }
+    return null;
+  }, [expandedFolder, sourceMods]);
+
+  const virtual = useVirtualWindow({
+    count: sourceMods.length,
+    estimateSize: vaultLayout === "list" ? 132 : vaultLayout === "compact" ? 276 : 316,
+    gap: 24,
+    overscan: 2,
+    threshold: 24,
+    pinnedIndex: expandedModEntry ? expandedModEntry.index : null,
+  });
+
+  const visibleModsSlice = React.useMemo(
+    () =>
+      virtual.isVirtualized
+        ? sourceMods.slice(virtual.startIndex, virtual.endIndex)
+        : sourceMods,
+    [sourceMods, virtual.isVirtualized, virtual.startIndex, virtual.endIndex]
+  );
   const [drawerSearchQuery, setDrawerSearchQuery] = React.useState("");
   const deferredDrawerSearch = React.useDeferredValue(drawerSearchQuery);
   const [drawerEquipFilter, setDrawerEquipFilter] = React.useState<"ALL" | "EQUIPPED" | "UNEQUIPPED">("ALL");
@@ -188,7 +235,7 @@ export function VaultGrid(props: any) {
     const map = new Map();
     const reqsByMod = new WeakMap<object, any[]>();
 
-    paginatedMods.forEach((mod: any) => {
+    visibleModsSlice.forEach((mod: any) => {
       const isEquipped = mod.isParent
         ? (mod.flavors || []).some((f: any) => cleanedActiveSet.has(f.name))
         : cleanedActiveSet.has(mod.name);
@@ -431,7 +478,7 @@ export function VaultGrid(props: any) {
 
     return { cardComputations: map, missingReqsByMod: reqsByMod };
   }, [
-    paginatedMods,
+    visibleModsSlice,
     cleanedActiveSet,
     equippedDisplayMods,
     modListIndex,
@@ -442,18 +489,6 @@ export function VaultGrid(props: any) {
     localConflictsMemo,
     activeGameSchema
   ]);
-
-  const expandedModEntry = React.useMemo(() => {
-    if (!expandedFolder) return null;
-    for (let index = 0; index < paginatedMods.length; index++) {
-      const mod = paginatedMods[index];
-      const mainKey = `${mod.hash || mod.name}-${index}`;
-      if (mainKey === expandedFolder) {
-        return { mod, index, mainKey };
-      }
-    }
-    return null;
-  }, [expandedFolder, paginatedMods]);
 
   const resolveFlavorCategory = React.useCallback((flavor: any): string => {
     const explicitCat = String(
@@ -869,9 +904,16 @@ export function VaultGrid(props: any) {
   const gridLayoutClass = vaultLayout === "list" ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(450px,1fr))]" : vaultLayout === "compact" ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(220px,1fr))]" : "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))]";
 
   return (
-    <>
-      <div id="vault-grid-container" className={`${gridLayoutClass} gap-6 pb-24 pl-2 pr-6 relative`}>
-        {paginatedMods.length === 0 ? (
+    <div ref={virtual.containerRef} className="w-full pb-24">
+      {virtual.topPadding > 0 && (
+        <div style={{ height: virtual.topPadding }} aria-hidden="true" />
+      )}
+      <div
+        ref={virtual.gridRef}
+        id="vault-grid-container"
+        className={`${gridLayoutClass} gap-6 pl-2 pr-6 relative`}
+      >
+        {sourceMods.length === 0 ? (
           <EmptyState
             icon={t("icon_search_off", "search_off")}
             title={t("registry_no_mods", "No {Mods} Found")}
@@ -893,8 +935,9 @@ export function VaultGrid(props: any) {
             className="col-span-full py-24"
           />
         ) : (
-          paginatedMods.map((mod: any, index: number) => {
-            const mainKey = `${mod.hash || mod.name}-${index}`;
+          visibleModsSlice.map((mod: any, sliceIdx: number) => {
+            const absIndex = virtual.isVirtualized ? virtual.startIndex + sliceIdx : sliceIdx;
+            const mainKey = String(mod.hash || mod.name || absIndex);
             const comp = cardComputations.get(mod.hash || mod.name) || { isEquipped: false, casualties: [], tier3List: [], isFlavorSwapCard: false, exclusiveSlotName: undefined, missingReqs: [] };
             const { isEquipped, casualties, tier3List, isFlavorSwapCard, exclusiveSlotName, missingReqs } = comp;
 
@@ -1019,14 +1062,27 @@ export function VaultGrid(props: any) {
                 }
                 isBulkMode={isBulkMode}
                 hideIneligible={hideGhostCards}
-                isSelected={selectedMods.includes(mod.name)}
-                onToggleSelect={() =>
-                  setSelectedMods((prev: string[]) =>
-                    prev.includes(mod.name)
-                      ? prev.filter((n: string) => n !== mod.name)
-                      : [...prev, mod.name],
-                  )
-                }
+                isSelected={selectedModsSet.has(mod.name)}
+                onToggleSelect={(e?: React.MouseEvent) => {
+                  if (e?.shiftKey && lastClickedIndexRef.current !== null) {
+                    const start = Math.min(lastClickedIndexRef.current, absIndex);
+                    const end = Math.max(lastClickedIndexRef.current, absIndex);
+                    const rangeNames = sourceMods
+                      .slice(start, end + 1)
+                      .map((m: any) => m?.name)
+                      .filter(Boolean);
+                    setSelectedMods((prev: string[]) =>
+                      Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...rangeNames]))
+                    );
+                  } else {
+                    lastClickedIndexRef.current = absIndex;
+                    setSelectedMods((prev: string[]) =>
+                      prev.includes(mod.name)
+                        ? prev.filter((n: string) => n !== mod.name)
+                        : [...prev, mod.name],
+                    );
+                  }
+                }}
                 onContextMenu={props.onContextMenu ? (e: any) => props.onContextMenu(e, mod) : undefined}
               />
             );
@@ -1200,30 +1256,10 @@ export function VaultGrid(props: any) {
           })
         )}
       </div>
-      {totalPages > 1 && (
-        <div className={`flex justify-center items-center gap-4 mt-4 mb-24`}>
-          <button
-            onClick={() => setCurrentPage((p: number) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            className="px-6 py-3 glass-surface rounded-xl overflow-hidden font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)]"
-          >
-            {t("nav_prev", "PREV")}
-          </button>
-          <span className="text-[12px] font-black capitalize tracking-widest text-[var(--subtext)] px-4">
-            {currentPage} / {totalPages}
-          </span>
-          <button
-            onClick={() => setCurrentPage((p: number) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages}
-            className="px-6 py-3 glass-surface rounded-xl overflow-hidden font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)]"
-          >
-            {t("nav_next", "NEXT")}
-          </button>
-        </div>
-      )
-      }
-
-    </>
+      {virtual.bottomPadding > 0 && (
+        <div style={{ height: virtual.bottomPadding }} aria-hidden="true" />
+      )}
+    </div>
   );
 }
 

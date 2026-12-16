@@ -58,8 +58,9 @@ export function humanizeComplianceBroadcastMarkdown(raw: string): string {
     .replace(/`?SPOKE_PENDING_SLA`?/g, "Pending 48h Spoke SLA")
     .replace(/`?HUB_PENDING_TRIAGE`?/g, "Pending Triage")
     .replace(/`?AUTHORITY_HOLD`?/g, "Paused — Authority Verification")
-    .replace(/`?VALIDATED_TIER1_HOLD`?/g, "Validated — Soft-Hidden (Tier 1)")
-    .replace(/`?VALIDATED_TAKEDOWN`?/g, "Validated — Soft-Hidden (Tier 1)")
+    .replace(/`?VALIDATED_TIER1_HOLD`?/g, "Validated — Soft-Hidden (Tier 5)")
+    .replace(/`?VALIDATED_TIER5_HOLD`?/g, "Validated — Soft-Hidden (Tier 5)")
+    .replace(/`?VALIDATED_TAKEDOWN`?/g, "Validated — Soft-Hidden (Tier 5)")
     .replace(
       /`([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`/gi,
       "#$1"

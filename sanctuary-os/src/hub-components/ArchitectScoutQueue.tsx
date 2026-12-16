@@ -386,7 +386,7 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
     setIsProcessing(true);
 
     if (action === "approved") {
-      const targetTier = Math.min(6, Math.max(0, Number(editForm.compliance_tier || 0)));
+      const targetTier = Math.min(4, Math.max(0, Number(editForm.compliance_tier || 0)));
       const targetStatus = targetTier >= 1 ? "pending" : "verified";
       const targetReason =
         targetTier >= 1
@@ -1210,7 +1210,7 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
                   <CustomComplianceDropdown
                     value={editForm.compliance_tier || 0}
                     onChange={(val: number) => setEditForm({ ...editForm, compliance_tier: val })}
-                    maxTier={5}
+                    maxTier={4}
                   />
                   {renderFieldCandidateChips(
                     activeScout.consensus_fields?.compliance_tier,

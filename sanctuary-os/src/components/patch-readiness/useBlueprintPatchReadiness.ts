@@ -48,6 +48,9 @@ export function useBlueprintPatchReadiness(opts?: {
   const [poolItems, setPoolItems] = useState<any[]>(() => {
     return getOrCreateWorkspaceCache(wsKey).poolItems || [];
   });
+  const [localBuildLedger, setLocalBuildLedger] = useState<Record<string, any>>(
+    () => (getOrCreateWorkspaceCache(wsKey) as any).localBuildLedger || {}
+  );
   const [deferredReady, setDeferredReady] = useState<boolean>(() => {
     return !opts?.deferInitial || Boolean(getOrCreateWorkspaceCache(wsKey).lastReportsCache);
   });
@@ -175,14 +178,23 @@ export function useBlueprintPatchReadiness(opts?: {
           resolvedVaultPath = cfg?.vault_path || "";
         }
         if (!resolvedVaultPath || cancelled) return;
-        const res: any = await invoke("get_mod_version_pool_status", {
-          vaultPath: resolvedVaultPath,
-        });
+        const [res, ledgerRes]: [any, any] = await Promise.all([
+          invoke("get_mod_version_pool_status", {
+            vaultPath: resolvedVaultPath,
+          }),
+          invoke("get_local_mod_build_ledger", {
+            vaultPath: resolvedVaultPath,
+          }).catch(() => ({})),
+        ]);
         if (!cancelled && Array.isArray(res?.items)) {
           cache.poolItems = res.items;
           cache.lastPoolFetch = Date.now();
           cache.lastPoolModCount = curModCount;
           setPoolItems(res.items);
+        }
+        if (!cancelled && ledgerRes && typeof ledgerRes === "object") {
+          (cache as any).localBuildLedger = ledgerRes;
+          setLocalBuildLedger(ledgerRes);
         }
       } catch {}
     })();
@@ -546,7 +558,11 @@ export function useBlueprintPatchReadiness(opts?: {
       }
     });
 
-    return Array.from(set).sort((a, b) => compareVersions(b, a));
+      Object.values(localBuildLedger || {}).forEach((entry: any) =>
+        addVer(entry?.game_version)
+      );
+
+      return Array.from(set).sort((a, b) => compareVersions(b, a));
   }, [
     skip,
     officialVersions,
@@ -554,6 +570,7 @@ export function useBlueprintPatchReadiness(opts?: {
     networkUpdates,
     backupList,
     effectiveModList,
+    localBuildLedger,
     wsKey,
     cloudTick,
   ]);
@@ -964,9 +981,22 @@ export function useBlueprintPatchReadiness(opts?: {
         const parentCloudCompat = parseCompatArray(
           memberParentMod?.compatible_versions
         ).filter((v) => !isWildcardVersion(v));
-        const localCompat = parseCompatArray(m.compatible_versions).filter(
-          (v) => !isWildcardVersion(v)
-        );
+        const localCompat = parseCompatArray(
+          m.compatible_versions || m.verified_game_version || m.tested_game_version
+        ).filter((v) => !isWildcardVersion(v));
+
+        const hashKey = String(m.hash || "").trim().toLowerCase();
+        const nameKey = String(m.name || m._originalSetName || "")
+          .trim()
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        const localLedgerStamp =
+          (hashKey && localBuildLedger?.[hashKey]) ||
+          (nameKey && localBuildLedger?.[nameKey]) ||
+          null;
+        const offlineLedgerCompat = parseCompatArray(
+          localLedgerStamp?.game_version
+        ).filter((v) => !isWildcardVersion(v));
 
         if (installedRowVer.length > 0) {
           memberCompat = installedRowVer;
@@ -974,6 +1004,8 @@ export function useBlueprintPatchReadiness(opts?: {
           memberCompat = parentCloudCompat;
         } else if (localCompat.length > 0) {
           memberCompat = localCompat;
+        } else if (offlineLedgerCompat.length > 0) {
+          memberCompat = offlineLedgerCompat;
         }
 
         memberCompat.forEach((v) => explicitCompatSet.add(v));

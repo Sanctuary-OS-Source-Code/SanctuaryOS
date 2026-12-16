@@ -20,6 +20,8 @@ export interface LockfileArtifactEntry {
   name: string;
   sha256?: string;
   version?: string;
+  verified_game_version?: string;
+  verified_build_fingerprint?: string;
   download_url?: string;
   manifest_url?: string;
   url?: string;
@@ -127,6 +129,14 @@ export function buildSanctuaryBlueprintLockfile({
       name,
       sha256: obj.hash ? String(obj.hash).trim() : undefined,
       version: obj.version ? String(obj.version).trim() : undefined,
+      verified_game_version:
+        obj.verified_game_version || exportBase?.game_version
+          ? String(obj.verified_game_version || exportBase.game_version).trim()
+          : undefined,
+      verified_build_fingerprint:
+        obj.verified_build_fingerprint || exportBase?.build_fingerprint
+          ? String(obj.verified_build_fingerprint || exportBase.build_fingerprint).trim()
+          : undefined,
       download_url: downloadUrl || (fallbackUrl.startsWith("https://") ? fallbackUrl : undefined),
       manifest_url: obj.manifest_url ? String(obj.manifest_url).trim() : undefined,
       url: fallbackUrl || undefined,

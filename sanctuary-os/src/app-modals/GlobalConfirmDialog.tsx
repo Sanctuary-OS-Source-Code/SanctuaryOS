@@ -110,7 +110,7 @@ export function GlobalConfirmDialog() {
           }}
         />
 
-        <div className="absolute top-5 right-5 z-30 flex items-center bg-[color-mix(in_srgb,var(--text)_3%,transparent)] backdrop-blur-xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] rounded-full shadow-xl p-1">
+        <div className="absolute top-5 right-5 z-30 flex items-center bg-[color-mix(in_srgb,var(--text)_3%,transparent)] backdrop-blur-xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] rounded-full shadow-xl overflow-hidden">
           <PanelHeaderGroup>
             <PanelHeaderButton
               icon={t("icon_close", "close")}

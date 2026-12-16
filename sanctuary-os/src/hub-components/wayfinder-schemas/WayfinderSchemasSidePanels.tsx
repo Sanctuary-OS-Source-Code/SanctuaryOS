@@ -36,6 +36,7 @@ import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
 import WayfinderSupportSidePanel from "../../side-panels/WayfinderSupportSidePanel";
 import { WayfinderDonationSetupSidePanel } from "../../side-panels/WayfinderSidePanels";
 import { openSanctuaryCodex } from "../../side-panels/SanctuaryCodexSidePanel";
+import { SpokeDatabaseHealthCard } from "../../components/SpokeDatabaseHealthCard";
 
 export function WayfinderSchemasSidePanels({
   t,
@@ -310,6 +311,14 @@ export function WayfinderSchemasSidePanels({
             </div>
           </SidePanelHeroCard>
 
+          <SpokeDatabaseHealthCard
+            gameId={String(activeWs?.game_id || activeWs?.id || activeWorkspaceId || "")}
+            supabaseUrl={uplinkUrl || activeWs?.supabase_url || ""}
+            supabaseAnonKey={uplinkAnonKey || activeWs?.supabase_anon_key || ""}
+            spokeGatewayToken={uplinkServiceKey}
+            autoRunOnMount={true}
+          />
+
           <UniversalGroup
             title={t("wf_spoke_url_creds_group", "Spoke URL & Credentials")}
             icon={t("icon_dns", "dns")}
@@ -324,7 +333,7 @@ export function WayfinderSchemasSidePanels({
                   value={uplinkUrl}
                   onChange={(e) => setUplinkUrl(e.target.value)}
                   placeholder={t("ui_supabase_url", "Supabase Project URL")}
-                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div className="flex flex-col gap-1.5">
@@ -336,7 +345,7 @@ export function WayfinderSchemasSidePanels({
                   value={uplinkAnonKey}
                   onChange={(e) => setUplinkAnonKey(e.target.value)}
                   placeholder={t("ui_supabase_key", "Supabase Anon Key")}
-                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div className="flex flex-col gap-1.5">
@@ -351,7 +360,7 @@ export function WayfinderSchemasSidePanels({
                     "spoke_gateway_token_ph",
                     "spk_gw_... (scoped HMAC token, or leave blank to keep sealed credential)"
                   )}
-                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <ActionButton
@@ -372,33 +381,41 @@ export function WayfinderSchemasSidePanels({
           >
             <div className="flex flex-col gap-3 w-full">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  className={`${VAULT_CHIP_CLASS} ${
-                    !credentialStatus?.has_credential
-                      ? "!text-[var(--danger)] !border-[var(--danger)]/30"
-                      : credentialStatus?.credential_kind !== "spoke_gateway"
-                        ? "!text-[var(--warning)] !border-[var(--warning)]/30"
-                        : "!text-[var(--success)] !border-[var(--success)]/30"
-                  }`}
-                >
-                  <span className="material-symbols-outlined !text-[12px]">
+                <span className={VAULT_CHIP_CLASS}>
+                  <span
+                    className={`material-symbols-outlined !text-[12px] ${
+                      !credentialStatus?.has_credential
+                        ? "text-[var(--danger)]"
+                        : credentialStatus?.credential_kind !== "spoke_gateway"
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                    }`}
+                  >
                     {credentialStatus?.has_credential
                       ? t("icon_encrypted", "encrypted")
                       : t("icon_warning", "warning")}
                   </span>
-                  <span>
+                  <span
+                    className={
+                      !credentialStatus?.has_credential
+                        ? "text-[var(--danger)]"
+                        : credentialStatus?.credential_kind !== "spoke_gateway"
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                    }
+                  >
                     {credentialStatus?.has_credential
                       ? credentialStatus.credential_kind === "spoke_gateway"
                         ? t("spoke_cred_vault_sealed", "Envelope + Vault Sealed")
                         : t("spoke_cred_legacy_sealed", "Legacy Key Sealed")
                       : t("spoke_cred_missing", "No Uplink Token Sealed")}
+                    {credentialStatus?.key_fingerprint ? (
+                      <span className="no-text-case font-mono opacity-80 ml-1">
+                        ({credentialStatus.key_fingerprint})
+                      </span>
+                    ) : null}
                   </span>
-                  {credentialStatus?.key_fingerprint && (
-                    <span className="font-mono opacity-80">
-                      ({credentialStatus.key_fingerprint})
-                    </span>
-                  )}
-                </div>
+                </span>
                 {credentialStatus?.has_credential && (
                   <ActionButton
                     variant="glass"
@@ -419,7 +436,7 @@ export function WayfinderSchemasSidePanels({
               </div>
 
               <div className="flex items-center justify-between gap-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-2">
-                <code className="text-[11px] font-mono font-bold text-[var(--accent)] break-all select-all">
+                <code className="text-[11px] no-text-case font-mono font-bold text-[var(--accent)] break-all select-all">
                   {"SELECT public.mint_spoke_gateway_token();"}
                 </code>
                 <ActionButton
@@ -484,16 +501,12 @@ export function WayfinderSchemasSidePanels({
                     label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
                     icon: t("icon_science", "science"),
                     textClass: "text-[var(--warning)]",
-                    activeClasses:
-                      "border-[color-mix(in_srgb,var(--warning)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--text)]",
                   },
                   {
                     id: "live",
                     label: t("launch_stage_live_short", "Live Public Spoke"),
                     icon: t("icon_public", "public"),
                     textClass: "text-[var(--success)]",
-                    activeClasses:
-                      "border-[color-mix(in_srgb,var(--success)_60%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--success)_40%,transparent)] text-[var(--text)]",
                   },
                 ] as const).map((opt) => {
                   const isSelected = pendingLaunchStage === opt.id;
@@ -505,10 +518,10 @@ export function WayfinderSchemasSidePanels({
                       aria-checked={isSelected}
                       disabled={updatingLaunchStage}
                       onClick={() => setPendingLaunchStage?.(opt.id)}
-                      className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 ${
+                      className={`rounded-xl px-4 py-3 glass-surface border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 ${
                         isSelected
-                          ? opt.activeClasses
-                          : "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-60 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)]"
+                          ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] text-[var(--text)]"
+                          : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-65 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)] text-[var(--subtext)]"
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">

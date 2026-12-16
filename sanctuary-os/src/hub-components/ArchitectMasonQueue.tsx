@@ -137,7 +137,7 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
     }
     setIsProcessing(true);
 
-    const targetTier = Math.min(6, Math.max(0, Number(editForm.compliance_tier || 0)));
+    const targetTier = Math.min(4, Math.max(0, Number(editForm.compliance_tier || 0)));
     const updatedPayload = {
       ...editForm,
       compliance_tier: targetTier,
@@ -612,7 +612,7 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
             <UniversalGroup title={t("section_compliance_compatibility", "Compliance & Compatibility")} icon={t("icon_verified", "verified")}>
               <div className="flex flex-col gap-1.5">
                 <label className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest px-1">{t("compliance_tier", "Compliance Tier")}</label>
-                <CustomComplianceDropdown value={editForm.compliance_tier || 0} onChange={(val: number) => setEditForm({ ...editForm, compliance_tier: val })} allowedTiers={[0, 3, 4, 5, 6]} />
+                <CustomComplianceDropdown value={editForm.compliance_tier || 0} onChange={(val: number) => setEditForm({ ...editForm, compliance_tier: val })} allowedTiers={[0, 1, 2, 3, 4]} />
               </div>
 
               <div className="flex flex-col gap-1.5">

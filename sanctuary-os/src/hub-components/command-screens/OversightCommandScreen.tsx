@@ -18,6 +18,22 @@ import {
   type ResolvedDmcaTargetEntry,
 } from "../compliance/DmcaOversightQueueSection";
 import {
+  MasonApplicationCard,
+  MasonApplicationReviewSidePanel,
+} from "../../side-panels/MasonApplicationReviewSidePanel";
+import {
+  fetchSpokeMasonApplications,
+  type MasonVerificationApplication,
+} from "../../utils/masonVerificationClient";
+import {
+  fetchSpokeStaffApplicationsForReview,
+  type SpokeStaffApplication,
+} from "../../utils/spokeStaffApplicationsClient";
+import {
+  SpokeStaffApplicationCard,
+  SpokeStaffApplicationReviewSidePanel,
+} from "../../side-panels/SpokeStaffApplicationSidePanels";
+import {
   partitionDmcaNoticesByLane,
   type DmcaLaneId,
 } from "../compliance/dmcaQueueHelpers";
@@ -156,6 +172,45 @@ export function OversightCommandScreen({
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
   const [selectedDmcaNotice, setSelectedDmcaNotice] = useState<any | null>(null);
   const [allDmcaLane, setAllDmcaLane] = useState<DmcaLaneId | null>(null);
+  const [pendingMasonApps, setPendingMasonApps] = useState<MasonVerificationApplication[]>([]);
+  const [selectedMasonApp, setSelectedMasonApp] =
+    useState<MasonVerificationApplication | null>(null);
+  const [pendingStaffApps, setPendingStaffApps] = useState<SpokeStaffApplication[]>([]);
+  const [selectedStaffApp, setSelectedStaffApp] =
+    useState<SpokeStaffApplication | null>(null);
+
+  const loadPendingMasonApps = useCallback(() => {
+    if (!canIdentities || !userId) {
+      setPendingMasonApps([]);
+      setPendingStaffApps([]);
+      return;
+    }
+    fetchSpokeMasonApplications()
+      .then((rows) => {
+        setPendingMasonApps(rows.filter((r) => r.status === "pending"));
+      })
+      .catch(() => {});
+    fetchSpokeStaffApplicationsForReview()
+      .then((res) => {
+        setPendingStaffApps(
+          (res.applications || []).filter(
+            (r) => r.status === "pending" && r.target_role === "architect"
+          )
+        );
+      })
+      .catch(() => {});
+  }, [canIdentities, userId]);
+
+  useEffect(() => {
+    loadPendingMasonApps();
+    const handler = () => loadPendingMasonApps();
+    window.addEventListener("sanctuary-mason-applications-updated", handler);
+    window.addEventListener("sanctuary-staff-applications-updated", handler);
+    return () => {
+      window.removeEventListener("sanctuary-mason-applications-updated", handler);
+      window.removeEventListener("sanctuary-staff-applications-updated", handler);
+    };
+  }, [loadPendingMasonApps]);
 
   const refreshOversightDashboard = useCallback(async () => {
     const [
@@ -515,6 +570,39 @@ export function OversightCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
+          {/* Pending Verified {Mason} & Architect Zero-PII Applications */}
+          {canIdentities && (pendingMasonApps.length > 0 || pendingStaffApps.length > 0) && (
+            <div className="flex flex-col gap-4">
+              <CommandScreenSectionHeading
+                icon={t("icon_verified_user", "verified_user")}
+                iconColorClass="text-[var(--warning)]"
+                title={t("identity_pending_clearances_heading", "{Mason} & Architect Applications")}
+                subtitle={t(
+                  "spoke_mason_apps_section_sub",
+                  "Incoming Zero-PII creator verification requests and unlinked {Mason} profile claims."
+                )}
+                onJump={() => setTab("identities")}
+                jumpTooltip={`${t("identities_and_masons_title", "Identity & {Masons}")} (${pendingMasonApps.length + pendingStaffApps.length})`}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+                {pendingMasonApps.slice(0, 2).map((app) => (
+                  <MasonApplicationCard
+                    key={app.id}
+                    app={app}
+                    onSelect={setSelectedMasonApp}
+                  />
+                ))}
+                {pendingStaffApps.slice(0, 3 - Math.min(2, pendingMasonApps.length)).map((app) => (
+                  <SpokeStaffApplicationCard
+                    key={app.id}
+                    app={app}
+                    onSelect={setSelectedStaffApp}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* System Broadcasts */}
           <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
@@ -952,6 +1040,15 @@ export function OversightCommandScreen({
             isAlert={defconLevel === 1}
             onClick={onOpenDefcon}
           />
+          {canIdentities && pendingMasonApps.length > 0 && (
+            <CommandScreenQuickLink
+              icon={t("icon_verified_user", "verified_user")}
+              title={t("spoke_tab_mason_apps", "{Mason} Applications")}
+              subtitle={`${pendingMasonApps.length} ${t("pending", "Pending")}`}
+              isAlert={true}
+              onClick={() => setSelectedMasonApp(pendingMasonApps[0])}
+            />
+          )}
           {onOpenVerifyHash && (
             <CommandScreenQuickLink
               icon={t("icon_verified_user", "verified_user")}
@@ -1104,6 +1201,26 @@ export function OversightCommandScreen({
         report={selectedReport}
         onCompleted={refreshOversightDashboard}
         onOpenFullReports={() => setTab("reports")}
+      />
+
+      <MasonApplicationReviewSidePanel
+        application={selectedMasonApp}
+        isOpen={Boolean(selectedMasonApp)}
+        onClose={() => setSelectedMasonApp(null)}
+        onReviewed={() => {
+          loadPendingMasonApps();
+          refreshOversightDashboard();
+        }}
+      />
+
+      <SpokeStaffApplicationReviewSidePanel
+        application={selectedStaffApp}
+        isOpen={Boolean(selectedStaffApp)}
+        onClose={() => setSelectedStaffApp(null)}
+        onReviewed={() => {
+          loadPendingMasonApps();
+          refreshOversightDashboard();
+        }}
       />
 
       <DmcaAllNoticesSidePanel

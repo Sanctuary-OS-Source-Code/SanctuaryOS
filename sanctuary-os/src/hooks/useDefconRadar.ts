@@ -197,11 +197,20 @@ export function useDefconRadar(
 
     const executeDesktopDefconProtocol = async (opts: {
       incidentIds: string[];
-      source: "active_defcon" | "missed_defcon" | "local_patch";
+      source: "active_defcon" | "missed_defcon" | "local_patch" | "silent_hotfix" | "pending_update";
       currentDiskVer?: string;
+      currentBuildFp?: string;
+      atRiskFilesCount?: number;
       latestAuditCreatedAt?: string;
     }) => {
-      const { incidentIds, source, currentDiskVer, latestAuditCreatedAt } = opts;
+      const {
+        incidentIds,
+        source,
+        currentDiskVer,
+        currentBuildFp,
+        atRiskFilesCount = 0,
+        latestAuditCreatedAt,
+      } = opts;
       if (!incidentIds.length || cancelled) return;
 
       if (!isDesktop()) {
@@ -238,6 +247,12 @@ export function useDefconRadar(
               currentDiskVer
             );
           }
+          if (currentBuildFp) {
+            localStorage.setItem(
+              `sanctuary_defcon_known_build_fp_${wsScope}`,
+              currentBuildFp
+            );
+          }
           const stamp =
             latestAuditCreatedAt || new Date(Date.now() + 15_000).toISOString();
           localStorage.setItem(`sanctuary_defcon_last_checked_at_${wsScope}`, stamp);
@@ -265,10 +280,25 @@ export function useDefconRadar(
                 "defcon_prompt_missed_alert",
                 "A DEFCON 1 patch alert was issued while Sanctuary OS was closed.\n\nWould you like to run an emergency backup now?"
               )
-            : tRef.current(
-                "defcon_prompt_patch_detected",
-                "A game patch has been detected.\n\nWould you like to run an emergency backup now?"
-              );
+            : source === "pending_update"
+              ? atRiskFilesCount > 0
+                ? tRef.current(
+                    "defcon_prompt_pending_update_at_risk",
+                    "A pending storefront game update was detected on disk before launch, and deployed {mod} hooks are in its path.\n\nWould you like to run a pre-update {Backups} backup now?"
+                  )
+                : tRef.current(
+                    "defcon_prompt_pending_update",
+                    "A pending storefront game update is queued on disk.\n\nWould you like to run a pre-update {Backups} backup before updating?"
+                  )
+              : source === "silent_hotfix"
+                ? tRef.current(
+                    "defcon_prompt_silent_hotfix",
+                    "A silent game binary hotfix was detected on disk via RIP Build Fingerprinting (unchanged version string).\n\nWould you like to run an emergency backup now?"
+                  )
+                : tRef.current(
+                    "defcon_prompt_patch_detected",
+                    "A game patch has been detected.\n\nWould you like to run an emergency backup now?"
+                  );
 
         try {
           const proceed = await askCustomRef.current(
@@ -311,28 +341,49 @@ export function useDefconRadar(
       try {
         const handledSet = new Set(readHandledIncidents(wsScope));
         const pendingIncidentIds: string[] = [];
-        let primarySource: "active_defcon" | "missed_defcon" | "local_patch" =
-          "active_defcon";
+        let primarySource:
+          | "active_defcon"
+          | "missed_defcon"
+          | "local_patch"
+          | "silent_hotfix"
+          | "pending_update" = "active_defcon";
         let currentDiskVer = "";
+        let currentBuildFp = "";
+        let atRiskFilesCount = 0;
         let latestAuditCreatedAt = "";
         let networkActiveLockdown = false;
 
-        // 1. Offline-capable local disk engine version check (Desktop)
+        // 1. 100% Offline local disk RIP engine build, silent hotfix, pending storefront update & clean vanilla baseline check (Desktop)
         if (isDesktop()) {
           const config: any = await tauriBridge
             .getSavedCoordinates()
             .catch(() => null);
           if (config?.live_path) {
-            const rawVer = await tauriBridge
-              .ripGameVersion(
+            const activeSchema = useStore.getState().activeGameSchema;
+            const docsDir = config.docs_path || config.user_data_path || "";
+            const vaultDir = config.vault_path || "";
+            const ripReport = await tauriBridge
+              .inspectLocalGameBuildRip(
                 config.live_path,
-                useStore.getState().activeGameSchema,
-                config.docs_path || config.user_data_path || ""
+                activeSchema,
+                docsDir,
+                vaultDir
               )
-              .catch(() => "");
+              .catch(() => null);
+
+            const rawVer =
+              ripReport?.game_version ||
+              (await tauriBridge
+                .ripGameVersion(config.live_path, activeSchema, docsDir)
+                .catch(() => ""));
             currentDiskVer = cleanVersionString(rawVer);
+            currentBuildFp = String(ripReport?.build_fingerprint || "").trim();
+
             const prevKnownVer =
               localStorage.getItem(`sanctuary_defcon_known_version_${wsScope}`) ||
+              "";
+            const prevKnownFp =
+              localStorage.getItem(`sanctuary_defcon_known_build_fp_${wsScope}`) ||
               "";
 
             if (!prevKnownVer && currentDiskVer) {
@@ -342,32 +393,100 @@ export function useDefconRadar(
                   currentDiskVer
                 );
               } catch {}
-            } else if (
+            }
+            if (!prevKnownFp && currentBuildFp) {
+              try {
+                localStorage.setItem(
+                  `sanctuary_defcon_known_build_fp_${wsScope}`,
+                  currentBuildFp
+                );
+              } catch {}
+            }
+
+            // Ensure Clean Vanilla File Baseline exists locally for offline integrity & external tool output isolation
+            if (vaultDir && currentBuildFp && !ripReport?.pending_update?.update_pending) {
+              tauriBridge
+                .captureOrVerifyVanillaBaseline(
+                  config.live_path,
+                  vaultDir,
+                  activeSchema,
+                  docsDir,
+                  false
+                )
+                .catch(() => null);
+            }
+
+            const lastBackupMs = Number(
+              localStorage.getItem(
+                `sanctuary_defcon_last_backup_at_${wsScope}`
+              ) || 0
+            );
+            const alreadyProtectedPrePatch =
+              lastBackupMs > 0 &&
+              Date.now() - lastBackupMs < RECENT_PREPATCH_BACKUP_WINDOW_MS;
+
+            if (
               prevKnownVer &&
               currentDiskVer &&
               prevKnownVer !== currentDiskVer
             ) {
-              const lastBackupMs = Number(
-                localStorage.getItem(
-                  `sanctuary_defcon_last_backup_at_${wsScope}`
-                ) || 0
-              );
-              const alreadyProtectedPrePatch =
-                lastBackupMs > 0 &&
-                Date.now() - lastBackupMs < RECENT_PREPATCH_BACKUP_WINDOW_MS;
-
               if (alreadyProtectedPrePatch) {
                 try {
                   localStorage.setItem(
                     `sanctuary_defcon_known_version_${wsScope}`,
                     currentDiskVer
                   );
+                  if (currentBuildFp) {
+                    localStorage.setItem(
+                      `sanctuary_defcon_known_build_fp_${wsScope}`,
+                      currentBuildFp
+                    );
+                  }
                 } catch {}
               } else {
                 const verIncident = `local_ver:${prevKnownVer}->${currentDiskVer}`;
                 if (!handledSet.has(verIncident)) {
                   pendingIncidentIds.push(verIncident);
                   primarySource = "local_patch";
+                }
+              }
+            } else if (
+              prevKnownFp &&
+              currentBuildFp &&
+              prevKnownFp !== currentBuildFp
+            ) {
+              // Silent hotfix: game binary/depot changed on disk without updating .exe FileVersion string!
+              if (alreadyProtectedPrePatch) {
+                try {
+                  localStorage.setItem(
+                    `sanctuary_defcon_known_build_fp_${wsScope}`,
+                    currentBuildFp
+                  );
+                } catch {}
+              } else {
+                const fpIncident = `local_hotfix:${prevKnownFp}->${currentBuildFp}`;
+                if (!handledSet.has(fpIncident)) {
+                  pendingIncidentIds.push(fpIncident);
+                  primarySource = "silent_hotfix";
+                }
+              }
+            }
+
+            // Pre-update breakage warning: inspect pending Steam/Epic update on disk BEFORE it overwrites deployed mods
+            if (ripReport?.pending_update?.update_pending && !alreadyProtectedPrePatch) {
+              const pu = ripReport.pending_update;
+              atRiskFilesCount = Array.isArray(pu.at_risk_deployed_files)
+                ? pu.at_risk_deployed_files.length
+                : 0;
+              const pendingTag =
+                pu.target_build_id ||
+                pu.current_build_id ||
+                String(pu.bytes_to_download || pu.state_flags || "queued");
+              const pendingIncident = `local_pending:${pu.storefront}:${pendingTag}`;
+              if (!handledSet.has(pendingIncident)) {
+                pendingIncidentIds.push(pendingIncident);
+                if (pendingIncidentIds.length === 1) {
+                  primarySource = "pending_update";
                 }
               }
             }
@@ -499,6 +618,8 @@ export function useDefconRadar(
             incidentIds: pendingIncidentIds,
             source: primarySource,
             currentDiskVer,
+            currentBuildFp,
+            atRiskFilesCount,
             latestAuditCreatedAt,
           });
         }

@@ -70,32 +70,32 @@ export function getCanonicalComplianceTierLabel(
   switch (Number(tier)) {
     case 1:
       return {
-        label: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)"),
+        label: t("tier_1_fcl_explicit_label", "FCL — Explicit / Mature Content (T1)"),
         colorClass: "text-[var(--warning)]",
       };
     case 2:
       return {
-        label: t("tier_2_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T2)"),
-        colorClass: "text-[var(--danger)]",
+        label: t("tier_2_fcl_illicit_label", "FCL — Illicit / Substance (T2)"),
+        colorClass: "text-[var(--warning)]",
       };
     case 3:
       return {
-        label: t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)"),
-        colorClass: "text-[var(--warning)]",
+        label: t("tier_3_fcl_violence_label", "FCL — Extreme Violence (T3)"),
+        colorClass: "text-[var(--danger)]",
       };
     case 4:
       return {
-        label: t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)"),
-        colorClass: "text-[var(--warning)]",
+        label: t("tier_4_fcl_taboo_label", "FCL — Taboo / Prohibited (T4)"),
+        colorClass: "text-[var(--danger)]",
       };
     case 5:
       return {
-        label: t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)"),
-        colorClass: "text-[var(--danger)]",
+        label: t("tier_5_dmca_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T5)"),
+        colorClass: "text-[var(--warning)]",
       };
     case 6:
       return {
-        label: t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)"),
+        label: t("tier_6_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T6)"),
         colorClass: "text-[var(--danger)]",
       };
     case 7:
@@ -205,7 +205,7 @@ export function MasonComplianceFlagCard({
           ? "success"
           : hasOpenAppeal
             ? "accent"
-            : item.compliance_tier >= 4
+            : item.compliance_tier === 3 || item.compliance_tier === 4 || item.compliance_tier >= 6
               ? "danger"
               : "warning"
       }
@@ -268,7 +268,7 @@ export function MasonComplianceAppealSidePanel({
   const dateFormat = useStore((s) => s.dateFormat);
 
   const [requestedOutcome, setRequestedOutcome] = useState<string>("clear_tier_0");
-  const [suggestedTier, setSuggestedTier] = useState<number>(3);
+  const [suggestedTier, setSuggestedTier] = useState<number>(1);
   const [appealStatement, setAppealStatement] = useState<string>("");
   const [referenceUrl, setReferenceUrl] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -283,9 +283,9 @@ export function MasonComplianceAppealSidePanel({
       setSuggestedTier(
         typeof item.appeal.suggested_tier === "number" &&
           item.appeal.suggested_tier >= 0 &&
-          item.appeal.suggested_tier <= 6
+          item.appeal.suggested_tier <= 4
           ? item.appeal.suggested_tier
-          : 3
+          : 1
       );
       setAppealStatement(item.appeal.appeal_statement || "");
       setReferenceUrl(item.appeal.reference_url || "");
@@ -293,7 +293,7 @@ export function MasonComplianceAppealSidePanel({
       setRequestedOutcome(
         item.compliance_tier === 8 ? "false_positive_malware" : "clear_tier_0"
       );
-      setSuggestedTier(3);
+      setSuggestedTier(1);
       setAppealStatement("");
       setReferenceUrl("");
     }
@@ -378,7 +378,7 @@ export function MasonComplianceAppealSidePanel({
       iconColorClass={
         isCleared
           ? "text-[var(--success)]"
-          : item.compliance_tier >= 4
+          : item.compliance_tier === 3 || item.compliance_tier === 4 || item.compliance_tier >= 6
             ? "text-[var(--danger)]"
             : "text-[var(--warning)]"
       }
@@ -419,7 +419,7 @@ export function MasonComplianceAppealSidePanel({
           variant={
             isCleared
               ? "success"
-              : item.compliance_tier >= 4
+              : item.compliance_tier === 3 || item.compliance_tier === 4 || item.compliance_tier >= 6
                 ? "danger"
                 : "warning"
           }
@@ -548,7 +548,7 @@ export function MasonComplianceAppealSidePanel({
                     id: "reclassify_tier",
                     label: t(
                       "comp_appeal_opt_reclassify",
-                      "Reclassify FCL Compliance Tier (T3–T6)"
+                      "Reclassify FCL Compliance Tier (T1–T4)"
                     ),
                   },
                   {
@@ -570,7 +570,7 @@ export function MasonComplianceAppealSidePanel({
                 <CustomComplianceDropdown
                   value={suggestedTier}
                   onChange={setSuggestedTier}
-                  allowedTiers={[0, 3, 4, 5, 6]}
+                  allowedTiers={[0, 1, 2, 3, 4]}
                 />
               </div>
             )}

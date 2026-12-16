@@ -314,7 +314,7 @@ export function buildPhaseRoadmapSchema(
             icon: t("icon_check_circle", "check_circle"),
             title: g("Differential VFS, Scale Architecture & Compliance Tiers 0–8"),
             desc: g(
-              "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Spoke-routed Tier 1 DMCA & Tier 2 48h TAKE IT DOWN + Tiers 3–6 FCL + Tier 7 REPORT Act Vault + Tier 8 Malware, and 7 Governance SOPs."
+              "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Tiers 1–4 FCL + Spoke-routed Tier 5 DMCA & Tier 6 48h TAKE IT DOWN + Tier 7 REPORT Act Vault + Tier 8 Malware, and 7 Governance SOPs."
             ),
             pending: false,
           },

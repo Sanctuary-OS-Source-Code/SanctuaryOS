@@ -777,7 +777,7 @@ export function MasonSandbox({
       return;
     }
     const resolvedComplianceTier = Number(activeMod.compliance_tier || 0);
-    if (resolvedComplianceTier < 0 || resolvedComplianceTier >= 6) {
+    if (resolvedComplianceTier < 0 || resolvedComplianceTier > 4) {
       useStore.getState().pushStatus(
         t("alert_tier6_prohibited", "Prohibited Safety Tier {mods} cannot be uploaded."),
         "error"
@@ -852,7 +852,7 @@ export function MasonSandbox({
           highlander_group_id: activeMod.highlander_group_id || null,
           latest_version: activeMod.latest_version || "1.0.0",
         };
-        if (resolvedComplianceTier >= 1 && resolvedComplianceTier <= 5) {
+        if (resolvedComplianceTier >= 1 && resolvedComplianceTier <= 4) {
           updatePayload.status = "pending";
         }
         // Update existing mod record (when creator chose "Link to Existing Mod -> New Version")
@@ -872,7 +872,7 @@ export function MasonSandbox({
         );
       } else {
         const resolvedInitialStatus =
-          resolvedComplianceTier >= 1 && resolvedComplianceTier <= 5
+          resolvedComplianceTier >= 1 && resolvedComplianceTier <= 4
             ? "pending"
             : activeMod.status || "unverified";
         const insertPayload = {
@@ -1356,7 +1356,10 @@ export function MasonSandbox({
       (isVerifiedMason &&
         (filteredModDmcaNotices.length > 0 ||
           filteredComplianceFlags.some(
-            (f) => Number(f.compliance_tier) === 2 || Number(f.compliance_tier) >= 5
+            (f) =>
+              Number(f.compliance_tier) === 3 ||
+              Number(f.compliance_tier) === 4 ||
+              Number(f.compliance_tier) >= 6
           ) ||
           flaggedMods.some(
             (m) =>

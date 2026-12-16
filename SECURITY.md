@@ -39,7 +39,7 @@ Primary in-scope security boundaries include:
 - **Database Row-Level Security (RLS), Zero-Tattle Scout Privacy, Scoped Staff Clearances & Gateway Authorization:** Non-permissive Postgres RLS across `schema.sql` (`62` tables) and `schema_os.sql` (`32+` tables), Zero-Tattle Scout Queue blind HMAC deduplication (`scoutPrivacy.ts`, zero `submitter_id` columns), domain-scoped `profiles.role_scopes` & `spoke_onboarding_staff` pre-launch gates, mandatory staff demotion confirmation safeguards, privilege escalation blocks, and sliding-window rate limiting.
 
 ### Out of Scope
-- Moderation disputes or **FCL Tier `3–6`** content classifications within independent Partner Spokes (handled by the Spoke's Oversight/Wayfinder team; see [Moderation Appeals SOP](./Docs/moderation_appeals_and_remediation_sop.md)).
+- Moderation disputes or **FCL Tier `1–4`** content classifications within independent Partner Spokes (handled by the Spoke's Oversight/Wayfinder team; see [Moderation Appeals SOP](./Docs/moderation_appeals_and_remediation_sop.md)).
 - Deliberate local self-bypass via the offline 5-click **Nuclear Override** toggle.
 - Automated volumetric DDoS testing against live Supabase, Vercel, or third-party static mod CDNs.
 - Bugs inside third-party game executables or third-party external mods themselves.

@@ -26,6 +26,7 @@ import {
   DynamicTemplatePreviewBanner,
   DynamicArtifactPreviewBanner,
 } from "../../chameleon-components/ThemeCard";
+import { useVirtualWindow } from "../../hooks/useVirtualWindow";
 
 export function NexusHomeAndModsTabs({
   cleanModName,
@@ -61,14 +62,54 @@ export function NexusHomeAndModsTabs({
   stats,
   recentFeed,
   loadingHome,
-  totalPages,
   paginatedResults,
+  allModResults,
   handleNexusModContextMenu,
   handleNexusAssetContextMenu,
 }: any) {
+  const modResults: any[] = Array.isArray(allModResults)
+    ? allModResults
+    : Array.isArray(paginatedResults)
+      ? paginatedResults
+      : [];
+  const deferredDrawerQuery = React.useDeferredValue(drawerSearchQuery);
+
+  const expandedModIndex = React.useMemo(() => {
+    if (!expandedFolder || marketTab !== "MODS") return null;
+    for (let i = 0; i < modResults.length; i++) {
+      const m = modResults[i];
+      const key = String(m?.id || m?.name || i);
+      const legacyKey = m?.id || `${m?.name}_${i}`;
+      if (key === expandedFolder || legacyKey === expandedFolder) return i;
+    }
+    return null;
+  }, [expandedFolder, marketTab, modResults]);
+
+  const modsVirtual = useVirtualWindow({
+    count: marketTab === "MODS" ? modResults.length : 0,
+    estimateSize: 324,
+    gap: 24,
+    overscan: 2,
+    threshold: 24,
+    pinnedIndex: expandedModIndex,
+  });
+
+  const visibleModSlice = React.useMemo(
+    () =>
+      modsVirtual.isVirtualized
+        ? modResults.slice(modsVirtual.startIndex, modsVirtual.endIndex)
+        : modResults,
+    [modResults, modsVirtual.isVirtualized, modsVirtual.startIndex, modsVirtual.endIndex]
+  );
+
+  if (marketTab !== "HOME" && marketTab !== "MODS") {
+    return null;
+  }
+
   return (
     <>
-        <div className={marketTab === 'HOME' ? 'flex-1 flex flex-col relative' : 'hidden'}>
+      {marketTab === "HOME" && (
+        <div className="flex-1 flex flex-col relative">
           <CommandScreenLayout>
             <CommandScreenBody>
               <CommandScreenMain>
@@ -497,22 +538,31 @@ export function NexusHomeAndModsTabs({
             </CommandScreenBody>
           </CommandScreenLayout>
         </div>
+      )}
 
-        <div className={marketTab === 'MODS' ? 'flex-1 flex flex-col relative' : 'hidden'}>
-          <>
-            {/*  removed in favor of ViewHeader filters */}
-
-            <div className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 pb-8 mt-6">
+      {marketTab === "MODS" && (
+        <div className="flex-1 flex flex-col relative">
+          <div ref={modsVirtual.containerRef} className="w-full pb-20">
+            {modsVirtual.topPadding > 0 && (
+              <div style={{ height: modsVirtual.topPadding }} aria-hidden="true" />
+            )}
+            <div
+              ref={modsVirtual.gridRef}
+              className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 mt-6"
+            >
               {loadingMods ? (
                 <EmptyState
                   icon={t("icon_sync", "sync")}
                   title={t("searching", "Searching The {Nexus}...")}
                   className="col-span-full"
                 />
-              ) : paginatedResults.length > 0 ? (
+              ) : visibleModSlice.length > 0 ? (
                 <>
-                  {paginatedResults.map((mod: any, index: number) => {
-                    const mainKey = mod.id || `${mod.name}_${index}`;
+                  {visibleModSlice.map((mod: any, sliceIdx: number) => {
+                    const absIdx = modsVirtual.isVirtualized
+                      ? modsVirtual.startIndex + sliceIdx
+                      : sliceIdx;
+                    const mainKey = String(mod.id || mod.name || absIdx);
                     const isFolder = mod.isVirtual || mod.isParent || mod.familyCount > 1;
                     const chipClass =
                       "px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0";
@@ -575,7 +625,7 @@ export function NexusHomeAndModsTabs({
                           ) : (
                             <DynamicArtifactPreviewBanner
                               data={mod}
-                              icon={getModIcon(mod, useStore.getState().activeGameSchema, t)}
+                              icon={getModIcon(mod, activeGameSchema, t)}
                               heightClass="h-full"
                             />
                           )}
@@ -786,8 +836,8 @@ export function NexusHomeAndModsTabs({
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 max-h-[520px] xl:max-h-[600px] overflow-y-auto custom-scrollbar pr-1 pt-1 pb-2">
                                   {(mod.flavors || [])
                                     .filter((flavor: any) => {
-                                      if (!drawerSearchQuery) return true;
-                                      const query = drawerSearchQuery.toLowerCase().replace(/[_\-\.\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+                                      if (!deferredDrawerQuery) return true;
+                                      const query = deferredDrawerQuery.toLowerCase().replace(/[_\-\.\/]+/g, ' ').replace(/\s+/g, ' ').trim();
                                       const target = `${flavor.displayName || ""} ${flavor.name || ""} ${flavor.master_author || flavor.author || ""}`.toLowerCase().replace(/[_\-\.\/]+/g, ' ').replace(/\s+/g, ' ');
                                       return target.includes(query);
                                     })
@@ -818,7 +868,7 @@ export function NexusHomeAndModsTabs({
                                             ) : (
                                               <DynamicArtifactPreviewBanner
                                                 data={flavor}
-                                                icon={getModIcon(flavor, useStore.getState().activeGameSchema, t)}
+                                                icon={getModIcon(flavor, activeGameSchema, t)}
                                                 compact={true}
                                                 heightClass="h-full"
                                               />
@@ -930,30 +980,12 @@ export function NexusHomeAndModsTabs({
                 );
               })()}
             </div>
-
-            {totalPages > 1 && !loadingMods && (
-              <div className="flex justify-center items-center gap-4 mt-4 mb-20">
-                <button
-                  onClick={() => setCurrentPage((p: any) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="px-6 py-3 glass-surface rounded-xl font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:theme-border-accent"
-                >
-                  {t("nav_prev", "PREV")}
-                </button>
-                <span className="text-[12px] font-black capitalize tracking-widest text-[var(--subtext)] px-4">
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  onClick={() => setCurrentPage((p: any) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  className="px-6 py-3 glass-surface rounded-xl font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:theme-border-accent"
-                >
-                  {t("nav_next", "NEXT")}
-                </button>
-              </div>
+            {modsVirtual.bottomPadding > 0 && (
+              <div style={{ height: modsVirtual.bottomPadding }} aria-hidden="true" />
             )}
-          </>
+          </div>
         </div>
+      )}
     </>
   );
 }

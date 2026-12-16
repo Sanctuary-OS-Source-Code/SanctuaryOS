@@ -101,7 +101,7 @@ export function getElevatedRolesCards(
           title: t("dir_role_mas_s4_title", "0%-Cut Supporter Bridge & Static Manifests"),
           desc: t(
             "dir_role_mas_s4_desc",
-            "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish FCL Tiers 3–6 or self-hosted Tier 0 {mods} cleanly via decentralized Static Edge manifests."
+            "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish FCL Tiers 1–4 or self-hosted Tier 0 {mods} cleanly via decentralized Static Edge manifests."
           ),
         },
       ],
@@ -134,7 +134,7 @@ export function getElevatedRolesCards(
           title: t("dir_role_arc_s2_title", "Verified {Mason} & Scout Queue Triage"),
           desc: t(
             "dir_role_arc_s2_desc",
-            "Review unknown/unverified community submissions in Dedicated Queues, run Check Hash verification, and escalate FCL Tier 3–6 or statutory flags cleanly to Oversight."
+            "Review unknown/unverified community submissions in Dedicated Queues, run Check Hash verification, and escalate FCL Tier 1–4 or statutory flags cleanly to Oversight."
           ),
         },
         {
@@ -166,7 +166,7 @@ export function getElevatedRolesCards(
       footerMeta: t("dir_proto_r4_tier", "Tier 4 • Spoke Security Admin"),
       desc: t(
         "dir_proto_r4_scope_v2",
-        "Unlocks Oversight Command: Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h Soft-Hide / Tiers 3–6 FCL & Pending Flag Confirmation, Tier 7 Federal REPORT Act Escalation, Spoke Heuristic Signatures, Tier 8 Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, {Mason} Linker, and Spoke Identity Matrix (up to Architect)."
+        "Unlocks Oversight Command: Tiers 1–4 FCL & Pending Flag Confirmation, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h Soft-Hide, Tier 7 Federal REPORT Act Escalation, Spoke Heuristic Signatures, Tier 8 Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, {Mason} Linker, and Spoke Identity Matrix (up to Architect)."
       ),
       status: "passkey",
       subCards: [
@@ -176,7 +176,7 @@ export function getElevatedRolesCards(
           title: t("dir_role_ovr_s1_v2_title", "Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review"),
           desc: t(
             "dir_role_ovr_s1_v2_desc",
-            "Exclusive reviewer for Tier 1 DMCA & Tier 2 48h TAKE IT DOWN notices forwarded to the Spoke, zero-tip-off Tier 7 REPORT Act escalations, Tiers 3–6 FCL records, and Pending community flags."
+            "Exclusive reviewer for Tiers 1–4 FCL records, Pending community flags, Tier 5 DMCA & Tier 6 48h TAKE IT DOWN notices forwarded to the Spoke, and zero-tip-off Tier 7 REPORT Act escalations."
           ),
         },
         {
@@ -245,7 +245,7 @@ export function getElevatedRolesCards(
           title: t("dir_role_way_s3_title", "Full Identity Matrix & Tier 1–8 Authority"),
           desc: t(
             "dir_role_way_s3_desc",
-            "Appoint Oversight admins and peer Wayfinders, fulfill Tier 1 DMCA & Tier 2 48h TAKE IT DOWN / Tiers 3–6 FCL compliance governance within the Spoke SLA, and oversee Oversight compatibility operations."
+            "Appoint Oversight admins and peer Wayfinders, fulfill Tiers 1–4 FCL / Tier 5 DMCA & Tier 6 48h TAKE IT DOWN compliance governance within the Spoke SLA, and oversee Oversight compatibility operations."
           ),
         },
         {

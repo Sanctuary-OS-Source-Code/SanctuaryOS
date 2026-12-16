@@ -13,6 +13,8 @@ export interface VirtualWindowOptions {
   threshold?: number;
   /** Explicit column count, or leave undefined to auto-detect from `gridRef` CSS Grid tracks. */
   columns?: number;
+  /** Optional item index to keep mounted (e.g., when an inline AccordionDrawer is open on that row). */
+  pinnedIndex?: number | null;
   /** Optional explicit scroll container ref; auto-detected from DOM ancestors when omitted. */
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
 }
@@ -78,6 +80,7 @@ export function useVirtualWindow({
   overscan = 4,
   threshold = 60,
   columns: explicitColumns,
+  pinnedIndex = null,
   scrollContainerRef,
 }: VirtualWindowOptions): VirtualWindowResult {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -87,23 +90,33 @@ export function useVirtualWindow({
   const [resolvedColumns, setResolvedColumns] = useState<number>(() =>
     explicitColumns && explicitColumns > 0 ? Math.max(1, Math.floor(explicitColumns)) : 1
   );
-  const measuredRowHeightRef = useRef<{ cols: number; stride: number } | null>(null);
+  const measuredRowHeightRef = useRef<{ cols: number; estimate: number; stride: number } | null>(null);
+  const [calibratedStride, setCalibratedStride] = useState<number | null>(null);
   const [windowRange, setWindowRange] = useState<{ startRow: number; endRow: number }>({
     startRow: 0,
     endRow: Math.ceil(Math.min(count, threshold) / Math.max(1, explicitColumns || 1)),
   });
+
+  useEffect(() => {
+    measuredRowHeightRef.current = null;
+    setCalibratedStride(null);
+  }, [estimateSize, gap]);
 
   const effectiveStride = useMemo(() => {
     const fallback = Math.max(32, estimateSize + gap);
     if (
       measuredRowHeightRef.current &&
       measuredRowHeightRef.current.cols === resolvedColumns &&
+      measuredRowHeightRef.current.estimate === estimateSize &&
       measuredRowHeightRef.current.stride > 24
     ) {
       return measuredRowHeightRef.current.stride;
     }
+    if (calibratedStride && calibratedStride > 24) {
+      return calibratedStride;
+    }
     return fallback;
-  }, [estimateSize, gap, resolvedColumns]);
+  }, [calibratedStride, estimateSize, gap, resolvedColumns]);
 
   const recompute = useCallback(() => {
     if (!isVirtualized) return;
@@ -116,23 +129,33 @@ export function useVirtualWindow({
     const totalRows = Math.max(1, Math.ceil(count / cols));
 
     // Opportunistically calibrate row stride once per column-layout from rendered DOM rows
+    // (supporting `display: contents` wrappers around cards via firstElementChild fallback).
     const gridEl = gridRef.current;
     if (
       gridEl &&
       gridEl.children.length >= cols &&
-      (!measuredRowHeightRef.current || measuredRowHeightRef.current.cols !== cols)
+      (!measuredRowHeightRef.current ||
+        measuredRowHeightRef.current.cols !== cols ||
+        measuredRowHeightRef.current.estimate !== estimateSize)
     ) {
-      const firstChild = gridEl.children[0] as HTMLElement | undefined;
-      if (firstChild) {
-        const h = firstChild.getBoundingClientRect().height;
+      const rawChild = gridEl.children[0] as HTMLElement | undefined;
+      if (rawChild) {
+        let h = rawChild.getBoundingClientRect().height;
+        if (h <= 0 && rawChild.firstElementChild) {
+          h = (rawChild.firstElementChild as HTMLElement).getBoundingClientRect().height;
+        }
         if (h > 24) {
-          measuredRowHeightRef.current = { cols, stride: Math.round(h + gap) };
+          const nextStride = Math.round(h + gap);
+          measuredRowHeightRef.current = { cols, estimate: estimateSize, stride: nextStride };
+          setCalibratedStride((prev) => (prev === nextStride ? prev : nextStride));
         }
       }
     }
 
     const stride =
-      measuredRowHeightRef.current && measuredRowHeightRef.current.cols === cols
+      measuredRowHeightRef.current &&
+      measuredRowHeightRef.current.cols === cols &&
+      measuredRowHeightRef.current.estimate === estimateSize
         ? measuredRowHeightRef.current.stride
         : Math.max(32, estimateSize + gap);
 
@@ -232,8 +255,18 @@ export function useVirtualWindow({
 
   const cols = Math.max(1, resolvedColumns);
   const totalRows = Math.max(1, Math.ceil(count / cols));
-  const clampedStartRow = Math.min(windowRange.startRow, Math.max(0, totalRows - 1));
-  const clampedEndRow = Math.min(totalRows, Math.max(clampedStartRow + 1, windowRange.endRow));
+  let clampedStartRow = Math.min(windowRange.startRow, Math.max(0, totalRows - 1));
+  let clampedEndRow = Math.min(totalRows, Math.max(clampedStartRow + 1, windowRange.endRow));
+
+  if (typeof pinnedIndex === "number" && pinnedIndex >= 0 && pinnedIndex < count) {
+    const pinnedRow = Math.floor(pinnedIndex / cols);
+    if (pinnedRow < clampedStartRow) {
+      clampedStartRow = Math.max(0, pinnedRow - 1);
+    }
+    if (pinnedRow >= clampedEndRow) {
+      clampedEndRow = Math.min(totalRows, pinnedRow + 2);
+    }
+  }
 
   const startIndex = Math.min(count, clampedStartRow * cols);
   const endIndex = Math.min(count, clampedEndRow * cols);

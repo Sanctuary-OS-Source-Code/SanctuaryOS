@@ -443,12 +443,27 @@ pub fn deploy_file_link_batched(
                 .map_err(|msg| std::io::Error::new(std::io::ErrorKind::Other, msg))?;
         }
         std::fs::copy(src, dst)?;
-        // Ensure independent physical copies are not stuck read-only when copied from a hardlinked Vault file.
+        // Ensure destination is writable while synchronizing source mtime for cross-drive differential VFS tracking
         if let Ok(meta) = std::fs::symlink_metadata(dst) {
             let mut perms = meta.permissions();
             if perms.readonly() {
                 perms.set_readonly(false);
                 let _ = std::fs::set_permissions(dst, perms);
+            }
+        }
+        if let Ok(src_mtime) = std::fs::metadata(src).and_then(|m| m.modified()) {
+            if let Ok(dst_file) = std::fs::OpenOptions::new().write(true).open(dst) {
+                let _ = dst_file.set_modified(src_mtime);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        if !allow_write && !is_mutable_config {
+            if let Ok(meta) = std::fs::symlink_metadata(dst) {
+                let mut perms = meta.permissions();
+                if !perms.readonly() {
+                    perms.set_readonly(true);
+                    let _ = std::fs::set_permissions(dst, perms);
+                }
             }
         }
         Ok(())

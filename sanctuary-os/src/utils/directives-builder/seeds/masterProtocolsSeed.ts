@@ -11,7 +11,7 @@ export function buildMasterProtocolsSchema(
     _schemaVersion: CURRENT_DIRECTIVE_SCHEMA_VERSION,
     title: g("Master Protocol List & 6-Tier Clearance Matrix"),
     summary: g(
-      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tier 1 DMCA Safe Harbor, Tier 2 TAKE IT DOWN Act 48h NCII/Deepfake, Tiers 3–6 FCL, Tier 7 REPORT Act 18 U.S.C. § 2258A / 1-Yr Preservation / NCMEC, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
+      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tiers 1–4 FCL, Tier 5 DMCA Safe Harbor, Tier 6 TAKE IT DOWN Act 48h NCII/Deepfake, Tier 7 REPORT Act 18 U.S.C. § 2258A / 1-Yr Preservation / NCMEC, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
     ),
     tabs: [
       {
@@ -40,50 +40,50 @@ export function buildMasterProtocolsSchema(
             subCards: [],
           },
           {
-            id: "comp_t1_dmca",
+            id: "comp_t12",
+            icon: t("icon_visibility_off", "visibility_off"),
+            overline: g("TIERS 1–2 • FCL MATURE & ILLICIT"),
+            badge: "TIERS 1–2",
+            title: g("FCL Public Scrubbed"),
+            footerMeta: g("TIERS 1–2 • FCL CLASSIFICATION"),
+            desc: g(
+              "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public {Nexus}/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked {Masons}."
+            ),
+            subCards: [],
+          },
+          {
+            id: "comp_t34",
+            icon: t("icon_lock", "lock"),
+            overline: g("TIERS 3–4 • FCL EXTREME & TABOO"),
+            badge: "TIERS 3–4",
+            title: g("FCL Active {Blueprint} Support Lock"),
+            footerMeta: g("TIERS 3–4 • FCL OVERSIGHT / WAYFINDER"),
+            desc: g(
+              "FCL Tier 3 (Extreme Violence) and Tier 4 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown {mods} locks Community {Mod} Support via non-destructive 1-click active {Blueprint} unequip without deleting files."
+            ),
+            subCards: [],
+          },
+          {
+            id: "comp_t5_dmca",
             icon: t("icon_copyright", "copyright"),
-            overline: g("TIER 1 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
-            badge: "TIER 1",
+            overline: g("TIER 5 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
+            badge: "TIER 5",
             title: g("DMCA Copyright Soft-Hide"),
-            footerMeta: g("TIER 1 • 48H SLA & 10–14D COUNTER"),
+            footerMeta: g("TIER 5 • 48H SLA & 10–14D COUNTER"),
             desc: g(
               "Applied upon valid 17 U.S.C. § 512(c)(3) copyright notices. Immediately soft-hides public {Nexus} visibility under a 48h Spoke SLA, forwards claimant legal service details to Linked {Masons} upon validation, and supports 10–14 business day § 512(g) counter-notices."
             ),
             subCards: [],
           },
           {
-            id: "comp_t2_tid",
+            id: "comp_t6_tid",
             icon: t("icon_policy", "policy"),
-            overline: g("TIER 2 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
-            badge: "TIER 2",
+            overline: g("TIER 6 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
+            badge: "TIER 6",
             title: g("48h NCII / AI Deepfake & Hash Scrub"),
-            footerMeta: g("TIER 2 • 48H SLA & 36H AUTO-PURGE"),
+            footerMeta: g("TIER 6 • 48H SLA & 36H AUTO-PURGE"),
             desc: g(
               "Applied upon Federal TAKE IT DOWN Act (Pub. L. 119-12) 48-hour non-consensual intimate imagery / AI deepfake filings. Immediately soft-hides and scrubs identical SHA-256 hashes across the Spoke (with Hour-36 Keepers Core auto-purge safeguard) while sealing victim identity."
-            ),
-            subCards: [],
-          },
-          {
-            id: "comp_t34",
-            icon: t("icon_visibility_off", "visibility_off"),
-            overline: g("TIERS 3–4 • FCL MATURE & ILLICIT"),
-            badge: "TIERS 3–4",
-            title: g("FCL Public Scrubbed"),
-            footerMeta: g("TIERS 3–4 • FCL CLASSIFICATION"),
-            desc: g(
-              "FCL Tier 3 (Explicit / Mature) and Tier 4 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public {Nexus}/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked {Masons}."
-            ),
-            subCards: [],
-          },
-          {
-            id: "comp_t56",
-            icon: t("icon_lock", "lock"),
-            overline: g("TIERS 5–6 • FCL EXTREME & TABOO"),
-            badge: "TIERS 5–6",
-            title: g("FCL Active {Blueprint} Support Lock"),
-            footerMeta: g("TIERS 5–6 • FCL OVERSIGHT / WAYFINDER"),
-            desc: g(
-              "FCL Tier 5 (Extreme Violence) and Tier 6 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown {mods} locks Community {Mod} Support via non-destructive 1-click active {Blueprint} unequip without deleting files."
             ),
             subCards: [],
           },
@@ -422,7 +422,7 @@ export function buildMasterProtocolsSchema(
             title: g("Zero-Knowledge Security & Shield Protocols"),
             footerMeta: g("DOMAIN 4 • 8 PROTOCOLS"),
             desc: g(
-              "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 8 malware lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 2 TAKE IT DOWN 48h hash scrub, Tier 1 DMCA Safe Harbor, Tiers 3–6 FCL gates, patch shields, and bidirectional Nuclear Override."
+              "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 8 malware lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 6 TAKE IT DOWN 48h hash scrub, Tier 5 DMCA Safe Harbor, Tiers 1–4 FCL gates, patch shields, and bidirectional Nuclear Override."
             ),
             subCards: [
               {
@@ -462,7 +462,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_visibility_off", "visibility_off"),
                 title: g("Tiered Surface Isolation & {Blueprint} Support Lock"),
                 desc: g(
-                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 (Unknown in Scout/Mason queues only, Tier 1 DMCA / Tier 2 TAKE IT DOWN / Tiers 3–6 FCL & Pending flags hidden in Oversight/Wayfinder hubs only). Equipping Tier 1–6 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
+                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 (Unknown in Scout/Mason queues only, Tiers 1–4 FCL / Tier 5 DMCA / Tier 6 TAKE IT DOWN & Pending flags hidden in Oversight/Wayfinder hubs only). Equipping Tier 1–6 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
                 ),
               },
               {
@@ -486,7 +486,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_gavel", "gavel"),
                 title: g("Spoke-Routed DMCA Safe Harbor"),
                 desc: g(
-                  "Routes Tier 1 Legal/DMCA takedowns (17 U.S.C. § 512) to the sovereign Partner Spoke Hub under a 48h SLA while logging minimal statutory metadata to Keepers Core (public.dmca_compliance_notices), supporting 10–14 business day § 512(g)(3) counter-notices without local file deletion."
+                  "Routes Tier 5 Legal/DMCA takedowns (17 U.S.C. § 512) and Tier 6 TAKE IT DOWN 48h filings (47 U.S.C. § 223a) to the sovereign Partner Spoke Hub under a 48h SLA while logging minimal statutory metadata to Keepers Core (public.dmca_compliance_notices), supporting 10–14 business day § 512(g)(3) counter-notices on DMCA claims without local file deletion."
                 ),
               },
             ],

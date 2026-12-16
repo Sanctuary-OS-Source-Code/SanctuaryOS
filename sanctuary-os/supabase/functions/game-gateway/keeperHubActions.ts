@@ -33,6 +33,7 @@ import {
   handleKeeperListReportActPreservations,
   handleKeeperUpdateReportActPreservation,
 } from './reportActActions.ts'
+import { runSpokeDatabaseHealthProbe } from './spokeHealthAndOnboardingActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 
 export async function handleKeeperHubActions(ctx: {
@@ -526,13 +527,23 @@ export async function handleKeeperHubActions(ctx: {
         }
       }
 
+      let healthSnapshot: any = null
+      try {
+        healthSnapshot = await runSpokeDatabaseHealthProbe({
+          supabaseUrl: resolvedUrl,
+          supabaseAnonKey: resolvedAnonKey,
+          spokeCredential: resolvedServiceKey || null,
+        })
+      } catch {}
+
       return new Response(JSON.stringify({
         success: missingTables.length === 0,
         schema_ready: missingTables.length === 0,
-        missing_tables: missingTables,
+        missing_tables: healthSnapshot?.missing_tables?.length ? healthSnapshot.missing_tables : missingTables,
         wayfinder_provisioned: wayfinderProvisioned,
         auth_mode: handshakeAuthMode,
-        latency_ms: latencyMs
+        latency_ms: latencyMs,
+        health: healthSnapshot,
       }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 200,

@@ -522,7 +522,7 @@ export function ArchitectRegistry({
         originalMod && originalMod.id === activeMod.id
           ? originalMod
           : cloudMods.find((m) => m.id === activeMod.id) || null;
-      const targetTier = Math.min(6, Math.max(0, Number(activeMod.compliance_tier || 0)));
+      const targetTier = Math.min(4, Math.max(0, Number(activeMod.compliance_tier || 0)));
       const isComplianceFlagged = targetTier >= 1;
       const rawReason = String(activeMod.status_reason || "").trim();
       const cleanedReason =
@@ -1258,7 +1258,7 @@ export function ArchitectRegistry({
                   <CustomComplianceDropdown
                     value={activeMod.compliance_tier || 0}
                     onChange={(newTier: number) => setActiveMod({ ...activeMod, compliance_tier: newTier })}
-                    allowedTiers={[0, 3, 4, 5, 6]}
+                    allowedTiers={[0, 1, 2, 3, 4]}
                   />
                 </div>
               </div>

@@ -517,12 +517,12 @@ export function CustomComplianceDropdown({
   const { t } = useLexicon();
   const allOptions = [
     { id: 0, label: t("tier_0_label", "Clean / Public Safe (T0)") },
-    { id: 1, label: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)") },
-    { id: 2, label: t("tier_2_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T2)") },
-    { id: 3, label: t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)") },
-    { id: 4, label: t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)") },
-    { id: 5, label: t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)") },
-    { id: 6, label: t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)") },
+    { id: 1, label: t("tier_1_fcl_explicit_label", "FCL — Explicit / Mature Content (T1)") },
+    { id: 2, label: t("tier_2_fcl_illicit_label", "FCL — Illicit / Substance (T2)") },
+    { id: 3, label: t("tier_3_fcl_violence_label", "FCL — Extreme Violence (T3)") },
+    { id: 4, label: t("tier_4_fcl_taboo_label", "FCL — Taboo / Prohibited (T4)") },
+    { id: 5, label: t("tier_5_dmca_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T5)") },
+    { id: 6, label: t("tier_6_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T6)") },
     { id: 7, label: t("tier_7_report_act_label", "REPORT Act — 18 U.S.C. § 2258A / 1-Yr NCMEC Vault (T7)") },
     { id: 8, label: t("tier_8_malware_label", "Confirmed Malware / Security Threat (T8)") },
   ];

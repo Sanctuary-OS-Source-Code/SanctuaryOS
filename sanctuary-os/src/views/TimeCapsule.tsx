@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useLexicon } from "../LexiconContext";
 import {
@@ -13,16 +13,32 @@ import {
   HoverTooltip,
 } from "../shared";
 import { TimeCapsuleSidePanel } from "../side-panels/TimeCapsuleSidePanels";
+import {
+  analyzeTimeCapsuleBackups,
+  TimeCapsuleDefconShieldSidePanel,
+  TimeCapsuleDuplicatesSidePanel,
+} from "../side-panels/TimeCapsuleOverviewDrawers";
 import { useModalStore } from "../store/modalStore";
 import {
-  CommandScreenSectionHeading,
+  CommandScreenBody,
+  CommandScreenLayout,
+  CommandScreenMain,
+  CommandScreenMetricTile,
+  CommandScreenQuickLink,
+  CommandScreenSidebar,
   StatTileCarousel,
 } from "../hub-components/SharedCommandScreenLayout";
+import {
+  formatOverviewTabMeta,
+  HubOverviewSection,
+} from "../components/universal/UniversalLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
 import { VAULT_CHIP_CLASS } from "../shared-components/constants";
 import { useStore } from "../store";
+import { tauriBridge } from "../lib/tauri-bridge";
+import { formatSanctuaryDate } from "../utils/dateUtils";
 import { isDesktop } from "../utils/envUtils";
 
 export default function TimeCapsule({
@@ -35,7 +51,16 @@ export default function TimeCapsule({
   getBackupSignature,
 }: any) {
   const { t } = useLexicon();
+  const dateFormat = useStore((s) => s.dateFormat);
+  const defconLevel = useStore((s) => s.defconLevel);
+  const isPatchDetected = useStore((s) => s.isPatchDetected);
+  const activeGameSchema = useStore((s) => s.activeGameSchema);
+  const storeDocsPath = useStore((s) => s.docsPath);
+  const showDefconAlert = useModalStore((s) => s.showDefconAlert);
+
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
+  const [isDuplicatesDrawerOpen, setIsDuplicatesDrawerOpen] = useState(false);
+  const [isDefconDrawerOpen, setIsDefconDrawerOpen] = useState(false);
   const [confirmRestoreBackup, setConfirmRestoreBackup] = useState<
     string | null
   >(null);
@@ -44,7 +69,9 @@ export default function TimeCapsule({
   );
   const [confirmSealWorld, setConfirmSealWorld] = useState<boolean>(false);
   const [confirmSealEngine, setConfirmSealEngine] = useState<boolean>(false);
+  const [confirmDualSeal, setConfirmDualSeal] = useState<boolean>(false);
   const [config, setConfig] = useState<any>(null);
+  const [ripReport, setRipReport] = useState<any>(null);
   const [selectedBackupForInspection, setSelectedBackupForInspection] =
     useState<string | null>(null);
 
@@ -94,17 +121,42 @@ export default function TimeCapsule({
   const [startDate, setStartDate] = useState<string | null>(null);
   const [endDate, setEndDate] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function fetchConfig() {
-      try {
-        const data = await invoke<any>("get_saved_coordinates");
-        setConfig(data);
-      } catch (err) {
-        console.error(err);
+  const loadConfigAndRip = useCallback(async () => {
+    if (!isDesktop()) return;
+    try {
+      const data = await invoke<any>("get_saved_coordinates");
+      setConfig(data);
+      if (data?.live_path) {
+        const docsDir =
+          storeDocsPath || data.docs_path || data.user_data_path || "";
+        const vaultDir = data.vault_path || "";
+        const report = await tauriBridge
+          .inspectLocalGameBuildRip(
+            data.live_path,
+            activeGameSchema,
+            docsDir,
+            vaultDir
+          )
+          .catch(() => null);
+        setRipReport(report);
       }
+    } catch (err) {
+      console.error(err);
     }
-    fetchConfig();
-  }, []);
+  }, [activeGameSchema, storeDocsPath]);
+
+  useEffect(() => {
+    void loadConfigAndRip();
+    const onCoordsUpdated = () => {
+      void loadConfigAndRip();
+    };
+    window.addEventListener("sanctuary-coordinates-updated", onCoordsUpdated);
+    return () =>
+      window.removeEventListener(
+        "sanctuary-coordinates-updated",
+        onCoordsUpdated
+      );
+  }, [loadConfigAndRip]);
 
   useEffect(() => {
     const handleTourInspector = (e: Event) => {
@@ -122,27 +174,38 @@ export default function TimeCapsule({
         setSelectedBackupForInspection(null);
       }
     };
-    window.addEventListener("sanctuary-tour-time-capsule-panel", handleTourInspector);
+    window.addEventListener(
+      "sanctuary-tour-time-capsule-panel",
+      handleTourInspector
+    );
     return () =>
-      window.removeEventListener("sanctuary-tour-time-capsule-panel", handleTourInspector);
+      window.removeEventListener(
+        "sanctuary-tour-time-capsule-panel",
+        handleTourInspector
+      );
   }, [backupList]);
 
-  const getBackupTimestamp = (backup: any): number => {
-    const backupName =
-      typeof backup === "string" ? backup : backup?.name || "";
-    const sig = getBackupSignature ? getBackupSignature(backupName) : null;
-    if (sig?.timestamp && sig.timestamp !== "0") {
-      const parsed = Number(sig.timestamp);
-      if (!isNaN(parsed) && parsed > 0) return parsed;
-    }
-    const clean = backupName
-      .replace(/\.tar\.zst$/i, "")
-      .replace(/\.zst$/i, "");
-    const parts = clean.includes("--") ? clean.split("--") : clean.split("_");
-    const last = parts[parts.length - 1];
-    const num = Number(last);
-    return !isNaN(num) ? num : 0;
-  };
+  const getBackupTimestamp = useCallback(
+    (backup: any): number => {
+      const backupName =
+        typeof backup === "string" ? backup : backup?.name || "";
+      const sig = getBackupSignature ? getBackupSignature(backupName) : null;
+      if (sig?.timestamp && sig.timestamp !== "0") {
+        const parsed = Number(sig.timestamp);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
+      const clean = backupName
+        .replace(/\.tar\.zst$/i, "")
+        .replace(/\.zst$/i, "");
+      const parts = clean.includes("--")
+        ? clean.split("--")
+        : clean.split("_");
+      const last = parts[parts.length - 1];
+      const num = Number(last);
+      return !isNaN(num) ? num : 0;
+    },
+    [getBackupSignature]
+  );
 
   const totalWorldSize =
     backupList?.reduce(
@@ -212,91 +275,153 @@ export default function TimeCapsule({
     return true;
   };
 
-  const { oldestWorldName, oldestEngineName } = useMemo(() => {
-    const allWorld: any[] = [];
-    const allEngine: any[] = [];
-    (backupList || []).forEach((b: any) => {
-      const name = typeof b === "string" ? b : b?.name || "";
-      if (!name) return;
-      const sig = getBackupSignature ? getBackupSignature(name) : null;
-      const isEng = sig ? sig.isEngine : name.toLowerCase().includes("engine");
-      if (isEng) allEngine.push(b);
-      else allWorld.push(b);
-    });
-    allWorld.sort(
-      (a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a)
-    );
-    allEngine.sort(
-      (a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a)
-    );
-    const lastWorld = allWorld[allWorld.length - 1];
-    const lastEngine = allEngine[allEngine.length - 1];
-    return {
-      oldestWorldName:
-        typeof lastWorld === "string" ? lastWorld : lastWorld?.name || null,
-      oldestEngineName:
-        typeof lastEngine === "string" ? lastEngine : lastEngine?.name || null,
-    };
-  }, [backupList, getBackupSignature]);
-
-  // Sorted Newest to Oldest
-  const worldBackups = useMemo(() => {
-    return (backupList || [])
-      .filter((backup: any) => {
-        const backupName = typeof backup === "string" ? backup : backup.name;
-        const sig = getBackupSignature ? getBackupSignature(backupName) : null;
-        const isWorld = sig
-          ? !sig.isEngine
-          : !backupName.toLowerCase().includes("engine");
-        return isWorld && passesFilters(backup);
-      })
-      .sort((a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a));
-  }, [
-    backupList,
-    searchQuery,
-    versionFilter,
-    startDate,
-    endDate,
-    getBackupSignature,
-  ]);
-
-  const engineBackups = useMemo(() => {
-    return (backupList || [])
-      .filter((backup: any) => {
-        const backupName = typeof backup === "string" ? backup : backup.name;
-        const sig = getBackupSignature ? getBackupSignature(backupName) : null;
-        const isEngine = sig
+  const { allWorldSorted, allEngineSorted, oldestWorldName, oldestEngineName } =
+    useMemo(() => {
+      const allWorld: any[] = [];
+      const allEngine: any[] = [];
+      (backupList || []).forEach((b: any) => {
+        const name = typeof b === "string" ? b : b?.name || "";
+        if (!name) return;
+        const sig = getBackupSignature ? getBackupSignature(name) : null;
+        const isEng = sig
           ? sig.isEngine
-          : backupName.toLowerCase().includes("engine");
-        return isEngine && passesFilters(backup);
-      })
-      .sort((a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a));
-  }, [
-    backupList,
-    searchQuery,
-    versionFilter,
-    startDate,
-    endDate,
-    getBackupSignature,
-  ]);
+          : name.toLowerCase().includes("engine");
+        if (isEng) allEngine.push(b);
+        else allWorld.push(b);
+      });
+      allWorld.sort(
+        (a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a)
+      );
+      allEngine.sort(
+        (a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a)
+      );
+      const lastWorld = allWorld[allWorld.length - 1];
+      const lastEngine = allEngine[allEngine.length - 1];
+      return {
+        allWorldSorted: allWorld,
+        allEngineSorted: allEngine,
+        oldestWorldName:
+          typeof lastWorld === "string" ? lastWorld : lastWorld?.name || null,
+        oldestEngineName:
+          typeof lastEngine === "string"
+            ? lastEngine
+            : lastEngine?.name || null,
+      };
+    }, [backupList, getBackupSignature, getBackupTimestamp]);
 
-  const formatSizeMb = (mb: number) => {
-    if (!mb || mb <= 0) return `0.00 ${t("unit_mb", "MB")}`;
-    if (mb < 1) {
-      const kb = Math.max(0.1, mb * 1024);
-      return `${kb.toFixed(1)} ${t("unit_kb", "KB")}`;
-    }
-    if (mb < 1000) {
-      return `${mb.toFixed(2)} ${t("unit_mb", "MB")}`;
-    }
-    return `${(mb / 1024).toFixed(2)} ${t("unit_gb", "GB")}`;
-  };
+  const worldBackups = useMemo(
+    () => allWorldSorted.filter((b: any) => passesFilters(b)),
+    [
+      allWorldSorted,
+      searchQuery,
+      versionFilter,
+      startDate,
+      endDate,
+      getBackupSignature,
+    ]
+  );
 
-  const cleanActiveVersion = selectedVersion
-    ? `${t("tc_version_prefix", "v.")}${String(selectedVersion)
+  const engineBackups = useMemo(
+    () => allEngineSorted.filter((b: any) => passesFilters(b)),
+    [
+      allEngineSorted,
+      searchQuery,
+      versionFilter,
+      startDate,
+      endDate,
+      getBackupSignature,
+    ]
+  );
+
+  const formatSizeMb = useCallback(
+    (mb: number) => {
+      if (!mb || mb <= 0) return `0.00 ${t("unit_mb", "MB")}`;
+      if (mb < 1) {
+        const kb = Math.max(0.1, mb * 1024);
+        return `${kb.toFixed(1)} ${t("unit_kb", "KB")}`;
+      }
+      if (mb < 1000) {
+        return `${mb.toFixed(2)} ${t("unit_mb", "MB")}`;
+      }
+      return `${(mb / 1024).toFixed(2)} ${t("unit_gb", "GB")}`;
+    },
+    [t]
+  );
+
+  const effectiveLiveVersion =
+    selectedVersion || ripReport?.game_version || "";
+  const cleanActiveVersion = effectiveLiveVersion
+    ? `${t("tc_version_prefix", "v.")}${String(effectiveLiveVersion)
         .replace(/^v\.?/i, "")
         .trim()}`
     : "";
+
+  const diagnostics = useMemo(
+    () =>
+      analyzeTimeCapsuleBackups({
+        worldBackups: allWorldSorted,
+        engineBackups: allEngineSorted,
+        oldestWorldName,
+        oldestEngineName,
+        selectedVersion: effectiveLiveVersion,
+        getBackupSignature,
+        getBackupTimestamp,
+        formatDate: (tsSec: number) =>
+          formatSanctuaryDate(tsSec * 1000, dateFormat),
+      }),
+    [
+      allWorldSorted,
+      allEngineSorted,
+      oldestWorldName,
+      oldestEngineName,
+      effectiveLiveVersion,
+      getBackupSignature,
+      getBackupTimestamp,
+      dateFormat,
+    ]
+  );
+
+  const handleRunDualPrePatchSeal = useCallback(async () => {
+    setConfirmDualSeal(false);
+    if (triggerPrePatchSnapshot) {
+      await triggerPrePatchSnapshot(true);
+    }
+    if (triggerFullEngineBackup) {
+      await triggerFullEngineBackup(true);
+    }
+  }, [triggerPrePatchSnapshot, triggerFullEngineBackup]);
+
+  const handleOpenInspector = useCallback((backupName: string) => {
+    setSelectedBackupForInspection(backupName);
+    setIsSidePanelOpen(true);
+  }, []);
+
+  const isDefconActive = Boolean(
+    isPatchDetected ||
+      showDefconAlert ||
+      (typeof defconLevel === "number" && defconLevel > 0 && defconLevel < 5)
+  );
+  const hasPendingStorefrontUpdate = Boolean(
+    ripReport?.pending_update?.update_pending
+  );
+  const atRiskFilesCount = Number(
+    ripReport?.pending_update?.at_risk_deployed_files?.length || 0
+  );
+  const agencyLevel = Number(config?.engine_agency_level ?? 2);
+  const backupTarget = Number(config?.defcon_backup_target ?? 0);
+  const capacityGb = Number(config?.vault_capacity_gb ?? 0);
+  const capacityUsedPct =
+    capacityGb > 0
+      ? Math.round((diagnostics.totalPhysicalMb / (capacityGb * 1024)) * 100)
+      : 0;
+  const isNearCapacity = capacityGb > 0 && capacityUsedPct >= 85;
+
+  const formatAgeBadge = (ageDays: number | null): string => {
+    if (ageDays === null) return t("none", "None");
+    if (ageDays === 0) return t("tc_age_today", "Today");
+    if (ageDays === 1) return t("tc_age_yesterday", "1d ago");
+    return t("tc_age_days_ago", "{0}d ago").replace("{0}", String(ageDays));
+  };
 
   const renderSealCard = (isEngine: boolean) => {
     const isConfirming = isEngine ? confirmSealEngine : confirmSealWorld;
@@ -313,7 +438,9 @@ export default function TimeCapsule({
         iconColorClass="text-[var(--warning)]"
         tintedBorder={true}
         badgeIcon={t("icon_add_circle", "add_circle")}
-        badgeLabel={cleanActiveVersion || t("tc_card_new_badge", "New Snapshot")}
+        badgeLabel={
+          cleanActiveVersion || t("tc_card_new_badge", "New Snapshot")
+        }
         overline={
           isEngine
             ? t("engine_full", "Engine Core")
@@ -371,16 +498,7 @@ export default function TimeCapsule({
             </div>
           )
         }
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-              {t("icon_shield_lock", "shield_lock")}
-            </span>
-            <span>{t("tc_cow_badge", "Copy-on-Write Protected")}</span>
-          </span>
-        </div>
-      </LiquidGlassAlertCard>
+      />
     );
   };
 
@@ -425,14 +543,13 @@ export default function TimeCapsule({
     const isBaselineSnapshot =
       backupName === (isEngine ? oldestEngineName : oldestWorldName);
     const isZeroDelta = !isBaselineSnapshot && sizeMb <= 0.00005;
-    const showSeparateLogicalSize =
-      !isBaselineSnapshot && logicalSizeMb > 0;
+    const showSeparateLogicalSize = !isBaselineSnapshot && logicalSizeMb > 0;
     const isConfirmingRestore = confirmRestoreBackup === backupName;
     const isConfirmingDelete = confirmDeleteBackup === backupName;
 
     const formattedDate =
       sig?.timestamp && sig.timestamp !== "0"
-        ? new Date(Number(sig.timestamp) * 1000).toLocaleDateString()
+        ? formatSanctuaryDate(Number(sig.timestamp) * 1000, dateFormat)
         : "";
 
     const cardTitle = isDefaultAlias ? versionLabel : rawAlias;
@@ -464,10 +581,7 @@ export default function TimeCapsule({
         bannerTopLabel={categoryLabel}
         bannerTopRightLabel={bannerTopRight}
         bannerBottomLabel={bannerBottom}
-        onClick={() => {
-          setSelectedBackupForInspection(backupName);
-          setIsSidePanelOpen(true);
-        }}
+        onClick={() => handleOpenInspector(backupName)}
         onContextMenu={(e) => {
           openSanctuaryContextMenu(e, {
             title: cardTitle,
@@ -475,18 +589,19 @@ export default function TimeCapsule({
             statusLabel: isZeroDelta
               ? t("tc_delta_filter_dedup", "Hardlinked")
               : formatSizeMb(sizeMb),
-            statusColorClass: isEngine ? "text-[var(--danger)]" : "text-[var(--accent)]",
+            statusColorClass: isEngine
+              ? "text-[var(--danger)]"
+              : "text-[var(--accent)]",
             icon,
-            iconColorClass: isEngine ? "text-[var(--danger)]" : "text-[var(--accent)]",
+            iconColorClass: isEngine
+              ? "text-[var(--danger)]"
+              : "text-[var(--accent)]",
             items: [
               {
                 id: "inspect",
                 label: t("tc_card_inspect_cta", "Inspect Snapshot"),
                 icon: t("icon_open_in_new", "open_in_new"),
-                onClick: () => {
-                  setSelectedBackupForInspection(backupName);
-                  setIsSidePanelOpen(true);
-                },
+                onClick: () => handleOpenInspector(backupName),
               },
               {
                 id: "restore",
@@ -494,7 +609,9 @@ export default function TimeCapsule({
                 icon: t("icon_restore", "restore"),
                 variant: "success",
                 onClick: () => {
-                  useModalStore.getState().setRestoreType(isEngine ? "engine" : "world");
+                  useModalStore
+                    .getState()
+                    .setRestoreType(isEngine ? "engine" : "world");
                   if (restoreGameBackup) restoreGameBackup(backupName);
                 },
               },
@@ -512,16 +629,34 @@ export default function TimeCapsule({
           });
         }}
         className={themeHoverBorder}
+        imageOverlay={
+          isLatest || isBaselineSnapshot ? (
+            <div className="absolute top-3 left-3 flex items-center gap-1.5 z-30 pointer-events-none">
+              <span className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    isLatest ? "text-[var(--success)]" : "text-[var(--accent)]"
+                  }`}
+                >
+                  {isLatest
+                    ? t("icon_check_circle", "check_circle")
+                    : t("icon_anchor", "anchor")}
+                </span>
+                <span
+                  className={
+                    isLatest ? "text-[var(--success)]" : "text-[var(--accent)]"
+                  }
+                >
+                  {isLatest
+                    ? t("lineage_latest", "Latest")
+                    : t("tc_delta_badge_baseline", "Baseline")}
+                </span>
+              </span>
+            </div>
+          ) : undefined
+        }
         badges={
           <>
-            {isLatest && (
-              <div className="px-2 py-0.5 rounded-lg border bg-transparent border-[color-mix(in_srgb,var(--success)_40%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--success)] inline-flex items-center gap-1 whitespace-nowrap">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                  {t("icon_check_circle", "check_circle")}
-                </span>
-                <span>{t("lineage_latest", "Latest")}</span>
-              </div>
-            )}
             <div className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] ${
@@ -661,6 +796,288 @@ export default function TimeCapsule({
     );
   };
 
+  // Build Needs Attention items for Overview
+  const needsAttentionCards: React.ReactNode[] = [];
+  if (isDefconActive || hasPendingStorefrontUpdate) {
+    needsAttentionCards.push(
+      <LiquidGlassAlertCard
+        key="tc-attn-defcon"
+        isAlertCard={true}
+        tintedBorder={true}
+        icon={t("icon_crisis_alert", "crisis_alert")}
+        accentVar="var(--danger)"
+        iconColorClass="text-[var(--danger)]"
+        badgeIcon={t("icon_shield", "shield")}
+        badgeLabel={
+          hasPendingStorefrontUpdate
+            ? t("tc_badge_update_staged", "Update Staged")
+            : `${t("tc_defcon_level_prefix", "DEFCON")} ${defconLevel || 1}`
+        }
+        overline={t("tc_defcon_hero_overline", "Pre-Patch Emergency Protocol")}
+        title={
+          hasPendingStorefrontUpdate
+            ? t("tc_attn_pending_update_title", "Storefront Game Patch Staged on Disk")
+            : t("tc_attn_defcon_active_title", "DEFCON Patch Lockdown Active")
+        }
+        description={
+          hasPendingStorefrontUpdate
+            ? atRiskFilesCount > 0
+              ? t(
+                  "tc_defcon_pending_at_risk_desc",
+                  "An incoming storefront update was detected on disk before launch, and {0} deployed {mod} routes sit in its overwrite path. Seal your rig before launching!"
+                ).replace("{0}", String(atRiskFilesCount))
+              : t(
+                  "tc_defcon_pending_clean_desc",
+                  "An incoming storefront update is staged on disk. Capture a pre-update snapshot now so you can roll back cleanly if {mods} break."
+                )
+            : t(
+                "tc_attn_defcon_active_desc",
+                "A game patch alert is active on this workspace. Capture a fresh World State and Engine Core snapshot before launching or updating."
+              )
+        }
+        actionLabel={t("tc_btn_emergency_seal_rig", "Emergency Seal Rig")}
+        actionIcon={t("icon_bolt", "bolt")}
+        actionVariant="danger"
+        onAction={() => void handleRunDualPrePatchSeal()}
+        onClick={() => setIsDefconDrawerOpen(true)}
+      />
+    );
+  }
+
+  const worldNeedsSeal =
+    allWorldSorted.length === 0 ||
+    !diagnostics.liveWorldSealed ||
+    diagnostics.isWorldStale;
+
+  if (worldNeedsSeal) {
+    const isUnsealedBuild =
+      allWorldSorted.length > 0 &&
+      Boolean(diagnostics.normalizedLiveVersion) &&
+      !diagnostics.liveWorldSealed;
+    needsAttentionCards.push(
+      <LiquidGlassAlertCard
+        key="tc-attn-world-cadence"
+        isAlertCard={true}
+        tintedBorder={true}
+        icon={t("icon_public", "public")}
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
+        badgeIcon={t("icon_schedule", "schedule")}
+        badgeLabel={
+          allWorldSorted.length === 0
+            ? t("tc_badge_no_world_seal", "Unsealed")
+            : formatAgeBadge(diagnostics.latestWorldAgeDays)
+        }
+        overline={t("world_state", "World State")}
+        title={
+          allWorldSorted.length === 0
+            ? t("tc_attn_no_world_title", "No World State Snapshot Captured")
+            : isUnsealedBuild
+              ? t(
+                  "tc_attn_world_version_gap_title",
+                  "World State Unsealed for {0}"
+                ).replace("{0}", diagnostics.cleanLiveVersion)
+              : t("tc_attn_world_stale_title", "World State Backup Aging")
+        }
+        description={
+          allWorldSorted.length === 0
+            ? t(
+                "tc_attn_no_world_desc",
+                "Seal your first World State snapshot to protect save progressions, user assets, and configuration files."
+              )
+            : isUnsealedBuild
+              ? t(
+                  "tc_attn_world_version_gap_desc",
+                  "Latest World State was sealed on {0} ({1}). Capture a fresh snapshot for live build {2}."
+                )
+                  .replace(
+                    "{0}",
+                    diagnostics.latestWorldDate || t("unknown", "Earlier")
+                  )
+                  .replace(
+                    "{1}",
+                    diagnostics.latestWorldVersion || t("world_state", "World State")
+                  )
+                  .replace("{2}", diagnostics.cleanLiveVersion)
+              : t(
+                  "tc_attn_world_stale_desc",
+                  "Your most recent World State snapshot was captured on {0} ({1}). Seal a fresh checkpoint before your next session."
+                )
+                  .replace("{0}", diagnostics.latestWorldDate)
+                  .replace("{1}", formatAgeBadge(diagnostics.latestWorldAgeDays))
+        }
+        actionLabel={t("btn_seal_state", "Seal World State")}
+        actionIcon={t("icon_add_circle", "add_circle")}
+        actionVariant="warning"
+        onAction={() => triggerPrePatchSnapshot && triggerPrePatchSnapshot()}
+      />
+    );
+  }
+
+  const engineNeedsSeal =
+    Boolean(config?.live_path) &&
+    (allEngineSorted.length === 0 ||
+      (Boolean(diagnostics.normalizedLiveVersion) &&
+        !diagnostics.liveEngineSealed));
+
+  if (engineNeedsSeal) {
+    needsAttentionCards.push(
+      <LiquidGlassAlertCard
+        key="tc-attn-engine-parity"
+        isAlertCard={true}
+        tintedBorder={true}
+        icon={t("icon_settings", "settings")}
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
+        badgeIcon={t("icon_terminal", "terminal")}
+        badgeLabel={
+          allEngineSorted.length === 0
+            ? t("tc_badge_no_world_seal", "Unsealed")
+            : diagnostics.cleanLiveVersion || t("tc_parity_unsealed_short", "Build Drift")
+        }
+        overline={t("engine_full", "Engine Core")}
+        title={
+          allEngineSorted.length === 0
+            ? t("tc_attn_no_engine_title", "No Engine Core Baseline Sealed")
+            : t(
+                "tc_attn_engine_version_gap_title",
+                "Engine Core Unsealed for {0}"
+              ).replace("{0}", diagnostics.cleanLiveVersion)
+        }
+        description={
+          allEngineSorted.length === 0
+            ? t(
+                "tc_attn_no_engine_desc",
+                "Seal your installation binaries so you can roll back immediately if an unwanted patch breaks core script {mods}."
+              )
+            : t(
+                "tc_attn_engine_version_gap_desc",
+                "Latest Engine Core archive is {0} ({1}). Seal live build {2} via Copy-on-Write hardlinks so only changed patch bytes use disk space."
+              )
+                .replace(
+                  "{0}",
+                  diagnostics.latestEngineVersion || t("engine_full", "Engine Core")
+                )
+                .replace(
+                  "{1}",
+                  diagnostics.latestEngineDate || t("unknown", "Earlier")
+                )
+                .replace("{2}", diagnostics.cleanLiveVersion)
+        }
+        actionLabel={t("btn_seal_engine", "Seal Engine Core")}
+        actionIcon={t("icon_add_circle", "add_circle")}
+        actionVariant="warning"
+        onAction={() => triggerFullEngineBackup && triggerFullEngineBackup()}
+      />
+    );
+  }
+
+  if (diagnostics.duplicates.length > 0) {
+    needsAttentionCards.push(
+      <LiquidGlassAlertCard
+        key="tc-attn-duplicates"
+        isAlertCard={true}
+        tintedBorder={true}
+        icon={t("icon_file_copy", "file_copy")}
+        accentVar="var(--warning)"
+        iconColorClass="text-[var(--warning)]"
+        badgeIcon={t("icon_cleaning_services", "cleaning_services")}
+        badgeLabel={`${diagnostics.duplicates.length} ${t("tc_dup_found_badge", "Redundant")}`}
+        overline={t("tc_dup_overline", "Timeline Hygiene")}
+        title={t("tc_dup_card_title", "Duplicate & Same-Build Snapshots")}
+        description={t(
+          "tc_dup_card_desc",
+          "Detected {0} zero-delta hardlinked clones and {1} extra same-version revisions ({2} reclaimable delta storage)."
+        )
+          .replace("{0}", String(diagnostics.zeroDeltaDuplicates.length))
+          .replace("{1}", String(diagnostics.sameVersionDuplicates.length))
+          .replace("{2}", formatSizeMb(diagnostics.reclaimableDuplicateMb))}
+        actionLabel={t("tc_btn_review_duplicates", "Review Duplicates")}
+        actionIcon={t("icon_open_in_new", "open_in_new")}
+        actionVariant="glass"
+        onAction={() => setIsDuplicatesDrawerOpen(true)}
+        onClick={() => setIsDuplicatesDrawerOpen(true)}
+      />
+    );
+  }
+
+  if (isNearCapacity) {
+    needsAttentionCards.push(
+      <LiquidGlassAlertCard
+        key="tc-attn-capacity"
+        isAlertCard={true}
+        tintedBorder={true}
+        icon={t("icon_storage", "storage")}
+        accentVar={capacityUsedPct >= 100 ? "var(--danger)" : "var(--warning)"}
+        iconColorClass={
+          capacityUsedPct >= 100
+            ? "text-[var(--danger)]"
+            : "text-[var(--warning)]"
+        }
+        badgeIcon={t("icon_hard_drive", "hard_drive")}
+        badgeLabel={`${capacityUsedPct}%`}
+        overline={t("vault_capacity", "{Backups} Limit")}
+        title={t("tc_attn_capacity_title", "{Backups} Storage Allocation High")}
+        description={t(
+          "tc_attn_capacity_desc",
+          "Physical delta archives occupy {0} of your {1} GB allocation. Prune redundant revisions or raise your capacity limit."
+        )
+          .replace("{0}", formatSizeMb(diagnostics.totalPhysicalMb))
+          .replace("{1}", String(capacityGb))}
+        actionLabel={t("tc_defcon_panel_title", "DEFCON Patch Shield & Retention")}
+        actionIcon={t("icon_tune", "tune")}
+        actionVariant="glass"
+        onAction={() => setIsDefconDrawerOpen(true)}
+        onClick={() => setIsDefconDrawerOpen(true)}
+      />
+    );
+  }
+
+  const overviewTabMeta = formatOverviewTabMeta({
+    issueCount: needsAttentionCards.length,
+    fallbackNumber: cleanActiveVersion || t("status_healthy", "Healthy"),
+    hasDanger:
+      isDefconActive || hasPendingStorefrontUpdate || capacityUsedPct >= 100,
+    t,
+  });
+
+  const newestOverallBackup = useMemo(() => {
+    const candidates = [allWorldSorted[0], allEngineSorted[0]].filter(Boolean);
+    if (!candidates.length) return null;
+    candidates.sort(
+      (a: any, b: any) => getBackupTimestamp(b) - getBackupTimestamp(a)
+    );
+    const top = candidates[0];
+    return typeof top === "string" ? top : top?.name || null;
+  }, [allWorldSorted, allEngineSorted, getBackupTimestamp]);
+
+  const defconTargetLabel =
+    backupTarget === 1
+      ? t("world_state", "World State")
+      : backupTarget === 2
+        ? t("engine_full", "Engine Core")
+        : t("tc_target_both_val", "World + Engine");
+
+  const defconQuickSubtitle = hasPendingStorefrontUpdate
+    ? t("tc_qa_defcon_pending_sub", "Storefront Update Staged on Disk")
+    : isDefconActive
+      ? `${t("tc_defcon_level_prefix", "DEFCON")} ${defconLevel || 1} • ${t("tc_defcon_hero_lockdown", "Patch Lockdown Active")}`
+      : agencyLevel === 2
+        ? `${t("tc_agency_auto_label", "Auto-Seal")} • ${defconTargetLabel}`
+        : agencyLevel === 1
+          ? `${t("tc_agency_prompt_label", "Ask First")} • ${defconTargetLabel}`
+          : t("tc_qa_defcon_off_sub", "Lone Wolf • Auto-Seal Disabled");
+
+  const defconMetricValue = hasPendingStorefrontUpdate
+    ? t("tc_badge_update_staged", "Update Staged")
+    : isDefconActive
+      ? `${t("tc_defcon_level_prefix", "DEFCON")} ${defconLevel || 1}`
+      : agencyLevel === 2
+        ? t("tc_agency_auto_label", "Auto-Seal")
+        : agencyLevel === 1
+          ? t("tc_agency_prompt_label", "Ask First")
+          : t("off", "OFF");
+
   const FilterContent = () => (
     <div className="flex flex-col gap-4 min-w-[280px]">
       <div className="flex flex-col gap-2">
@@ -745,7 +1162,7 @@ export default function TimeCapsule({
         >
           <VerticalTabButton
             id="LANDING"
-            icon={t("icon_dashboard", "dashboard")}
+            icon={overviewTabMeta.icon}
             label={t("tab_landing", "Overview")}
             activeTab={activeTab}
             setTab={setActiveTab}
@@ -771,9 +1188,10 @@ export default function TimeCapsule({
         <StatTileCarousel>
           <DashboardStatTile
             variant="tab"
-            icon={t("icon_dashboard", "dashboard")}
+            icon={overviewTabMeta.icon}
             label={t("tab_landing", "Overview")}
-            number={selectedVersion || ""}
+            number={overviewTabMeta.number}
+            colorClass={overviewTabMeta.colorClass}
             onClick={() => setActiveTab("LANDING")}
             isActive={activeTab === "LANDING"}
           />
@@ -798,75 +1216,313 @@ export default function TimeCapsule({
 
       <div className="flex flex-col gap-10">
         {activeTab === "LANDING" && (
-          <div className="grid grid-cols-1 2xl:grid-cols-2 gap-10 xl:gap-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            {/* World States Section */}
-            <div className="flex flex-col gap-4">
-              <CommandScreenSectionHeading
-                title={t("recent_world_states", "Recent World States")}
-                icon={t("icon_public", "public")}
-                iconColorClass="text-[var(--accent)]"
-                className="!mb-0"
-              />
+          <CommandScreenLayout>
+            <CommandScreenBody>
+              <CommandScreenMain>
+                {needsAttentionCards.length > 0 && (
+                  <HubOverviewSection
+                    icon={t(
+                      "icon_notification_important",
+                      "notification_important"
+                    )}
+                    iconColorClass={
+                      isDefconActive ||
+                      hasPendingStorefrontUpdate ||
+                      capacityUsedPct >= 100
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--warning)]"
+                    }
+                    title={t(
+                      "spoke_overview_needs_attention",
+                      "Needs Attention"
+                    )}
+                    subtitle={t(
+                      "tc_needs_attention_sub",
+                      "Live DEFCON patch intercepts, unsealed build versions, aging backups, and duplicate timeline hygiene."
+                    )}
+                  >
+                    {needsAttentionCards}
+                  </HubOverviewSection>
+                )}
 
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6">
-                {renderSealCard(false)}
-                {worldBackups
-                  .slice(0, 5)
-                  .map((b: any, idx: number) => renderBackupCard(b, idx))}
-              </div>
-            </div>
+                <HubOverviewSection
+                  icon={t("icon_public", "public")}
+                  iconColorClass="text-[var(--accent)]"
+                  title={t("recent_world_states", "Recent World States")}
+                  subtitle={
+                    diagnostics.latestWorldDate
+                      ? `${t("tc_last_sealed_prefix", "Last Sealed")}: ${diagnostics.latestWorldDate} (${formatAgeBadge(diagnostics.latestWorldAgeDays)})`
+                      : t(
+                          "tc_world_section_sub",
+                          "Save progressions, user assets, and configuration checkpoints."
+                        )
+                  }
+                  onJump={() => setActiveTab("WORLD")}
+                  jumpTooltip={t("world_state", "World State")}
+                >
+                  {renderSealCard(false)}
+                  {worldBackups
+                    .slice(0, 5)
+                    .map((b: any, idx: number) => renderBackupCard(b, idx))}
+                </HubOverviewSection>
 
-            {/* Engine Cores Section */}
-            <div className="flex flex-col gap-4">
-              <CommandScreenSectionHeading
-                title={t("recent_engine_cores", "Recent Engine Cores")}
-                icon={t("icon_settings", "settings")}
-                iconColorClass="text-[var(--danger)]"
-                className="!mb-0"
-              />
+                <HubOverviewSection
+                  icon={t("icon_settings", "settings")}
+                  iconColorClass="text-[var(--danger)]"
+                  title={t("recent_engine_cores", "Recent Engine Cores")}
+                  subtitle={
+                    diagnostics.latestEngineDate
+                      ? `${t("tc_last_sealed_prefix", "Last Sealed")}: ${diagnostics.latestEngineDate} (${diagnostics.latestEngineVersion || formatAgeBadge(diagnostics.latestEngineAgeDays)})`
+                      : t(
+                          "tc_engine_section_sub",
+                          "Copy-on-Write deduplicated game installation binaries and pre-patch rollbacks."
+                        )
+                  }
+                  onJump={() => setActiveTab("ENGINE")}
+                  jumpTooltip={t("engine_full", "Engine Core")}
+                >
+                  {renderSealCard(true)}
+                  {engineBackups
+                    .slice(0, 5)
+                    .map((b: any, idx: number) => renderBackupCard(b, idx))}
+                </HubOverviewSection>
+              </CommandScreenMain>
 
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6">
-                {renderSealCard(true)}
-                {engineBackups
-                  .slice(0, 5)
-                  .map((b: any, idx: number) => renderBackupCard(b, idx))}
-              </div>
-            </div>
-          </div>
+              <CommandScreenSidebar
+                title={t("command_operations", "Command Operations")}
+                icon={t("icon_bolt", "bolt")}
+                metricsTitle={t("tc_metrics_heading", "{Backups} Telemetry")}
+                metricsIcon={t("icon_monitoring", "monitoring")}
+                metrics={[
+                  <CommandScreenMetricTile
+                    key="tc-metric-world"
+                    icon={t("icon_public", "public")}
+                    value={
+                      diagnostics.latestWorldDate ||
+                      formatAgeBadge(diagnostics.latestWorldAgeDays)
+                    }
+                    label={t("tc_metric_last_world", "Last World Seal")}
+                    valueColorClass={
+                      worldNeedsSeal
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--success)]"
+                    }
+                    onClick={() => setActiveTab("WORLD")}
+                  />,
+                  <CommandScreenMetricTile
+                    key="tc-metric-engine"
+                    icon={t("icon_settings", "settings")}
+                    value={
+                      diagnostics.latestEngineDate ||
+                      formatAgeBadge(diagnostics.latestEngineAgeDays)
+                    }
+                    label={t("tc_metric_last_engine", "Last Engine Seal")}
+                    valueColorClass={
+                      engineNeedsSeal
+                        ? "text-[var(--warning)]"
+                        : allEngineSorted.length > 0
+                          ? "text-[var(--success)]"
+                          : "text-[var(--subtext)]"
+                    }
+                    onClick={() => setActiveTab("ENGINE")}
+                  />,
+                  <CommandScreenMetricTile
+                    key="tc-metric-cow"
+                    icon={t("icon_link", "link")}
+                    value={formatSizeMb(diagnostics.cowSavedMb)}
+                    label={t("tc_metric_cow_saved", "CoW Space Saved")}
+                    valueColorClass="text-[var(--success)]"
+                    onClick={() => setIsDuplicatesDrawerOpen(true)}
+                  />,
+                  <CommandScreenMetricTile
+                    key="tc-metric-disk"
+                    icon={t("icon_hard_drive", "hard_drive")}
+                    value={
+                      capacityGb > 0
+                        ? `${formatSizeMb(diagnostics.totalPhysicalMb)} (${capacityUsedPct}%)`
+                        : formatSizeMb(diagnostics.totalPhysicalMb)
+                    }
+                    label={t("tc_metric_disk_used", "Physical Footprint")}
+                    valueColorClass={
+                      isNearCapacity
+                        ? "text-[var(--warning)]"
+                        : "theme-text-accent"
+                    }
+                    onClick={() => setIsDefconDrawerOpen(true)}
+                  />,
+                  <CommandScreenMetricTile
+                    key="tc-metric-dups"
+                    icon={t("icon_file_copy", "file_copy")}
+                    value={String(diagnostics.duplicates.length)}
+                    label={t("tc_metric_duplicates", "Duplicate Snapshots")}
+                    valueColorClass={
+                      diagnostics.duplicates.length > 0
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--success)]"
+                    }
+                    onClick={() => setIsDuplicatesDrawerOpen(true)}
+                  />,
+                  <CommandScreenMetricTile
+                    key="tc-metric-defcon"
+                    icon={t("icon_shield", "shield")}
+                    value={defconMetricValue}
+                    label={t("tc_metric_defcon_shield", "DEFCON Shield")}
+                    valueColorClass={
+                      isDefconActive || hasPendingStorefrontUpdate
+                        ? "text-[var(--danger)]"
+                        : agencyLevel === 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                    }
+                    onClick={() => setIsDefconDrawerOpen(true)}
+                  />,
+                ]}
+              >
+                <CommandScreenQuickLink
+                  icon={
+                    isDefconActive || hasPendingStorefrontUpdate
+                      ? t("icon_crisis_alert", "crisis_alert")
+                      : t("icon_shield", "shield")
+                  }
+                  isAlert={isDefconActive || hasPendingStorefrontUpdate}
+                  iconColorClass={
+                    agencyLevel === 0
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--success)]"
+                  }
+                  title={t("tc_qa_defcon_title", "DEFCON Patch Shield")}
+                  subtitle={defconQuickSubtitle}
+                  onClick={() => setIsDefconDrawerOpen(true)}
+                />
+
+                <CommandScreenQuickLink
+                  icon={
+                    confirmDualSeal
+                      ? t("icon_check_circle", "check_circle")
+                      : t("icon_layers", "layers")
+                  }
+                  isActive={confirmDualSeal}
+                  iconColorClass={
+                    confirmDualSeal
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--accent)]"
+                  }
+                  title={
+                    confirmDualSeal
+                      ? t(
+                          "tc_qa_dual_seal_confirm_title",
+                          "Click Again to Confirm Dual Seal"
+                        )
+                      : t("tc_qa_dual_seal_title", "Seal Full Rig (World + Engine)")
+                  }
+                  subtitle={
+                    confirmDualSeal
+                      ? t(
+                          "tc_qa_dual_seal_confirm_sub",
+                          "Captures World State followed by Engine Core"
+                        )
+                      : cleanActiveVersion
+                        ? `${cleanActiveVersion} • ${t("tc_target_both_val", "World + Engine")}`
+                        : t(
+                            "tc_qa_dual_seal_sub",
+                            "Capture Both Save Progression & Game Binaries"
+                          )
+                  }
+                  onClick={() => {
+                    if (!confirmDualSeal) {
+                      setConfirmDualSeal(true);
+                      setTimeout(() => setConfirmDualSeal(false), 6000);
+                    } else {
+                      void handleRunDualPrePatchSeal();
+                    }
+                  }}
+                />
+
+                <CommandScreenQuickLink
+                  icon={t("icon_file_copy", "file_copy")}
+                  iconColorClass={
+                    diagnostics.duplicates.length > 0
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--success)]"
+                  }
+                  title={t("tc_qa_duplicates_title", "Duplicate Snapshot Auditor")}
+                  subtitle={
+                    diagnostics.duplicates.length > 0
+                      ? t(
+                          "tc_qa_duplicates_found_sub",
+                          "{0} Zero-Delta • {1} Same-Build Revisions"
+                        )
+                          .replace(
+                            "{0}",
+                            String(diagnostics.zeroDeltaDuplicates.length)
+                          )
+                          .replace(
+                            "{1}",
+                            String(diagnostics.sameVersionDuplicates.length)
+                          )
+                      : t(
+                          "tc_qa_duplicates_clean_sub",
+                          "Timeline Clean • 0 Redundant Clones"
+                        )
+                  }
+                  onClick={() => setIsDuplicatesDrawerOpen(true)}
+                />
+
+                {newestOverallBackup && (
+                  <CommandScreenQuickLink
+                    icon={t("icon_compare_arrows", "compare_arrows")}
+                    iconColorClass="text-[var(--accent)]"
+                    title={t(
+                      "tc_qa_inspect_latest_title",
+                      "Inspect Latest Snapshot Diff"
+                    )}
+                    subtitle={
+                      diagnostics.latestEngineDate || diagnostics.latestWorldDate
+                        ? `${diagnostics.latestWorldDate || diagnostics.latestEngineDate} • ${t("tc_qa_inspect_latest_sub", "Compare Against Live Disk")}`
+                        : t("tc_qa_inspect_latest_sub", "Compare Against Live Disk")
+                    }
+                    onClick={() => handleOpenInspector(newestOverallBackup)}
+                  />
+                )}
+              </CommandScreenSidebar>
+            </CommandScreenBody>
+          </CommandScreenLayout>
         )}
 
         {activeTab === "WORLD" && (
-          <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <CommandScreenSectionHeading
-              title={t("world_state", "World State")}
-              icon={t("icon_public", "public")}
-              iconColorClass="text-[var(--accent)]"
-              className="!mb-0"
-            />
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-6">
-              {renderSealCard(false)}
-              {worldBackups.map((b: any, idx: number) =>
-                renderBackupCard(b, idx)
-              )}
-            </div>
-          </div>
+          <HubOverviewSection
+            icon={t("icon_public", "public")}
+            iconColorClass="text-[var(--accent)]"
+            title={t("world_state", "World State")}
+            subtitle={t(
+              "tc_world_section_sub",
+              "Save progressions, user assets, and configuration checkpoints."
+            )}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full"
+          >
+            {renderSealCard(false)}
+            {worldBackups.map((b: any, idx: number) =>
+              renderBackupCard(b, idx)
+            )}
+          </HubOverviewSection>
         )}
 
         {activeTab === "ENGINE" && (
-          <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <CommandScreenSectionHeading
-              title={t("engine_full", "Engine Core")}
-              icon={t("icon_settings", "settings")}
-              iconColorClass="text-[var(--danger)]"
-              className="!mb-0"
-            />
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-6">
-              {renderSealCard(true)}
-              {engineBackups.map((b: any, idx: number) =>
-                renderBackupCard(b, idx)
-              )}
-            </div>
-          </div>
+          <HubOverviewSection
+            icon={t("icon_settings", "settings")}
+            iconColorClass="text-[var(--danger)]"
+            title={t("engine_full", "Engine Core")}
+            subtitle={t(
+              "tc_engine_section_sub",
+              "Copy-on-Write deduplicated game installation binaries and pre-patch rollbacks."
+            )}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full"
+          >
+            {renderSealCard(true)}
+            {engineBackups.map((b: any, idx: number) =>
+              renderBackupCard(b, idx)
+            )}
+          </HubOverviewSection>
         )}
       </div>
 
@@ -880,6 +1536,30 @@ export default function TimeCapsule({
           useModalStore.getState().setRestoreType(isEng ? "engine" : "world");
           if (restoreGameBackup) restoreGameBackup(name);
         }}
+      />
+
+      <TimeCapsuleDuplicatesSidePanel
+        isOpen={isDuplicatesDrawerOpen}
+        onClose={() => setIsDuplicatesDrawerOpen(false)}
+        diagnostics={diagnostics}
+        formatSizeMb={formatSizeMb}
+        onInspectSnapshot={(name) => {
+          setIsDuplicatesDrawerOpen(false);
+          handleOpenInspector(name);
+        }}
+        onDeleteSnapshot={handleDeleteBackupAndScanOrphans}
+      />
+
+      <TimeCapsuleDefconShieldSidePanel
+        isOpen={isDefconDrawerOpen}
+        onClose={() => setIsDefconDrawerOpen(false)}
+        config={config}
+        onConfigUpdated={setConfig}
+        ripReport={ripReport}
+        diagnostics={diagnostics}
+        isDefconActive={isDefconActive}
+        defconLevel={Number(defconLevel || 5)}
+        onRunDualSeal={() => void handleRunDualPrePatchSeal()}
       />
     </div>
   );

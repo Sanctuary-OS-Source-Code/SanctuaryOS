@@ -8,7 +8,7 @@ import {
   stripPriorityTierPrefix,
 } from "../../shared";
 import type { LoadOrderRule } from "./types";
-import { compileLoadOrder } from "./loadOrderCompiler";
+import { compileLoadOrder, reconcileRulesWithManualMove } from "./loadOrderCompiler";
 import { executeConflictOverride } from "./conflictOverrideEngine";
 
 export function usePlaySetRulesAndMissing({
@@ -280,7 +280,9 @@ export function usePlaySetRulesAndMissing({
           currentSet.modTiers || {},
           currentSet.loadOrder || [],
           activeGameSchema,
-          []
+          [],
+          false,
+          { lockManualOrder: Boolean(currentSet.lockManualOrder) }
         );
         const order = compiled.items.map((it) => it.cleanName);
         const pos = order.findIndex((n) => n.toLowerCase() === modCleanName.toLowerCase());
@@ -298,6 +300,12 @@ export function usePlaySetRulesAndMissing({
         }
 
         currentSet.loadOrder = order;
+        currentSet.loadRules = reconcileRulesWithManualMove(
+          currentSet.loadRules || [],
+          item,
+          order,
+          activeGameSchema
+        );
         updatedSets[idx] = currentSet;
         return updatedSets;
       });
@@ -305,10 +313,47 @@ export function usePlaySetRulesAndMissing({
     [activeGameSchema, setPlaySets]
   );
 
+  const toggleManualLoadOrderLock = useCallback(
+    (setName: string) => {
+      let nextLocked = false;
+      setPlaySets((prevSets: any[]) => {
+        const idx = prevSets.findIndex((p: any) => p.name.toLowerCase() === setName.toLowerCase());
+        if (idx === -1) return prevSets;
+        const updatedSets = [...prevSets];
+        const currentSet = { ...updatedSets[idx] };
+        nextLocked = !Boolean(currentSet.lockManualOrder);
+        currentSet.lockManualOrder = nextLocked;
+        updatedSets[idx] = currentSet;
+        return updatedSets;
+      });
+      setStatus(
+        nextLocked
+          ? `${t("icon_lock", "lock")} ${t(
+              "lo_status_manual_locked",
+              "Manual Load Order Locked — automated rule sorting will not move your {mods}."
+            )}`
+          : `${t("icon_lock_open", "lock_open")} ${t(
+              "lo_status_manual_unlocked",
+              "Manual Load Order Unlocked — active rules can sort {mods}."
+            )}`
+      );
+    },
+    [setPlaySets, setStatus, t]
+  );
+
   const autoSortBlueprintLoadOrder = useCallback(
     async (setName: string) => {
       const latestSets = useStore.getState().playSets || playSets;
       const targetSet = latestSets.find((p: any) => p.name.toLowerCase() === setName.toLowerCase());
+      if (targetSet?.lockManualOrder) {
+        setStatus(
+          `${t("icon_lock", "lock")} ${t(
+            "lo_status_sort_blocked_locked",
+            "Manual Order Lock is active on this {Blueprint}. Unlock manual order first to run Auto-Sort."
+          )}`
+        );
+        return;
+      }
       let nativeDagOrder: string[] | undefined = targetSet?.loadOrder;
 
       if (isDesktop() && targetSet && Array.isArray(targetSet.mods) && targetSet.mods.length > 0) {
@@ -365,6 +410,7 @@ export function usePlaySetRulesAndMissing({
     removeLoadOrderRule,
     flipLoadOrderRule,
     moveModInLoadOrder,
+    toggleManualLoadOrderLock,
     autoSortBlueprintLoadOrder,
   };
 }

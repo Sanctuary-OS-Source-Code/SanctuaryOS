@@ -15,6 +15,7 @@ import {
 } from "../shared";
 import { useLexicon } from "../LexiconContext";
 import { usePlaySetLogic, compileLoadOrder, LoadOrderRule } from "../hooks/usePlaySetLogic";
+import { reconcileRulesWithManualMove } from "../hooks/playset/loadOrderCompiler";
 import { useStore } from "../store";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -51,6 +52,7 @@ export const ArtifactScout = () => {
         removeLoadOrderRule,
         flipLoadOrderRule,
         moveModInLoadOrder,
+        toggleManualLoadOrderLock,
         autoSortBlueprintLoadOrder,
         equipPlaySet,
     } = usePlaySetLogic();
@@ -204,7 +206,9 @@ export const ArtifactScout = () => {
             activeBlueprintObj.modTiers || {},
             activeBlueprintObj.loadOrder || [],
             activeGameSchema,
-            modList
+            modList,
+            false,
+            { lockManualOrder: Boolean(activeBlueprintObj.lockManualOrder) }
         );
     }, [activeBlueprintObj, activeGameSchema, modList]);
 
@@ -310,7 +314,9 @@ export const ArtifactScout = () => {
                 nextModTiers,
                 currentSet.loadOrder || [],
                 activeGameSchema,
-                []
+                [],
+                false,
+                { lockManualOrder: Boolean(currentSet.lockManualOrder) }
             );
 
             const folderLow = (targetTierFolder || "").toLowerCase();
@@ -348,6 +354,12 @@ export const ArtifactScout = () => {
             currentSet.mods = nextMods;
             currentSet.modTiers = nextModTiers;
             currentSet.loadOrder = nextOrder;
+            currentSet.loadRules = reconcileRulesWithManualMove(
+                currentSet.loadRules || [],
+                canonicalFile,
+                nextOrder,
+                activeGameSchema
+            );
             updatedSets[idx] = currentSet;
             return updatedSets;
         });
@@ -1474,6 +1486,19 @@ export const ArtifactScout = () => {
                                     label: t("lo_select_target_mod", "Select {Mod} to Configure"),
                                     onClick: () => openLoadOrderInspector(""),
                                     activeClassName: "text-[var(--accent)]",
+                                },
+                                {
+                                    id: "lock_manual_order",
+                                    icon: activeBlueprintObj?.lockManualOrder
+                                        ? t("icon_lock", "lock")
+                                        : t("icon_lock_open", "lock_open"),
+                                    label: activeBlueprintObj?.lockManualOrder
+                                        ? t("lo_unlock_manual_order", "Manual Order Locked")
+                                        : t("lo_lock_manual_order", "Lock Manual Order"),
+                                    onClick: () => toggleManualLoadOrderLock(scanScope),
+                                    activeClassName: activeBlueprintObj?.lockManualOrder
+                                        ? "text-[var(--accent)]"
+                                        : undefined,
                                 },
                                 {
                                     id: "auto_sort_queue",

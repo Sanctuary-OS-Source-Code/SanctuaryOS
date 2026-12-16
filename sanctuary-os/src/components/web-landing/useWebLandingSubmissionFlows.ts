@@ -69,6 +69,10 @@ export function useWebLandingSubmissionFlows({
   partnerCommunityUrl,
   partnerTeamSize,
   partnerInfraReadiness,
+  partnerSupabaseUrl = '',
+  setPartnerSupabaseUrl,
+  partnerSupabaseAnonKey = '',
+  setPartnerSupabaseAnonKey,
   setPartnerVision,
   partnerVision,
   setActivePartnerStep,
@@ -171,6 +175,8 @@ export function useWebLandingSubmissionFlows({
     setPartnerExtensions('');
     setPartnerLeadContact('');
     setPartnerCommunityUrl('');
+    setPartnerSupabaseUrl?.('');
+    setPartnerSupabaseAnonKey?.('');
     setPartnerVision('');
     setActivePartnerStep(0);
     setMaxPartnerStep(0);
@@ -356,11 +362,11 @@ export function useWebLandingSubmissionFlows({
               ? typedDraft.subType === 'take_it_down_ncii'
                 ? t(
                     'take_it_down_spoke_relay_toast',
-                    'TAKE IT DOWN Act notice soft-hidden at Tier 2 across identical SHA-256 hashes and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
+                    'TAKE IT DOWN Act notice soft-hidden at Tier 6 across identical SHA-256 hashes and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
                   )
                 : t(
                     'dmca_spoke_relay_toast',
-                    'Statutory DMCA notice soft-hidden at Tier 1 and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
+                    'Statutory DMCA notice soft-hidden at Tier 5 and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA).'
                   )
               : t(
                   'landing_contact_toast_success',
@@ -487,6 +493,15 @@ export function useWebLandingSubmissionFlows({
         session?.user?.id && session.user.id !== 'local_citizen'
           ? session.user.id
           : null;
+      const cleanPreUrl = String(partnerSupabaseUrl || '').trim().replace(/\/+$/, '');
+      const cleanPreAnon = String(partnerSupabaseAnonKey || '').trim();
+      const proposedSchemaId = partnerGameTitle
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 24);
+
       const formattedDossier = [
         `Target Game & Engine: ${partnerGameTitle.trim()}`,
         `Primary Mod File Formats: ${partnerExtensions.trim()}`,
@@ -494,6 +509,7 @@ export function useWebLandingSubmissionFlows({
         `Community / Repository URL: ${partnerCommunityUrl.trim() || 'N/A'}`,
         `Moderation Team Size: ${partnerTeamSize}`,
         `Supabase Infrastructure Readiness: ${partnerInfraReadiness}`,
+        ...(cleanPreUrl ? [`Pre-Staged Supabase URL: ${cleanPreUrl}`] : []),
         ``,
         `Workspace Scope & Governance Plan:`,
         partnerVision.trim(),
@@ -510,11 +526,15 @@ export function useWebLandingSubmissionFlows({
         metadata: {
           partner_application: {
             game_title: partnerGameTitle.trim(),
+            proposed_schema_id: proposedSchemaId,
             primary_extensions: partnerExtensions.trim(),
             lead_contact: partnerLeadContact.trim(),
             community_url: partnerCommunityUrl.trim(),
             team_size: partnerTeamSize,
             infra_readiness: partnerInfraReadiness,
+            supabase_url: cleanPreUrl || undefined,
+            supabase_anon_key: cleanPreAnon || undefined,
+            onboarding_status: 'pending_review',
             vision_summary: partnerVision.trim(),
             readiness_gates_verified: true,
             partners_covenant_accepted: true,
@@ -538,6 +558,8 @@ export function useWebLandingSubmissionFlows({
       setPartnerGameTitle('');
       setPartnerExtensions('');
       setPartnerCommunityUrl('');
+      setPartnerSupabaseUrl?.('');
+      setPartnerSupabaseAnonKey?.('');
       setPartnerVision('');
       setIsPartnerDrawerOpen(false);
       fetchMyPlatformTickets();

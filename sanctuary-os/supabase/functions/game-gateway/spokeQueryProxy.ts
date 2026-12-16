@@ -198,6 +198,45 @@ export async function handleSpokeQueryAction(ctx: {
               }
             }
 
+            if (cleanTable === 'mason_applications') {
+              const cleanRole = String(callerSpokeRole || '').trim().toLowerCase()
+              const canViewAllMasonApps =
+                isFoundryTestNodeKeeper ||
+                cleanRole === 'wayfinder' ||
+                cleanRole === 'admin' ||
+                (cleanRole === 'oversight' &&
+                  hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'identities', isFoundryTestNodeKeeper))
+              let q = gameDb.from('mason_applications').select(selectColumns, selectOpts)
+              if (!canViewAllMasonApps) {
+                q = q.eq('applicant_profile_id', v_user_id)
+              }
+              q = applySpokeQueryModifiers(q, payload)
+              const res = await q
+              if (res.error) throw res.error
+              return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            }
+
+            if (cleanTable === 'spoke_staff_applications') {
+              const cleanRole = String(callerSpokeRole || '').trim().toLowerCase()
+              const isWayfinder =
+                isFoundryTestNodeKeeper || cleanRole === 'wayfinder' || cleanRole === 'admin'
+              const isOversightWithIdentities =
+                cleanRole === 'oversight' &&
+                hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'identities', isFoundryTestNodeKeeper)
+              let q = gameDb.from('spoke_staff_applications').select(selectColumns, selectOpts)
+              if (isWayfinder) {
+                // Wayfinder sees all staff applications
+              } else if (isOversightWithIdentities) {
+                q = q.or(`target_role.eq.architect,applicant_profile_id.eq.${v_user_id}`)
+              } else {
+                q = q.eq('applicant_profile_id', v_user_id)
+              }
+              q = applySpokeQueryModifiers(q, payload)
+              const res = await q
+              if (res.error) throw res.error
+              return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            }
+
             if (cleanTable === 'citizen_staging_queue') {
               const filtersArr = Array.isArray(payload?.filters) ? payload.filters : []
               const hasValidTokenFilter = filtersArr.some(
@@ -900,7 +939,7 @@ export async function handleSpokeQueryAction(ctx: {
             if (isArchitectOnlyStaff && (cleanTable === 'mods' || cleanTable === 'collections')) {
               for (const row of rows) {
                 if (row && typeof row === 'object' && Number(row.compliance_tier || 0) >= 1) {
-                  row.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(row.compliance_tier))))
+                  row.compliance_tier = Math.min(4, Math.max(1, Math.round(Number(row.compliance_tier))))
                   row.status = 'pending'
                 }
               }
@@ -1130,7 +1169,7 @@ export async function handleSpokeQueryAction(ctx: {
 
             if (isArchitectOnlyStaff && op === 'update' && (cleanTable === 'mods' || cleanTable === 'collections')) {
               if (Number(updateVals.compliance_tier || 0) >= 1) {
-                updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
+                updateVals.compliance_tier = Math.min(4, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
                 updateVals.status = 'pending'
               }
             }
@@ -1234,7 +1273,7 @@ export async function handleSpokeQueryAction(ctx: {
                 }
                 delete updateVals.is_official
                 if (Number(updateVals.compliance_tier || 0) >= 1) {
-                  updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
+                  updateVals.compliance_tier = Math.min(4, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
                   updateVals.status = 'pending'
                 }
               } else if (cleanTable === 'mods') {
@@ -1242,7 +1281,7 @@ export async function handleSpokeQueryAction(ctx: {
                   delete updateVals.highlander_group_id
                 }
                 if (Number(updateVals.compliance_tier || 0) >= 1) {
-                  updateVals.compliance_tier = Math.min(6, Math.max(3, Math.round(Number(updateVals.compliance_tier))))
+                  updateVals.compliance_tier = Math.min(4, Math.max(1, Math.round(Number(updateVals.compliance_tier))))
                   updateVals.status = 'pending'
                 }
               } else if (cleanTable === 'mason_post_comments') {

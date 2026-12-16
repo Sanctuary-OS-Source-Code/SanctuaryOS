@@ -20,7 +20,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
   const [manualSearchQuery, setManualSearchQuery] = useState("");
   const [manualSearchResults, setManualSearchResults] = useState<any[]>([]);
   const [manualSelectedMod, setManualSelectedMod] = useState<any>(null);
-  const [manualTier, setManualTier] = useState<number>(isMalwareOnly ? 8 : 3);
+  const [manualTier, setManualTier] = useState<number>(isMalwareOnly ? 8 : 1);
   const [registryReason, setRegistryReason] = useState("");
   const [customModName, setCustomModName] = useState("");
   const [customAuthor, setCustomAuthor] = useState("");
@@ -88,7 +88,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
     if (isOpen) {
       setManualSearchQuery(initialQuery);
       setManualSelectedMod(null);
-      setManualTier(isMalwareOnly ? 8 : 3);
+      setManualTier(isMalwareOnly ? 8 : 1);
       setCustomModName("");
       setCustomAuthor("");
       setExtraHashes([]);
@@ -374,7 +374,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
         }
       );
 
-      if (manualTier === 6 && targetId) {
+      if (manualTier === 7 && targetId) {
         const state = useStore.getState();
         const activeWs = Array.isArray(state.workspaces)
           ? state.workspaces.find((w: any) => w.id === state.activeWorkspaceId)
@@ -400,7 +400,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
       window.dispatchEvent(new CustomEvent('sanctuary-compliance-updated'));
       onClose();
       if (onSuccess) onSuccess();
-      if (manualTier >= 6) {
+      if (manualTier >= 7) {
          window.dispatchEvent(new CustomEvent('force-radar-sweep'));
       }
     } catch (err: any) {
@@ -636,7 +636,7 @@ export default function ComplianceManualFlagSidePanel({ isOpen, onClose, initial
                 <CustomComplianceDropdown
                   value={manualTier}
                   onChange={setManualTier}
-                  allowedTiers={sourceHub === "Architect" ? [3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 7, 8]}
+                  allowedTiers={sourceHub === "Architect" ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6, 7, 8]}
                 />
               </div>
             )}

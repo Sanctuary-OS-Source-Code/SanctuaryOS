@@ -1004,7 +1004,7 @@ async function executeStandaloneDirectRpc(
             let modId = String(args?.p_mod_id || args?.mod_id || '').trim();
             const dnaHash = String(args?.p_dna_hash || args?.dna_hash || '').trim().toLowerCase();
             const modName = String(args?.p_mod_name || args?.mod_name || '').trim() || 'Unindexed Flagged Artifact';
-            const requestedTier = Math.min(6, Math.max(3, Math.round(Number(args?.p_tier || args?.tier || 3))));
+            const requestedTier = Math.min(4, Math.max(1, Math.round(Number(args?.p_tier || args?.tier || 1))));
             const cleanReason = String(args?.p_reason || args?.reason || '').trim() || `Flagged Tier ${requestedTier} for Compliance Review`;
 
             if (!modId && dnaHash) {

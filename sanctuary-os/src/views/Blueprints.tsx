@@ -34,6 +34,11 @@ import {
 } from "../hub-components/SharedCommandScreenLayout";
 const BlueprintMatrix = lazy(() => import("./BlueprintMatrix"));
 const BlueprintArchitect = lazy(() => import("./BlueprintArchitect"));
+const BlueprintQuickBuilderSidePanel = lazy(() =>
+  import("../side-panels/BlueprintQuickBuilderSidePanel").then((m) => ({
+    default: m.BlueprintQuickBuilderSidePanel,
+  }))
+);
 const BlueprintPatchReadinessView = lazy(() =>
   import("../components/BlueprintPatchReadiness").then((m) => ({
     default: m.BlueprintPatchReadinessView,
@@ -569,6 +574,7 @@ export default function Blueprints({
   const [newSetName, setNewSetName] = useState<string>("");
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [isArchitectOpen, setIsArchitectOpen] = useState(false);
+  const [quickBuilderSetName, setQuickBuilderSetName] = useState<string | null>(null);
   const [isImportingExodus, setIsImportingExodus] = useState(false);
   const [stagingRigSetName, setStagingRigSetName] = useState<string | null>(null);
   const [stagedRigSuccessSetName, setStagedRigSuccessSetName] = useState<string | null>(null);
@@ -807,6 +813,7 @@ export default function Blueprints({
     stagedRigSuccessSetName,
     handleStageSetToRigQueue,
     handleOpenMatrix,
+    handleOpenQuickBuilder: (setName: string) => setQuickBuilderSetName(setName),
     pipelineSetNames,
     handleOpenInSignatureQueue,
     handleTogglePipelineCompleteLocally,
@@ -838,6 +845,25 @@ export default function Blueprints({
               searchQuery={vaultSearchQuery}
               setSearchQuery={setVaultSearchQuery}
               searchPlaceholder={t("nav_search", "Search...") as string}
+              actions={
+                Array.isArray(playSets) && playSets.length > 0
+                  ? [
+                      {
+                        id: "open_quick_builder",
+                        icon: (
+                          <span className="material-symbols-outlined !text-[20px]">
+                            {t("icon_playlist_add_check", "playlist_add_check")}
+                          </span>
+                        ),
+                        label: t("bp_quick_builder_title", "Quick-Build {Blueprint}"),
+                        onClick: () =>
+                          setQuickBuilderSetName(
+                            activeSetName || playSets?.[activePlaySetIndex]?.name || playSets?.[0]?.name || ""
+                          ),
+                      },
+                    ]
+                  : undefined
+              }
             />
           </div>
         )}
@@ -1080,6 +1106,22 @@ export default function Blueprints({
               </CommandScreenMain>
 
               <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_bolt", "bolt")}>
+                {Array.isArray(playSets) && playSets.length > 0 && (
+                  <CommandScreenQuickLink
+                    icon={t("icon_playlist_add_check", "playlist_add_check")}
+                    title={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
+                    subtitle={t(
+                      "bp_quick_builder_qa_sub",
+                      "Batch-add and filter {Vault} {mods} into any {Blueprint}"
+                    )}
+                    onClick={() =>
+                      setQuickBuilderSetName(
+                        activeSetName || playSets?.[activePlaySetIndex]?.name || playSets?.[0]?.name || ""
+                      )
+                    }
+                    iconColorClass="text-[var(--accent)]"
+                  />
+                )}
                 <CommandScreenQuickLink
                   icon={t("icon_add_circle", "add_circle")}
                   title={t("draft_new", "Draft New {Blueprint}")}
@@ -1634,7 +1676,9 @@ export default function Blueprints({
                             {!inVault
                               ? t("action_sync", "Sync {Blueprint}")
                               : t("blueprint_inspector", "Blueprint Mods")}{" "}
-                            <span className="text-base leading-none">&rarr;</span>
+                            <span className="material-symbols-outlined !text-[14px] leading-none">
+                              {t("icon_arrow_forward", "arrow_forward")}
+                            </span>
                           </button>
                         </div>
                       }
@@ -1677,6 +1721,22 @@ export default function Blueprints({
               }
               return undefined;
             }}
+          />
+        </Suspense>
+      )}
+
+      {quickBuilderSetName !== null && (
+        <Suspense fallback={null}>
+          <BlueprintQuickBuilderSidePanel
+            isOpen={quickBuilderSetName !== null}
+            onClose={() => setQuickBuilderSetName(null)}
+            targetBlueprintName={quickBuilderSetName}
+            onSelectBlueprintName={(name) => setQuickBuilderSetName(name)}
+            playSets={playSets}
+            setPlaySets={setPlaySets}
+            activeSetName={activeSetName}
+            equipPlaySet={equipPlaySet}
+            modList={modList}
           />
         </Suspense>
       )}

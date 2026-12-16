@@ -24,6 +24,7 @@ import {
   compileLoadOrder,
   packageBlueprintLoadOrder,
   unpackBlueprintLoadOrder,
+  reconcileRulesWithManualMove,
 } from "../hooks/playset/loadOrderCompiler";
 import { parseLootRulesText } from "../hooks/playset/lootRuleParser";
 
@@ -172,5 +173,90 @@ plugins:
     expect(unpacked.loadRules).toHaveLength(3);
     expect(unpacked.ignoredConflicts).toEqual(["base_weather.modbin::lighting_base.modbin"]);
     expect(unpacked.formatModWithTier("weather_patch.modbin")).toBe("90_Overrides/weather_patch.modbin");
+  });
+
+  it("reconciles contradicting rules on manual drag/move and honors lockManualOrder ('Zero Fighting the Automation')", () => {
+    const mods = ["alpha.plug", "beta.plug", "gamma.plug"];
+    const rules = [
+      { id: "r1", modA: "beta.plug", modB: "alpha.plug", type: "after" as const },
+      { id: "r2", modA: "gamma.plug", modB: "alpha.plug", type: "after" as const },
+    ];
+
+    // Citizen manually drags `beta.plug` BEFORE `alpha.plug` -> `r1` contradicts manual placement and is pruned, while `r2` remains intact!
+    const manualOrder = ["beta.plug", "alpha.plug", "gamma.plug"];
+    const reconciled = reconcileRulesWithManualMove(rules, "beta.plug", manualOrder, SYNTHETIC_SCHEMA);
+    expect(reconciled.map((r) => r.id)).toEqual(["r2"]);
+
+    const compiledAfterDrag = compileLoadOrder(
+      mods,
+      reconciled,
+      {},
+      manualOrder,
+      SYNTHETIC_SCHEMA,
+      [],
+      true
+    );
+    expect(compiledAfterDrag.items.map((i) => i.cleanName)).toEqual([
+      "beta.plug",
+      "alpha.plug",
+      "gamma.plug",
+    ]);
+
+    // When `lockManualOrder` is enabled, explicit manual order wins even if conflicting rules are still present
+    const lockedRes = compileLoadOrder(
+      mods,
+      rules,
+      {},
+      ["gamma.plug", "beta.plug", "alpha.plug"],
+      SYNTHETIC_SCHEMA,
+      [],
+      true,
+      { lockManualOrder: true }
+    );
+    expect(lockedRes.items.map((i) => i.cleanName)).toEqual([
+      "gamma.plug",
+      "beta.plug",
+      "alpha.plug",
+    ]);
+
+    const packedLocked = packageBlueprintLoadOrder(
+      {
+        mods,
+        loadRules: rules,
+        loadOrder: ["gamma.plug", "beta.plug", "alpha.plug"],
+        lockManualOrder: true,
+      },
+      SYNTHETIC_SCHEMA
+    );
+    expect(packedLocked.lock_manual_order).toBe(true);
+    const unpackedLocked = unpackBlueprintLoadOrder(
+      {
+        mods: packedLocked.load_order,
+        load_rules: packedLocked.load_rules,
+        load_order: packedLocked.load_order,
+        lock_manual_order: packedLocked.lock_manual_order,
+      },
+      undefined,
+      SYNTHETIC_SCHEMA
+    );
+    expect(unpackedLocked.lockManualOrder).toBe(true);
+  });
+
+  it("scales cleanly to 1,500+ mods and 500+ DAG rules in < 100ms via binary min-heap", () => {
+    const count = 1500;
+    const mods = Array.from({ length: count }, (_, i) => `module_${String(i).padStart(4, "0")}.plug`);
+    const rules = Array.from({ length: 500 }, (_, i) => ({
+      id: `scale_rule_${i}`,
+      modA: mods[(i * 3 + 2) % count],
+      modB: mods[(i * 3) % count],
+      type: "after" as const,
+    }));
+
+    const t0 = performance.now();
+    const res = compileLoadOrder(mods, rules, {}, mods, SYNTHETIC_SCHEMA, [], true);
+    const elapsedMs = performance.now() - t0;
+
+    expect(res.items).toHaveLength(count);
+    expect(elapsedMs).toBeLessThan(100);
   });
 });

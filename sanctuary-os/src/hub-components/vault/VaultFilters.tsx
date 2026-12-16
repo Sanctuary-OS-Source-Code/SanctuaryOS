@@ -57,7 +57,11 @@ export const VaultFilters = React.memo(function VaultFilters({
   vaultLayout,
   setVaultLayout,
   onCreateLocalFolder,
+  emptyLocalNodeCount = 0,
+  onClearEmptyLocalNodes,
   onOpenVersionPool,
+  isBulkMode,
+  setIsBulkMode,
   setSelectedMods
 }: any) {
   const modCategories = useStore((s) => s.modCategories);
@@ -166,12 +170,53 @@ export const VaultFilters = React.memo(function VaultFilters({
       }
     ];
 
+    if (setIsBulkMode) {
+      list.push({
+        id: "bulk_select",
+        icon: (
+          <span
+            className={`material-symbols-outlined !text-[20px] sm:!text-[20px] ${
+              isBulkMode ? "text-[var(--accent)]" : ""
+            }`}
+          >
+            {isBulkMode
+              ? t("icon_checklist_rtl", "checklist_rtl")
+              : t("icon_checklist", "checklist")}
+          </span>
+        ),
+        label: isBulkMode
+          ? t("btn_cancel_selection", "Cancel Selection")
+          : t("btn_select_assets", "Select Assets"),
+        activeClassName: isBulkMode
+          ? "sa-glass-active !text-[var(--accent)] !opacity-100"
+          : "",
+        onClick: () => {
+          const next = !isBulkMode;
+          setIsBulkMode(next);
+          if (!next && setSelectedMods) setSelectedMods([]);
+        },
+      });
+    }
+
     if (onCreateLocalFolder) {
       list.push({
         id: "create_node",
         icon: <span className="material-symbols-outlined !text-[20px] sm:!text-[20px]">{t("icon_add_circle", "add_circle")}</span>,
         label: t("btn_create_node", "New Node"),
         onClick: () => { setSelectedMods && setSelectedMods([]); onCreateLocalFolder(); }
+      });
+    }
+
+    if (onClearEmptyLocalNodes && emptyLocalNodeCount > 0) {
+      list.push({
+        id: "clear_empty_nodes",
+        icon: (
+          <span className="material-symbols-outlined !text-[20px] sm:!text-[20px] text-[var(--warning)]">
+            {t("icon_delete_sweep", "delete_sweep")}
+          </span>
+        ),
+        label: `${t("vault_clear_empty_nodes", "Clear Empty Nodes")} (${emptyLocalNodeCount})`,
+        onClick: () => onClearEmptyLocalNodes(),
       });
     }
 
@@ -195,7 +240,7 @@ export const VaultFilters = React.memo(function VaultFilters({
     }
 
     return list;
-  }, [vaultLayout, setVaultLayout, onCreateLocalFolder, onOpenVersionPool, setSelectedMods, equipFilter, hideGhostCards, setHideGhostCards, t]);
+  }, [vaultLayout, setVaultLayout, isBulkMode, setIsBulkMode, onCreateLocalFolder, emptyLocalNodeCount, onClearEmptyLocalNodes, onOpenVersionPool, setSelectedMods, equipFilter, hideGhostCards, setHideGhostCards, t]);
 
   return (
     <ActionPill

@@ -92,6 +92,74 @@ const Vault = React.memo(function Vault(props: any) {
     () => readMergedLocalFolders().length,
     [readMergedLocalFolders, displayModList]
   );
+
+  // Auto-prune unnamed 0-item `f_*` local folder drafts left behind from abandoned edits
+  React.useEffect(() => {
+    const folders = readMergedLocalFolders();
+    const unnamedEmptyIds = folders
+      .filter(
+        (f: any) =>
+          String(f?.id || "").startsWith("f_") &&
+          !String(f?.name || "").trim() &&
+          (!Array.isArray(f?.items) || f.items.length === 0)
+      )
+      .map((f: any) => String(f.id));
+    if (unnamedEmptyIds.length === 0) return;
+    const dropSet = new Set(unnamedEmptyIds);
+    syncLocalFolderStore((prev) =>
+      prev.filter((s: any) => !dropSet.has(String(s?.id || "")))
+    );
+    runRadarSweep(true);
+  }, [activeWorkspaceId]);
+
+  const emptyLocalFolderIds = React.useMemo(() => {
+    const folders = readMergedLocalFolders();
+    if (folders.length === 0) return [];
+    const activeHashes = new Set<string>();
+    const scanList = Array.isArray(modList) && modList.length > 0 ? modList : displayModList || [];
+    for (let i = 0; i < scanList.length; i++) {
+      const m = scanList[i];
+      if (!m) continue;
+      if (!m.isVirtual && m.hash) activeHashes.add(String(m.hash));
+      if (Array.isArray(m.flavors)) {
+        for (let j = 0; j < m.flavors.length; j++) {
+          const fh = m.flavors[j]?.hash;
+          if (fh) activeHashes.add(String(fh));
+        }
+      }
+    }
+    return folders
+      .filter((f: any) => {
+        const items: string[] = Array.isArray(f?.items) ? f.items : [];
+        if (items.length === 0) return true;
+        return activeHashes.size > 0 && !items.some((h) => activeHashes.has(String(h)));
+      })
+      .map((f: any) => String(f.id));
+  }, [readMergedLocalFolders, modList, displayModList]);
+
+  const handleDeleteLocalFolders = React.useCallback(
+    (folderIds: string[]) => {
+      const cleanIds = folderIds.map((id) => String(id || "").trim()).filter(Boolean);
+      if (cleanIds.length === 0) return;
+      const dropSet = new Set(cleanIds);
+      syncLocalFolderStore((prev) =>
+        prev.filter((s: any) => !dropSet.has(String(s?.id || "")))
+      );
+      useStore
+        .getState()
+        .pushStatus(
+          `${t("vault_deleted_local_nodes_toast", "Removed local nodes:")} ${cleanIds.length}`,
+          "info"
+        );
+      runRadarSweep(true);
+    },
+    [syncLocalFolderStore, runRadarSweep, t]
+  );
+
+  const handleClearEmptyLocalFolders = React.useCallback(() => {
+    if (emptyLocalFolderIds.length === 0) return;
+    handleDeleteLocalFolders(emptyLocalFolderIds);
+  }, [emptyLocalFolderIds, handleDeleteLocalFolders]);
   const selectedVersion = useStore((state) => state.selectedVersion);
   const showImages = useStore((state: any) => state.showImages);
 
@@ -107,6 +175,7 @@ const Vault = React.memo(function Vault(props: any) {
   const [contextVersionGroups, setContextVersionGroups] = React.useState<ModVersionBinaryGroup[]>([]);
   const [vaultContextMenu, setVaultContextMenu] = React.useState<{ x: number, y: number, mod: any } | null>(null);
   const [activeSubmenu, setActiveSubmenu] = React.useState<'blueprint' | 'folder' | null>(null);
+  const [vaultSubmenuTop, setVaultSubmenuTop] = React.useState<number>(0);
   const vaultContextMenuRef = React.useRef<HTMLDivElement | null>(null);
 
   const openVersionsForMod = React.useCallback(async (targetMod: any) => {
@@ -793,19 +862,9 @@ const Vault = React.memo(function Vault(props: any) {
 
   const handleCreateLocalFolder = React.useCallback(() => {
     const newId = `f_${Date.now()}`;
-    syncLocalFolderStore((prev) => [
-      ...prev,
-      {
-        id: newId,
-        name: "",
-        items: [],
-        isCollection: false,
-      },
-    ]);
     setActiveLocalFolder(newId);
     setIsLocalFolderEditorOpen(true);
-    runRadarSweep(true);
-  }, [runRadarSweep, syncLocalFolderStore]);
+  }, []);
 
   const handleVaultContextMenu = React.useCallback((e: any, mod: any) => {
     setVaultContextMenu({ x: e.clientX, y: e.clientY, mod });
@@ -843,7 +902,11 @@ const Vault = React.memo(function Vault(props: any) {
             vaultLayout={vaultLayout}
             setVaultLayout={setVaultLayout}
             onCreateLocalFolder={handleCreateLocalFolder}
+            emptyLocalNodeCount={emptyLocalFolderIds.length}
+            onClearEmptyLocalNodes={handleClearEmptyLocalFolders}
             onOpenVersionPool={() => setIsVersionPoolOpen(true)}
+            isBulkMode={isBulkMode}
+            setIsBulkMode={setIsBulkMode}
             setSelectedMods={setSelectedMods}
           />
         )}
@@ -969,7 +1032,12 @@ const Vault = React.memo(function Vault(props: any) {
                                   {item.created_at ? new Date(item.created_at).toLocaleDateString() : ""}
                                 </span>
                               )}
-                              <span className="text-[9px] font-black theme-text-accent capitalize opacity-0 group-hover:opacity-100 transition-opacity duration-300">{t("btn_view", "View")} &rarr;</span>
+                              <span className="text-[9px] font-black theme-text-accent capitalize opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center gap-1">
+                                {t("btn_view", "View")}
+                                <span className="material-symbols-outlined !text-[13px] leading-none">
+                                  {t("icon_arrow_forward", "arrow_forward")}
+                                </span>
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1011,6 +1079,22 @@ const Vault = React.memo(function Vault(props: any) {
                     iconShadowClass="drop-shadow-md text-purple-500"
                     iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
                   />
+
+                  {emptyLocalFolderIds.length > 0 && (
+                    <CommandScreenQuickLink
+                      icon={t("icon_delete_sweep", "delete_sweep")}
+                      title={`${t("vault_clear_empty_nodes", "Clear Empty Nodes")} (${emptyLocalFolderIds.length})`}
+                      subtitle={t(
+                        "vault_clear_empty_nodes_desc",
+                        "Remove empty local folders that contain 0 {mods}."
+                      )}
+                      onClick={handleClearEmptyLocalFolders}
+                      textColorClass="text-[var(--warning)]"
+                      hoverTextColorClass="group-hover:text-[var(--warning)]"
+                      iconShadowClass="drop-shadow-md text-[var(--warning)]"
+                      iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--warning)_30%,transparent)]"
+                    />
+                  )}
 
                   <CommandScreenQuickLink
                     icon={t("icon_history", "history")}
@@ -1067,6 +1151,7 @@ const Vault = React.memo(function Vault(props: any) {
         <div className="flex flex-col gap-4 w-full mt-2">
           <VaultGrid
             vaultLayout={vaultLayout}
+            allVisibleMods={finalVisibleMods}
             paginatedMods={paginatedMods}
             t={t}
             playSets={playSets}
@@ -1201,7 +1286,11 @@ const Vault = React.memo(function Vault(props: any) {
         setActiveTier3Conflict={setActiveTier3Conflict}
         applyConflictOverride={applyConflictOverride}
         playSets={playSets}
+        setPlaySets={setPlaySets}
+        equipPlaySet={equipPlaySet}
+        toggleInActiveSet={toggleInActiveSet}
         activePlaySetIndex={activePlaySetIndex}
+        onDeleteLocalFolders={handleDeleteLocalFolders}
       />
 
       {vaultContextMenu && createPortal(
@@ -1213,7 +1302,8 @@ const Vault = React.memo(function Vault(props: any) {
             top: Math.max(12, Math.min(vaultContextMenu.y, window.innerHeight - 430)),
             zIndex: 120000,
           }}
-          className="flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+          className="relative flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+          onMouseLeave={() => setActiveSubmenu(null)}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => {
@@ -1221,11 +1311,7 @@ const Vault = React.memo(function Vault(props: any) {
             e.stopPropagation();
           }}
         >
-          <div
-            style={{ overflow: "visible" }}
-            className="w-full h-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto !overflow-visible rounded-2xl p-2 flex flex-col gap-1"
-          >
-            {(() => {
+          {(() => {
             const ctxMod = vaultContextMenu.mod;
             const targetMods = selectedMods.includes(ctxMod.name)
               ? selectedMods
@@ -1288,11 +1374,11 @@ const Vault = React.memo(function Vault(props: any) {
             const isParentFolder = Boolean(
               ctxMod.isParent && Array.isArray(ctxMod.flavors) && ctxMod.flavors.length > 1
             );
-            const cardGridIndex = paginatedMods.findIndex(
+            const cardGridIndex = finalVisibleMods.findIndex(
               (m: any) => (m.hash || m.name) === (ctxMod.hash || ctxMod.name)
             );
             const mainCardKey =
-              cardGridIndex >= 0 ? `${ctxMod.hash || ctxMod.name}-${cardGridIndex}` : null;
+              cardGridIndex >= 0 ? String(ctxMod.hash || ctxMod.name || cardGridIndex) : null;
             const isCurrentlyExpanded = Boolean(mainCardKey && expandedFolder === mainCardKey);
             const isTargetSelected = selectedMods.includes(ctxMod.name);
 
@@ -1303,8 +1389,12 @@ const Vault = React.memo(function Vault(props: any) {
 
             return (
               <>
-                {/* Liquid Glass Context Header Card */}
-                <div className="flex items-center gap-3 p-2.5 mb-1 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                <div className="w-full h-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1">
+                  {/* Liquid Glass Context Header Card */}
+                  <div
+                    onMouseEnter={() => setActiveSubmenu(null)}
+                    className="flex items-center gap-3 p-2.5 mb-1 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+                  >
                   <div
                     className={`w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${
                       isCtxEquipped ? "text-[var(--success)]" : "text-[var(--accent)]"
@@ -1342,6 +1432,7 @@ const Vault = React.memo(function Vault(props: any) {
                 {isLocalFolderCard ? (
                   <button
                     type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
                     onClick={(e) => {
                       e.stopPropagation();
                       const setId =
@@ -1364,6 +1455,7 @@ const Vault = React.memo(function Vault(props: any) {
                 ) : (
                   <button
                     type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setVaultContextMenu(null);
@@ -1393,6 +1485,7 @@ const Vault = React.memo(function Vault(props: any) {
                 {/* Equip / Yeet (Unequip / Remove from Active Blueprint) */}
                 <button
                   type="button"
+                  onMouseEnter={() => setActiveSubmenu(null)}
                   onClick={(e) => {
                     e.stopPropagation();
                     setVaultContextMenu(null);
@@ -1430,6 +1523,7 @@ const Vault = React.memo(function Vault(props: any) {
                 {isParentFolder && mainCardKey && (
                   <button
                     type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setVaultContextMenu(null);
@@ -1458,6 +1552,7 @@ const Vault = React.memo(function Vault(props: any) {
                 {!isLocalFolderCard && (
                   <button
                     type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setVaultContextMenu(null);
@@ -1480,16 +1575,20 @@ const Vault = React.memo(function Vault(props: any) {
 
                 <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
 
-                {/* Add to Blueprint Submenu */}
+                {/* Add to Blueprint Submenu Trigger */}
                 <div
                   className="relative"
-                  onMouseEnter={() => setActiveSubmenu("blueprint")}
-                  onMouseLeave={() => setActiveSubmenu(null)}
+                  onMouseEnter={(e) => {
+                    setVaultSubmenuTop(e.currentTarget.offsetTop);
+                    setActiveSubmenu("blueprint");
+                  }}
                 >
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      const rowEl = e.currentTarget.parentElement;
+                      if (rowEl) setVaultSubmenuTop(rowEl.offsetTop);
                       setActiveSubmenu((prev) => (prev === "blueprint" ? null : "blueprint"));
                     }}
                     className={menuBtnClass}
@@ -1508,108 +1607,22 @@ const Vault = React.memo(function Vault(props: any) {
                       {t("icon_chevron_right", "chevron_right")}
                     </span>
                   </button>
-                  {activeSubmenu === "blueprint" && (
-                    <div
-                      className={`absolute top-0 w-64 pt-0 z-50 pointer-events-auto ${
-                        openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
-                      }`}
-                    >
-                      <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setVaultContextMenu(null);
-                            setActiveSubmenu(null);
-                            if (targetFileNames.length > 0) {
-                              setSelectedMods(targetFileNames);
-                            } else {
-                              setSelectedMods(targetMods);
-                            }
-                            setBulkModal(true);
-                          }}
-                          className={menuBtnClass}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className={`${iconWellClass} text-[var(--accent)]`}>
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_add", "add")}
-                              </span>
-                            </div>
-                            <span className="truncate">
-                              {t("context_new_blueprint", "New {Blueprint}")}
-                            </span>
-                          </div>
-                        </button>
-                        <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
-                        <div className="flex flex-col gap-1 max-h-56 overflow-y-auto custom-scrollbar pr-0.5">
-                          {playSets.map((ps: any, index: number) => (
-                            <button
-                              key={index}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setVaultContextMenu(null);
-                                setActiveSubmenu(null);
-                                const modsToAdd =
-                                  targetFileNames.length > 0 ? targetFileNames : targetMods;
-                                if (modsToAdd.length === 0) return;
-                                if (setPlaySets) {
-                                  const nextSets = playSets.map((s: any, idx: number) => {
-                                    if (idx !== index) return s;
-                                    const existingMods = Array.isArray(s.mods) ? s.mods : [];
-                                    const merged = deduplicateBlueprintArtifacts([
-                                      ...existingMods,
-                                      ...modsToAdd,
-                                    ]);
-                                    return { ...s, mods: merged };
-                                  });
-                                  setPlaySets(nextSets);
-                                  if (index === activePlaySetIndex && equipPlaySet) {
-                                    equipPlaySet(ps.name, nextSets);
-                                  } else if (setStatus) {
-                                    setStatus(
-                                      `${t("add_to_blueprint", "Add to {Blueprint}")}: ${ps.name}`
-                                    );
-                                  }
-                                }
-                              }}
-                              className={menuBtnClass}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div
-                                  className={`${iconWellClass} ${
-                                    index === activePlaySetIndex
-                                      ? "text-[var(--success)]"
-                                      : "text-[var(--subtext)]"
-                                  }`}
-                                >
-                                  <span className="material-symbols-outlined !text-[15px]">
-                                    {index === activePlaySetIndex
-                                      ? t("icon_check_circle", "check_circle")
-                                      : t("icon_architecture", "architecture")}
-                                  </span>
-                                </div>
-                                <span className="truncate">{ps.name}</span>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
-                {/* Add to Local Folder Submenu */}
+                {/* Add to Local Folder Submenu Trigger */}
                 <div
                   className="relative"
-                  onMouseEnter={() => setActiveSubmenu("folder")}
-                  onMouseLeave={() => setActiveSubmenu(null)}
+                  onMouseEnter={(e) => {
+                    setVaultSubmenuTop(e.currentTarget.offsetTop);
+                    setActiveSubmenu("folder");
+                  }}
                 >
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      const rowEl = e.currentTarget.parentElement;
+                      if (rowEl) setVaultSubmenuTop(rowEl.offsetTop);
                       setActiveSubmenu((prev) => (prev === "folder" ? null : "folder"));
                     }}
                     className={menuBtnClass}
@@ -1628,110 +1641,12 @@ const Vault = React.memo(function Vault(props: any) {
                       {t("icon_chevron_right", "chevron_right")}
                     </span>
                   </button>
-                  {activeSubmenu === "folder" && (
-                    <div
-                      className={`absolute top-0 w-64 pt-0 z-50 pointer-events-auto ${
-                        openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
-                      }`}
-                    >
-                      <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setVaultContextMenu(null);
-                            setActiveSubmenu(null);
-                            const newId = `f_${Date.now()}`;
-                            syncLocalFolderStore((prev) => [
-                              ...prev,
-                              {
-                                id: newId,
-                                name: "",
-                                items: targetHashes,
-                                isCollection: false,
-                              },
-                            ]);
-                            setActiveLocalFolder(newId);
-                            setIsLocalFolderEditorOpen(true);
-                            runRadarSweep(true);
-                          }}
-                          className={menuBtnClass}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className={`${iconWellClass} text-[var(--success)]`}>
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_create_new_folder", "create_new_folder")}
-                              </span>
-                            </div>
-                            <span className="truncate">
-                              {t("context_new_folder", "New Folder")}
-                            </span>
-                          </div>
-                        </button>
-                        <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
-                        <div className="flex flex-col gap-1 max-h-56 overflow-y-auto custom-scrollbar pr-0.5">
-                          {(() => {
-                            const localSts = readMergedLocalFolders();
-                            if (localSts.length === 0) {
-                              return (
-                                <div className="px-3 py-2 text-[11px] font-semibold text-[var(--subtext)] opacity-60">
-                                  {t("local_folders_empty", "Folder Is Empty")}
-                                </div>
-                              );
-                            }
-                            return localSts.map((ls: any) => (
-                              <button
-                                key={ls.id}
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  syncLocalFolderStore((allRawSets) =>
-                                    allRawSets.map((s: any) =>
-                                      s.id === ls.id
-                                        ? {
-                                            ...s,
-                                            items: Array.from(
-                                              new Set([...(s.items || []), ...targetHashes])
-                                            ),
-                                          }
-                                        : s
-                                    )
-                                  );
-                                  setVaultContextMenu(null);
-                                  setActiveSubmenu(null);
-                                  if (setStatus) {
-                                    setStatus(
-                                      `${t("btn_group_folder", "Add to Local Folder")}: ${
-                                        ls.name || t("folder", "Folder")
-                                      }`
-                                    );
-                                  }
-                                  runRadarSweep(true);
-                                }}
-                                className={menuBtnClass}
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className={`${iconWellClass} text-[var(--success)]`}>
-                                    <span className="material-symbols-outlined !text-[15px]">
-                                      {t("icon_folder", "folder")}
-                                    </span>
-                                  </div>
-                                  <span className="truncate">
-                                    {ls.name || t("folder", "Folder")}
-                                  </span>
-                                </div>
-                              </button>
-                            ));
-                          })()}
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* Bulk Select Toggle */}
                 <button
                   type="button"
+                  onMouseEnter={() => setActiveSubmenu(null)}
                   onClick={(e) => {
                     e.stopPropagation();
                     setVaultContextMenu(null);
@@ -1764,12 +1679,86 @@ const Vault = React.memo(function Vault(props: any) {
                   </div>
                 </button>
 
-                {/* Danger Action: Purge Artifact (Hard Delete) */}
-                {!isLocalFolderCard && (
+                {/* Danger Action: Delete Local Folder OR Purge Physical Artifact */}
+                {isLocalFolderCard ? (
+                  <>
+                    <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--danger)_25%,transparent)] to-transparent my-0.5" />
+                    {emptyLocalFolderIds.length > 0 && (
+                      <button
+                        type="button"
+                        onMouseEnter={() => setActiveSubmenu(null)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setVaultContextMenu(null);
+                          handleClearEmptyLocalFolders();
+                        }}
+                        className={menuBtnClass}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`${iconWellClass} text-[var(--warning)]`}>
+                            <span className="material-symbols-outlined !text-[15px]">
+                              {t("icon_delete_sweep", "delete_sweep")}
+                            </span>
+                          </div>
+                          <span className="truncate">
+                            {`${t("vault_clear_empty_nodes", "Clear Empty Nodes")} (${emptyLocalFolderIds.length})`}
+                          </span>
+                        </div>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onMouseEnter={() => setActiveSubmenu(null)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setVaultContextMenu(null);
+                        const selectedFolderIds = targetMods
+                          .map((modName: string) => {
+                            if (String(modName).startsWith("LOCAL_SET_")) {
+                              return String(modName).replace(/^LOCAL_SET_/, "");
+                            }
+                            const found = displayModList.find((m: any) => m.name === modName);
+                            if (found?.isVirtual && found?.isLocalOverride && !found?.isCollection && found?.dbId) {
+                              return String(found.dbId);
+                            }
+                            return "";
+                          })
+                          .filter(Boolean);
+                        const fallbackId = String(
+                          ctxMod.dbId || String(ctxMod.name || "").replace(/^LOCAL_SET_/, "")
+                        ).trim();
+                        const idsToDelete =
+                          selectedFolderIds.length > 0
+                            ? selectedFolderIds
+                            : fallbackId
+                              ? [fallbackId]
+                              : [];
+                        handleDeleteLocalFolders(idsToDelete);
+                        if (selectedFolderIds.length > 1) {
+                          setSelectedMods([]);
+                          setIsBulkMode(false);
+                        }
+                      }}
+                      className="w-full rounded-xl text-left px-2.5 py-2 hover:bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-xs font-bold text-[var(--danger)] flex items-center justify-between gap-2.5 transition-all cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`${iconWellClass} text-[var(--danger)]`}>
+                          <span className="material-symbols-outlined !text-[15px]">
+                            {t("icon_delete", "delete")}
+                          </span>
+                        </div>
+                        <span className="truncate">
+                          {t("delete_local_folder", "{Delete} Local Folder")}
+                        </span>
+                      </div>
+                    </button>
+                  </>
+                ) : (
                   <>
                     <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--danger)_25%,transparent)] to-transparent my-0.5" />
                     <button
                       type="button"
+                      onMouseEnter={() => setActiveSubmenu(null)}
                       onClick={() => {
                         setVaultContextMenu(null);
                         const allFilesToPurge = new Map<string, string>();
@@ -1816,10 +1805,214 @@ const Vault = React.memo(function Vault(props: any) {
                     </button>
                   </>
                 )}
+                </div>
+
+                {/* Sibling Flyout Submenus (rendered outside parent .sa-dropdown-popover Backdrop Root so Chromium preserves full 40px backdrop-filter Chameleon glass!) */}
+                {activeSubmenu === "blueprint" && (
+                  <div
+                    style={{ top: vaultSubmenuTop }}
+                    className={`absolute w-64 pt-0 z-50 pointer-events-auto ${
+                      openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
+                    }`}
+                  >
+                    <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setVaultContextMenu(null);
+                          setActiveSubmenu(null);
+                          if (targetFileNames.length > 0) {
+                            setSelectedMods(targetFileNames);
+                          } else {
+                            setSelectedMods(targetMods);
+                          }
+                          setBulkModal(true);
+                        }}
+                        className={menuBtnClass}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`${iconWellClass} text-[var(--accent)]`}>
+                            <span className="material-symbols-outlined !text-[15px]">
+                              {t("icon_add", "add")}
+                            </span>
+                          </div>
+                          <span className="truncate">
+                            {t("context_new_blueprint", "New {Blueprint}")}
+                          </span>
+                        </div>
+                      </button>
+                      <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
+                      <div className="flex flex-col gap-1 max-h-56 overflow-y-auto custom-scrollbar pr-0.5">
+                        {playSets.map((ps: any, index: number) => {
+                          if (
+                            !ps ||
+                            String(ps.id || "").startsWith("f_") ||
+                            Array.isArray(ps.items) ||
+                            !String(ps.name || "").trim()
+                          ) {
+                            return null;
+                          }
+                          return (
+                          <button
+                            key={index}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setVaultContextMenu(null);
+                              setActiveSubmenu(null);
+                              const modsToAdd =
+                                targetFileNames.length > 0 ? targetFileNames : targetMods;
+                              if (modsToAdd.length === 0) return;
+                              if (setPlaySets) {
+                                const nextSets = playSets.map((s: any, idx: number) => {
+                                  if (idx !== index) return s;
+                                  const existingMods = Array.isArray(s.mods) ? s.mods : [];
+                                  const merged = deduplicateBlueprintArtifacts([
+                                    ...existingMods,
+                                    ...modsToAdd,
+                                  ]);
+                                  return { ...s, mods: merged };
+                                });
+                                setPlaySets(nextSets);
+                                if (index === activePlaySetIndex && equipPlaySet) {
+                                  equipPlaySet(ps.name, nextSets);
+                                } else if (setStatus) {
+                                  setStatus(
+                                    `${t("add_to_blueprint", "Add to {Blueprint}")}: ${ps.name}`
+                                  );
+                                }
+                              }
+                            }}
+                            className={menuBtnClass}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={`${iconWellClass} ${
+                                  index === activePlaySetIndex
+                                    ? "text-[var(--success)]"
+                                    : "text-[var(--subtext)]"
+                                }`}
+                              >
+                                <span className="material-symbols-outlined !text-[15px]">
+                                  {index === activePlaySetIndex
+                                    ? t("icon_check_circle", "check_circle")
+                                    : t("icon_architecture", "architecture")}
+                                </span>
+                              </div>
+                              <span className="truncate">{ps.name}</span>
+                            </div>
+                          </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeSubmenu === "folder" && (
+                  <div
+                    style={{ top: vaultSubmenuTop }}
+                    className={`absolute w-64 pt-0 z-50 pointer-events-auto ${
+                      openSubmenuLeft ? "right-full pr-1.5" : "left-full pl-1.5"
+                    }`}
+                  >
+                    <div className="w-full glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setVaultContextMenu(null);
+                          setActiveSubmenu(null);
+                          const newId = `f_${Date.now()}`;
+                          syncLocalFolderStore((prev) => [
+                            ...prev,
+                            {
+                              id: newId,
+                              name: "",
+                              items: targetHashes,
+                              isCollection: false,
+                            },
+                          ]);
+                          setActiveLocalFolder(newId);
+                          setIsLocalFolderEditorOpen(true);
+                          runRadarSweep(true);
+                        }}
+                        className={menuBtnClass}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`${iconWellClass} text-[var(--success)]`}>
+                            <span className="material-symbols-outlined !text-[15px]">
+                              {t("icon_create_new_folder", "create_new_folder")}
+                            </span>
+                          </div>
+                          <span className="truncate">
+                            {t("context_new_folder", "New Folder")}
+                          </span>
+                        </div>
+                      </button>
+                      <div className="w-full h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent my-0.5" />
+                      <div className="flex flex-col gap-1 max-h-56 overflow-y-auto custom-scrollbar pr-0.5">
+                        {(() => {
+                          const localSts = readMergedLocalFolders();
+                          if (localSts.length === 0) {
+                            return (
+                              <div className="px-3 py-2 text-[11px] font-semibold text-[var(--subtext)] opacity-60">
+                                {t("local_folders_empty", "Folder Is Empty")}
+                              </div>
+                            );
+                          }
+                          return localSts.map((ls: any) => (
+                            <button
+                              key={ls.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                syncLocalFolderStore((allRawSets) =>
+                                  allRawSets.map((s: any) =>
+                                    s.id === ls.id
+                                      ? {
+                                          ...s,
+                                          items: Array.from(
+                                            new Set([...(s.items || []), ...targetHashes])
+                                          ),
+                                        }
+                                      : s
+                                  )
+                                );
+                                setVaultContextMenu(null);
+                                setActiveSubmenu(null);
+                                if (setStatus) {
+                                  setStatus(
+                                    `${t("btn_group_folder", "Add to Local Folder")}: ${
+                                      ls.name || t("folder", "Folder")
+                                    }`
+                                  );
+                                }
+                                runRadarSweep(true);
+                              }}
+                              className={menuBtnClass}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className={`${iconWellClass} text-[var(--success)]`}>
+                                  <span className="material-symbols-outlined !text-[15px]">
+                                    {t("icon_folder", "folder")}
+                                  </span>
+                                </div>
+                                <span className="truncate">
+                                  {ls.name || t("folder", "Folder")}
+                                </span>
+                              </div>
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             );
           })()}
-          </div>
         </div>,
         document.getElementById("sa-portals") || document.body
       )}

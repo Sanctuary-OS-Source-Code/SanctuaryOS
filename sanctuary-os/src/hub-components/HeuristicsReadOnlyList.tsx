@@ -42,10 +42,10 @@ export function formatHeuristicSeverity(
 ): string {
   const clean = String(severity || "").trim().toLowerCase();
   if (clean === "malware") return t("rating_malware", "Malware");
-  if (clean === "explicit") return t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)");
-  if (clean === "illicit") return t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)");
-  if (clean === "violence") return t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)");
-  if (clean === "taboo") return t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)");
+  if (clean === "explicit") return t("tier_1_fcl_explicit_label", "FCL — Explicit / Mature Content (T1)");
+  if (clean === "illicit") return t("tier_2_fcl_illicit_label", "FCL — Illicit / Substance (T2)");
+  if (clean === "violence") return t("tier_3_fcl_violence_label", "FCL — Extreme Violence (T3)");
+  if (clean === "taboo") return t("tier_4_fcl_taboo_label", "FCL — Taboo / Prohibited (T4)");
   return clean
     ? clean
         .replace(/[_-]+/g, " ")

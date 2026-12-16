@@ -4,14 +4,17 @@ import { useLexicon } from '../LexiconContext';
 import { useStore } from '../store';
 import {
   ActionButton,
+  ActionPill,
   CustomComplianceDropdown,
   CustomDropdown,
+  DashboardStatTile,
   EmptyState,
   fetchAllPaginated,
   handleOpenUrl,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
+  SidePanelFilterBar,
   SidePanelHeroCard,
   SidePanelPillToggle,
   StatBox,
@@ -25,7 +28,6 @@ import { SharedMetadataEditorSidePanel } from '../side-panels/SharedMetadataEdit
 import {
   ElevatedHubLayout,
   formatOverviewTabMeta,
-  HubListGrid,
   SidePanelTitleInput,
   UniversalGroup,
   UniversalTextArea,
@@ -76,8 +78,9 @@ type SpokeComplianceTabId =
   | 'report_act'
   | 'take_it_down'
   | 'dmca'
-  | 'pending'
-  | 'confirmed';
+  | 'fcl';
+
+type FclQueueLaneId = 'pending' | 'appeals' | 'confirmed';
 
 export default function SAComplianceOversight({
   initialFilter,
@@ -95,10 +98,19 @@ export default function SAComplianceOversight({
     if (initialFilter === 'report_act') return 'report_act';
     if (initialFilter === 'take_it_down') return 'take_it_down';
     if (initialFilter === 'dmca') return 'dmca';
-    if (initialFilter === 'quarantined' || initialFilter === 'confirmed') return 'confirmed';
-    if (initialFilter === 'pending') return 'pending';
+    if (
+      initialFilter === 'fcl' ||
+      initialFilter === 'pending' ||
+      initialFilter === 'quarantined' ||
+      initialFilter === 'confirmed'
+    ) {
+      return 'fcl';
+    }
     return 'overview';
   });
+  const [fclQueueLane, setFclQueueLane] = useState<FclQueueLaneId | null>(null);
+  const [fclQueueSearch, setFclQueueSearch] = useState('');
+  const [fclQueueLimit, setFclQueueLimit] = useState(36);
   const [search, setSearch] = useState('');
 
   const [selectedMod, setSelectedMod] = useState<any | null>(null);
@@ -398,13 +410,16 @@ export default function SAComplianceOversight({
       initialFilter === 'report_act' ||
       initialFilter === 'take_it_down' ||
       initialFilter === 'dmca' ||
-      initialFilter === 'pending' ||
-      initialFilter === 'confirmed' ||
+      initialFilter === 'fcl' ||
       initialFilter === 'overview'
     ) {
       setFilterStatus(initialFilter);
-    } else if (initialFilter === 'quarantined') {
-      setFilterStatus('confirmed');
+    } else if (
+      initialFilter === 'pending' ||
+      initialFilter === 'confirmed' ||
+      initialFilter === 'quarantined'
+    ) {
+      setFilterStatus('fcl');
     }
   }, [initialFilter]);
 
@@ -419,7 +434,7 @@ export default function SAComplianceOversight({
 
   const handleOpenPanel = (mod: any) => {
     setSelectedMod(mod);
-    setEditTier(Number(mod.compliance_tier || 3));
+    setEditTier(Number(mod.compliance_tier || 1));
     setEditReason('');
     setStatus('');
     setNewTrackedHash('');
@@ -498,7 +513,7 @@ export default function SAComplianceOversight({
       setStatus(t('identities_req_reason', 'Reason is required.'));
       return;
     }
-    const confirmedTier = Math.max(0, Math.min(8, Number(editTier ?? mod.compliance_tier ?? 3)));
+    const confirmedTier = Math.max(0, Math.min(8, Number(editTier ?? mod.compliance_tier ?? 1)));
     const confirmedStatus = confirmedTier >= 7 ? 'blacklisted' : 'verified';
     setIsSubmitting(true);
     setLoading(true);
@@ -619,8 +634,8 @@ export default function SAComplianceOversight({
         decision === 'clear_tier_0'
           ? 0
           : decision === 'adjust_tier'
-            ? Math.max(0, Math.min(8, Number(editTier ?? selectedMod.compliance_tier ?? 3)))
-            : Number(selectedMod.compliance_tier ?? 3);
+            ? Math.max(0, Math.min(8, Number(editTier ?? selectedMod.compliance_tier ?? 1)))
+            : Number(selectedMod.compliance_tier ?? 1);
       const { data: resData, error: invokeErr } = await supabaseAuth.functions.invoke(
         'game-gateway',
         {
@@ -714,59 +729,64 @@ export default function SAComplianceOversight({
     ['under_review', 'pending', 'unverified'].includes(String(m?.status || '').toLowerCase());
   const isModConfirmed = (m: any) => !isModPending(m);
 
-  const filteredMods = mods.filter((m) => {
+  // Scope FCL catalog strictly to FCL content tiers (1–4) plus any pending flags/appeals
+  // so confirmed statutory DMCA (Tier 5) / TAKE IT DOWN (Tier 6) holds stay in their dedicated legal tabs.
+  const fclCatalogMods = useMemo(
+    () =>
+      mods.filter((m) => {
+        const tier = Number(m?.compliance_tier || 0);
+        return (tier >= 1 && tier <= 4) || isModPending(m) || Boolean(appealsByModId[m.id]?.is_open);
+      }),
+    [mods, appealsByModId]
+  );
+
+  const filteredFclMods = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      String(m.name || '').toLowerCase().includes(q) ||
-      String(m.master_author || '').toLowerCase().includes(q);
-    const matchesTier = filterTier ? Number(m.compliance_tier) === filterTier : true;
-    const matchesAppeal =
-      appealFilter === 'appeals_open' ? Boolean(appealsByModId[m.id]?.is_open) : true;
-
-    let matchesStatus = true;
-    if (filterStatus === 'pending') {
-      matchesStatus = isModPending(m);
-    } else if (filterStatus === 'confirmed') {
-      matchesStatus = isModConfirmed(m);
-    }
-
-    return matchesSearch && matchesTier && matchesAppeal && matchesStatus;
-  });
+    return fclCatalogMods.filter((m) => {
+      const matchesSearch =
+        !q ||
+        String(m.name || '').toLowerCase().includes(q) ||
+        String(m.master_author || '').toLowerCase().includes(q);
+      const matchesTier = filterTier ? Number(m.compliance_tier) === filterTier : true;
+      const matchesAppeal =
+        appealFilter === 'appeals_open' ? Boolean(appealsByModId[m.id]?.is_open) : true;
+      return matchesSearch && matchesTier && matchesAppeal;
+    });
+  }, [fclCatalogMods, search, filterTier, appealFilter, appealsByModId]);
 
   const getTierDetails = (tier: number) => {
     switch (tier) {
       case 1:
         return {
-          label: t('tier_1_dmca_label', 'DMCA Copyright Hold — 17 U.S.C. § 512 (T1)'),
+          label: t('tier_1_fcl_explicit_label', 'FCL — Explicit / Mature Content (T1)'),
           color: 'text-[var(--warning)]',
         };
       case 2:
         return {
-          label: t(
-            'tier_2_take_it_down_label',
-            'Federal TAKE IT DOWN Act — 48h NCII / AI Deepfake (T2)'
-          ),
-          color: 'text-[var(--danger)]',
+          label: t('tier_2_fcl_illicit_label', 'FCL — Illicit / Substance (T2)'),
+          color: 'text-[var(--warning)]',
         };
       case 3:
         return {
-          label: t('tier_3_fcl_mature_label', 'FCL — Explicit / Mature Content (T3)'),
-          color: 'text-[var(--warning)]',
+          label: t('tier_3_fcl_violence_label', 'FCL — Extreme Violence (T3)'),
+          color: 'text-[var(--danger)]',
         };
       case 4:
         return {
-          label: t('tier_4_fcl_substance_label', 'FCL — Illicit / Substance (T4)'),
-          color: 'text-[var(--warning)]',
+          label: t('tier_4_fcl_taboo_label', 'FCL — Taboo / Prohibited (T4)'),
+          color: 'text-[var(--danger)]',
         };
       case 5:
         return {
-          label: t('tier_5_fcl_violence_label', 'FCL — Extreme Violence (T5)'),
-          color: 'text-[var(--danger)]',
+          label: t('tier_5_dmca_label', 'DMCA Copyright Hold — 17 U.S.C. § 512 (T5)'),
+          color: 'text-[var(--warning)]',
         };
       case 6:
         return {
-          label: t('tier_6_fcl_taboo_label', 'FCL — Taboo / Prohibited (T6)'),
+          label: t(
+            'tier_6_take_it_down_label',
+            'Federal TAKE IT DOWN Act — 48h NCII / AI Deepfake (T6)'
+          ),
           color: 'text-[var(--danger)]',
         };
       case 7:
@@ -852,10 +872,37 @@ export default function SAComplianceOversight({
     [spokeInfractions]
   );
 
-  const pendingMods = useMemo(() => mods.filter(isModPending), [mods]);
-  const confirmedMods = useMemo(() => mods.filter(isModConfirmed), [mods]);
+  const pendingMods = useMemo(
+    () =>
+      [...fclCatalogMods]
+        .filter((m) => isModPending(m) || Boolean(appealsByModId[m.id]?.is_open))
+        .sort(
+          (a, b) =>
+            Number(Boolean(appealsByModId[b.id]?.is_open)) -
+            Number(Boolean(appealsByModId[a.id]?.is_open))
+        ),
+    [fclCatalogMods, appealsByModId]
+  );
+  const confirmedMods = useMemo(
+    () =>
+      fclCatalogMods.filter((m) => {
+        const tier = Number(m?.compliance_tier || 0);
+        return isModConfirmed(m) && tier >= 1 && tier <= 4;
+      }),
+    [fclCatalogMods]
+  );
+  const openAppealsCount = useMemo(
+    () => fclCatalogMods.filter((m) => Boolean(appealsByModId[m.id]?.is_open)).length,
+    [fclCatalogMods, appealsByModId]
+  );
   const pendingCount = pendingMods.length;
   const confirmedCount = confirmedMods.length;
+
+  const openFclQueueDrawer = (lane: FclQueueLaneId) => {
+    setFclQueueLane(lane);
+    setFclQueueSearch('');
+    setFclQueueLimit(36);
+  };
 
   const hasDangerOverview =
     dangerTakeItDownNotices.length > 0 ||
@@ -920,18 +967,11 @@ export default function SAComplianceOversight({
             : 'text-[var(--success)]',
     },
     {
-      id: 'pending',
-      label: t('pending', 'Pending'),
-      icon: t('icon_schedule', 'schedule'),
-      number: pendingCount.toString(),
+      id: 'fcl',
+      label: t('fcl_tab_short', 'FCL'),
+      icon: t('icon_shield', 'shield'),
+      number: pendingCount > 0 ? pendingCount.toString() : confirmedCount.toString(),
       colorClass: pendingCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]',
-    },
-    {
-      id: 'confirmed',
-      label: t('status_dd_confirmed', 'Confirmed'),
-      icon: t('icon_verified', 'verified'),
-      number: confirmedCount.toString(),
-      colorClass: 'text-[var(--success)]',
     },
   ];
 
@@ -1021,7 +1061,10 @@ export default function SAComplianceOversight({
               {td.label}
             </span>
             <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-              {t('btn_review', 'Review')} <span className="text-base leading-none">&rarr;</span>
+              {t('btn_review', 'Review')}{' '}
+              <span className="material-symbols-outlined !text-[14px] leading-none">
+                {t('icon_arrow_forward', 'arrow_forward')}
+              </span>
             </span>
           </div>
         }
@@ -1088,7 +1131,10 @@ export default function SAComplianceOversight({
                           {formatSanctuaryDate(openInfractions[0]?.created_at, dateFormat)}
                         </span>
                         <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--danger)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
-                          {t('btn_review', 'Review')} <span className="text-base leading-none">&rarr;</span>
+                          {t('btn_review', 'Review')}{' '}
+                          <span className="material-symbols-outlined !text-[14px] leading-none">
+                            {t('icon_arrow_forward', 'arrow_forward')}
+                          </span>
                         </span>
                       </div>
                     }
@@ -1126,7 +1172,7 @@ export default function SAComplianceOversight({
             </section>
           )}
 
-          {/* Domain Row 1: Federal TAKE IT DOWN Act (48h NCII / AI Deepfake • Tier 2) */}
+          {/* Domain Row 1: Federal TAKE IT DOWN Act (48h NCII / AI Deepfake • Tier 6) */}
           <section className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
               icon={t('icon_policy', 'policy')}
@@ -1138,7 +1184,7 @@ export default function SAComplianceOversight({
               title={t('take_it_down_section_title', 'Take It Down Act • 48h FTC Watch')}
               subtitle={t(
                 'take_it_down_section_sub',
-                '47 U.S.C. § 223a • Tier 2 Soft-Hide, Duplicate SHA-256 Scrub & Hour-36 Safeguard'
+                '47 U.S.C. § 223a • Tier 6 Soft-Hide, Duplicate SHA-256 Scrub & Hour-36 Safeguard'
               )}
               onJump={() => setFilterStatus('take_it_down')}
               jumpTooltip={t('take_it_down_tab_short', 'Take It Down')}
@@ -1162,7 +1208,7 @@ export default function SAComplianceOversight({
                     ? `${dangerTakeItDownNotices.length} ${t('take_it_down_status_final_12h', 'Final 12h / Overdue')}`
                     : `${activeTakeItDownCount} ${t('status_active', 'Active')}`
                 }
-                overline="47 U.S.C. § 223a • Tier 2"
+                overline={t('take_it_down_overline_t6', '47 U.S.C. § 223a • Tier 6')}
                 title={t('take_it_down_lead_title', '48-Hour NCII & AI Deepfake Queue')}
                 description={t(
                   'take_it_down_lead_desc',
@@ -1186,7 +1232,7 @@ export default function SAComplianceOversight({
             </div>
           </section>
 
-          {/* Domain Row 2: DMCA Safe Harbor & Counter Windows (Tier 1) */}
+          {/* Domain Row 2: DMCA Safe Harbor & Counter Windows (Tier 5) */}
           <section className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
               icon={t('icon_copyright', 'copyright')}
@@ -1198,7 +1244,7 @@ export default function SAComplianceOversight({
               title={t('dmca_section_title', 'DMCA Safe Harbor & Counter Windows')}
               subtitle={t(
                 'dmca_section_sub',
-                '17 U.S.C. § 512 • Tier 1 Soft-Hide, Claimant Authority Verification & 10–14d Counter-Notices'
+                '17 U.S.C. § 512 • Tier 5 Soft-Hide, Claimant Authority Verification & 10–14d Counter-Notices'
               )}
               onJump={() => setFilterStatus('dmca')}
               jumpTooltip={t('dmca_short_tab', 'DMCA')}
@@ -1222,54 +1268,52 @@ export default function SAComplianceOversight({
             </div>
           </section>
 
-          {/* Domain Row 3: Pending FCL Reviews */}
+          {/* Domain Row 3: FCL Tiers 1–4 Reviews & Classifications */}
           <section className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
-              icon={t('icon_schedule', 'schedule')}
-              iconColorClass="text-[var(--warning)]"
-              title={t('recent_pending', 'Recent Pending')}
+              icon={t('icon_shield', 'shield')}
+              iconColorClass={pendingCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}
+              title={t('fcl_section_title', 'FCL Classifications & Appeals (Tiers 1–4)')}
               subtitle={t(
                 'comp_pending_section_sub',
-                'Newly flagged {mods} awaiting FCL tier verification (Tiers 3–6) and {Mason} appeal review.'
+                'Newly flagged {mods} awaiting FCL tier verification (Tiers 1–4) and {Mason} appeal review.'
               )}
-              onJump={() => setFilterStatus('pending')}
-              jumpTooltip={t('pending', 'Pending')}
+              onJump={() => setFilterStatus('fcl')}
+              jumpTooltip={t('fcl_tab_short', 'FCL')}
             />
-            {pendingMods.length === 0 ? (
-              <EmptyState
-                icon={t('icon_policy', 'policy')}
-                title={t('comp_no_alerts', 'No Pending Flags')}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={t('icon_shield', 'shield')}
+                accentVar={pendingCount > 0 ? 'var(--warning)' : 'var(--success)'}
+                iconColorClass={pendingCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}
+                badgeIcon={
+                  pendingCount > 0
+                    ? t('icon_schedule', 'schedule')
+                    : t('icon_verified', 'verified')
+                }
+                badgeLabel={
+                  pendingCount > 0
+                    ? `${pendingCount} ${t('pending', 'Pending')}`
+                    : `${confirmedCount} ${t('status_dd_confirmed', 'Confirmed')}`
+                }
+                overline={t('fcl_overline_tiers', 'FCL Safety Matrix • Tiers 1–4')}
+                title={t('fcl_pending_lead_title', 'Pending FCL Review & Appeals')}
+                description={t(
+                  'fcl_pending_lead_desc',
+                  'Verify Explicit (T1), Illicit (T2), Extreme Violence (T3), and Taboo (T4) classifications or resolve {Mason} appeals.'
+                )}
+                actionLabel={t('fcl_open_tab_btn', 'Open FCL Queue')}
+                actionIcon={t('icon_arrow_forward', 'arrow_forward')}
+                actionVariant="glass"
+                onAction={() => setFilterStatus('fcl')}
+                onClick={() => setFilterStatus('fcl')}
               />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
-                {pendingMods.slice(0, 3).map(renderModCard)}
-              </div>
-            )}
-          </section>
-
-          {/* Domain Row 4: Confirmed FCL & Statutory Holds */}
-          <section className="flex flex-col gap-4 w-full">
-            <CommandScreenSectionHeading
-              icon={t('icon_verified', 'verified')}
-              iconColorClass="text-[var(--success)]"
-              title={t('status_dd_confirmed', 'Confirmed')}
-              subtitle={t(
-                'comp_confirmed_section_sub',
-                'Verified compliance classifications and enforced safety tiers across the catalog.'
-              )}
-              onJump={() => setFilterStatus('confirmed')}
-              jumpTooltip={t('status_dd_confirmed', 'Confirmed')}
-            />
-            {confirmedMods.length === 0 ? (
-              <EmptyState
-                icon={t('icon_verified', 'verified')}
-                title={t('comp_no_alerts', 'No Confirmed Holds')}
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
-                {confirmedMods.slice(0, 3).map(renderModCard)}
-              </div>
-            )}
+              {(pendingMods.length > 0 ? pendingMods : confirmedMods)
+                .slice(0, 2)
+                .map(renderModCard)}
+            </div>
           </section>
         </CommandScreenMain>
 
@@ -1311,11 +1355,12 @@ export default function SAComplianceOversight({
             onClick={() => setFilterStatus('dmca')}
           />
           <CommandScreenQuickLink
-            icon={t('icon_schedule', 'schedule')}
+            icon={t('icon_shield', 'shield')}
+            isAlert={openAppealsCount > 0}
             iconColorClass="text-[var(--accent)]"
-            title={t('comp_qa_pending', 'Pending Review Queue')}
+            title={t('fcl_qa_queue_title', 'FCL Matrix Queue (Tiers 1–4)')}
             subtitle={`${pendingCount} ${t('pending', 'Pending')} • ${confirmedCount} ${t('status_dd_confirmed', 'Confirmed')}`}
-            onClick={() => setFilterStatus('pending')}
+            onClick={() => setFilterStatus('fcl')}
           />
         </CommandScreenSidebar>
       </CommandScreenBody>
@@ -1447,7 +1492,7 @@ export default function SAComplianceOversight({
                 </div>
               ),
             }
-          : filterStatus === 'pending' || filterStatus === 'confirmed'
+          : filterStatus === 'fcl'
             ? {
                 icon: t('icon_tune', 'tune'),
                 label: t('filters', 'Filters'),
@@ -1470,8 +1515,6 @@ export default function SAComplianceOversight({
                           { id: 2, label: getTierDetails(2).label },
                           { id: 3, label: getTierDetails(3).label },
                           { id: 4, label: getTierDetails(4).label },
-                          { id: 5, label: getTierDetails(5).label },
-                          { id: 6, label: getTierDetails(6).label },
                         ]}
                       />
                     </div>
@@ -1538,14 +1581,272 @@ export default function SAComplianceOversight({
       ) : filterStatus === 'overview' ? (
         renderOverview()
       ) : (
-        <HubListGrid
-          isEmpty={filteredMods.length === 0}
-          emptyIcon={t('icon_warning_amber', 'warning_amber')}
-          emptyTitle={t('comp_no_alerts', 'No Alerts')}
-        >
-          {filteredMods.map(renderModCard)}
-        </HubListGrid>
+        (() => {
+          const lanePendingMods = [...filteredFclMods]
+            .filter((m) => isModPending(m) || Boolean(appealsByModId[m.id]?.is_open))
+            .sort(
+              (a, b) =>
+                Number(Boolean(appealsByModId[b.id]?.is_open)) -
+                Number(Boolean(appealsByModId[a.id]?.is_open))
+            );
+          const laneConfirmedMods = filteredFclMods.filter((m) => {
+            const tier = Number(m?.compliance_tier || 0);
+            return isModConfirmed(m) && tier >= 1 && tier <= 4;
+          });
+          const laneOpenAppeals = lanePendingMods.filter((m) =>
+            Boolean(appealsByModId[m.id]?.is_open)
+          );
+
+          return (
+            <div className="flex flex-col gap-10 pb-16 w-full">
+              {/* Lane 1: Pending FCL Review & Open Appeals */}
+              <section className="flex flex-col gap-4 w-full">
+                <CommandScreenSectionHeading
+                  icon={t('icon_schedule', 'schedule')}
+                  iconColorClass={
+                    laneOpenAppeals.length > 0 ? 'text-[var(--accent)]' : 'text-[var(--warning)]'
+                  }
+                  title={t('fcl_lane_pending_title', 'Pending Review & Appeals')}
+                  subtitle={t(
+                    'comp_pending_section_sub',
+                    'Newly flagged {mods} awaiting FCL tier verification (Tiers 1–4) and {Mason} appeal review.'
+                  )}
+                  onJump={() => openFclQueueDrawer('pending')}
+                  jumpTooltip={`${t('view_all', 'View All')} (${lanePendingMods.length})`}
+                />
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                  <LiquidGlassAlertCard
+                    isAlertCard={true}
+                    tintedBorder={true}
+                    icon={t('icon_schedule', 'schedule')}
+                    accentVar={
+                      laneOpenAppeals.length > 0
+                        ? 'var(--accent)'
+                        : lanePendingMods.length > 0
+                          ? 'var(--warning)'
+                          : 'var(--success)'
+                    }
+                    iconColorClass={
+                      laneOpenAppeals.length > 0
+                        ? 'text-[var(--accent)]'
+                        : lanePendingMods.length > 0
+                          ? 'text-[var(--warning)]'
+                          : 'text-[var(--success)]'
+                    }
+                    badgeIcon={
+                      laneOpenAppeals.length > 0
+                        ? t('icon_rate_review', 'rate_review')
+                        : t('icon_schedule', 'schedule')
+                    }
+                    badgeLabel={
+                      laneOpenAppeals.length > 0
+                        ? `${laneOpenAppeals.length} ${t('comp_appeal_filed_badge', 'Appeal Filed')}`
+                        : `${lanePendingMods.length} ${t('pending', 'Pending')}`
+                    }
+                    overline={t('fcl_overline_tiers', 'FCL Safety Matrix • Tiers 1–4')}
+                    title={t('fcl_lane_pending_title', 'Pending Review & Appeals')}
+                    description={t(
+                      'fcl_pending_lead_desc',
+                      'Verify Explicit (T1), Illicit (T2), Extreme Violence (T3), and Taboo (T4) classifications or resolve {Mason} appeals.'
+                    )}
+                    actionLabel={`${t('view_all', 'View All')} (${lanePendingMods.length})`}
+                    actionIcon={t('icon_arrow_forward', 'arrow_forward')}
+                    actionVariant="glass"
+                    onAction={() => openFclQueueDrawer('pending')}
+                    onClick={() => openFclQueueDrawer('pending')}
+                  />
+                  {lanePendingMods.slice(0, 5).map(renderModCard)}
+                </div>
+              </section>
+
+              {/* Lane 2: Confirmed FCL Classifications (Tiers 1–4) */}
+              <section className="flex flex-col gap-4 w-full">
+                <CommandScreenSectionHeading
+                  icon={t('icon_verified', 'verified')}
+                  iconColorClass="text-[var(--success)]"
+                  title={t('fcl_lane_confirmed_title', 'Confirmed FCL Classifications')}
+                  subtitle={t(
+                    'comp_confirmed_section_sub',
+                    'Verified compliance classifications and enforced safety tiers across the catalog.'
+                  )}
+                  onJump={() => openFclQueueDrawer('confirmed')}
+                  jumpTooltip={`${t('view_all', 'View All')} (${laneConfirmedMods.length})`}
+                />
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                  <LiquidGlassAlertCard
+                    isAlertCard={true}
+                    tintedBorder={true}
+                    icon={t('icon_verified', 'verified')}
+                    accentVar="var(--success)"
+                    iconColorClass="text-[var(--success)]"
+                    badgeIcon={t('icon_shield', 'shield')}
+                    badgeLabel={`${laneConfirmedMods.length} ${t('status_dd_confirmed', 'Confirmed')}`}
+                    overline={t('fcl_confirmed_overline', 'Enforced FCL Catalog • Tiers 1–4')}
+                    title={t('fcl_lane_confirmed_title', 'Confirmed FCL Classifications')}
+                    description={t(
+                      'fcl_confirmed_lead_desc',
+                      'Active Tier 1–4 age and content classifications enforced across {Nexus} discovery, {Blueprints}, and {Mason} feeds.'
+                    )}
+                    actionLabel={`${t('view_all', 'View All')} (${laneConfirmedMods.length})`}
+                    actionIcon={t('icon_arrow_forward', 'arrow_forward')}
+                    actionVariant="glass"
+                    onAction={() => openFclQueueDrawer('confirmed')}
+                    onClick={() => openFclQueueDrawer('confirmed')}
+                  />
+                  {laneConfirmedMods.slice(0, 5).map(renderModCard)}
+                </div>
+              </section>
+            </div>
+          );
+        })()
       )}
+
+      {/* FCL Full Queue Drawer */}
+      <SidePanel
+        isOpen={fclQueueLane !== null}
+        onClose={() => setFclQueueLane(null)}
+        title={t('fcl_queue_drawer_title', 'FCL Compliance Queue (Tiers 1–4)')}
+        subtitle={t(
+          'fcl_queue_drawer_sub',
+          'Inspect Pending Community Flags, Open {Mason} Appeals, and Confirmed Tier 1–4 Records'
+        )}
+        icon={t('icon_shield', 'shield')}
+        iconColorClass="text-[var(--accent)]"
+        widthClass="w-[92vw] md:w-[760px]"
+        headerActions={
+          <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t('icon_refresh', 'refresh')}
+              tooltip={t('refresh', 'Refresh')}
+              onClick={fetchMods}
+            />
+          </PanelHeaderGroup>
+        }
+      >
+        {(() => {
+          const activeLane: FclQueueLaneId = fclQueueLane || 'pending';
+          const q = fclQueueSearch.trim().toLowerCase();
+          const baseLaneMods =
+            activeLane === 'appeals'
+              ? pendingMods.filter((m) => Boolean(appealsByModId[m.id]?.is_open))
+              : activeLane === 'confirmed'
+                ? confirmedMods
+                : pendingMods;
+          const drawerMatches = baseLaneMods.filter((m) => {
+            if (filterTier !== null && Number(m.compliance_tier) !== filterTier) return false;
+            if (!q) return true;
+            return (
+              String(m.name || '').toLowerCase().includes(q) ||
+              String(m.master_author || '').toLowerCase().includes(q) ||
+              String(m.id || '').toLowerCase().includes(q)
+            );
+          });
+
+          return (
+            <div className="flex flex-col gap-4 mt-2 pb-10 w-full">
+              <SidePanelFilterBar className="grid-cols-3 gap-2.5">
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t('icon_schedule', 'schedule')}
+                  label={t('pending', 'Pending')}
+                  number={pendingCount}
+                  colorClass="text-[var(--warning)]"
+                  isActive={activeLane === 'pending'}
+                  onClick={() => {
+                    setFclQueueLane('pending');
+                    setFclQueueLimit(36);
+                  }}
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t('icon_rate_review', 'rate_review')}
+                  label={t('comp_filter_appeals_short', 'Appeals')}
+                  number={openAppealsCount}
+                  colorClass="text-[var(--accent)]"
+                  isActive={activeLane === 'appeals'}
+                  onClick={() => {
+                    setFclQueueLane('appeals');
+                    setFclQueueLimit(36);
+                  }}
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  className="!w-full"
+                  icon={t('icon_verified', 'verified')}
+                  label={t('status_dd_confirmed', 'Confirmed')}
+                  number={confirmedCount}
+                  colorClass="text-[var(--success)]"
+                  isActive={activeLane === 'confirmed'}
+                  onClick={() => {
+                    setFclQueueLane('confirmed');
+                    setFclQueueLimit(36);
+                  }}
+                />
+              </SidePanelFilterBar>
+
+              <ActionPill
+                searchQuery={fclQueueSearch}
+                setSearchQuery={(v: string) => {
+                  setFclQueueSearch(v);
+                  setFclQueueLimit(36);
+                }}
+                searchPlaceholder={t('search_ph', 'Search {mods}...')}
+                className="!w-full !max-w-full"
+                primaryPopover={{
+                  icon: t('icon_tune', 'tune'),
+                  label: t('filters', 'Filters'),
+                  content: (
+                    <div className="flex flex-col w-[280px] p-4 text-left gap-2">
+                      <div className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80 mb-1 px-1">
+                        {t('compliance_tier', 'Compliance Tier')}
+                      </div>
+                      <CustomDropdown
+                        flat={true}
+                        variant="pill"
+                        value={filterTier === null ? 'all' : filterTier}
+                        onChange={(v: any[]) => {
+                          setFilterTier(v[0] === 'all' ? null : Number(v[0]));
+                          setFclQueueLimit(36);
+                        }}
+                        options={[
+                          { id: 'all', label: t('comp_filter_all_alerts', 'All Alerts') },
+                          { id: 1, label: getTierDetails(1).label },
+                          { id: 2, label: getTierDetails(2).label },
+                          { id: 3, label: getTierDetails(3).label },
+                          { id: 4, label: getTierDetails(4).label },
+                        ]}
+                      />
+                    </div>
+                  ),
+                }}
+              />
+
+              {drawerMatches.length === 0 ? (
+                <EmptyState
+                  icon={t('icon_shield', 'shield')}
+                  title={t('comp_no_alerts', 'No Alerts')}
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                  {drawerMatches.slice(0, fclQueueLimit).map(renderModCard)}
+                  {drawerMatches.length > fclQueueLimit && (
+                    <div className="col-span-full flex justify-center pt-2">
+                      <ActionButton
+                        variant="glass"
+                        icon={t('icon_expand_more', 'expand_more')}
+                        label={`${t('load_more', 'Load More')} (${drawerMatches.length - fclQueueLimit})`}
+                        onClick={() => setFclQueueLimit((prev) => prev + 36)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </SidePanel>
 
       {/* Overview Notice Review Drawer */}
       <DmcaNoticeReviewSidePanel
@@ -1701,6 +2002,8 @@ export default function SAComplianceOversight({
         title={t('comp_edit_tier', 'Compliance Enforcement')}
         icon={t('icon_policy', 'policy')}
         iconColorClass="text-[var(--danger)]"
+        backdropZ="z-[10050]"
+        panelZ="z-[10051]"
         subtitle={
           selectedMod
             ? `${t('lbl_uuid', 'UUID')}: ${selectedMod.id}`
@@ -1759,7 +2062,13 @@ export default function SAComplianceOversight({
             )}
             badge={getTierDetails(editTier).label}
             badgeIcon={t('icon_policy', 'policy')}
-            variant={editTier >= 5 || editTier === 2 ? 'danger' : editTier >= 1 ? 'warning' : 'success'}
+            variant={
+              editTier === 3 || editTier === 4 || editTier >= 6
+                ? 'danger'
+                : editTier >= 1
+                  ? 'warning'
+                  : 'success'
+            }
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <StatBox
@@ -1867,7 +2176,7 @@ export default function SAComplianceOversight({
               <div className="text-[11px] font-bold text-[var(--subtext)] opacity-85">
                 {appealsByModId[selectedMod.id].requested_outcome === 'reclassify_tier'
                   ? `${t('comp_appeal_requested_outcome', 'Requested Review Outcome')}: ${
-                      getTierDetails(appealsByModId[selectedMod.id].suggested_tier || 3).label
+                      getTierDetails(appealsByModId[selectedMod.id].suggested_tier || 1).label
                     }`
                   : appealsByModId[selectedMod.id].requested_outcome === 'false_positive_malware'
                     ? t(

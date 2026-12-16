@@ -5,7 +5,6 @@ import { useModalStore } from "../store/modalStore";
 import {
   EmptyState,
   CustomDropdown,
-  HoverTooltip,
   VAULT_CHIP_CLASS,
 } from "../shared";
 import { useLexicon } from "../LexiconContext";
@@ -38,6 +37,7 @@ import { resolveEffectiveLaunchStage } from "../utils/roleScopes";
 
 import { ActiveGamesSidePanels } from "./active-games/ActiveGamesSidePanels";
 import { fetchSpokeComplianceInfractions } from "../utils/spokeInfractionsClient";
+import { formatCompactSpokeHost } from "../utils/spokeHealthClient";
 const MINT_SPOKE_TOKEN_SQL = "SELECT public.mint_spoke_gateway_token();";
 
 export default function KeepersActiveGames({
@@ -223,7 +223,7 @@ export default function KeepersActiveGames({
         supabaseAuth
           .from("sanctuary_games")
           .select(
-            "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage"
+            "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage, spoke_schema_version"
           )
           .order("created_at", { ascending: false }),
         supabaseAuth
@@ -551,61 +551,6 @@ export default function KeepersActiveGames({
     });
   };
 
-  const handleToggleActive = async (id: string, name: string, currentStatus: boolean) => {
-    const { error } = await supabaseAuth
-      .from("sanctuary_games")
-      .update({ is_active: !currentStatus })
-      .eq("id", id);
-    if (!error) {
-      logArchitectAction(
-        `${!currentStatus ? "Activated" : "Deactivated"} Game Database`,
-        "sanctuary_games",
-        name,
-        undefined,
-        "Keeper Hub",
-        true,
-        { is_active: { from: currentStatus, to: !currentStatus } }
-      );
-    }
-    await fetchGames();
-    await syncGameDatabases();
-  };
-
-  const handleToggleKeepersOnly = async (id: string, name: string, currentStatus: boolean) => {
-    const nextVal = !Boolean(currentStatus);
-    const { error } = await supabaseAuth
-      .from("sanctuary_games")
-      .update({ is_keepers_only: nextVal })
-      .eq("id", id);
-    if (!error) {
-      logArchitectAction(
-        `${nextVal ? "Cloaked (Keepers-Only)" : "Uncloaked (Public)"} Game Database`,
-        "sanctuary_games",
-        name,
-        undefined,
-        "Keeper Hub",
-        true,
-        { is_keepers_only: { from: Boolean(currentStatus), to: nextVal } }
-      );
-      useStore
-        .getState()
-        .pushStatus(
-          nextVal
-            ? t(
-                "spoke_keepers_only_enabled_toast",
-                "Spoke hidden from public — visible to Keepers Core only."
-              )
-            : t(
-                "spoke_keepers_only_disabled_toast",
-                "Spoke visibility restored to public network."
-              ),
-          "info"
-        );
-    }
-    await fetchGames();
-    await syncGameDatabases();
-  };
-
   const handleUpdatePartnerSpokeStage = async (
     game: any,
     nextStage: "live" | "staff_testing" | "hidden",
@@ -900,7 +845,7 @@ export default function KeepersActiveGames({
 
   const pendingPartnerApps = partnerApps.filter(
     (app) =>
-      !["RESOLVED", "REJECTED", "CLOSED"].includes(
+      !["APPROVED", "RESOLVED", "REJECTED", "CLOSED"].includes(
         String(app.status || "NEW").toUpperCase()
       )
   );
@@ -997,7 +942,47 @@ export default function KeepersActiveGames({
     const isActive = game.is_active !== false;
     const isKeepersOnly = game.is_keepers_only === true;
     const effectiveStage = resolveEffectiveLaunchStage(game);
-    const isPartnerSpoke = !isKeepersOnly && effectiveStage !== "keepers_only" && Boolean(game.supabase_url);
+    const isPartnerSpoke = !isKeepersOnly && effectiveStage !== "keepers_only";
+    const overdueCount = Number(overdueDmcaBySpoke[String(game.id)] || 0);
+    const openInfCount = Number(openInfractionsBySpoke[String(game.id)] || 0);
+    const priorStrikeCount = Number(strikesBySpoke[String(game.id)] || 0);
+    const totalAlerts = overdueCount + openInfCount;
+    const awaitingConnect =
+      isPartnerSpoke && (!game.supabase_url || (credsMetaLoaded && !game.has_credential));
+    const compactHost = formatCompactSpokeHost(game.supabase_url);
+
+    const statusMeta = awaitingConnect
+      ? {
+          icon: t("icon_link", "link"),
+          color: "text-[var(--accent)]",
+          label: t("spoke_status_awaiting_connect", "Awaiting Connect"),
+        }
+      : !isActive || effectiveStage === "hidden"
+        ? {
+            icon: t("icon_pause_circle", "pause_circle"),
+            color: "text-[var(--warning)]",
+            label: isPartnerSpoke
+              ? t("launch_stage_hidden_short", "Hidden / Unlisted")
+              : t("filter_inactive", "Inactive"),
+          }
+        : isKeepersOnly || effectiveStage === "keepers_only"
+          ? {
+              icon: t("icon_visibility_off", "visibility_off"),
+              color: "text-[var(--warning)]",
+              label: t("lex_studio_keepers_only_short", "Keepers Only"),
+            }
+          : effectiveStage === "staff_testing"
+            ? {
+                icon: t("icon_science", "science"),
+                color: "text-[var(--warning)]",
+                label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
+              }
+            : {
+                icon: t("icon_check_circle", "check_circle"),
+                color: "text-[var(--success)]",
+                label: t("filter_active", "Active"),
+              };
+
     const openEditGame = () => {
       setHandshakeStatus(null);
       setFormData({
@@ -1014,80 +999,28 @@ export default function KeepersActiveGames({
       });
       setSidePanelMode("edit");
     };
+
+    const openManagePanel = () => {
+      if (isPartnerSpoke) {
+        setPartnerGovGame(game);
+      } else {
+        openEditGame();
+      }
+    };
+
     return (
       <UniversalCard
         key={game.id}
-        onClick={() => {
-          if (isPartnerSpoke) {
-            setPartnerGovGame(game);
-          } else {
-            openEditGame();
-          }
-        }}
+        onClick={openManagePanel}
         onContextMenu={(e) => {
           openSanctuaryContextMenu(e, [
-            ...(isPartnerSpoke
-              ? [
-                  {
-                    label: t("keeper_partner_spoke_gov_title", "Partner Spoke Governance"),
-                    icon: t("icon_dns", "dns"),
-                    onClick: () => setPartnerGovGame(game),
-                  },
-                  {
-                    label:
-                      effectiveStage === "hidden"
-                        ? t("launch_stage_live_short", "Live Public Spoke")
-                        : t("launch_stage_hidden_short", "Hidden / Unlisted"),
-                    icon:
-                      effectiveStage === "hidden"
-                        ? t("icon_visibility", "visibility")
-                        : t("icon_visibility_off", "visibility_off"),
-                    onClick: () =>
-                      setPartnerGovGame({
-                        ...game,
-                        _preselectedStage:
-                          effectiveStage === "hidden" ? "live" : "hidden",
-                      }),
-                  },
-                ]
-              : [
-                  {
-                    label: t("edit", "Edit"),
-                    icon: t("icon_edit", "edit"),
-                    onClick: openEditGame,
-                  },
-                  {
-                    label: t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)"),
-                    icon: isKeepersOnly
-                      ? t("icon_visibility", "visibility")
-                      : t("icon_visibility_off", "visibility_off"),
-                    onClick: () => handleToggleKeepersOnly(game.id, game.name, isKeepersOnly),
-                  },
-                  {
-                    label: isActive
-                      ? t("filter_inactive", "Inactive")
-                      : t("filter_active", "Active"),
-                    icon: isActive
-                      ? t("icon_pause_circle", "pause_circle")
-                      : t("icon_play_circle", "play_circle"),
-                    onClick: () => handleToggleActive(game.id, game.name, game.is_active),
-                  },
-                ]),
             {
-              label: t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)"),
-              icon: t("icon_link_off", "link_off"),
-              onClick: () => openSeverSpokePanel(game),
+              label: isPartnerSpoke
+                ? t("keeper_partner_spoke_gov_title", "Partner Spoke Governance")
+                : t("edit_db_node", "Edit Database Node"),
+              icon: t("icon_dns", "dns"),
+              onClick: openManagePanel,
             },
-            ...(!isPartnerSpoke
-              ? [
-                  {
-                    label: t("btn_delete", "{Delete}"),
-                    icon: t("icon_delete", "delete"),
-                    variant: "danger" as const,
-                    onClick: () => handleDeleteGame(game.id, game.name),
-                  },
-                ]
-              : []),
             {
               divider: true,
               label: t("copy_title", "Copy Title"),
@@ -1097,237 +1030,98 @@ export default function KeepersActiveGames({
           ]);
         }}
         layout="vertical"
-        isGhosted={!isActive}
+        isGhosted={!isActive && !awaitingConnect}
         image={game.icon || undefined}
         icon={game.icon ? undefined : t("icon_dns", "dns")}
         title={game.name}
         subtitle={
-          game.supabase_url ? (
-            <span className="no-text-case font-mono text-[11px]">{game.supabase_url}</span>
+          compactHost ? (
+            <span className="no-text-case font-mono text-[11px] opacity-80">{compactHost}</span>
           ) : (
-            game.schema_id
+            <span className="text-[11px] opacity-80">
+              {t("spoke_subtitle_pending_uplink", "Pending Founder Direct Connect")}
+            </span>
           )
         }
         imageOverlay={
-          <div className="absolute top-2.5 left-3 flex flex-nowrap items-center gap-1.5 max-w-[calc(100%-6.5rem)] z-30 pointer-events-none">
+          <div className="absolute top-2.5 left-3 flex flex-nowrap items-center gap-1.5 max-w-[calc(100%-1.5rem)] z-30 pointer-events-none">
             <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  isActive ? "text-[var(--success)]" : "text-[var(--warning)]"
-                }`}
-              >
-                {isActive
-                  ? t("icon_check_circle", "check_circle")
-                  : t("icon_pause_circle", "pause_circle")}
+              <span className={`material-symbols-outlined !text-[12px] ${statusMeta.color}`}>
+                {statusMeta.icon}
               </span>
-              <span>
-                {isActive ? t("filter_active", "Active") : t("filter_inactive", "Inactive")}
-              </span>
+              <span>{statusMeta.label}</span>
             </div>
           </div>
         }
         badges={
           <>
-            {isKeepersOnly && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_visibility_off", "visibility_off")}
-                </span>
-                <span>{t("lex_studio_keepers_only_short", "Keepers Only")}</span>
-              </div>
-            )}
-            {isPartnerSpoke && effectiveStage === "staff_testing" && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_science", "science")}
-                </span>
-                <span className="text-[var(--warning)]">
-                  {t("launch_stage_staff_testing_short", "Pre-Launch Testing")}
-                </span>
-              </div>
-            )}
-            {isPartnerSpoke && effectiveStage === "hidden" && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                  {t("icon_visibility_off", "visibility_off")}
-                </span>
-                <span className="text-[var(--danger)]">
-                  {t("launch_stage_hidden_short", "Hidden / Unlisted")}
-                </span>
-              </div>
-            )}
             {game.schema_id && (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                   {t("icon_fingerprint", "fingerprint")}
                 </span>
-                <span>{game.schema_id}</span>
-              </div>
-            )}
-            {game.has_credential && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    game.credential_kind === "spoke_gateway"
-                      ? "text-[var(--success)]"
-                      : "text-[var(--warning)]"
-                  }`}
-                >
-                  {t("icon_encrypted", "encrypted")}
-                </span>
                 <span>
-                  {game.key_fingerprint ||
-                    t("spoke_cred_vault_sealed", "Envelope + Vault Sealed")}
+                  {game.spoke_schema_version
+                    ? `${game.schema_id} • v${game.spoke_schema_version}`
+                    : game.schema_id}
                 </span>
               </div>
             )}
-            {Number(overdueDmcaBySpoke[String(game.id)] || 0) > 0 && (
+            {totalAlerts > 0 ? (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                  {t("icon_gavel", "gavel")}
+                  {overdueCount > 0 ? t("icon_gavel", "gavel") : t("icon_gpp_bad", "gpp_bad")}
                 </span>
                 <span className="text-[var(--danger)]">
-                  {`${overdueDmcaBySpoke[String(game.id)]} ${t("dmca_sla_overdue_chip", "48h DMCA SLA Overdue")}`}
+                  {overdueCount > 0 && openInfCount === 0
+                    ? `${overdueCount} ${t("dmca_sla_overdue_short", "Overdue Notices")}`
+                    : `${totalAlerts} ${t("spoke_open_infractions_chip", "Open Infractions")}`}
                 </span>
               </div>
-            )}
-            {Number(openInfractionsBySpoke[String(game.id)] || 0) > 0 && (
+            ) : priorStrikeCount > 0 ? (
               <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
-                  {t("icon_gpp_bad", "gpp_bad")}
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_history", "history")}
                 </span>
-                <span className="text-[var(--danger)]">
-                  {`${openInfractionsBySpoke[String(game.id)]} ${t("spoke_open_infractions_chip", "Open Infractions")}`}
+                <span className="text-[var(--warning)]">
+                  {`${priorStrikeCount} ${t("spoke_recorded_strikes_chip", "Prior Strikes")}`}
                 </span>
               </div>
-            )}
-            {Number(openInfractionsBySpoke[String(game.id)] || 0) === 0 &&
-              Number(strikesBySpoke[String(game.id)] || 0) > 0 && (
-                <div className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                    {t("icon_history", "history")}
-                  </span>
-                  <span className="text-[var(--warning)]">
-                    {`${strikesBySpoke[String(game.id)]} ${t("spoke_recorded_strikes_chip", "Prior Strikes")}`}
-                  </span>
-                </div>
-              )}
+            ) : null}
           </>
-        }
-        actions={
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (isPartnerSpoke) {
-                  setPartnerGovGame({
-                    ...game,
-                    _preselectedStage:
-                      effectiveStage === "hidden" ? "live" : "hidden",
-                  });
-                } else {
-                  handleToggleKeepersOnly(game.id, game.name, isKeepersOnly);
-                }
-              }}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all glass-surface border hover:scale-110 ${
-                isKeepersOnly || (isPartnerSpoke && effectiveStage === "hidden")
-                  ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--warning)]"
-                  : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--warning)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-              }`}
-            >
-              <span className="material-symbols-outlined !text-[14px]">
-                {isKeepersOnly || (isPartnerSpoke && effectiveStage === "hidden")
-                  ? t("icon_visibility_off", "visibility_off")
-                  : t("icon_visibility", "visibility")}
-              </span>
-              <HoverTooltip
-                title={
-                  isPartnerSpoke
-                    ? effectiveStage === "hidden"
-                      ? t("keeper_unhide_partner_spoke", "Restore Partner Spoke Visibility")
-                      : t("keeper_hide_partner_spoke", "Hide Partner Spoke from Directory")
-                    : t("spoke_keepers_only_toggle", "Keepers-Only Spoke (Dev / Test Server)")
-                }
-              />
-            </button>
-            {isPartnerSpoke ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const isOverdue = Number(overdueDmcaBySpoke[String(game.id)] || 0) > 0;
-                  openSeverSpokePanel(
-                    game,
-                    isOverdue
-                      ? t(
-                          "dmca_sever_prefill_reason",
-                          "Unresolved Partner Spoke DMCA Takedown > 48h SLA — Gateway Token Review"
-                        )
-                      : ""
-                  );
-                }}
-                className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all glass-surface border hover:scale-110 ${
-                  Number(overdueDmcaBySpoke[String(game.id)] || 0) > 0
-                    ? "border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)]"
-                    : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--warning)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                }`}
-              >
-                <span className="material-symbols-outlined !text-[14px]">
-                  {Number(overdueDmcaBySpoke[String(game.id)] || 0) > 0
-                    ? t("icon_gavel", "gavel")
-                    : t("icon_link_off", "link_off")}
-                </span>
-                <HoverTooltip
-                  title={
-                    Number(overdueDmcaBySpoke[String(game.id)] || 0) > 0
-                      ? t(
-                          "dmca_sla_overdue_tooltip",
-                          "48h DMCA SLA Overdue — Review Gateway Token / Cut the Cord"
-                        )
-                      : t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")
-                  }
-                />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleToggleActive(game.id, game.name, game.is_active);
-                }}
-                className="w-8 h-8 rounded-xl flex items-center justify-center transition-all glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:scale-110"
-              >
-                <span className="material-symbols-outlined !text-[14px]">
-                  {game.is_active === false
-                    ? t("icon_toggle_off", "toggle_off")
-                    : t("icon_toggle_on", "toggle_on")}
-                </span>
-                <HoverTooltip
-                  title={
-                    isActive
-                      ? t("filter_active", "Active")
-                      : t("filter_inactive", "Inactive")
-                  }
-                />
-              </button>
-            )}
-          </div>
         }
         footer={
           <div className="flex justify-between items-center w-full">
-            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
-              <span className="material-symbols-outlined !text-[12px] opacity-70">
-                {t("icon_key", "key")}
+            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 flex items-center gap-1.5 truncate pr-2">
+              <span
+                className={`material-symbols-outlined !text-[13px] ${
+                  game.has_credential
+                    ? "text-[var(--success)]"
+                    : awaitingConnect
+                      ? "text-[var(--accent)]"
+                      : "opacity-70"
+                }`}
+              >
+                {game.has_credential
+                  ? t("icon_encrypted", "encrypted")
+                  : awaitingConnect
+                    ? t("icon_schedule", "schedule")
+                    : t("icon_dns", "dns")}
               </span>
-              {game.supabase_anon_key
-                ? `${game.supabase_anon_key.substring(0, 16)}...`
-                : t("oversight_na", "N/A")}
+              <span>
+                {game.has_credential
+                  ? t("spoke_cred_sealed_short", "Gateway Sealed")
+                  : awaitingConnect
+                    ? t("spoke_status_awaiting_connect", "Awaiting Connect")
+                    : isKeepersOnly
+                      ? t("lex_studio_keepers_only_short", "Keepers Only")
+                      : t("spoke_cred_unlinked_short", "Unlinked")}
+              </span>
             </span>
             <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
               {isPartnerSpoke
                 ? t("keeper_partner_gov_short", "Governance")
-                : t("icon_edit", "Edit")}{" "}
+                : t("edit", "Edit")}{" "}
               <span className="text-base leading-none">&rarr;</span>
             </span>
           </div>
@@ -1339,7 +1133,36 @@ export default function KeepersActiveGames({
   const renderPartnerAppCard = (app: any) => {
     const meta = app.metadata?.partner_application || {};
     const statusUpper = String(app.status || "NEW").toUpperCase();
-    const isResolved = statusUpper === "RESOLVED";
+    const onboardingStatus = String(meta.onboarding_status || "").toLowerCase();
+    const isConnected = onboardingStatus === "connected" || statusUpper === "RESOLVED";
+    const isApprovedWaiting =
+      onboardingStatus === "approved_awaiting_connect" || statusUpper === "APPROVED";
+    const isRejected = statusUpper === "REJECTED";
+
+    const badgeMeta = isConnected
+      ? {
+          icon: t("icon_verified", "verified"),
+          color: "text-[var(--success)]",
+          label: t("spoke_app_status_connected", "Connected"),
+        }
+      : isApprovedWaiting
+        ? {
+            icon: t("icon_link", "link"),
+            color: "text-[var(--warning)]",
+            label: t("spoke_app_status_awaiting_connect", "Approved • Direct Connect"),
+          }
+        : isRejected
+          ? {
+              icon: t("icon_cancel", "cancel"),
+              color: "text-[var(--danger)]",
+              label: statusUpper,
+            }
+          : {
+              icon: t("icon_schedule", "schedule"),
+              color: "text-[var(--accent)]",
+              label: statusUpper,
+            };
+
     return (
       <UniversalCard
         key={`partner-app-${app.id}`}
@@ -1372,20 +1195,18 @@ export default function KeepersActiveGames({
             ? maskEmailsInText(meta.lead_contact)
             : new Date(app.created_at).toLocaleDateString()
         }
+        imageOverlay={
+          <div className="absolute top-2.5 left-3 flex flex-nowrap items-center gap-1.5 max-w-[calc(100%-1.5rem)] z-30 pointer-events-none">
+            <div className={VAULT_CHIP_CLASS}>
+              <span className={`material-symbols-outlined !text-[12px] ${badgeMeta.color}`}>
+                {badgeMeta.icon}
+              </span>
+              <span className={badgeMeta.color}>{badgeMeta.label}</span>
+            </div>
+          </div>
+        }
         badges={
           <>
-            <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  isResolved ? "text-[var(--success)]" : "text-[var(--accent)]"
-                }`}
-              >
-                {isResolved
-                  ? t("icon_check_circle", "check_circle")
-                  : t("icon_schedule", "schedule")}
-              </span>
-              <span>{statusUpper}</span>
-            </div>
             {meta.primary_extensions && (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
@@ -1394,12 +1215,12 @@ export default function KeepersActiveGames({
                 <span>{meta.primary_extensions}</span>
               </div>
             )}
-            {meta.team_size && (
+            {meta.approved_schema_id && (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                  {t("icon_groups", "groups")}
+                  {t("icon_fingerprint", "fingerprint")}
                 </span>
-                <span>{meta.team_size}</span>
+                <span>{meta.approved_schema_id}</span>
               </div>
             )}
           </>
@@ -1407,10 +1228,10 @@ export default function KeepersActiveGames({
         footer={
           <div className="flex justify-between items-center w-full">
             <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-              {meta.infra_readiness || new Date(app.created_at).toLocaleDateString()}
+              {new Date(app.created_at).toLocaleDateString()}
             </span>
-            <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1 shrink-0">
-              {t("dossier_subtitle", "Ticket Dossier")} &rarr;
+            <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+              {t("review", "Review")} &rarr;
             </span>
           </div>
         }
@@ -1887,127 +1708,7 @@ export default function KeepersActiveGames({
                     app.metadata?.partner_application?.lead_contact?.toLowerCase().includes(q)
                   );
                 })
-                .map((app) => {
-                  const meta = app.metadata?.partner_application || {};
-                  const statusUpper = String(app.status || "NEW").toUpperCase();
-                  const isResolved = statusUpper === "RESOLVED";
-                  return (
-                    <UniversalCard
-                      key={app.id}
-                      layout="vertical"
-                      onClick={() => setSelectedPartnerApp(app)}
-                      onContextMenu={(e) => {
-                        openSanctuaryContextMenu(e, [
-                          {
-                            label: t("dossier_subtitle", "Ticket Dossier"),
-                            icon: t("icon_handshake", "handshake"),
-                            onClick: () => setSelectedPartnerApp(app),
-                          },
-                          {
-                            divider: true,
-                            label: t("copy_title", "Copy Title"),
-                            icon: t("icon_content_copy", "content_copy"),
-                            onClick: () => navigator.clipboard?.writeText(meta.game_title || app.title || ""),
-                          },
-                        ]);
-                      }}
-                      icon={t("icon_handshake", "handshake")}
-                      title={meta.game_title || app.title || "Partner Spoke Application"}
-                      subtitle={
-                        meta.lead_contact
-                          ? maskEmailsInText(meta.lead_contact)
-                          : new Date(app.created_at).toLocaleDateString()
-                      }
-                      badges={
-                        <>
-                          <div className={VAULT_CHIP_CLASS}>
-                            <span
-                              className={`material-symbols-outlined !text-[12px] ${
-                                isResolved ? "text-[var(--success)]" : "text-[var(--accent)]"
-                              }`}
-                            >
-                              {isResolved
-                                ? t("icon_check_circle", "check_circle")
-                                : t("icon_schedule", "schedule")}
-                            </span>
-                            <span>{statusUpper}</span>
-                          </div>
-                          {meta.primary_extensions && (
-                            <div className={VAULT_CHIP_CLASS}>
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                {t("icon_extension", "extension")}
-                              </span>
-                              <span>{meta.primary_extensions}</span>
-                            </div>
-                          )}
-                          {meta.team_size && (
-                            <div className={VAULT_CHIP_CLASS}>
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                                {t("icon_groups", "groups")}
-                              </span>
-                              <span>{meta.team_size}</span>
-                            </div>
-                          )}
-                        </>
-                      }
-                      actions={
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const rawGameTitle = String(meta.game_title || app.title || "")
-                              .replace(/^\[Partner Spoke\]\s*/i, "")
-                              .trim();
-                            const cleanSchemaId = rawGameTitle
-                              .toUpperCase()
-                              .replace(/[^A-Z0-9]+/g, "_")
-                              .replace(/^_+|_+$/g, "")
-                              .slice(0, 20);
-                            setHandshakeStatus(null);
-                            setFormData({
-                              id: "",
-                              name: rawGameTitle,
-                              schema_id: cleanSchemaId,
-                              supabase_url: "",
-                              supabase_anon_key: "",
-                              spoke_gateway_token: "",
-                              icon: "",
-                              is_active: true,
-                              is_keepers_only: false,
-                              founder_identifier: meta.lead_contact || "",
-                            });
-                            setSidePanelMode("add");
-                          }}
-                          className="relative w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] flex items-center justify-center hover:scale-110 transition-all cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined !text-[15px]">
-                            {t("icon_rocket_launch", "rocket_launch")}
-                          </span>
-                          <HoverTooltip
-                            title={t(
-                              "keepers_provision_from_app",
-                              "Provision Spoke from Application"
-                            )}
-                          />
-                        </button>
-                      }
-                      footer={
-                        <div className="flex justify-between items-center w-full">
-                          <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                            {meta.infra_readiness || new Date(app.created_at).toLocaleDateString()}
-                          </span>
-                          <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1 shrink-0">
-                            {t("dossier_subtitle", "Ticket Dossier")} &rarr;
-                          </span>
-                        </div>
-                      }
-                    >
-                      <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed mt-1">
-                        {meta.vision_summary || app.description}
-                      </p>
-                    </UniversalCard>
-                  );
-                })}
+                .map(renderPartnerAppCard)}
             </div>
           )}
         </div>
@@ -2133,6 +1834,7 @@ export default function KeepersActiveGames({
         updatingPartnerStage={updatingPartnerStage}
         handleUpdatePartnerSpokeStage={handleUpdatePartnerSpokeStage}
         openSeverSpokePanel={openSeverSpokePanel}
+        handleDeleteGame={handleDeleteGame}
         overdueDmcaBySpoke={overdueDmcaBySpoke}
       />
     </ElevatedHubLayout>

@@ -406,7 +406,7 @@ export function FileVerificationSidePanel({ isOpen, onClose, onJumpToArtifact, i
                 <CustomComplianceDropdown
                   value={flagTier}
                   onChange={setFlagTier}
-                  allowedTiers={[3, 4, 5, 6]}
+                  allowedTiers={[1, 2, 3, 4]}
                 />
               </div>
               <UniversalTextArea

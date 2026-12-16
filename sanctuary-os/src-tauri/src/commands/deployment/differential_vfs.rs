@@ -375,12 +375,47 @@ fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
     m_src.dev() == m_dst.dev() && m_src.ino() == m_dst.ino()
 }
 
+fn tracked_cross_drive_copy_matches_source(source: &Path, dst_meta: &std::fs::Metadata) -> bool {
+    let Ok(src_meta) = std::fs::metadata(source) else {
+        return false;
+    };
+    if src_meta.len() != dst_meta.len() {
+        return false;
+    }
+    let (Ok(src_mod), Ok(dst_mod)) = (src_meta.modified(), dst_meta.modified()) else {
+        return false;
+    };
+    let diff = src_mod
+        .duration_since(dst_mod)
+        .or_else(|_| dst_mod.duration_since(src_mod))
+        .unwrap_or_else(|_| std::time::Duration::from_secs(999));
+    diff <= std::time::Duration::from_secs(2)
+}
+
 pub fn existing_link_matches_source(
     source: &Path,
     dest: &Path,
     is_junction: bool,
     allow_write: bool,
     is_mutable_cfg: bool,
+) -> bool {
+    existing_link_or_tracked_copy_matches_source(
+        source,
+        dest,
+        is_junction,
+        allow_write,
+        is_mutable_cfg,
+        false,
+    )
+}
+
+pub fn existing_link_or_tracked_copy_matches_source(
+    source: &Path,
+    dest: &Path,
+    is_junction: bool,
+    allow_write: bool,
+    is_mutable_cfg: bool,
+    is_tracked_copy: bool,
 ) -> bool {
     let Ok(dst_meta) = std::fs::symlink_metadata(dest) else {
         return false;
@@ -424,7 +459,11 @@ pub fn existing_link_matches_source(
         }
     }
 
-    files_share_same_inode(source, dest)
+    if files_share_same_inode(source, dest) {
+        return true;
+    }
+
+    is_tracked_copy && tracked_cross_drive_copy_matches_source(source, &dst_meta)
 }
 
 fn load_prior_routed_records(vault_path: &str) -> Vec<RoutedFileRecord> {
@@ -572,12 +611,13 @@ pub fn reconcile_routed_deployment(
                         .then(|| bak_path.to_string_lossy().to_string())
                 });
 
-            if existing_link_matches_source(
+            if existing_link_or_tracked_copy_matches_source(
                 &op.source,
                 &op.target_file,
                 false,
                 op.allow_write,
                 op.is_mutable_cfg,
+                prior_by_key.contains_key(&key),
             ) {
                 return Some(RoutedFileRecord {
                     target_path: op.target_file.to_string_lossy().to_string(),
@@ -722,9 +762,15 @@ pub fn reconcile_vfs_deployment(
     let manifest_leaf = crate::game_logic::resolve_manifest_leaf_lower(game_schema);
     let supported_exts = crate::game_logic::get_supported_extensions(game_schema);
     let rescue_lane = (!vault_mods_lane.as_os_str().is_empty()).then(|| vault_mods_lane.to_path_buf());
+    let vanilla_baseline_set = if shared_with_vanilla {
+        crate::commands::game_info::load_vanilla_baseline_rel_set(vault_path)
+    } else {
+        None
+    };
 
     let mut stale_links_and_files: Vec<PathBuf> = Vec::new();
     let mut untracked_dedicated_files: Vec<PathBuf> = Vec::new();
+    let mut external_tool_shared_outputs: Vec<PathBuf> = Vec::new();
     let mut candidate_stale_dirs: Vec<PathBuf> = Vec::new();
     let mut already_matched_keys: HashSet<String> = HashSet::new();
 
@@ -814,12 +860,13 @@ pub fn reconcile_vfs_deployment(
                         continue;
                     }
                 };
-                if existing_link_matches_source(
+                if existing_link_or_tracked_copy_matches_source(
                     op.source(),
                     op.dest(),
                     false,
                     allow_write,
                     is_mutable_cfg,
+                    prior_tracked_set.contains(&norm),
                 ) {
                     already_matched_keys.insert(norm);
                 } else if !shared_with_vanilla || prior_tracked_set.contains(&norm) {
@@ -848,6 +895,47 @@ pub fn reconcile_vfs_deployment(
                 stale_links_and_files.push(path);
             } else {
                 untracked_dedicated_files.push(path);
+            }
+        } else if let Some(ref baseline_set) = vanilla_baseline_set {
+            // In shared_with_vanilla directories, rescue external modding tool outputs (files neither in Clean Vanilla Baseline nor in Sanctuary tracked links) cleanly on profile switch/purge!
+            if !fname_lower.ends_with(".sanctuary_vanilla_bak") {
+                if let Ok(rel) = path.strip_prefix(mods_dir) {
+                    let rel_low = rel
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .trim_matches('/')
+                        .to_lowercase();
+                    if !rel_low.is_empty() && !baseline_set.contains(&rel_low) {
+                        let parent_tracked = path
+                            .parent()
+                            .map(|p| prior_tracked_set.contains(&crate::utils::normalize_path_key(p)))
+                            .unwrap_or(false);
+                        if plan.vfs_ops.is_empty() || parent_tracked {
+                            external_tool_shared_outputs.push(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Rescue external modding tool outputs from shared_with_vanilla directories into Vault/Mods/_Generated_Outputs/
+    if let Some(ref lane) = rescue_lane {
+        if !external_tool_shared_outputs.is_empty() {
+            let gen_root = lane.join("_Generated_Outputs");
+            for path in external_tool_shared_outputs {
+                let Ok(rel_path) = path.strip_prefix(mods_dir) else {
+                    continue;
+                };
+                let dest = gen_root.join(rel_path);
+                if let Some(parent) = dest.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::rename(&path, &dest).is_err() {
+                    if std::fs::copy(&path, &dest).is_ok() {
+                        let _ = crate::utils::remove_file_clearing_readonly(&path);
+                    }
+                }
             }
         }
     }
@@ -1197,6 +1285,128 @@ mod tests {
         assert_eq!(std::fs::read(&target_b).unwrap(), b"ROUTE_B_V2");
         assert_eq!(std::fs::read(&target_bak).unwrap(), b"VANILLA_BAK");
         assert_eq!(std::fs::read(&vanilla_untouched).unwrap(), b"VANILLA_UNTOUCHED");
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_cross_drive_copy_fallback_skips_redundant_recopy() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_cross_drive_copy_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let vault_dir = base.join("Vault");
+        let vault_mods = vault_dir.join("Mods");
+        let mods_dir = base.join("GameMods");
+        std::fs::create_dir_all(&vault_mods).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+
+        let src = vault_mods.join("HeavyAsset.bin");
+        let dst = mods_dir.join("HeavyAsset.bin");
+        std::fs::write(&src, b"CROSS_DRIVE_ASSET_BYTES_V1").unwrap();
+
+        // Simulate a cross-drive physical copy (distinct inode, synchronized mtime + readonly posture)
+        std::fs::copy(&src, &dst).unwrap();
+        let src_mtime = std::fs::metadata(&src).unwrap().modified().unwrap();
+        {
+            let f = std::fs::OpenOptions::new().write(true).open(&dst).unwrap();
+            f.set_modified(src_mtime).unwrap();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut perms = std::fs::symlink_metadata(&dst).unwrap().permissions();
+            perms.set_readonly(true);
+            std::fs::set_permissions(&dst, perms).unwrap();
+        }
+
+        // Untracked copy returns false (protects untracked user/vanilla files)
+        assert!(!existing_link_or_tracked_copy_matches_source(
+            &src, &dst, false, false, false, false
+        ));
+        // Sanctuary-tracked cross-drive copy returns true -> 0 redundant re-copies!
+        assert!(existing_link_or_tracked_copy_matches_source(
+            &src, &dst, false, false, false, true
+        ));
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_shared_with_vanilla_rescues_external_tool_outputs_using_vanilla_baseline() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_shared_tool_rescue_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let vault_dir = base.join("Vault");
+        let vault_mods = vault_dir.join("Mods");
+        let game_data_dir = base.join("GameDataShared");
+        std::fs::create_dir_all(&vault_mods).unwrap();
+        std::fs::create_dir_all(&game_data_dir).unwrap();
+
+        // 1. Vanilla game file present before any mods/tools run
+        let vanilla_file = game_data_dir.join("VanillaMaster.dat");
+        std::fs::write(&vanilla_file, b"CLEAN_VANILLA_DATA").unwrap();
+        std::fs::write(game_data_dir.join("version.txt"), "1.0.0\n").unwrap();
+
+        let cap = crate::commands::game_info::capture_or_verify_vanilla_baseline_sync(
+            &game_data_dir.to_string_lossy(),
+            &vault_dir.to_string_lossy(),
+            None,
+            &None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(cap.status, "captured");
+
+        // 2. Deploy a mod into a subfolder of the shared game directory
+        let mod_src = vault_mods.join("AnimRig.dat");
+        std::fs::write(&mod_src, b"MOD_RIG_PAYLOAD").unwrap();
+        let mut plan1 = DeploymentPlan::default();
+        plan1.record_vfs_file(
+            mod_src.clone(),
+            game_data_dir.join("meshes/AnimRig.dat"),
+            false,
+            false,
+            true,
+            &game_data_dir,
+        );
+        let deployed1 = reconcile_vfs_deployment(
+            &game_data_dir,
+            &vault_dir.to_string_lossy(),
+            &vault_mods,
+            &None,
+            true,
+            &plan1,
+        );
+        crate::utils::set_vault_kv(
+            &vault_dir.to_string_lossy(),
+            "deployed_links",
+            &serde_json::to_string(&deployed1).unwrap(),
+        );
+
+        // 3. External animation/patcher tool generates a new output file directly inside `meshes/`
+        let tool_out = game_data_dir.join("meshes/GeneratedBehavior.hkx");
+        std::fs::write(&tool_out, b"EXTERNAL_TOOL_GENERATED_OUTPUT").unwrap();
+
+        // 4. Switch to empty/vanilla Blueprint -> vanilla files stay untouched, deployed link is unlinked, and generated tool output is rescued cleanly into Vault/Mods/_Generated_Outputs!
+        let empty_plan = DeploymentPlan::default();
+        let _ = reconcile_vfs_deployment(
+            &game_data_dir,
+            &vault_dir.to_string_lossy(),
+            &vault_mods,
+            &None,
+            true,
+            &empty_plan,
+        );
+
+        assert!(vanilla_file.exists());
+        assert_eq!(std::fs::read(&vanilla_file).unwrap(), b"CLEAN_VANILLA_DATA");
+        assert!(!game_data_dir.join("meshes/AnimRig.dat").exists());
+        assert!(!tool_out.exists());
+        assert_eq!(
+            std::fs::read(vault_mods.join("_Generated_Outputs/meshes/GeneratedBehavior.hkx")).unwrap(),
+            b"EXTERNAL_TOOL_GENERATED_OUTPUT"
+        );
 
         let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
     }

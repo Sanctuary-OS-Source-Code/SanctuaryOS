@@ -373,7 +373,7 @@ export function getNoticeStatusMeta(notice: any, t: (k: string, f?: string) => s
       };
     case "VALIDATED_HOLD":
       return {
-        label: t("dmca_status_tier1_hold", "Tier 1 Soft-Hide (10–14d)"),
+        label: t("dmca_status_tier5_hold", "Tier 5 Soft-Hide (10–14d)"),
         color: "warning" as const,
         variant: "warning" as const,
         iconName: t("icon_policy", "policy"),
@@ -381,7 +381,7 @@ export function getNoticeStatusMeta(notice: any, t: (k: string, f?: string) => s
       };
     case "VALIDATED_PERMANENT_SUPPRESSION":
       return {
-        label: t("take_it_down_status_t2_suppressed", "Tier 2 Suppressed (TAKE IT DOWN)"),
+        label: t("take_it_down_status_t6_suppressed", "Tier 6 Suppressed (TAKE IT DOWN)"),
         color: "warning" as const,
         variant: "warning" as const,
         iconName: t("icon_block", "block"),
@@ -591,7 +591,7 @@ export async function hydrateSpokeTargetsForIdentifiers(
                 kind: "mod",
                 title: String(m.name || m.id),
                 subtitle: m.master_author ? String(m.master_author) : undefined,
-                is_held: Number(m.compliance_tier || 0) === 1,
+                is_held: [5, 6].includes(Number(m.compliance_tier || 0)),
               },
               spokeGame,
               preResolved: {
@@ -627,7 +627,7 @@ export async function hydrateSpokeTargetsForIdentifiers(
                   subtitle: modObj.master_author
                     ? String(modObj.master_author)
                     : undefined,
-                  is_held: Number(modObj.compliance_tier || 0) === 1,
+                  is_held: [5, 6].includes(Number(modObj.compliance_tier || 0)),
                 },
                 spokeGame,
                 preResolved: {
@@ -682,7 +682,7 @@ export async function hydrateSpokeTargetsForIdentifiers(
                 identifier: String(bp.code || bp.id),
                 kind: "blueprint",
                 title: String(bp.name || bp.code || bp.id),
-                is_held: Number(bp.compliance_tier || 0) === 1,
+                is_held: [5, 6].includes(Number(bp.compliance_tier || 0)),
               },
               spokeGame,
               preResolved: {
@@ -771,7 +771,7 @@ export async function fetchDmcaQueueNotices(options?: {
                 : "mod",
             title: String(rt.title || tokenKey),
             subtitle: rt.subtitle ? String(rt.subtitle) : undefined,
-            is_held: Number(rt.compliance_tier || 0) === 1,
+            is_held: [5, 6].includes(Number(rt.compliance_tier || 0)),
           },
           spokeGame: gamesMap[sid] || null,
           preResolved: {

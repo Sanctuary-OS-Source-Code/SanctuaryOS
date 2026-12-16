@@ -117,8 +117,12 @@ describe("Documentation Reconciliation, Legal Alignment & Governance SOPs Parity
 
     const complianceProtocol = fs.readFileSync(path.join(repoRoot, "Compliance Protocol.md"), "utf8");
     expect(complianceProtocol).toMatch(/Tier\s*0/i);
-    expect(complianceProtocol).toMatch(/Tier\s*1[^\n]*DMCA/i);
-    expect(complianceProtocol).toMatch(/Tier\s*2[^\n]*TAKE\s*IT\s*DOWN/i);
+    expect(complianceProtocol).toMatch(/Tier\s*1[^\n]*Explicit/i);
+    expect(complianceProtocol).toMatch(/Tier\s*2[^\n]*Illicit/i);
+    expect(complianceProtocol).toMatch(/Tier\s*3[^\n]*Extreme\s*Violence/i);
+    expect(complianceProtocol).toMatch(/Tier\s*4[^\n]*Taboo/i);
+    expect(complianceProtocol).toMatch(/Tier\s*5[^\n]*DMCA/i);
+    expect(complianceProtocol).toMatch(/Tier\s*6[^\n]*TAKE\s*IT\s*DOWN/i);
     expect(complianceProtocol).toMatch(/Tier\s*7[^\n]*REPORT\s*Act/i);
     expect(complianceProtocol).toMatch(/Tier\s*8[^\n]*Malware/i);
     expect(complianceProtocol).toContain("dmca_compliance_notices");
@@ -126,7 +130,7 @@ describe("Documentation Reconciliation, Legal Alignment & Governance SOPs Parity
 
     const spokeSchema = fs.readFileSync(path.join(repoRoot, "schema.sql"), "utf8");
     expect(spokeSchema).toContain("NOT IN (1, 2, 3, 4, 5, 6, 7)");
-    expect(spokeSchema).toContain("0007_compliance_tiers_0_to_8_take_it_down_split");
+    expect(spokeSchema).toContain("0009_compliance_tiers_1_to_6_fcl_statutory_reorder");
     expect(spokeSchema).toContain("get_quarantine_lockdown_hashes");
 
     const hubSchema = fs.readFileSync(path.join(repoRoot, "schema_os.sql"), "utf8");
@@ -134,12 +138,12 @@ describe("Documentation Reconciliation, Legal Alignment & Governance SOPs Parity
     expect(hubSchema).toContain("trg_enforce_report_act_retention");
     expect(hubSchema).toContain("take_it_down_36h_auto_purge");
 
-    const migration6 = fs.readFileSync(
-      path.join(repoRoot, "migrations/spoke/0006_compliance_tiers_0_to_8_take_it_down_split.sql"),
+    const migration8 = fs.readFileSync(
+      path.join(repoRoot, "migrations/spoke/0008_compliance_tiers_1_to_6_fcl_statutory_reorder.sql"),
       "utf8"
     );
-    expect(migration6).toContain("0007_compliance_tiers_0_to_8_take_it_down_split");
-    expect(migration6).toContain("NOT IN (1, 2, 3, 4, 5, 6, 7)");
+    expect(migration8).toContain("0009_compliance_tiers_1_to_6_fcl_statutory_reorder");
+    expect(migration8).toContain("LEAST(4, GREATEST(1");
   });
 
   it("ensures repository markdown docs and changelogs never leak local machine file:/// URIs or user home paths", async () => {

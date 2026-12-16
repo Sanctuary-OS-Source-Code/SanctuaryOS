@@ -333,13 +333,13 @@ export function DmcaLaneLeadCard({
       : lane === "pending"
         ? t(
             "take_it_down_lead_pending_overline",
-            "Tier 2 Holds & Representative Verification"
+            "Tier 6 Holds & Representative Verification"
           )
         : t("take_it_down_lead_settled_overline", "Completed § 223a Record")
     : lane === "urgent"
       ? t("dmca_lead_urgent_overline", "Statutory 48h SLA & Expiring Timers")
       : lane === "pending"
-        ? t("dmca_lead_t1_pending_overline", "Tier 1 Holds & Authority Verification")
+        ? t("dmca_lead_t5_pending_overline", "Tier 5 Holds & Authority Verification")
         : t("dmca_lead_settled_overline", "Completed Compliance Record");
 
   const title = isTakeItDown
@@ -367,7 +367,7 @@ export function DmcaLaneLeadCard({
           )
         : t(
             "take_it_down_lead_settled_callout",
-            "Suppressed Tier 2 Hashes & Out-of-Scope Rejections"
+            "Suppressed Tier 6 Hashes & Out-of-Scope Rejections"
           )
     : lane === "urgent"
       ? t("dmca_lead_urgent_callout", "Overdue & Soonest Expiring Timers Ranked First")
@@ -384,11 +384,11 @@ export function DmcaLaneLeadCard({
       : lane === "pending"
         ? t(
             "take_it_down_lead_pending_body",
-            "Active Tier 2 soft-hidden records paused while staff verify parent, legal guardian, or authorized representative standing under Pub. L. 119-12."
+            "Active Tier 6 soft-hidden records paused while staff verify parent, legal guardian, or authorized representative standing under Pub. L. 119-12."
           )
         : t(
             "take_it_down_lead_settled_body",
-            "Historical record of permanently suppressed Tier 2 NCII / AI deepfake hashes and rejected out-of-scope filings."
+            "Historical record of permanently suppressed Tier 6 NCII / AI deepfake hashes and rejected out-of-scope filings."
           )
     : lane === "urgent"
       ? t(
@@ -397,8 +397,8 @@ export function DmcaLaneLeadCard({
         )
       : lane === "pending"
         ? t(
-            "dmca_lead_t1_pending_body",
-            "Active Tier 1 soft-holds, 10–14 business day counter-notice waiting windows, and filings paused pending claimant authority verification."
+            "dmca_lead_t5_pending_body",
+            "Active Tier 5 soft-holds, 10–14 business day counter-notice waiting windows, and filings paused pending claimant authority verification."
           )
         : t(
             "dmca_lead_settled_body",
@@ -906,12 +906,12 @@ export function DmcaNoticeReviewSidePanel({
           backendAction === "VALIDATE_TAKEDOWN"
             ? notice.notice_type === "take_it_down_ncii"
               ? t(
-                  "take_it_down_triage_validated_t2_toast",
-                  "TAKE IT DOWN removal validated — target and duplicate SHA-256 hashes suppressed at Tier 2."
+                  "take_it_down_triage_validated_t6_toast",
+                  "TAKE IT DOWN removal validated — target and duplicate SHA-256 hashes suppressed at Tier 6."
                 )
               : t(
                   "dmca_triage_validated_toast",
-                  "DMCA takedown validated — target soft-delisted (Tier 1) and public {Blueprint} hashes stripped."
+                  "DMCA takedown validated — target soft-delisted (Tier 5) and public {Blueprint} hashes stripped."
                 )
             : backendAction === "HOLD_VERIFY_AUTHORITY"
               ? t(
@@ -1572,8 +1572,8 @@ export function DmcaNoticeReviewSidePanel({
                 title={
                   notice.notice_type === "take_it_down_ncii"
                     ? t(
-                        "take_it_down_t2_visibility_group_title",
-                        "Statutory Tier 2 Soft-Hide, Hash Scrub & Victim Privacy Shield"
+                        "take_it_down_t6_visibility_group_title",
+                        "Statutory Tier 6 Soft-Hide, Hash Scrub & Victim Privacy Shield"
                       )
                     : t(
                         "dmca_linked_mason_relay_heading",
@@ -1643,20 +1643,20 @@ export function DmcaNoticeReviewSidePanel({
                           ? t("dmca_visibility_live_tier0", "Live on {Nexus} (Tier 0)")
                           : notice.relay_status === "VALIDATED_PERMANENT_SUPPRESSION"
                             ? t(
-                                "dmca_visibility_take_it_down_t2_suppressed",
-                                "Suppressed (Tier 2 • TAKE IT DOWN)"
+                                "dmca_visibility_take_it_down_t6_suppressed",
+                                "Suppressed (Tier 6 • TAKE IT DOWN)"
                               )
                             : notice.relay_status === "VALIDATED_HOLD" ||
                                 notice.relay_status === "COUNTER_NOTICE_PENDING_10_14D"
-                              ? t("dmca_visibility_tier1_hold", "Soft-Delisted (Tier 1 Hold)")
+                              ? t("dmca_visibility_tier5_hold", "Soft-Delisted (Tier 5 Hold)")
                               : notice.notice_type === "take_it_down_ncii"
                                 ? t(
-                                    "take_it_down_visibility_auto_t2",
-                                    "Auto Soft-Hidden + Hash Scrub (Tier 2)"
+                                    "take_it_down_visibility_auto_t6",
+                                    "Auto Soft-Hidden + Hash Scrub (Tier 6)"
                                   )
                                 : t(
                                     "dmca_visibility_auto_filtered",
-                                    "Auto Soft-Hidden (Tier 1)"
+                                    "Auto Soft-Hidden (Tier 5)"
                                   )
                     }
                     icon={
@@ -2109,10 +2109,10 @@ export function DmcaNoticeReviewSidePanel({
                         label:
                           notice.notice_type === "take_it_down_ncii"
                             ? t(
-                                "take_it_down_btn_validate_t2_suppress",
-                                "Validate 48h TAKE IT DOWN Removal (Permanent Tier 2 + Duplicate Hash Scrub)"
+                                "take_it_down_btn_validate_t6_suppress",
+                                "Validate 48h TAKE IT DOWN Removal (Permanent Tier 6 + Duplicate Hash Scrub)"
                               )
-                            : t("dmca_btn_validate_hold", "Validate & Soft-Hide (Tier 1)"),
+                            : t("dmca_btn_validate_hold", "Validate & Soft-Hide (Tier 5)"),
                       },
                       {
                         id: "HOLD_VERIFY_AUTHORITY",

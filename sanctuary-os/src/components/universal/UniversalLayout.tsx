@@ -789,7 +789,7 @@ export function UniversalGroup({
             )}
           </div>
           {resolvedHeaderAction && (
-            <div className="max-sm:w-full sm:ml-auto flex flex-wrap items-center justify-start sm:justify-end self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:!w-auto [&:has(.sa-panel-header-group)]:ml-auto [&:has(.sa-panel-header-group)]:-mr-3.5 sm:[&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)]:border-l [&:has(.sa-panel-header-group)]:border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+            <div className="max-sm:w-full sm:ml-auto flex flex-wrap items-center justify-start sm:justify-end self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:!w-auto [&:has(.sa-panel-header-group)]:ml-auto [&:has(.sa-panel-header-group)]:-mr-3.5 sm:[&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)>*]:self-stretch [&_.sa-panel-header-group]:self-stretch [&_.sa-panel-header-group]:min-h-[51px] [&_.sa-panel-header-group]:border-l [&_.sa-panel-header-group]:border-[color-mix(in_srgb,var(--text)_8%,transparent)] [&_.sa-panel-header-group:last-child>*:last-child>button]:rounded-tr-[max(0px,calc(var(--radius,1.25rem)-1px))]">
               {resolvedHeaderAction}
             </div>
           )}

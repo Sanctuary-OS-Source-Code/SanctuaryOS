@@ -1397,13 +1397,13 @@ export function parseAuditLogEntry(log: any): {
       addEdit("status", "flagged", "purged");
       if (targetName) addEdit("artifact", targetName, "Deleted");
     } else if (editsMap.size === 0 && actionLower.startsWith("cleared malware flag")) {
-      addEdit("compliance_tier", "7", "0");
+      addEdit("compliance_tier", "8", "0");
       addEdit("status", "flagged", "verified");
     } else if (editsMap.size === 0 && actionLower.startsWith("confirmed malware flag")) {
-      addEdit("compliance_tier", "0", "7");
+      addEdit("compliance_tier", "0", "8");
       addEdit("status", "under_review", "blacklisted");
     } else if (editsMap.size === 0 && actionLower.startsWith("cleared compliance flag")) {
-      addEdit("compliance_tier", "3", "0");
+      addEdit("compliance_tier", "1", "0");
       addEdit("status", "flagged", "verified");
     } else if (editsMap.size === 0 && actionLower.startsWith("flagged artifact")) {
       const flaggedName = actionStr.split(":").slice(1).join(":").trim() || targetName;

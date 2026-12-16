@@ -21,7 +21,7 @@ interface ModCardProps {
   onExpand?: (e?: any) => void;
   isBulkMode?: boolean;
   isSelected?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect?: (e?: React.MouseEvent) => void;
   onResolveConflict?: any;
   anarchyRules?: any;
   hideIneligible?: boolean;
@@ -48,7 +48,7 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
   const onSelect = (e: any) => (_callbacksRef?.current?.onSelect || _onSelect)?.(e);
   const onToggleSet = (e: any, force?: boolean, keepBoth?: boolean) => (_callbacksRef?.current?.onToggleSet || _onToggleSet)?.(e, force, keepBoth);
   const onExpand = (e?: any) => (_callbacksRef?.current?.onExpand || _onExpand)?.(e);
-  const onToggleSelect = () => (_callbacksRef?.current?.onToggleSelect || _onToggleSelect)?.();
+  const onToggleSelect = (e?: React.MouseEvent) => (_callbacksRef?.current?.onToggleSelect || _onToggleSelect)?.(e);
   const onResolveConflict = (e: any, t3: any, m: any, winner?: string) => (_callbacksRef?.current?.onResolveConflict || _onResolveConflict)?.(e, t3, m, winner);
   const onInspectItem = (_callbacksRef?.current?.onInspectItem || _onInspectItem) ? (target: any) => (_callbacksRef?.current?.onInspectItem || _onInspectItem)?.(target) : undefined;
   const onContextMenu = (_callbacksRef?.current?.onContextMenu || _onContextMenu) ? (e: any) => (_callbacksRef?.current?.onContextMenu || _onContextMenu)?.(e) : undefined;
@@ -409,10 +409,18 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
       )}
       <div className="relative w-full h-full flex flex-col">
 
-        <div className={`w-full h-full transition-opacity duration-300 ${confirmMode ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+        <div
+          className={`w-full h-full transition-opacity duration-200 ${
+            confirmMode
+              ? 'opacity-0 pointer-events-none'
+              : isBulkMode && !isSelected
+                ? 'opacity-45 hover:opacity-80'
+                : 'opacity-100'
+          }`}
+        >
           <UniversalCard
             layout={layout === "compact" || compact ? "vertical-compact" : "vertical"}
-            isActive={isSelected}
+            isActive={false}
             isDisabled={delayedConfirmMode !== null}
             isGhosted={isShadowed}
             image={(showImages && (mod.image_url || mod.imageUrl) && String(mod.image_url || mod.imageUrl) !== "null" && String(mod.image_url || mod.imageUrl).trim() !== "") ? (mod.image_url || mod.imageUrl) : undefined}
@@ -445,7 +453,7 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
             onClick={(e) => {
               if (isBulkMode && (_callbacksRef?.current?.onToggleSelect || _onToggleSelect)) {
                 e.preventDefault();
-                onToggleSelect();
+                onToggleSelect(e);
                 return;
               }
               onSelect(e);
@@ -495,7 +503,7 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
                 }
               }
             }}
-            className={`w-full h-full ${confirmMode ? 'opacity-0 pointer-events-none' : ''} ${isExpanded ? 'ring-2 ring-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-lg' : ''}`}
+            className={`w-full h-full ${confirmMode ? 'opacity-0 pointer-events-none' : ''} ${isBulkMode && isSelected ? 'sa-glass-active' : ''} ${isExpanded ? 'ring-2 ring-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-lg' : ''}`}
             badges={
               <div className="flex flex-wrap items-center gap-2">
                 {roleBadgeLabel && (
@@ -541,7 +549,24 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
             }
             actions={
               <div className="flex items-center gap-1.5 pointer-events-auto">
-                {!mod.status?.includes('QUARANTINED') && !mod.status?.includes('ARCHIVED') && (
+                {isBulkMode ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSelect(e);
+                    }}
+                    className={`w-7 h-7 rounded-lg glass-surface border flex items-center justify-center transition-all cursor-pointer pointer-events-auto ${
+                      isSelected
+                        ? 'sa-glass-active border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--accent)]'
+                        : 'border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] opacity-35 hover:opacity-75'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_check", "check")}
+                    </span>
+                  </button>
+                ) : !mod.status?.includes('QUARANTINED') && !mod.status?.includes('ARCHIVED') && (
                   <button
                     type="button"
                     disabled={isToggling}

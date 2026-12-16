@@ -763,14 +763,14 @@ export function DmcaGuidedComplianceForm({
           <div className="flex flex-col gap-1 no-text-case">
             <span className="text-xs font-black text-[var(--warning)] no-text-case">
               {t(
-                "take_it_down_tier2_banner_title",
-                "Federal TAKE IT DOWN Act (Pub. L. 119-12) — Immediate Tier 2 Soft-Hide & 48h Removal"
+                "take_it_down_tier6_banner_title",
+                "Federal TAKE IT DOWN Act (Pub. L. 119-12) — Immediate Tier 6 Soft-Hide & 48h Removal"
               )}
             </span>
             <p className="text-xs font-normal text-[var(--subtext)] leading-relaxed m-0 no-text-case">
               {t(
-                "take_it_down_tier2_banner_body",
-                "Non-consensual intimate depictions and AI digital forgeries are immediately soft-hidden at Tier 2 upon submission, scrubbed across known identical SHA-256 hashes within 48 hours, and protected from victim home-address disclosure."
+                "take_it_down_tier6_banner_body",
+                "Non-consensual intimate depictions and AI digital forgeries are immediately soft-hidden at Tier 6 upon submission, scrubbed across known identical SHA-256 hashes within 48 hours, and protected from victim home-address disclosure."
               )}
             </p>
           </div>

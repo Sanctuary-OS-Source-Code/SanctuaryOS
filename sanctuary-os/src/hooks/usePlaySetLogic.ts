@@ -1654,6 +1654,7 @@ export function usePlaySetLogic() {
     removeLoadOrderRule,
     flipLoadOrderRule,
     moveModInLoadOrder,
+    toggleManualLoadOrderLock,
     autoSortBlueprintLoadOrder,
   } = usePlaySetRulesAndMissing({
     playSets,
@@ -1675,6 +1676,7 @@ export function usePlaySetLogic() {
     removeLoadOrderRule,
     flipLoadOrderRule,
     moveModInLoadOrder,
+    toggleManualLoadOrderLock,
     autoSortBlueprintLoadOrder,
     deletePlaySet,
     renamePlaySet,

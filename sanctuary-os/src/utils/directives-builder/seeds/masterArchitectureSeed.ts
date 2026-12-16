@@ -203,7 +203,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_admin_panel_settings", "admin_panel_settings"),
                   title: g("6-Tier Clearance Hierarchy"),
                   desc: g(
-                    "Decouples Game Spoke roles ({Citizen}, Verified {Mason}, Architect, Oversight, Wayfinder) from Global Core OS Hub roles (Keeper) with Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h holds, Tiers 3–6 FCL gating, and Keepers Core Tier 7 REPORT Act preservation."
+                    "Decouples Game Spoke roles ({Citizen}, Verified {Mason}, Architect, Oversight, Wayfinder) from Global Core OS Hub roles (Keeper) with Tiers 1–4 FCL gating, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h holds, and Keepers Core Tier 7 REPORT Act preservation."
                   ),
                 },
                 {

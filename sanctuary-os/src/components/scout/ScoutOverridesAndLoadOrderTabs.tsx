@@ -511,7 +511,9 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                                 className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
                                                                             >
                                                                                 <span>{t("unignore_conflict", "Unignore Conflict")}</span>
-                                                                                <span className="text-base leading-none">&rarr;</span>
+                                                                                <span className="material-symbols-outlined !text-[14px] leading-none">
+                                                                                    {t("icon_arrow_forward", "arrow_forward")}
+                                                                                </span>
                                                                             </button>
                                                                         </div>
                                                                     }
@@ -762,7 +764,9 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                                 )}
                                                                             </span>
                                                                             {nIdx < cyc.chain.length - 1 && (
-                                                                                <span className="text-[var(--subtext)] opacity-60">➔</span>
+                                                                                <span className="material-symbols-outlined !text-[14px] text-[var(--subtext)] opacity-60">
+                                                                                    {t("icon_arrow_forward", "arrow_forward")}
+                                                                                </span>
                                                                             )}
                                                                         </span>
                                                                     ))}

@@ -1,6 +1,7 @@
 import { useLexicon } from '../LexiconContext';
 import { PanelHeaderGroup, PanelHeaderButton, EmptyState } from '../shared';
 import { UniversalCard } from '../components/universal/UniversalCard';
+import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import { CommandScreenSectionHeading } from '../hub-components/SharedCommandScreenLayout';
 
 interface LandingPartnersSectionProps {
@@ -8,6 +9,8 @@ interface LandingPartnersSectionProps {
   onOpenPartnerGuide: () => void;
   onOpenPartnerApplication: () => void;
   onOpenPartnerCovenants: () => void;
+  approvedPartnerTicket?: any | null;
+  onOpenPartnerDirectConnect?: (ticket: any) => void;
   searchQuery?: string;
   partnerFilter?: string;
 }
@@ -17,6 +20,8 @@ export function LandingPartnersSection({
   onOpenPartnerGuide,
   onOpenPartnerApplication,
   onOpenPartnerCovenants,
+  approvedPartnerTicket,
+  onOpenPartnerDirectConnect,
   searchQuery = '',
   partnerFilter = 'ALL',
 }: LandingPartnersSectionProps) {
@@ -67,6 +72,53 @@ export function LandingPartnersSection({
           </PanelHeaderGroup>
         }
       />
+
+      {approvedPartnerTicket && onOpenPartnerDirectConnect && (() => {
+        const meta = approvedPartnerTicket.metadata?.partner_application || {};
+        const isConnected =
+          String(meta.onboarding_status || '').toLowerCase() === 'connected';
+        const spokeTitle =
+          meta.approved_game_name ||
+          meta.game_title ||
+          String(approvedPartnerTicket.title || '').replace(/^\[Partner Spoke\]\s*/i, '');
+        return (
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={isConnected ? t('icon_verified', 'verified') : t('icon_rocket_launch', 'rocket_launch')}
+            accentVar={isConnected ? 'var(--success)' : 'var(--accent)'}
+            iconColorClass={isConnected ? 'text-[var(--success)]' : 'text-[var(--accent)]'}
+            badgeIcon={t('icon_hub', 'hub')}
+            badgeLabel={
+              isConnected
+                ? t('spoke_app_status_connected', 'Connected')
+                : t('spoke_app_status_awaiting_connect', 'Approved • Direct Connect')
+            }
+            overline={t('spoke_direct_connect_overline', 'Approved Partner Spoke Onboarding')}
+            title={`${spokeTitle} (${meta.approved_schema_id || meta.proposed_schema_id || 'SPOKE'})`}
+            description={
+              isConnected
+                ? t(
+                    'spoke_direct_connect_connected_banner_desc',
+                    'Your Partner Spoke Gateway Token is sealed in the Split-Custody Vault. Inspect database health, rotate credentials, or launch Wayfinder Operations.'
+                  )
+                : t(
+                    'spoke_direct_connect_banner_desc',
+                    'Your Partner Spoke application has been approved by Keepers Core! Complete Direct Connect to verify schema.sql health, seal your one-time spk_gw_... token, and mount your Pre-Launch workspace.'
+                  )
+            }
+            actionLabel={
+              isConnected
+                ? t('spoke_direct_connect_manage_btn', 'Inspect Direct Connect')
+                : t('spoke_direct_connect_open_btn', 'Direct Connect Spoke')
+            }
+            actionIcon={t('icon_link', 'link')}
+            actionVariant="glass"
+            onAction={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
+            onClick={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
+          />
+        );
+      })()}
 
       {!showGuide && !showApply && !showCovenants ? (
         <EmptyState

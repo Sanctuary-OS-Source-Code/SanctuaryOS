@@ -286,7 +286,7 @@ export default function BlueprintMatrix({
       const normHash = normalizeComplianceHash(resolvedHash);
       const rpcTier = normHash ? hashTierMap.get(normHash) : undefined;
       const resolvedTier =
-        typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 6
+        typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 8
           ? rpcTier
           : typeof mod?.compliance_tier === "number"
             ? mod.compliance_tier

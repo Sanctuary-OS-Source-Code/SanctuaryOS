@@ -18,6 +18,7 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 | `6` | `0005_compliance_tiers_0_to_7_and_report_act.sql` | Introduces Federal REPORT Act (`18 U.S.C. § 2258A`) lockdown tier and `get_quarantine_lockdown_hashes()` hash-only quarantine feed. |
 | `7` | `0006_compliance_tiers_0_to_8_take_it_down_split.sql` | Canonical **9-Tier Compliance Matrix (`0–8`)** splitting `Tier 1` DMCA (`17 U.S.C. § 512`) and `Tier 2` Federal TAKE IT DOWN Act (`47 U.S.C. § 223a` 48h NCII/Deepfake removal), shifting FCL to `Tiers 3–6`, REPORT Act to `Tier 7`, and Malware to `Tier 8` (`NOT IN (1, 2, 3, 4, 5, 6, 7)`). |
 | `8` | `0007_zero_tattle_scout_queue_privacy.sql` | Permanently drops `scout_suggestions.submitter_id` in favor of Keepers-Core-keyed per-hash blind HMAC deduplication (`dedup_blind_tag`), updates `relink_spoke_profile_uuid`, and adds DB-level `scrub_anonymous_report_identity` triggers. |
+| `9` | `0008_compliance_tiers_1_to_6_fcl_statutory_reorder.sql` | Reorders Compliance Tiers `1–6` so FCL occupies `Tiers 1–4` (`Explicit`, `Illicit`, `Extreme Violence`, `Taboo`), DMCA Safe Harbor (`17 U.S.C. § 512`) occupies `Tier 5`, and Federal TAKE IT DOWN Act (`47 U.S.C. § 223a`) occupies `Tier 6` (`Tiers 0, 7, 8` unchanged). |
 
 ### Zero-Downtime Upgrade Checklist for Wayfinders & Standalone Forks
 1. **Snapshot First:** Create a manual Supabase database backup / point-in-time checkpoint in your Supabase Dashboard before running migrations.

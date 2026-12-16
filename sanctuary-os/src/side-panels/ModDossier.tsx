@@ -1113,7 +1113,7 @@ export default function ModDossier({
     }
   };
 
-  const [flagComplianceTier, setFlagComplianceTier] = useState<number>(3);
+  const [flagComplianceTier, setFlagComplianceTier] = useState<number>(1);
   const [flagReasonNotes, setFlagReasonNotes] = useState<string>("");
   const [isSubmittingFlag, setIsSubmittingFlag] = useState<boolean>(false);
   const [flagTargetMod, setFlagTargetMod] = useState<any | null>(null);
@@ -1233,11 +1233,11 @@ export default function ModDossier({
       }
 
       const resolvedTier = Math.min(
-        6,
+        4,
         Math.max(
-          3,
+          1,
           customTier ??
-            (reason === "adult" || reason === "NSFW" ? 3 : flagComplianceTier || 3)
+            (reason === "adult" || reason === "NSFW" ? 1 : flagComplianceTier || 1)
         )
       );
       const cleanNotes =

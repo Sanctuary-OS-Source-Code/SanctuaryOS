@@ -16,6 +16,7 @@ import {
 } from './spokeAccessAndOwnership.ts'
 import { handlePreAuthGatewayActions, handleWebAuthnRegistration } from './publicAndWebauthnActions.ts'
 import { handleKeeperHubActions, handlePreClientSpokeAdminActions } from './keeperHubActions.ts'
+import { handleSpokeHealthAndOnboardingActions } from './spokeHealthAndOnboardingActions.ts'
 import { handleSpokeQueryAction } from './spokeQueryProxy.ts'
 import { createSpokeOwnershipHelpers, handleSpokeMutationAction } from './spokeMutationActions.ts'
 import {
@@ -117,6 +118,10 @@ serve(async (req) => {
       'verify_and_bootstrap_spoke',
       'keeper_verify_spoke_handshake',
       'keeper_update_partner_spoke_stage',
+      'keeper_approve_partner_application',
+      'inspect_spoke_health',
+      'repair_spoke_health',
+      'founder_complete_spoke_direct_connect',
       'list_spoke_dmca_notices',
       'execute_dmca_triage_action',
       'keeper_push_spoke_dmca_alert',
@@ -137,6 +142,11 @@ serve(async (req) => {
         requireForElevatedRole: isElevatedHubRole,
       })
     }
+
+    const healthAndOnboardingRes = await handleSpokeHealthAndOnboardingActions({
+      action, payload, game_id, v_user_id, hubUsername, hubRole, hubIsBanned, supabaseAdmin, corsHeaders,
+    })
+    if (healthAndOnboardingRes) return healthAndOnboardingRes
 
     const keeperHubRes = await handleKeeperHubActions({
       action, payload, game_id, v_user_id, hubRole, hubIsBanned, supabaseAdmin, corsHeaders,
@@ -311,6 +321,11 @@ serve(async (req) => {
       action === 'list_mason_dmca_notices' ||
       action === 'list_mason_compliance_flags' ||
       action === 'list_spoke_compliance_appeals' ||
+      action === 'get_my_mason_application_state' ||
+      action === 'verify_mason_proof_url' ||
+      action === 'list_spoke_mason_applications' ||
+      action === 'get_my_spoke_staff_application_state' ||
+      action === 'list_spoke_staff_applications' ||
       (action === 'spoke_query' && (!payload?.operation || payload.operation === 'select'))
     if (!isSpokeReadQuery) {
       await assertServerPasskeyClearance({

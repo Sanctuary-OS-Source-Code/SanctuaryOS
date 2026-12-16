@@ -53,6 +53,11 @@ import {
 
 import { CoreSecuritySidePanels } from "./core/CoreSecuritySidePanels";
 import { ByoApiKeyBrokerCard } from "./core/ByoApiKeyBrokerCard";
+import {
+  fetchMySpokeStaffApplicationState,
+  type MySpokeStaffApplicationState,
+} from "../utils/spokeStaffApplicationsClient";
+import { SpokeStaffApplicationSidePanel } from "../side-panels/SpokeStaffApplicationSidePanels";
 export default function CoreTab() {
   const { t } = useLexicon();
   const { session, userRole, osRole, activeWorkspaceId, localOnly, setLocalOnly } = useStore(
@@ -95,6 +100,30 @@ export default function CoreTab() {
   const [isProtocolCaptureOpen, setIsProtocolCaptureOpen] = useState(false);
   const [hasProtocolCaptureMounted, setHasProtocolCaptureMounted] = useState(false);
   const [hasSecurityPanelMounted, setHasSecurityPanelMounted] = useState(false);
+  const [isStaffAppDrawerOpen, setIsStaffAppDrawerOpen] = useState(false);
+  const [myStaffAppState, setMyStaffAppState] =
+    useState<MySpokeStaffApplicationState | null>(null);
+
+  useEffect(() => {
+    if (!session?.user?.id || !activeWorkspaceId || activeWorkspaceId === "default_workspace") {
+      setMyStaffAppState(null);
+      return;
+    }
+    let active = true;
+    const loadStaffState = () => {
+      fetchMySpokeStaffApplicationState()
+        .then((res) => {
+          if (active) setMyStaffAppState(res);
+        })
+        .catch(() => {});
+    };
+    loadStaffState();
+    window.addEventListener("sanctuary-staff-applications-updated", loadStaffState);
+    return () => {
+      active = false;
+      window.removeEventListener("sanctuary-staff-applications-updated", loadStaffState);
+    };
+  }, [session?.user?.id, activeWorkspaceId]);
   const enabledProtocolCount = [
     protocolPrefs.nxm,
     protocolPrefs.ror2mm,
@@ -1090,6 +1119,87 @@ export default function CoreTab() {
                     />
                   }
                 />
+
+                {Boolean(
+                  activeWorkspaceId && activeWorkspaceId !== "default_workspace"
+                ) &&
+                  (() => {
+                    const latestStaffApp =
+                      myStaffAppState?.my_applications?.find(
+                        (a) => a.status !== "withdrawn"
+                      ) || null;
+                    const isPendingApp = latestStaffApp?.status === "pending";
+                    const isApprovedApp = latestStaffApp?.status === "approved";
+                    const isRejectedApp = latestStaffApp?.status === "rejected";
+                    const anyOpen = Boolean(
+                      (myStaffAppState?.accepting_architect_applications ?? true) ||
+                        myStaffAppState?.accepting_oversight_applications
+                    );
+                    const tone: "success" | "warning" | "accent" | "neutral" = isApprovedApp
+                      ? "success"
+                      : isPendingApp || isRejectedApp
+                        ? "warning"
+                        : anyOpen
+                          ? "accent"
+                          : "neutral";
+                    return (
+                      <UniversalCard
+                        onClick={() => setIsStaffAppDrawerOpen(true)}
+                        title={t(
+                          "settings_spoke_clearances_card_title",
+                          "Spoke Clearances & Staff Applications"
+                        )}
+                        subtitle={t(
+                          "settings_spoke_clearances_card_desc",
+                          "Inspect your workspace clearance tier, track Zero-PII Architect or Oversight applications, or apply when recruiting is open."
+                        )}
+                        isActive={Boolean(isPendingApp || isApprovedApp)}
+                        customIcon={
+                          <SettingsTelemetryBanner
+                            icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+                            tone={tone}
+                            rows={[
+                              {
+                                label: t("identities_role_label", "Assigned Role"),
+                                value: String(userRole || "citizen").toUpperCase(),
+                                tone: "accent",
+                              },
+                              {
+                                label: t("identity_section_applications", "Applications"),
+                                value: isPendingApp
+                                  ? `${String(latestStaffApp?.target_role || "").toUpperCase()} (${t("pending", "Pending")})`
+                                  : isRejectedApp
+                                    ? t("mason_app_status_feedback", "Feedback Ready")
+                                    : anyOpen
+                                      ? t("staff_recruiting_open", "Recruiting Open")
+                                      : t("staff_recruiting_closed", "Invite-Only"),
+                                tone,
+                              },
+                            ]}
+                          />
+                        }
+                        imageOverlay={
+                          <SettingsBannerOverlay
+                            tone={tone}
+                            statusIcon={t("icon_verified_user", "verified_user")}
+                            statusLabel={
+                              isPendingApp
+                                ? t("pending", "Pending")
+                                : anyOpen
+                                  ? t("staff_recruiting_open", "Recruiting Open")
+                                  : t("staff_recruiting_closed", "Invite-Only")
+                            }
+                            actionIcon={t("icon_open_in_new", "open_in_new")}
+                            actionTooltip={t(
+                              "settings_spoke_clearances_card_title",
+                              "Spoke Clearances & Staff Applications"
+                            )}
+                            onActionClick={() => setIsStaffAppDrawerOpen(true)}
+                          />
+                        }
+                      />
+                    );
+                  })()}
               </>
             )}
           </SettingsGrid>
@@ -1648,6 +1758,11 @@ export default function CoreTab() {
           </div>
         </SidePanel>
       )}
+
+      <SpokeStaffApplicationSidePanel
+        isOpen={isStaffAppDrawerOpen}
+        onClose={() => setIsStaffAppDrawerOpen(false)}
+      />
     </>
   );
 }

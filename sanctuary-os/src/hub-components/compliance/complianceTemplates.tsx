@@ -20,7 +20,7 @@ export function getDmcaTriageTemplates(
       tone: "warning",
       body: t(
         "tpl_dmca_validate_body",
-        "Validated sworn 17 U.S.C. § 512(c)(3) takedown notice after verifying target identifiers and claimant authorization. Content remains soft-hidden at Tier 1 across public catalogs and {Blueprints}; notice forwarded to the linked {Mason} with 10–14 business day § 512(g) counter-notice instructions."
+        "Validated sworn 17 U.S.C. § 512(c)(3) takedown notice after verifying target identifiers and claimant authorization. Content remains soft-hidden at Tier 5 across public catalogs and {Blueprints}; notice forwarded to the linked {Mason} with 10–14 business day § 512(g) counter-notice instructions."
       ),
     },
     {
@@ -81,13 +81,13 @@ export function getTakeItDownTriageTemplates(
 ): ComplianceQuickTemplate[] {
   return [
     {
-      id: "tid_validate_t2",
-      label: t("tpl_tid_validate_label", "Validate 48h Removal & Hash Scrub (T2)"),
+      id: "tid_validate_t6",
+      label: t("tpl_tid_validate_label", "Validate 48h Removal & Hash Scrub (T6)"),
       icon: t("icon_policy", "policy"),
       tone: "danger",
       body: t(
         "tpl_tid_validate_body",
-        "Validated under 47 U.S.C. § 223a (Pub. L. 119-12) within the mandatory 48-hour statutory window. Permanently suppressed at Tier 2, scrubbed all known identical SHA-256 binary copies across public catalogs and {Blueprints}, and kept victim identity sealed."
+        "Validated under 47 U.S.C. § 223a (Pub. L. 119-12) within the mandatory 48-hour statutory window. Permanently suppressed at Tier 6, scrubbed all known identical SHA-256 binary copies across public catalogs and {Blueprints}, and kept victim identity sealed."
       ),
     },
     {
@@ -97,7 +97,7 @@ export function getTakeItDownTriageTemplates(
       tone: "warning",
       body: t(
         "tpl_tid_hold_rep_body",
-        "Content remains soft-hidden at Tier 2 while staff confirm authorized representative, parent, or legal guardian standing under Pub. L. 119-12 without disclosing reporter PII."
+        "Content remains soft-hidden at Tier 6 while staff confirm authorized representative, parent, or legal guardian standing under Pub. L. 119-12 without disclosing reporter PII."
       ),
     },
     {
@@ -136,7 +136,7 @@ export function getKeeperInfractionTemplates(
         tone: "danger",
         body: t(
           "tpl_inf_tid_12h_body",
-          "URGENT 48-HOUR TAKE IT DOWN ACT DIRECTIVE (47 U.S.C. § 223a): Less than 12 hours remain before FTC statutory breach exposure (~$53,088 per violation). Keepers Core Hour-36 duplicate-hash auto-purge has locked matching SHA-256 binaries at Tier 2 — Wayfinder staff must complete final triage audit immediately."
+          "URGENT 48-HOUR TAKE IT DOWN ACT DIRECTIVE (47 U.S.C. § 223a): Less than 12 hours remain before FTC statutory breach exposure (~$53,088 per violation). Keepers Core Hour-36 duplicate-hash auto-purge has locked matching SHA-256 binaries at Tier 6 — Wayfinder staff must complete final triage audit immediately."
         ),
       },
       {
@@ -160,7 +160,7 @@ export function getKeeperInfractionTemplates(
       tone: "warning",
       body: t(
         "tpl_inf_dmca_48h_body",
-        "Partner Spoke exceeded the 48-hour statutory DMCA triage SLA under the Partner Covenant. Wayfinder & Oversight staff must review the sworn § 512(c)(3) notice immediately and either validate Tier 1 hold, request authority verification, or reject statutory deficiencies."
+        "Partner Spoke exceeded the 48-hour statutory DMCA triage SLA under the Partner Covenant. Wayfinder & Oversight staff must review the sworn § 512(c)(3) notice immediately and either validate Tier 5 hold, request authority verification, or reject statutory deficiencies."
       ),
     },
     {
@@ -188,7 +188,7 @@ export function getKeeperInfractionTemplates(
 
 export function getFclModerationTemplates(
   t: (key: string, fallback?: string) => string,
-  targetTier = 3
+  targetTier = 1
 ): ComplianceQuickTemplate[] {
   return [
     {
@@ -202,43 +202,43 @@ export function getFclModerationTemplates(
       ),
     },
     {
-      id: "fcl_confirm_t3",
-      label: t("tpl_fcl_t3_label", "Confirm T3 Mature — {Mason} Notice"),
+      id: "fcl_confirm_t1",
+      label: t("tpl_fcl_t1_label", "Confirm T1 Mature — {Mason} Notice"),
       icon: t("icon_18_up_rating", "18_up_rating"),
-      tone: targetTier === 3 ? "accent" : "warning",
+      tone: targetTier === 1 ? "accent" : "warning",
       body: t(
-        "tpl_fcl_t3_body",
-        "Confirmed FCL Tier 3 (Explicit / Mature Content): {Mod} contains 18+ adult assets or themes. Local {Vault} usage remains unrestricted for {Citizens}, while public {Nexus} discovery is isolated per FCL protocol. Linked {Mason} may appeal via Workshop if mature assets were removed."
+        "tpl_fcl_t1_body",
+        "Confirmed FCL Tier 1 (Explicit / Mature Content): {Mod} contains 18+ adult assets or themes. Local {Vault} usage remains unrestricted for {Citizens}, while public {Nexus} discovery is isolated per FCL protocol. Linked {Mason} may appeal via Workshop if mature assets were removed."
+      ),
+    },
+    {
+      id: "fcl_confirm_t2",
+      label: t("tpl_fcl_t2_label", "Confirm T2 Substance — {Mason} Notice"),
+      icon: t("icon_medication", "medication"),
+      tone: targetTier === 2 ? "accent" : "warning",
+      body: t(
+        "tpl_fcl_t2_body",
+        "Confirmed FCL Tier 2 (Illicit / Substance Content): {Mod} features controlled-substance or contraband mechanics isolated from unrated public {Nexus} listings. Local {Vault} management remains permitted."
+      ),
+    },
+    {
+      id: "fcl_confirm_t3",
+      label: t("tpl_fcl_t3_violence_label", "Confirm T3 Violence — {Mason} Notice"),
+      icon: t("icon_local_fire_department", "local_fire_department"),
+      tone: targetTier === 3 ? "accent" : "danger",
+      body: t(
+        "tpl_fcl_t3_violence_body",
+        "Confirmed FCL Tier 3 (Extreme Violence): {Mod} contains graphic gore or lethal violence isolated from public {Nexus} and shared {Blueprints}. Local {Vault} management remains permitted."
       ),
     },
     {
       id: "fcl_confirm_t4",
-      label: t("tpl_fcl_t4_label", "Confirm T4 Substance — {Mason} Notice"),
-      icon: t("icon_medication", "medication"),
-      tone: targetTier === 4 ? "accent" : "warning",
-      body: t(
-        "tpl_fcl_t4_body",
-        "Confirmed FCL Tier 4 (Illicit / Substance Content): {Mod} features controlled-substance or contraband mechanics isolated from unrated public {Nexus} listings. Local {Vault} management remains permitted."
-      ),
-    },
-    {
-      id: "fcl_confirm_t5",
-      label: t("tpl_fcl_t5_label", "Confirm T5 Violence — {Mason} Notice"),
-      icon: t("icon_local_fire_department", "local_fire_department"),
-      tone: targetTier === 5 ? "accent" : "danger",
-      body: t(
-        "tpl_fcl_t5_body",
-        "Confirmed FCL Tier 5 (Extreme Violence): {Mod} contains graphic gore or lethal violence isolated from public {Nexus} and shared {Blueprints}. Local {Vault} management remains permitted."
-      ),
-    },
-    {
-      id: "fcl_confirm_t6",
-      label: t("tpl_fcl_t6_label", "Confirm T6 Taboo — Public Delist"),
+      label: t("tpl_fcl_t4_taboo_label", "Confirm T4 Taboo — Public Delist"),
       icon: t("icon_block", "block"),
-      tone: targetTier === 6 ? "accent" : "danger",
+      tone: targetTier === 4 ? "accent" : "danger",
       body: t(
-        "tpl_fcl_t6_body",
-        "Confirmed FCL Tier 6 (Taboo / Prohibited Content): Delisted from all public {Nexus} catalogs and shared {Blueprints} under workspace FCL policy."
+        "tpl_fcl_t4_taboo_body",
+        "Confirmed FCL Tier 4 (Taboo / Prohibited Content): Delisted from all public {Nexus} catalogs and shared {Blueprints} under workspace FCL policy."
       ),
     },
     {
@@ -322,7 +322,7 @@ export function getKeeperInfractionResolutionTemplates(
       tone: "success",
       body: t(
         "tpl_inf_res_36h_body",
-        "Confirmed Spoke staff completed human audit following Keepers Core Hour-36 duplicate-hash auto-purge under 47 U.S.C. § 223a. All matching SHA-256 copies remain suppressed at Tier 2."
+        "Confirmed Spoke staff completed human audit following Keepers Core Hour-36 duplicate-hash auto-purge under 47 U.S.C. § 223a. All matching SHA-256 copies remain suppressed at Tier 6."
       ),
     },
   ];

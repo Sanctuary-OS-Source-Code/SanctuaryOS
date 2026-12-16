@@ -19,6 +19,8 @@ import { getSpokeServerGoalStatus, SpokeCostBreakdown } from "../utils/supporter
 
 import { dollarsToCents, centsToDollarInput } from "./wayfinder/wayfinderPanelHelpers";
 import { LockedCycleLedgerSection } from "./wayfinder/LockedCycleLedgerSection";
+import { openSanctuaryCodex } from "./SanctuaryCodexSidePanel";
+import { SpokeDatabaseHealthCard } from "../components/SpokeDatabaseHealthCard";
 export { KeeperReleasePipelineSidePanel } from "./wayfinder/KeeperReleasePipelineSidePanel";
 
 export function ServerHealthSidePanel({
@@ -402,10 +404,16 @@ export function ServerHealthSidePanel({
                           <span className="text-xs font-black text-[var(--text)] truncate">
                             {spoke.name || spoke.schema_id}
                           </span>
-                          <span className="text-[10px] font-mono text-[var(--subtext)] opacity-60 truncate">
+                          <span className="text-[10px] no-text-case font-mono text-[var(--subtext)] opacity-60 truncate">
                             {spoke.schema_id} •{" "}
-                            {spoke.supabase_url ||
-                              RESOLVED_SANCTUARY_CONFIG.supabaseUrl}
+                            {String(
+                              spoke.supabase_url ||
+                                RESOLVED_SANCTUARY_CONFIG.supabaseUrl ||
+                                ""
+                            )
+                              .replace(/^https?:\/\//i, "")
+                              .replace(/\/+$/, "")
+                              .toLowerCase()}
                           </span>
                         </div>
                       </div>
@@ -437,22 +445,39 @@ export function ServerHealthSidePanel({
     );
   }
 
+  const compactSpokeHost = String(uplinkUrl || activeWs?.supabase_url || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+
   return (
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
       title={t("wf_health_title", "Server Health & Uplink")}
-      subtitle={t(
-        "wf_health_subtitle",
-        "Spoke Node Diagnostics & Sovereignty"
-      )}
+      subtitle={
+        activeWs?.name ||
+        t("wf_health_subtitle", "Spoke Node Diagnostics & Sovereignty")
+      }
       icon={t("icon_settings_ethernet", "settings_ethernet")}
       iconColorClass="text-[var(--accent)]"
       widthClass="w-[90vw] md:w-[680px]"
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
+            icon={t("icon_menu_book", "menu_book")}
+            tooltip={t("codex_panel_title", "Guides & Legal")}
+            onClick={() => openSanctuaryCodex({ domain: "guides", doc: "forking" })}
+          />
+          <PanelHeaderButton
+            icon={t("icon_content_copy", "content_copy")}
+            tooltip={t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
+            onClick={handleCopyUplinkBundle}
+          />
+          <PanelHeaderButton
             icon={t("icon_sync_lock", "sync_lock")}
+            variant="accent"
             tooltip={t(
               "wf_uplink_btn_update_keys",
               "Update Active Uplink Keys"
@@ -465,27 +490,47 @@ export function ServerHealthSidePanel({
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
         <SidePanelHeroCard
-          icon={t("icon_memory", "memory")}
+          icon={t("icon_router", "router")}
           overline={t("wf_core_node", "Core Node Status")}
           title={
             stats?.networkStatus === "ONLINE"
               ? t("wf_stat_server_nominal", "ONLINE")
               : t("wf_stat_server_degraded", "DEGRADED")
           }
-          description={t(
-            "wf_health_subtitle",
-            "Spoke Node Diagnostics & Sovereignty"
-          )}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span>
+                {t(
+                  "wf_health_subtitle",
+                  "Spoke Node Diagnostics & Sovereignty"
+                )}
+              </span>
+              {compactSpokeHost && (
+                <>
+                  <span className="opacity-50">•</span>
+                  <span className="no-text-case font-mono text-[var(--text)] opacity-90">
+                    {compactSpokeHost}
+                  </span>
+                </>
+              )}
+            </span>
+          }
           badge={activeWs?.schema_id || activeWorkspaceId || "SPOKE"}
+          badgeIcon={t("icon_check_circle", "check_circle")}
           variant={stats?.networkStatus === "ONLINE" ? "success" : "warning"}
         >
-          <div className="grid grid-cols-2 gap-3 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 w-full">
             <StatBox
               label={t("wf_uplink_schema_label", "Active Schema ID")}
               value={activeWs?.schema_id || activeWorkspaceId || "--"}
-              icon={t("icon_schema", "schema")}
+              icon={t("icon_fingerprint", "fingerprint")}
               iconColorClass="text-[var(--accent)]"
-              colorClass="text-[var(--accent)]"
+            />
+            <StatBox
+              label={t("wf_db_sync", "Database Uplink")}
+              value={t("auto_synchronized", "SYNCHRONIZED")}
+              icon={t("icon_cloud_done", "cloud_done")}
+              iconColorClass="text-[var(--success)]"
             />
             <StatBox
               label={t("wf_latency", "Latency")}
@@ -496,40 +541,21 @@ export function ServerHealthSidePanel({
           </div>
         </SidePanelHeroCard>
 
-        <UniversalGroup
-          title={t("wf_uplink_node_telemetry", "Spoke Node Telemetry")}
-          icon={t("icon_router", "router")}
-        >
-          <div className="flex flex-col gap-3 w-full">
-            <div className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1">
-              <span className="text-[9px] uppercase tracking-widest font-black text-[var(--subtext)] opacity-60">
-                {t("wf_uplink_endpoint_label", "Spoke Endpoint")}
-              </span>
-              <span className="text-xs font-mono font-bold text-[var(--text)] break-all">
-                {activeWs?.supabase_url || "--"}
-              </span>
-            </div>
-            <div className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between">
-              <span className="text-[9px] uppercase tracking-widest font-black text-[var(--subtext)] opacity-60">
-                {t("wf_db_sync", "Database Uplink")}
-              </span>
-              <span className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--success)]">
-                  {t("icon_check_circle", "check_circle")}
-                </span>
-                <span>{t("auto_synchronized", "SYNCHRONIZED")}</span>
-              </span>
-            </div>
-          </div>
-        </UniversalGroup>
+        <SpokeDatabaseHealthCard
+          gameId={String(activeWs?.game_id || activeWs?.id || activeWorkspaceId || "")}
+          supabaseUrl={uplinkUrl || activeWs?.supabase_url || ""}
+          supabaseAnonKey={uplinkAnonKey || activeWs?.supabase_anon_key || ""}
+          spokeGatewayToken={uplinkServiceKey}
+          autoRunOnMount={true}
+        />
 
         <UniversalGroup
           title={t("spoke_launch_stage_group", "Community Launch Stage & Visibility")}
           icon={t("icon_rocket_launch", "rocket_launch")}
-          headerActions={
+          headerAction={
             <span className={VAULT_CHIP_CLASS}>
               <span
-                className={`material-symbols-rounded !text-[12px] ${
+                className={`material-symbols-outlined !text-[12px] ${
                   launchStage === "staff_testing"
                     ? "text-[var(--warning)]"
                     : "text-[var(--success)]"
@@ -567,16 +593,12 @@ export function ServerHealthSidePanel({
                   label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
                   icon: t("icon_science", "science"),
                   textClass: "text-[var(--warning)]",
-                  activeClasses:
-                    "border-[color-mix(in_srgb,var(--warning)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--text)]",
                 },
                 {
                   id: "live",
                   label: t("launch_stage_live_short", "Live Public Spoke"),
                   icon: t("icon_public", "public"),
                   textClass: "text-[var(--success)]",
-                  activeClasses:
-                    "border-[color-mix(in_srgb,var(--success)_60%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] shadow-[0_0_18px_-6px_color-mix(in_srgb,var(--success)_40%,transparent)] text-[var(--text)]",
                 },
               ] as const).map((opt) => {
                 const isSelected = pendingLaunchStage === opt.id;
@@ -588,10 +610,10 @@ export function ServerHealthSidePanel({
                     aria-checked={isSelected}
                     disabled={updatingLaunchStage}
                     onClick={() => setPendingLaunchStage(opt.id)}
-                    className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 ${
+                    className={`rounded-xl px-4 py-3 glass-surface border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 ${
                       isSelected
-                        ? opt.activeClasses
-                        : "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-60 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)]"
+                        ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] text-[var(--text)]"
+                        : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-65 hover:opacity-95 hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)] text-[var(--subtext)]"
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
@@ -656,25 +678,125 @@ export function ServerHealthSidePanel({
         </UniversalGroup>
 
         <UniversalGroup
+          title={t("wf_spoke_url_creds_group", "Spoke URL & Credentials")}
+          icon={t("icon_dns", "dns")}
+        >
+          <div className="flex flex-col gap-3 w-full">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
+                {t("ui_supabase_url", "Supabase Project URL")}
+              </label>
+              <input
+                type="text"
+                value={uplinkUrl}
+                onChange={(e) => setUplinkUrl(e.target.value)}
+                placeholder={t("ui_supabase_url", "Supabase Project URL")}
+                className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
+                {t("ui_supabase_key", "Supabase Anon Key")}
+              </label>
+              <input
+                type="text"
+                value={uplinkAnonKey}
+                onChange={(e) => setUplinkAnonKey(e.target.value)}
+                placeholder={t("ui_supabase_key", "Supabase Anon Key")}
+                className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
+                {t("spoke_gateway_token_label", "Spoke Gateway Token")}
+              </label>
+              <input
+                type="password"
+                value={uplinkServiceKey}
+                onChange={(e) => setUplinkServiceKey(e.target.value)}
+                placeholder={t(
+                  "spoke_gateway_token_ph",
+                  "spk_gw_... (scoped HMAC token, or leave blank to keep sealed credential)"
+                )}
+                className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs no-text-case font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <ActionButton
+              variant="glass"
+              icon={t("icon_sync_lock", "sync_lock")}
+              onClick={handleUpdateKeys}
+              disabled={updatingKeys || !uplinkServiceKey.trim()}
+              className="w-full justify-center !py-2.5"
+            >
+              {t("wf_uplink_btn_update_keys", "Update Active Uplink Keys")}
+            </ActionButton>
+          </div>
+        </UniversalGroup>
+
+        <UniversalGroup
           title={t(
             "wf_uplink_key_rotation_title",
             "Uplink Handshake & Key Rotation"
           )}
           icon={t("icon_vpn_key", "vpn_key")}
-          headerActions={
-            <ActionButton
-              variant="glass"
-              icon={t("icon_content_copy", "content_copy")}
-              onClick={handleCopyUplinkBundle}
-              className="!px-3 !py-1.5"
-            >
-              {t("spoke_copy_uplink_bundle", "Copy Uplink Bundle")}
-            </ActionButton>
-          }
         >
           <div className="flex flex-col gap-3 w-full">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    !credentialStatus?.has_credential
+                      ? "text-[var(--danger)]"
+                      : credentialStatus?.credential_kind !== "spoke_gateway"
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--success)]"
+                  }`}
+                >
+                  {credentialStatus?.has_credential
+                    ? t("icon_encrypted", "encrypted")
+                    : t("icon_warning", "warning")}
+                </span>
+                <span
+                  className={
+                    !credentialStatus?.has_credential
+                      ? "text-[var(--danger)]"
+                      : credentialStatus?.credential_kind !== "spoke_gateway"
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--success)]"
+                  }
+                >
+                  {credentialStatus?.has_credential
+                    ? credentialStatus.credential_kind === "spoke_gateway"
+                      ? t("spoke_cred_vault_sealed", "Envelope + Vault Sealed")
+                      : t("spoke_cred_legacy_sealed", "Legacy Key Sealed")
+                    : t("spoke_cred_missing", "No Uplink Token Sealed")}
+                  {credentialStatus?.key_fingerprint ? (
+                    <span className="no-text-case font-mono opacity-80 ml-1">
+                      ({credentialStatus.key_fingerprint})
+                    </span>
+                  ) : null}
+                </span>
+              </span>
+              {credentialStatus?.has_credential && (
+                <ActionButton
+                  variant="glass"
+                  icon={
+                    rotatingToken
+                      ? t("icon_sync", "sync")
+                      : t("icon_autorenew", "autorenew")
+                  }
+                  onClick={handleRotateGatewayToken}
+                  disabled={rotatingToken}
+                  className="!px-3 !py-1.5"
+                >
+                  {rotatingToken
+                    ? t("spoke_rotating_token", "Rotating Token...")
+                    : t("spoke_btn_rotate_token", "Rotate Gateway Token")}
+                </ActionButton>
+              )}
+            </div>
             <div className="flex items-center justify-between gap-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-2">
-              <code className="text-[11px] font-mono font-bold text-[var(--accent)] break-all select-all">
+              <code className="text-[11px] no-text-case font-mono font-bold text-[var(--accent)] break-all select-all">
                 {"SELECT public.mint_spoke_gateway_token();"}
               </code>
               <ActionButton
@@ -694,101 +816,6 @@ export function ServerHealthSidePanel({
                 {t("spoke_btn_copy_mint_sql", "Copy SQL")}
               </ActionButton>
             </div>
-            {credentialStatus && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  className={`${VAULT_CHIP_CLASS} ${!credentialStatus.has_credential
-                    ? "!text-[var(--danger)] !border-[var(--danger)]/30"
-                    : credentialStatus.credential_kind !== "spoke_gateway"
-                      ? "!text-[var(--warning)] !border-[var(--warning)]/30"
-                      : "!text-[var(--success)] !border-[var(--success)]/30"
-                    }`}
-                >
-                  <span className="material-symbols-outlined !text-[12px]">
-                    {credentialStatus.has_credential
-                      ? t("icon_encrypted", "encrypted")
-                      : t("icon_warning", "warning")}
-                  </span>
-                  <span>
-                    {credentialStatus.has_credential
-                      ? credentialStatus.credential_kind === "spoke_gateway"
-                        ? t("spoke_cred_vault_sealed", "Envelope + Vault Sealed")
-                        : t("spoke_cred_legacy_sealed", "Legacy Key Sealed")
-                      : t("spoke_cred_missing", "No Uplink Token Sealed")}
-                  </span>
-                  {credentialStatus.key_fingerprint && (
-                    <span className="font-mono opacity-80">
-                      ({credentialStatus.key_fingerprint})
-                    </span>
-                  )}
-                </div>
-                {credentialStatus.has_credential && (
-                  <ActionButton
-                    variant="glass"
-                    icon={
-                      rotatingToken
-                        ? t("icon_sync", "sync")
-                        : t("icon_autorenew", "autorenew")
-                    }
-                    onClick={handleRotateGatewayToken}
-                    disabled={rotatingToken}
-                    className="!px-3 !py-1.5"
-                  >
-                    {rotatingToken
-                      ? t("spoke_rotating_token", "Rotating Token...")
-                      : t("spoke_btn_rotate_token", "Rotate Gateway Token")}
-                  </ActionButton>
-                )}
-              </div>
-            )}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
-                {t("ui_supabase_url", "Supabase Project URL")}
-              </label>
-              <input
-                type="text"
-                value={uplinkUrl}
-                onChange={(e) => setUplinkUrl(e.target.value)}
-                placeholder={t("ui_supabase_url", "Supabase Project URL")}
-                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
-                {t("ui_supabase_key", "Supabase Anon Key")}
-              </label>
-              <input
-                type="text"
-                value={uplinkAnonKey}
-                onChange={(e) => setUplinkAnonKey(e.target.value)}
-                placeholder={t("ui_supabase_key", "Supabase Anon Key")}
-                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 ml-1">
-                {t("spoke_gateway_token_label", "Spoke Gateway Token")}
-              </label>
-              <input
-                type="password"
-                value={uplinkServiceKey}
-                onChange={(e) => setUplinkServiceKey(e.target.value)}
-                placeholder={t(
-                  "spoke_gateway_token_ph",
-                  "spk_gw_... (scoped HMAC token, or leave blank to keep sealed credential)"
-                )}
-                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <ActionButton
-              variant="glass"
-              icon={t("icon_sync_lock", "sync_lock")}
-              onClick={handleUpdateKeys}
-              disabled={updatingKeys || !uplinkServiceKey.trim()}
-              className="w-full justify-center !py-3 mt-1"
-            >
-              {t("wf_uplink_btn_update_keys", "Update Active Uplink Keys")}
-            </ActionButton>
           </div>
         </UniversalGroup>
       </div>

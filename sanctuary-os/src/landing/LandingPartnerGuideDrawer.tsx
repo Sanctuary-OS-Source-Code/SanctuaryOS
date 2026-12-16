@@ -180,7 +180,7 @@ export function LandingPartnerGuideDrawer({
             ),
             desc: t(
               'landing_partners_connect_p1',
-              'Once your Partner Spoke application is approved by Keepers Core, open Wayfinder Operations -> Spoke Control -> Spoke Setup & Maintenance to copy your secret-free SANCTUARY-UPLINK:// bundle (Project URL + Anon Key) and submit your one-time Spoke Gateway Token (spk_gw_... from SELECT public.mint_spoke_gateway_token();) to seal inside the Split-Custody Hub Vault.'
+              'Once your Partner Spoke application is approved by Keepers Core, click Direct Connect Spoke right on the Partner Spokes page (or inside My Platform Tickets) to paste your Project URL, Publishable/Anon Key, and one-time spk_gw_... Gateway Token directly into the Split-Custody Hub Vault.'
             ),
           },
           {

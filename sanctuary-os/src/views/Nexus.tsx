@@ -68,25 +68,40 @@ interface NexusProps {
   syncBlueprintByCode?: (code: string) => void;
 }
 
+let cachedCleanModSchemaRef: any = undefined;
+let cachedCleanModExtRegex: RegExp = /$^/;
+const cleanModNameCache = new Map<string, { name: string; ext: string }>();
+
 const cleanModName = (raw: string) => {
   if (!raw) return { name: "Unknown Mod", ext: "UNKNOWN" };
+  const activeSchema = useStore.getState().activeGameSchema;
+  if (activeSchema !== cachedCleanModSchemaRef) {
+    cachedCleanModSchemaRef = activeSchema;
+    cachedCleanModExtRegex = getExtensionRegex(activeSchema);
+    cleanModNameCache.clear();
+  }
+  const hit = cleanModNameCache.get(raw);
+  if (hit) return hit;
+
   const parts = raw.split(/[/\\]/);
   const filename = parts[parts.length - 1];
   let ext = "PACKAGE";
   let name = filename;
-  const activeSchema = useStore.getState().activeGameSchema;
-  const extRegex = getExtensionRegex(activeSchema);
-  if (getFileLabel(filename, activeSchema) === "SCRIPT") {
+  const label = getFileLabel(filename, activeSchema);
+  if (label === "SCRIPT") {
     ext = "SCRIPT";
-    name = filename.replace(extRegex, "").replace(/\.[^.]+$/, "");
-  } else if (getFileLabel(filename, activeSchema) === "PACKAGE") {
-    name = filename.replace(extRegex, "").replace(/\.[^.]+$/, "");
+    name = filename.replace(cachedCleanModExtRegex, "").replace(/\.[^.]+$/, "");
+  } else if (label === "PACKAGE") {
+    name = filename.replace(cachedCleanModExtRegex, "").replace(/\.[^.]+$/, "");
   } else if (filename.includes('.')) {
     const splitExt = filename.split('.');
     ext = splitExt[splitExt.length - 1].toUpperCase();
     name = splitExt.slice(0, -1).join('.');
   }
-  return { name: name.replace(/_/g, ' '), ext };
+  const computed = { name: name.replace(/_/g, ' '), ext };
+  if (cleanModNameCache.size > 12000) cleanModNameCache.clear();
+  cleanModNameCache.set(raw, computed);
+  return computed;
 };
 
 export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, onOpenDossier, syncBlueprintByCode }: NexusProps) {
@@ -163,6 +178,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   const [loadingMods, setLoadingMods] = useState(false);
   const [loadingAssets, setLoadingAssets] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredModSearch = React.useDeferredValue(searchQuery);
   const [currentPage, setCurrentPage] = useState(1);
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
   const [sortBy, setSortBy] = useState<string>("newest");
@@ -185,6 +201,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   });
 
   const [assetSearchQuery, setAssetSearchQuery] = useState(marketSearchQuery);
+  const deferredAssetSearch = React.useDeferredValue(assetSearchQuery);
   const [assetSortBy, setAssetSortBy] = useState("newest");
   const [languageFilter, setLanguageFilter] = useState("all");
   const [lexiconTypeFilter, setLexiconTypeFilter] = useState("all");
@@ -1306,8 +1323,8 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       }
 
       const masonName = Array.isArray(mod.masons) ? mod.masons[0]?.name : mod.masons?.name;
-      const searchText = searchQuery.toLowerCase();
-      const matchesSearch = !searchQuery ||
+      const searchText = deferredModSearch.toLowerCase();
+      const matchesSearch = !deferredModSearch ||
         (mod.name || "").toLowerCase().includes(searchText) ||
         (mod.master_author || "").toLowerCase().includes(searchText) ||
         (masonName || "").toLowerCase().includes(searchText) ||
@@ -1363,7 +1380,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           return 0;
       }
     });
-  }, [results, ownedHashesSet, hideInstalled, hidePaid, hideEarlyAccess, hideMissingDLC, ownedDLC, maskedDLC, searchQuery, categoryFilter, selectedGameVersion, dlcFilter, sortBy, t]);
+  }, [results, ownedHashesSet, hideInstalled, hidePaid, hideEarlyAccess, hideMissingDLC, ownedDLC, maskedDLC, deferredModSearch, categoryFilter, selectedGameVersion, dlcFilter, sortBy, t]);
 
   const totalPages = Math.max(1, Math.ceil(filteredResults.length / itemsPerPage));
   const paginatedResults = useMemo(() => filteredResults.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage), [filteredResults, currentPage, itemsPerPage]);
@@ -1371,8 +1388,8 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   const filteredAssetResults = useMemo(() => {
     let currentResults = assetResultsMap[marketTab] || [];
     let filtered = currentResults.filter((asset: any) => {
-      const search = assetSearchQuery.toLowerCase();
-      const matchesSearch = !assetSearchQuery ||
+      const search = (deferredAssetSearch || "").toLowerCase();
+      const matchesSearch = !deferredAssetSearch ||
         (asset.name || "").toLowerCase().includes(search) ||
         (asset.author || "").toLowerCase().includes(search) ||
         (asset.description || "").toLowerCase().includes(search);
@@ -1452,7 +1469,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           return 0;
       }
     });
-  }, [assetResultsMap, assetSearchQuery, marketTab, hidePaid, hideEarlyAccess, hideMissingDLC, hideInstalled, playSets, ownedDLC, maskedDLC, languageFilter, lexiconTypeFilter, themeModeFilter, assetSortBy, isOutdated, selectedGameVersion]);
+  }, [assetResultsMap, deferredAssetSearch, marketTab, hidePaid, hideEarlyAccess, hideMissingDLC, hideInstalled, playSets, ownedDLC, maskedDLC, languageFilter, lexiconTypeFilter, themeModeFilter, assetSortBy, isOutdated, selectedGameVersion]);
 
   const assetTotalPages = Math.max(1, Math.ceil(filteredAssetResults.length / itemsPerPage));
   const assetPaginatedResults = useMemo(() => filteredAssetResults.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage), [filteredAssetResults, currentPage, itemsPerPage]);
@@ -1771,6 +1788,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           loadingHome={loadingHome}
           totalPages={totalPages}
           paginatedResults={paginatedResults}
+          allModResults={filteredResults}
           handleNexusModContextMenu={handleNexusModContextMenu}
           handleNexusAssetContextMenu={handleNexusAssetContextMenu}
         />
@@ -1810,6 +1828,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           importTemplate={importTemplate}
           assetTotalPages={assetTotalPages}
           assetPaginatedResults={assetPaginatedResults}
+          allAssetResults={filteredAssetResults}
           handleNexusAssetContextMenu={handleNexusAssetContextMenu}
         />
       </div>

@@ -7,6 +7,7 @@ export default function MasonProfileHeader({
   isFollowing,
   isVerifiedSupporter,
   onOpenSupportModal,
+  onClaimMasonProfile,
   masonAlerts,
   toggleFollow,
   toggleMasonAlert,
@@ -66,13 +67,22 @@ export default function MasonProfileHeader({
               {mason.name}
             </h1>
 
-            {mason.is_verified && (
+            {mason.is_verified ? (
               <div className="relative flex items-center justify-center shrink-0">
                 <HoverTooltip title={t("verified", "Verified")} noIcon={true} />
                 <span className="material-symbols-outlined text-emerald-400 !text-[18px]">
                   {t("icon_verified_user", "verified_user")}
                 </span>
               </div>
+            ) : (
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_link_off", "link_off")}
+                </span>
+                <span className="text-[var(--warning)]">
+                  {t("unlinked", "Unlinked")}
+                </span>
+              </span>
             )}
 
             <span className={VAULT_CHIP_CLASS}>
@@ -229,6 +239,25 @@ export default function MasonProfileHeader({
                     ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
                     : t("supporter_btn_support_creator", "Support")}
                 </span>
+              </button>
+            )}
+
+            {onClaimMasonProfile && (
+              <button
+                type="button"
+                onClick={onClaimMasonProfile}
+                className="relative h-full px-3.5 rounded-none text-[var(--warning)] opacity-90 hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] flex items-center justify-center gap-2 text-[11px] font-black capitalize tracking-wider transition-colors cursor-pointer shrink-0"
+              >
+                <HoverTooltip
+                  title={t("mason_claim_profile_btn", "Claim {Mason} Profile")}
+                  subtitle={t("mason_apply_quicklink_sub", "Zero-PII Creator Verification")}
+                  icon={t("icon_verified_user", "verified_user")}
+                  delay={120}
+                />
+                <span className="material-symbols-outlined !text-[18px]">
+                  {t("icon_verified_user", "verified_user")}
+                </span>
+                <span>{t("mason_claim_short", "Claim")}</span>
               </button>
             )}
 

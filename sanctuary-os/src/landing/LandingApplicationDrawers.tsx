@@ -27,6 +27,8 @@ import {
   LegalDocVersionInfoBlock,
 } from '../components/release-notes/ReleaseMarkdownViewer';
 import { cleanPostBodyForViewer } from '../components/release-notes/releaseMarkdownParser';
+import { getFullSpokeBootstrapSql } from '../utils/spokeHealthClient';
+import { useStore } from '../store';
 
 interface LandingApplicationDrawersProps {
   // Partner Spoke Application Drawer
@@ -59,6 +61,10 @@ interface LandingApplicationDrawersProps {
   setPartnerTeamSize: (v: string) => void;
   partnerInfraReadiness: string;
   setPartnerInfraReadiness: (v: string) => void;
+  partnerSupabaseUrl?: string;
+  setPartnerSupabaseUrl?: (v: string) => void;
+  partnerSupabaseAnonKey?: string;
+  setPartnerSupabaseAnonKey?: (v: string) => void;
   partnerVision: string;
   setPartnerVision: (v: string) => void;
   activePartnerStep: number;
@@ -147,6 +153,10 @@ export function LandingApplicationDrawers({
   setPartnerTeamSize,
   partnerInfraReadiness,
   setPartnerInfraReadiness,
+  partnerSupabaseUrl = '',
+  setPartnerSupabaseUrl,
+  partnerSupabaseAnonKey = '',
+  setPartnerSupabaseAnonKey,
   partnerVision,
   setPartnerVision,
   activePartnerStep: _activePartnerStep,
@@ -878,6 +888,53 @@ export function LandingApplicationDrawers({
                 className="min-h-[160px] sm:min-h-[180px]"
               />
             </div>
+          </UniversalGroup>
+
+          <UniversalGroup
+            title={t(
+              'landing_partner_prestage_group_title',
+              'Optional • Pre-Stage Direct Connect Coordinates'
+            )}
+            icon={t('icon_hub', 'hub')}
+          >
+            <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 no-text-case">
+              {t(
+                'landing_partner_prestage_desc',
+                'Already created your Supabase project? Pre-fill your public Project URL and Publishable/Anon Key here so 1-click Direct Connect is ready immediately upon Keeper approval. Never paste secret keys or spk_gw_... tokens until the encrypted Direct Connect Vault step.'
+              )}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <UniversalInput
+                label={t('ui_supabase_url', 'Supabase Project URL')}
+                value={partnerSupabaseUrl}
+                onChange={(v) => setPartnerSupabaseUrl?.(v)}
+                placeholder={t('ui_supabase_url', 'https://xyz.supabase.co')}
+              />
+              <UniversalInput
+                label={t('ui_supabase_key', 'Supabase Publishable / Anon Key')}
+                value={partnerSupabaseAnonKey}
+                onChange={(v) => setPartnerSupabaseAnonKey?.(v)}
+                placeholder={t('ui_supabase_key', 'sb_publishable_... or eyJ...')}
+              />
+            </div>
+            <ActionButton
+              variant="glass"
+              icon={t('icon_content_copy', 'content_copy')}
+              label={t('spoke_btn_copy_bootstrap_sql', 'Copy Full schema.sql Bootstrap')}
+              onClick={() => {
+                navigator.clipboard.writeText(getFullSpokeBootstrapSql());
+                useStore
+                  .getState()
+                  .pushStatus(
+                    t(
+                      'spoke_bootstrap_sql_copied_toast',
+                      'Full Spoke schema.sql bootstrap script copied to clipboard.'
+                    ),
+                    'success'
+                  );
+              }}
+              className="w-full justify-center"
+            />
           </UniversalGroup>
 
           <ActionButton

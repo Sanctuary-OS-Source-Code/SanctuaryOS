@@ -208,7 +208,7 @@ export function StaticPollingGuideSidePanel({
       title: t("edge_guide_step1_title", "Stage Your {Mod} in the Sandbox"),
       desc: t(
         "edge_guide_step1_desc",
-        "Drop your {mod} binaries, scripts, and optional .cfg/.ini/.json/.toml files into Dev/Sandbox (or click Import in the {Mason} Workshop). Open the {mod} card and configure its Details & Versions (Name, {Mason} Version, Compliance Tier 0 or FCL 3–6, Game Versions), Files & Folders (Twin scripts, Add-on modules, Folder Structure), and Rules & Upload (Required Add-Ons / DLC, Dependencies, and Severity 3–4 Conflicts)."
+        "Drop your {mod} binaries, scripts, and optional .cfg/.ini/.json/.toml files into Dev/Sandbox (or click Import in the {Mason} Workshop). Open the {mod} card and configure its Details & Versions (Name, {Mason} Version, Compliance Tier 0 or FCL 1–4, Game Versions), Files & Folders (Twin scripts, Add-on modules, Folder Structure), and Rules & Upload (Required Add-Ons / DLC, Dependencies, and Severity 3–4 Conflicts)."
       ),
       accentClass: "text-[var(--accent)] border-[color-mix(in_srgb,var(--accent)_35%,transparent)]",
     },
@@ -363,12 +363,12 @@ export function StaticPollingGuideSidePanel({
           icon={t("icon_rocket_launch", "rocket_launch")}
           overline={t(
             "studio_static_section_title",
-            "Decentralized Static Edge Polling (FCL Tiers 3–6 & Independent {Mods})"
+            "Decentralized Static Edge Polling (FCL Tiers 1–4 & Independent {Mods})"
           )}
           title={t("edge_guide_hero_title", "One-Time Drag & Drop Forever")}
           description={t(
             "edge_guide_hero_sub",
-            "Make any FCL Tier 3–6 or independent {mod} behave like a synced {mod}—with automatic update alerts, DLC/dependency/conflict rules, multi-file family grouping, and in-place upgrades at $0 hosting cost."
+            "Make any FCL Tier 1–4 or independent {mod} behave like a synced {mod}—with automatic update alerts, DLC/dependency/conflict rules, multi-file family grouping, and in-place upgrades at $0 hosting cost."
           )}
           badge={t("studio_static_pill_zero_cost", "$0 Static Hosting")}
           badgeIcon={t("icon_savings", "savings")}
@@ -620,7 +620,7 @@ export function StaticPollingGuideSidePanel({
       title={t("edge_guide_title", "Static Polling & Lineage Guide")}
       subtitle={t(
         "edge_guide_subtitle",
-        "Step-by-step {Mason} walkthrough for FCL Tiers 3–6 & independent {mods}"
+        "Step-by-step {Mason} walkthrough for FCL Tiers 1–4 & independent {mods}"
       )}
       icon={t("icon_menu_book", "menu_book")}
       widthClass="w-[92vw] max-w-[980px]"

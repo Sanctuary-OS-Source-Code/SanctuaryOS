@@ -1493,6 +1493,46 @@ pub async fn deploy_playset_bulk(
             let _ = std::fs::remove_file(rw);
         }
 
+        // Offline Mod-to-Build Mapping: record active deployed artifacts against the current local RIP build fingerprint
+        if !vault_path.trim().is_empty()
+            && !live_root.as_os_str().is_empty()
+            && !ordered_deploy_entries.is_empty()
+        {
+            let docs_opt = (!docs_root.as_os_str().is_empty())
+                .then(|| docs_root.to_string_lossy().to_string());
+            if let Ok(rip) = crate::commands::game_info::inspect_local_game_build_rip_sync(
+                &live_root.to_string_lossy(),
+                docs_opt.as_deref(),
+                Some(&vault_path),
+                &game_schema,
+                None,
+            ) {
+                let update_in_flight = rip
+                    .pending_update
+                    .as_ref()
+                    .map_or(false, |u| u.update_pending);
+                if !update_in_flight {
+                    let mut stamp_keys: Vec<String> =
+                        Vec::with_capacity(ordered_deploy_entries.len() * 2);
+                    for entry in &ordered_deploy_entries {
+                        if !entry.rel_path.trim().is_empty() {
+                            stamp_keys.push(entry.rel_path.clone());
+                        }
+                        if !entry.file_name.trim().is_empty() {
+                            stamp_keys.push(entry.file_name.clone());
+                        }
+                    }
+                    let _ = crate::commands::game_info::stamp_local_mod_build_compat_sync(
+                        &vault_path,
+                        &stamp_keys,
+                        &rip.game_version,
+                        &rip.build_fingerprint,
+                        "deployed_clean",
+                    );
+                }
+            }
+        }
+
         Ok(count.to_string())
     })
     .await

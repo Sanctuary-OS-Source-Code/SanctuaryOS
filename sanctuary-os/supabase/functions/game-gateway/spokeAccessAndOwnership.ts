@@ -1,11 +1,9 @@
 /// <reference path="../deno.d.ts" />
 import {
   UUID_REGEX,
-  SUPABASE_URL_REGEX,
   detectCredentialKind,
   maskCredentialFingerprint,
   openSpokeEnvelope,
-  createSpokeClient,
 } from './cryptoEnvelope.ts'
 export {
   computeBlindScoutDedupTag,
@@ -236,6 +234,8 @@ export const CITIZEN_TABLES = new Set([
   'homestead_lab_logs',
   'malware_reports',
   'citizen_staging_queue',
+  'mason_applications',
+  'spoke_staff_applications',
 ]);
 
 export type CachedSpokeEntry = {
@@ -707,11 +707,11 @@ export async function enforceArchitectSubmissionCompliance(
     }
   } else if (cleanTable === 'mods') {
     const tier = Number(row.compliance_tier || 0);
-    if (!Number.isFinite(tier) || tier < 0 || tier > 5) {
+    if (!Number.isFinite(tier) || tier < 0 || tier > 4) {
       throw new Error('Forbidden: Invalid creator compliance tier.');
     }
-    if (tier >= 1 && tier <= 5) {
-      row.compliance_tier = Math.min(5, Math.max(2, Math.round(tier)));
+    if (tier >= 1 && tier <= 4) {
+      row.compliance_tier = Math.min(4, Math.max(1, Math.round(tier)));
       row.status = 'pending';
     }
   } else if (cleanTable === 'mod_versions') {

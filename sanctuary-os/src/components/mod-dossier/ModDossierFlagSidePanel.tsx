@@ -211,15 +211,15 @@ export function ModDossierFlagSidePanel({
   );
 
   const normalizedFclTier = useMemo(() => {
-    const num = Number(flagComplianceTier || 3);
-    if (num >= 3 && num <= 6) return num;
-    return 3;
+    const num = Number(flagComplianceTier || 1);
+    if (num >= 1 && num <= 4) return num;
+    return 1;
   }, [flagComplianceTier]);
 
   useEffect(() => {
     if (!isOpen) return;
-    if (flagComplianceTier < 3 || flagComplianceTier > 6) {
-      setFlagComplianceTier(3);
+    if (flagComplianceTier < 1 || flagComplianceTier > 4) {
+      setFlagComplianceTier(1);
     }
     setSelectedQuickChips([]);
   }, [isOpen]);
@@ -261,45 +261,45 @@ export function ModDossierFlagSidePanel({
   const fclCards = useMemo(
     () => [
       {
-        tier: 3,
-        badge: "T3",
+        tier: 1,
+        badge: "T1",
         icon: t("icon_18_up_rating", "18_up_rating"),
-        title: t("flag_fcl_t3_title", "Explicit / Mature"),
+        title: t("flag_fcl_t1_title", "Explicit / Mature"),
         desc: t(
-          "flag_fcl_t3_desc",
+          "flag_fcl_t1_desc",
           "Unlabeled 18+ nudity, adult animations, or mature romantic/intimate gameplay."
         ),
         colorClass: "text-[var(--warning)]",
       },
       {
-        tier: 4,
-        badge: "T4",
+        tier: 2,
+        badge: "T2",
         icon: t("icon_medication", "medication"),
-        title: t("flag_fcl_t4_title", "Illicit / Substance"),
+        title: t("flag_fcl_t2_title", "Illicit / Substance"),
         desc: t(
-          "flag_fcl_t4_desc",
+          "flag_fcl_t2_desc",
           "Unlabeled narcotics, illicit trafficking systems, or controlled-substance mechanics."
         ),
         colorClass: "text-[var(--warning)]",
       },
       {
-        tier: 5,
-        badge: "T5",
+        tier: 3,
+        badge: "T3",
         icon: t("icon_local_fire_department", "local_fire_department"),
-        title: t("flag_fcl_t5_title", "Extreme Violence"),
+        title: t("flag_fcl_t3_violence_title", "Extreme Violence"),
         desc: t(
-          "flag_fcl_t5_desc",
+          "flag_fcl_t3_violence_desc",
           "Graphic gore, dismemberment, or extreme lethal violence unsuitable for unrated catalogs."
         ),
         colorClass: "text-[var(--danger)]",
       },
       {
-        tier: 6,
-        badge: "T6",
+        tier: 4,
+        badge: "T4",
         icon: t("icon_block", "block"),
-        title: t("flag_fcl_t6_title", "Taboo / Prohibited"),
+        title: t("flag_fcl_t4_taboo_title", "Taboo / Prohibited"),
         desc: t(
-          "flag_fcl_t6_desc",
+          "flag_fcl_t4_taboo_desc",
           "Severe taboo or non-statutory prohibited themes excluded from public {Nexus} discovery."
         ),
         colorClass: "text-[var(--danger)]",
@@ -309,7 +309,7 @@ export function ModDossierFlagSidePanel({
   );
 
   const fclQuickChips = useMemo(() => {
-    if (normalizedFclTier === 3) {
+    if (normalizedFclTier === 1) {
       return [
         t("flag_chip_unlabeled_18", "Unlabeled 18+ textures or meshes"),
         t("flag_chip_adult_anim", "Explicit adult animations"),
@@ -317,14 +317,14 @@ export function ModDossierFlagSidePanel({
         t("flag_chip_missing_fcl_tag", "Published as Tier 0 without rating"),
       ];
     }
-    if (normalizedFclTier === 4) {
+    if (normalizedFclTier === 2) {
       return [
         t("flag_chip_substance_gameplay", "Controlled substance gameplay system"),
         t("flag_chip_illicit_trade", "Illicit dealing or contraband mechanics"),
         t("flag_chip_substance_props", "Unlabeled drug / paraphernalia assets"),
       ];
     }
-    if (normalizedFclTier === 5) {
+    if (normalizedFclTier === 3) {
       return [
         t("flag_chip_graphic_gore", "Graphic gore or dismemberment"),
         t("flag_chip_extreme_weapons", "Extreme lethal violence animations"),
@@ -423,26 +423,26 @@ export function ModDossierFlagSidePanel({
     () => [
       {
         id: "dmca_takedown" as const,
-        badge: "T1 • 17 U.S.C. § 512",
+        badge: "T5 • 17 U.S.C. § 512",
         icon: t("icon_copyright", "copyright"),
-        title: t("flag_legal_dmca_title", "DMCA Copyright Takedown (Tier 1)"),
+        title: t("flag_legal_dmca_title", "DMCA Copyright Takedown (Tier 5)"),
         desc: t(
           "flag_legal_dmca_desc",
-          "For copyright owners or authorized agents reporting stolen meshes, code, or assets. Triggers immediate Tier 1 soft-hide (48h Spoke SLA). Claimant legal identity is forwarded to the {Mason} upon validation; eligible for 10–14 business day § 512(g) counter-notice."
+          "For copyright owners or authorized agents reporting stolen meshes, code, or assets. Triggers immediate Tier 5 soft-hide (48h Spoke SLA). Claimant legal identity is forwarded to the {Mason} upon validation; eligible for 10–14 business day § 512(g) counter-notice."
         ),
         colorClass: "text-[var(--warning)]",
       },
       {
         id: "take_it_down_ncii" as const,
-        badge: "T2 • 47 U.S.C. § 223a",
+        badge: "T6 • 47 U.S.C. § 223a",
         icon: t("icon_policy", "policy"),
         title: t(
           "flag_legal_take_it_down_title",
-          "Federal TAKE IT DOWN Act — 48h NCII / AI Deepfake (Tier 2)"
+          "Federal TAKE IT DOWN Act — 48h NCII / AI Deepfake (Tier 6)"
         ),
         desc: t(
           "flag_legal_take_it_down_desc",
-          "For depicted individuals, parents/guardians, or representatives reporting authentic or AI-generated non-consensual intimate depictions. Triggers immediate Tier 2 soft-hide + duplicate SHA-256 hash scrub within 48 hours. Victim identity remains sealed."
+          "For depicted individuals, parents/guardians, or representatives reporting authentic or AI-generated non-consensual intimate depictions. Triggers immediate Tier 6 soft-hide + duplicate SHA-256 hash scrub within 48 hours. Victim identity remains sealed."
         ),
         colorClass: "text-[var(--danger)]",
       },
@@ -622,11 +622,11 @@ export function ModDossierFlagSidePanel({
             : legalDraft.subType === "take_it_down_ncii"
               ? t(
                   "take_it_down_spoke_relay_toast",
-                  "TAKE IT DOWN Act notice soft-hidden at Tier 2 across identical SHA-256 hashes and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA)."
+                  "TAKE IT DOWN Act notice soft-hidden at Tier 6 across identical SHA-256 hashes and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA)."
                 )
               : t(
                   "dmca_spoke_relay_toast",
-                  "Statutory DMCA notice soft-hidden at Tier 1 and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA)."
+                  "Statutory DMCA notice soft-hidden at Tier 5 and routed to Partner Spoke Wayfinder & Oversight queue (48h SLA)."
                 ),
           "success"
         );
@@ -671,7 +671,7 @@ export function ModDossierFlagSidePanel({
             title={resolvedTarget.title}
             description={t(
               "flag_wide_hero_desc",
-              "Choose a report pathway below: FCL Content Ratings (Tiers 3–6) route to Oversight Compliance as Pending; Metadata & Malware checks open guided corrections or alert Security Oversight; Statutory Legal Notices (Tiers 1, 2, and 7) launch sworn statutory workflows."
+              "Choose a report pathway below: FCL Content Ratings (Tiers 1–4) route to Oversight Compliance as Pending; Metadata & Malware checks open guided corrections or alert Security Oversight; Statutory Legal Notices (Tiers 5, 6, and 7) launch sworn statutory workflows."
             )}
             badge={currentComplianceMeta.value}
             badgeIcon={t("icon_shield", "shield")}
@@ -712,7 +712,7 @@ export function ModDossierFlagSidePanel({
               variant="filter"
               icon={t("icon_policy", "policy")}
               label={t("flag_tab_fcl", "Content Rating")}
-              value="T3–T6"
+              value="T1–T4"
               isActive={activeCategory === "fcl"}
               onClick={() => {
                 setActiveCategory("fcl");
@@ -734,7 +734,7 @@ export function ModDossierFlagSidePanel({
               variant="filter"
               icon={t("icon_gavel", "gavel")}
               label={t("flag_tab_legal", "Legal & Statutory")}
-              value="T1•T2•T7"
+              value="T5•T6•T7"
               isActive={activeCategory === "legal"}
               onClick={() => {
                 setActiveCategory("legal");
@@ -748,7 +748,7 @@ export function ModDossierFlagSidePanel({
               <UniversalGroup
                 title={t(
                   "flag_fcl_group_title",
-                  "Select FCL Content Classification (Tiers 3–6)"
+                  "Select FCL Content Classification (Tiers 1–4)"
                 )}
                 icon={t("icon_policy", "policy")}
               >
@@ -1032,7 +1032,7 @@ export function ModDossierFlagSidePanel({
             <UniversalGroup
               title={t(
                 "flag_legal_group_title",
-                "Sworn Statutory Legal & Child-Safety Filings (Tiers 1 • 2 • 7)"
+                "Sworn Statutory Legal & Child-Safety Filings (Tiers 5 • 6 • 7)"
               )}
               icon={t("icon_gavel", "gavel")}
             >
@@ -1110,11 +1110,11 @@ export function ModDossierFlagSidePanel({
                       : selectedLegalType === "take_it_down_ncii"
                         ? t(
                             "flag_open_take_it_down_btn",
-                            "Open Federal TAKE IT DOWN Act 48h Filing (Tier 2)"
+                            "Open Federal TAKE IT DOWN Act 48h Filing (Tier 6)"
                           )
                         : t(
                             "flag_open_dmca_btn",
-                            "Open Sworn DMCA Takedown Notice (Tier 1)"
+                            "Open Sworn DMCA Takedown Notice (Tier 5)"
                           )
                   }
                   onClick={() => openSwornStatutoryFlow(selectedLegalType)}

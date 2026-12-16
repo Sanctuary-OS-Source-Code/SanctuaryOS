@@ -91,7 +91,7 @@ Every Citizen inherits local creator tooling, backed by zero-knowledge auth, har
 
 ## Stage 8: Edge Pulse & Edge Direct Push (Static Hosting)
 
-Independent Masons and **FCL Compliance Tier 3–6** creators (or self-hosted Tier 0) can distribute live update alerts, Highlander slot rules, and multi-file suite grouping with zero server costs:
+Independent Masons and **FCL Compliance Tier 1–4** creators (or self-hosted Tier 0) can distribute live update alerts, Highlander slot rules, and multi-file suite grouping with zero server costs:
 
 - **Edge Pulse & 6-Provider Edge Direct Push:** Sanctuary's bounded concurrent Rust poller checks remote `.sanctuary.manifest.json` and multi-mod `catalog.json` endpoints with `ETag` / `304` caching, while creators can push releases in 1 click via **Edge Direct Push** to **GitHub Repo / Cloudflare Pages**, **GitHub Gist**, **GitLab / Codeberg**, **Neocities**, **Personal WebDAV / HTTP PUT**, or a **Local Synced Folder** with automatic `previous_hashes` lineage rollover.
 
@@ -146,7 +146,7 @@ Sanctuary OS enforces a strict separation between **Game Spoke Roles (`userRole`
 - **Verified Fast-Lane & Nexus Publishing:** Bypasses crowd Scout thresholds to submit verified Tier-0 mods, Lexicons, Chameleons (`<= 250 KB` WebP or external HTTPS URLs), and Workbench Templates directly to Architect review.
 - **Public Showcase & Creator Identity:** Manage your public Mason Profile, featured releases, **The Highlander Rule** Exclusive Slots, dependency trees, and multi-range game compatibility rules.
 - **Comm-Link Broadcasts & Support:** Publish rich Markdown release announcements and polling dispatches to followers, and submit creator diagnostic dossiers.
-- **0%-Cut Supporter Bridge & Edge Pulse:** Link Patreon, Ko-fi, or custom membership perks with **0% Sanctuary cut** (plus Zero-PII E2EE Multi-Rig perk sync), contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags directly in **Mason Workshop**, and ship FCL Tiers 3–6 or self-hosted Tier 0 creations cleanly via **Edge Pulse** static manifests.
+- **0%-Cut Supporter Bridge & Edge Pulse:** Link Patreon, Ko-fi, or custom membership perks with **0% Sanctuary cut** (plus Zero-PII E2EE Multi-Rig perk sync), contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags directly in **Mason Workshop**, and ship FCL Tiers 1–4 or self-hosted Tier 0 creations cleanly via **Edge Pulse** static manifests.
 
 ## Tier 3: Architect (Tier-0 Registry & Conflict Moderator)
 
@@ -154,12 +154,12 @@ Sanctuary OS enforces a strict separation between **Game Spoke Roles (`userRole`
 - **Strict Tier-0 Registry Curation:** Unlocks the **Architect Console** (strictly isolated to **Public Verified** Tier 0 `Stable`, unflagged records)—including 3-Tile Artifact Studio curation, suite/dependency trees, **The Highlander Rule** Exclusive Slots, and multi-range game version rules.
 - **Verified Mason & Scout Queue Triage:** Review `unverified` / `under_review` community submissions inside the **Verified Mason Queue** and **Scout Queue**, run deep **Check Hash** verification, and approve clean Tier-0 records.
 - **Conflict Matrix & Known Exception Rules:** Author global Severity 1–4 conflict directives, curate interactive **Workbench Templates**, and publish database-driven **Known Exception Rules** tied to **Crash Autopsy** failure diagnostics.
-- **Claimable Support Desk & Escalation:** Claim and resolve encrypted **Tier-0 Citizen Support** tickets (`Claimed` exclusive ownership) using **Ghost Scrubber** PII-scrubbed crash logs and Active Blueprint snapshots. Architects cannot issue bans or confirm Tier 1–8 classifications; any FCL Tier 3–6 or suspicious flag routes into **Oversight Command -> Compliance** as **`Pending`** and hides flagged public items until reviewed.
+- **Claimable Support Desk & Escalation:** Claim and resolve encrypted **Tier-0 Citizen Support** tickets (`Claimed` exclusive ownership) using **Ghost Scrubber** PII-scrubbed crash logs and Active Blueprint snapshots. Architects cannot issue bans or confirm Tier 1–8 classifications; any FCL Tier 1–4 or suspicious flag routes into **Oversight Command -> Compliance** as **`Pending`** and hides flagged public items until reviewed.
 
 ## Tier 4: Oversight (Spoke Security & System Administrator)
 
 - **Scope:** Active Game Spoke (`userRole = 'oversight'`). Protected by **Zero-Knowledge Seal**.
-- **Tier 1 DMCA, Tier 2 TAKE IT DOWN, FCL Tiers 3–6 & Pending Flag Confirmation:** Unlocks **Oversight Command** as the exclusive reviewer of forwarded **Tier 1 DMCA (`17 U.S.C. § 512`)** and **Tier 2 Federal TAKE IT DOWN (`47 U.S.C. § 223a` 48h NCII/Deepfake)** notices, zero-tip-off **Tier 7 Federal REPORT Act (`18 U.S.C. § 2258A`)** escalations, escalated **FCL Tiers 3–6** (**Public Scrubbed** / **Active Blueprint Support Lock**) entries & Linked Mason Compliance Appeals, sensitive reports, and **`Pending`** community flags (`has_pending_flag` auto-hides public entries until Oversight/Wayfinder confirms or dismisses).
+- **FCL Tiers 1–4, Tier 5 DMCA, Tier 6 TAKE IT DOWN & Pending Flag Confirmation:** Unlocks **Oversight Command** as the exclusive reviewer of escalated **FCL Tiers 1–4** (**Public Scrubbed** / **Active Blueprint Support Lock**) entries & Linked Mason Compliance Appeals, forwarded **Tier 5 DMCA (`17 U.S.C. § 512`)** and **Tier 6 Federal TAKE IT DOWN (`47 U.S.C. § 223a` 48h NCII/Deepfake)** notices, zero-tip-off **Tier 7 Federal REPORT Act (`18 U.S.C. § 2258A`)** escalations, sensitive reports, and **`Pending`** community flags (`has_pending_flag` auto-hides public entries until Oversight/Wayfinder confirms or dismisses).
 - **Bytecode Hound (Spoke Rules) & Zero-Choice Lockdown (`Tier 8 Malware`):** Author game-specific heuristic regex signatures (`heuristic_signatures`), blacklist **Tier 8 Malware** SHA-256 hashes under **Zero-Choice Lockdown**, and manage **DEFCON 1 Shield** pre-patch lockdowns.
 - **Game Patches, DLC Catalogs & Mass Triage (`Oversight`-Only):** Register official engine patch versions, database-driven DLC catalogs (`dlc_registry`), and `public.taxonomy` Categories, run **Mass Update** multi-range compatibility sweeps, and link orphaned creator releases in **Mason Linker**.
 - **Spoke Identity & Audit Governance:** Grant/revoke roles up to `architect` in the Identity Matrix and inspect read/export-only `audit_logs`.
@@ -185,7 +185,7 @@ Sanctuary OS enforces a strict separation between **Game Spoke Roles (`userRole`
 
 # Part 4: Edge Pulse Guide (`.sanctuary.manifest.json` / `catalog.json` & Lineage Hash Rollover)
 
-For **FCL Compliance Tier 3–6** creators and independent **Masons** who distribute outside the public Nexus catalog, **Edge Pulse** includes a **$0-cost Concurrent Decentralized Poller & DNA Lineage Engine**. This allows any mod to behave like a fully synced mod—complete with `Stable` status, automatic update notifications, multi-file **Nuclear Family Cohesion** grouping, **The Highlander Rule** Exclusive Slots, Required DLC / Dependency / Conflict checks, and in-place file replacement—from a **one-time drag-and-drop**.
+For **FCL Compliance Tier 1–4** creators and independent **Masons** who distribute outside the public Nexus catalog, **Edge Pulse** includes a **$0-cost Concurrent Decentralized Poller & DNA Lineage Engine**. This allows any mod to behave like a fully synced mod—complete with `Stable` status, automatic update notifications, multi-file **Nuclear Family Cohesion** grouping, **The Highlander Rule** Exclusive Slots, Required DLC / Dependency / Conflict checks, and in-place file replacement—from a **one-time drag-and-drop**.
 
 *(You can also open this interactive walkthrough at any time inside Sanctuary OS by clicking **Static Polling Guide** in the **Open Mason Workshop → Sandbox** header or inside the **Rules & Upload** tab of any Sandbox artifact.)*
 
@@ -568,7 +568,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "8. Static Edge",
           "title": "Edge Pulse & Edge Direct Push (Static Hosting)",
           "footerMeta": ".sanctuary.manifest.json • catalog.json • Lineage Hash Rollover",
-          "desc": "Independent Masons and FCL Compliance Tier 3–6 creators (or self-hosted Tier 0) can distribute live update alerts, Highlander slot rules, and multi-file suite grouping with zero server costs.",
+          "desc": "Independent Masons and FCL Compliance Tier 1–4 creators (or self-hosted Tier 0) can distribute live update alerts, Highlander slot rules, and multi-file suite grouping with zero server costs.",
           "subCards": [
             {
               "id": "walk_8_c_1",
@@ -1205,14 +1205,14 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "FIDO2 Passkey",
           "title": "Oversight",
           "footerMeta": "Tier 4 • Spoke Security Admin",
-          "desc": "Unlocks Oversight Command: Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h Soft-Hide / Tiers 3–6 FCL & Pending Flag Confirmation, Tier 7 Federal REPORT Act Escalation, Tier 8 Spoke Heuristic Signatures & Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
+          "desc": "Unlocks Oversight Command: Tiers 1–4 FCL & Pending Flag Confirmation, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h Soft-Hide, Tier 7 Federal REPORT Act Escalation, Tier 8 Spoke Heuristic Signatures & Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
           "status": "passkey",
           "subCards": [
             {
               "id": "role_ovr_s1",
               "icon": "security",
-              "title": "Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review",
-              "desc": "Exclusive reviewer for Tier 1 DMCA & Tier 2 48h TAKE IT DOWN notices forwarded to the Spoke, zero-tip-off Tier 7 REPORT Act escalations, Tiers 3–6 FCL records, and Pending community flags."
+              "title": "Tier 1–7 FCL & Statutory Compliance, DMCA & Pending Flag Review",
+              "desc": "Exclusive reviewer for Tiers 1–4 FCL records, Pending community flags, Tier 5 DMCA & Tier 6 48h TAKE IT DOWN notices forwarded to the Spoke, and zero-tip-off Tier 7 REPORT Act escalations."
             },
             {
               "id": "role_ovr_s2",
@@ -1259,7 +1259,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "role_way_s3",
               "icon": "manage_accounts",
-              "title": "Full Identity Matrix & Tier 1–4 Authority",
+              "title": "Full Identity Matrix & Tier 1–8 Authority",
               "desc": "Appoint Oversight admins and peer Wayfinders, confirm or dismiss compliance flags, and run in-hub Mass Update compatibility sweeps."
             },
             {
@@ -1315,7 +1315,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
       ]
     }
   ],
-  "_bodySig": 1503290376,
+  "_bodySig": 789186579,
   "isActive": true
 }
 -->

@@ -453,8 +453,8 @@ export function MasonDmcaDisputeSidePanel({
                   ? t("dmca_visibility_live_tier0", "Live on {Nexus} (Tier 0)")
                   : String(notice.relay_status || "").toUpperCase() ===
                         "VALIDATED_HOLD" || hasCounterFiled
-                    ? t("dmca_visibility_tier1_hold", "Soft-Delisted (Tier 1)")
-                    : t("dmca_visibility_auto_filtered", "Auto-Hidden (48h Review)")
+                    ? t("dmca_visibility_tier5_hold", "Soft-Delisted (Tier 5 Hold)")
+                    : t("dmca_visibility_auto_filtered", "Auto Soft-Hidden (Tier 5)")
               }
               icon={
                 isSettled
@@ -566,7 +566,7 @@ export function MasonDmcaDisputeSidePanel({
                         {isSettled
                           ? t("live", "Live")
                           : Number(target.compliance_tier || 0) >= 1
-                            ? `${t("stat_tier", "Tier")} 1`
+                            ? `${t("stat_tier", "Tier")} ${Number(target.compliance_tier || 5)}`
                             : t("mason_dmca_auto_filtered_chip", "Pending Review")}
                       </span>
                     </span>
@@ -679,7 +679,7 @@ export function MasonDmcaDisputeSidePanel({
               <p className="text-xs text-[var(--text)] leading-relaxed m-0">
                 {t(
                   "take_it_down_mason_notice_desc",
-                  "This entry was soft-hidden as Tier 2 under the federal TAKE IT DOWN Act (48-hour non-consensual intimate depiction / AI digital forgery mandate). Unlike copyright claims, TAKE IT DOWN Act notices are not subject to 17 U.S.C. § 512(g)(3) counter-notice restoration; contact Spoke Oversight support if this record was misidentified."
+                  "This entry was soft-hidden as Tier 6 under the federal TAKE IT DOWN Act (48-hour non-consensual intimate depiction / AI digital forgery mandate). Unlike copyright claims, TAKE IT DOWN Act notices are not subject to 17 U.S.C. § 512(g)(3) counter-notice restoration; contact Spoke Oversight support if this record was misidentified."
                 )}
               </p>
             </div>

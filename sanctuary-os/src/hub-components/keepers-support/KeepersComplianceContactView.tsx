@@ -746,7 +746,7 @@ export default function KeepersComplianceContactView({
             </div>
           </section>
 
-          {/* Domain Row 2: Federal TAKE IT DOWN Act 48h Watch (Tier 2) */}
+          {/* Domain Row 2: Federal TAKE IT DOWN Act 48h Watch (Tier 6) */}
           <section className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
               icon={t("icon_policy", "policy")}
@@ -782,7 +782,7 @@ export default function KeepersComplianceContactView({
                     ? `${dangerTakeItDownNotices.length} ${t("take_it_down_status_final_12h", "Final 12h / Overdue")}`
                     : `${takeItDownLanes.active.length} ${t("status_active", "Active")}`
                 }
-                overline="47 U.S.C. § 223a • Tier 2"
+                overline={t("take_it_down_overline_t6", "47 U.S.C. § 223a • Tier 6")}
                 title={t("take_it_down_keepers_lead_title", "48-Hour FTC Safeguard & Hour-36 Watchdog")}
                 description={t(
                   "take_it_down_keepers_lead_desc",
@@ -807,7 +807,7 @@ export default function KeepersComplianceContactView({
             </div>
           </section>
 
-          {/* Domain Row 3: DMCA Safe Harbor Relay (Tier 1) */}
+          {/* Domain Row 3: DMCA Safe Harbor Relay (Tier 5) */}
           <section className="flex flex-col gap-4 w-full">
             <CommandScreenSectionHeading
               icon={t("icon_copyright", "copyright")}

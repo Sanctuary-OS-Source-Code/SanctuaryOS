@@ -32,6 +32,7 @@ import MasonProfileCommLink from "../hub-components/mason/MasonProfileCommLink";
 import MasonProfileArtifacts from "../hub-components/mason/MasonProfileArtifacts";
 import MasonProfileAssets from "../hub-components/mason/MasonProfileAssets";
 import SidePanelMasonPin from "../side-panels/SidePanelMasonPin";
+import { MasonVerificationApplicationSidePanel } from "../side-panels/MasonVerificationApplicationSidePanel";
 import { StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
 import {
   getSupporterState,
@@ -186,6 +187,7 @@ export default function MasonProfile({
     () => localStorage.getItem("sanctuary_hide_ea") === "true"
   );
   const [isPinPanelOpen, setIsPinPanelOpen] = useState(false);
+  const [isClaimDrawerOpen, setIsClaimDrawerOpen] = useState(false);
   const [marketAssets, setMarketAssets] = useState<any[]>([]);
   const [activeView, setActiveView] = useState<string>("OVERVIEW");
   const [lastInitialPostId, setLastInitialPostId] = useState<string | null>(null);
@@ -949,14 +951,32 @@ export default function MasonProfile({
       {isSidePanel ? (
         <div className="flex flex-col gap-5 w-full">
           <SidePanelHeroCard
-            icon={t("icon_verified_user", "verified_user")}
-            overline={t("verified_mason", "Verified {Mason}")}
+            icon={
+              mason.is_verified
+                ? t("icon_verified_user", "verified_user")
+                : t("icon_architecture", "architecture")
+            }
+            overline={
+              mason.is_verified
+                ? t("verified_mason", "Verified {Mason}")
+                : t("unlinked_catalog_mason", "Unlinked Catalog {Mason}")
+            }
             title={mason.name}
             description={mason.bio}
             badge={`${followerCount} ${t("followers", "Followers")}`}
             badgeIcon={t("icon_group", "group")}
             variant="accent"
           />
+
+          {(!mason.is_verified || !mason.profile_id) && Boolean(userId) && (
+            <ActionButton
+              variant="accent"
+              className="w-full"
+              icon={t("icon_verified_user", "verified_user")}
+              label={t("mason_claim_profile_btn", "Claim {Mason} Profile")}
+              onClick={() => setIsClaimDrawerOpen(true)}
+            />
+          )}
 
           <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-3">
             <DashboardStatTile
@@ -1086,6 +1106,11 @@ export default function MasonProfile({
             isFollowing={isFollowing}
             isVerifiedSupporter={!!localSupporterPass}
             onOpenSupportModal={() => setIsSupportDrawerOpen(true)}
+            onClaimMasonProfile={
+              (!mason.is_verified || !mason.profile_id) && Boolean(userId)
+                ? () => setIsClaimDrawerOpen(true)
+                : undefined
+            }
             masonAlerts={masonAlerts}
             toggleFollow={toggleFollow}
             toggleMasonAlert={toggleMasonAlert}
@@ -1460,6 +1485,15 @@ export default function MasonProfile({
           )}
         </div>
       </SidePanel>
+
+      <MasonVerificationApplicationSidePanel
+        isOpen={isClaimDrawerOpen}
+        onClose={() => setIsClaimDrawerOpen(false)}
+        initialMode="claim_unlinked"
+        initialTargetMason={mason ? { id: String(mason.id), name: String(mason.name) } : null}
+        backdropZ="z-[123000]"
+        panelZ="z-[123001]"
+      />
     </div>
   );
 }

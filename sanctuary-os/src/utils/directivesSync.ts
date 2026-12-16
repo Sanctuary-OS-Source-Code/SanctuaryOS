@@ -217,7 +217,7 @@ export const CANONICAL_DIRECTIVES: Record<
     slug: "master_protocols",
     title: "Master Protocol List & 6-Tier Clearance Matrix",
     summary:
-      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tier 1 DMCA Safe Harbor, Tier 2 TAKE IT DOWN Act 48h, Tiers 3–6 FCL, Tier 7 REPORT Act § 2258A / 1-Yr NCMEC Vault, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy.",
+      "Interactive directory of all 37 Sanctuary OS operational protocols across 4 Domains, the 9-Tier Compliance Matrix (0–8: Tiers 1–4 FCL, Tier 5 DMCA Safe Harbor, Tier 6 TAKE IT DOWN Act 48h, Tier 7 REPORT Act § 2258A / 1-Yr NCMEC Vault, and Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy.",
     category: "Master Protocol List",
     file_path: "Master Protocol List.md",
     bundledContent: masterProtocolsRaw,

@@ -879,7 +879,7 @@ export function buildCitizenGuideSchema(
               title: g("Edge Pulse & Catalog Distribution"),
               footerMeta: g(".SANCTUARY.MANIFEST.JSON • CATALOG.JSON • EDGE DIRECT PUSH"),
               desc: g(
-                "Zero-server update distribution for independent {Masons} and FCL Tiers 3–6 creators (or self-hosted Tier 0)—supporting 1-click Edge Direct Push, automatic SHA-256 lineage rollover, and in-place {Vault} upgrades."
+                "Zero-server update distribution for independent {Masons} and FCL Tiers 1–4 creators (or self-hosted Tier 0)—supporting 1-click Edge Direct Push, automatic SHA-256 lineage rollover, and in-place {Vault} upgrades."
               ),
               tip: g(
                 "Use a single catalog.json URL across your entire {mod} portfolio so {Citizens} receive update pings for every {mod} from one static file."

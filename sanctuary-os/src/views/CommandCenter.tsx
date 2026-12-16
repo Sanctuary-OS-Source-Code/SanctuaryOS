@@ -55,6 +55,10 @@ import {
   CommandScreenQuickLink,
   CommandScreenMetricTile,
 } from "../hub-components/SharedCommandScreenLayout";
+import {
+  fetchPublicSpokeRecruitingFlags,
+} from "../utils/spokeStaffApplicationsClient";
+import { SpokeStaffApplicationSidePanel } from "../side-panels/SpokeStaffApplicationSidePanels";
 import { extractDispatchMetadata, formatDispatchCategory } from "../components/universal/DispatchPollAndMeta";
 
 const CommandAlertsPanel = React.lazy(() => import("../side-panels/CommandAlertsPanel"));
@@ -76,7 +80,53 @@ export default function CommandCenter({
   const activePlaySetIndex = React.useMemo(() => playSets ? playSets.findIndex((ps: any) => ps.name === activeSetName) : -1, [playSets, activeSetName]);
   const activePlaySet = activePlaySetIndex !== -1 ? playSets[activePlaySetIndex] : null;
   const session = useStore((state) => state.session);
+  const userRole = useStore((state) => state.userRole);
+  const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const ignoredGlobal = useStore((state) => state.ignoredGlobal);
+  const [isStaffAppDrawerOpen, setIsStaffAppDrawerOpen] = useState(false);
+  const [spokeRecruiting, setSpokeRecruiting] = useState<{
+    accepting_architect_applications: boolean;
+    accepting_oversight_applications: boolean;
+  }>({
+    accepting_architect_applications: false,
+    accepting_oversight_applications: false,
+  });
+
+  useEffect(() => {
+    if (!session?.user?.id || !activeWorkspaceId || activeWorkspaceId === "default_workspace") {
+      setSpokeRecruiting({
+        accepting_architect_applications: false,
+        accepting_oversight_applications: false,
+      });
+      return;
+    }
+    let active = true;
+    const loadFlags = () => {
+      fetchPublicSpokeRecruitingFlags()
+        .then((flags) => {
+          if (active) setSpokeRecruiting(flags);
+        })
+        .catch(() => { });
+    };
+    loadFlags();
+    window.addEventListener("sanctuary-staff-applications-updated", loadFlags);
+    return () => {
+      active = false;
+      window.removeEventListener("sanctuary-staff-applications-updated", loadFlags);
+    };
+  }, [session?.user?.id, activeWorkspaceId]);
+
+  const normalizedCallerRole = String(userRole || "citizen").toLowerCase();
+  const canApplyOpenArchitect =
+    spokeRecruiting.accepting_architect_applications &&
+    ["citizen", "mason"].includes(normalizedCallerRole);
+  const canApplyOpenOversight =
+    spokeRecruiting.accepting_oversight_applications &&
+    ["citizen", "mason", "architect", "senior_architect", "core_dev"].includes(
+      normalizedCallerRole
+    );
+  const showJoinSpokeStaffQuickLink =
+    Boolean(session?.user?.id) && (canApplyOpenArchitect || canApplyOpenOversight);
 
   const activeGameSchema = useStore((state) => state.activeGameSchema);
   const patchFireDrillEnabled = useStore((state) => state.patchFireDrillEnabled);
@@ -319,7 +369,6 @@ export default function CommandCenter({
     return count;
   }, [modList, activeGameSchema]);
 
-  const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const workspaces = useStore((state) => state.workspaces);
   const ignoredSystemCards = useIgnoredSystemCards(activeWorkspaceId);
   const cloudSyncGuard = useCloudSyncGuard(activeWorkspaceId);
@@ -2015,6 +2064,22 @@ export default function CommandCenter({
               onClick={() => setIsAuditLogsOpen(true)}
             />
 
+            {showJoinSpokeStaffQuickLink && (
+              <CommandScreenQuickLink
+                icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+                title={t("cmd_quick_join_staff_title", "Join Spoke Staff")}
+                subtitle={
+                  canApplyOpenArchitect && canApplyOpenOversight
+                    ? t("cmd_quick_join_staff_both_sub", "Architect & Oversight Recruiting Open")
+                    : canApplyOpenOversight
+                      ? t("cmd_quick_join_staff_ov_sub", "Zero-PII Oversight Recruiting Open")
+                      : t("cmd_quick_join_staff_arch_sub", "Zero-PII Architect Recruiting Open")
+                }
+                onClick={() => setIsStaffAppDrawerOpen(true)}
+                iconColorClass="text-[var(--accent)]"
+              />
+            )}
+
             <CommandScreenQuickLink
               icon={t("icon_volunteer_activism", "volunteer_activism")}
               title={t("cmd_quick_support_title", "Support & Perks (0% Fee)")}
@@ -2118,6 +2183,11 @@ export default function CommandCenter({
           />
         )}
       </Suspense>
+
+      <SpokeStaffApplicationSidePanel
+        isOpen={isStaffAppDrawerOpen}
+        onClose={() => setIsStaffAppDrawerOpen(false)}
+      />
     </div>
   );
 }

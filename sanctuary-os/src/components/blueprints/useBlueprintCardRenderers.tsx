@@ -36,6 +36,7 @@ export function useBlueprintCardRenderers({
   stagedRigSuccessSetName,
   handleStageSetToRigQueue,
   handleOpenMatrix,
+  handleOpenQuickBuilder,
   pipelineSetNames,
   handleOpenInSignatureQueue,
   handleTogglePipelineCompleteLocally,
@@ -362,6 +363,17 @@ export function useBlueprintCardRenderers({
               variant: isDeployed ? "success" : "accent",
               onClick: () => equipPlaySet && equipPlaySet(set.name),
             },
+            ...(handleOpenQuickBuilder
+              ? [
+                  {
+                    id: "quick_build",
+                    label: t("bp_quick_builder_title", "Quick-Build {Blueprint}"),
+                    icon: t("icon_playlist_add_check", "playlist_add_check"),
+                    variant: "accent" as const,
+                    onClick: () => handleOpenQuickBuilder(set.name),
+                  },
+                ]
+              : []),
             {
               id: "inspect",
               label: t("blueprint_inspector", "Blueprint Mods"),
@@ -637,6 +649,24 @@ export function useBlueprintCardRenderers({
                   }
                 />
               </button>
+
+              {handleOpenQuickBuilder && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenQuickBuilder(set.name);
+                  }}
+                  className="h-9 px-3 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-xl transition-all flex items-center justify-center relative text-[var(--text)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[17px]">
+                    {t("icon_playlist_add_check", "playlist_add_check")}
+                  </span>
+                  <HoverTooltip
+                    title={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
+                  />
+                </button>
+              )}
 
               <button
                 type="button"

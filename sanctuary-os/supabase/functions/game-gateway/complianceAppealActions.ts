@@ -8,17 +8,17 @@ export function formatComplianceTierSummary(tier: number): string {
     case 0:
       return 'Clean / Public Safe (T0)'
     case 1:
-      return 'DMCA Copyright Hold — 17 U.S.C. § 512 (T1)'
+      return 'FCL — Explicit / Mature Content (T1)'
     case 2:
-      return 'TAKE IT DOWN Act — 48h NCII / Deepfake (T2)'
+      return 'FCL — Illicit / Substance (T2)'
     case 3:
-      return 'FCL — Explicit / Mature Content (T3)'
+      return 'FCL — Extreme Violence (T3)'
     case 4:
-      return 'FCL — Illicit / Substance (T4)'
+      return 'FCL — Taboo / Prohibited (T4)'
     case 5:
-      return 'FCL — Extreme Violence (T5)'
+      return 'DMCA Copyright Hold — 17 U.S.C. § 512 (T5)'
     case 6:
-      return 'FCL — Taboo / Prohibited (T6)'
+      return 'TAKE IT DOWN Act — 48h NCII / Deepfake (T6)'
     case 7:
       return 'REPORT Act — 18 U.S.C. § 2258A / 1-Yr Preservation / NCMEC (T7)'
     case 8:
@@ -304,7 +304,7 @@ export async function notifyLinkedMasonOnComplianceChange(params: {
       return
     }
 
-    if (nextTier >= 1 && nextTier <= 8 && nextTier !== 2 && nextTier !== 7) {
+    if (nextTier >= 1 && nextTier <= 8 && nextTier !== 6 && nextTier !== 7) {
       const stageLabel = isNowPending
         ? 'Pending Oversight Review'
         : 'Confirmed Classification'
@@ -546,7 +546,7 @@ export async function handleSubmitMasonComplianceAppeal(ctx: {
     requestedOutcome === 'reclassify_tier' &&
     Number.isFinite(suggestedTierRaw) &&
     suggestedTierRaw >= 0 &&
-    suggestedTierRaw <= 6
+    suggestedTierRaw <= 4
       ? Math.round(suggestedTierRaw)
       : 0
 
@@ -563,7 +563,7 @@ export async function handleSubmitMasonComplianceAppeal(ctx: {
   }
 
   const tier = Number(modRow.compliance_tier ?? 0)
-  if (tier === 7 || tier === 2) {
+  if (tier === 7 || tier === 6) {
     throw new Error('This record is subject to a non-counterable federal statutory hold and is not eligible for creator appeal.')
   }
   if (tier < 1 || tier > 8) {

@@ -1039,6 +1039,19 @@ nav.firefox-safe-glass [class*="backdrop-blur"]:not(.portal-glass-fix),
   font-family: var(--fontFamily, inherit) !important;
 }
 
+/* Fallback safeguard: if any dropdown/submenu popover is ever nested inside another .sa-dropdown-popover
+   (where Chromium's parent Backdrop Root suppresses child backdrop-filter outside parent bounds),
+   keep its themed smoked-glass surface opaque enough to prevent underlying text bleed-through. */
+#root .sa-dropdown-popover .sa-dropdown-popover,
+#sa-portals .sa-dropdown-popover .sa-dropdown-popover,
+.sa-dropdown-popover .sa-dropdown-popover {
+  background-color: color-mix(
+    in srgb,
+    var(--glass-dropdown-bg, rgba(15, 23, 42, 0.94)) 94%,
+    var(--bg, #070b14)
+  ) !important;
+}
+
 .portal-glass-fix > canvas.sa-webgl-overlay-canvas,
 .sa-dropdown-popover > canvas.sa-webgl-overlay-canvas,
 .sa-tooltip-glass > canvas.sa-webgl-overlay-canvas {

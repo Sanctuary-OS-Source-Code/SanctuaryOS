@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { supabaseAuth, getBrandConfig } from '../supabase';
 import { isGameVisibleToClient } from '../utils/roleScopes';
 import { useLexicon } from '../LexiconContext';
@@ -84,6 +84,7 @@ import {
   PartnerGuideStageId,
 } from '../landing/LandingPartnerGuideDrawer';
 import { LandingApplicationDrawers } from '../landing/LandingApplicationDrawers';
+import { PartnerDirectConnectSidePanel } from '../landing/PartnerDirectConnectSidePanel';
 import { LandingSupportDrawers } from '../landing/LandingSupportDrawers';
 import {
   DEFAULT_LEGAL_COMPLIANCE_DRAFT,
@@ -218,7 +219,10 @@ export default function WebLandingPage() {
   const [partnerInfraReadiness, setPartnerInfraReadiness] = useState(
     'Ready to Provision Dedicated Supabase Project'
   );
+  const [partnerSupabaseUrl, setPartnerSupabaseUrl] = useState('');
+  const [partnerSupabaseAnonKey, setPartnerSupabaseAnonKey] = useState('');
   const [partnerVision, setPartnerVision] = useState('');
+  const [directConnectTicket, setDirectConnectTicket] = useState<any | null>(null);
   const [activePartnerStep, setActivePartnerStep] = useState(0);
   const [maxPartnerStep, setMaxPartnerStep] = useState(0);
   const [isSubmittingPartner, setIsSubmittingPartner] = useState(false);
@@ -415,6 +419,46 @@ export default function WebLandingPage() {
     fetchMyPlatformTickets();
   }, [fetchMyPlatformTickets]);
 
+  const approvedPartnerTicket = useMemo(() => {
+    const list = Array.isArray(myPlatformTickets) ? myPlatformTickets : [];
+    const awaiting = list.find((tk: any) => {
+      const pApp = tk?.metadata?.partner_application;
+      if (!pApp?.approved_game_id) return false;
+      const st = String(pApp.onboarding_status || '').toLowerCase();
+      return st === 'approved_awaiting_connect' || String(tk?.status || '').toUpperCase() === 'APPROVED';
+    });
+    if (awaiting) return awaiting;
+    return (
+      list.find((tk: any) => {
+        const pApp = tk?.metadata?.partner_application;
+        return Boolean(
+          pApp?.approved_game_id &&
+            String(pApp.onboarding_status || '').toLowerCase() === 'connected'
+        );
+      }) || null
+    );
+  }, [myPlatformTickets]);
+
+  useEffect(() => {
+    const handleOpenDirectConnect = (e: any) => {
+      if (e?.detail) {
+        setDirectConnectTicket(e.detail);
+      } else if (approvedPartnerTicket) {
+        setDirectConnectTicket(approvedPartnerTicket);
+      }
+    };
+    window.addEventListener(
+      'sanctuary-open-partner-direct-connect',
+      handleOpenDirectConnect
+    );
+    return () => {
+      window.removeEventListener(
+        'sanctuary-open-partner-direct-connect',
+        handleOpenDirectConnect
+      );
+    };
+  }, [approvedPartnerTicket]);
+
   const {
     openFeedbackChannel,
     resetFeedbackFlow,
@@ -483,6 +527,10 @@ export default function WebLandingPage() {
     partnerCommunityUrl,
     partnerTeamSize,
     partnerInfraReadiness,
+    partnerSupabaseUrl,
+    setPartnerSupabaseUrl,
+    partnerSupabaseAnonKey,
+    setPartnerSupabaseAnonKey,
     setPartnerVision,
     partnerVision,
     setActivePartnerStep,
@@ -1835,6 +1883,8 @@ export default function WebLandingPage() {
             onOpenPartnerCovenants={() =>
               setActivePartnerCovenant('PartnersAgreement')
             }
+            approvedPartnerTicket={approvedPartnerTicket}
+            onOpenPartnerDirectConnect={(tk) => setDirectConnectTicket(tk)}
             searchQuery={searchQuery}
             partnerFilter={partnerSectionFilter}
           />
@@ -1954,6 +2004,10 @@ export default function WebLandingPage() {
           setPartnerTeamSize={setPartnerTeamSize}
           partnerInfraReadiness={partnerInfraReadiness}
           setPartnerInfraReadiness={setPartnerInfraReadiness}
+          partnerSupabaseUrl={partnerSupabaseUrl}
+          setPartnerSupabaseUrl={setPartnerSupabaseUrl}
+          partnerSupabaseAnonKey={partnerSupabaseAnonKey}
+          setPartnerSupabaseAnonKey={setPartnerSupabaseAnonKey}
           partnerVision={partnerVision}
           setPartnerVision={setPartnerVision}
           activePartnerStep={activePartnerStep}
@@ -2019,6 +2073,16 @@ export default function WebLandingPage() {
             setActivePartnerStep(0);
             setMaxPartnerStep(0);
             setIsPartnerDrawerOpen(true);
+          }}
+        />
+
+        {/* DRAWER 3E: APPROVED PARTNER SPOKE DIRECT CONNECT WIZARD */}
+        <PartnerDirectConnectSidePanel
+          isOpen={Boolean(directConnectTicket)}
+          onClose={() => setDirectConnectTicket(null)}
+          ticket={directConnectTicket}
+          onConnected={() => {
+            fetchMyPlatformTickets();
           }}
         />
 

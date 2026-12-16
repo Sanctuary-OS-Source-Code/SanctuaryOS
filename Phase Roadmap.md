@@ -49,7 +49,7 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **Live-Wire Diff (Complete):** Lossless TOML/YAML/JSONC round-trip config preservation capturing live in-game .cfg/.ini/.json/.toml/.yaml/.xml edits intercepted by the Rust Config Watcher as [In-Game Engine Edit] snapshots.
 - **Ironclad Gauntlet (Complete):** CI-enforced Vitest + Cargo Test regression gauntlet (18+ Vitest suites & 90+ Rust tests across Load Order, Rosetta, Anarchy, CNSA 1.0 Crypto/Uplink, External Spokes, Wayfinder Alert Pipeline, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).
 - **Cloud-Sync Folder Sentinel (Complete):** Detects active OneDrive, Dropbox, iCloud Drive, and Google Drive sync locks on {Vault}, Staging, and target game directories before symlink/hardlink projection can corrupt data.
-- **Differential VFS, Scale Architecture & Compliance Tiers 0–8 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (`v1..v8`), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (`0–8`: Tier 1 DMCA + § 512(g) Counter-Notice, Tier 2 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tiers 3–6 FCL + Mason Appeals, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
+- **Differential VFS, Scale Architecture & Compliance Tiers 0–8 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (`v1..v9`), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (`0–8`: Tiers 1–4 FCL + Mason Appeals, Tier 5 DMCA + § 512(g) Counter-Notice, Tier 6 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
 
 ## PHASE 13 (V5.8) • OCTOBER 2026: Schema Forge, Bytecode Hound & Sovereign Covenants
 **Status:** `COMPLETED` | **Focus:** `Schema Forge • Lexicon Codex • Bytecode Hound • Edge Direct Push • Sovereign Covenants`
@@ -465,7 +465,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
               "id": "phase_14_m21",
               "icon": "check_circle",
               "title": "Differential VFS, Scale Architecture & Compliance Tiers 0–8",
-              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (v1..v8), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (0–8: Tier 1 DMCA + § 512(g) Counter-Notice, Tier 2 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tiers 3–6 FCL + Mason Appeals, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.",
+              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (v1..v9), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (0–8: Tiers 1–4 FCL + Mason Appeals, Tier 5 DMCA + § 512(g) Counter-Notice, Tier 6 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -1006,7 +1006,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
       ]
     }
   ],
-  "_bodySig": 4205955657,
+  "_bodySig": 1625250652,
   "isActive": true
 }
 -->

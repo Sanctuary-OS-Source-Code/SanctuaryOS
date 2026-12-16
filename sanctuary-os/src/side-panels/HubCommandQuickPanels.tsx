@@ -278,7 +278,7 @@ export function CommandScoutReviewSidePanel({
                 <CustomComplianceDropdown
                   value={complianceTier}
                   onChange={(val) => setComplianceTier(val)}
-                  allowedTiers={[0, 3, 4, 5, 6]}
+                  allowedTiers={[0, 1, 2, 3, 4]}
                 />
               </div>
               <UniversalTextArea
@@ -340,14 +340,14 @@ export function CommandMasonSubmissionSidePanel({
 
   useEffect(() => {
     setRejectReason("");
-    setComplianceTier(Math.min(6, Math.max(0, Number(submission?.compliance_tier || 0))));
+    setComplianceTier(Math.min(4, Math.max(0, Number(submission?.compliance_tier || 0))));
   }, [submission]);
 
   const handleApprove = async () => {
     if (!submission) return;
     setIsProcessing(true);
     try {
-      const targetTier = Math.min(6, Math.max(0, Number(complianceTier || 0)));
+      const targetTier = Math.min(4, Math.max(0, Number(complianceTier || 0)));
       const targetStatus = targetTier >= 1 ? "pending" : "verified";
       const updatePayload: any = {
         compliance_tier: targetTier,
@@ -516,7 +516,7 @@ export function CommandMasonSubmissionSidePanel({
             <CustomComplianceDropdown
               value={complianceTier}
               onChange={(val) => setComplianceTier(val)}
-              allowedTiers={[0, 3, 4, 5, 6]}
+              allowedTiers={[0, 1, 2, 3, 4]}
             />
           </UniversalGroup>
 

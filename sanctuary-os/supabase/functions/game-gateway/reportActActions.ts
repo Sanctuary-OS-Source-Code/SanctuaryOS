@@ -651,7 +651,7 @@ export async function executeReportActLockdownAndPreservation(params: {
     reason: `Category: ${cleanCategory} | Channel: ${intakeChannel} | Capsule SHA-256: ${capsuleSha256.slice(0, 16)}...`,
     changes: {
       preservation_status: { to: 'PENDING_NCMEC_REPORT' },
-      compliance_tier: { to: 6 },
+      compliance_tier: { to: 7 },
       legal_hold: { to: true },
     },
   })
@@ -1160,7 +1160,7 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
         actor_id: v_user_id,
         reason: 'Cleared following Keepers Core statutory review',
         changes: {
-          compliance_tier: { from: 6, to: 0 },
+          compliance_tier: { from: 7, to: 0 },
           status: { to: 'verified' },
         },
       })

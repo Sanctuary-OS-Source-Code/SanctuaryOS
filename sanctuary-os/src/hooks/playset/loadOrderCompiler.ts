@@ -2,6 +2,133 @@ import { useStore } from "../../store";
 import { getExtensionRegex, formatDisplayName, deduplicateBlueprintArtifacts } from "../../shared";
 import type { LoadOrderRule, CompiledLoadOrderItem, LoadOrderCompilationResult } from "./types";
 
+class BinaryMinHeap<T> {
+  private data: T[] = [];
+  private compare: (a: T, b: T) => number;
+
+  constructor(compare: (a: T, b: T) => number, initial?: T[]) {
+    this.compare = compare;
+    if (initial && initial.length > 0) {
+      this.data = [...initial];
+      for (let i = (this.data.length >> 1) - 1; i >= 0; i--) {
+        this.siftDown(i);
+      }
+    }
+  }
+
+  get size(): number {
+    return this.data.length;
+  }
+
+  push(item: T): void {
+    this.data.push(item);
+    this.siftUp(this.data.length - 1);
+  }
+
+  pop(): T | undefined {
+    const len = this.data.length;
+    if (len === 0) return undefined;
+    const top = this.data[0];
+    const last = this.data.pop()!;
+    if (len > 1) {
+      this.data[0] = last;
+      this.siftDown(0);
+    }
+    return top;
+  }
+
+  private siftUp(idx: number): void {
+    const item = this.data[idx];
+    while (idx > 0) {
+      const parentIdx = (idx - 1) >> 1;
+      const parent = this.data[parentIdx];
+      if (this.compare(item, parent) >= 0) break;
+      this.data[idx] = parent;
+      idx = parentIdx;
+    }
+    this.data[idx] = item;
+  }
+
+  private siftDown(idx: number): void {
+    const len = this.data.length;
+    const item = this.data[idx];
+    const half = len >> 1;
+    while (idx < half) {
+      let bestIdx = (idx << 1) + 1;
+      const rightIdx = bestIdx + 1;
+      if (rightIdx < len && this.compare(this.data[rightIdx], this.data[bestIdx]) < 0) {
+        bestIdx = rightIdx;
+      }
+      if (this.compare(item, this.data[bestIdx]) <= 0) break;
+      this.data[idx] = this.data[bestIdx];
+      idx = bestIdx;
+    }
+    this.data[idx] = item;
+  }
+}
+
+export interface CompileLoadOrderOptions {
+  lockManualOrder?: boolean;
+}
+
+/**
+ * Reconciles active load order rules when a Citizen manually moves or drags `movedCleanName`
+ * to a specific position inside `finalOrder`. Any rule on `movedCleanName` that contradicts
+ * the Citizen's explicit manual placement is pruned so the item never "snaps back".
+ */
+export function reconcileRulesWithManualMove(
+  rules: LoadOrderRule[] = [],
+  movedCleanName: string,
+  finalOrder: string[] = [],
+  schema: any = null
+): LoadOrderRule[] {
+  if (!Array.isArray(rules) || rules.length === 0 || !movedCleanName || finalOrder.length === 0) {
+    return Array.isArray(rules) ? rules : [];
+  }
+  const extRegex = getExtensionRegex(schema);
+  const toCanonicalPair = (raw: string): [string, string] => {
+    const str = String(raw || "");
+    const lastSlash = Math.max(str.lastIndexOf("/"), str.lastIndexOf("\\"));
+    const clean = (lastSlash >= 0 ? str.slice(lastSlash + 1) : str).trim().toLowerCase();
+    const noExt = extRegex ? clean.replace(extRegex, "") : clean;
+    return [clean, noExt];
+  };
+
+  const posMap = new Map<string, number>();
+  for (let i = 0; i < finalOrder.length; i++) {
+    const [clean, noExt] = toCanonicalPair(finalOrder[i]);
+    if (clean && !posMap.has(clean)) posMap.set(clean, i);
+    if (noExt && !posMap.has(noExt)) posMap.set(noExt, i);
+  }
+
+  const [movedClean, movedNoExt] = toCanonicalPair(movedCleanName);
+  const movedPos = posMap.get(movedClean) ?? posMap.get(movedNoExt);
+  if (movedPos === undefined) return rules;
+
+  const isMoved = (clean: string, noExt: string) =>
+    (clean && clean === movedClean) || (Boolean(noExt) && noExt === movedNoExt);
+
+  return rules.filter((r) => {
+    if (!r?.modA || !r?.modB) return true;
+    const [aClean, aNoExt] = toCanonicalPair(r.modA);
+    const [bClean, bNoExt] = toCanonicalPair(r.modB);
+    const touchesA = isMoved(aClean, aNoExt);
+    const touchesB = isMoved(bClean, bNoExt);
+    if (!touchesA && !touchesB) return true;
+
+    const posA = posMap.get(aClean) ?? posMap.get(aNoExt);
+    const posB = posMap.get(bClean) ?? posMap.get(bNoExt);
+    if (posA === undefined || posB === undefined || posA === posB) return true;
+
+    if (r.type === "after") {
+      // Rule requires modA AFTER modB (posA > posB). Keep only if satisfied!
+      return posA > posB;
+    }
+    // Rule requires modA BEFORE modB (posA < posB). Keep only if satisfied!
+    return posA < posB;
+  });
+}
+
 export function compileLoadOrder(
   rawMods: any[] = [],
   loadRules: LoadOrderRule[] = [],
@@ -9,7 +136,8 @@ export function compileLoadOrder(
   explicitOrder: string[] = [],
   schema: any = null,
   modList: any[] = [],
-  skipDisplayFormat: boolean = false
+  skipDisplayFormat: boolean = false,
+  options?: CompileLoadOrderOptions
 ): LoadOrderCompilationResult {
   const loadOrderCfg = schema?.load_order || {};
   const strategy = loadOrderCfg.strategy || "folder_priority";
@@ -121,8 +249,9 @@ export function compileLoadOrder(
 
   const cycles: { ruleIds: string[]; chain: string[] }[] = [];
   let sortedKeys: string[] = [];
+  const lockManualOrder = Boolean(options?.lockManualOrder);
 
-  if (!hasRules) {
+  if (!hasRules || lockManualOrder) {
     sortedKeys = [...keys].sort((a, b) => {
       const eA = entryMap.get(a)!;
       const eB = entryMap.get(b)!;
@@ -223,15 +352,14 @@ export function compileLoadOrder(
       return eA.explicitPos - eB.explicitPos;
     };
 
-    let ready: string[] = keys.filter((k) => (inDegree.get(k) || 0) === 0).sort(compareKeys);
-    let headIdx = 0;
+    const initialReady = keys.filter((k) => (inDegree.get(k) || 0) === 0);
+    const readyHeap = new BinaryMinHeap<string>(compareKeys, initialReady);
 
-    while (headIdx < ready.length) {
-      const u = ready[headIdx++];
+    while (readyHeap.size > 0) {
+      const u = readyHeap.pop()!;
       sortedKeys.push(u);
       const uTier = effectiveTierIdx.get(u) || 0;
       const neighbors = dagAdj.get(u) || [];
-      let addedNew = false;
       for (const v of neighbors) {
         const curVTier = effectiveTierIdx.get(v) || 0;
         const maxTierIdx = priorityTiers.length - 1;
@@ -245,13 +373,8 @@ export function compileLoadOrder(
         const nextIn = (inDegree.get(v) || 1) - 1;
         inDegree.set(v, nextIn);
         if (nextIn === 0) {
-          ready.push(v);
-          addedNew = true;
+          readyHeap.push(v);
         }
-      }
-      if (addedNew) {
-        ready = ready.slice(headIdx).sort(compareKeys);
-        headIdx = 0;
       }
     }
 
@@ -319,7 +442,8 @@ export function packageBlueprintLoadOrder(
     targetSet?.loadOrder || [],
     schema,
     [],
-    true
+    true,
+    { lockManualOrder: Boolean(targetSet?.lockManualOrder) }
   );
 
   const extRegex = getExtensionRegex(schema);
@@ -473,6 +597,7 @@ export function packageBlueprintLoadOrder(
     load_rules: canonicalRules,
     mod_tiers: modTiersOut,
     load_order: compiled.items.map((it) => it.cleanName),
+    lock_manual_order: Boolean(targetSet?.lockManualOrder),
     ignored_conflicts,
     enrichAndSortArtifacts,
   };
@@ -647,6 +772,7 @@ export function unpackBlueprintLoadOrder(
     loadRules: Array.from(ruleMap.values()),
     modTiers,
     loadOrder,
+    lockManualOrder: Boolean(rawPayload?.lock_manual_order ?? rawPayload?.lockManualOrder),
     ignoredConflicts: Array.from(ignoredSet),
     formatModWithTier,
   };

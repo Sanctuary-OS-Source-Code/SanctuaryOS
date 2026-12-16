@@ -29,37 +29,37 @@ export function getComplianceTierDisplay(
   }
   if (tier === 6) {
     return {
-      value: t("tier_6_fcl_taboo_label", "FCL — Taboo / Prohibited (T6)"),
+      value: t("tier_6_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T6)"),
       color: "text-[var(--danger)]",
     };
   }
   if (tier === 5) {
     return {
-      value: t("tier_5_fcl_violence_label", "FCL — Extreme Violence (T5)"),
-      color: "text-[var(--danger)]",
+      value: t("tier_5_dmca_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T5)"),
+      color: "text-[var(--warning)]",
     };
   }
   if (tier === 4) {
     return {
-      value: t("tier_4_fcl_illicit_label", "FCL — Illicit / Substance (T4)"),
-      color: "text-[var(--warning)]",
+      value: t("tier_4_fcl_taboo_label", "FCL — Taboo / Prohibited (T4)"),
+      color: "text-[var(--danger)]",
     };
   }
   if (tier === 3) {
     return {
-      value: t("tier_3_fcl_explicit_label", "FCL — Explicit / Mature Content (T3)"),
-      color: "text-[var(--warning)]",
+      value: t("tier_3_fcl_violence_label", "FCL — Extreme Violence (T3)"),
+      color: "text-[var(--danger)]",
     };
   }
   if (tier === 2) {
     return {
-      value: t("tier_2_take_it_down_label", "TAKE IT DOWN Act — 48h NCII / Deepfake (T2)"),
-      color: "text-[var(--danger)]",
+      value: t("tier_2_fcl_illicit_label", "FCL — Illicit / Substance (T2)"),
+      color: "text-[var(--warning)]",
     };
   }
   if (tier === 1) {
     return {
-      value: t("tier_1_label", "DMCA Copyright Hold — 17 U.S.C. § 512 (T1)"),
+      value: t("tier_1_fcl_explicit_label", "FCL — Explicit / Mature Content (T1)"),
       color: "text-[var(--warning)]",
     };
   }

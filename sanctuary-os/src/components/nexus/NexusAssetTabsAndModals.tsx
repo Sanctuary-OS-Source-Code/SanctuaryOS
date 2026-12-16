@@ -1,3 +1,4 @@
+import React from "react";
 import { supabase } from "../../supabase";
 import {
   HoverTooltip,
@@ -21,6 +22,7 @@ import {
   resolveThemePreviewData,
 } from "../../chameleon-components/ThemeCard";
 import { getLuminance } from "../../chameleon-components/ChameleonShared";
+import { useVirtualWindow } from "../../hooks/useVirtualWindow";
 
 export function NexusAssetTabs({
   onOpenDossier,
@@ -56,26 +58,61 @@ export function NexusAssetTabs({
   getAssetDisplayVersion,
   isOutdated,
   importTemplate,
-  assetTotalPages,
   assetPaginatedResults,
+  allAssetResults,
   handleNexusAssetContextMenu,
 }: any) {
-  return (
-        <div className={['BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES'].includes(marketTab) ? 'flex-1 flex flex-col relative' : 'hidden'}>
-          <div className="flex flex-col">
-            {/*  removed in favor of ViewHeader filters */}
+  const isActiveAssetTab = ['BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES'].includes(marketTab);
+  const assetList: any[] = Array.isArray(allAssetResults)
+    ? allAssetResults
+    : Array.isArray(assetPaginatedResults)
+      ? assetPaginatedResults
+      : [];
 
-            <div className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 pb-8 mt-6">
-              {loadingAssets ? (
-                <EmptyState
-                  icon={t("icon_sync", "sync")}
-                  title={t("searching", "Searching The {Nexus}...")}
-                  className="col-span-full"
-                />
-              ) : assetPaginatedResults.length > 0 ? (
-                assetPaginatedResults.map((asset: any, index: number) => (
-                  <div
-                    key={asset.id || `${asset.name}_${index}`}
+  const assetVirtual = useVirtualWindow({
+    count: isActiveAssetTab ? assetList.length : 0,
+    estimateSize: 320,
+    gap: 24,
+    overscan: 2,
+    threshold: 24,
+  });
+
+  const visibleAssets = React.useMemo(
+    () =>
+      assetVirtual.isVirtualized
+        ? assetList.slice(assetVirtual.startIndex, assetVirtual.endIndex)
+        : assetList,
+    [assetList, assetVirtual.isVirtualized, assetVirtual.startIndex, assetVirtual.endIndex]
+  );
+
+  if (!isActiveAssetTab) {
+    return null;
+  }
+
+  return (
+    <div className="flex-1 flex flex-col relative">
+      <div ref={assetVirtual.containerRef} className="flex flex-col pb-20">
+        {assetVirtual.topPadding > 0 && (
+          <div style={{ height: assetVirtual.topPadding }} aria-hidden="true" />
+        )}
+        <div
+          ref={assetVirtual.gridRef}
+          className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 mt-6"
+        >
+          {loadingAssets ? (
+            <EmptyState
+              icon={t("icon_sync", "sync")}
+              title={t("searching", "Searching The {Nexus}...")}
+              className="col-span-full"
+            />
+          ) : visibleAssets.length > 0 ? (
+            visibleAssets.map((asset: any, sliceIdx: number) => {
+              const absIdx = assetVirtual.isVirtualized
+                ? assetVirtual.startIndex + sliceIdx
+                : sliceIdx;
+              return (
+                <div
+                  key={asset.id || `${asset.name}_${absIdx}`}
                     onClick={() => {
                       if (marketTab === 'BLUEPRINTS') setSelectedBlueprint(asset);
                       else if (marketTab === 'LEXICONS') setPreviewAsset({ id: asset.id, type: 'lexicon' });
@@ -543,8 +580,9 @@ export function NexusAssetTabs({
                       </div>
                     </div>
                   </div>
-                ))
-              ) : (
+                );
+              })
+          ) : (
                 <EmptyState
                   icon={
                     marketTab === 'BLUEPRINTS'
@@ -567,27 +605,8 @@ export function NexusAssetTabs({
                 />
               )}
             </div>
-
-            {assetTotalPages > 1 && !loadingAssets && (
-              <div className="flex justify-center items-center gap-4 mt-4 mb-20">
-                <button
-                  onClick={() => setCurrentPage((p: any) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="px-6 py-3 glass-surface rounded-xl font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:theme-border-accent"
-                >
-                  {t("nav_prev", "PREV")}
-                </button>
-                <span className="text-[12px] font-black capitalize tracking-widest text-[var(--subtext)] px-4">
-                  {currentPage} / {assetTotalPages}
-                </span>
-                <button
-                  onClick={() => setCurrentPage((p: any) => Math.min(assetTotalPages, p + 1))}
-                  disabled={currentPage === assetTotalPages}
-                  className="px-6 py-3 glass-surface rounded-xl font-black text-[10px] capitalize tracking-widest disabled:opacity-30 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] transition-all text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:theme-border-accent"
-                >
-                  {t("nav_next", "NEXT")}
-                </button>
-              </div>
+            {assetVirtual.bottomPadding > 0 && (
+              <div style={{ height: assetVirtual.bottomPadding }} aria-hidden="true" />
             )}
           </div>
         </div>

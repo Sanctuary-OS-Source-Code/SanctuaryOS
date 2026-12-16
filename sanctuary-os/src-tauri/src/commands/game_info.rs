@@ -473,26 +473,142 @@ fn try_generic_engine_manifests_and_steam(
         }
     }
 
-    // 3c. Steamworks appmanifest_<steam_app_id>.acf buildid fallback (helpful for Linux/Proton native builds without PE version resources)
-    if let Some(app_id) = game_schema
-        .as_ref()
-        .and_then(|s| s.steam_app_id.as_deref())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
-    {
-        let manifest_name = format!("appmanifest_{}.acf", app_id);
-        let re_buildid = regex::Regex::new(r#"(?i)"buildid"\s+"(\d+)""#).ok()?;
-        for ancestor in root_path.ancestors().take(5) {
-            let direct = ancestor.join(&manifest_name);
-            let under_steamapps = ancestor.join("steamapps").join(&manifest_name);
-            for acf in [direct, under_steamapps] {
-                if acf.is_file() {
-                    if let Some(bytes) = read_version_bytes_bounded(&acf) {
-                        let text = String::from_utf8_lossy(&bytes);
-                        if let Some(cap) = re_buildid.captures(&text).and_then(|c| c.get(1)) {
-                            let bid = cap.as_str().trim();
-                            if !bid.is_empty() && bid != "0" {
-                                return Some(format!("build.{}", bid));
+    // 3c. DRM-Resilient Xbox / Microsoft Store / Game Pass XML Manifests (MicrosoftGame.config & AppxManifest.xml)
+    if let Some((xbox_ver, _)) = try_extract_xbox_manifest_version(root_path) {
+        return Some(xbox_ver);
+    }
+
+    // 3d. GOG Offline Manifests (goggame-*.info)
+    if let Some((gog_ver, _)) = try_extract_gog_manifest_version(root_path) {
+        return Some(gog_ver);
+    }
+
+    // 3e. Epic Games Launcher (.egstore / ProgramData Manifests/*.item) & Heroic (installed.json)
+    if let Some((epic_ver, _, _)) = find_matching_epic_manifest(root_path, game_schema, None) {
+        if !epic_ver.is_empty() {
+            return Some(epic_ver);
+        }
+    }
+    if let Some(heroic_ver) = find_matching_heroic_version(root_path, game_schema) {
+        return Some(heroic_ver);
+    }
+
+    // 3f. Steamworks appmanifest_<appid>.acf buildid fallback (by schema steam_app_id OR matching installdir in ancestor steamapps/)
+    if let Some(steam_meta) = find_matching_steam_appmanifest(root_path, game_schema) {
+        if let Some(bid) = steam_meta.build_id {
+            if !bid.is_empty() && bid != "0" {
+                return Some(format!("build.{}", bid));
+            }
+        }
+    }
+
+    None
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct PendingStorefrontUpdate {
+    pub storefront: String,
+    pub app_id: Option<String>,
+    pub update_pending: bool,
+    pub state_flags: Option<u64>,
+    pub current_build_id: Option<String>,
+    pub target_build_id: Option<String>,
+    pub bytes_to_download: u64,
+    pub bytes_downloaded: u64,
+    pub staged_files_count: usize,
+    pub at_risk_deployed_files: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct LocalRipBuildReport {
+    pub game_version: String,
+    pub version_source: String,
+    pub build_fingerprint: String,
+    pub storefront: Option<String>,
+    pub depot_manifests: Vec<(String, String)>,
+    pub pending_update: Option<PendingStorefrontUpdate>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct VanillaBaselineEntry {
+    pub rel_path: String,
+    pub size: u64,
+    pub fast_digest: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct VanillaBaselineManifest {
+    pub schema_version: u32,
+    pub game_version: String,
+    pub build_fingerprint: String,
+    pub captured_at: u64,
+    pub files: Vec<VanillaBaselineEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct VanillaBaselineReport {
+    pub status: String,
+    pub game_version: String,
+    pub build_fingerprint: String,
+    pub tracked_vanilla_files: usize,
+    pub modified_vanilla_files: Vec<String>,
+    pub missing_vanilla_files: Vec<String>,
+    pub untracked_non_vanilla_files: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct LocalModBuildStamp {
+    pub key: String,
+    pub game_version: String,
+    pub build_fingerprint: String,
+    pub source: String,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ParsedSteamAcfDetails {
+    steamapps_dir: PathBuf,
+    app_id: Option<String>,
+    install_dir: Option<String>,
+    build_id: Option<String>,
+    target_build_id: Option<String>,
+    state_flags: Option<u64>,
+    bytes_to_download: u64,
+    bytes_downloaded: u64,
+    installed_depots: Vec<(String, String)>,
+}
+
+fn try_extract_xbox_manifest_version(root_path: &Path) -> Option<(String, Vec<u8>)> {
+    let Ok(re_identity) = regex::RegexBuilder::new(
+        r#"(?is)<Identity\b[^>]*?\bVersion\s*=\s*["']([^"']+)["']"#,
+    )
+    .size_limit(1 << 16)
+    .build() else {
+        return None;
+    };
+
+    let candidate_dirs = [root_path.to_path_buf(), root_path.join("Content")];
+    let manifest_names = ["MicrosoftGame.config", "AppxManifest.xml"];
+
+    for dir in &candidate_dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        for mname in manifest_names {
+            let cand = crate::utils::resolve_case_insensitive_path(dir, mname);
+            if cand.is_file() {
+                if let Some(bytes) = read_version_bytes_bounded(&cand) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    if let Some(cap) = re_identity.captures(&text).and_then(|c| c.get(1)) {
+                        if let Some(cleaned) =
+                            crate::game_logic::clean_semver_like_version(cap.as_str())
+                        {
+                            let all_zero = cleaned
+                                .split(|c: char| !c.is_ascii_digit())
+                                .filter(|s| !s.is_empty())
+                                .all(|seg| seg.chars().all(|ch| ch == '0'));
+                            if !all_zero {
+                                return Some((cleaned, bytes));
                             }
                         }
                     }
@@ -500,8 +616,1186 @@ fn try_generic_engine_manifests_and_steam(
             }
         }
     }
-
     None
+}
+
+fn try_extract_gog_manifest_version(root_path: &Path) -> Option<(String, Vec<u8>)> {
+    let entries = fs::read_dir(root_path).ok()?;
+    let mut info_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| {
+                        let low = s.to_ascii_lowercase();
+                        low.starts_with("goggame-") && low.ends_with(".info")
+                    })
+                    .unwrap_or(false)
+        })
+        .collect();
+    info_files.sort();
+
+    for info_path in info_files {
+        let Some(bytes) = read_version_bytes_bounded(&info_path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        for key in ["version", "versionName"] {
+            if let Some(raw) = val.get(key).and_then(|v| v.as_str()) {
+                if let Some(ver) = crate::game_logic::clean_semver_like_version(raw) {
+                    return Some((ver, bytes));
+                }
+            }
+        }
+        if let Some(bid_val) = val.get("buildId") {
+            let bid_raw = bid_val
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .or_else(|| bid_val.as_u64().map(|n| n.to_string()))
+                .unwrap_or_default();
+            if !bid_raw.is_empty() && bid_raw != "0" {
+                return Some((format!("build.{}", bid_raw), bytes));
+            }
+        }
+    }
+    None
+}
+
+fn find_matching_epic_manifest(
+    root_path: &Path,
+    game_schema: &Option<crate::schema::GameSchema>,
+    override_manifests_dir: Option<&Path>,
+) -> Option<(String, Option<String>, bool)> {
+    let target_norm = crate::utils::normalize_path_key(root_path);
+    let epic_ids: Vec<String> = game_schema
+        .as_ref()
+        .and_then(|s| s.epic_app_names.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+
+    let mut manifest_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(ov) = override_manifests_dir {
+        manifest_dirs.push(ov.to_path_buf());
+    }
+    let local_egstore = root_path.join(".egstore");
+    if local_egstore.is_dir() {
+        manifest_dirs.push(local_egstore.clone());
+    }
+    if let Ok(program_data) = std::env::var("PROGRAMDATA") {
+        let pd_dir = Path::new(&program_data)
+            .join("Epic")
+            .join("EpicGamesLauncher")
+            .join("Data")
+            .join("Manifests");
+        if pd_dir.is_dir() {
+            manifest_dirs.push(pd_dir);
+        }
+    }
+
+    for dir in manifest_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_item_or_json = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("item") || e.eq_ignore_ascii_case("mancpn"))
+                .unwrap_or(false);
+            if !is_item_or_json || !p.is_file() {
+                continue;
+            }
+            let Some(bytes) = read_version_bytes_bounded(&p) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+
+            let install_loc = val
+                .get("InstallLocation")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let app_name = val.get("AppName").and_then(|v| v.as_str()).unwrap_or("");
+            let catalog_id = val
+                .get("CatalogItemId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            let path_matches = !install_loc.trim().is_empty()
+                && !target_norm.is_empty()
+                && crate::utils::normalize_path_key(Path::new(install_loc.trim())) == target_norm;
+            let id_matches = !epic_ids.is_empty()
+                && epic_ids.iter().any(|id| {
+                    id.eq_ignore_ascii_case(app_name) || id.eq_ignore_ascii_case(catalog_id)
+                });
+            let in_local_egstore = p.parent() == Some(local_egstore.as_path());
+
+            if !path_matches && !id_matches && !in_local_egstore {
+                continue;
+            }
+
+            let raw_ver = val
+                .get("AppVersionString")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .unwrap_or("");
+            let cleaned_ver = crate::game_logic::clean_semver_like_version(raw_ver)
+                .or_else(|| (!raw_ver.is_empty()).then(|| raw_ver.to_string()))
+                .unwrap_or_default();
+            let build_ver = val
+                .get("BuildVersion")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let incomplete = val
+                .get("bIsIncompleteInstall")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let pending_bps = root_path.join(".egstore").join("bps").is_dir();
+
+            if !cleaned_ver.is_empty() || build_ver.is_some() || incomplete || pending_bps {
+                let effective_ver = if !cleaned_ver.is_empty() {
+                    cleaned_ver
+                } else {
+                    build_ver
+                        .as_deref()
+                        .and_then(crate::game_logic::clean_semver_like_version)
+                        .unwrap_or_default()
+                };
+                return Some((effective_ver, build_ver, incomplete || pending_bps));
+            }
+        }
+    }
+    None
+}
+
+fn find_matching_heroic_version(
+    root_path: &Path,
+    game_schema: &Option<crate::schema::GameSchema>,
+) -> Option<String> {
+    let target_norm = crate::utils::normalize_path_key(root_path);
+    let epic_ids: Vec<String> = game_schema
+        .as_ref()
+        .and_then(|s| s.epic_app_names.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    let home = std::env::var("HOME")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)?;
+
+    for heroic_json in [
+        home.join(".config/heroic/legendaryConfig/legendary/installed.json"),
+        home.join("Library/Application Support/heroic/legendaryConfig/legendary/installed.json"),
+    ] {
+        if !heroic_json.is_file() {
+            continue;
+        }
+        let Some(bytes) = read_version_bytes_bounded(&heroic_json) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let mut items: Vec<&serde_json::Value> = Vec::new();
+        if let Some(obj) = val.as_object() {
+            items.extend(obj.values());
+        } else if let Some(arr) = val.as_array() {
+            items.extend(arr.iter());
+        }
+        for item in items {
+            let install_path = item
+                .get("install_path")
+                .or_else(|| item.get("InstallPath"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let app_name = item
+                .get("app_name")
+                .or_else(|| item.get("AppName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let path_match = !install_path.trim().is_empty()
+                && !target_norm.is_empty()
+                && crate::utils::normalize_path_key(Path::new(install_path.trim())) == target_norm;
+            let id_match = !epic_ids.is_empty()
+                && epic_ids.iter().any(|id| id.eq_ignore_ascii_case(app_name));
+            if path_match || id_match {
+                if let Some(raw_ver) = item.get("version").and_then(|v| v.as_str()) {
+                    if let Some(ver) = crate::game_logic::clean_semver_like_version(raw_ver) {
+                        return Some(ver);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_steam_acf_details(text: &str, steamapps_dir: &Path) -> ParsedSteamAcfDetails {
+    let first_val = |key: &str| -> Option<String> {
+        crate::game_logic::parse_vdf_key_values(text, key)
+            .into_iter()
+            .next()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let parse_u64 = |key: &str| -> Option<u64> { first_val(key)?.parse::<u64>().ok() };
+
+    // Extract `(depot_id, manifest_id)` pairs inside `"InstalledDepots" { "12345" { "manifest" "67890" } }`
+    let mut installed_depots: Vec<(String, String)> = Vec::new();
+    let lower_text = text.to_ascii_lowercase();
+    if let Some(pos) = lower_text.find("\"installeddepots\"") {
+        let after_key = &text[pos + "\"installeddepots\"".len()..];
+        if let Some(open_rel) = after_key.find('{') {
+            let block_body = &after_key[open_rel + 1..];
+            let mut depth = 1i32;
+            let mut end_idx = block_body.len();
+            for (idx, ch) in block_body.char_indices() {
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_idx = idx;
+                        break;
+                    }
+                }
+            }
+            let scope = &block_body[..end_idx];
+            if let Ok(re_depot) = regex::RegexBuilder::new(
+                r#"(?is)"(\d+)"\s*\{[^}]*?"manifest"\s+"(\d+)"[^}]*?\}"#,
+            )
+            .size_limit(1 << 18)
+            .build()
+            {
+                for cap in re_depot.captures_iter(scope) {
+                    if let (Some(did), Some(mid)) = (cap.get(1), cap.get(2)) {
+                        installed_depots
+                            .push((did.as_str().to_string(), mid.as_str().to_string()));
+                    }
+                }
+            }
+        }
+    }
+    installed_depots.sort();
+    installed_depots.dedup();
+
+    ParsedSteamAcfDetails {
+        steamapps_dir: steamapps_dir.to_path_buf(),
+        app_id: first_val("appid"),
+        install_dir: first_val("installdir"),
+        build_id: first_val("buildid"),
+        target_build_id: first_val("TargetBuildID"),
+        state_flags: parse_u64("StateFlags"),
+        bytes_to_download: parse_u64("BytesToDownload").unwrap_or(0),
+        bytes_downloaded: parse_u64("BytesDownloaded").unwrap_or(0),
+        installed_depots,
+    }
+}
+
+fn find_matching_steam_appmanifest(
+    root_path: &Path,
+    game_schema: &Option<crate::schema::GameSchema>,
+) -> Option<ParsedSteamAcfDetails> {
+    let configured_app_id = game_schema
+        .as_ref()
+        .and_then(|s| s.steam_app_id.as_deref())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+
+    let root_leaf = root_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+
+    let mut candidate_steamapps: Vec<PathBuf> = Vec::new();
+    for ancestor in root_path.ancestors().take(6) {
+        if ancestor
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map_or(false, |n| n.eq_ignore_ascii_case("steamapps"))
+        {
+            if !candidate_steamapps.contains(&ancestor.to_path_buf()) {
+                candidate_steamapps.push(ancestor.to_path_buf());
+            }
+        }
+        let sub = ancestor.join("steamapps");
+        if sub.is_dir() && !candidate_steamapps.contains(&sub) {
+            candidate_steamapps.push(sub);
+        }
+        if let Some(app_id) = configured_app_id {
+            let direct_acf = ancestor.join(format!("appmanifest_{}.acf", app_id));
+            if direct_acf.is_file() && !candidate_steamapps.contains(&ancestor.to_path_buf()) {
+                candidate_steamapps.push(ancestor.to_path_buf());
+            }
+        }
+    }
+
+    for steamapps in &candidate_steamapps {
+        if let Some(app_id) = configured_app_id {
+            let acf = steamapps.join(format!("appmanifest_{}.acf", app_id));
+            if acf.is_file() {
+                if let Some(bytes) = read_version_bytes_bounded(&acf) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    return Some(parse_steam_acf_details(&text, steamapps));
+                }
+            }
+        }
+
+        if !root_leaf.is_empty() {
+            if let Ok(entries) = fs::read_dir(steamapps) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let is_acf = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| {
+                            let low = s.to_ascii_lowercase();
+                            low.starts_with("appmanifest_") && low.ends_with(".acf")
+                        })
+                        .unwrap_or(false);
+                    if !is_acf || !p.is_file() {
+                        continue;
+                    }
+                    if let Some(bytes) = read_version_bytes_bounded(&p) {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let parsed = parse_steam_acf_details(&text, steamapps);
+                        if parsed
+                            .install_dir
+                            .as_deref()
+                            .map_or(false, |idir| idir.eq_ignore_ascii_case(&root_leaf))
+                        {
+                            return Some(parsed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn compute_fast_file_head_tail_digest(path: &Path) -> Option<(u64, String)> {
+    use sha2::Digest;
+    use std::io::{Seek, SeekFrom};
+
+    let meta = fs::metadata(path).ok()?;
+    let size = meta.len();
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(size.to_le_bytes());
+
+    let mut head = vec![0u8; 16 * 1024];
+    let n_head = file.read(&mut head).ok()?;
+    hasher.update(&head[..n_head]);
+
+    if size > 32 * 1024 {
+        if file.seek(SeekFrom::End(-(16 * 1024))).is_ok() {
+            let mut tail = vec![0u8; 16 * 1024];
+            if let Ok(n_tail) = file.read(&mut tail) {
+                hasher.update(&tail[..n_tail]);
+            }
+        }
+    }
+
+    let hex_full = hex::encode(hasher.finalize());
+    Some((size, hex_full[..24].to_string()))
+}
+
+fn collect_deployed_engine_relative_map(
+    root_path: &Path,
+    vault_path: Option<&str>,
+) -> (
+    std::collections::HashSet<String>,
+    std::collections::HashMap<String, Option<PathBuf>>,
+) {
+    let mut deployed_rel_set = std::collections::HashSet::new();
+    let mut routed_rel_to_backup: std::collections::HashMap<String, Option<PathBuf>> =
+        std::collections::HashMap::new();
+
+    let Some(vp) = vault_path.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return (deployed_rel_set, routed_rel_to_backup);
+    };
+
+    let root_norm = crate::utils::normalize_path_key(root_path);
+    let to_rel_lower = |abs_str: &str| -> Option<String> {
+        let p = Path::new(abs_str.trim());
+        if let Ok(rel) = p.strip_prefix(root_path) {
+            let clean = rel
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_lowercase();
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+        let p_norm = crate::utils::normalize_path_key(p);
+        if !root_norm.is_empty() && p_norm.starts_with(&root_norm) {
+            let rest = p_norm[root_norm.len()..]
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_lowercase();
+            if !rest.is_empty() {
+                return Some(rest);
+            }
+        }
+        None
+    };
+
+    if let Some((raw, _)) = crate::utils::get_vault_kv(vp, "deployed_links") {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+            for item in list {
+                if let Some(rel) = to_rel_lower(&item) {
+                    deployed_rel_set.insert(rel);
+                }
+            }
+        }
+    }
+
+    if let Some((raw, _)) = crate::utils::get_vault_kv(vp, "routed_links") {
+        if let Ok(records) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) {
+            for rec in records {
+                let target_str = rec
+                    .get("target_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if let Some(rel) = to_rel_lower(target_str) {
+                    let bak_opt = rec
+                        .get("backup_path")
+                        .and_then(|v| v.as_str())
+                        .map(|s| PathBuf::from(s.trim()))
+                        .filter(|b| b.exists())
+                        .or_else(|| {
+                            let fallback_bak =
+                                PathBuf::from(format!("{}.sanctuary_vanilla_bak", target_str));
+                            fallback_bak.exists().then_some(fallback_bak)
+                        });
+                    deployed_rel_set.insert(rel.clone());
+                    routed_rel_to_backup.insert(rel, bak_opt);
+                }
+            }
+        }
+    }
+
+    (deployed_rel_set, routed_rel_to_backup)
+}
+
+pub fn inspect_local_game_build_rip_sync(
+    live_path: &str,
+    docs_path: Option<&str>,
+    vault_path: Option<&str>,
+    game_schema: &Option<crate::schema::GameSchema>,
+    override_epic_manifests_dir: Option<&Path>,
+) -> Result<LocalRipBuildReport, String> {
+    use sha2::Digest;
+
+    let root_path = crate::game_logic::resolve_game_engine_root(live_path, game_schema);
+    if root_path.as_os_str().is_empty() || !root_path.exists() {
+        return Err("backend_version_string_empty".into());
+    }
+
+    let mut version_source = "unknown".to_string();
+    let mut extracted_version: Option<String> = None;
+
+    // 1. Schema descriptor
+    if let Some(schema) = game_schema {
+        if let Some(version_ext) = &schema.version_extraction {
+            let method_none = version_ext
+                .method
+                .as_deref()
+                .map_or(false, |m| m.eq_ignore_ascii_case("none"));
+            let has_paths = is_safe_relative_version_path(&version_ext.relative_path)
+                || version_ext
+                    .fallback_paths
+                    .as_ref()
+                    .map_or(false, |fps| fps.iter().any(|p| is_safe_relative_version_path(p)));
+            if !method_none && has_paths {
+                if let Some(ver) = try_extract_version_from_schema_descriptor(
+                    live_path,
+                    &root_path,
+                    docs_path,
+                    version_ext,
+                ) {
+                    extracted_version = Some(ver);
+                    version_source = "schema_descriptor".to_string();
+                }
+            }
+        }
+    }
+
+    // 2. Primary executable PE / Mach-O Info.plist
+    let exe_path = crate::game_logic::resolve_executable_path(live_path, game_schema);
+    let mut stub_fallback: Option<String> = None;
+    if extracted_version.is_none() {
+        let mut candidate_bins: Vec<PathBuf> = Vec::new();
+        if let Some(ref exe) = exe_path {
+            candidate_bins.push(exe.clone());
+        }
+        let live_buf = PathBuf::from(live_path.trim());
+        if !live_buf.as_os_str().is_empty() && !candidate_bins.contains(&live_buf) {
+            candidate_bins.push(live_buf);
+        }
+        if !candidate_bins.contains(&root_path) {
+            candidate_bins.push(root_path.clone());
+        }
+        for bin_path in candidate_bins {
+            if let Some((ver, is_stub)) =
+                crate::game_logic::extract_pe_file_version_detailed(&bin_path)
+            {
+                if !is_stub {
+                    extracted_version = Some(ver);
+                    version_source = "executable_header".to_string();
+                    break;
+                }
+                if stub_fallback.is_none() {
+                    stub_fallback = Some(ver);
+                }
+            }
+        }
+    }
+
+    // Gather storefront metadata (Steam / Xbox / GOG / Epic / Heroic) for DRM fallback, build fingerprinting & pending update radar
+    let steam_meta = find_matching_steam_appmanifest(&root_path, game_schema);
+    let xbox_meta = try_extract_xbox_manifest_version(&root_path);
+    let gog_meta = try_extract_gog_manifest_version(&root_path);
+    let epic_meta =
+        find_matching_epic_manifest(&root_path, game_schema, override_epic_manifests_dir);
+
+    let mut storefront: Option<String> = None;
+    if steam_meta.is_some() {
+        storefront = Some("steam".to_string());
+    } else if xbox_meta.is_some() {
+        storefront = Some("xbox".to_string());
+    } else if gog_meta.is_some() {
+        storefront = Some("gog".to_string());
+    } else if epic_meta.is_some() {
+        storefront = Some("epic".to_string());
+    }
+
+    if extracted_version.is_none() {
+        if let Some((ref xver, _)) = xbox_meta {
+            extracted_version = Some(xver.clone());
+            version_source = "xbox_manifest".to_string();
+        } else if let Some((ref gver, _)) = gog_meta {
+            extracted_version = Some(gver.clone());
+            version_source = "gog_manifest".to_string();
+        } else if let Some((ref ever, _, _)) = epic_meta {
+            if !ever.is_empty() {
+                extracted_version = Some(ever.clone());
+                version_source = "epic_manifest".to_string();
+            }
+        }
+    }
+
+    if extracted_version.is_none() {
+        if let Some(ver) =
+            try_generic_engine_manifests_and_steam(&root_path, docs_path, game_schema)
+        {
+            extracted_version = Some(ver);
+            version_source = if steam_meta.is_some() {
+                "steam_appmanifest".to_string()
+            } else {
+                "engine_manifest".to_string()
+            };
+        } else if let Some(stub) = stub_fallback {
+            extracted_version = Some(stub);
+            version_source = "executable_stub".to_string();
+        }
+    }
+
+    // Compute deterministic Silent-Hotfix Build Fingerprint (`rip1:<16-hex>`)
+    let mut fp_hasher = sha2::Sha256::new();
+    fp_hasher.update(b"sanctuary_rip_v1:");
+    let game_version = extracted_version.unwrap_or_else(|| "0.0.0".to_string());
+    fp_hasher.update(game_version.as_bytes());
+    fp_hasher.update(b"|");
+
+    let mut hashed_any_signal = game_version != "0.0.0";
+
+    if let Some(ref exe) = exe_path {
+        if exe.is_file() {
+            if let Some((sz, digest)) = compute_fast_file_head_tail_digest(exe) {
+                fp_hasher.update(b"exe:");
+                fp_hasher.update(sz.to_le_bytes());
+                fp_hasher.update(digest.as_bytes());
+                hashed_any_signal = true;
+            }
+        }
+    }
+
+    let bin_scan_dir = exe_path
+        .as_ref()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| root_path.clone());
+    if let Ok(entries) = fs::read_dir(&bin_scan_dir) {
+        let (deployed_rel_set, _) = collect_deployed_engine_relative_map(&root_path, vault_path);
+        let mut bin_files: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                if !p.is_file() || crate::utils::is_symlink_or_reparse_point(p) {
+                    return false;
+                }
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !matches!(
+                    ext.as_str(),
+                    "exe" | "dll" | "so" | "dylib" | "version" | "pck"
+                ) {
+                    return false;
+                }
+                if let Ok(rel) = p.strip_prefix(&root_path) {
+                    let rel_low = rel.to_string_lossy().replace('\\', "/").to_lowercase();
+                    if deployed_rel_set.contains(&rel_low) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .filter_map(|p| {
+                let name = p.file_name()?.to_str()?.to_ascii_lowercase();
+                Some((name, p))
+            })
+            .collect();
+        bin_files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, p) in bin_files.into_iter().take(16) {
+            if let Some((sz, digest)) = compute_fast_file_head_tail_digest(&p) {
+                fp_hasher.update(b"bin:");
+                fp_hasher.update(name.as_bytes());
+                fp_hasher.update(sz.to_le_bytes());
+                fp_hasher.update(digest.as_bytes());
+                hashed_any_signal = true;
+            }
+        }
+    }
+
+    if let Some((_, ref raw_bytes)) = xbox_meta {
+        fp_hasher.update(b"xbox:");
+        fp_hasher.update(raw_bytes);
+        hashed_any_signal = true;
+    }
+    if let Some((_, ref raw_bytes)) = gog_meta {
+        fp_hasher.update(b"gog:");
+        fp_hasher.update(raw_bytes);
+        hashed_any_signal = true;
+    }
+    if let Some((_, Some(ref bver), _)) = epic_meta {
+        fp_hasher.update(b"epic_build:");
+        fp_hasher.update(bver.as_bytes());
+        hashed_any_signal = true;
+    }
+
+    let mut depot_manifests: Vec<(String, String)> = Vec::new();
+    let mut pending_update: Option<PendingStorefrontUpdate> = None;
+
+    if let Some(ref sm) = steam_meta {
+        if let Some(ref bid) = sm.build_id {
+            fp_hasher.update(b"steam_build:");
+            fp_hasher.update(bid.as_bytes());
+            hashed_any_signal = true;
+        }
+        for (did, mid) in &sm.installed_depots {
+            fp_hasher.update(b"depot:");
+            fp_hasher.update(did.as_bytes());
+            fp_hasher.update(b"=");
+            fp_hasher.update(mid.as_bytes());
+            hashed_any_signal = true;
+        }
+        depot_manifests = sm.installed_depots.clone();
+
+        let flags = sm.state_flags.unwrap_or(4);
+        let flags_indicate_update = (flags & (2 | 256 | 512 | 1024)) != 0;
+        let target_differs = sm
+            .target_build_id
+            .as_deref()
+            .filter(|t| !t.is_empty() && *t != "0")
+            .map_or(false, |t| sm.build_id.as_deref() != Some(t));
+        let bytes_pending =
+            sm.bytes_to_download > 0 && sm.bytes_downloaded < sm.bytes_to_download;
+
+        let mut staged_rels: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(ref app_id) = sm.app_id {
+            for stage_sub in ["downloading", "temp"] {
+                let stage_dir = sm.steamapps_dir.join(stage_sub).join(app_id);
+                if stage_dir.is_dir() {
+                    for entry in walkdir::WalkDir::new(&stage_dir)
+                        .max_depth(8)
+                        .follow_links(false)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if entry.file_type().is_file() {
+                            if let Ok(rel) = entry.path().strip_prefix(&stage_dir) {
+                                let clean = rel
+                                    .to_string_lossy()
+                                    .replace('\\', "/")
+                                    .trim_matches('/')
+                                    .to_lowercase();
+                                if !clean.is_empty() {
+                                    staged_rels.insert(clean);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let update_pending =
+            flags_indicate_update || target_differs || bytes_pending || !staged_rels.is_empty();
+
+        let (deployed_rel_set, routed_rel_map) =
+            collect_deployed_engine_relative_map(&root_path, vault_path);
+        let mut at_risk: Vec<String> = Vec::new();
+        for staged in &staged_rels {
+            if deployed_rel_set.contains(staged) {
+                at_risk.push(staged.clone());
+            }
+        }
+        // Even before Steam stages files to downloading/<appid>, any routed binary hook/replacement inside the engine root is at risk during an engine update
+        if update_pending && at_risk.is_empty() {
+            for rel in routed_rel_map.keys() {
+                at_risk.push(rel.clone());
+            }
+        }
+        at_risk.sort();
+        at_risk.dedup();
+
+        pending_update = Some(PendingStorefrontUpdate {
+            storefront: "steam".to_string(),
+            app_id: sm.app_id.clone(),
+            update_pending,
+            state_flags: sm.state_flags,
+            current_build_id: sm.build_id.clone(),
+            target_build_id: sm.target_build_id.clone(),
+            bytes_to_download: sm.bytes_to_download,
+            bytes_downloaded: sm.bytes_downloaded,
+            staged_files_count: staged_rels.len(),
+            at_risk_deployed_files: at_risk,
+        });
+    } else if let Some((_, ref bver, incomplete)) = epic_meta {
+        if incomplete {
+            let (_, routed_rel_map) = collect_deployed_engine_relative_map(&root_path, vault_path);
+            let mut at_risk: Vec<String> = routed_rel_map.keys().cloned().collect();
+            at_risk.sort();
+            pending_update = Some(PendingStorefrontUpdate {
+                storefront: "epic".to_string(),
+                app_id: None,
+                update_pending: true,
+                state_flags: None,
+                current_build_id: bver.clone(),
+                target_build_id: None,
+                bytes_to_download: 0,
+                bytes_downloaded: 0,
+                staged_files_count: 0,
+                at_risk_deployed_files: at_risk,
+            });
+        }
+    }
+
+    if !hashed_any_signal {
+        return Err("backend_version_string_empty".into());
+    }
+
+    let fp_hex = hex::encode(fp_hasher.finalize());
+    let build_fingerprint = format!("rip1:{}", &fp_hex[..16]);
+
+    Ok(LocalRipBuildReport {
+        game_version,
+        version_source,
+        build_fingerprint,
+        storefront,
+        depot_manifests,
+        pending_update,
+    })
+}
+
+#[tauri::command]
+pub async fn inspect_local_game_build_rip(
+    live_path: String,
+    docs_path: Option<String>,
+    vault_path: Option<String>,
+    game_schema: Option<crate::schema::GameSchema>,
+    state: tauri::State<'_, AppState>,
+) -> Result<LocalRipBuildReport, String> {
+    let effective_schema = game_schema.or_else(|| {
+        state
+            .active_schema
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    });
+    let saved = get_saved_coordinates();
+    let effective_docs = docs_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            saved
+                .docs_path
+                .clone()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let effective_vault = vault_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let trimmed = saved.vault_path.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_local_game_build_rip_sync(
+            &live_path,
+            effective_docs.as_deref(),
+            effective_vault.as_deref(),
+            &effective_schema,
+            None,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn load_vanilla_baseline_rel_set(
+    vault_path: &str,
+) -> Option<std::collections::HashSet<String>> {
+    if vault_path.trim().is_empty() {
+        return None;
+    }
+    let (raw, _) = crate::utils::get_vault_kv(vault_path, "vanilla_baseline_manifest")?;
+    let manifest = serde_json::from_str::<VanillaBaselineManifest>(&raw).ok()?;
+    let mut set = std::collections::HashSet::with_capacity(manifest.files.len());
+    for entry in manifest.files {
+        set.insert(entry.rel_path.to_lowercase());
+    }
+    Some(set)
+}
+
+pub fn capture_or_verify_vanilla_baseline_sync(
+    live_path: &str,
+    vault_path: &str,
+    docs_path: Option<&str>,
+    game_schema: &Option<crate::schema::GameSchema>,
+    force_recapture: bool,
+) -> Result<VanillaBaselineReport, String> {
+    if vault_path.trim().is_empty() {
+        return Err("Missing Vault path for Clean Vanilla Baseline.".into());
+    }
+    let root_path = crate::game_logic::resolve_game_engine_root(live_path, game_schema);
+    if root_path.as_os_str().is_empty() || !root_path.is_dir() {
+        return Err("Game root directory not found for Clean Vanilla Baseline.".into());
+    }
+
+    let rip = inspect_local_game_build_rip_sync(
+        live_path,
+        docs_path,
+        Some(vault_path),
+        game_schema,
+        None,
+    )
+    .unwrap_or_else(|_| LocalRipBuildReport {
+        game_version: "0.0.0".to_string(),
+        version_source: "baseline_scan".to_string(),
+        build_fingerprint: "rip1:0000000000000000".to_string(),
+        ..Default::default()
+    });
+
+    let (deployed_rel_set, routed_rel_to_backup) =
+        collect_deployed_engine_relative_map(&root_path, Some(vault_path));
+    let manifest_leaf = crate::game_logic::resolve_manifest_leaf_lower(game_schema);
+
+    let mut current_disk_entries: std::collections::BTreeMap<String, (u64, String)> =
+        std::collections::BTreeMap::new();
+    const MAX_BASELINE_FILES: usize = 15_000;
+
+    let mut it = walkdir::WalkDir::new(&root_path)
+        .max_depth(4)
+        .follow_links(false)
+        .into_iter();
+    while let Some(entry_res) = it.next() {
+        if current_disk_entries.len() >= MAX_BASELINE_FILES {
+            break;
+        }
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let path = entry.path();
+        if path == root_path {
+            continue;
+        }
+        let is_reparse = crate::utils::is_symlink_or_reparse_point(path);
+        if is_reparse {
+            if entry.file_type().is_dir() {
+                it.skip_current_dir();
+            }
+            continue;
+        }
+        let fname_low = entry.file_name().to_string_lossy().to_lowercase();
+        if fname_low.starts_with(".sanctuary_")
+            || fname_low.ends_with(".sanctuary_vanilla_bak")
+            || fname_low == "desktop.ini"
+            || fname_low == "thumbs.db"
+            || fname_low == ".ds_store"
+        {
+            if entry.file_type().is_dir() {
+                it.skip_current_dir();
+            }
+            continue;
+        }
+        if !manifest_leaf.is_empty() && fname_low == manifest_leaf {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            continue;
+        }
+
+        let Ok(rel) = path.strip_prefix(&root_path) else {
+            continue;
+        };
+        let rel_norm = rel
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_lowercase();
+        if rel_norm.is_empty() {
+            continue;
+        }
+
+        if let Some(bak_opt) = routed_rel_to_backup.get(&rel_norm) {
+            // If Sanctuary replaced a vanilla file via install_routes and preserved `.sanctuary_vanilla_bak`, hash the original vanilla backup!
+            if let Some(bak_path) = bak_opt {
+                if let Some(sig) = compute_fast_file_head_tail_digest(bak_path) {
+                    current_disk_entries.insert(rel_norm, sig);
+                }
+            }
+            continue;
+        }
+        if deployed_rel_set.contains(&rel_norm) {
+            continue;
+        }
+
+        if let Some(sig) = compute_fast_file_head_tail_digest(path) {
+            current_disk_entries.insert(rel_norm, sig);
+        }
+    }
+
+    let existing_manifest = (!force_recapture)
+        .then(|| crate::utils::get_vault_kv(vault_path, "vanilla_baseline_manifest"))
+        .flatten()
+        .and_then(|(raw, _)| serde_json::from_str::<VanillaBaselineManifest>(&raw).ok());
+
+    if let Some(existing) = existing_manifest {
+        if existing.build_fingerprint == rip.build_fingerprint {
+            let mut baseline_map: std::collections::HashMap<String, (u64, String)> =
+                std::collections::HashMap::with_capacity(existing.files.len());
+            for f in &existing.files {
+                baseline_map.insert(f.rel_path.to_lowercase(), (f.size, f.fast_digest.clone()));
+            }
+
+            let mut modified_vanilla_files = Vec::new();
+            let mut missing_vanilla_files = Vec::new();
+            let mut untracked_non_vanilla_files = Vec::new();
+
+            for (rel, (b_size, b_dig)) in &baseline_map {
+                match current_disk_entries.get(rel) {
+                    Some((c_size, c_dig)) => {
+                        if c_size != b_size || c_dig != b_dig {
+                            modified_vanilla_files.push(rel.clone());
+                        }
+                    }
+                    None => missing_vanilla_files.push(rel.clone()),
+                }
+            }
+            for rel in current_disk_entries.keys() {
+                if !baseline_map.contains_key(rel) {
+                    untracked_non_vanilla_files.push(rel.clone());
+                }
+            }
+
+            let status = if modified_vanilla_files.is_empty()
+                && missing_vanilla_files.is_empty()
+                && untracked_non_vanilla_files.is_empty()
+            {
+                "verified_clean"
+            } else {
+                "drift_detected"
+            };
+
+            return Ok(VanillaBaselineReport {
+                status: status.to_string(),
+                game_version: existing.game_version,
+                build_fingerprint: existing.build_fingerprint,
+                tracked_vanilla_files: existing.files.len(),
+                modified_vanilla_files,
+                missing_vanilla_files,
+                untracked_non_vanilla_files,
+            });
+        }
+    }
+
+    let files: Vec<VanillaBaselineEntry> = current_disk_entries
+        .into_iter()
+        .map(|(rel_path, (size, fast_digest))| VanillaBaselineEntry {
+            rel_path,
+            size,
+            fast_digest,
+        })
+        .collect();
+    let count = files.len();
+    let manifest = VanillaBaselineManifest {
+        schema_version: 1,
+        game_version: rip.game_version.clone(),
+        build_fingerprint: rip.build_fingerprint.clone(),
+        captured_at: crate::utils::current_epoch_ms(),
+        files,
+    };
+    if let Ok(json) = serde_json::to_string(&manifest) {
+        crate::utils::set_vault_kv(vault_path, "vanilla_baseline_manifest", &json);
+    }
+
+    Ok(VanillaBaselineReport {
+        status: "captured".to_string(),
+        game_version: rip.game_version,
+        build_fingerprint: rip.build_fingerprint,
+        tracked_vanilla_files: count,
+        modified_vanilla_files: Vec::new(),
+        missing_vanilla_files: Vec::new(),
+        untracked_non_vanilla_files: Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub async fn capture_or_verify_vanilla_baseline(
+    live_path: String,
+    vault_path: String,
+    docs_path: Option<String>,
+    force_recapture: Option<bool>,
+    game_schema: Option<crate::schema::GameSchema>,
+    state: tauri::State<'_, AppState>,
+) -> Result<VanillaBaselineReport, String> {
+    let effective_schema = game_schema.or_else(|| {
+        state
+            .active_schema
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    });
+    let force = force_recapture.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        capture_or_verify_vanilla_baseline_sync(
+            &live_path,
+            &vault_path,
+            docs_path.as_deref(),
+            &effective_schema,
+            force,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn stamp_local_mod_build_compat_sync(
+    vault_path: &str,
+    keys: &[String],
+    game_version: &str,
+    build_fingerprint: &str,
+    source: &str,
+) -> usize {
+    let vp = vault_path.trim();
+    let ver = game_version.trim();
+    if vp.is_empty() || ver.is_empty() || ver == "0.0.0" || keys.is_empty() {
+        return 0;
+    }
+    let mut ledger: std::collections::HashMap<String, LocalModBuildStamp> =
+        crate::utils::get_vault_kv(vp, "local_mod_build_ledger")
+            .and_then(|(raw, _)| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
+    let now_ms = crate::utils::current_epoch_ms();
+    let mut stamped = 0usize;
+    for raw_key in keys {
+        let k = raw_key.trim().replace('\\', "/").to_lowercase();
+        if k.is_empty() {
+            continue;
+        }
+        ledger.insert(
+            k.clone(),
+            LocalModBuildStamp {
+                key: k,
+                game_version: ver.to_string(),
+                build_fingerprint: build_fingerprint.trim().to_string(),
+                source: source.trim().to_string(),
+                updated_at: now_ms,
+            },
+        );
+        stamped += 1;
+    }
+
+    if stamped > 0 {
+        if let Ok(json) = serde_json::to_string(&ledger) {
+            crate::utils::set_vault_kv(vp, "local_mod_build_ledger", &json);
+        }
+    }
+    stamped
+}
+
+#[tauri::command]
+pub async fn stamp_local_mod_build_compat(
+    vault_path: String,
+    keys: Vec<String>,
+    game_version: String,
+    build_fingerprint: Option<String>,
+    source: Option<String>,
+) -> Result<usize, String> {
+    let fp = build_fingerprint.unwrap_or_default();
+    let src = source.unwrap_or_else(|| "blueprint_lock".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(stamp_local_mod_build_compat_sync(
+            &vault_path,
+            &keys,
+            &game_version,
+            &fp,
+            &src,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_local_mod_build_ledger(
+    vault_path: String,
+) -> Result<std::collections::HashMap<String, LocalModBuildStamp>, String> {
+    if vault_path.trim().is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let ledger: std::collections::HashMap<String, LocalModBuildStamp> =
+            crate::utils::get_vault_kv(&vault_path, "local_mod_build_ledger")
+                .and_then(|(raw, _)| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
+        Ok(ledger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn rip_game_version_with_schema(
@@ -1539,5 +2833,152 @@ mod version_ripper_tests {
         )
         .unwrap();
         assert_eq!(res_steam, "build.16842109");
+    }
+
+    #[test]
+    fn test_offline_rip_drm_xbox_gog_epic_silent_hotfix_and_pending_update_radar() {
+        // 1. Xbox / Game Pass DRM-wrapped binary (unreadable non-PE dummy exe) falls back to MicrosoftGame.config / AppxManifest.xml
+        let xbox_dir = TempTestDir::new("xbox_drm");
+        fs::write(xbox_dir.0.join("GameRoot.exe"), b"\x00\xFE\xED\xFAencrypted_drm_blob").unwrap();
+        fs::write(
+            xbox_dir.0.join("MicrosoftGame.config"),
+            r#"<?xml version="1.0" encoding="utf-8"?><Game configVersion="1"><Identity Name="Studio.Sample" Publisher="CN=Studio" Version="1.42.880.2" /></Game>"#,
+        )
+        .unwrap();
+        let mut xbox_schema = crate::schema::GameSchema::default();
+        xbox_schema.executable_names = vec!["GameRoot.exe".into()];
+        let xbox_ver = rip_game_version_with_schema_and_docs(
+            &xbox_dir.0.to_string_lossy(),
+            None,
+            &Some(xbox_schema.clone()),
+        )
+        .unwrap();
+        assert_eq!(xbox_ver, "1.42.880.2");
+
+        // 2. GOG offline manifest fallback + Silent Hotfix Build Fingerprint change without version bump
+        let gog_dir = TempTestDir::new("gog_hotfix");
+        let gog_dll = gog_dir.0.join("EngineCore.dll");
+        fs::write(&gog_dll, b"engine_binary_v1_payload_bytes").unwrap();
+        fs::write(
+            gog_dir.0.join("goggame-1984001.info"),
+            r#"{"gameId":"1984001","version":"2.3.0","buildId":"5519201"}"#,
+        )
+        .unwrap();
+        let rep_before = inspect_local_game_build_rip_sync(
+            &gog_dir.0.to_string_lossy(),
+            None,
+            None,
+            &None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rep_before.game_version, "2.3.0");
+        assert_eq!(rep_before.storefront.as_deref(), Some("gog"));
+        assert!(rep_before.build_fingerprint.starts_with("rip1:"));
+
+        // Simulate a silent hotfix modifying EngineCore.dll while version string stays "2.3.0"
+        fs::write(&gog_dll, b"engine_binary_v1_hotfix_patched_bytes_new").unwrap();
+        let rep_after = inspect_local_game_build_rip_sync(
+            &gog_dir.0.to_string_lossy(),
+            None,
+            None,
+            &None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rep_after.game_version, "2.3.0");
+        assert_ne!(rep_before.build_fingerprint, rep_after.build_fingerprint);
+
+        // 3. Offline Pending Steam Update + Pre-Breakage Staged File Warning (matched by installdir with zero hardcoded AppID!)
+        let steam_root = TempTestDir::new("steam_pending");
+        let vault_dir = TempTestDir::new("steam_vault");
+        let steamapps = steam_root.0.join("steamapps");
+        let game_dir = steamapps.join("common").join("ModularEngine");
+        fs::create_dir_all(game_dir.join("bin")).unwrap();
+        fs::write(game_dir.join("bin").join("GameApp.exe"), b"vanilla_exe_bytes").unwrap();
+        fs::write(game_dir.join("version.txt"), "1.9.0\n").unwrap();
+
+        // Simulate a deployed Sanctuary route hook at `bin/dxgi.dll`
+        let routed_hook = game_dir.join("bin").join("dxgi.dll");
+        fs::write(&routed_hook, b"mod_hook_dll").unwrap();
+        let routed_json = serde_json::json!([{
+            "target_path": routed_hook.to_string_lossy(),
+            "backup_path": serde_json::Value::Null,
+            "source_path": vault_dir.0.join("Mods/Hook/dxgi.dll").to_string_lossy()
+        }]);
+        crate::utils::set_vault_kv(
+            &vault_dir.0.to_string_lossy(),
+            "routed_links",
+            &routed_json.to_string(),
+        );
+
+        // Stage incoming Steam update (`StateFlags = "6"` = Installed + Update Required) touching `bin/dxgi.dll`
+        let stage_file = steamapps
+            .join("downloading")
+            .join("777000")
+            .join("bin")
+            .join("dxgi.dll");
+        fs::create_dir_all(stage_file.parent().unwrap()).unwrap();
+        fs::write(&stage_file, b"incoming_steam_patch_dll").unwrap();
+        fs::write(
+            steamapps.join("appmanifest_777000.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"777000\"\n\t\"installdir\"\t\t\"ModularEngine\"\n\t\"StateFlags\"\t\t\"6\"\n\t\"buildid\"\t\t\"1001\"\n\t\"TargetBuildID\"\t\t\"1002\"\n\t\"BytesToDownload\"\t\t\"40960\"\n\t\"BytesDownloaded\"\t\t\"10240\"\n\t\"InstalledDepots\"\n\t{\n\t\t\"777001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"8899001122\"\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let steam_rep = inspect_local_game_build_rip_sync(
+            &game_dir.to_string_lossy(),
+            None,
+            Some(&vault_dir.0.to_string_lossy()),
+            &None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(steam_rep.game_version, "1.9.0");
+        assert_eq!(
+            steam_rep.depot_manifests,
+            vec![("777001".to_string(), "8899001122".to_string())]
+        );
+        let pending = steam_rep.pending_update.expect("Expected pending update");
+        assert!(pending.update_pending);
+        assert_eq!(pending.at_risk_deployed_files, vec!["bin/dxgi.dll".to_string()]);
+
+        // 4. Clean Vanilla File Baseline Capture & Drift Verification (excluding deployed mod hook!)
+        let base_captured = capture_or_verify_vanilla_baseline_sync(
+            &game_dir.to_string_lossy(),
+            &vault_dir.0.to_string_lossy(),
+            None,
+            &None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(base_captured.status, "captured");
+        assert_eq!(base_captured.tracked_vanilla_files, 2); // GameApp.exe + version.txt (routed dxgi.dll excluded!)
+
+        let base_clean = capture_or_verify_vanilla_baseline_sync(
+            &game_dir.to_string_lossy(),
+            &vault_dir.0.to_string_lossy(),
+            None,
+            &None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(base_clean.status, "verified_clean");
+
+        // Drop an external tool output file and corrupt a vanilla file -> detected 100% offline
+        fs::write(game_dir.join("bin").join("ExternalPatcherOut.bin"), b"generated").unwrap();
+        let base_drift = capture_or_verify_vanilla_baseline_sync(
+            &game_dir.to_string_lossy(),
+            &vault_dir.0.to_string_lossy(),
+            None,
+            &None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(base_drift.status, "drift_detected");
+        assert_eq!(
+            base_drift.untracked_non_vanilla_files,
+            vec!["bin/externalpatcherout.bin".to_string()]
+        );
     }
 }

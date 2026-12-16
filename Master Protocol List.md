@@ -15,16 +15,16 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
   * Protected by the **Zero-Knowledge Seal (`12-Hour Device Seal`, FIDO2 Passkeys, Touch ID & Companion Handshake)**.
   * **Verified Fast-Lane & Nexus Publishing:** Direct Nexus publishing for Tier-0 **Mods**, **Lexicons**, **Chameleons** (`<= 250 KB` WebP or external HTTPS URL), and **Workbench Templates**, bypassing crowd Scout vote thresholds.
   * **Public Mason Profile & Suite Showcases:** Manage verified creator banners, featured downloads, **The Highlander Rule** Exclusive Slots, dependency trees, and multi-range game compatibility rules.
-  * **Creator Comm-Link Dispatches & 0%-Cut Supporter Bridge:** Publish release dispatches/polls, file creator bug dossiers, contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags in-app, link Patreon/Ko-fi memberships with **0% OS cut** + Zero-PII E2EE Multi-Rig perk sync, and publish FCL Tiers 3–6 or self-hosted Tier 0 creations via **Edge Pulse** static manifests.
+  * **Creator Comm-Link Dispatches & 0%-Cut Supporter Bridge:** Publish release dispatches/polls, file creator bug dossiers, contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags in-app, link Patreon/Ko-fi memberships with **0% OS cut** + Zero-PII E2EE Multi-Rig perk sync, and publish FCL Tiers 1–4 or self-hosted Tier 0 creations via **Edge Pulse** static manifests.
 * **Tier 3 — Architect (`userRole = 'architect'` • Tier-0 Registry & Conflict Moderator):**
   * Protected by the **Zero-Knowledge Seal (`12-Hour Device Seal`)**.
   * **Strict Tier-0 Registry & Studio Curation:** Unlocks the **Architect Console** (strictly isolated to **Public Verified** Tier 0 `Stable`, unflagged records) across 3-Tile Studio curation, suite/dependency trees, **The Highlander Rule** Exclusive Slots, and multi-range compatibility.
-  * **Verified Mason & Scout Queue Triage:** Process `unverified` / `under_review` community submissions, run deep **Check Hash** verification, and route suspicious or FCL Tiers 3–6 items into **Oversight > Compliance**.
+  * **Verified Mason & Scout Queue Triage:** Process `unverified` / `under_review` community submissions, run deep **Check Hash** verification, and route suspicious or FCL Tiers 1–4 items into **Oversight > Compliance**.
   * **Conflict Matrix & Known Exception Rules:** Author Severity 1–4 conflict directives, oversee Workbench Templates, and manage DB-driven `known_exception_rules` linked to **Crash Autopsy** failure causes.
   * **Claimable Citizen Support Desk:** Claim and resolve encrypted **Tier-0 Citizen Support** queues (`Claimed` exclusive ownership) using PII-scrubbed **Ghost Scrubber** crash logs and Active Blueprint telemetry without ban or active compliance-lock powers.
 * **Tier 4 — Oversight (`userRole = 'oversight'` • Spoke Security & Systems Administrator):**
   * Protected by the **Zero-Knowledge Seal (`12-Hour Device Seal`)**.
-  * **Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review:** Unlocks **Oversight Command** as the exclusive reviewer of **Tier 1 Statutory DMCA (`17 U.S.C. § 512`)** & **Tier 2 Federal TAKE IT DOWN (`47 U.S.C. § 223a` 48h NCII/Deepfake)** soft-hidden notices forwarded to the Spoke, zero-tip-off **Tier 7 Federal REPORT Act (`18 U.S.C. § 2258A`)** escalations, escalated **FCL Tiers 3–6** records & Linked Mason Compliance Appeals, and **`Pending` community flags** (`has_pending_flag` hides flagged public items until confirmed or cleared).
+  * **Tier 1–7 FCL & Statutory Compliance, DMCA & Pending Flag Review:** Unlocks **Oversight Command** as the exclusive reviewer of escalated **FCL Tiers 1–4** records & Linked Mason Compliance Appeals, **`Pending` community flags** (`has_pending_flag` hides flagged public items until confirmed or cleared), **Tier 5 Statutory DMCA (`17 U.S.C. § 512`)** & **Tier 6 Federal TAKE IT DOWN (`47 U.S.C. § 223a` 48h NCII/Deepfake)** soft-hidden notices forwarded to the Spoke, and zero-tip-off **Tier 7 Federal REPORT Act (`18 U.S.C. § 2258A`)** escalations.
   * **Spoke Heuristics, Zero-Choice Lockdown & DEFCON 1:** Author game-specific heuristic signatures, blacklist **Tier 8 Malware** hashes under **Zero-Choice Lockdown**, and engage **DEFCON 1 Shield** pre-patch lockdowns.
   * **Game/DLC Patches, Mass Update & Mason Linker:** Register upstream engine patch versions, `dlc_registry` catalogs & DB `public.taxonomy` categories, execute multi-range **Mass Update** sweeps, and claim-link orphaned creator entries.
   * **Spoke Identity & Audit Governance:** Manage `user_roles` up to `architect`, resolve escalated security tickets, and inspect read/export-only `Audit Log` trails without log pruning.
@@ -95,9 +95,9 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 * **Ghost Scrubber:** Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (never mutating live open game logs) before diagnostics leave your rig.
 * **Bytecode Hound Dual-Tier Heuristics:** Merges Keepers Core (`keeper_heuristic_signatures`) and community Spoke (`heuristic_signatures`) regexes with Zlib/Zstd decompression and terminal extension anti-masquerading to inspect archives, scripts, `.pyc` bytecode, and native plugins.
 * **Zero-Choice Lockdown (`Tier 8 Malware`):** Enforces instant OS workspace lock and isolated Move-mode Quarantine whenever **Tier 8 Malware** (or confirmed **Tier 7 Lockdown** hashes) triggers **Bytecode Hound** or SHA-256 blacklists (`compliance_tier = 8`), requiring explicit Citizen confirmation for zero-fill Secure Shred.
-* **Tiered Surface Isolation & Active Blueprint Support Lock (`Compliance Tiers 0–8`):** Restricts **The Nexus**, **Comm-Link**, **Architect Console**, and **Community Mod Support** to **Tier 0 Clean**, while isolating **Tier 1 (DMCA Soft-Hide)**, **Tier 2 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub)**, **Tiers 3–6 (FCL: Explicit, Illicit, Extreme Violence, Taboo)**, and **Tier 7 (Federal REPORT Act Lockdown)** (`NOT IN (1, 2, 3, 4, 5, 6, 7)` / `Pending` flags via `has_pending_flag`) from public discovery (`trg_purge_flagged_hash_from_blueprints` auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive **Active Blueprint Support Lock** (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).
+* **Tiered Surface Isolation & Active Blueprint Support Lock (`Compliance Tiers 0–8`):** Restricts **The Nexus**, **Comm-Link**, **Architect Console**, and **Community Mod Support** to **Tier 0 Clean**, while isolating **Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo)**, **Tier 5 (DMCA Soft-Hide)**, **Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub)**, and **Tier 7 (Federal REPORT Act Lockdown)** (`NOT IN (1, 2, 3, 4, 5, 6, 7)` / `Pending` flags via `has_pending_flag`) from public discovery (`trg_purge_flagged_hash_from_blueprints` auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive **Active Blueprint Support Lock** (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).
 * **DEFCON 1 Shield & Bidirectional Nuclear Override:** Evaluates active Spoke lockdowns, `audit_logs` DEFCON 1 alerts, and 100% offline game updates on startup (`Auto Backup`, `Alert`, or `Lone Wolf`), alongside the hidden 5-click System Preferences **Nuclear Override** that toggles offline airgap mode bidirectionally (writing or clearing local airgap state without permanently locking Citizens out unless explicitly submitted).
-* **Statutory Tier 1 DMCA, Tier 2 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (`17 U.S.C. § 512`, `47 U.S.C. § 223a` & `18 U.S.C. § 2258A`):** Sworn DMCA (`Tier 1`) and Federal TAKE IT DOWN (`Tier 2` + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (`mod_relationships`) under a `48h` Spoke SLA (`public.dmca_compliance_notices` with sealed contact PII), while Tier 7 REPORT Act (`18 U.S.C. § 2258A`) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (`public.report_act_preservations`). Zero local files are ever deleted by a Tier 1 or Tier 2 hold.
+* **Statutory Tier 5 DMCA, Tier 6 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (`17 U.S.C. § 512`, `47 U.S.C. § 223a` & `18 U.S.C. § 2258A`):** Sworn DMCA (`Tier 5`) and Federal TAKE IT DOWN (`Tier 6` + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (`mod_relationships`) under a `48h` Spoke SLA (`public.dmca_compliance_notices` with sealed contact PII), while Tier 7 REPORT Act (`18 U.S.C. § 2258A`) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (`public.report_act_preservations`). Zero local files are ever deleted by a Tier 5 or Tier 6 hold.
 
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
 {
@@ -227,14 +227,14 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "badge": "FIDO2 Passkey",
           "title": "Oversight",
           "footerMeta": "Tier 4 • Spoke Security Admin",
-          "desc": "Unlocks Oversight Command: Tier 1 DMCA & Tier 2 TAKE IT DOWN 48h Soft-Hide / Tiers 3–6 FCL & Pending Flag Confirmation, Tier 7 Federal REPORT Act Escalation, Tier 8 Spoke Heuristic Signatures & Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
+          "desc": "Unlocks Oversight Command: Tiers 1–4 FCL & Pending Flag Confirmation, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h Soft-Hide, Tier 7 Federal REPORT Act Escalation, Tier 8 Spoke Heuristic Signatures & Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
           "status": "passkey",
           "subCards": [
             {
               "id": "role_ovr_s1",
               "icon": "security",
-              "title": "Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review",
-              "desc": "Exclusive reviewer for Tier 1 DMCA & Tier 2 48h TAKE IT DOWN notices forwarded to the Spoke, zero-tip-off Tier 7 REPORT Act escalations, Tiers 3–6 FCL records, and Pending community flags."
+              "title": "Tier 1–7 FCL & Statutory Compliance, DMCA & Pending Flag Review",
+              "desc": "Exclusive reviewer for Tiers 1–4 FCL records, Pending community flags, Tier 5 DMCA & Tier 6 48h TAKE IT DOWN notices forwarded to the Spoke, and zero-tip-off Tier 7 REPORT Act escalations."
             },
             {
               "id": "role_ovr_s2",
@@ -281,7 +281,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
             {
               "id": "role_way_s3",
               "icon": "manage_accounts",
-              "title": "Full Identity Matrix & Tier 1–4 Authority",
+              "title": "Full Identity Matrix & Tier 1–8 Authority",
               "desc": "Appoint Oversight admins and peer Wayfinders, confirm or dismiss compliance flags, and run in-hub Mass Update compatibility sweeps."
             },
             {
@@ -353,43 +353,43 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "subCards": []
         },
         {
-          "id": "comp_t1_dmca",
-          "icon": "copyright",
-          "overline": "Tier 1 • DMCA Safe Harbor (17 U.S.C. § 512)",
-          "badge": "TIER 1",
-          "title": "DMCA Copyright Soft-Hide",
-          "footerMeta": "Tier 1 • 48h Sla & 10–14d Counter",
-          "desc": "Applied upon valid 17 U.S.C. § 512(c)(3) copyright notices. Immediately soft-hides public Nexus visibility under a 48h Spoke SLA, forwards claimant legal service details to Linked Masons upon validation, and supports 10–14 business day § 512(g) counter-notices.",
-          "subCards": []
-        },
-        {
-          "id": "comp_t2_tid",
-          "icon": "policy",
-          "overline": "TIER 2 • TAKE IT DOWN ACT (47 U.S.C. § 223a)",
-          "badge": "TIER 2",
-          "title": "48h NCII / AI Deepfake & Hash Scrub",
-          "footerMeta": "Tier 2 • 48h Sla & 36h Auto-Purge",
-          "desc": "Applied upon Federal TAKE IT DOWN Act (Pub. L. 119-12) 48-hour non-consensual intimate imagery / AI deepfake filings. Immediately soft-hides and scrubs identical SHA-256 hashes across the Spoke (with Hour-36 Keepers Core auto-purge safeguard) while sealing victim identity.",
+          "id": "comp_t12",
+          "icon": "visibility_off",
+          "overline": "Tiers 1–2 • Fcl Explicit & Illicit",
+          "badge": "TIERS 1–2",
+          "title": "FCL Public Scrubbed",
+          "footerMeta": "Tiers 1–2 • Fcl Classification",
+          "desc": "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked Masons.",
           "subCards": []
         },
         {
           "id": "comp_t34",
-          "icon": "visibility_off",
-          "overline": "Tiers 3–4 • Fcl Mature & Illicit",
+          "icon": "lock",
+          "overline": "Tiers 3–4 • Fcl Extreme & Taboo",
           "badge": "TIERS 3–4",
-          "title": "FCL Public Scrubbed",
-          "footerMeta": "Tiers 3–4 • Fcl Classification",
-          "desc": "FCL Tier 3 (Explicit / Mature) and Tier 4 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked Masons.",
+          "title": "FCL Active Blueprint Support Lock",
+          "footerMeta": "Tiers 3–4 • Fcl Oversight / Wayfinder",
+          "desc": "FCL Tier 3 (Extreme Violence) and Tier 4 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown artifacts locks Community Artifact Support via non-destructive 1-click active Blueprint unequip without deleting files.",
           "subCards": []
         },
         {
-          "id": "comp_t56",
-          "icon": "lock",
-          "overline": "Tiers 5–6 • Fcl Extreme & Taboo",
-          "badge": "TIERS 5–6",
-          "title": "FCL Active Blueprint Support Lock",
-          "footerMeta": "Tiers 5–6 • Fcl Oversight / Wayfinder",
-          "desc": "FCL Tier 5 (Extreme Violence) and Tier 6 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown artifacts locks Community Artifact Support via non-destructive 1-click active Blueprint unequip without deleting files.",
+          "id": "comp_t5_dmca",
+          "icon": "copyright",
+          "overline": "Tier 5 • DMCA Safe Harbor (17 U.S.C. § 512)",
+          "badge": "TIER 5",
+          "title": "DMCA Copyright Soft-Hide",
+          "footerMeta": "Tier 5 • 48h Sla & 10–14d Counter",
+          "desc": "Applied upon valid 17 U.S.C. § 512(c)(3) copyright notices. Immediately soft-hides public Nexus visibility under a 48h Spoke SLA, forwards claimant legal service details to Linked Masons upon validation, and supports 10–14 business day § 512(g) counter-notices.",
+          "subCards": []
+        },
+        {
+          "id": "comp_t6_tid",
+          "icon": "policy",
+          "overline": "TIER 6 • TAKE IT DOWN ACT (47 U.S.C. § 223a)",
+          "badge": "TIER 6",
+          "title": "48h NCII / AI Deepfake & Hash Scrub",
+          "footerMeta": "Tier 6 • 48h Sla & 36h Auto-Purge",
+          "desc": "Applied upon Federal TAKE IT DOWN Act (Pub. L. 119-12) 48-hour non-consensual intimate imagery / AI deepfake filings. Immediately soft-hides and scrubs identical SHA-256 hashes across the Spoke (with Hour-36 Keepers Core auto-purge safeguard) while sealing victim identity.",
           "subCards": []
         },
         {
@@ -712,7 +712,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "badge": "DOMAIN 4",
           "title": "Zero-Knowledge Security, DMCA & Shield Protocols (8 Protocols)",
           "footerMeta": "DOMAIN 4 • 8 PROTOCOLS",
-          "desc": "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 8 malware lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 2 TAKE IT DOWN 48h hash scrub, Tier 1 DMCA Safe Harbor, Tiers 3–6 FCL gates, patch shields, and bidirectional Nuclear Override.",
+          "desc": "Zero-knowledge cryptography, cross-device alert deduplication, PII scrubbing, Tier 8 malware lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 6 TAKE IT DOWN 48h hash scrub, Tier 5 DMCA Safe Harbor, Tiers 1–4 FCL gates, patch shields, and bidirectional Nuclear Override.",
           "subCards": [
             {
               "id": "proto_d4_r1",
@@ -758,7 +758,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d4_r6",
               "icon": "warning",
               "title": "Tiered Surface Isolation & Active Blueprint Support Lock (Compliance Tiers 0–8)",
-              "desc": "Restricts The Nexus, Comm-Link, Architect Console, and Community Mod Support to Tier 0 Clean, while isolating Tier 1 (DMCA Soft-Hide), Tier 2 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub), Tiers 3–6 (FCL: Explicit, Illicit, Extreme Violence, Taboo), and Tier 7 (Federal REPORT Act Lockdown) (NOT IN (1, 2, 3, 4, 5, 6, 7) / Pending flags via has_pending_flag) from public discovery (trg_purge_flagged_hash_from_blueprints auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive Active Blueprint Support Lock (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).",
+              "desc": "Restricts The Nexus, Comm-Link, Architect Console, and Community Mod Support to Tier 0 Clean, while isolating Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo), Tier 5 (DMCA Soft-Hide), Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub), and Tier 7 (Federal REPORT Act Lockdown) (NOT IN (1, 2, 3, 4, 5, 6, 7) / Pending flags via has_pending_flag) from public discovery (trg_purge_flagged_hash_from_blueprints auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive Active Blueprint Support Lock (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -773,8 +773,8 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
             {
               "id": "proto_d4_r8",
               "icon": "gavel",
-              "title": "Statutory Tier 1 DMCA, Tier 2 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (17 U.S.C. § 512, 47 U.S.C. § 223a & 18 U.S.C. § 2258A)",
-              "desc": "Sworn DMCA (Tier 1) and Federal TAKE IT DOWN (Tier 2 + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (mod_relationships) under a 48h Spoke SLA (public.dmca_compliance_notices with sealed contact PII), while Tier 7 REPORT Act (18 U.S.C. § 2258A) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (public.report_act_preservations). Zero local files are ever deleted by a Tier 1 or Tier 2 hold.",
+              "title": "Statutory Tier 5 DMCA, Tier 6 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (17 U.S.C. § 512, 47 U.S.C. § 223a & 18 U.S.C. § 2258A)",
+              "desc": "Sworn DMCA (Tier 5) and Federal TAKE IT DOWN (Tier 6 + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (mod_relationships) under a 48h Spoke SLA (public.dmca_compliance_notices with sealed contact PII), while Tier 7 REPORT Act (18 U.S.C. § 2258A) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (public.report_act_preservations). Zero local files are ever deleted by a Tier 5 or Tier 6 hold.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -783,7 +783,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
       ]
     }
   ],
-  "_bodySig": 3439478847,
+  "_bodySig": 4272551537,
   "isActive": true
 }
 -->

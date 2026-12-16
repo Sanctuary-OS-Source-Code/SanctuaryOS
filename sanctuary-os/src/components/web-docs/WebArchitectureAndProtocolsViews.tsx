@@ -435,34 +435,10 @@ export function WebProtocolsView({
         icon: t("icon_check_circle", "check_circle"),
       },
       {
-        badge: t("sd_proto_tier1_badge", "TIER 1 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
-        title: t("sd_proto_tier1_title", "DMCA Copyright Takedown Soft-Hide & 10–14d Counter-Notice"),
-        desc: t(
-          "sd_proto_tier1_desc",
-          "Sworn 17 U.S.C. § 512(c)(3) DMCA notices immediately auto-soft-hide targets (and linked twin/suite modules) at compliance_tier = 1, strip public {Blueprint} hashes, and forward to the Partner Spoke Hub (48h SLA) while Keepers Core logs an encrypted compliance record (public.dmca_compliance_notices). Claimant legal identity is forwarded upon validation for 10–14 business day § 512(g) counter-notices. Never deletes local {Citizen} files."
-        ),
-        colorClass:
-          "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
-        textColor: "text-[var(--warning)]",
-        icon: t("icon_gavel", "gavel"),
-      },
-      {
-        badge: t("sd_proto_tier2_tid_badge", "TIER 2 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
-        title: t("sd_proto_tier2_tid_title", "48h NCII / AI Deepfake Removal, Hash Scrub & Hour-36 Safeguard"),
-        desc: t(
-          "sd_proto_tier2_tid_desc",
-          "Federal TAKE IT DOWN Act (Pub. L. 119-12) filings immediately auto-soft-hide targets and scrub known identical SHA-256 hashes at compliance_tier = 2 within 48 hours (backed by a Keepers Core Hour-36 auto-purge watchdog), keeping victim identity sealed in Keepers Core without § 512(g) counter-notice exposure."
-        ),
-        colorClass:
-          "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
-        textColor: "text-[var(--warning)]",
-        icon: t("icon_policy", "policy"),
-      },
-      {
-        badge: t("sd_proto_tier23_badge", "TIERS 3–4 • FCL EXPLICIT / ILLICIT"),
+        badge: t("sd_proto_tier12_badge", "TIERS 1–2 • FCL EXPLICIT / ILLICIT"),
         title: t(
-          "sd_proto_tier23_title",
-          "Explicit (T3) & Illicit Content (T4) — Local Allowed, Public Scrubbed"
+          "sd_proto_tier12_title",
+          "Explicit (T1) & Illicit Content (T2) — Local Allowed, Public Scrubbed"
         ),
         desc: t("sd_proto_tier23_desc", "Permitted in local Vaults, Personal Rig transfers, and decentralized Static Edge manifests. Automatically scrubbed from public Nexus feeds and stripped from confirmed Cloud {Blueprints} (trg_purge_flagged_hash_from_blueprints). Equipping in the active {Blueprint} engages a non-destructive Support Lock on Community {Mod} Support with 1-click active-{Blueprint} unequip while Keeper OS Bug Reports remain open."),
         colorClass:
@@ -471,13 +447,37 @@ export function WebProtocolsView({
         icon: t("icon_visibility_off", "visibility_off"),
       },
       {
-        badge: t("sd_proto_tier45_badge", "TIERS 5–6 • FCL SEVERE / PROHIBITED"),
-        title: t("sd_proto_tier45_title", "Extreme Violence (T5) & Taboo / Prohibited (T6) — Support Lock"),
+        badge: t("sd_proto_tier34_badge", "TIERS 3–4 • FCL SEVERE / PROHIBITED"),
+        title: t("sd_proto_tier34_title", "Extreme Violence (T3) & Taboo / Prohibited (T4) — Support Lock"),
         desc: t("sd_proto_tier45_desc", "Permitted strictly within isolated local Vaults. Scrubbed from all public feeds and confirmed Cloud {Blueprints}. Equipping any Tier 1–6 or Unknown {mod} inside the active {Blueprint} engages a non-destructive Support Lock on Community {Mod} Support (1-click active-{Blueprint} unequip without deleting {Vault} files), while Keeper OS Bug Reports remain accessible with zero {mod} telemetry."),
         colorClass:
           "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)]",
         textColor: "text-[var(--danger)]",
         icon: t("icon_lock", "lock"),
+      },
+      {
+        badge: t("sd_proto_tier5_dmca_badge", "TIER 5 • DMCA SAFE HARBOR (17 U.S.C. § 512)"),
+        title: t("sd_proto_tier1_title", "DMCA Copyright Takedown Soft-Hide & 10–14d Counter-Notice"),
+        desc: t(
+          "sd_proto_tier5_dmca_desc",
+          "Sworn 17 U.S.C. § 512(c)(3) DMCA notices immediately auto-soft-hide targets (and linked twin/suite modules) at compliance_tier = 5, strip public {Blueprint} hashes, and forward to the Partner Spoke Hub (48h SLA) while Keepers Core logs an encrypted compliance record (public.dmca_compliance_notices). Claimant legal identity is forwarded upon validation for 10–14 business day § 512(g) counter-notices. Never deletes local {Citizen} files."
+        ),
+        colorClass:
+          "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
+        textColor: "text-[var(--warning)]",
+        icon: t("icon_gavel", "gavel"),
+      },
+      {
+        badge: t("sd_proto_tier6_tid_badge", "TIER 6 • TAKE IT DOWN ACT (47 U.S.C. § 223a)"),
+        title: t("sd_proto_tier2_tid_title", "48h NCII / AI Deepfake Removal, Hash Scrub & Hour-36 Safeguard"),
+        desc: t(
+          "sd_proto_tier6_tid_desc",
+          "Federal TAKE IT DOWN Act (Pub. L. 119-12) filings immediately auto-soft-hide targets and scrub known identical SHA-256 hashes at compliance_tier = 6 within 48 hours (backed by a Keepers Core Hour-36 auto-purge watchdog), keeping victim identity sealed in Keepers Core without § 512(g) counter-notice exposure."
+        ),
+        colorClass:
+          "border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--warning)]",
+        textColor: "text-[var(--warning)]",
+        icon: t("icon_policy", "policy"),
       },
       {
         badge: t("sd_proto_tier6_report_act_badge", "TIER 7 • FEDERAL REPORT ACT (§ 2258A)"),
@@ -831,7 +831,7 @@ export function WebProtocolsView({
         ),
         desc: t(
           "sd_proto_d4_desc",
-          "Hardware WebAuthn FIDO2 gates, Echo Suppressor alert sync, Dual-Tier Rust Heuristics, Tier 8 Malware Lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 2 TAKE IT DOWN 48h hash scrub, Spoke-routed Tier 1 DMCA Safe Harbor, Tiers 3–6 FCL isolation, DEFCON 1 pre-patch shield, and bidirectional Nuclear Override."
+          "Hardware WebAuthn FIDO2 gates, Echo Suppressor alert sync, Dual-Tier Rust Heuristics, Tier 8 Malware Lockdown, Tier 7 Federal REPORT Act 1-Year Vault, Tier 6 TAKE IT DOWN 48h hash scrub, Spoke-routed Tier 5 DMCA Safe Harbor, Tiers 1–4 FCL isolation, DEFCON 1 pre-patch shield, and bidirectional Nuclear Override."
         ),
         rules: [
           {
@@ -871,7 +871,7 @@ export function WebProtocolsView({
               "sd_proto_d4_r6_title",
               "Compliance Tiers 1–6 Surface Isolation & Support Lock"
             ),
-            desc: t("sd_proto_d4_r6_desc", "Permits FCL Tiers 3–6 in local Vaults while stripping Tiers 1–8 from public Nexus feeds and Cloud {Blueprints}, and applies non-destructive Community {Mod} Support Lock."),
+            desc: t("sd_proto_d4_r6_desc", "Permits FCL Tiers 1–4 in local Vaults while stripping Tiers 1–8 from public Nexus feeds and Cloud {Blueprints}, and applies non-destructive Community {Mod} Support Lock."),
           },
           {
             icon: t("icon_cell_tower", "cell_tower"),
@@ -883,8 +883,8 @@ export function WebProtocolsView({
           },
           {
             icon: t("icon_gavel", "gavel"),
-            title: t("sd_proto_d4_r8_title", "Statutory Tier 1 DMCA, Tier 2 TAKE IT DOWN & Tier 7 REPORT Act Vault"),
-            desc: t("sd_proto_d4_r8_desc", "Sworn 17 U.S.C. § 512 DMCA (Tier 1) and 48h TAKE IT DOWN Act (Tier 2 + Hour-36 hash scrub) filings immediately auto-soft-hide suites under a 48h Spoke SLA, while Tier 7 REPORT Act (§ 2258A) escalations enforce zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core."),
+            title: t("sd_proto_d4_r8_title", "Statutory Tier 5 DMCA, Tier 6 TAKE IT DOWN & Tier 7 REPORT Act Vault"),
+            desc: t("sd_proto_d4_r8_desc", "Sworn 17 U.S.C. § 512 DMCA (Tier 5) and 48h TAKE IT DOWN Act (Tier 6 + Hour-36 hash scrub) filings immediately auto-soft-hide suites under a 48h Spoke SLA, while Tier 7 REPORT Act (§ 2258A) escalations enforce zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core."),
           },
         ],
       },

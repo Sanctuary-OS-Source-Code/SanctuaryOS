@@ -32,6 +32,27 @@ import {
 import { useStore } from "../store";
 import { logArchitectAction } from "../lib/audit";
 import TicketDossierSidePanel from "../side-panels/TicketDossierSidePanel";
+import {
+  MasonApplicationCard,
+  MasonApplicationReviewSidePanel,
+} from "../side-panels/MasonApplicationReviewSidePanel";
+import {
+  fetchSpokeMasonApplications,
+  type MasonVerificationApplication,
+} from "../utils/masonVerificationClient";
+import {
+  fetchSpokeStaffApplicationsForReview,
+  type SpokeStaffApplication,
+} from "../utils/spokeStaffApplicationsClient";
+import {
+  SpokeStaffApplicationCard,
+  SpokeStaffApplicationReviewSidePanel,
+} from "../side-panels/SpokeStaffApplicationSidePanels";
+import {
+  normalizeSpokeIdentityTab,
+  partitionSpokeIdentities,
+  SpokeIdentityTierBody,
+} from "./SpokeIdentityTierViews";
 import { maskEmailsInText } from "../utils/sanctuaryEmailTemplates";
 import {
   getScopeMetaForRole,
@@ -1336,8 +1357,12 @@ export function IdentityMatrix({
   const [masons, setMasons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [activeTab, setActiveTab] = useState(
-    initialFilterRole === "all" ? "overview" : initialFilterRole
+  const [activeTab, setActiveTab] = useState(() =>
+    isKeepers
+      ? initialFilterRole === "all"
+        ? "overview"
+        : initialFilterRole
+      : normalizeSpokeIdentityTab(initialFilterRole, isWayfinder)
   );
 
   // FilterBar state (Role & Restriction Status)
@@ -1350,19 +1375,31 @@ export function IdentityMatrix({
   const [isCreatingMason, setIsCreatingMason] = useState(false);
   const [keeperApps, setKeeperApps] = useState<any[]>([]);
   const [selectedKeeperApp, setSelectedKeeperApp] = useState<any | null>(null);
+  const [masonApps, setMasonApps] = useState<MasonVerificationApplication[]>([]);
+  const [selectedMasonApp, setSelectedMasonApp] =
+    useState<MasonVerificationApplication | null>(null);
+  const [staffApps, setStaffApps] = useState<SpokeStaffApplication[]>([]);
+  const [selectedStaffApp, setSelectedStaffApp] =
+    useState<SpokeStaffApplication | null>(null);
+  const [acceptingArchitectApps, setAcceptingArchitectApps] = useState(true);
+  const [acceptingOversightApps, setAcceptingOversightApps] = useState(false);
 
   useEffect(() => {
     if (initialFilterRole && initialFilterRole !== "all") {
-      setActiveTab(initialFilterRole);
+      setActiveTab(
+        isKeepers
+          ? initialFilterRole
+          : normalizeSpokeIdentityTab(initialFilterRole, isWayfinder)
+      );
     }
-  }, [initialFilterRole]);
+  }, [initialFilterRole, isKeepers, isWayfinder]);
 
   const fetchData = async () => {
     setLoading(true);
     const { getActiveGameClient } = await import("../supabase");
     const client = isKeepers ? supabaseAuth : getActiveGameClient() || supabase;
 
-    const [profRes, masonRes, appsRes] = await Promise.all([
+    const [profRes, masonRes, appsRes, spokeMasonApps, spokeStaffRes] = await Promise.all([
       client.from("profiles").select("*").order("username"),
       !isKeepers
         ? client.from("masons").select("*").order("name")
@@ -1373,6 +1410,20 @@ export function IdentityMatrix({
             .select("*")
             .order("created_at", { ascending: false })
         : Promise.resolve({ data: [] as any[] }),
+      !isKeepers
+        ? fetchSpokeMasonApplications().catch(() => [] as MasonVerificationApplication[])
+        : Promise.resolve([] as MasonVerificationApplication[]),
+      !isKeepers
+        ? fetchSpokeStaffApplicationsForReview().catch(() => ({
+            accepting_architect_applications: true,
+            accepting_oversight_applications: false,
+            applications: [] as SpokeStaffApplication[],
+          }))
+        : Promise.resolve({
+            accepting_architect_applications: true,
+            accepting_oversight_applications: false,
+            applications: [] as SpokeStaffApplication[],
+          }),
     ]);
 
     if (profRes.data) {
@@ -1396,6 +1447,12 @@ export function IdentityMatrix({
     if (masonRes.data) {
       setMasons(masonRes.data);
     }
+    if (!isKeepers) {
+      setMasonApps(Array.isArray(spokeMasonApps) ? spokeMasonApps : []);
+      setStaffApps(Array.isArray(spokeStaffRes?.applications) ? spokeStaffRes.applications : []);
+      setAcceptingArchitectApps(Boolean(spokeStaffRes?.accepting_architect_applications ?? true));
+      setAcceptingOversightApps(Boolean(spokeStaffRes?.accepting_oversight_applications ?? false));
+    }
     if (appsRes.data) {
       const kApps = appsRes.data.filter(
         (tk: any) =>
@@ -1418,11 +1475,6 @@ export function IdentityMatrix({
   masons.forEach((m: any) => {
     if (m.profile_id) masonByProfileId.set(m.profile_id, m);
   });
-
-  const verifiedMasons = masons.filter((m: any) => Boolean(m.is_verified));
-  const unlinkedMasons = masons.filter(
-    (m: any) => !m.is_verified || !m.profile_id
-  );
 
   const handleOpenProfile = (p: any) => {
     if (
@@ -1502,43 +1554,22 @@ export function IdentityMatrix({
     return matchesSearch && matchesRole && matchesStatus;
   };
 
-  const matchesMasonFilters = (m: any) => {
-    const q = search.trim().toLowerCase();
-    const linkedProf =
-      profileLookup.find((p: any) => p.id === m.profile_id) || m.profiles;
-    const matchesSearch =
-      !q ||
-      m.name?.toLowerCase().includes(q) ||
-      linkedProf?.username?.toLowerCase().includes(q) ||
-      linkedProf?.email?.toLowerCase().includes(q);
-
-    if (!linkedProf) {
-      const matchesRole = roleFilter === "ALL" || roleFilter === "mason";
-      const matchesStatus = statusFilter === "ALL" || statusFilter === "active";
-      return matchesSearch && matchesRole && matchesStatus;
-    }
-
-    const pRole = (linkedProf.role || "citizen").toLowerCase();
-    const matchesRole = roleFilter === "ALL" || pRole === roleFilter.toLowerCase();
-    const isRestricted = Boolean(
-      linkedProf.is_banned || linkedProf.is_comm_banned
-    );
-    const matchesStatus =
-      statusFilter === "ALL" ||
-      (statusFilter === "active" && !isRestricted) ||
-      (statusFilter === "restricted" && isRestricted) ||
-      (statusFilter === "upload_banned" && Boolean(linkedProf.is_banned)) ||
-      (statusFilter === "comm_banned" && Boolean(linkedProf.is_comm_banned));
-
-    return matchesSearch && matchesRole && matchesStatus;
-  };
-
   const pendingKeeperApps = keeperApps.filter(
     (app: any) =>
       !["RESOLVED", "REJECTED", "DISMISSED"].includes(
         String(app.status || "NEW").toUpperCase()
       )
   );
+  const pendingMasonApps = masonApps.filter((app) => app.status === "pending");
+  const spokeBuckets = partitionSpokeIdentities({
+    rawProfiles: profileLookup,
+    masons,
+    masonApps,
+    staffApps,
+  });
+  const totalPendingStaffApps =
+    spokeBuckets.pendingArchitectApps.length +
+    (isWayfinder ? spokeBuckets.pendingOversightApps.length : 0);
 
   const overviewTabMeta = isKeepers
     ? formatOverviewTabMeta({
@@ -1549,13 +1580,18 @@ export function IdentityMatrix({
         t,
       })
     : formatOverviewTabMeta({
-        issueCount: blacklistedProfiles.length + unlinkedMasons.length,
-        fallbackNumber: allSpokeProfiles.length + masons.length,
+        issueCount:
+          pendingMasonApps.length +
+          totalPendingStaffApps +
+          blacklistedProfiles.length +
+          spokeBuckets.activeUnlinkedMasons.length,
+        fallbackNumber:
+          allSpokeProfiles.length + masons.length,
         hasDanger: blacklistedProfiles.length > 0,
         t,
       });
 
-  // Keepers Core tabs vs Spoke Unified Identity & Masons tabs
+  // Keepers Core tabs vs Tiered Spoke Identity Matrix tabs (4 tabs in Oversight, 6 tabs in Wayfinder)
   const tabs = isKeepers
     ? [
         {
@@ -1599,23 +1635,57 @@ export function IdentityMatrix({
           id: "citizens",
           label: t("term_citizens", "{Citizens}"),
           icon: t("icon_person", "person"),
-          number: String(allSpokeProfiles.length),
+          number: String(spokeBuckets.pureActiveCitizens.length),
+          colorClass:
+            spokeBuckets.bannedProfiles.length > 0
+              ? "text-[var(--danger)]"
+              : undefined,
           activeColor: "var(--accent)",
         },
         {
-          id: "verified_masons",
-          label: t("verified_masons_tab", "Verified {Masons}"),
-          icon: t("icon_verified", "verified"),
-          number: String(verifiedMasons.length),
+          id: "masons",
+          label: t("term_masons", "{Masons}"),
+          icon: t("icon_architecture", "architecture"),
+          number: String(spokeBuckets.activeVerifiedMasons.length),
+          colorClass:
+            spokeBuckets.pendingMasonApps.length > 0
+              ? "text-[var(--warning)]"
+              : undefined,
           activeColor: "var(--success)",
         },
         {
-          id: "unlinked_masons",
-          label: t("unlinked_masons_tab", "Unlinked {Masons}"),
-          icon: t("icon_link_off", "link_off"),
-          number: String(unlinkedMasons.length),
-          activeColor: "var(--warning)",
+          id: "architects",
+          label: t("identity_tab_architects", "Architects"),
+          icon: t("icon_engineering", "engineering"),
+          number: String(spokeBuckets.currentArchitects.length),
+          colorClass:
+            spokeBuckets.pendingArchitectApps.length > 0
+              ? "text-[var(--warning)]"
+              : undefined,
+          activeColor: "var(--accent)",
         },
+        ...(isWayfinder
+          ? [
+              {
+                id: "oversight",
+                label: t("role_oversight", "Oversight"),
+                icon: t("icon_admin_panel_settings", "admin_panel_settings"),
+                number: String(spokeBuckets.currentOversight.length),
+                colorClass:
+                  spokeBuckets.pendingOversightApps.length > 0
+                    ? "text-[var(--warning)]"
+                    : undefined,
+                activeColor: "var(--warning)",
+              },
+              {
+                id: "wayfinders",
+                label: t("identity_tab_wayfinders", "Wayfinders"),
+                icon: t("icon_shield_person", "shield_person"),
+                number: String(spokeBuckets.currentWayfinders.length),
+                activeColor: "var(--warning)",
+              },
+            ]
+          : []),
       ];
 
   const renderIdentityCard = (p: any) => {
@@ -1814,9 +1884,7 @@ export function IdentityMatrix({
         title={m.name}
         subtitle={
           linkedProf
-            ? `@${linkedProf.username} ${
-                linkedProf.email ? `(${linkedProf.email})` : ""
-              }`
+            ? `@${linkedProf.username}`
             : t("unlinked_profile", "Unlinked Profile")
         }
         imageOverlay={
@@ -2259,11 +2327,86 @@ export function IdentityMatrix({
     );
 
     const spokeAttentionCards = [
+      ...pendingMasonApps.map((app) => (
+        <MasonApplicationCard
+          key={`mason-app-${app.id}`}
+          app={app}
+          onSelect={setSelectedMasonApp}
+        />
+      )),
+      ...(isWayfinder ? spokeBuckets.pendingOversightApps : []).map((app) => (
+        <SpokeStaffApplicationCard
+          key={`ov-staff-app-${app.id}`}
+          app={app}
+          onSelect={setSelectedStaffApp}
+        />
+      )),
+      ...spokeBuckets.pendingArchitectApps.map((app) => (
+        <SpokeStaffApplicationCard
+          key={`arch-staff-app-${app.id}`}
+          app={app}
+          onSelect={setSelectedStaffApp}
+        />
+      )),
       ...blacklistedProfiles.map((p: any) => renderIdentityCard(p)),
-      ...unlinkedMasons.map((m: any) => renderMasonCard(m)),
+      ...spokeBuckets.activeUnlinkedMasons.map((m: any) => renderMasonCard(m)),
     ].slice(0, 3);
 
     const spokeQuickActions: HubOverviewQuickAction[] = [
+      {
+        id: "masons_hub",
+        icon: t("icon_architecture", "architecture"),
+        isAlert: pendingMasonApps.length > 0,
+        iconColorClass:
+          pendingMasonApps.length > 0
+            ? "text-[var(--warning)]"
+            : "text-[var(--success)]",
+        title: t("term_masons", "{Masons}"),
+        subtitle:
+          pendingMasonApps.length > 0
+            ? `${pendingMasonApps.length} ${t("pending", "Pending")} • ${spokeBuckets.activeVerifiedMasons.length} ${t("verified", "Verified")}`
+            : `${spokeBuckets.activeVerifiedMasons.length} ${t("verified", "Verified")} • ${spokeBuckets.activeUnlinkedMasons.length} ${t("unlinked", "Unlinked")}`,
+        onClick: () => setActiveTab("masons"),
+      },
+      {
+        id: "architects_hub",
+        icon: t("icon_engineering", "engineering"),
+        isAlert: spokeBuckets.pendingArchitectApps.length > 0,
+        iconColorClass:
+          spokeBuckets.pendingArchitectApps.length > 0
+            ? "text-[var(--warning)]"
+            : "text-[var(--accent)]",
+        title: t("identity_tab_architects", "Architects"),
+        subtitle:
+          spokeBuckets.pendingArchitectApps.length > 0
+            ? `${spokeBuckets.pendingArchitectApps.length} ${t("pending", "Pending")} • ${spokeBuckets.currentArchitects.length} ${t("status_active", "Active")}`
+            : `${spokeBuckets.currentArchitects.length} ${t("status_active", "Active")}`,
+        onClick: () => setActiveTab("architects"),
+      },
+      ...(isWayfinder
+        ? [
+            {
+              id: "oversight_hub",
+              icon: t("icon_admin_panel_settings", "admin_panel_settings"),
+              isAlert: spokeBuckets.pendingOversightApps.length > 0,
+              iconColorClass: "text-[var(--warning)]",
+              title: t("role_oversight", "Oversight"),
+              subtitle:
+                spokeBuckets.pendingOversightApps.length > 0
+                  ? `${spokeBuckets.pendingOversightApps.length} ${t("pending", "Pending")} • ${spokeBuckets.currentOversight.length} ${t("status_active", "Active")}`
+                  : `${spokeBuckets.currentOversight.length} ${t("status_active", "Active")}`,
+              onClick: () => setActiveTab("oversight"),
+            },
+            {
+              id: "wayfinders_hub",
+              icon: t("icon_shield_person", "shield_person"),
+              iconColorClass: "text-[var(--warning)]",
+              title: t("identity_tab_wayfinders", "Wayfinders"),
+              subtitle: `${spokeBuckets.currentWayfinders.length} ${t("status_active", "Active")}`,
+              onClick: () => setActiveTab("wayfinders"),
+            },
+          ]
+        : []),
       {
         id: "link_mason",
         icon: t("icon_person_add", "person_add"),
@@ -2276,41 +2419,16 @@ export function IdentityMatrix({
         onClick: handleOpenCreateMason,
       },
       {
-        id: "verified_masons",
-        icon: t("icon_verified", "verified"),
-        iconColorClass: "text-[var(--success)]",
-        title: t("verified_masons_tab", "Verified {Masons}"),
-        subtitle: `${verifiedMasons.length} ${t("verified", "Verified")}`,
-        onClick: () => {
-          setRoleFilter("ALL");
-          setStatusFilter("ALL");
-          setActiveTab("verified_masons");
-        },
-      },
-      {
-        id: "restricted_accounts",
-        icon: t("icon_gavel", "gavel"),
-        isAlert: blacklistedProfiles.length > 0,
-        iconColorClass: "text-[var(--danger)]",
-        title: t("identities_qa_restricted", "Restricted Accounts"),
-        subtitle: `${blacklistedProfiles.length} ${t("status_restricted", "Restricted")}`,
-        onClick: () => {
-          setRoleFilter("ALL");
-          setStatusFilter("restricted");
-          setActiveTab("citizens");
-        },
-      },
-      {
         id: "all_citizens",
-        icon: t("icon_group", "group"),
-        iconColorClass: "text-[var(--accent)]",
-        title: t("identities_qa_all_citizens", "All {Citizens}"),
-        subtitle: `${allSpokeProfiles.length} ${t("term_citizens", "{Citizens}")}`,
-        onClick: () => {
-          setRoleFilter("ALL");
-          setStatusFilter("ALL");
-          setActiveTab("citizens");
-        },
+        icon: t("icon_person", "person"),
+        isAlert: spokeBuckets.bannedProfiles.length > 0,
+        iconColorClass:
+          spokeBuckets.bannedProfiles.length > 0
+            ? "text-[var(--danger)]"
+            : "text-[var(--accent)]",
+        title: t("term_citizens", "{Citizens}"),
+        subtitle: `${spokeBuckets.pureActiveCitizens.length} ${t("status_active", "Active")} • ${spokeBuckets.bannedProfiles.length} ${t("status_restricted", "Restricted")}`,
+        onClick: () => setActiveTab("citizens"),
       },
     ];
 
@@ -2322,51 +2440,91 @@ export function IdentityMatrix({
         }
         needsAttentionSubtitle={t(
           "identities_spoke_attention_sub",
-          "Restricted {citizen} accounts and unlinked {Mason} records awaiting verification."
+          "Pending Zero-PII {Mason} & Staff applications, restricted accounts, and unlinked {Mason} records."
         )}
         quickActions={spokeQuickActions}
       >
         <HubOverviewSection
-          icon={t("icon_verified", "verified")}
+          icon={t("icon_architecture", "architecture")}
           iconColorClass="text-[var(--success)]"
-          title={t("verified_masons_tab", "Verified {Masons}")}
+          title={t("term_masons", "{Masons}")}
           subtitle={t(
             "identities_verified_masons_sub",
-            "Authenticated creator profiles linked to verified {citizen} accounts."
+            "Authenticated creator profiles, incoming Zero-PII applications, and catalog claims."
           )}
-          onJump={() => {
-            setRoleFilter("ALL");
-            setStatusFilter("ALL");
-            setActiveTab("verified_masons");
-          }}
-          jumpTooltip={t("verified_masons_tab", "Verified {Masons}")}
-          badgeCount={verifiedMasons.length}
+          onJump={() => setActiveTab("masons")}
+          jumpTooltip={t("term_masons", "{Masons}")}
+          badgeCount={spokeBuckets.activeVerifiedMasons.length}
           isEmpty={false}
         >
           {renderLinkMasonLeadCard()}
-          {verifiedMasons.slice(0, 2).map((m: any) => renderMasonCard(m))}
+          {(pendingMasonApps.length > 0
+            ? pendingMasonApps.slice(0, 2).map((app) => (
+                <MasonApplicationCard
+                  key={`overview-mason-app-${app.id}`}
+                  app={app}
+                  onSelect={setSelectedMasonApp}
+                />
+              ))
+            : spokeBuckets.activeVerifiedMasons
+                .slice(0, 2)
+                .map((m: any) => renderMasonCard(m)))}
         </HubOverviewSection>
 
         <HubOverviewSection
-          icon={t("icon_group", "group")}
+          icon={t("icon_engineering", "engineering")}
           iconColorClass="text-[var(--accent)]"
-          title={t("identities_active_title", "Recent / Active {Citizens}")}
+          title={
+            isWayfinder
+              ? t("identity_overview_staff_heading", "Workspace Staff (Architects, Oversight & Wayfinders)")
+              : t("identity_tab_architects", "Architects")
+          }
           subtitle={t(
-            "identities_citizens_section_sub",
-            "Active {citizen} profiles, clearance roles, and community staff."
+            "identity_overview_staff_sub",
+            "Active workspace moderators, scoped curators, and incoming Zero-PII staff applications."
           )}
-          onJump={() => {
-            setRoleFilter("ALL");
-            setStatusFilter("ALL");
-            setActiveTab("citizens");
-          }}
+          onJump={() => setActiveTab("architects")}
+          jumpTooltip={t("identity_tab_architects", "Architects")}
+          badgeCount={
+            spokeBuckets.currentArchitects.length +
+            (isWayfinder
+              ? spokeBuckets.currentOversight.length + spokeBuckets.currentWayfinders.length
+              : 0)
+          }
+          isEmpty={
+            spokeBuckets.currentArchitects.length === 0 &&
+            (!isWayfinder ||
+              (spokeBuckets.currentOversight.length === 0 &&
+                spokeBuckets.currentWayfinders.length === 0))
+          }
+          emptyIcon={t("icon_engineering", "engineering")}
+          emptyTitle={t("identity_no_staff_yet", "No Staff Profiles Assigned Yet")}
+        >
+          {[
+            ...(isWayfinder ? spokeBuckets.currentWayfinders : []),
+            ...(isWayfinder ? spokeBuckets.currentOversight : []),
+            ...spokeBuckets.currentArchitects,
+          ]
+            .slice(0, 3)
+            .map((p: any) => renderIdentityCard(p))}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_person", "person")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("term_citizens", "{Citizens}")}
+          subtitle={t(
+            "identity_pure_citizens_sub",
+            "Active {citizen} profiles (separated from verified {Masons} and workspace staff)."
+          )}
+          onJump={() => setActiveTab("citizens")}
           jumpTooltip={t("term_citizens", "{Citizens}")}
-          badgeCount={profiles.length}
-          isEmpty={profiles.length === 0}
+          badgeCount={spokeBuckets.pureActiveCitizens.length}
+          isEmpty={spokeBuckets.pureActiveCitizens.length === 0}
           emptyIcon={t("icon_person_off", "person_off")}
           emptyTitle={t("no_profiles", "No active profiles")}
         >
-          {profiles.slice(0, 3).map((p: any) => renderIdentityCard(p))}
+          {spokeBuckets.pureActiveCitizens.slice(0, 3).map((p: any) => renderIdentityCard(p))}
         </HubOverviewSection>
       </HubOverviewLanding>
     );
@@ -2522,81 +2680,29 @@ export function IdentityMatrix({
       );
     }
 
-    if (activeTab === "citizens") {
-      const list = allSpokeProfiles.filter(matchesProfileFilters);
-      return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
-          {list.length === 0 ? (
-            <EmptyState
-              icon={t("ui_icon_person_off", "person_off")}
-              title={t("no_profiles", "No profiles found")}
-              className="col-span-full py-16"
-            />
-          ) : (
-            list.map((p: any) => renderIdentityCard(p))
-          )}
-        </div>
-      );
-    }
-
-    if (activeTab === "verified_masons") {
-      const list = verifiedMasons.filter(matchesMasonFilters);
-      const showLead = !isKeepers && !search.trim() && !hasActiveFilters;
-      return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
-          {showLead && (
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={t("icon_person_add", "person_add")}
-              accentVar="var(--warning)"
-              iconColorClass="text-[var(--warning)]"
-              badgeIcon={t("icon_group", "group")}
-              badgeLabel={t("term_masons", "{Masons}")}
-              overline={t("term_masons", "{Masons}")}
-              title={t("identity_link_mason_title", "Link {Mason}")}
-              description={t(
-                "identity_link_mason_desc",
-                "Create or link a creator {Mason} profile to a verified {Citizen} account."
-              )}
-              actionLabel={t("identity_link_mason_title", "Link {Mason}")}
-              actionIcon={t("icon_add", "add")}
-              actionVariant="glass"
-              onAction={handleOpenCreateMason}
-              onClick={handleOpenCreateMason}
-            />
-          )}
-          {!showLead && list.length === 0 ? (
-            <EmptyState
-              icon={t("icon_verified", "verified")}
-              title={t("no_masons_found", "No {Masons} found")}
-              className="col-span-full py-16"
-            />
-          ) : (
-            list.map((m: any) => renderMasonCard(m))
-          )}
-        </div>
-      );
-    }
-
-    if (activeTab === "unlinked_masons") {
-      const list = unlinkedMasons.filter(matchesMasonFilters);
-      return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
-          {list.length === 0 ? (
-            <EmptyState
-              icon={t("icon_link_off", "link_off")}
-              title={t("no_masons_found", "No {Masons} found")}
-              className="col-span-full py-16"
-            />
-          ) : (
-            list.map((m: any) => renderMasonCard(m))
-          )}
-        </div>
-      );
-    }
-
-    return null;
+    return (
+      <SpokeIdentityTierBody
+        activeTab={activeTab}
+        search={search}
+        isWayfinder={isWayfinder}
+        rawProfiles={profileLookup}
+        masons={masons}
+        masonApps={masonApps}
+        staffApps={staffApps}
+        acceptingArchitectApps={acceptingArchitectApps}
+        acceptingOversightApps={acceptingOversightApps}
+        onRecruitingUpdated={(flags) => {
+          setAcceptingArchitectApps(flags.accepting_architect_applications);
+          setAcceptingOversightApps(flags.accepting_oversight_applications);
+        }}
+        renderIdentityCard={renderIdentityCard}
+        renderMasonCard={renderMasonCard}
+        onOpenProfile={handleOpenProfile}
+        onOpenCreateMason={handleOpenCreateMason}
+        onSelectMasonApp={setSelectedMasonApp}
+        onSelectStaffApp={setSelectedStaffApp}
+      />
+    );
   };
 
   return (
@@ -2621,10 +2727,11 @@ export function IdentityMatrix({
       search={search}
       onSearchChange={setSearch}
       searchPlaceholder={t("identities_search", "Search identities...") as string}
-      primaryPopover={filterPopover}
+      primaryPopover={isKeepers ? filterPopover : undefined}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as string)}
+      hideActiveTabHeading={!isKeepers && activeTab !== "overview"}
     >
       {loading ? (
         <EmptyState
@@ -2648,6 +2755,23 @@ export function IdentityMatrix({
         isWayfinder={isWayfinder}
         isKeepers={isKeepers}
       />
+
+      {!isKeepers && (
+        <>
+          <MasonApplicationReviewSidePanel
+            application={selectedMasonApp}
+            isOpen={Boolean(selectedMasonApp)}
+            onClose={() => setSelectedMasonApp(null)}
+            onReviewed={() => fetchData()}
+          />
+          <SpokeStaffApplicationReviewSidePanel
+            application={selectedStaffApp}
+            isOpen={Boolean(selectedStaffApp)}
+            onClose={() => setSelectedStaffApp(null)}
+            onReviewed={() => fetchData()}
+          />
+        </>
+      )}
 
       {isKeepers && (
         <TicketDossierSidePanel

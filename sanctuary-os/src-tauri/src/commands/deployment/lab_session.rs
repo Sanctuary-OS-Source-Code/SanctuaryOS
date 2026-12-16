@@ -1507,6 +1507,7 @@ pub async fn verify_lab_certificate_exists(vault_path: String, dna_hash: String)
 pub fn record_lab_certificate(
     vault_path: String,
     certificate: LabVerificationCertificate,
+    state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     // Only allow persisting certificates that were genuinely issued by the Rust Lab Verification Engine
     let authorized = get_lab_session_mutex()
@@ -1528,6 +1529,31 @@ pub fn record_lab_certificate(
         return Err("Refused to record Lab certificate with invalid cryptographic seal.".to_string());
     }
     persist_certificate_to_vault(&vault_path, &signed_cert);
+    let saved = get_saved_coordinates();
+    let live = saved.live_path.trim();
+    if !live.is_empty() {
+        let active_schema = state
+            .active_schema
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Ok(rip) = crate::commands::game_info::inspect_local_game_build_rip_sync(
+            live,
+            saved.docs_path.as_deref(),
+            Some(&vault_path),
+            &active_schema,
+            None,
+        ) {
+            let keys = vec![signed_cert.dna_hash.clone(), signed_cert.mod_name.clone()];
+            let _ = crate::commands::game_info::stamp_local_mod_build_compat_sync(
+                &vault_path,
+                &keys,
+                &rip.game_version,
+                &rip.build_fingerprint,
+                "lab_verified",
+            );
+        }
+    }
     Ok(())
 }
 
