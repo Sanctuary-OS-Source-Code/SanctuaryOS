@@ -174,7 +174,7 @@ export function HubOverviewLanding({
             needsAttentionGridClassName ||
             (isInsideSidePanel
               ? 'grid grid-cols-1 md:grid-cols-2 gap-4 w-full'
-              : 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full')
+              : 'sa-card-grid w-full')
           }
         >
           {attentionItems}
@@ -196,7 +196,7 @@ export function HubOverviewLanding({
 
   return (
     <div
-      className={`flex flex-col lg:flex-row gap-8 xl:gap-10 w-full min-h-0 flex-1 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500 ${className}`}
+      className={`flex flex-col lg:flex-row gap-8 xl:gap-10 w-full min-h-0 flex-1 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500 sa-has-right-rail ${className}`}
     >
       {mainColumn}
       <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8">
@@ -277,7 +277,7 @@ export function HubOverviewSection({
     gridClassName ||
     (isInsideSidePanel
       ? 'grid grid-cols-1 md:grid-cols-2 gap-4 w-full'
-      : 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full');
+      : 'sa-card-grid w-full');
 
   const resolvedHeaderAction =
     headerAction ||
@@ -365,7 +365,7 @@ export function HubListGrid({
   emptyIcon,
   emptyTitle,
   emptySubtitle,
-  gridClassName = "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6",
+  gridClassName = "sa-card-grid",
   className = "",
   children
 }: HubListGridProps) {
@@ -1075,7 +1075,7 @@ export function StatBox({
       </div>
 
       <div className="flex flex-col min-w-0 flex-1 relative z-10">
-        <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80 mb-0.5 truncate">
+        <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80 mb-0.5 leading-tight whitespace-normal break-words line-clamp-2">
           {normalizeAllCapsForThemeCase(label)}
         </span>
         <div className={`${valueSizeClass} font-black tracking-tight leading-snug text-[var(--text)] ${hasSpaces ? "break-words line-clamp-2" : "truncate"}`}>

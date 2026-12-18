@@ -12,7 +12,7 @@ import {
   removeExternalWorkspace,
   upsertExternalWorkspaceFromBundle,
 } from "./utils/externalWorkspaces";
-import { parseSpokeRelinkToken } from "./utils/stagingCrypto";
+import { parseSpokeRelinkToken, primeKeyringWrappingSecret } from "./utils/stagingCrypto";
 import { useLexicon, CORE_GLOSSARY_TERMS } from "./LexiconContext";
 import { useTheme } from "./ThemeContext";
 import { getLuminance } from "./chameleon-components/ChameleonShared";
@@ -136,7 +136,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
   const [runtimeUplinkInput, setRuntimeUplinkInput] = useState("");
   const [showUplinkConnector, setShowUplinkConnector] = useState(false);
   const activeRuntimeUplink = parseUplinkBundle(getRuntimeUplinkBundle());
-  const [blindSignupEmail, setBlindSignupEmail] = useState(true);
+  const blindSignupEmail = true;
   const [blindSignupPreview, setBlindSignupPreview] = useState("");
   const [recoveryMode, setRecoveryMode] = useState<"passkey" | "sovereign" | "email">("sovereign");
   const [sovereignRecoveryInput, setSovereignRecoveryInput] = useState("");
@@ -360,8 +360,9 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     let cancelled = false;
-    if (!isLogin && blindSignupEmail && email.trim()) {
-      deriveBlindedEmailAlias(email).then((alias) => {
+    const seed = email.trim() || username.trim();
+    if (!isLogin && seed) {
+      deriveBlindedEmailAlias(seed).then((alias) => {
         if (!cancelled) setBlindSignupPreview(alias);
       });
     } else {
@@ -370,7 +371,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     return () => {
       cancelled = true;
     };
-  }, [email, blindSignupEmail, isLogin]);
+  }, [email, username, isLogin]);
 
   const [showLoginUI, setShowLoginUI] = useState(
     () => localStorage.getItem("sanctuary_show_login") === "true"
@@ -472,21 +473,24 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     const checkBanStatus = async () => {
       const isOfflineMode =
         !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true";
-      try {
-        if (!isOfflineMode) {
-          const { isBanned } = await checkDesktopHardwareBan(5000);
-          if (isBanned) {
-            setIsHwidBanned(true);
-            localStorage.setItem("sanctuary_blacklisted", "true");
-          }
-        }
-      } catch (e) {
-        console.error("HWID check failed", e);
-      }
 
       if (localStorage.getItem("sanctuary_blacklisted") === "true") {
         setIsHwidBanned(true);
       }
+
+      // Run hardware ban verification in parallel so session hydration never stalls behind an IPC + cloud waterfall
+      const hwidCheckPromise = !isOfflineMode
+        ? checkDesktopHardwareBan(5000)
+            .then(({ isBanned }) => {
+              if (isBanned) {
+                setIsHwidBanned(true);
+                localStorage.setItem("sanctuary_blacklisted", "true");
+              }
+            })
+            .catch((e) => {
+              console.error("HWID check failed", e);
+            })
+        : Promise.resolve();
 
       try {
         if (isOfflineMode) {
@@ -530,6 +534,8 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
       } finally {
         setLoadingSession(false);
       }
+
+      await hwidCheckPromise;
     };
 
     checkBanStatus();
@@ -685,8 +691,10 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     const kitLines = [
       `=== ${t("sidebar_app_title", "Sanctuary OS")} • ${t("auth_signup_recovery_kit_title", "Emergency Recovery Kit")} ===`,
       `${t("auth_label_username", "Username")}: ${username.trim()}`,
-      `${t("auth_label_email", "Email Address")}: ${email.trim()}`,
-      ...(blindSignupEmail && blindSignupPreview
+      ...(email.trim()
+        ? [`${t("auth_blind_handle_input_label", "Local Blind Login Seed")}: ${email.trim()}`]
+        : []),
+      ...(blindSignupPreview
         ? [`${t("auth_blind_email_active_badge", "Blinded Email Alias")}: ${blindSignupPreview}`]
         : []),
       `${t("auth_login_password_or_key_label", "Passcode or 256-Bit Sovereign Key")}: ${generatedKeyPreview || password}`,
@@ -880,7 +888,11 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
       return;
     }
 
-    if (!email || !password || (!isLogin && (!username || !confirmPassword))) {
+    if (
+      !password ||
+      (isLogin && !email.trim()) ||
+      (!isLogin && (!username.trim() || !confirmPassword))
+    ) {
       setStatus(t("err_missing", "Please fill in all fields."));
       return;
     }
@@ -958,32 +970,26 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
         }
       } else {
         isAwaitingMfaRef.current = true;
-        const signupEmail = blindSignupEmail
-          ? await deriveBlindedEmailAlias(email)
-          : email.trim();
+        const blindSeed = email.trim() || username.trim();
+        const signupEmail = await deriveBlindedEmailAlias(blindSeed);
         const zkSignupPassword = await deriveZeroKnowledgePassword(password);
+        const parsedRelink =
+          isStandaloneFork && spokeRelinkToken.trim()
+            ? parseSpokeRelinkToken(spokeRelinkToken.trim())
+            : null;
         const { data, error } = await supabase.auth.signUp({
           email: signupEmail,
           password: zkSignupPassword,
           options: {
-            ...(!blindSignupEmail
-              ? {
-                  emailRedirectTo: isDesktop()
-                    ? "https://sanctuaryos.net"
-                    : typeof window !== "undefined"
-                      ? window.location.origin
-                      : "https://sanctuaryos.net",
-                }
-              : {}),
             data: {
-              username,
+              username: username.trim(),
               zk_password_v2: true,
               zk_password_v1: true,
-              email_blinded_v2: blindSignupEmail,
-              email_blinded_v1: blindSignupEmail,
-              email_blinded: blindSignupEmail,
-              legal_accepted_at: new Date().toISOString(),
-              legal_covenants_version: "V6.2",
+              email_blinded_v2: true,
+              email_blinded_v1: true,
+              email_blinded: true,
+              legal_accepted_at: new Date().toISOString().slice(0, 10),
+              legal_covenants_version: "V6.3",
               accepted_covenants: [
                 "Terms",
                 "Privacy",
@@ -991,15 +997,24 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                 "ComplianceProtocol",
               ],
               age_eligibility_confirmed: true,
-              ...(isStandaloneFork && spokeRelinkToken.trim()
-                ? { relink_token: spokeRelinkToken.trim() }
-                : {}),
             },
           },
         });
         if (error) {
           isAwaitingMfaRef.current = false;
           throw error;
+        }
+        if (data?.user?.id) {
+          primeKeyringWrappingSecret(data.user.id, password).catch(() => {});
+        }
+        if (parsedRelink && data?.session) {
+          try {
+            await supabase.rpc("claim_severed_spoke_profile", {
+              p_legacy_uuid: parsedRelink.legacyUuid,
+              p_claim_secret: parsedRelink.claimSecret,
+            });
+          } catch {}
+          setSpokeRelinkToken("");
         }
         if (data?.session) {
           setPendingSignupSession(data.session);
@@ -1009,8 +1024,8 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           isAwaitingMfaRef.current = false;
           setStatus(
             t(
-              "status_signup_check_email",
-              "Account registered! Please check your email to verify your account."
+              "status_signup_zero_pii_ready",
+              "Zero-PII identity registered! Sign in with your Username and Sovereign Key."
             )
           );
         }
@@ -1552,21 +1567,23 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
 
                     <div className="flex flex-col gap-1.5">
                       <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-                        {t("auth_label_email", "Email Address")}
+                        {t("auth_label_blind_seed_optional", "Blind Login Seed / Email (Optional)")}
                       </label>
                       <div className="relative group/input">
                         <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
-                          {t("icon_alternate_email", "alternate_email")}
+                          {t("icon_visibility_off", "visibility_off")}
                         </span>
                         <input
                           type="text"
-                          name="email"
-                          inputMode="email"
+                          name="blind-seed"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          autoComplete="email"
+                          autoComplete="off"
                           spellCheck="false"
-                          placeholder={t("auth_label_email", "Email Address")}
+                          placeholder={t(
+                            "auth_blind_seed_optional_ph",
+                            "Optional — hashed locally, never stored"
+                          )}
                           className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
                       </div>
@@ -1657,17 +1674,11 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                     </div>
                   )}
 
-                  {/* Zero-PII Blinded Email Toggle + Recovery Warning */}
-                  <div
-                    onClick={() => setBlindSignupEmail((v) => !v)}
-                    className={`glass-surface rounded-2xl p-4 flex flex-col gap-2.5 text-left border transition-all cursor-pointer ${blindSignupEmail
-                      ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)]"
-                      : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)]"
-                      }`}
-                  >
+                  {/* Mandatory Zero-PII Blinded Alias Notice + Recovery Warning */}
+                  <div className="glass-surface rounded-2xl p-4 flex flex-col gap-2.5 text-left border border-[color-mix(in_srgb,var(--text)_18%,transparent)]">
                     <div className="flex items-start justify-between gap-2.5 w-full">
                       <div className="flex items-start gap-2.5 min-w-0">
-                        <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--success)] flex items-center justify-center shrink-0">
                           <span className="material-symbols-outlined !text-[17px]">
                             {t("icon_visibility_off", "visibility_off")}
                           </span>
@@ -1675,34 +1686,29 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         <div className="flex flex-col gap-0.5 min-w-0">
                           <span className="text-xs font-black text-[var(--text)] leading-snug">
                             {t(
-                              "auth_blind_email_toggle_title",
-                              "Blinded Email Alias (No Plaintext Email Stored)"
+                              "auth_mandatory_zero_pii_title",
+                              "Mandatory Zero-PII Blinded Identity (Zero Real Emails Stored)"
                             )}
                           </span>
                           <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
                             {t(
-                              "auth_blind_email_toggle_desc",
-                              "Deterministically derives a blinded alias on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission so no plaintext email is stored in the database."
+                              "auth_mandatory_zero_pii_desc",
+                              "Sanctuary OS never stores personal email addresses. Your login handle is blinded on-device via 600,000-iteration PBKDF2-HMAC-SHA256 before transmission."
                             )}
                           </span>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={blindSignupEmail}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setBlindSignupEmail((v) => !v);
-                        }}
-                        className={`sa-glass-toggle shrink-0 ${blindSignupEmail ? "is-on" : ""
-                          }`}
-                      >
-                        <span className="sa-glass-toggle-thumb" />
-                      </button>
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0 ml-auto`}>
+                        <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
+                          {t("icon_shield_lock", "shield_lock")}
+                        </span>
+                        <span className="text-[var(--success)]">
+                          {t("settings_zero_pii_badge", "Zero-PII")}
+                        </span>
+                      </span>
                     </div>
 
-                    {blindSignupEmail && blindSignupPreview && (
+                    {blindSignupPreview && (
                       <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
                         <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                           {t(
@@ -1710,31 +1716,21 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                             "Blinded Email Alias"
                           )}
                         </span>
-                        <span className="text-[11px] font-mono font-bold text-[var(--accent)] truncate">
+                        <span className="text-[11px] font-mono font-bold text-[var(--accent)] truncate no-text-case">
                           {maskEmailAddress(blindSignupPreview)}
                         </span>
                       </div>
                     )}
 
-                    <div
-                      className={`pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-start gap-2 text-[11px] font-medium leading-relaxed ${blindSignupEmail ? "text-[var(--warning)]" : "text-[var(--subtext)]"
-                        }`}
-                    >
+                    <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-start gap-2 text-[11px] font-medium leading-relaxed text-[var(--warning)]">
                       <span className="material-symbols-outlined !text-[15px] shrink-0 mt-0.5">
-                        {blindSignupEmail
-                          ? t("icon_warning", "warning")
-                          : t("icon_info", "info")}
+                        {t("icon_warning", "warning")}
                       </span>
                       <span>
-                        {blindSignupEmail
-                          ? t(
-                            "auth_blind_email_no_recovery_warn",
-                            "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
-                          )
-                          : t(
-                            "auth_blind_email_plaintext_warn",
-                            "Standard Email Mode: Your plaintext email address will be stored on the authentication server to allow traditional password reset emails."
-                          )}
+                        {t(
+                          "auth_blind_email_no_recovery_warn",
+                          "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
+                        )}
                       </span>
                     </div>
                   </div>

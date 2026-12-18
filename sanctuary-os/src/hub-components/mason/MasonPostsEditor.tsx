@@ -752,7 +752,7 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
         {activeTab === 'overview' ? (
           renderLanding()
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-8">
+          <div className="sa-card-grid">
             {activeTab === "active" && !searchTerm.trim() && renderNewDispatchLeadCard()}
             {postCards}
             {(activeTab !== "active" || Boolean(searchTerm.trim())) && filteredPosts.length === 0 && (

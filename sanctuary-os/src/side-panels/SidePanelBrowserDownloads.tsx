@@ -38,10 +38,16 @@ export function SidePanelBrowserDownloads({
         setDownloadsQueue((prev) => prev.filter((p) => p !== filePath));
         const moveOriginal =
           (localStorage.getItem('sanctuary_ingest_file_mode') || 'copy') === 'move';
+        const preState = useModalStore.getState();
+        const activeGuidedItem =
+          preState.guidedBrowserQueue.length > 0
+            ? preState.guidedBrowserQueue[preState.guidedBrowserIndex] ||
+              preState.guidedBrowserQueue[0]
+            : null;
         const resStr = await invoke<string>('ingest_dropped_file', {
           path: filePath,
-          forceReplace: false,
-          targetFolder: null,
+          forceReplace: Boolean(activeGuidedItem?.isUpdate),
+          targetFolder: activeGuidedItem?.targetFolder || null,
           moveOriginal,
         });
         if (typeof resStr === 'string' && resStr.trim().startsWith('{')) {
@@ -52,8 +58,12 @@ export function SidePanelBrowserDownloads({
             }
           } catch {}
         }
+        window.dispatchEvent(new Event('refreshVault'));
+        window.dispatchEvent(new CustomEvent('sanctuary-trigger-radar-sweep'));
+
         const mState = useModalStore.getState();
         if (mState.guidedBrowserQueue.length > 0) {
+          const total = mState.guidedBrowserQueue.length;
           const res = mState.advanceGuidedBrowserQueue('completed');
           if (res.done) {
             useStore
@@ -62,7 +72,7 @@ export function SidePanelBrowserDownloads({
                 t(
                   'guided_queue_completed_toast',
                   'Guided Update Queue complete! All {0} {mods} processed.'
-                ).replace('{0}', String(mState.guidedBrowserQueue.length)),
+                ).replace('{0}', String(total)),
                 'success'
               );
             mState.clearGuidedBrowserQueue();
@@ -76,7 +86,7 @@ export function SidePanelBrowserDownloads({
                 )
                   .replace('{0}', res.nextItem.name || '')
                   .replace('{1}', String((res.nextIndex || 0) + 1))
-                  .replace('{2}', String(mState.guidedBrowserQueue.length)),
+                  .replace('{2}', String(total)),
                 'info'
               );
           }

@@ -3,7 +3,10 @@ import { createPortal } from 'react-dom';
 import { ViewHeader, formatDisplayName, isVersionMatch, getHighestVersion, getExtensionRegex, getModIcon, isScriptExtension, isVaultArtifactVisible, stripPriorityTierPrefix, deduplicateBlueprintArtifacts } from "../shared";
 import { formatCleanModTitle } from "../side-panels/CommandIncompatiblePanel";
 import { useLexicon } from '../LexiconContext';
-import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSectionHeading, CommandScreenSidebar, CommandScreenQuickLink } from "../hub-components/SharedCommandScreenLayout";
+import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSectionHeading, CommandScreenSidebar, CommandScreenQuickLink, CommandScreenMetricTile } from "../hub-components/SharedCommandScreenLayout";
+import { UniversalCard } from "../components/universal/UniversalCard";
+import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
+import { VAULT_CHIP_CLASS } from "../shared-components/constants";
 
 import { VaultFilters } from "../hub-components/vault/VaultFilters";
 import { VaultGrid } from "../hub-components/vault/VaultGrid";
@@ -914,170 +917,295 @@ const Vault = React.memo(function Vault(props: any) {
 
       <VaultTabs t={t} equipFilter={equipFilter} setEquipFilter={setEquipFilter} vaultTabCounts={vaultTabCounts} finalVisibleMods={finalVisibleMods} equippedDisplayMods={equippedDisplayMods} visibleMods={visibleMods} displayModList={displayModList} selectedVersion={selectedVersion} />
 
-      {equipFilter === "OVERVIEW" ? (
+      {equipFilter === "OVERVIEW" ? (() => {
+        const renderOverviewModCard = (item: any, keyPrefix: string, idx: number, isEquippedLane = false) => {
+          const rawStatus = String(item?.status || "").toLowerCase().replace(/_/g, " ").replace(/[^\w\s-]/gi, "").trim();
+          const statusMeta = (() => {
+            if (rawStatus === "corrupted" || rawStatus === "broken") {
+              return { label: t("status_corrupted", "Corrupted"), icon: t("icon_error", "error"), iconColor: "text-[var(--danger)]" };
+            }
+            if (rawStatus === "unstable") {
+              return { label: t("label_unstable", "Unstable"), icon: t("icon_warning", "warning"), iconColor: "text-[var(--warning)]" };
+            }
+            if (rawStatus === "under review" || rawStatus === "pending") {
+              return { label: t("status_dd_review", "Under Review"), icon: t("icon_schedule", "schedule"), iconColor: "text-[var(--accent)]" };
+            }
+            if (rawStatus === "synced") {
+              return { label: t("synced_badge", "Synced"), icon: t("icon_cloud_done", "cloud_done"), iconColor: "text-[var(--success)]" };
+            }
+            if (rawStatus === "stable" || rawStatus === "verified") {
+              return { label: t("status_stable", "Stable"), icon: t("icon_verified", "verified"), iconColor: "text-[var(--success)]" };
+            }
+            return { label: t("badge_local", "Unlinked"), icon: t("icon_science", "science"), iconColor: "text-[var(--accent)]" };
+          })();
+          const rawFileName = String(item?.file_extension || item?.name || "").toLowerCase();
+          const isScript = isScriptExtension(rawFileName, activeGameSchema) || String(item?.type || "").toLowerCase().includes("script");
+          const typeLabel = item?.isCollection
+            ? t("tab_cc", "Collection")
+            : isScript
+              ? t("type_script", "Script")
+              : t("module", "Module");
+          const modulesCount = Array.isArray(item?.flavors) && item.flavors.length > 1 ? item.flavors.length : 0;
+          const imgUrl = showImages !== false && (item.meta_image || item.image_url) ? (item.meta_image || item.image_url) : undefined;
+          const authorLabel = item.meta_author || item.author || t("unknown_mason", "Unknown {Mason}");
+
+          return (
+            <UniversalCard
+              key={`${keyPrefix}-${item.hash || item.name || idx}`}
+              layout="vertical"
+              image={imgUrl}
+              icon={!imgUrl ? getModIcon(item, activeGameSchema, t) : undefined}
+              customIcon={
+                <DynamicArtifactPreviewBanner
+                  data={item}
+                  icon={getModIcon(item, activeGameSchema, t)}
+                  heightClass="h-full"
+                />
+              }
+              title={formatDisplayName(item.displayName || item.meta_name || item.name || item.title || "")}
+              subtitle={`${t("by_author", "By")} ${authorLabel}`}
+              onClick={() => {
+                if (item.isVirtual && item.isLocalOverride && !item.isCollection) {
+                  const targetId = item.dbId || item.familyId || item.setId;
+                  if (targetId) window.dispatchEvent(new CustomEvent("openLocalFolderEditor", { detail: targetId }));
+                } else if (setActiveDossier) {
+                  setActiveDossier(item);
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleVaultContextMenu(e, item);
+              }}
+              imageOverlay={
+                <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-30 pointer-events-none">
+                  <div className={VAULT_CHIP_CLASS}>
+                    <span className={`material-symbols-outlined !text-[12px] ${statusMeta.iconColor}`}>
+                      {statusMeta.icon}
+                    </span>
+                    <span>{statusMeta.label}</span>
+                  </div>
+                  {isEquippedLane && (
+                    <div className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t("icon_verified_user", "verified_user")}
+                      </span>
+                      <span>{t("status_active", "Active")}</span>
+                    </div>
+                  )}
+                </div>
+              }
+              badges={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                      {item?.isCollection ? t("icon_folder_special", "folder_special") : isScript ? t("icon_terminal", "terminal") : t("icon_deployed_code", "deployed_code")}
+                    </span>
+                    <span className="text-[var(--subtext)]">{typeLabel}</span>
+                  </div>
+                  {modulesCount > 0 && (
+                    <div className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_account_tree", "account_tree")}
+                      </span>
+                      <span>+{modulesCount} {t("badge_modules_count", "Modules")}</span>
+                    </div>
+                  )}
+                </div>
+              }
+              footer={
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+                    {item.created_at ? new Date(item.created_at).toLocaleDateString() : typeLabel}
+                  </span>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                    <span>{t("btn_inspect_short", "Inspect")}</span>
+                    <span className="material-symbols-outlined !text-[14px] leading-none">
+                      {t("icon_arrow_forward", "arrow_forward")}
+                    </span>
+                  </span>
+                </div>
+              }
+            />
+          );
+        };
+
+        const equippedPreviewMods = (equippedDisplayMods || []).slice(0, 3);
+        const recentPreviewMods = recentOverviewMods.slice(0, 6);
+        const hasVaultAttention = unverifiedCount > 0 || emptyLocalFolderIds.length > 0;
+
+        return (
         <div>
           <CommandScreenLayout>
-
-
             <CommandScreenBody>
               <CommandScreenMain>
-                <div className="flex flex-col gap-4 w-full">
-                  <CommandScreenSectionHeading title={t("recent_injections", "Recent {Mod} Injections")} icon={t("icon_history", "history")} />
-
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-6 w-full">
-                    {recentOverviewMods.map((item: any, idx: number) => {
-                      const chipClass =
-                        "px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0";
-                      const rawStatus = String(item?.status || "").toLowerCase().replace(/_/g, " ").replace(/[^\w\s-]/gi, "").trim();
-                      const statusMeta = (() => {
-                        if (rawStatus === "corrupted" || rawStatus === "broken") {
-                          return { label: t("status_corrupted", "Corrupted"), icon: t("icon_error", "error"), iconColor: "text-[var(--danger)]" };
-                        }
-                        if (rawStatus === "unstable") {
-                          return { label: t("label_unstable", "Unstable"), icon: t("icon_warning", "warning"), iconColor: "text-[var(--warning)]" };
-                        }
-                        if (rawStatus === "under review" || rawStatus === "pending") {
-                          return { label: t("status_dd_review", "Under Review"), icon: t("icon_schedule", "schedule"), iconColor: "text-[var(--accent)]" };
-                        }
-                        if (rawStatus === "synced") {
-                          return { label: t("synced_badge", "Synced"), icon: t("icon_cloud_done", "cloud_done"), iconColor: "text-[var(--success)]" };
-                        }
-                        if (rawStatus === "stable" || rawStatus === "verified") {
-                          return { label: t("status_stable", "Stable"), icon: t("icon_verified", "verified"), iconColor: "text-[var(--success)]" };
-                        }
-                        return { label: t("badge_local", "Unlinked"), icon: t("icon_science", "science"), iconColor: "text-[var(--accent)]" };
-                      })();
-                      const rawFileName = String(item?.file_extension || item?.name || "").toLowerCase();
-                      const isScript = isScriptExtension(rawFileName, activeGameSchema) || String(item?.type || "").toLowerCase().includes("script");
-                      const typeLabel = item?.isCollection
-                        ? t("tab_cc", "Collection")
-                        : isScript
-                          ? t("type_script", "Script")
-                          : t("type_package", "Module");
-                      const modulesCount = Array.isArray(item?.flavors) && item.flavors.length > 1 ? item.flavors.length : 0;
-
-                      return (
-                        <div
-                          key={`recent-${idx}`}
-                          className="relative flex flex-col h-full glass-panel rounded-[var(--radius)] transition-colors duration-300 shadow-xl hover:shadow-2xl cursor-pointer hover:border-[color-mix(in_srgb,var(--accent)_35%,rgba(255,255,255,0.35))] group"
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleVaultContextMenu(e, item);
+                {hasVaultAttention && (
+                  <div className="flex flex-col gap-4 w-full">
+                    <CommandScreenSectionHeading
+                      title={t("needs_attention", "Needs Attention")}
+                      subtitle={t("vault_attention_sub", "Unverified local {mods} and folder hygiene items awaiting review.")}
+                      icon={t("icon_warning_amber", "warning_amber")}
+                      iconColorClass="text-[var(--warning)]"
+                    />
+                    <div className="sa-card-grid w-full">
+                      {unverifiedCount > 0 && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_science", "science")}
+                          accentVar="var(--warning)"
+                          iconColorClass="text-[var(--warning)]"
+                          badgeIcon={t("icon_extension", "extension")}
+                          badgeLabel={`${unverifiedCount} • ${t("unverified", "Unverified")}`}
+                          overline={t("vault_title", "Your {Vault}")}
+                          title={t("vault_unverified_alert_title", "Unverified Local {Mods}")}
+                          description={t(
+                            "vault_unverified_alert_desc",
+                            "Review unlinked local {mods} to verify metadata, versions, or test stability in {Lab}."
+                          )}
+                          actionIcon={t("icon_visibility", "visibility")}
+                          actionLabel={t("vault_review_unverified_btn", "Review Unverified")}
+                          onAction={() => {
+                            setEquipFilter("ALL");
+                            setFilterStatus("UNVERIFIED");
+                            setActiveCategory("ALL");
+                            setActiveSubType("ALL");
                           }}
-                          onClick={() => {
-                          if (item.isVirtual && item.isLocalOverride && !item.isCollection) {
-                            const targetId = item.dbId || item.familyId || item.setId;
-                            if (targetId) window.dispatchEvent(new CustomEvent('openLocalFolderEditor', { detail: targetId }));
-                          } else if (setActiveDossier) {
-                            setActiveDossier(item);
-                          }
-                        }}>
-                          <div
-                            className="relative z-20 h-32 border-b border-[color-mix(in_srgb,var(--text)_5%,rgba(255,255,255,0.14))] shrink-0 flex items-center justify-center transition-colors duration-500 overflow-hidden"
-                            style={{ borderTopLeftRadius: 'inherit', borderTopRightRadius: 'inherit', background: 'var(--glass-card-banner-bg)' }}
-                          >
-                            <div className="absolute top-3 left-3 z-30">
-                              <div className={chipClass}>
-                                <span className={`material-symbols-outlined !text-[12px] ${statusMeta.iconColor}`}>
-                                  {statusMeta.icon}
-                                </span>
-                                <span>{statusMeta.label}</span>
-                              </div>
-                            </div>
-                            {(showImages !== false && (item.meta_image || item.image_url)) ? (
-                              <img
-                                src={item.meta_image || item.image_url}
-                                alt={item.meta_name || item.name || item.title}
-                                className="w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
-                                style={{ borderTopLeftRadius: 'inherit', borderTopRightRadius: 'inherit' }}
-                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                              />
-                            ) : (
-                              <DynamicArtifactPreviewBanner
-                                data={item}
-                                icon={getModIcon(item, activeGameSchema, t)}
-                                heightClass="h-full"
-                              />
-                            )}
-                          </div>
+                        />
+                      )}
+                      {emptyLocalFolderIds.length > 0 && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_delete_sweep", "delete_sweep")}
+                          accentVar="var(--warning)"
+                          iconColorClass="text-[var(--warning)]"
+                          badgeIcon={t("icon_folder_off", "folder_off")}
+                          badgeLabel={`${emptyLocalFolderIds.length}`}
+                          overline={t("local_folders", "Local Folders")}
+                          title={t("vault_clear_empty_nodes", "Clear Empty Nodes")}
+                          description={t(
+                            "vault_clear_empty_nodes_desc",
+                            "Remove empty local folders that contain 0 {mods}."
+                          )}
+                          actionIcon={t("icon_delete_sweep", "delete_sweep")}
+                          actionLabel={t("vault_clear_empty_nodes", "Clear Empty Nodes")}
+                          onAction={handleClearEmptyLocalFolders}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                          <div className="p-5 flex flex-col flex-1">
-                            <h3 className="text-[15px] font-bold truncate capitalize tracking-tight group-hover:theme-text-accent transition-colors mb-1">
-                              {formatDisplayName(item.displayName || item.meta_name || item.name || item.title || "")}
-                            </h3>
-                            <p className="text-[9px] font-bold text-[var(--subtext)] opacity-60 capitalize tracking-widest truncate mb-2">
-                              BY {item.meta_author || item.author || t("unknown_mason", "Unknown {Mason}")}
-                            </p>
+                {equippedPreviewMods.length > 0 && (
+                  <div className="flex flex-col gap-4 w-full">
+                    <CommandScreenSectionHeading
+                      title={t("vault_equipped_lane_title", "Active in {Blueprint}")}
+                      subtitle={playSets?.[activePlaySetIndex]?.name || t("term_blueprint", "{Blueprint}")}
+                      icon={t("icon_verified_user", "verified_user")}
+                      onJump={() => setEquipFilter("EQUIPPED")}
+                    />
+                    <div className="sa-card-grid w-full">
+                      {equippedPreviewMods.map((item: any, idx: number) =>
+                        renderOverviewModCard(item, "equipped", idx, true)
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                            <div className="flex flex-wrap items-center gap-2 mt-1 mb-3">
-                              <div className={chipClass}>
-                                <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                                  {item?.isCollection ? t("icon_folder_special", "folder_special") : isScript ? t("icon_terminal", "terminal") : t("icon_deployed_code", "deployed_code")}
-                                </span>
-                                <span className="text-[var(--subtext)]">{typeLabel}</span>
-                              </div>
-                            </div>
+                <div className="flex flex-col gap-4 w-full">
+                  <CommandScreenSectionHeading
+                    title={t("recent_injections", "Recent {Mod} Injections")}
+                    subtitle={t("vault_recent_sub", "Latest {mods} indexed inside your local {Vault}.")}
+                    icon={t("icon_history", "history")}
+                    onJump={() => setEquipFilter("ALL")}
+                  />
 
-                            <div className="mt-auto pt-3 flex items-center justify-between border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-                              {modulesCount > 0 ? (
-                                <div className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-[var(--text)]">
-                                  <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
-                                    {t("icon_account_tree", "account_tree")}
-                                  </span>
-                                  <span>+{modulesCount} {t("badge_modules_count", "Modules")}</span>
-                                </div>
-                              ) : (
-                                <span className="text-[8px] font-mono text-[var(--subtext)] opacity-50 capitalize tracking-widest">
-                                  {item.created_at ? new Date(item.created_at).toLocaleDateString() : ""}
-                                </span>
-                              )}
-                              <span className="text-[9px] font-black theme-text-accent capitalize opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center gap-1">
-                                {t("btn_view", "View")}
-                                <span className="material-symbols-outlined !text-[13px] leading-none">
-                                  {t("icon_arrow_forward", "arrow_forward")}
-                                </span>
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="sa-card-grid w-full">
+                    {recentPreviewMods.map((item: any, idx: number) =>
+                      renderOverviewModCard(item, "recent", idx, false)
+                    )}
                   </div>
                 </div>
               </CommandScreenMain>
 
-              <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_bolt", "bolt")}>
+              <CommandScreenSidebar
+                title={t("quick_actions", "Quick Actions")}
+                icon={t("icon_bolt", "bolt")}
+                metrics={
+                  <>
+                    <CommandScreenMetricTile
+                      icon={t("icon_account_balance", "account_balance")}
+                      value={vaultTabCounts.all}
+                      label={t("filter_all", "All")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setEquipFilter("ALL")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_verified_user", "verified_user")}
+                      value={vaultTabCounts.equipped}
+                      label={t("status_active", "Active")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => setEquipFilter("EQUIPPED")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_schedule", "schedule")}
+                      value={vaultTabCounts.unequipped}
+                      label={t("status_standby", "Standby")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setEquipFilter("UNEQUIPPED")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_warning", "warning")}
+                      value={unverifiedCount}
+                      label={t("unverified", "Unverified")}
+                      valueColorClass={unverifiedCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
+                      onClick={() => {
+                        setEquipFilter("ALL");
+                        setFilterStatus("UNVERIFIED");
+                        setActiveCategory("ALL");
+                        setActiveSubType("ALL");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_folder_shared", "folder_shared")}
+                      value={localFolderCount}
+                      label={t("local_folders", "Local Folders")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => {
+                        setEquipFilter("ALL");
+                        setActiveCategory("LOCAL_FOLDERS");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_inventory_2", "inventory_2")}
+                      value={vaultTabCounts.archives}
+                      label={t("archives", "Archives")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setEquipFilter("ARCHIVES")}
+                    />
+                  </>
+                }
+              >
                 <div className="flex flex-col gap-4">
                   <CommandScreenQuickLink
                     icon={t("icon_warning", "warning")}
                     title={t("unverified", "Unverified")}
                     subtitle={`${unverifiedCount} ${t("tab_mods", "{Mods}")}`}
-                    hoverTextColorClass="group-hover:text-[var(--warning)]"
-                    iconShadowClass="drop-shadow-md text-[var(--warning)]"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--warning)_30%,transparent)]"
+                    iconColorClass={unverifiedCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
                     onClick={() => { setEquipFilter("ALL"); setFilterStatus("UNVERIFIED"); setActiveCategory("ALL"); setActiveSubType("ALL"); }}
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_folder_shared", "folder_shared")}
                     title={t("local_folders", "Local Folders")}
                     subtitle={`${localFolderCount} ${t("title_artifacts", "Your {Mods}")}`}
-                    hoverTextColorClass="group-hover:text-purple-400"
-                    iconShadowClass="drop-shadow-md text-purple-400"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                     onClick={() => { setEquipFilter("ALL"); setActiveCategory("LOCAL_FOLDERS"); }}
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_create_new_folder", "create_new_folder")}
                     title={t("quick_create_node", "Create Local Folder")}
                     subtitle={t("quick_create_node_desc", "Create a new local folder to organize your {mods}.")}
+                    iconColorClass="text-[var(--accent)]"
                     onClick={() => {
                       handleCreateLocalFolder();
                     }}
-                    textColorClass="text-purple-500"
-                    hoverTextColorClass="group-hover:text-purple-400"
-                    iconShadowClass="drop-shadow-md text-purple-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
                   />
 
                   {emptyLocalFolderIds.length > 0 && (
@@ -1089,10 +1217,7 @@ const Vault = React.memo(function Vault(props: any) {
                         "Remove empty local folders that contain 0 {mods}."
                       )}
                       onClick={handleClearEmptyLocalFolders}
-                      textColorClass="text-[var(--warning)]"
-                      hoverTextColorClass="group-hover:text-[var(--warning)]"
-                      iconShadowClass="drop-shadow-md text-[var(--warning)]"
-                      iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--warning)_30%,transparent)]"
+                      iconColorClass="text-[var(--warning)]"
                     />
                   )}
 
@@ -1101,53 +1226,47 @@ const Vault = React.memo(function Vault(props: any) {
                     title={t("version_pool_title", "{Mod} Version {Backups}")}
                     subtitle={t("version_pool_subtitle", "Manage archived {mod} versions and auto-version matching")}
                     onClick={() => setIsVersionPoolOpen(true)}
-                    textColorClass="text-cyan-400"
-                    hoverTextColorClass="group-hover:text-cyan-300"
-                    iconShadowClass="drop-shadow-md text-cyan-400"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
 
-                  <CommandScreenQuickLink
-                    icon={t("icon_delete_sweep", "delete_sweep")}
-                    title={t("purge_archives", "Purge Archives")}
-                    subtitle={t("purge_desc", "Initiate irreversible purge of the selected archives from local storage. this action cannot be aborted.")}
-                    onClick={() => {
-                      const allFilesToPurge = new Map<string, string>();
-                      displayModList.forEach((mod: any) => {
-                        if (classifyVaultMod(mod) === "ARCHIVES") {
-                          if (mod.isVirtual && mod.flavors) {
-                            mod.flavors.forEach((f: any) => {
-                              if (f.name) allFilesToPurge.set(f.name, f.displayName || mod.displayName || f.name);
-                            });
-                          } else if (mod.name) {
-                            allFilesToPurge.set(mod.name, mod.displayName || mod.name);
+                  {vaultTabCounts.archives > 0 && (
+                    <CommandScreenQuickLink
+                      icon={t("icon_delete_sweep", "delete_sweep")}
+                      title={t("purge_archives", "Purge Archives")}
+                      subtitle={t("purge_desc", "Initiate irreversible purge of the selected archives from local storage. this action cannot be aborted.")}
+                      onClick={() => {
+                        const allFilesToPurge = new Map<string, string>();
+                        displayModList.forEach((mod: any) => {
+                          if (classifyVaultMod(mod) === "ARCHIVES") {
+                            if (mod.isVirtual && mod.flavors) {
+                              mod.flavors.forEach((f: any) => {
+                                if (f.name) allFilesToPurge.set(f.name, f.displayName || mod.displayName || f.name);
+                              });
+                            } else if (mod.name) {
+                              allFilesToPurge.set(mod.name, mod.displayName || mod.name);
+                            }
                           }
-                        }
-                      });
-                      setPurgeTargetFiles(Array.from(allFilesToPurge.entries()).map(([file, name]) => ({ file, name })) as any);
-                    }}
-                    danger={true}
-                    textColorClass="text-rose-500"
-                    hoverTextColorClass="group-hover:text-rose-400"
-                    iconShadowClass="drop-shadow-md text-rose-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--danger)_30%,transparent)]"
-                  />
+                        });
+                        setPurgeTargetFiles(Array.from(allFilesToPurge.entries()).map(([file, name]) => ({ file, name })) as any);
+                      }}
+                      iconColorClass="text-[var(--danger)]"
+                    />
+                  )}
+
                   <CommandScreenQuickLink
                     icon={t("icon_auto_awesome", "auto_awesome")}
-                    title={t("nexus", "Nexus")}
+                    title={t("term_nexus", "{Nexus}")}
                     subtitle={t("nexus_core", "Nexus Integration")}
                     onClick={() => useStore.getState().setView("nexus")}
-                    textColorClass="text-amber-500"
-                    hoverTextColorClass="group-hover:text-amber-400"
-                    iconShadowClass="drop-shadow-md text-amber-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--warning)_30%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
                 </div>
               </CommandScreenSidebar>
             </CommandScreenBody>
           </CommandScreenLayout>
         </div>
-      ) : (
+        );
+      })() : (
         <div className="flex flex-col gap-4 w-full mt-2">
           <VaultGrid
             vaultLayout={vaultLayout}

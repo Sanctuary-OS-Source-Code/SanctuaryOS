@@ -234,14 +234,9 @@ async function collectThreadIkmCandidates(): Promise<Uint8Array[]> {
       )
     );
   }
-  pushKey(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode("sanctuary-foundry-fallback")
-      )
-    )
-  );
+  if (out.length === 0) {
+    throw new Error("Missing server master key material for email thread encryption");
+  }
   return out;
 }
 
@@ -1692,8 +1687,8 @@ async function ingestInboundEmailRecord(
                 ...prevReplies,
                 {
                   id: inboundRow?.id || crypto.randomUUID(),
-                  author: `${senderParsed.name || maskedSender} (Email Reply)`,
-                  text: effectiveBodyText,
+                  author: `${maskedSender} (Sealed Email Reply)`,
+                  text: "[Sealed Email Reply — Open Thread in Dispatch Console]",
                   time: remoteCreatedIso,
                   via: "email_inbound",
                   thread_id: finalThreadId,
@@ -1983,7 +1978,7 @@ Deno.serve(async (req: Request) => {
       return await handleInboundEmailWebhook(req, adminClient, corsHeaders);
     }
 
-    // Strict authentication: require valid Hub JWT
+    // Strict authentication: require valid Hub JWT or internal service_role bearer
     const authHeader = req.headers.get("Authorization") || "";
     if (!authHeader.toLowerCase().startsWith("bearer ")) {
       return new Response(
@@ -1992,6 +1987,53 @@ Deno.serve(async (req: Request) => {
           status: 401,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const rawBearerToken = authHeader.slice(7).trim();
+
+    // Internal service-role statutory legal notice dispatch (17 U.S.C. § 512(g)(2)(B) counter-notice service & SLA alerts)
+    if (body.mode === "direct_legal_notice" && rawBearerToken === supabaseServiceKey) {
+      const ctx = await resolveMailerContext(adminClient);
+      const targetEmailRaw = sanitizeHeaderLine(body.to_email || ctx.replyTo || "", 254);
+      const subjectLine = sanitizeHeaderLine(body.subject || "Sanctuary OS Statutory Legal Notice", 240);
+      const bodyTextRaw = String(body.body_text || "").trim();
+      if (!targetEmailRaw || !EMAIL_FORMAT_REGEX.test(targetEmailRaw) || !bodyTextRaw) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "Missing valid to_email or body_text" }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      const htmlBody = buildSanctuaryEmailHtml({
+        fromName: ctx.fromName,
+        headerSubtitle: "Sanctuary Foundry • Designated Legal & Statutory Relay",
+        subject: subjectLine,
+        bodyText: bodyTextRaw,
+        badgeLabel: "Statutory Notice",
+        ctaLabel: "Open Sanctuary OS",
+        ctaUrl: "https://sanctuaryos.net",
+        footerNote: "Sanctuary Foundry Designated Agent",
+      });
+      const delivery = await deliverEmailViaProvider({
+        resendApiKey: ctx.resendApiKey,
+        webhookUrl: ctx.webhookUrl,
+        fromName: ctx.fromName,
+        fromEmail: ctx.fromEmail,
+        replyTo: ctx.replyTo,
+        toEmail: targetEmailRaw,
+        subject: subjectLine,
+        bodyText: bodyTextRaw,
+        htmlBody,
+      });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: delivery.dispatchStatus,
+          provider: delivery.providerUsed,
+          message_id: delivery.providerMessageId,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -2013,8 +2055,6 @@ Deno.serve(async (req: Request) => {
         }
       );
     }
-
-    const body = await req.json().catch(() => ({}));
 
     // Authenticated citizen receipt acknowledgment for newly created contact/application tickets (idempotent, 5-min window)
     if (body.mode === "ticket_ack") {
@@ -2038,6 +2078,20 @@ Deno.serve(async (req: Request) => {
         .select("id, author_id, status, ticket_type, title, created_at, metadata")
         .eq("id", ackTicketId)
         .maybeSingle();
+
+      if (!ticket) {
+        const { data: legalNotice } = await adminClient
+          .from("dmca_compliance_notices")
+          .select("id, created_at")
+          .eq("id", ackTicketId)
+          .maybeSingle();
+        if (legalNotice?.id) {
+          return new Response(
+            JSON.stringify({ ok: true, status: "STATUTORY_NOTICE_LOGGED" }),
+            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+      }
 
       const createdAtMs = ticket?.created_at ? Date.parse(ticket.created_at) : 0;
       const withinWindow = createdAtMs > 0 && Date.now() - createdAtMs <= 5 * 60 * 1000;

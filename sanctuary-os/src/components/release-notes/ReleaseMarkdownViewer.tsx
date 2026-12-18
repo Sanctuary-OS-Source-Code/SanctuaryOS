@@ -2,8 +2,13 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useLexicon } from "../../LexiconContext";
 import { StatBox, UniversalGroup } from "../universal/UniversalLayout";
 import { HoverTooltip } from "../../shared-components/alerts";
-import { handleOpenUrl } from "../../shared";
-import { getKeepersPipelineConfig, DEFAULT_KEEPERS_PIPELINE_CONFIG, KeepersPipelineConfig } from "../../utils/supporterManager";
+import { DashboardStatTile, SidePanelFilterBar, handleOpenUrl } from "../../shared";
+import {
+  getKeepersPipelineConfig,
+  DEFAULT_KEEPERS_PIPELINE_CONFIG,
+  KeepersPipelineConfig,
+  isTargetVersionNewer,
+} from "../../utils/supporterManager";
 import packageJson from "../../../package.json";
 import bundledCommunityBlog from "../../../../Release Notes (Community Blog).md?raw";
 import bundledNerdChangelog from "../../../../changelog.md?raw";
@@ -119,26 +124,63 @@ export function useStableReleaseMeta(): {
         if (active && cfg) setPipelineConfig(cfg);
       })
       .catch(() => {});
+    const onPipelineUpdated = (e: any) => {
+      if (active && e?.detail) {
+        setPipelineConfig(e.detail);
+      } else if (active) {
+        getKeepersPipelineConfig(false)
+          .then((cfg) => {
+            if (active && cfg) setPipelineConfig(cfg);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener("sanctuary-pipeline-config-updated", onPipelineUpdated);
     return () => {
       active = false;
+      window.removeEventListener("sanctuary-pipeline-config-updated", onPipelineUpdated);
     };
   }, []);
 
+  const basePkgVer = (packageJson.version.split("-")[0] || packageJson.version || "0.6.0")
+    .replace(/^v/i, "")
+    .trim();
+  const ghStableVer = (pipelineConfig.stable_version || "")
+    .replace(/^v/i, "")
+    .trim();
+  const autoNewestVer =
+    ghStableVer && isTargetVersionNewer(basePkgVer, ghStableVer, false)
+      ? ghStableVer
+      : basePkgVer;
+
   const stableVersion = (
-    pipelineConfig.stable_version ||
+    (pipelineConfig.display_version_override || "").trim() ||
+    autoNewestVer ||
     seedPublicBlog.version ||
-    packageJson.version.split("-")[0] ||
-    packageJson.version ||
     "0.6.0"
   )
     .replace(/^v/i, "")
     .trim();
 
-  const rawDate =
-    seedPublicBlog.releaseDate ||
-    (pipelineConfig.stable_published_at
-      ? new Date(pipelineConfig.stable_published_at).toLocaleDateString()
-      : seedChangelog.date || "10/28/2026");
+  const rawDate = (() => {
+    const manualDate = (pipelineConfig.display_date_override || "").trim();
+    if (manualDate) return manualDate;
+    const candidates = [
+      seedChangelog.date,
+      pipelineConfig.stable_published_at,
+      seedPublicBlog.releaseDate,
+    ].filter(Boolean) as string[];
+    let bestStr = candidates[0] || "12/17/2026";
+    let bestTs = 0;
+    for (const c of candidates) {
+      const ts = new Date(c).getTime();
+      if (!Number.isNaN(ts) && ts > bestTs) {
+        bestTs = ts;
+        bestStr = c;
+      }
+    }
+    return bestTs > 0 ? new Date(bestTs).toLocaleDateString() : bestStr;
+  })();
 
   const stableDateDisplay = (() => {
     const trimmed = (rawDate || "").trim();
@@ -221,18 +263,25 @@ export function StructuredReleaseNotesView({
   forceTranslate,
   hideIntro = false,
   hideImages = false,
+  tabbedSections = false,
 }: {
   content: string;
   forceTranslate?: boolean;
   hideIntro?: boolean;
   hideImages?: boolean;
+  tabbedSections?: boolean;
 }) {
   const { t, td } = useLexicon();
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
+  const [activeSectionIdx, setActiveSectionIdx] = useState<number>(0);
   const parsed = useMemo(
     () => parseMarkdownIntoReleaseSections(content || ""),
     [content]
   );
+
+  useEffect(() => {
+    setActiveSectionIdx(0);
+  }, [content]);
   const tr = (text?: string) => {
     if (!text) return "";
     return td ? td(text, { forceTranslate }) : text;
@@ -647,7 +696,54 @@ export function StructuredReleaseNotesView({
           </UniversalGroup>
         )}
 
-      {parsed.sections.map((section, sIdx) => {
+      {tabbedSections && parsed.sections.length >= 2 && (() => {
+        const tabGridCls =
+          parsed.sections.length === 2
+            ? "grid-cols-2 gap-2.5"
+            : parsed.sections.length === 3
+              ? "grid-cols-1 sm:grid-cols-3 gap-2.5"
+              : "grid-cols-2 sm:grid-cols-4 gap-2.5";
+        return (
+          <SidePanelFilterBar className={tabGridCls}>
+            {parsed.sections.map((sec, idx) => {
+              const rawSecTitle = stripPostBuilderComment(sec.title || "")
+                .replace(/\\?\[ICON:[a-zA-Z0-9_-]+\\?\]/gi, "")
+                .replace(/\*\*/g, "")
+                .trim();
+              const shortTitle =
+                rawSecTitle ||
+                `${t("section", "Section")} ${String(idx + 1).padStart(2, "0")}`;
+              const cardCount = sec.cards.length;
+              const valueMeta =
+                cardCount > 0
+                  ? `${cardCount} ${
+                      cardCount === 1 ? t("item", "Item") : t("items", "Items")
+                    }`
+                  : `${String(idx + 1).padStart(2, "0")}/${String(
+                      parsed.sections.length
+                    ).padStart(2, "0")}`;
+              return (
+                <DashboardStatTile
+                  key={`doc-sec-tab-${idx}`}
+                  variant="filter"
+                  active={activeSectionIdx === idx}
+                  onClick={() => setActiveSectionIdx(idx)}
+                  icon={resolveSectionIcon(sec.title, sec.icon)}
+                  label={tr(shortTitle)}
+                  value={valueMeta}
+                  colorClass="text-[var(--accent)]"
+                  bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+                />
+              );
+            })}
+          </SidePanelFilterBar>
+        );
+      })()}
+
+      {(tabbedSections && parsed.sections.length >= 2
+        ? [parsed.sections[Math.min(activeSectionIdx, parsed.sections.length - 1)]]
+        : parsed.sections
+      ).map((section, sIdx) => {
         const orderedCards = section.cards;
         const spanFullFlags = resolveOrderedCardSpans(orderedCards);
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useLexicon } from "../LexiconContext";
 import { supabase } from "../supabase";
+import { supabaseServices } from "../lib/supabase-services";
 import {
   stripMarkdown,
   compareVersions,
@@ -20,15 +21,21 @@ import { useTheme, useThemePreview } from "../ThemeContext";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import { isDesktop } from "../utils/envUtils";
+import { invoke } from "@tauri-apps/api/core";
 import {
   loadInstalledTemplatesVersionMap,
   writeLocalTemplateFile,
 } from "../utils/localTemplateInspector";
 import {
+  saveCreationKitLocally,
+  type SchemaAssetCreationKit,
+} from "../utils/communityCreationKitsClient";
+import {
   DynamicThemePreviewBanner,
   DynamicLexiconPreviewBanner,
   DynamicBlueprintPreviewBanner,
   DynamicTemplatePreviewBanner,
+  DynamicCreationKitPreviewBanner,
 } from "../chameleon-components/ThemeCard";
 import TemplatePreviewer from "../shared-components/TemplatePreviewer";
 import { MarketReportPanel } from "./NexusSidePanels";
@@ -64,6 +71,7 @@ export default function AssetPreviewSidebar({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [installedTemplates, setInstalledTemplates] = useState<Record<string, string>>({});
+  const [installedCreationKits, setInstalledCreationKits] = useState<Record<string, string>>({});
   const [localReportState, setLocalReportState] = useState<{
     isOpen: boolean;
     assetId: string | null;
@@ -78,7 +86,16 @@ export default function AssetPreviewSidebar({
     complianceTier: 1,
   });
   const session = useStore((state) => state.session);
+  const userRole = useStore((state) => state.userRole);
   const vaultPath = useStore((state) => state.vaultPath);
+  const [isTogglingDefault, setIsTogglingDefault] = useState(false);
+
+  const canSelectSpokeDefaults = [
+    "architect",
+    "senior_architect",
+    "wayfinder",
+    "admin",
+  ].includes(userRole);
   const stagingDraftItems = useModalStore((state) => state.stagingDraftItems);
   const toggleModInStagingDraft = useModalStore((state) => state.toggleModInStagingDraft);
   const stageBlueprintToDraft = useModalStore((state) => state.stageBlueprintToDraft);
@@ -88,6 +105,21 @@ export default function AssetPreviewSidebar({
     loadInstalledTemplatesVersionMap(vaultPath).then((map) => {
       if (active) setInstalledTemplates(map);
     });
+    if (isDesktop()) {
+      invoke<SchemaAssetCreationKit[]>("list_local_and_schema_creation_kits", {
+        vaultPath: vaultPath || null,
+      })
+        .then((kits) => {
+          if (!active || !Array.isArray(kits)) return;
+          const kitMap: Record<string, string> = {};
+          for (const k of kits) {
+            if (k?.id) kitMap[k.id] = k.version || "1.0.0";
+            if (k?.title) kitMap[k.title] = k.version || "1.0.0";
+          }
+          setInstalledCreationKits(kitMap);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
@@ -101,6 +133,9 @@ export default function AssetPreviewSidebar({
       );
     } else if (assetType === "workbench_template") {
       return !!installedTemplates[asset.name];
+    } else if (assetType === "creation_kit") {
+      const parsedId = typeof asset?.json_data === "object" ? asset.json_data?.id : null;
+      return Boolean((parsedId && installedCreationKits[parsedId]) || installedCreationKits[asset.name]);
     } else if (assetType === "lexicon") {
       return !!registry?.[asset.name];
     }
@@ -116,6 +151,9 @@ export default function AssetPreviewSidebar({
       return theme?.version || "1.0.0";
     } else if (assetType === "workbench_template") {
       return installedTemplates[asset.name];
+    } else if (assetType === "creation_kit") {
+      const parsedId = typeof asset?.json_data === "object" ? asset.json_data?.id : null;
+      return (parsedId && installedCreationKits[parsedId]) || installedCreationKits[asset.name] || "1.0.0";
     } else if (assetType === "lexicon") {
       const lex = registry?.[asset.name];
       return lex?._meta_version || "1.0.0";
@@ -189,7 +227,8 @@ export default function AssetPreviewSidebar({
         } else if (
           assetType === "lexicon" ||
           assetType === "chameleon" ||
-          assetType === "workbench_template"
+          assetType === "workbench_template" ||
+          assetType === "creation_kit"
         ) {
           const { data: mData, error: mErr } = await supabase
             .from("nexus_assets")
@@ -339,8 +378,10 @@ export default function AssetPreviewSidebar({
           : assetType === "collection"
             ? t("icon_collections_bookmark", "collections_bookmark")
             : assetType === "workbench_template"
-              ? t("icon_edit", "edit")
-              : t("icon_extension", "extension");
+              ? t("icon_tune", "tune")
+              : assetType === "creation_kit"
+                ? t("icon_architecture", "architecture")
+                : t("icon_extension", "extension");
 
   const panelTitle =
     assetType === "chameleon"
@@ -350,8 +391,10 @@ export default function AssetPreviewSidebar({
         : assetType === "collection"
           ? t("collections", "Collections")
           : assetType === "workbench_template"
-            ? t("template_inspector", "Template Inspector")
-            : t("asset_inspector", "Asset Inspector");
+            ? t("config_template_inspector", "Config Template Inspector")
+            : assetType === "creation_kit"
+              ? t("creation_kit_inspector", "Creation Kit Inspector")
+              : t("asset_inspector", "Asset Inspector");
 
   const panelSubtitle =
     assetType === "chameleon"
@@ -359,8 +402,10 @@ export default function AssetPreviewSidebar({
       : assetType === "lexicon"
         ? t("lexicon_desc", "Community Language Pack")
         : assetType === "workbench_template"
-          ? t("template_desc", "Community Template")
-          : t("asset_desc", "Community Asset");
+          ? t("config_template_desc", "Workbench Settings UI for Installed {Mods}")
+          : assetType === "creation_kit"
+            ? t("creation_kit_inspector_sub", "Guided {Mod} Building Kit & Guardrails")
+            : t("asset_desc", "Community Asset");
 
   return (
     <>
@@ -377,27 +422,113 @@ export default function AssetPreviewSidebar({
       coverImage={data?.image_url || data?.thumbnail_url}
       headerActions={
         data &&
-        session?.user &&
-        session?.user?.user_metadata?.username !== data.author ? (
+        (canSelectSpokeDefaults &&
+        (assetType === "creation_kit" || assetType === "workbench_template") ? true : (
+          session?.user && session?.user?.user_metadata?.username !== data.author
+        )) ? (
           <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_flag", "flag")}
-              tooltip={t("feed_btn_flag", "Report")}
-              onClick={() => {
-                if (onFlag) {
-                  onFlag(assetId, assetType);
-                } else {
-                  setLocalReportState({
-                    isOpen: true,
-                    assetId: String(assetId || "").replace(/^collection_/, ""),
-                    assetType,
-                    reason: "",
-                    complianceTier: 1,
-                  });
-                }
-              }}
-              variant="danger"
-            />
+            {canSelectSpokeDefaults &&
+              (assetType === "creation_kit" || assetType === "workbench_template") && (
+                <PanelHeaderButton
+                  icon={
+                    data.is_community_default
+                      ? t("icon_verified", "verified")
+                      : t("icon_check", "check")
+                  }
+                  variant={data.is_community_default ? "success" : "accent"}
+                  disabled={isTogglingDefault}
+                  tooltip={
+                    data.is_community_default
+                      ? t("unset_default_tooltip", "Clear Spoke Default")
+                      : t("set_default", "Set Default")
+                  }
+                  onClick={async () => {
+                    setIsTogglingDefault(true);
+                    try {
+                      if (data.is_community_default) {
+                        const res = await supabaseServices.unsetCommunityDefaultAsset(data.id);
+                        if (res.error) throw res.error;
+                        setData((prev: any) => ({ ...prev, is_community_default: false }));
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t("cleared_spoke_default_toast", "Cleared Spoke Default status."),
+                            "info"
+                          );
+                      } else if (assetType === "creation_kit") {
+                        const parsed =
+                          typeof data.json_data === "string"
+                            ? JSON.parse(data.json_data)
+                            : data.json_data || {};
+                        const res = await supabaseServices.setCommunityDefaultCreationKit(
+                          data.id,
+                          parsed?.category || "General"
+                        );
+                        if (res.error) throw res.error;
+                        setData((prev: any) => ({ ...prev, is_community_default: true }));
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "set_spoke_default_kit_toast",
+                              "Selected as Active Spoke Default Creation Kit!"
+                            ),
+                            "success"
+                          );
+                      } else {
+                        const parsedRaw =
+                          typeof data.json_data === "string"
+                            ? JSON.parse(data.json_data)
+                            : data.json_data || {};
+                        const parsed = Array.isArray(parsedRaw) ? parsedRaw[0] : parsedRaw;
+                        const res = await supabaseServices.setCommunityDefaultTemplate(
+                          data.id,
+                          parsed?.target_file || data.name
+                        );
+                        if (res.error) throw res.error;
+                        setData((prev: any) => ({ ...prev, is_community_default: true }));
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "set_spoke_default_tmpl_toast",
+                              "Selected as Active Spoke Default Template!"
+                            ),
+                            "success"
+                          );
+                      }
+                      useStore.getState().incrementCommunityDefaultsRefreshTrigger?.();
+                    } catch (err: any) {
+                      useStore
+                        .getState()
+                        .pushStatus(String(err?.message || err), "error");
+                    } finally {
+                      setIsTogglingDefault(false);
+                    }
+                  }}
+                />
+              )}
+            {session?.user &&
+              session?.user?.user_metadata?.username !== data.author && (
+                <PanelHeaderButton
+                  icon={t("icon_flag", "flag")}
+                  tooltip={t("feed_btn_flag", "Report")}
+                  onClick={() => {
+                    if (onFlag) {
+                      onFlag(assetId, assetType);
+                    } else {
+                      setLocalReportState({
+                        isOpen: true,
+                        assetId: String(assetId || "").replace(/^collection_/, ""),
+                        assetType,
+                        reason: "",
+                        complianceTier: 1,
+                      });
+                    }
+                  }}
+                  variant="danger"
+                />
+              )}
           </PanelHeaderGroup>
         ) : undefined
       }
@@ -476,6 +607,31 @@ export default function AssetPreviewSidebar({
                 setInstalledTemplates((prev) => ({
                   ...prev,
                   [data.name]: getAssetDisplayVersion(data) || "1.0.0",
+                }));
+              } else if (assetType === "creation_kit") {
+                if (!vaultPath) throw new Error("Vault path not configured.");
+                const parsed =
+                  typeof data.json_data === "string"
+                    ? JSON.parse(data.json_data)
+                    : data.json_data || {};
+                const verToSave = getAssetDisplayVersion(data) || "1.0.0";
+                const normalizedKit: SchemaAssetCreationKit = {
+                  ...parsed,
+                  id:
+                    parsed?.id ||
+                    String(data.name || "community_kit")
+                      .toLowerCase()
+                      .replace(/[^a-z0-9_]+/g, "_"),
+                  title: parsed?.title || data.name || "Creation Kit",
+                  version: verToSave,
+                  fields: Array.isArray(parsed?.fields) ? parsed.fields : [],
+                  outputs: Array.isArray(parsed?.outputs) ? parsed.outputs : [],
+                };
+                await saveCreationKitLocally(vaultPath, normalizedKit);
+                setInstalledCreationKits((prev) => ({
+                  ...prev,
+                  [normalizedKit.id]: verToSave,
+                  [normalizedKit.title]: verToSave,
                 }));
               }
 
@@ -999,6 +1155,12 @@ export default function AssetPreviewSidebar({
               </div>
             )}
 
+            {assetType === "creation_kit" && (
+              <div className="rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_12%,transparent)] shadow-xl">
+                <DynamicCreationKitPreviewBanner data={data} heightClass="h-40" />
+              </div>
+            )}
+
             <UniversalGroup
               title={t("upload_desc", "Description")}
               icon={t("icon_description", "description")}
@@ -1110,6 +1272,128 @@ export default function AssetPreviewSidebar({
                   >
                     <TemplatePreviewer templateData={parsed} compact={true} />
                   </UniversalGroup>
+                );
+              })()}
+
+            {assetType === "creation_kit" &&
+              data.json_data &&
+              (() => {
+                let parsedKit: any = data.json_data;
+                if (typeof parsedKit === "string") {
+                  try {
+                    parsedKit = JSON.parse(parsedKit);
+                  } catch {
+                    return null;
+                  }
+                }
+                const rails = parsedKit?.rails || {};
+                const fields: any[] = Array.isArray(parsedKit?.fields) ? parsedKit.fields : [];
+                const outputs: any[] = Array.isArray(parsedKit?.outputs) ? parsedKit.outputs : [];
+                const notes: string[] = Array.isArray(parsedKit?.community_guide_notes)
+                  ? parsedKit.community_guide_notes
+                  : [];
+
+                return (
+                  <>
+                    <UniversalGroup
+                      title={t("kit_guardrails_subhead", "Asset Guardrails & Safety Rules")}
+                      icon={t("icon_rule", "rule")}
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <StatBox
+                          label={t("kit_rail_require_ns", "Require Creator Namespace Prefix")}
+                          value={
+                            rails.require_creator_namespace !== false
+                              ? t("enabled", "Enabled")
+                              : t("optional", "Optional")
+                          }
+                          icon={t("icon_fingerprint", "fingerprint")}
+                          iconColorClass="text-[var(--success)]"
+                        />
+                        <StatBox
+                          label={t("schema_rails_max_folder_depth", "Max Subfolder Depth")}
+                          value={String(rails.max_subfolder_depth ?? 4)}
+                          icon={t("icon_folder", "folder")}
+                          iconColorClass="text-[var(--accent)]"
+                        />
+                        <StatBox
+                          label={t("kit_pack_mode_short", "Engine Packing Mode")}
+                          value={
+                            rails.target_container_mode === "binary_chunk_index"
+                              ? t("kit_rail_chip_binary", "Binary Package")
+                              : rails.target_container_mode === "zip_container"
+                                ? t("kit_rail_chip_zip", "ZIP Bundle")
+                                : t("kit_rail_chip_loose", "Loose Files")
+                          }
+                          icon={t("icon_inventory_2", "inventory_2")}
+                          iconColorClass="text-[var(--accent)]"
+                        />
+                        <StatBox
+                          label={t("kit_author_target_ext_lbl", "Target Package Extension")}
+                          value={String(rails.target_extension || ".json")}
+                          icon={t("icon_extension", "extension")}
+                          iconColorClass="text-[var(--accent)]"
+                        />
+                      </div>
+                    </UniversalGroup>
+
+                    {notes.length > 0 && (
+                      <UniversalGroup
+                        title={t(
+                          "kit_community_notes_title",
+                          "Community Guide — How This Asset Works In-Game"
+                        )}
+                        icon={t("icon_menu_book", "menu_book")}
+                      >
+                        <div className="flex flex-col gap-1.5">
+                          {notes.map((n, i) => (
+                            <div
+                              key={i}
+                              className="text-xs font-semibold text-[var(--subtext)] leading-relaxed flex items-start gap-2"
+                            >
+                              <span className="font-mono font-black text-[var(--accent)]">
+                                0{i + 1}
+                              </span>
+                              <span>{n}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </UniversalGroup>
+                    )}
+
+                    <UniversalGroup
+                      title={`${t("kit_fields_count_lbl", "Form Fields")} (${fields.length}) • ${t(
+                        "kit_outputs_badge",
+                        "Files"
+                      )} (${outputs.length})`}
+                      icon={t("icon_dynamic_form", "dynamic_form")}
+                    >
+                      <div className="flex flex-col gap-2">
+                        {fields.map((f, idx) => (
+                          <div
+                            key={`${f.id}_${idx}`}
+                            className="px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between gap-2"
+                          >
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-xs font-bold text-[var(--text)] truncate">
+                                {f.label || f.id}
+                              </span>
+                              {f.help_text && (
+                                <span className="text-[11px] text-[var(--subtext)] truncate">
+                                  {f.help_text}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`${VAULT_CHIP_CLASS} ml-auto px-2 py-0.5 text-[9px] font-mono font-bold text-[var(--accent)] shrink-0`}
+                            >
+                              {f.field_type}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </UniversalGroup>
+                  </>
                 );
               })()}
 

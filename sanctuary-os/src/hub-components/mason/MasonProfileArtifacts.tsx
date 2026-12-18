@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getModIcon, getExtensionRegex, AccordionDrawer, DeferredRender, formatDisplayName, EmptyState, HoverTooltip, stripMarkdown } from '../../shared';
+import { getModIcon, getExtensionRegex, AccordionDrawer, DeferredRender, formatDisplayName, EmptyState, HoverTooltip, stripMarkdown, VAULT_CHIP_CLASS } from '../../shared';
 import { UniversalCard } from '../../components/universal/UniversalCard';
 import { DynamicArtifactPreviewBanner } from '../../chameleon-components/ThemeCard';
 import { useStore } from '../../store';
@@ -34,8 +34,8 @@ export default function MasonProfileArtifacts({ filteredMods, onModClick, mason,
   });
 
   const gridColsClass = isSidePanel
-    ? "grid grid-flow-row-dense grid-cols-1 sm:grid-cols-2 gap-4"
-    : "grid grid-flow-row-dense grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6";
+    ? "grid grid-flow-row-dense grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 w-full"
+    : "sa-card-grid grid-flow-row-dense";
 
   return (
     <>
@@ -61,7 +61,7 @@ export default function MasonProfileArtifacts({ filteredMods, onModClick, mason,
           };
           const renderedCard = (
             <UniversalCard
-              layout="vertical"
+              layout={isSidePanel ? "vertical-compact" : "vertical"}
               isActive={expandedFolder === mainKey}
               image={showImages !== false && mod.image_url ? mod.image_url : undefined}
               icon={!mod.image_url ? getModIcon(mod, activeGameSchema, t) : undefined}
@@ -69,6 +69,7 @@ export default function MasonProfileArtifacts({ filteredMods, onModClick, mason,
                 <DynamicArtifactPreviewBanner
                   data={enrichedMod}
                   icon={getModIcon(mod, activeGameSchema, t)}
+                  compact={Boolean(isSidePanel)}
                   heightClass="h-full"
                 />
               }
@@ -177,13 +178,13 @@ export default function MasonProfileArtifacts({ filteredMods, onModClick, mason,
               }
               className="w-full h-full transition-all duration-300"
               footer={
-                <div className="flex items-center justify-between w-full pt-1 relative min-h-[16px] gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between w-full gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     {isFolder ? (
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setExpandedFolder(expandedFolder === mainKey ? null : mainKey); }}
-                        className={`relative px-2.5 py-1 rounded-lg glass-surface border text-[9px] font-black uppercase tracking-wider flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${expandedFolder === mainKey ? 'sa-glass-pill-active text-[var(--text)]' : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]'}`}
+                        className={`relative ${VAULT_CHIP_CLASS} transition-colors cursor-pointer ${expandedFolder === mainKey ? 'sa-glass-pill-active text-[var(--text)]' : 'hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]'}`}
                       >
                         <HoverTooltip
                           title={t("nav_exploring", "Exploring")}
@@ -196,36 +197,27 @@ export default function MasonProfileArtifacts({ filteredMods, onModClick, mason,
                         <span className={`material-symbols-outlined !text-[13px] transition-transform duration-300 ${expandedFolder === mainKey ? 'rotate-180 text-[var(--accent)]' : 'text-[var(--subtext)]'}`}>{t("icon_expand_more", "expand_more")}</span>
                       </button>
                     ) : (
-                      <span className="text-[8px] font-mono text-[var(--subtext)] opacity-50 capitalize tracking-widest">{mod.updated_at ? new Date(mod.updated_at).toLocaleDateString() : ""}</span>
+                      <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 truncate">
+                        {mod.updated_at
+                          ? new Date(mod.updated_at).toLocaleDateString()
+                          : mod.created_at
+                            ? new Date(mod.created_at).toLocaleDateString()
+                            : ""}
+                      </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 relative z-40 ml-auto">
-                    {isFolder && mod.updated_at && (
-                      <span className="text-[8px] font-mono text-[var(--subtext)] opacity-50 capitalize tracking-widest">{new Date(mod.updated_at).toLocaleDateString()}</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); onModClick({ ...mod, author: mason.name, isNexusView: true }); }}
-                      className="relative px-3 py-1.5 rounded-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] hover:text-[var(--accent)] text-[9px] font-black uppercase tracking-widest hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all flex items-center gap-1.5 opacity-80 group-hover:opacity-100 cursor-pointer"
-                    >
-                      <HoverTooltip
-                        title={t("btn_view", "View")}
-                        subtitle={cleanedTitle}
-                        icon={t("icon_visibility", "visibility")}
-                        delay={120}
-                      />
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">{t("icon_visibility", "visibility")}</span>
-                      <span>{t("btn_view", "View")}</span>
-                    </button>
-                  </div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                    {t("view_details", "View Details")}
+                    <span className="material-symbols-outlined !text-[14px]">
+                      {t("icon_arrow_forward", "arrow_forward")}
+                    </span>
+                  </span>
                 </div>
               }
             >
-              {mod.description && (
-                <p className="text-[10px] text-[var(--subtext)] opacity-70 line-clamp-2 leading-relaxed mb-1">
-                  {stripMarkdown(mod.description)}
-                </p>
-              )}
+              <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed min-h-[2.5rem] m-0">
+                {mod.description ? stripMarkdown(mod.description) : ""}
+              </p>
             </UniversalCard>
           );
 

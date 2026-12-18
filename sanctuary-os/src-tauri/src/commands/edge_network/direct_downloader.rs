@@ -326,7 +326,10 @@ pub(super) async fn download_verified_url_to_temp(
         if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
             if !actual.eq_ignore_ascii_case(exp) {
                 drop(writer);
-                return Err("SHA256_MISMATCH".into());
+                if !zip_contains_member_with_sha256(&dest_path, exp) {
+                    return Err("SHA256_MISMATCH".into());
+                }
+                return Ok((cleanup_guard, dest_path, actual));
             }
         }
         actual
@@ -335,9 +338,63 @@ pub(super) async fn download_verified_url_to_temp(
     Ok((cleanup_guard, dest_path, actual_hex))
 }
 
+/// Checks whether a downloaded `.zip` archive contains an extracted file matching `expected_hex`
+/// (supporting manifests whose `payload.sha256` records the inner primary module DNA hash while
+/// `payload.archive_sha256` records the outer archive digest).
+fn zip_contains_member_with_sha256(zip_path: &std::path::Path, expected_hex: &str) -> bool {
+    let ext_low = zip_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext_low != "zip" {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(zip_path) else {
+        return false;
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    let max_entries = archive.len().min(512);
+    for idx in 0..max_entries {
+        let Ok(mut entry) = archive.by_index(idx) else {
+            continue;
+        };
+        if entry.is_dir() || entry.size() > MAX_DIRECT_DOWNLOAD_BYTES {
+            continue;
+        }
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 65536];
+        let mut read_ok = true;
+        loop {
+            match std::io::Read::read(&mut entry, &mut buf) {
+                Ok(0) => break,
+                Ok(n) => hasher.update(&buf[..n]),
+                Err(_) => {
+                    read_ok = false;
+                    break;
+                }
+            }
+        }
+        if !read_ok {
+            continue;
+        }
+        let member_hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        if member_hex.eq_ignore_ascii_case(expected_hex) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Streams an HTTPS mod/edge download (or BYO-API-Key resolved `nxm://` URI) into an ephemeral
-/// staging directory, validates size/HTML-gate/SHA-256, emits live `"edge-download-progress"` events,
-/// and forwards the downloaded artifact to `ingest_dropped_file`.
+/// staging directory, validates size/HTML-gate/SHA-256 (with automatic mirror failover when `mirrors` are supplied),
+/// emits live `"edge-download-progress"` events, and forwards the downloaded artifact to `ingest_dropped_file`.
 #[tauri::command]
 pub async fn download_and_ingest_direct_artifact(
     app: tauri::AppHandle,
@@ -348,6 +405,7 @@ pub async fn download_and_ingest_direct_artifact(
     target_folder: Option<String>,
     force_replace: Option<bool>,
     suggested_file_name: Option<String>,
+    mirrors: Option<Vec<String>>,
 ) -> Result<String, String> {
     let coords = crate::commands::state_ops::get_saved_coordinates();
     if coords.vault_path.trim().is_empty() {
@@ -355,14 +413,39 @@ pub async fn download_and_ingest_direct_artifact(
     }
     let vault_root = crate::utils::get_vault_root_dir(&coords.vault_path);
 
-    let (mut cleanup_guard, dest_path, _) = download_verified_url_to_temp(
-        &app,
-        &vault_root,
-        &url,
-        expected_sha256.as_deref(),
-        suggested_file_name.as_deref(),
-    )
-    .await?;
+    let mut candidate_urls = vec![url];
+    if let Some(extra) = mirrors {
+        for m in extra {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !candidate_urls.iter().any(|c| c == trimmed) {
+                candidate_urls.push(trimmed.to_string());
+            }
+        }
+    }
+
+    let mut last_err = String::from("DOWNLOAD_FAILED");
+    let mut downloaded: Option<(DownloadStageCleanupGuard, PathBuf, String)> = None;
+    for cand in &candidate_urls {
+        match download_verified_url_to_temp(
+            &app,
+            &vault_root,
+            cand,
+            expected_sha256.as_deref(),
+            suggested_file_name.as_deref(),
+        )
+        .await
+        {
+            Ok(ok_tuple) => {
+                downloaded = Some(ok_tuple);
+                break;
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+
+    let (mut cleanup_guard, dest_path, _) = downloaded.ok_or(last_err)?;
 
     let ingest_res = crate::commands::library::ingest_dropped_file(
         app,

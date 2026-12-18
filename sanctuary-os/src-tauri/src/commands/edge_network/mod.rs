@@ -1,6 +1,7 @@
 mod api_key_broker;
 mod archive_packager;
 mod batch_poller;
+mod binary_hosts;
 mod direct_downloader;
 mod lockfile_hydrator;
 mod manifest_signing;
@@ -11,6 +12,7 @@ mod types;
 pub use api_key_broker::*;
 pub use archive_packager::*;
 pub use batch_poller::*;
+pub use binary_hosts::*;
 pub use direct_downloader::*;
 pub use lockfile_hydrator::*;
 pub use manifest_signing::*;

@@ -184,7 +184,7 @@ export default function MasonFeed({
     typeof maxItems === "number" && maxItems > 0 ? posts.slice(0, maxItems) : posts;
 
   const feedContent = (
-    <div className={`grid ${gridCols || 'grid-cols-1 md:grid-cols-2'} gap-6 flex-1 ${noCardWrapper ? (noBottomPad ? '' : 'pb-12') : 'overflow-y-auto custom-scrollbar p-6 -m-6'}`}>
+    <div className={`${gridCols ? `grid ${gridCols} gap-6` : 'sa-card-grid'} flex-1 ${noCardWrapper ? (noBottomPad ? '' : 'pb-12') : 'overflow-y-auto custom-scrollbar p-6 -m-6'}`}>
       {loading ? (
         <EmptyState icon={t("icon_sync", "sync")} title={t("loading", "Loading")} className="col-span-full animate-pulse" />
       ) : visiblePosts.length === 0 ? (
@@ -192,7 +192,7 @@ export default function MasonFeed({
       ) : (
         visiblePosts.map((p, index) => {
           return (
-            <div key={p.id} className="break-inside-avoid self-start">
+            <div key={p.id} className="h-full min-w-0">
               <MasonPostCard 
                 post={p} 
                 index={index} 

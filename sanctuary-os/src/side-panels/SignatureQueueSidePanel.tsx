@@ -185,9 +185,18 @@ export function SignatureQueueSidePanel({
     }
   }, [modList, matchItemsAgainstLocalVault, setVolatileSignatureQueue]);
 
+  const derivedStagingTokenCacheRef = useRef<{ key: string; token: string } | null>(null);
+  const lastPolledRowIdsSigRef = useRef<string>("");
+
   // Poll Spoke citizen_staging_queue table and resolve in volatile memory (0 bytes written to disk)
   const pollCloudStagingQueue = useCallback(async () => {
     if (!activeWorkspaceId || activeWorkspaceId === "default_workspace") {
+      return;
+    }
+    if (
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      localStorage.getItem("sanctuary_local_only") === "true"
+    ) {
       return;
     }
 
@@ -199,15 +208,55 @@ export function SignatureQueueSidePanel({
       }
       if (!activeUser?.id) return;
 
-      const userToken = await deriveUserStagingToken(activeUser.id, activeUser.email);
-      const { data, error } = await supabase
+      const tokenKey = `${activeUser.id}::${activeUser.email || ""}`;
+      let userToken =
+        derivedStagingTokenCacheRef.current?.key === tokenKey
+          ? derivedStagingTokenCacheRef.current.token
+          : "";
+      if (!userToken) {
+        userToken = await deriveUserStagingToken(activeUser.id, activeUser.email);
+        derivedStagingTokenCacheRef.current = { key: tokenKey, token: userToken };
+      }
+
+      // Lightweight header probe first so idle background polls download 0 encrypted payload blobs when unchanged
+      const { data: headerRows, error: headerErr } = await supabase
         .from("citizen_staging_queue")
-        .select("*")
+        .select("id, created_at")
         .eq("user_token", userToken)
         .order("created_at", { ascending: false })
         .limit(6);
 
+      if (headerErr) return;
+
+      if (!headerRows || headerRows.length === 0) {
+        lastPolledRowIdsSigRef.current = "";
+        if (useModalStore.getState().volatileSignatureQueues.length > 0) {
+          setVolatileSignatureQueues([]);
+        }
+        return;
+      }
+
+      const headerSig = headerRows
+        .map((r: any) => `${r.id}:${isStagingRowDeployedLocally(r.id) ? 1 : 0}`)
+        .join("|");
+      if (
+        headerSig === lastPolledRowIdsSigRef.current &&
+        useModalStore.getState().volatileSignatureQueues.length > 0
+      ) {
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("citizen_staging_queue")
+        .select("*")
+        .in(
+          "id",
+          headerRows.map((r: any) => r.id)
+        )
+        .order("created_at", { ascending: false });
+
       if (error) return;
+      lastPolledRowIdsSigRef.current = headerSig;
 
       if (!data || data.length === 0) {
         if (useModalStore.getState().volatileSignatureQueues.length > 0) {
@@ -379,15 +428,34 @@ export function SignatureQueueSidePanel({
   ]);
 
   useEffect(() => {
-    pollCloudStagingQueue();
-    const interval = setInterval(pollCloudStagingQueue, 10000);
+    const initialTimer = window.setTimeout(() => {
+      pollCloudStagingQueue();
+    }, 1500);
+
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      pollCloudStagingQueue();
+    }, 45000);
+
     const handleImmediatePoll = () => {
+      lastPolledRowIdsSigRef.current = "";
       pollCloudStagingQueue();
     };
+    const handleWindowFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        pollCloudStagingQueue();
+      }
+    };
+
     window.addEventListener("sanctuary-poll-staging-queue", handleImmediatePoll);
+    window.addEventListener("focus", handleWindowFocus);
     return () => {
-      clearInterval(interval);
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
       window.removeEventListener("sanctuary-poll-staging-queue", handleImmediatePoll);
+      window.removeEventListener("focus", handleWindowFocus);
     };
   }, [pollCloudStagingQueue]);
 

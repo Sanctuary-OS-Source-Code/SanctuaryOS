@@ -409,7 +409,7 @@ export const TabContainer = ({ title, icon, actions, headerRight, children }: an
 
 export function SettingsGrid({ children }: any) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full relative z-10">
+    <div className="sa-card-grid w-full relative z-10">
       {children}
     </div>
   );

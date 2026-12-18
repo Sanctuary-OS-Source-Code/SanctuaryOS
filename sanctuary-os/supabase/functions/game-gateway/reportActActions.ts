@@ -8,6 +8,12 @@ import {
 } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { writeSafeAuditLog } from './gatewayAuditLogger.ts'
+import {
+  enforceHubAssetTakedown,
+  enforceNonModSpokeUgcTakedown,
+  tryOpenWithOfflinePrivateKey,
+  trySealWithOfflinePublicKey,
+} from './statutoryHelpers.ts'
 
 const SHA256_REGEX = /^[0-9a-f]{64}$/i
 const BLUEPRINT_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/
@@ -86,15 +92,25 @@ async function sha256Hex(text: string): Promise<string> {
 
 export async function sealReportActForensicCapsule(
   forensicObj: Record<string, any>,
-  preservationId: string
+  preservationId: string,
+  supabaseAdmin?: any
 ): Promise<{ sealed: string; capsuleSha256: string }> {
+  const serialized = JSON.stringify(forensicObj)
+  const capsuleSha256 = await sha256Hex(serialized)
+  const offlineSealed = await trySealWithOfflinePublicKey(
+    forensicObj,
+    `report_act:${preservationId}`,
+    supabaseAdmin
+  )
+  if (offlineSealed) {
+    return { sealed: offlineSealed, capsuleSha256 }
+  }
+
   const ring = await resolveReportActKeyRing()
   const active = ring[0]
   const aesKey = await deriveReportActAesKey(active.key, preservationId)
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const aad = encoder.encode(`report_act:${preservationId}`) as BufferSource
-  const serialized = JSON.stringify(forensicObj)
-  const capsuleSha256 = await sha256Hex(serialized)
   const ctBuf = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad },
     aesKey,
@@ -106,9 +122,18 @@ export async function sealReportActForensicCapsule(
 
 export async function openReportActForensicCapsule(
   sealed: string,
-  preservationId: string
+  preservationId: string,
+  offlinePrivateKeyJwk?: Record<string, any> | string | null
 ): Promise<Record<string, any> | null> {
-  if (!sealed || !sealed.startsWith('enc:rep1:')) return null
+  if (!sealed) return null
+  if (sealed.startsWith('enc:asym1:')) {
+    return await tryOpenWithOfflinePrivateKey(
+      sealed,
+      `report_act:${preservationId}`,
+      offlinePrivateKeyJwk
+    )
+  }
+  if (!sealed.startsWith('enc:rep1:')) return null
   const parts = sealed.split(':')
   if (parts.length !== 5) return null
   const [, , kid, ivB64, ctB64] = parts
@@ -373,16 +398,24 @@ export async function executeReportActLockdownAndPreservation(params: {
           commingledEvidence.matched_artifacts.push(m)
         }
 
-        // Immediate Tier 7 Lockdown on Spoke (zero public visibility, zero suspect notification)
-        const lockdownStatus = isStaffVerifiedEscalation ? 'blacklisted' : 'pending'
+        // Staff-verified escalations engage immediate Tier 7 lockdown; unauthenticated public submissions
+        // soft-hide under `has_pending_flag = true` pending urgent Keeper verification to prevent anonymous DoS/probing.
         await spokeDb
           .from('mods')
-          .update({
-            compliance_tier: 7,
-            status: lockdownStatus,
-            has_pending_flag: !isStaffVerifiedEscalation,
-            status_reason: `[TIER 7 FEDERAL LOCKDOWN] Sealed for Keepers Core statutory review (#${preservationId.slice(0, 8)})`,
-          })
+          .update(
+            isStaffVerifiedEscalation
+              ? {
+                  compliance_tier: 7,
+                  status: 'blacklisted',
+                  has_pending_flag: false,
+                  status_reason: 'Removed for Terms of Service Violation',
+                }
+              : {
+                  has_pending_flag: true,
+                  status: 'pending',
+                  status_reason: 'Pending Compliance Verification',
+                }
+          )
           .in('id', allModIds)
       }
 
@@ -398,10 +431,11 @@ export async function executeReportActLockdownAndPreservation(params: {
           }
           await spokeDb
             .from('collections')
-            .update({
-              compliance_tier: 7,
-              has_pending_flag: false,
-            })
+            .update(
+              isStaffVerifiedEscalation
+                ? { compliance_tier: 7, has_pending_flag: false }
+                : { has_pending_flag: true }
+            )
             .in(
               'id',
               colRows.map((c: any) => c.id)
@@ -428,12 +462,19 @@ export async function executeReportActLockdownAndPreservation(params: {
           }
           await spokeDb
             .from('blueprints')
-            .update({
-              compliance_tier: 7,
-              is_public: false,
-              is_market_listed: false,
-              has_pending_flag: false,
-            })
+            .update(
+              isStaffVerifiedEscalation
+                ? {
+                    compliance_tier: 7,
+                    is_public: false,
+                    is_market_listed: false,
+                    has_pending_flag: false,
+                  }
+                : {
+                    is_public: false,
+                    has_pending_flag: true,
+                  }
+            )
             .in(
               'id',
               bpRows.map((b: any) => b.id)
@@ -466,6 +507,16 @@ export async function executeReportActLockdownAndPreservation(params: {
           }
         }
       }
+
+      // Also hide/remove matching non-mod hosted Spoke UGC (nexus_assets, themes, posts, comments, Storage images)
+      await enforceNonModSpokeUgcTakedown({
+        spokeDb,
+        rawIdentifiers: identifiers,
+        hashTokens: hashArr,
+        tier: isStaffVerifiedEscalation ? 7 : 4,
+        reason: 'Removed for Terms of Service Violation',
+        removeStorageObjects: isStaffVerifiedEscalation,
+      })
 
       // Capture commingled creator / uploader context required under 18 U.S.C. § 2258A(h)
       if (masonIds.size > 0) {
@@ -528,40 +579,30 @@ export async function executeReportActLockdownAndPreservation(params: {
       }
     }
   } else {
-    const hubUuids = identifiers.filter((t) => UUID_REGEX.test(t))
-    if (hubUuids.length > 0) {
-      const { data: hubAssets } = await supabaseAdmin
-        .from('nexus_assets')
-        .select('*')
-        .in('id', hubUuids)
-      if (Array.isArray(hubAssets) && hubAssets.length > 0) {
-        commingledEvidence.matched_artifacts.push(...hubAssets)
-        const firstAuthor = hubAssets.find((a: any) => a?.author_id && UUID_REGEX.test(String(a.author_id)))
-        if (firstAuthor?.author_id) suspectProfileId = String(firstAuthor.author_id)
-        await supabaseAdmin
-          .from('nexus_assets')
-          .update({ is_public: false, has_pending_flag: !isStaffVerifiedEscalation })
-          .in(
-            'id',
-            hubAssets.map((a: any) => a.id)
-          )
-      }
-    }
+    const hubRes = await enforceHubAssetTakedown({
+      supabaseAdmin,
+      rawIdentifiers: identifiers,
+      tier: isStaffVerifiedEscalation ? 7 : 4,
+      removeStorageObjects: isStaffVerifiedEscalation,
+    })
+    if (hubRes.firstAuthorId) suspectProfileId = hubRes.firstAuthorId
   }
 
   let suspectAccountLocked = false
   if (isStaffVerifiedEscalation && suspectProfileId) {
+    // 18 U.S.C. § 2258A Strict Zero Tip-Off: use an indistinguishable generic suspension reason on public/user-readable profile rows
     await propagateGlobalSuspectLockdown({
       supabaseAdmin,
       suspectUserId: suspectProfileId,
-      reason: 'Account suspended under Federal Statutory Compliance Hold (Tier 7)',
+      reason: 'Terms of Service Violation',
     })
     suspectAccountLocked = true
   }
 
   const { sealed, capsuleSha256 } = await sealReportActForensicCapsule(
     commingledEvidence,
-    preservationId
+    preservationId,
+    supabaseAdmin
   )
 
   const ticketTitle = `[TIER 7 • REPORT ACT §2258A] Urgent Statutory Preservation & NCMEC Triage (#${preservationId.slice(0, 8)})`
@@ -629,7 +670,8 @@ export async function executeReportActLockdownAndPreservation(params: {
       capsule_sha256: capsuleSha256,
       preservation_status: 'PENDING_NCMEC_REPORT',
       preserve_until: preserveUntilIso,
-      legal_hold: true,
+      // Default `legal_hold = false` so 1-year `preserve_until` expires cleanly unless a formal 18 U.S.C. § 2703(f) hold is toggled ON
+      legal_hold: false,
       suspect_account_locked: suspectAccountLocked,
       tip_off_suppressed: true,
       audit_trail: initialAudit,
@@ -984,7 +1026,7 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
         ncmec_reported_at: nowIso,
         ncmec_reported_by: v_user_id,
         preserve_until: oneYearFromReportIso,
-        legal_hold: true,
+        legal_hold: Boolean(row.legal_hold),
         suspect_account_locked: suspectLocked,
         audit_trail: nextTrail,
         updated_at: nowIso,
@@ -1177,38 +1219,26 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
     if (row.preservation_status !== 'DISMISSED_FALSE_POSITIVE' && Date.now() < preserveUntilMs) {
       throw new Error(`18 U.S.C. § 2258A(h): Mandatory 1-year retention active until ${row.preserve_until}`)
     }
-    const { error: updErr } = await supabaseAdmin
+    // Full Zero-Residue Purge after mandatory 1-year 18 U.S.C. § 2258A(h) retention window expires (when not under § 2703(f) legal_hold)
+    const { error: delErr } = await supabaseAdmin
       .from('report_act_preservations')
-      .update({
-        preservation_status: 'RETENTION_EXPIRED_PURGED',
-        sealed_forensic_capsule: 'PURGED_AFTER_STATUTORY_1YR_RETENTION',
-        audit_trail: [
-          ...prevTrail,
-          {
-            at: nowIso,
-            action: 'PURGE_EXPIRED_CAPSULE',
-            actor_id: v_user_id,
-            notes: notes || 'Forensic ciphertext purged after statutory 1-year retention expiry.',
-          },
-        ],
-        updated_at: nowIso,
-      })
+      .delete()
       .eq('id', preservationId)
-    if (updErr) throw updErr
+    if (delErr) throw delErr
 
     await writeSafeAuditLog(supabaseAdmin, {
-      action: 'REPORT Act (§ 2258A) Expired 1-Year Capsule Purged',
+      action: 'REPORT Act (§ 2258A) Expired 1-Year Capsule Deleted',
       target_table: 'report_act_preservations',
-      target_name: `#${preservationId.slice(0, 8)} (${row.target_spoke_name || 'Keepers Core'})`,
+      target_name: `#${preservationId.slice(0, 8)}`,
       actor_id: v_user_id,
-      game_name: row.target_spoke_name || 'Core OS',
-      reason: notes || 'Forensic ciphertext purged after statutory 1-year retention expiry.',
+      game_name: 'Core OS',
+      reason: notes || 'Forensic preservation record deleted after statutory 1-year retention expiry.',
       changes: {
-        preservation_status: { from: row.preservation_status, to: 'RETENTION_EXPIRED_PURGED' },
+        preservation_status: { from: row.preservation_status, to: 'DELETED_AFTER_1YR' },
       },
     })
 
-    return { ok: true, preservation_id: preservationId, preservation_status: 'RETENTION_EXPIRED_PURGED' }
+    return { ok: true, preservation_id: preservationId, preservation_status: 'DELETED_AFTER_1YR' }
   }
 
   throw new Error(`Unsupported REPORT Act preservation sub_action: ${subAction}`)

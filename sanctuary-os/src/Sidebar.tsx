@@ -11,6 +11,10 @@ import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLan
 import { openSanctuaryLogin } from "./AuthWrapper";
 import { isStandaloneOrExternalActive } from "./supabase";
 import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
+import {
+  exitApplyingSpokeExternalUserPreview,
+  getActiveUserOnlyPreviewWorkspace,
+} from "./utils/externalUserPreview";
 
 function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, isAccent = false, badge = 0, setHoveredTooltip }: any) {
   const isActive = active;
@@ -50,7 +54,7 @@ function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, is
         </div>
         {!isCollapsed && (
           <span
-            className="font-black capitalize tracking-[0.14em] truncate relative z-10 flex-1 text-left"
+            className="font-black capitalize tracking-[0.08em] leading-snug line-clamp-2 break-words relative z-10 flex-1 text-left"
             style={{ fontSize: "var(--fontSizeSidebar, 11px)" }}
           >
             {label}
@@ -66,7 +70,7 @@ function NavButton({ active, onClick, onMouseEnter, icon, label, isCollapsed, is
   );
 }
 
-export function Sidebar({
+export const Sidebar = React.memo(function Sidebar({
   isSidebarCollapsed,
   setIsSidebarCollapsed,
   isNotificationSidebarOpen,
@@ -143,26 +147,12 @@ export function Sidebar({
     showDefconAlert ||
     (typeof defconLevel === "number" && defconLevel > 0 && defconLevel < 5)
   );
-  const [, setGlobalGames] = React.useState<any[]>([]);
   const [hoveredTooltip, setHoveredTooltip] = React.useState<{ label: string, top: number } | null>(null);
   const [activeLandingSection, setActiveLandingSection] = React.useState<string>(() => getActiveLandingTab());
   const [hasLinkedMasonRecord, setHasLinkedMasonRecord] = React.useState<boolean>(false);
   const [isMasonRecordVerified, setIsMasonRecordVerified] = React.useState<boolean>(false);
 
   const schemaFeatures = activeGameSchema?.features || { has_cc: true, has_saves: true };
-
-  React.useEffect(() => {
-    const loadGames = () => {
-      import('./supabase').then(({ supabase }) => {
-        supabase.from('sanctuary_games').select('id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, donation_url, payment_processor').then(({ data }) => {
-          if (data) setGlobalGames(data.filter((g: any) => g.is_active !== false));
-        });
-      });
-    };
-    loadGames();
-    window.addEventListener('sanctuary-games-updated', loadGames);
-    return () => window.removeEventListener('sanctuary-games-updated', loadGames);
-  }, []);
 
   React.useEffect(() => {
     if (!session?.user?.id) {
@@ -184,11 +174,17 @@ export function Sidebar({
     });
   }, [session?.user?.id, activeWorkspaceId]);
 
-  const isVerifiedMason = hasLinkedMasonRecord && (
-    isMasonRecordVerified ||
-    ["mason", "architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(userRole) ||
-    ["core_dev", "admin", "keeper"].includes(osRole)
-  );
+  const activeUserOnlyPreviewWs = getActiveUserOnlyPreviewWorkspace(activeWorkspaceId);
+
+  const isVerifiedMason =
+    !activeUserOnlyPreviewWs &&
+    hasLinkedMasonRecord &&
+    (isMasonRecordVerified ||
+      ["mason", "architect", "senior_architect", "oversight", "wayfinder", "admin"].includes(
+        userRole
+      ) ||
+      (!isStandaloneOrExternalActive() &&
+        ["core_dev", "admin", "keeper"].includes(osRole)));
 
   const isWorkspaceSetupOverlay = Boolean(
     isDesktop() && !isConfigured && pendingWorkspaceSetupId && view !== "landing"
@@ -400,8 +396,8 @@ export function Sidebar({
                   }}
                   icon={t("icon_phonelink_lock", "phonelink_lock")}
                   label={t(
-                    "passkey_handshake_title",
-                    "Companion Passkey Handshake"
+                    "passkey_handshake_sidebar_label",
+                    "Passkey Handshake"
                   )}
                   badge={passkeyHandshakeCount}
                   isCollapsed={isSidebarCollapsed}
@@ -663,6 +659,30 @@ export function Sidebar({
             </>
           )}
 
+          {activeUserOnlyPreviewWs && (
+            <div className={`mt-3 mb-1 pt-3 relative ${isSidebarCollapsed ? 'px-0' : ''}`}>
+              <div className="absolute top-0 inset-x-4 h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--warning)_35%,transparent)] to-transparent" />
+              {!isSidebarCollapsed && (
+                <div className="px-6 flex items-center gap-2 mb-2">
+                  <p className="text-[10px] font-black text-[var(--warning)] opacity-85 capitalize tracking-widest truncate">
+                    {t("spoke_preview_user_mode_overline", "External {Citizen} Preview")}
+                  </p>
+                </div>
+              )}
+              <NavButton
+                active={false}
+                onClick={() => {
+                  void exitApplyingSpokeExternalUserPreview(activeUserOnlyPreviewWs.id);
+                }}
+                icon={t("icon_exit_to_app", "exit_to_app")}
+                label={t("spoke_preview_exit_btn", "Exit Preview -> Keepers")}
+                isCollapsed={isSidebarCollapsed}
+                isAccent={true}
+                setHoveredTooltip={setHoveredTooltip}
+              />
+            </div>
+          )}
+
           {session && !isStandaloneOrExternalActive() && (osRole === "core_dev" || osRole === "admin" || osRole === "keeper") && (
             <div className={`mt-3 mb-1 pt-3 relative ${isSidebarCollapsed ? 'px-0' : ''}`}>
               <div className="absolute top-0 inset-x-4 h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--accent)_30%,transparent)] to-transparent" />
@@ -799,4 +819,4 @@ export function Sidebar({
       )}
     </nav >
   );
-}
+});

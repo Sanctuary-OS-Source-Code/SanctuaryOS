@@ -523,7 +523,7 @@ export default function SASupportSettings({
                     {!(activeTab === 'active_categories' && !searchQuery.trim()) && !loading && filteredCategories.length === 0 ? (
                         <EmptyState icon={t("icon_inventory_2", "inventory_2")} title={t("support_no_cats", "No categories found")} className="py-8" />
                     ) : (
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                        <div className="sa-card-grid">
                             {activeTab === 'active_categories' && !searchQuery.trim() && renderCategoryLeadCard()}
                             {filteredCategories.map(renderCategoryCard)}
                         </div>
@@ -536,7 +536,7 @@ export default function SASupportSettings({
                     {!(activeTab === 'active_log_sources' && !searchQuery.trim()) && !loading && filteredSources.length === 0 ? (
                         <EmptyState icon={t("icon_inventory_2", "inventory_2")} title={t("telemetry_no_sources", "No log sources found")} className="py-8" />
                     ) : (
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 auto-rows-fr">
+                        <div className="sa-card-grid auto-rows-fr">
                             {activeTab === 'active_log_sources' && !searchQuery.trim() && renderSourceLeadCard()}
                             {filteredSources.map(renderSourceCard)}
                         </div>

@@ -8,12 +8,17 @@ import {
   PanelHeaderButton,
   EmptyState,
   stripMarkdown,
+  VAULT_CHIP_CLASS,
 } from "../shared";
 import MasonPostViewer from "../side-panels/MasonPostViewer";
 import { UniversalCard } from "../components/universal/UniversalCard";
-import { SidePanelHeroCard, UniversalGroup } from "../components/layouts/ElevatedHubLayout";
+import { SidePanelHeroCard } from "../components/layouts/ElevatedHubLayout";
+import { CommandScreenSectionHeading } from "../hub-components/SharedCommandScreenLayout";
 import { extractDispatchMetadata } from "../components/universal/DispatchPollAndMeta";
-import { StructuredReleaseNotesView } from "../components/release-notes/ReleaseMarkdownViewer";
+import {
+  LegalDocVersionInfoBlock,
+  StructuredReleaseNotesView,
+} from "../components/release-notes/ReleaseMarkdownViewer";
 import { type ForkTabId } from "../components/InteractiveForkingGuideView";
 import bundledCitizenGuide from "../../../Citizen Guide.md?raw";
 import bundledRoadmapDoc from "../../../Phase Roadmap.md?raw";
@@ -166,22 +171,9 @@ export default function WebDocumentFeed({
   const { citizenSteps, walkthroughStages, elevatedRoles, roadmapPhases } = useWebDirectiveCatalogs(t);
 
   const buildDirectiveSubtitle = (subtitleText: string) => (
-    <div className="flex items-center gap-2 min-w-0">
-      <div className="w-6 h-6 rounded-full flex items-center justify-center shadow-md glass-surface border border-[color-mix(in_srgb,var(--text)_20%,transparent)] backdrop-blur-md shrink-0">
-        <span className="material-symbols-outlined !text-[12px] text-[var(--text)] drop-shadow-md">
-          {t("icon_memory", "memory")}
-        </span>
-      </div>
-      <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 whitespace-nowrap shrink-0">
-        {t("author_sanctuary_team", "Sanctuary Foundry")}
-      </span>
-      <span className="text-[10px] font-black opacity-30 text-[var(--text)] shrink-0">
-        &bull;
-      </span>
-      <span className="text-[10px] font-black capitalize tracking-widest text-[var(--subtext)] truncate">
-        {subtitleText}
-      </span>
-    </div>
+    <span className="text-[10px] font-mono tracking-widest">
+      {subtitleText}
+    </span>
   );
 
   // Resolve matching raw reference document (renders published_content snapshot so User side only updates on explicit Publish)
@@ -488,13 +480,34 @@ export default function WebDocumentFeed({
     ) || 36;
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
+  const matchesDocCategoryFilter = (
+    modId: string,
+    sectionGroup: "getting_started" | "spokes" | "architecture" | "governance"
+  ) => {
+    if (!moduleFilter || moduleFilter === "ALL") return true;
+    if (moduleFilter === sectionGroup || moduleFilter === modId) return true;
+    if (moduleFilter === "guide" && sectionGroup === "getting_started") return true;
+    if (moduleFilter === "forking" && sectionGroup === "spokes") return true;
+    if (moduleFilter === "roadmap" && sectionGroup === "architecture") return true;
+    if (moduleFilter === "protocols" && sectionGroup === "governance") return true;
+    return false;
+  };
+
   const matchesModuleCard = (
     modId: DirectiveModuleId,
     title: string,
     summary: string,
     extraKeywords: string
   ) => {
-    if (moduleFilter && moduleFilter !== "ALL" && moduleFilter !== modId) {
+    const sectionGroup: "getting_started" | "spokes" | "architecture" | "governance" =
+      modId === "guide"
+        ? "getting_started"
+        : modId === "forking"
+          ? "spokes"
+          : modId === "protocols"
+            ? "governance"
+            : "architecture";
+    if (!matchesDocCategoryFilter(modId, sectionGroup)) {
       return false;
     }
     if (!normalizedSearch) return true;
@@ -564,6 +577,7 @@ export default function WebDocumentFeed({
     () => [
       {
         id: "why_switch",
+        sectionGroup: "getting_started" as const,
         title: t("sd_wp_why_switch_title", "Why Switch to Sanctuary OS"),
         badge: t("sd_wp_badge_comparison", "COMPARISON"),
         subtitle: t("sd_wp_why_switch_sub", "Overview & Ecosystem Fit"),
@@ -576,6 +590,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "zero_reinstall_migration",
+        sectionGroup: "getting_started" as const,
         title: t("sd_wp_migration_title", "Zero-Reinstall {Citizen} & {Mason} Migration Guide"),
         badge: t("sd_wp_badge_migration", "MIGRATION"),
         subtitle: t("sd_wp_migration_sub", "MO2, Vortex, BG3MM & r2modman"),
@@ -588,6 +603,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "competitor_comparison",
+        sectionGroup: "getting_started" as const,
         title: t("sd_wp_competitor_title", "Modding Ecosystem Competitor Matrix"),
         badge: t("sd_wp_badge_matrix", "MATRIX"),
         subtitle: t("sd_wp_competitor_sub", "Feature & Protocol Parity"),
@@ -600,6 +616,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "technical_deep_dive",
+        sectionGroup: "architecture" as const,
         title: t("sd_wp_tech_deep_title", "Technical Deep Dive: Formats, Malware & Cloud Traps"),
         badge: t("sd_wp_badge_engineering", "ENGINEERING"),
         subtitle: t("sd_wp_tech_deep_sub", "Binary TOCs & Zero-PII"),
@@ -612,6 +629,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "partner_spoke_pitch",
+        sectionGroup: "spokes" as const,
         title: t("sd_wp_partner_pitch_title", "Executive Partner Spoke Pitch Matrix"),
         badge: t("sd_wp_badge_partners", "PARTNERS"),
         subtitle: t("sd_wp_partner_pitch_sub", "Sovereign Hub Federation"),
@@ -624,6 +642,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "dmca_ownership_sop",
+        sectionGroup: "governance" as const,
         title: t("sd_wp_dmca_sop_title", "DMCA Safe Harbor (Tier 5) & TAKE IT DOWN (Tier 6) SOP"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_dmca_sop_sub", "Spoke-Routed § 512 / 48h NCII Fulfillment & Core Audit Log"),
@@ -636,6 +655,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "moderation_appeals_sop",
+        sectionGroup: "governance" as const,
         title: t("sd_wp_appeals_sop_title", "Moderation Appeals & False-Positive Quarantine SOP"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_appeals_sop_sub", "Tiers 1–6 Review & Tier 8 Heuristic Remediation"),
@@ -648,6 +668,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "verified_mason_spoke_sop",
+        sectionGroup: "governance" as const,
         title: t("sd_wp_mason_spoke_sop_title", "Verified {Mason} Onboarding (18+ Zero-ID) & Spoke Succession SOP"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_mason_spoke_sop_sub", "Zero-ID FIDO2 Vetting & Abandoned Spoke Protocol"),
@@ -660,6 +681,7 @@ export default function WebDocumentFeed({
       },
       {
         id: "spoke_migration_trademark",
+        sectionGroup: "spokes" as const,
         title: t("sd_wp_migration_trademark_title", "Spoke Schema Migrations & Fork / Trademark Policy"),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_migration_trademark_sub", "SQL Upgrade Runbook & GNU GPLv3 Branding"),
@@ -675,7 +697,14 @@ export default function WebDocumentFeed({
   );
 
   const filteredWhitepapers = ecosystemWhitepapers.filter((wp) => {
-    if (moduleFilter && moduleFilter !== "ALL" && moduleFilter !== "whitepapers") return false;
+    if (
+      moduleFilter &&
+      moduleFilter !== "ALL" &&
+      moduleFilter !== "whitepapers" &&
+      !matchesDocCategoryFilter(wp.id, wp.sectionGroup)
+    ) {
+      return false;
+    }
     if (!normalizedSearch) return true;
     return `${wp.title} ${wp.subtitle} ${wp.summary} ${wp.badge}`
       .toLowerCase()
@@ -686,12 +715,76 @@ export default function WebDocumentFeed({
     ecosystemWhitepapers.find((wp) => wp.id === activeWhitepaperId) || null;
 
   const filteredExtraDirectives = extraCustomDirectives.filter((p) => {
-    if (moduleFilter && moduleFilter !== "ALL") return false;
+    if (
+      moduleFilter &&
+      moduleFilter !== "ALL" &&
+      moduleFilter !== "governance" &&
+      moduleFilter !== "protocols"
+    ) {
+      return false;
+    }
     if (!normalizedSearch) return true;
     const rawBody = p.content || p.message || "";
     const haystack = `${p.title || ""} ${p.category || ""} ${rawBody}`.toLowerCase();
     return haystack.includes(normalizedSearch);
   });
+
+  const gettingStartedWhitepapers = filteredWhitepapers.filter(
+    (wp) => wp.sectionGroup === "getting_started"
+  );
+  const spokeWhitepapers = filteredWhitepapers.filter(
+    (wp) => wp.sectionGroup === "spokes"
+  );
+  const archWhitepapers = filteredWhitepapers.filter(
+    (wp) => wp.sectionGroup === "architecture"
+  );
+  const governanceWhitepapers = filteredWhitepapers.filter(
+    (wp) => wp.sectionGroup === "governance"
+  );
+
+  const renderWhitepaperCard = (wp: (typeof ecosystemWhitepapers)[number]) => (
+    <UniversalCard
+      key={wp.id}
+      layout="vertical"
+      icon={wp.icon}
+      title={wp.title}
+      subtitle={buildDirectiveSubtitle(wp.subtitle)}
+      bannerTopLabel={wp.badge}
+      bannerBottomLabel={wp.subtitle}
+      onClick={() => setActiveWhitepaperId(wp.id)}
+      className="w-full h-full"
+      imageOverlay={
+        <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+          <span className={VAULT_CHIP_CLASS}>
+            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+              {wp.icon}
+            </span>
+            <span>{wp.badge}</span>
+          </span>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-between w-full">
+          <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+            <span className="material-symbols-outlined !text-[12px]">
+              {t("icon_menu_book", "menu_book")}
+            </span>
+            {t("sd_wp_card_tag", "Reference Guide")}
+          </span>
+          <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+            {t("btn_view", "View")}{" "}
+            <span className="material-symbols-outlined !text-sm">
+              {t("icon_arrow_forward", "arrow_forward")}
+            </span>
+          </span>
+        </div>
+      }
+    >
+      <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+        {wp.summary}
+      </p>
+    </UniversalCard>
+  );
 
   const hasAnyDirectiveVisible =
     showGuideCard ||
@@ -703,399 +796,50 @@ export default function WebDocumentFeed({
     filteredExtraDirectives.length > 0;
 
   return (
-    <div className="w-full flex flex-col gap-6">
+    <div className="w-full flex flex-col gap-10">
       {!hasAnyDirectiveVisible && (
         <EmptyState
           icon={t("icon_folder_special", "folder_special")}
           title={t("no_results", "No matching items found.")}
         />
       )}
-      {/* Row 1: 2 Primary Featured Interactive Experiences (OS Tutorial & Phase Timeline) */}
-      {(showGuideCard || showRoadmapCard) && (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full">
-        {/* Card 1: Interactive Citizen Guide & OS Walkthrough */}
-        {showGuideCard && (
-        <UniversalCard
-          layout="vertical"
-          icon={t("icon_school", "school")}
-          title={td(
-            customGuideSchema?.title ||
-              directivesMap.citizen_guide?.published_title ||
-              directivesMap.citizen_guide?.title ||
-              t("sd_card_guide_title", "Interactive {Citizen} Guide & OS Walkthrough")
-          )}
-          subtitle={buildDirectiveSubtitle(
-            t("sd_card_guide_sub", "Walkthrough")
-          )}
-          bannerTopLabel={t("sd_card_guide_badge", "CITIZEN GUIDE")}
-          bannerBottomLabel={`${t("dir_guide_mode_walk_val", "OS Walkthrough")} • ${t("dir_guide_mode_mod_val", "Citizen Tools")} • ${t("dir_wt_t8_val", "Role Tiers")}`}
-          onClick={() => openDirectiveModule("guide")}
-          className="w-full h-full"
-          imageOverlay={
-            <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_play_circle", "play_circle")}
-                </span>
-                {t("sd_card_guide_badge", "CITIZEN GUIDE")}
-              </span>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-between w-full">
-              <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_explore", "explore")}
-                </span>
-                {`${guideWalkCount} ${t("dir_guide_stages_unit", "Stages")} • ${guideModCount} ${t("dir_guide_modules_unit", "Modules")}`}
-              </span>
-              <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                {t("sd_card_guide_cta", "Launch OS Tutorial")}{" "}
-                <span className="material-symbols-outlined !text-sm">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-              </span>
-            </div>
-          }
-        >
-          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-            {td(
-              customGuideSchema?.summary ||
-                directivesMap.citizen_guide?.published_summary ||
-                directivesMap.citizen_guide?.summary ||
-                t(
-                  "sd_card_guide_desc",
-                  "Step-by-step interactive walkthrough of Sanctuary OS—from Cartographer setup, Symlink {Vault} & Load Order compilation, to Homestead Lab testing, {Backups} snapshots, Static Edge Auto-Push, Master Schema & Lexicon Studios, and Elevated Clearances."
-                )
+
+      {/* Section 1: Getting Started & Migration */}
+      {(showGuideCard || gettingStartedWhitepapers.length > 0) && (
+        <section className="flex flex-col gap-6 w-full">
+          <CommandScreenSectionHeading
+            title={t("sd_sec_getting_started", "Getting Started & Migration")}
+            subtitle={t(
+              "sd_sec_getting_started_sub",
+              "Interactive walkthroughs, legacy manager comparisons, and zero-reinstall migration guides"
             )}
-          </p>
-        </UniversalCard>
-        )}
-
-        {/* Card 2: Interactive Phase Roadmap Timeline */}
-        {showRoadmapCard && (
-        <UniversalCard
-          layout="vertical"
-          icon={t("icon_timeline", "timeline")}
-          title={td(
-            customRoadmapSchema?.title ||
-              directivesMap.phase_roadmap?.published_title ||
-              directivesMap.phase_roadmap?.title ||
-              t("sd_card_roadmap_title", "Sanctuary OS Phase Roadmap")
-          )}
-          subtitle={buildDirectiveSubtitle(
-            `${t("dir_roadmap_tab_value", "Evolution Timeline")} • ${t("dir_phase_word", "Phase")} ${topRoadmapPhaseNum} ${t("active", "Active")}`
-          )}
-          bannerTopLabel={`${t("dir_roadmap_phases_unit", "PHASES")} 1–${roadmapPhaseCount}`}
-          bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${t("dir_phase_word", "Phase")} ${topRoadmapPhaseNum} ${t("active", "Active")}`}
-          onClick={() => openDirectiveModule("roadmap")}
-          className="w-full h-full"
-          imageOverlay={
-            <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                  {t("icon_rocket_launch", "rocket_launch")}
-                </span>
-                {`${t("dir_roadmap_phases_unit", "PHASES")} 1–${roadmapPhaseCount}`}
-              </span>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-between w-full">
-              <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_timeline", "timeline")}
-                </span>
-                {`${roadmapPhaseCount} ${t("dir_roadmap_phases_unit", "Phases")}`}
-              </span>
-              <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                {t("sd_card_roadmap_cta", "Explore Timeline")}{" "}
-                <span className="material-symbols-outlined !text-sm">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-              </span>
-            </div>
-          }
-        >
-          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-            {td(
-              customRoadmapSchema?.summary ||
-                directivesMap.phase_roadmap?.published_summary ||
-                directivesMap.phase_roadmap?.summary ||
-                t(
-                  "sd_card_roadmap_desc",
-                  "Interactive milestone timeline tracking Sanctuary OS from Phase 1 (Local Symlink Core) through Phase 12 (Multi-Spoke Sovereignty) into Phase 13 (V5.8 Multi-Engine Studios, Core + Spoke Bytecode Hound Heuristics & Bilateral Cloud Sync)."
-                )
-            )}
-          </p>
-        </UniversalCard>
-        )}
-      </div>
-      )}
-
-      {/* Row 2: 3 Dedicated Core System Modules (Forking Guide, Master Architecture, Master Protocol Matrix) */}
-      {(showForkCard || showArchCard || showProtoCard) && (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full">
-        {/* Card 3: Forking & Spoke Provisioning Guide */}
-        {showForkCard && (
-        <UniversalCard
-          layout="vertical"
-          icon={t("icon_call_split", "call_split")}
-          title={td(
-            customForkSchema?.title ||
-              directivesMap.forking_guide?.published_title ||
-              directivesMap.forking_guide?.title ||
-              t("sd_card_fork_title", "Forking & Spoke Provisioning Guide")
-          )}
-          subtitle={buildDirectiveSubtitle(
-            t("sd_card_fork_sub", "Provisioning")
-          )}
-          bannerTopLabel={t("sd_card_fork_badge", "SPOKE & FORK")}
-          bannerBottomLabel={t(
-            "sd_card_fork_sub",
-            "Standalone Codebase Fork & Partner Uplink"
-          )}
-          onClick={() => openDirectiveModule("forking")}
-          className="w-full h-full"
-          imageOverlay={
-            <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--info)]">
-                  {t("icon_call_split", "call_split")}
-                </span>
-                {t("sd_card_fork_badge", "SPOKE & FORK")}
-              </span>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-between w-full">
-              <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_hub", "hub")}
-                </span>
-                {`${forkTotalTabs} ${t("dir_builder_tabs_lbl", "Tabs")} • ${forkTotalCards} ${t("dir_builder_cards_lbl", "Cards")}`}
-              </span>
-              <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                {t("sd_card_fork_cta", "Open Forking Guide")}{" "}
-                <span className="material-symbols-outlined !text-sm">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-              </span>
-            </div>
-          }
-        >
-          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-            {td(
-              customForkSchema?.summary ||
-                directivesMap.forking_guide?.published_summary ||
-                directivesMap.forking_guide?.summary ||
-                t(
-                  "sd_card_fork_desc",
-                  "Interactive {blueprint} for launching a Sovereign Community Spoke (SANCTUARY-UPLINK://) or a 1-file Standalone Codebase Fork (src/supabase.ts), plus Master Schema & Lexicon Studios and Cut the Cord."
-                )
-            )}
-          </p>
-        </UniversalCard>
-        )}
-
-        {/* Card 4: Master Architecture & Engine Systems */}
-        {showArchCard && (
-        <UniversalCard
-          layout="vertical"
-          icon={t("icon_architecture", "architecture")}
-          title={td(
-            customArchSchema?.title ||
-              directivesMap.master_architecture?.published_title ||
-              directivesMap.master_architecture?.title ||
-              t("sd_card_arch_title", "Master Architecture & Engine Systems")
-          )}
-          subtitle={buildDirectiveSubtitle(
-            t("sd_card_arch_sub", "Architecture")
-          )}
-          bannerTopLabel={t("sd_card_arch_badge", "CORE ENGINE")}
-          bannerBottomLabel={t(
-            "sd_card_arch_sub",
-            "Hub-and-Spoke Federation & Rust Core"
-          )}
-          onClick={() => openDirectiveModule("architecture")}
-          className="w-full h-full"
-          imageOverlay={
-            <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_architecture", "architecture")}
-                </span>
-                {t("sd_card_arch_badge", "CORE ENGINE")}
-              </span>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-between w-full">
-              <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_layers", "layers")}
-                </span>
-                {`${customArchSchema?.tabs.length || 4} ${t("dir_builder_tabs_lbl", "Tabs")} • ${archSubCardCount} ${t("dir_builder_cards_lbl", "Cards")}`}
-              </span>
-              <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                {t("sd_card_arch_cta", "Inspect Architecture")}{" "}
-                <span className="material-symbols-outlined !text-sm">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-              </span>
-            </div>
-          }
-        >
-          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-            {td(
-              customArchSchema?.summary ||
-                directivesMap.master_architecture?.published_summary ||
-                directivesMap.master_architecture?.summary ||
-                t(
-                  "sd_card_arch_desc",
-                  "Deep-dive interactive explorer into the Tauri v2 Rust core, Hub-and-Spoke database federation, Offline Codebase Baseline + Live Cloud Sync, Symlink Airgap 2.5, Static Edge Auto-Push, and Bytecode Hound Core + Spoke Heuristics."
-                )
-            )}
-          </p>
-        </UniversalCard>
-        )}
-
-        {/* Card 5: Master Protocol & Clearance Matrix */}
-        {showProtoCard && (
-        <UniversalCard
-          layout="vertical"
-          icon={t("icon_policy", "policy")}
-          title={td(
-            customProtoSchema?.title ||
-              directivesMap.master_protocols?.published_title ||
-              directivesMap.master_protocols?.title ||
-              t("sd_card_proto_title", "Master Protocol & Clearance Matrix")
-          )}
-          subtitle={buildDirectiveSubtitle(
-            t("sd_card_proto_sub", "Governance")
-          )}
-          bannerTopLabel={`${protoRuleCount} ${t("dir_proto_rules_unit", "PROTOCOLS")}`}
-          bannerBottomLabel={t(
-            "sd_card_proto_sub",
-            "Governance, Security & Compliance Tiers"
-          )}
-          onClick={() => openDirectiveModule("protocols")}
-          className="w-full h-full"
-          imageOverlay={
-            <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t("icon_policy", "policy")}
-                </span>
-                {`${protoRuleCount} ${t("dir_proto_rules_unit", "PROTOCOLS")}`}
-              </span>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-between w-full">
-              <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                <span className="material-symbols-outlined !text-[12px]">
-                  {t("icon_shield", "shield")}
-                </span>
-                {`${protoDomainCount} ${t("sd_card_proto_meta", "Protocol Domains")} • ${protoRuleCount} ${t("dir_proto_rules_unit", "Rules")}`}
-              </span>
-              <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                {t("sd_card_proto_cta", "Browse Protocols")}{" "}
-                <span className="material-symbols-outlined !text-sm">
-                  {t("icon_arrow_forward", "arrow_forward")}
-                </span>
-              </span>
-            </div>
-          }
-        >
-          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-            {td(
-              customProtoSchema?.summary ||
-                directivesMap.master_protocols?.published_summary ||
-                directivesMap.master_protocols?.summary ||
-                t(
-                  "sd_card_proto_desc",
-                  "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–8 (Tier 1 DMCA, Tier 2 TAKE IT DOWN 48h, Tiers 3–6 FCL, Tier 7 REPORT Act, Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
-                )
-            )}
-          </p>
-        </UniversalCard>
-        )}
-      </div>
-      )}
-
-      {/* Row 3: Ecosystem Whitepapers & Migration Guides (/Docs/*.md) */}
-      {filteredWhitepapers.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
-          {filteredWhitepapers.map((wp) => (
-            <UniversalCard
-              key={wp.id}
-              layout="vertical"
-              icon={wp.icon}
-              title={wp.title}
-              subtitle={buildDirectiveSubtitle(wp.subtitle)}
-              bannerTopLabel={wp.badge}
-              bannerBottomLabel={wp.subtitle}
-              onClick={() => setActiveWhitepaperId(wp.id)}
-              className="w-full h-full"
-              imageOverlay={
-                <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-                  <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {wp.icon}
-                    </span>
-                    {wp.badge}
-                  </span>
-                </div>
-              }
-              footer={
-                <div className="flex items-center justify-between w-full">
-                  <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                    <span className="material-symbols-outlined !text-[12px]">
-                      {t("icon_menu_book", "menu_book")}
-                    </span>
-                    {t("sd_wp_card_tag", "Ecosystem Brief")}
-                  </span>
-                  <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                    {t("btn_view", "View")}{" "}
-                    <span className="material-symbols-outlined !text-sm">
-                      {t("icon_arrow_forward", "arrow_forward")}
-                    </span>
-                  </span>
-                </div>
-              }
-            >
-              <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-                {wp.summary}
-              </p>
-            </UniversalCard>
-          ))}
-        </div>
-      )}
-
-      {/* Optional Row 4: Any extra custom public broadcasts added by Keepers */}
-      {filteredExtraDirectives.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
-          {filteredExtraDirectives.map((p) => {
-            const rawBody = p.content || p.message || "";
-            const cleanBody = extractDispatchMetadata(p, rawBody).cleanContent;
-            const summaryText = stripMarkdown(p.description || cleanBody);
-            return (
+            icon={t("icon_school", "school")}
+          />
+          <div className="sa-card-grid w-full">
+            {showGuideCard && (
               <UniversalCard
-                key={p.id}
                 layout="vertical"
-                icon={t("icon_data_object", "data_object")}
-                title={td(p.title)}
-                subtitle={buildDirectiveSubtitle(td(p.category || ""))}
-                onClick={() => setSelectedPost(p)}
+                icon={t("icon_school", "school")}
+                title={td(
+                  customGuideSchema?.title ||
+                    directivesMap.citizen_guide?.published_title ||
+                    directivesMap.citizen_guide?.title ||
+                    t("sd_card_guide_title", "Interactive {Citizen} Guide & OS Walkthrough")
+                )}
+                subtitle={buildDirectiveSubtitle(
+                  t("sd_card_guide_sub", "OS Walkthrough & Modules")
+                )}
+                bannerTopLabel={t("sd_card_guide_badge", "CITIZEN GUIDE")}
+                bannerBottomLabel={`${t("dir_guide_mode_walk_val", "OS Walkthrough")} • ${t("dir_guide_mode_mod_val", "Citizen Tools")} • ${t("dir_wt_t8_val", "Role Tiers")}`}
+                onClick={() => openDirectiveModule("guide")}
                 className="w-full h-full"
                 imageOverlay={
                   <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-                    <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                    <span className={VAULT_CHIP_CLASS}>
                       <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_folder_special", "folder_special")}
+                        {t("icon_play_circle", "play_circle")}
                       </span>
-                      {td(p.category || "")}
+                      <span>{t("sd_card_guide_badge", "CITIZEN GUIDE")}</span>
                     </span>
                   </div>
                 }
@@ -1103,12 +847,12 @@ export default function WebDocumentFeed({
                   <div className="flex items-center justify-between w-full">
                     <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
                       <span className="material-symbols-outlined !text-[12px]">
-                        {t("icon_calendar_today", "calendar_today")}
+                        {t("icon_explore", "explore")}
                       </span>
-                      {new Date(p.created_at).toLocaleDateString()}
+                      {`${guideWalkCount} ${t("dir_guide_stages_unit", "Stages")} • ${guideModCount} ${t("dir_guide_modules_unit", "Modules")}`}
                     </span>
                     <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                      {t("btn_view", "View")}{" "}
+                      {t("sd_card_guide_cta", "Launch OS Tutorial")}{" "}
                       <span className="material-symbols-outlined !text-sm">
                         {t("icon_arrow_forward", "arrow_forward")}
                       </span>
@@ -1117,12 +861,357 @@ export default function WebDocumentFeed({
                 }
               >
                 <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-                  {td(summaryText)}
+                  {td(
+                    customGuideSchema?.summary ||
+                      directivesMap.citizen_guide?.published_summary ||
+                      directivesMap.citizen_guide?.summary ||
+                      t(
+                        "sd_card_guide_desc",
+                        "Step-by-step interactive walkthrough of Sanctuary OS—from Cartographer setup, Symlink {Vault} & Load Order compilation, to Homestead Lab testing, {Backups} snapshots, Static Edge Auto-Push, Master Schema & Lexicon Studios, and Elevated Clearances."
+                      )
+                  )}
                 </p>
               </UniversalCard>
-            );
-          })}
-        </div>
+            )}
+            {gettingStartedWhitepapers.map(renderWhitepaperCard)}
+          </div>
+        </section>
+      )}
+
+      {/* Section 2: Partner Spokes & Federation */}
+      {(showForkCard || spokeWhitepapers.length > 0) && (
+        <section className="flex flex-col gap-6 w-full">
+          <CommandScreenSectionHeading
+            title={t("sd_sec_partner_spokes", "Partner Spokes & Federation")}
+            subtitle={t(
+              "sd_sec_partner_spokes_sub",
+              "Sovereign Spoke provisioning, SANCTUARY-UPLINK:// federation, schema upgrades, and GPLv3 forking"
+            )}
+            icon={t("icon_handshake", "handshake")}
+          />
+          <div className="sa-card-grid w-full">
+            {showForkCard && (
+              <UniversalCard
+                layout="vertical"
+                icon={t("icon_call_split", "call_split")}
+                title={td(
+                  customForkSchema?.title ||
+                    directivesMap.forking_guide?.published_title ||
+                    directivesMap.forking_guide?.title ||
+                    t("sd_card_fork_title", "Forking & Spoke Provisioning Guide")
+                )}
+                subtitle={buildDirectiveSubtitle(
+                  t("sd_card_fork_sub", "Standalone Fork & Partner Uplink")
+                )}
+                bannerTopLabel={t("sd_card_fork_badge", "SPOKE & FORK")}
+                bannerBottomLabel={t(
+                  "sd_card_fork_sub",
+                  "Standalone Codebase Fork & Partner Uplink"
+                )}
+                onClick={() => openDirectiveModule("forking")}
+                className="w-full h-full"
+                imageOverlay={
+                  <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_call_split", "call_split")}
+                      </span>
+                      <span>{t("sd_card_fork_badge", "SPOKE & FORK")}</span>
+                    </span>
+                  </div>
+                }
+                footer={
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_hub", "hub")}
+                      </span>
+                      {`${forkTotalTabs} ${t("dir_builder_tabs_lbl", "Tabs")} • ${forkTotalCards} ${t("dir_builder_cards_lbl", "Cards")}`}
+                    </span>
+                    <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                      {t("sd_card_fork_cta", "Open Forking Guide")}{" "}
+                      <span className="material-symbols-outlined !text-sm">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
+              >
+                <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+                  {td(
+                    customForkSchema?.summary ||
+                      directivesMap.forking_guide?.published_summary ||
+                      directivesMap.forking_guide?.summary ||
+                      t(
+                        "sd_card_fork_desc",
+                        "Interactive {blueprint} for launching a Sovereign Community Spoke (SANCTUARY-UPLINK://) or a 1-file Standalone Codebase Fork (src/supabase.ts), plus Master Schema & Lexicon Studios and Cut the Cord."
+                      )
+                  )}
+                </p>
+              </UniversalCard>
+            )}
+            {spokeWhitepapers.map(renderWhitepaperCard)}
+          </div>
+        </section>
+      )}
+
+      {/* Section 3: Architecture & Roadmap */}
+      {(showArchCard || showRoadmapCard || archWhitepapers.length > 0) && (
+        <section className="flex flex-col gap-6 w-full">
+          <CommandScreenSectionHeading
+            title={t("sd_sec_arch_roadmap", "Architecture & Roadmap")}
+            subtitle={t(
+              "sd_sec_arch_roadmap_sub",
+              "Core Rust & WebGL2 engine architecture, binary format specifications, and milestone roadmap"
+            )}
+            icon={t("icon_architecture", "architecture")}
+          />
+          <div className="sa-card-grid w-full">
+            {showArchCard && (
+              <UniversalCard
+                layout="vertical"
+                icon={t("icon_architecture", "architecture")}
+                title={td(
+                  customArchSchema?.title ||
+                    directivesMap.master_architecture?.published_title ||
+                    directivesMap.master_architecture?.title ||
+                    t("sd_card_arch_title", "Master Architecture & Engine Systems")
+                )}
+                subtitle={buildDirectiveSubtitle(
+                  t("sd_card_arch_sub", "Hub-and-Spoke Federation & Rust Core")
+                )}
+                bannerTopLabel={t("sd_card_arch_badge", "CORE ENGINE")}
+                bannerBottomLabel={t(
+                  "sd_card_arch_sub",
+                  "Hub-and-Spoke Federation & Rust Core"
+                )}
+                onClick={() => openDirectiveModule("architecture")}
+                className="w-full h-full"
+                imageOverlay={
+                  <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_architecture", "architecture")}
+                      </span>
+                      <span>{t("sd_card_arch_badge", "CORE ENGINE")}</span>
+                    </span>
+                  </div>
+                }
+                footer={
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_layers", "layers")}
+                      </span>
+                      {`${customArchSchema?.tabs.length || 4} ${t("dir_builder_tabs_lbl", "Tabs")} • ${archSubCardCount} ${t("dir_builder_cards_lbl", "Cards")}`}
+                    </span>
+                    <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                      {t("sd_card_arch_cta", "Inspect Architecture")}{" "}
+                      <span className="material-symbols-outlined !text-sm">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
+              >
+                <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+                  {td(
+                    customArchSchema?.summary ||
+                      directivesMap.master_architecture?.published_summary ||
+                      directivesMap.master_architecture?.summary ||
+                      t(
+                        "sd_card_arch_desc",
+                        "Deep-dive interactive explorer into the Tauri v2 Rust core, Hub-and-Spoke database federation, Offline Codebase Baseline + Live Cloud Sync, Symlink Airgap 2.5, Static Edge Auto-Push, and Bytecode Hound Core + Spoke Heuristics."
+                      )
+                  )}
+                </p>
+              </UniversalCard>
+            )}
+            {showRoadmapCard && (
+              <UniversalCard
+                layout="vertical"
+                icon={t("icon_timeline", "timeline")}
+                title={td(
+                  customRoadmapSchema?.title ||
+                    directivesMap.phase_roadmap?.published_title ||
+                    directivesMap.phase_roadmap?.title ||
+                    t("sd_card_roadmap_title", "Sanctuary OS Phase Roadmap")
+                )}
+                subtitle={buildDirectiveSubtitle(
+                  `${t("dir_roadmap_tab_value", "Evolution Timeline")} • ${t("dir_phase_word", "Phase")} ${topRoadmapPhaseNum} ${t("active", "Active")}`
+                )}
+                bannerTopLabel={`${t("dir_roadmap_phases_unit", "PHASES")} 1–${roadmapPhaseCount}`}
+                bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${t("dir_phase_word", "Phase")} ${topRoadmapPhaseNum} ${t("active", "Active")}`}
+                onClick={() => openDirectiveModule("roadmap")}
+                className="w-full h-full"
+                imageOverlay={
+                  <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t("icon_rocket_launch", "rocket_launch")}
+                      </span>
+                      <span>{`${t("dir_roadmap_phases_unit", "PHASES")} 1–${roadmapPhaseCount}`}</span>
+                    </span>
+                  </div>
+                }
+                footer={
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_timeline", "timeline")}
+                      </span>
+                      {`${roadmapPhaseCount} ${t("dir_roadmap_phases_unit", "Phases")}`}
+                    </span>
+                    <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                      {t("sd_card_roadmap_cta", "Explore Timeline")}{" "}
+                      <span className="material-symbols-outlined !text-sm">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
+              >
+                <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+                  {td(
+                    customRoadmapSchema?.summary ||
+                      directivesMap.phase_roadmap?.published_summary ||
+                      directivesMap.phase_roadmap?.summary ||
+                      t(
+                        "sd_card_roadmap_desc",
+                        "Interactive milestone timeline tracking Sanctuary OS from Phase 1 (Local Symlink Core) through Phase 12 (Multi-Spoke Sovereignty) into Phase 13 (V5.8 Multi-Engine Studios, Core + Spoke Bytecode Hound Heuristics & Bilateral Cloud Sync)."
+                      )
+                  )}
+                </p>
+              </UniversalCard>
+            )}
+            {archWhitepapers.map(renderWhitepaperCard)}
+          </div>
+        </section>
+      )}
+
+      {/* Section 4: Governance & Legal SOPs */}
+      {(showProtoCard ||
+        governanceWhitepapers.length > 0 ||
+        filteredExtraDirectives.length > 0) && (
+        <section className="flex flex-col gap-6 w-full">
+          <CommandScreenSectionHeading
+            title={t("sd_sec_governance_sops", "Governance & Legal SOPs")}
+            subtitle={t(
+              "sd_sec_governance_sops_sub",
+              "Operational protocols, compliance tiers 0–8, appeals & due-process SOPs, and Zero-ID creator vetting"
+            )}
+            icon={t("icon_policy", "policy")}
+          />
+          <div className="sa-card-grid w-full">
+            {showProtoCard && (
+              <UniversalCard
+                layout="vertical"
+                icon={t("icon_policy", "policy")}
+                title={td(
+                  customProtoSchema?.title ||
+                    directivesMap.master_protocols?.published_title ||
+                    directivesMap.master_protocols?.title ||
+                    t("sd_card_proto_title", "Master Protocol & Clearance Matrix")
+                )}
+                subtitle={buildDirectiveSubtitle(
+                  t("sd_card_proto_sub", "Governance, Security & Compliance Tiers")
+                )}
+                bannerTopLabel={`${protoRuleCount} ${t("dir_proto_rules_unit", "PROTOCOLS")}`}
+                bannerBottomLabel={t(
+                  "sd_card_proto_sub",
+                  "Governance, Security & Compliance Tiers"
+                )}
+                onClick={() => openDirectiveModule("protocols")}
+                className="w-full h-full"
+                imageOverlay={
+                  <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                        {t("icon_policy", "policy")}
+                      </span>
+                      <span>{`${protoRuleCount} ${t("dir_proto_rules_unit", "PROTOCOLS")}`}</span>
+                    </span>
+                  </div>
+                }
+                footer={
+                  <div className="flex items-center justify-between w-full">
+                    <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_shield", "shield")}
+                      </span>
+                      {`${protoDomainCount} ${t("sd_card_proto_meta", "Protocol Domains")} • ${protoRuleCount} ${t("dir_proto_rules_unit", "Rules")}`}
+                    </span>
+                    <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                      {t("sd_card_proto_cta", "Browse Protocols")}{" "}
+                      <span className="material-symbols-outlined !text-sm">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
+              >
+                <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+                  {td(
+                    customProtoSchema?.summary ||
+                      directivesMap.master_protocols?.published_summary ||
+                      directivesMap.master_protocols?.summary ||
+                      t(
+                        "sd_card_proto_desc",
+                        "Interactive directory of all 37 Sanctuary OS operational protocols across 4 domains, Compliance Tiers 0–8 (Tiers 1–4 FCL, Tier 5 DMCA, Tier 6 TAKE IT DOWN 48h, Tier 7 REPORT Act, Tier 8 Malware), Bytecode Hound heuristics, and the 6-Tier Role Clearance Hierarchy."
+                      )
+                  )}
+                </p>
+              </UniversalCard>
+            )}
+            {governanceWhitepapers.map(renderWhitepaperCard)}
+            {filteredExtraDirectives.map((p) => {
+              const rawBody = p.content || p.message || "";
+              const cleanBody = extractDispatchMetadata(p, rawBody).cleanContent;
+              const summaryText = stripMarkdown(p.description || cleanBody);
+              return (
+                <UniversalCard
+                  key={p.id}
+                  layout="vertical"
+                  icon={t("icon_data_object", "data_object")}
+                  title={td(p.title)}
+                  subtitle={buildDirectiveSubtitle(td(p.category || ""))}
+                  onClick={() => setSelectedPost(p)}
+                  className="w-full h-full"
+                  imageOverlay={
+                    <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                          {t("icon_folder_special", "folder_special")}
+                        </span>
+                        <span>{td(p.category || "")}</span>
+                      </span>
+                    </div>
+                  }
+                  footer={
+                    <div className="flex items-center justify-between w-full">
+                      <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
+                        <span className="material-symbols-outlined !text-[12px]">
+                          {t("icon_calendar_today", "calendar_today")}
+                        </span>
+                        {new Date(p.created_at).toLocaleDateString()}
+                      </span>
+                      <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                        {t("btn_view", "View")}{" "}
+                        <span className="material-symbols-outlined !text-sm">
+                          {t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    </div>
+                  }
+                >
+                  <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+                    {td(summaryText)}
+                  </p>
+                </UniversalCard>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Interactive System Directives SidePanel */}
@@ -1172,15 +1261,16 @@ export default function WebDocumentFeed({
                   "text-[var(--text)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
               },
             ]}
-          />
+          >
+            <LegalDocVersionInfoBlock content={activeReferenceMarkdown} />
+          </SidePanelHeroCard>
 
           {showRawDoc ? (
-            <UniversalGroup
-              title={activePanelMeta.title}
-              icon={t("icon_menu_book", "menu_book")}
-            >
-              <StructuredReleaseNotesView content={activeReferenceMarkdown} />
-            </UniversalGroup>
+            <StructuredReleaseNotesView
+              content={activeReferenceMarkdown}
+              hideIntro={true}
+              tabbedSections={true}
+            />
           ) : (
             <>
               {activeModule === "guide" && <WebGuideView td={td} t={t} guideMode={guideMode} setGuideMode={setGuideMode} walkIdx={walkIdx} setWalkIdx={setWalkIdx} guideStepIdx={guideStepIdx} setGuideStepIdx={setGuideStepIdx} roleTierIdx={roleTierIdx} setRoleTierIdx={setRoleTierIdx} guideDrawerRef={guideDrawerRef} scrollDrawerIntoCenter={scrollDrawerIntoCenter} citizenSteps={citizenSteps} walkthroughStages={walkthroughStages} elevatedRoles={elevatedRoles} customGuideSchema={customGuideSchema} />}
@@ -1210,13 +1300,17 @@ export default function WebDocumentFeed({
               title={activeWhitepaper.title}
               subtitle={activeWhitepaper.subtitle}
               description={activeWhitepaper.summary}
-              label={t("author_sanctuary_team", "Sanctuary Foundry")}
+              label={activeWhitepaper.badge || t("author_sanctuary_team", "Sanctuary Foundry")}
               icon={activeWhitepaper.icon}
               variant="accent"
+            >
+              <LegalDocVersionInfoBlock content={activeWhitepaper.content} />
+            </SidePanelHeroCard>
+            <StructuredReleaseNotesView
+              content={activeWhitepaper.content}
+              hideIntro={true}
+              tabbedSections={true}
             />
-            <UniversalGroup title={activeWhitepaper.title} icon={t("icon_menu_book", "menu_book")}>
-              <StructuredReleaseNotesView content={activeWhitepaper.content} />
-            </UniversalGroup>
           </div>
         </SidePanel>
       )}

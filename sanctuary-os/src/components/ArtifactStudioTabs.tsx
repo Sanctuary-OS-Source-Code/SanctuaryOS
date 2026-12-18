@@ -47,6 +47,7 @@ interface ArtifactWorkspaceProps {
   onSwitchMod?: (targetMod: any) => void;
   onRefreshParentList?: () => void;
   onExportRelease?: () => void;
+  onOpenGuidedRelease?: () => void;
   onSyncToNetwork?: () => void;
   onSaveCloudChanges?: () => void;
   onOpenLinkExisting?: () => void;
@@ -69,6 +70,7 @@ export function ArtifactWorkspace({
   onSwitchMod,
   onRefreshParentList,
   onExportRelease,
+  onOpenGuidedRelease,
   onSyncToNetwork,
   onSaveCloudChanges,
   isCommitting = false,
@@ -1869,6 +1871,7 @@ export function ArtifactWorkspace({
         onSwitchMod={onSwitchMod}
         onRefreshParentList={onRefreshParentList}
         onExportRelease={onExportRelease}
+        onOpenGuidedRelease={onOpenGuidedRelease}
         onSyncToNetwork={onSyncToNetwork}
         onSaveCloudChanges={onSaveCloudChanges}
         isCommitting={isCommitting}

@@ -14,7 +14,12 @@ import {
   SidePanelFilterBar,
 } from "../shared";
 
-type SchemaMainTab = "identity_paths" | "routing_ext" | "load_lab" | "rules_capsule";
+type SchemaMainTab =
+  | "identity_paths"
+  | "routing_ext"
+  | "load_lab"
+  | "rules_capsule"
+  | "creation_rails";
 
 export interface SchemaVisualStudioProps {
   content: string;
@@ -26,6 +31,7 @@ export interface SchemaVisualStudioProps {
 
 import { SchemaIdentityAndRoutingTabs } from "./schema-studio/SchemaIdentityAndRoutingTabs";
 import { SchemaLoadLabAndRulesTabs } from "./schema-studio/SchemaLoadLabAndRulesTabs";
+import { SchemaCreationRailsTab } from "./schema-studio/SchemaCreationRailsTab";
 
 export default function SchemaVisualStudio({
   content,
@@ -222,6 +228,12 @@ export default function SchemaVisualStudio({
     ? parsedSchema.exception_logs
     : [];
   const capsuleObj = parsedSchema.time_capsule || {};
+  const authoringCodecsArr: any[] = Array.isArray(parsedSchema.authoring_codecs)
+    ? parsedSchema.authoring_codecs
+    : [];
+  const textureProfilesArr: any[] = Array.isArray(parsedSchema.texture_audio_profiles)
+    ? parsedSchema.texture_audio_profiles
+    : [];
 
   const presetOptions = [
     {
@@ -305,7 +317,7 @@ export default function SchemaVisualStudio({
           </div>
         </div>
 
-        <SidePanelFilterBar className="grid-cols-2 @[820px]:grid-cols-4 gap-3">
+        <SidePanelFilterBar className="grid-cols-2 @[920px]:grid-cols-5 gap-3">
           <DashboardStatTile
             variant="filter"
             icon={t("icon_badge", "badge")}
@@ -350,6 +362,17 @@ export default function SchemaVisualStudio({
             isActive={activeTab === "rules_capsule"}
             onClick={() => setActiveTab("rules_capsule")}
           />
+          <DashboardStatTile
+            variant="filter"
+            icon={t("icon_construction", "construction")}
+            label={t("schema_studio_tab_creation_rules", "Creation Rules")}
+            value={`${authoringCodecsArr.length} ${t(
+              "schema_studio_tile_codecs",
+              "Codecs"
+            )} • ${textureProfilesArr.length} ${t("schema_studio_tile_media_rules", "Media")}`}
+            isActive={activeTab === "creation_rails"}
+            onClick={() => setActiveTab("creation_rails")}
+          />
         </SidePanelFilterBar>
       </div>
 
@@ -382,6 +405,15 @@ export default function SchemaVisualStudio({
         worldSigObj={worldSigObj}
         exceptionLogs={exceptionLogs}
         capsuleObj={capsuleObj}
+      />
+      <SchemaCreationRailsTab
+        t={t}
+        activeTab={activeTab}
+        parsedSchema={parsedSchema}
+        updateField={updateField}
+        updateNestedField={updateNestedField}
+        constraintsObj={constraintsObj}
+        extObj={extObj}
       />
     </div>
   );

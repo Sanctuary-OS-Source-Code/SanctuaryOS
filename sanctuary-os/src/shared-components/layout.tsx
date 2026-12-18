@@ -5,7 +5,7 @@ import { getStaticNoiseDataUrl } from '../utils/noiseTexture';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { PanelHeaderButton } from "./buttons";
-import { ActionPill } from "./alerts";
+import { ActionPill, HoverTooltip } from "./alerts";
 export const HeaderActionPortalContext = React.createContext(false);
 
 type HubActionsStoreState = {
@@ -273,10 +273,15 @@ function SidePanelHeaderActionBar({
           );
           requestAnimationFrame(updatePosition);
         }
-        setCoords({
-          top: rect.bottom + 8,
-          left: leftPos,
-        });
+        setCoords((prev) =>
+          Math.abs(prev.top - (rect.bottom + 8)) < 1 &&
+          Math.abs(prev.left - leftPos) < 1
+            ? prev
+            : {
+                top: rect.bottom + 8,
+                left: leftPos,
+              },
+        );
       }
     };
     updatePosition();
@@ -301,7 +306,21 @@ function SidePanelHeaderActionBar({
           tooltip={t("sidebar_actions", "Actions")}
           isActive={isMenuOpen}
           onClick={() => {
-            setIsMobileMenuViewport(window.innerWidth < 768);
+            const isMobile = window.innerWidth < 768;
+            setIsMobileMenuViewport(isMobile);
+            if (!isMenuOpen) {
+              const activeTrigger = isMobile
+                ? mobileTriggerRef.current
+                : desktopTriggerRef.current;
+              if (activeTrigger) {
+                const rect = activeTrigger.getBoundingClientRect();
+                const leftPos = Math.max(
+                  8,
+                  Math.min(rect.right - 220, window.innerWidth - 220 - 8),
+                );
+                setCoords({ top: rect.bottom + 8, left: leftPos });
+              }
+            }
             setIsMenuOpen((prev) => !prev);
           }}
         />
@@ -361,7 +380,7 @@ function SidePanelHeaderActionBar({
             <div
               ref={popoverRef}
               onClick={(e) => e.stopPropagation()}
-              className="!fixed glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto animate-in fade-in zoom-in-95 duration-150 flex flex-col min-w-[210px] w-max max-w-[calc(100vw-24px)] max-h-[80vh] !rounded-2xl overflow-hidden text-[var(--text)] shadow-2xl"
+              className="!fixed glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto animate-in fade-in duration-100 flex flex-col min-w-[210px] w-max max-w-[calc(100vw-24px)] max-h-[80vh] !rounded-2xl overflow-hidden text-[var(--text)] shadow-2xl"
               style={
                 {
                   zIndex: 200001,
@@ -556,38 +575,45 @@ export function SidePanel({
     };
   }, [isResizing, defaultWidth]);
 
-  const [isAnimatingIn, setIsAnimatingIn] = useState(false);
+  const [isAnimatingIn, setIsAnimatingIn] = useState(isOpen);
+  const wasEverOpenRef = useRef(isOpen);
 
   useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("sa-close-popovers", { detail: "side-panel" }),
-    );
     if (isOpen) {
+      wasEverOpenRef.current = true;
+      window.dispatchEvent(
+        new CustomEvent("sa-close-popovers", { detail: "side-panel" }),
+      );
       setShouldRender(true);
       setIsAnimatingOut(false);
       setIsAnimatingIn(true);
-      const timer = setTimeout(() => setIsAnimatingIn(false), 270); // Remove animation class after sliding in
+      const timer = setTimeout(() => setIsAnimatingIn(false), 270);
       return () => clearTimeout(timer);
     } else if (shouldRender && !keepMounted) {
       setIsAnimatingOut(true);
       const timer = setTimeout(() => {
         setShouldRender(false);
         setIsAnimatingOut(false);
-      }, 250); // Wait for the slide-out animation
+      }, 250);
       return () => clearTimeout(timer);
     }
   }, [isOpen, shouldRender, keepMounted]);
 
   const isPanelClosed = !isOpen || isAnimatingOut;
+  const effectiveShouldRender = isOpen || shouldRender || keepMounted;
+  const effectiveAnimatingIn = isAnimatingIn || (isOpen && !shouldRender);
 
   React.useLayoutEffect(() => {
+    if (!effectiveShouldRender && !wasEverOpenRef.current) return;
     window.dispatchEvent(new Event("sa-side-panel-state"));
     return () => {
-      window.dispatchEvent(new Event("sa-side-panel-state"));
+      if (wasEverOpenRef.current) {
+        window.dispatchEvent(new Event("sa-side-panel-state"));
+      }
     };
-  }, [isPanelClosed, shouldRender, passthroughBackdrop]);
+  }, [isPanelClosed, effectiveShouldRender, passthroughBackdrop]);
 
-  if (!shouldRender && !keepMounted) return null;
+  if (!effectiveShouldRender) return null;
 
   const calculatedBackdropZ = 50000 + depth * 100;
   const calculatedPanelZ = 50000 + depth * 100 + 1;
@@ -643,7 +669,7 @@ export function SidePanel({
           />
           <div
             ref={panelRef}
-            className={`sa-side-panel-window ${position === "left" ? "sa-panel-left" : "sa-panel-right"} fixed top-0 bottom-0 h-full ${position === "left" ? "left-0 md:left-[calc(var(--sidebarWidth,260px)+1.5rem)] border-t border-b border-r border-l-0 rounded-r-3xl !rounded-l-none" : "right-0 border-t border-b border-l border-r-0 rounded-l-3xl !rounded-r-none"} overflow-hidden ${isResizable ? "" : widthClass} max-md:!w-full max-md:!max-w-[100vw] max-md:!rounded-none max-md:!border-x-0 flex flex-col ${depth > 0 ? "" : panelZ} ${isResizing ? "!transition-none !duration-0 select-none" : ""} ${panelClass || ""} ${keepMounted ? "" : isAnimatingOut ? (position === "left" ? "sa-panel-slide-out-left" : "sa-panel-slide-out-right") : isAnimatingIn ? (position === "left" ? "sa-panel-slide-left" : "sa-panel-slide-right") : ""}`}
+            className={`sa-side-panel-window ${position === "left" ? "sa-panel-left" : "sa-panel-right"} fixed top-0 bottom-0 h-full ${position === "left" ? "left-0 md:left-[calc(var(--sidebarWidth,260px)+1.5rem)] border-t border-b border-r border-l-0 rounded-r-3xl !rounded-l-none" : "right-0 border-t border-b border-l border-r-0 rounded-l-3xl !rounded-r-none"} overflow-hidden ${isResizable ? "" : widthClass} max-md:!w-full max-md:!max-w-[100vw] max-md:!rounded-none max-md:!border-x-0 flex flex-col ${depth > 0 ? "" : panelZ} ${isResizing ? "!transition-none !duration-0 select-none" : ""} ${panelClass || ""} ${keepMounted ? "" : isAnimatingOut ? (position === "left" ? "sa-panel-slide-out-left" : "sa-panel-slide-out-right") : effectiveAnimatingIn ? (position === "left" ? "sa-panel-slide-left" : "sa-panel-slide-right") : ""}`}
             style={{
               zIndex: finalPanelZ,
               pointerEvents: isPanelClosed || isResizing ? "none" : "auto",
@@ -1246,6 +1272,11 @@ export function DashboardStatTile({
   isActive = false,
   active = false,
   variant = "default",
+  tooltipTitle,
+  tooltipSubtitle,
+  tooltipVariant,
+  tooltipIcon,
+  tooltipVAlign = "bottom",
 }: any) {
   const { td } = useLexicon();
   const resolvedActive = Boolean(isActive || active);
@@ -1336,9 +1367,11 @@ export function DashboardStatTile({
           : "text-base sm:text-2xl";
   } else if (isModal || isTextSpecial) {
     sizeClass =
-      strVal.length > 13
-        ? "text-[11px] sm:text-xs md:text-sm"
-        : "text-xs sm:text-sm md:text-base";
+      isFilter && strVal.length > 18
+        ? "text-[11px] sm:text-xs"
+        : strVal.length > 13
+          ? "text-[11px] sm:text-xs md:text-sm"
+          : "text-xs sm:text-sm md:text-base";
   } else if (strVal.length > 15) sizeClass = "text-xs sm:text-base xl:text-lg";
   else if (strVal.length > 10) sizeClass = "text-sm sm:text-lg xl:text-xl";
   else if (strVal.length > 5) sizeClass = "text-sm sm:text-xl lg:text-2xl xl:text-3xl";
@@ -1389,6 +1422,24 @@ export function DashboardStatTile({
       style={mergedStyle}
       className={`${sizeConstraintClass} h-auto self-stretch flex flex-row items-center justify-start text-left ${paddingClass} gap-2.5 sm:gap-3 md:gap-3.5 rounded-2xl glass-panel ${isModal ? "before:!hidden" : ""} ${isSpecial && !hasPulse ? "text-[var(--text)]" : `${cleanColorClass} ${textColor}`} relative group transition duration-300 ${disabled ? "opacity-50 cursor-not-allowed" : onClick ? "cursor-pointer" : ""} ${activeStyles} ${className}`}
     >
+      {(tooltipTitle || tooltipSubtitle) && (
+        <HoverTooltip
+          title={tooltipTitle}
+          subtitle={tooltipSubtitle}
+          variant={
+            tooltipVariant ||
+            (isStatusRed
+              ? "danger"
+              : isStatusYellow
+                ? "warning"
+                : isStatusBlue
+                  ? "accent"
+                  : "default")
+          }
+          icon={tooltipIcon || (typeof icon === "string" ? icon : undefined)}
+          vAlign={tooltipVAlign}
+        />
+      )}
       <div className="absolute inset-0 bg-[color-mix(in_srgb,var(--text)_4%,transparent)] opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none rounded-[inherit]" />
 
       {icon && (
@@ -1409,7 +1460,7 @@ export function DashboardStatTile({
 
       <div className={`flex flex-col flex-1 min-w-0 relative z-10 py-0.5 sm:py-1 items-start justify-center`}>
         <span
-          className={`${hasValue ? "text-[9px] sm:text-[10px] mb-0.5 tracking-normal sm:tracking-wider truncate" : "text-[10px] sm:text-[11px] md:text-xs tracking-normal sm:tracking-wide leading-snug line-clamp-2 whitespace-normal break-words"} uppercase font-black transition-colors duration-300 w-full ${
+          className={`${hasValue ? "text-[9px] sm:text-[10px] mb-0.5 tracking-normal sm:tracking-wider leading-tight line-clamp-2 whitespace-normal break-words" : "text-[10px] sm:text-[11px] md:text-xs tracking-normal sm:tracking-wide leading-snug line-clamp-2 whitespace-normal break-words"} uppercase font-black transition-colors duration-300 w-full ${
             resolvedActive
               ? "text-[var(--text)] opacity-100"
               : hasValue
@@ -1521,12 +1572,26 @@ export function SidePanelFilterBar({
   const instanceId = React.useId();
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const desktopScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const [coords, setCoords] = useState<{
     top: number;
     left: number;
     width: number;
     isDropUp: boolean;
   }>({ top: 0, left: 0, width: 280, isDropUp: false });
+
+  const flatChildren = React.useMemo(() => {
+    const unwrap = (nodes: React.ReactNode): React.ReactNode[] =>
+      React.Children.toArray(nodes).flatMap((child) => {
+        if (React.isValidElement(child) && child.type === React.Fragment) {
+          return unwrap((child.props as any)?.children);
+        }
+        return [child];
+      });
+    return unwrap(children);
+  }, [children]);
 
   const items = React.useMemo(
     () =>
@@ -1626,6 +1691,58 @@ export function SidePanelFilterBar({
 
   const activeIdx = items.findIndex((it) => it.isActive);
   const activeItem = activeIdx >= 0 ? items[activeIdx] : items[0];
+
+  const checkDesktopScroll = React.useCallback(() => {
+    const el = desktopScrollRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    setCanScrollLeft(scrollLeft > 2);
+    setCanScrollRight(Math.ceil(scrollLeft + clientWidth) < scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const el = desktopScrollRef.current;
+    if (!el) return;
+    checkDesktopScroll();
+    const timer = setTimeout(checkDesktopScroll, 80);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => checkDesktopScroll())
+        : null;
+    ro?.observe(el);
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 2) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (delta === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollLeft += delta;
+      checkDesktopScroll();
+    };
+    el.addEventListener("scroll", checkDesktopScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("resize", checkDesktopScroll);
+    return () => {
+      clearTimeout(timer);
+      ro?.disconnect();
+      el.removeEventListener("scroll", checkDesktopScroll);
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("resize", checkDesktopScroll);
+    };
+  }, [flatChildren.length, checkDesktopScroll]);
+
+  useEffect(() => {
+    const el = desktopScrollRef.current;
+    if (!el || activeIdx < 0) return;
+    if (el.scrollWidth <= el.clientWidth + 2) return;
+    const targetChild = el.children[activeIdx] as HTMLElement | undefined;
+    if (!targetChild) return;
+    const targetLeft =
+      targetChild.offsetLeft - el.clientWidth / 2 + targetChild.offsetWidth / 2;
+    el.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+    const timer = setTimeout(checkDesktopScroll, 280);
+    return () => clearTimeout(timer);
+  }, [activeIdx, checkDesktopScroll]);
 
   const labelCounts = new Map<string, number>();
   for (const it of items) {
@@ -1921,8 +2038,50 @@ export function SidePanelFilterBar({
           )}
       </div>
 
-      <div className={`hidden md:grid w-full ${cleanGridClass}`}>
-        {children}
+      <div className={`relative group/filterbar hidden md:flex items-center w-full shrink-0 ${mobileSpacingClass}`}>
+        {canScrollLeft && (
+          <div className="absolute -left-2 inset-y-0 z-20 flex items-center pointer-events-none">
+            <button
+              type="button"
+              onClick={() =>
+                desktopScrollRef.current?.scrollBy({ left: -240, behavior: "smooth" })
+              }
+              className="pointer-events-auto w-7 h-10 p-0 flex items-center justify-center glass-panel sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_18%,transparent)] rounded-xl shadow-xl text-[var(--text)] opacity-85 md:opacity-0 md:group-hover/filterbar:opacity-100 focus-visible:opacity-100 hover:!opacity-100 transition-all duration-200 cursor-pointer"
+            >
+              <span className="material-symbols-outlined !text-[17px] leading-none">
+                {t("icon_chevron_left", "chevron_left")}
+              </span>
+            </button>
+          </div>
+        )}
+        <div
+          ref={desktopScrollRef}
+          className="flex w-full overflow-x-auto items-stretch gap-3 py-0.5 hide-scrollbar"
+        >
+          {flatChildren.map((child, idx) => (
+            <div
+              key={(React.isValidElement(child) && child.key) || idx}
+              className="flex-1 min-w-[205px] shrink-0 flex [&>*]:!w-full"
+            >
+              {child}
+            </div>
+          ))}
+        </div>
+        {canScrollRight && (
+          <div className="absolute -right-2 inset-y-0 z-20 flex items-center pointer-events-none">
+            <button
+              type="button"
+              onClick={() =>
+                desktopScrollRef.current?.scrollBy({ left: 240, behavior: "smooth" })
+              }
+              className="pointer-events-auto w-7 h-10 p-0 flex items-center justify-center glass-panel sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_18%,transparent)] rounded-xl shadow-xl text-[var(--text)] opacity-85 md:opacity-0 md:group-hover/filterbar:opacity-100 focus-visible:opacity-100 hover:!opacity-100 transition-all duration-200 cursor-pointer"
+            >
+              <span className="material-symbols-outlined !text-[17px] leading-none">
+                {t("icon_chevron_right", "chevron_right")}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

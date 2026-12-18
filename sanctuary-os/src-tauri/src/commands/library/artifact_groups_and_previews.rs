@@ -315,6 +315,98 @@ fn encode_base64_bytes(bytes: &[u8]) -> String {
     encoded
 }
 
+fn decode_base64_bytes(encoded: &str) -> Option<Vec<u8>> {
+    let mut lut = [255u8; 256];
+    for (i, &b) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        .iter()
+        .enumerate()
+    {
+        lut[b as usize] = i as u8;
+    }
+    lut[b'-' as usize] = 62;
+    lut[b'_' as usize] = 63;
+
+    let mut out = Vec::with_capacity((encoded.len() * 3) / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u8;
+    for b in encoded.bytes() {
+        if b == b'=' {
+            break;
+        }
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let val = lut[b as usize];
+        if val == 255 {
+            return None;
+        }
+        acc = (acc << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+pub fn resolve_vault_thumbs_dir(vault_path: &str) -> Option<PathBuf> {
+    if vault_path.trim().is_empty() {
+        return None;
+    }
+    let db_path = crate::utils::get_cache_path(vault_path);
+    let base_dir = db_path.parent().unwrap_or_else(|| Path::new(vault_path));
+    let thumbs_dir = base_dir.join(".sanctuary_thumbs");
+    if !thumbs_dir.exists() {
+        std::fs::create_dir_all(&thumbs_dir).ok()?;
+        crate::utils::mark_path_hidden(&thumbs_dir);
+    }
+    Some(thumbs_dir)
+}
+
+pub fn write_preview_thumbnail_bytes_to_disk(
+    thumbs_dir: &Path,
+    mime: &str,
+    bytes: &[u8],
+) -> Option<String> {
+    if bytes.len() < 24 {
+        return None;
+    }
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let hex_digest = hex::encode(hasher.finalize());
+    let ext = if mime.contains("jpeg") || mime.contains("jpg") {
+        "jpg"
+    } else if mime.contains("webp") {
+        "webp"
+    } else {
+        "png"
+    };
+    let filename = format!("{}.{}", &hex_digest[..24], ext);
+    let target = thumbs_dir.join(filename);
+    if !target.exists() {
+        std::fs::write(&target, bytes).ok()?;
+    }
+    Some(target.to_string_lossy().replace('\\', "/"))
+}
+
+pub fn decode_image_data_url_to_disk_path(thumbs_dir: &Path, data_url: &str) -> Option<String> {
+    let trimmed = data_url.trim();
+    let rest = trimmed.strip_prefix("data:image/")?;
+    let (meta, b64_payload) = rest.split_once(',')?;
+    if !meta.to_ascii_lowercase().contains("base64") {
+        return None;
+    }
+    let mime = format!("image/{}", meta.split(';').next().unwrap_or("png"));
+    let bytes = decode_base64_bytes(b64_payload)?;
+    write_preview_thumbnail_bytes_to_disk(thumbs_dir, &mime, &bytes)
+}
+
 fn parse_magic_spec(raw: &str) -> Vec<u8> {
     let trimmed = raw.trim();
     if let Some(hex_raw) = trimmed.strip_prefix("hex:") {
@@ -373,12 +465,10 @@ fn find_embedded_png_or_jpeg(data: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     None
 }
 
-/// Scans `path` according to matching `SchemaPreviewExtractor` rules and returns a bounded
-/// `data:image/(png|jpeg);base64,...` URI when an embedded thumbnail stream is found.
-pub fn extract_preview_data_url_from_file(
+pub fn extract_preview_raw_bytes_from_file(
     path: &Path,
     rules: &[crate::schema::SchemaPreviewExtractor],
-) -> Option<String> {
+) -> Option<(&'static str, Vec<u8>)> {
     if rules.is_empty() || !path.is_file() {
         return None;
     }
@@ -414,8 +504,8 @@ pub fn extract_preview_data_url_from_file(
             }
         }
 
-        if let Some((mime, img_bytes)) = find_embedded_png_or_jpeg(&buf) {
-            return Some(format!("data:{};base64,{}", mime, encode_base64_bytes(&img_bytes)));
+        if let Some(found) = find_embedded_png_or_jpeg(&buf) {
+            return Some(found);
         }
 
         let mut zlib_attempts = 0usize;
@@ -426,12 +516,8 @@ pub fn extract_preview_data_url_from_file(
                 let mut decoder = flate2::read::ZlibDecoder::new(&buf[idx..]).take(512 * 1024);
                 let mut decomp = Vec::new();
                 if decoder.read_to_end(&mut decomp).is_ok() && decomp.len() >= 32 {
-                    if let Some((mime, img_bytes)) = find_embedded_png_or_jpeg(&decomp) {
-                        return Some(format!(
-                            "data:{};base64,{}",
-                            mime,
-                            encode_base64_bytes(&img_bytes)
-                        ));
+                    if let Some(found) = find_embedded_png_or_jpeg(&decomp) {
+                        return Some(found);
                     }
                 }
                 idx += 2;
@@ -442,6 +528,21 @@ pub fn extract_preview_data_url_from_file(
     }
 
     None
+}
+
+/// Scans `path` according to matching `SchemaPreviewExtractor` rules and returns a bounded
+/// `data:image/(png|jpeg);base64,...` URI when an embedded thumbnail stream is found.
+#[cfg(test)]
+pub fn extract_preview_data_url_from_file(
+    path: &Path,
+    rules: &[crate::schema::SchemaPreviewExtractor],
+) -> Option<String> {
+    let (mime, img_bytes) = extract_preview_raw_bytes_from_file(path, rules)?;
+    Some(format!(
+        "data:{};base64,{}",
+        mime,
+        encode_base64_bytes(&img_bytes)
+    ))
 }
 
 /// Picks a deterministic primary display member path for an artifact group rule.
@@ -464,6 +565,7 @@ pub fn attach_preview_extractors_cache(
         return out;
     }
 
+    let thumbs_dir = resolve_vault_thumbs_dir(vault_path);
     let cached_map = crate::utils::load_preview_thumbnails_map(vault_path);
     let mut to_upsert: Vec<(String, u64, String)> = Vec::new();
 
@@ -472,13 +574,37 @@ pub fn attach_preview_extractors_cache(
         if let Some((c_mtime, c_url)) = cached_map.get(&p_str) {
             if *c_mtime == *mtime {
                 if !c_url.is_empty() {
-                    out.insert(path.clone(), c_url.clone());
+                    if c_url.starts_with("data:image/") {
+                        if let Some(ref td) = thumbs_dir {
+                            if let Some(disk_path) = decode_image_data_url_to_disk_path(td, c_url) {
+                                out.insert(path.clone(), disk_path.clone());
+                                to_upsert.push((p_str, *mtime, disk_path));
+                                continue;
+                            }
+                        }
+                    } else if Path::new(c_url).exists() {
+                        out.insert(path.clone(), c_url.clone());
+                        continue;
+                    }
+                    // Cached thumbnail file was deleted from `.sanctuary_thumbs`; re-extract below
+                } else {
+                    continue;
                 }
-                continue;
             }
         }
 
-        let extracted = extract_preview_data_url_from_file(path, rules).unwrap_or_default();
+        let extracted = match (
+            thumbs_dir.as_ref(),
+            extract_preview_raw_bytes_from_file(path, rules),
+        ) {
+            (Some(td), Some((mime, bytes))) => {
+                write_preview_thumbnail_bytes_to_disk(td, mime, &bytes).unwrap_or_default()
+            }
+            (None, Some((mime, bytes))) => {
+                format!("data:{};base64,{}", mime, encode_base64_bytes(&bytes))
+            }
+            _ => String::new(),
+        };
         if !extracted.is_empty() {
             out.insert(path.clone(), extracted.clone());
         }

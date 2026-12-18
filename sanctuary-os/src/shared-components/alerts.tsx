@@ -22,7 +22,7 @@ export function LoadingScreen({
     </div>
   );
 }
-export function HoverTooltip({
+export const HoverTooltip = React.memo(function HoverTooltip({
   title,
   subtitle,
   variant = "default",
@@ -36,9 +36,8 @@ export function HoverTooltip({
   delay = 300,
   onlyWhenTruncated = false,
 }: any) {
-  const setTooltip = useTooltipStore((s) => s.setTooltip);
-  const clearTooltip = useTooltipStore((s) => s.clearTooltip);
   const ref = React.useRef<HTMLDivElement>(null);
+  const isHoveredRef = React.useRef(false);
   const propsRef = React.useRef({
     title,
     subtitle,
@@ -54,7 +53,7 @@ export function HoverTooltip({
   });
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Keep ref in sync and update store if currently hovered and already shown
+  // Keep ref in sync and update store ONLY if this specific tooltip is actively hovered
   React.useEffect(() => {
     propsRef.current = {
       title,
@@ -69,8 +68,9 @@ export function HoverTooltip({
       content,
       onlyWhenTruncated,
     };
+    if (!isHoveredRef.current || timerRef.current) return;
     const parent = ref.current?.parentElement;
-    if (parent && parent.matches(":hover") && !timerRef.current) {
+    if (parent) {
       const p = propsRef.current;
       if (p.onlyWhenTruncated) {
         const truncateEl = parent.classList.contains("truncate")
@@ -108,7 +108,6 @@ export function HoverTooltip({
         }
       }
 
-      // Calculate base x and y based on final align/vAlign
       if (align === "left") {
         x = rect.left;
       } else if (align === "right") {
@@ -121,7 +120,7 @@ export function HoverTooltip({
         y = rect.top - 8;
       }
 
-      setTooltip({ ...p, x, y, align, vAlign });
+      useTooltipStore.getState().setTooltip({ ...p, x, y, align, vAlign });
     }
   }, [
     title,
@@ -135,15 +134,18 @@ export function HoverTooltip({
     explicitVAlign,
     content,
     onlyWhenTruncated,
-    setTooltip,
   ]);
 
-  // Bind DOM events exactly once
+  // Bind DOM events once without subscribing hundreds of tooltip instances to Zustand
   React.useEffect(() => {
     const parent = ref.current?.parentElement;
     if (!parent) return;
 
     const showTooltip = () => {
+      if (!isHoveredRef.current) {
+        timerRef.current = null;
+        return;
+      }
       const p = propsRef.current;
       if (p.onlyWhenTruncated) {
         const truncateEl = parent.classList.contains("truncate")
@@ -182,7 +184,6 @@ export function HoverTooltip({
         }
       }
 
-      // Calculate base x and y based on final align/vAlign
       if (align === "left") {
         x = rect.left;
       } else if (align === "right") {
@@ -195,30 +196,28 @@ export function HoverTooltip({
         y = rect.top - 8;
       }
 
-      setTooltip({ ...p, x, y, align, vAlign });
+      useTooltipStore.getState().setTooltip({ ...p, x, y, align, vAlign });
       timerRef.current = null;
     };
 
     const handleMouseEnter = () => {
+      isHoveredRef.current = true;
       if (timerRef.current) clearTimeout(timerRef.current);
       const isTooltipActive = useTooltipStore.getState().tooltip !== null;
       timerRef.current = setTimeout(showTooltip, isTooltipActive ? 0 : delay);
     };
 
     const handleMouseLeave = () => {
+      isHoveredRef.current = false;
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
-      clearTooltip();
+      useTooltipStore.getState().clearTooltip();
     };
 
     parent.addEventListener("mouseenter", handleMouseEnter);
     parent.addEventListener("mouseleave", handleMouseLeave);
-
-    if (parent.matches(":hover")) {
-      handleMouseEnter();
-    }
 
     return () => {
       if (timerRef.current) {
@@ -226,12 +225,15 @@ export function HoverTooltip({
       }
       parent.removeEventListener("mouseenter", handleMouseEnter);
       parent.removeEventListener("mouseleave", handleMouseLeave);
-      clearTooltip();
+      if (isHoveredRef.current) {
+        isHoveredRef.current = false;
+        useTooltipStore.getState().clearTooltip();
+      }
     };
-  }, [setTooltip, clearTooltip, delay]);
+  }, [delay]);
 
   return <div ref={ref} className="hidden" />;
-}
+});
 export function ActionPill({
   searchQuery,
   setSearchQuery,
@@ -283,15 +285,15 @@ export function ActionPill({
 
   return (
     <div
-      className={`flex items-center ${widthClasses} h-13 glass-panel rounded-2xl shadow-lg divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] animate-in slide-in-from-top-4 duration-500 relative z-20 max-w-full overflow-hidden transition-all ${className}`}
+      className={`flex items-center ${widthClasses} h-13 glass-panel rounded-2xl shadow-lg divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] animate-in slide-in-from-top-4 duration-500 relative z-20 max-w-full overflow-hidden transition-colors ${className}`}
     >
       {/* Integrated Search or Left Content */}
       {leftContent ? (
-        <div className="relative flex items-center flex-1 transition-all duration-300 h-full px-4">
+        <div className="relative flex items-center flex-1 transition-colors h-full px-4">
           {leftContent}
         </div>
       ) : hasSearch ? (
-        <div className="relative flex items-center group flex-1 min-w-[60px] transition-all duration-300">
+        <div className="relative flex items-center group flex-1 min-w-[60px] transition-colors">
           <span
             className={`material-symbols-outlined !text-[20px] transition-colors shrink-0 ml-4 ${isSearchFocused ? "text-[var(--accent)]" : "text-[var(--subtext)]"}`}
           >
@@ -305,7 +307,7 @@ export function ActionPill({
             onFocus={() => setIsSearchFocused(true)}
             onBlur={() => setIsSearchFocused(false)}
             placeholder={searchPlaceholder || t("btn_search", "Search") || "Search..."}
-            className="bg-transparent border-none outline-none text-[13px] font-medium text-[var(--text)] w-full transition-all duration-300 px-3 placeholder:text-[var(--subtext)]/50 h-13 min-w-0"
+            className="bg-transparent border-none outline-none text-[13px] font-medium text-[var(--text)] w-full transition-colors px-3 placeholder:text-[var(--subtext)]/50 h-13 min-w-0"
           />
         </div>
       ) : (

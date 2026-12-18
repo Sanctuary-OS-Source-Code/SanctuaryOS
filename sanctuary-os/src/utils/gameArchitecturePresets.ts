@@ -273,6 +273,18 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
         key_size: 16,
         endian: "le",
         bitmask_constant_header: true,
+        ignored_key_prefixes: [
+          "da570522",
+          "8c036601",
+          "de5c390c",
+          "2e75c764",
+          "e254ae66",
+          "0580a2b5",
+          "0580a2b6",
+          "ad366f3c",
+          "3c1af1f2",
+          "3c2a8647",
+        ],
       },
       {
         id: "script_archive_members",
@@ -292,6 +304,10 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
       world_state_targets: [
         { name: "Saves", path: "saves" },
         { name: "Tray", path: "Tray" },
+        { name: "ConfigOverride", path: "ConfigOverride" },
+        { name: "Options.ini", path: "Options.ini" },
+        { name: "UserSetting.ini", path: "UserSetting.ini" },
+        { name: "accountDataDB.package", path: "accountDataDB.package" },
       ],
       engine_state_targets: [
         { name: "Game", path: "Game" },
@@ -1108,9 +1124,9 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
     time_capsule: {
       world_state_targets: [{ name: "Saves", path: "Cyberpunk 2077" }],
       engine_state_targets: [
-        { name: "Archive Mods", path: "archive/pc/mod" },
-        { name: "R6 Scripts & Tweaks", path: "r6" },
-        { name: "RED4ext", path: "red4ext" },
+        { name: "Binaries", path: "bin" },
+        { name: "Engine Content", path: "archive/pc/content" },
+        { name: "Expansion Content", path: "archive/pc/ep1" },
       ],
       save_airgap_targets: ["Cyberpunk 2077"],
     },
@@ -1305,7 +1321,10 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
       world_state_targets: [
         { name: "Story Saves", path: "PlayerProfiles/Public/Savegames/Story" },
       ],
-      engine_state_targets: [{ name: "Mods", path: "Mods" }],
+      engine_state_targets: [
+        { name: "Binaries", path: "bin" },
+        { name: "Data", path: "Data" },
+      ],
       save_airgap_targets: ["PlayerProfiles/Public/Savegames/Story"],
     },
     mod_categories: [
@@ -1442,8 +1461,11 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
     ],
     exception_logs: [{ exact: "SMAPI-latest.txt" }, { exact: "SMAPI-crash.txt" }],
     time_capsule: {
-      world_state_targets: [{ name: "Saves", path: "Saves" }],
-      engine_state_targets: [{ name: "Mods", path: "Mods" }],
+      world_state_targets: [
+        { name: "Saves", path: "Saves" },
+        { name: "startup_preferences", path: "startup_preferences" },
+      ],
+      engine_state_targets: [{ name: "Content", path: "Content" }],
       save_airgap_targets: ["Saves"],
     },
     mod_categories: [
@@ -2726,7 +2748,7 @@ export const GAME_ARCHITECTURE_PRESETS: Record<string, Record<string, any>> = {
     },
     conflict_analyzers: [],
     exception_logs: [{ exact: "scriptslog.txt" }],
-    time_capsule: { world_state_targets: [{ name: "Game Saves", path: "gamesaves" }], engine_state_targets: [{ name: "DLC", path: "dlc" }], save_airgap_targets: ["gamesaves"] },
+    time_capsule: { world_state_targets: [{ name: "Game Saves", path: "gamesaves" }], engine_state_targets: [{ name: "Binaries", path: "bin" }, { name: "Content", path: "content" }, { name: "DLC", path: "dlc" }], save_airgap_targets: ["gamesaves"] },
     mod_categories: STANDARD_MOD_CATEGORIES,
   },
 

@@ -1059,7 +1059,7 @@ export default function StagingPayloadEditor({
                         title={t("staging_tab_desktop_bps", "Desktop {Blueprints}")}
                         icon={t("icon_devices", "devices")}
                       />
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6 w-full">
+                      <div className="sa-card-grid w-full">
                         {desktopBlueprints.map((bp) => renderDesktopBlueprintCard(bp))}
                       </div>
                     </div>
@@ -1073,7 +1073,7 @@ export default function StagingPayloadEditor({
                         icon={t("icon_map", "map")}
                       />
 
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6 w-full">
+                      <div className="sa-card-grid w-full">
                         {/* Active Local Draft Card -> Clicking opens Draft Mods SidePanel */}
                         <UniversalCard
                           layout="vertical"
@@ -1294,7 +1294,7 @@ export default function StagingPayloadEditor({
                         title={t("staging_tab_cloud", "Active PC Queue")}
                         icon={t("icon_phonelink_ring", "phonelink_ring")}
                       />
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6 w-full">
+                      <div className="sa-card-grid w-full">
                         {cloudQueuesList.map((qItem, qIdx) =>
                           renderActiveCloudPayloadCard(qItem, qIdx)
                         )}
@@ -1362,7 +1362,7 @@ export default function StagingPayloadEditor({
               )}
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {desktopBlueprints.map((bp) => renderDesktopBlueprintCard(bp))}
             </div>
           )}
@@ -1382,7 +1382,7 @@ export default function StagingPayloadEditor({
               )}
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {savedLocalDrafts.map((draft: any) => renderSavedDraftCard(draft))}
             </div>
           )}
@@ -1402,7 +1402,7 @@ export default function StagingPayloadEditor({
               )}
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {cloudQueuesList.map((qItem, qIdx) =>
                 renderActiveCloudPayloadCard(qItem, qIdx)
               )}

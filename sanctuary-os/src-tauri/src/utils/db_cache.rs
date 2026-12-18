@@ -684,7 +684,9 @@ pub fn save_preview_thumbnails_batch(vault_path: &str, rows: &[(String, u64, Str
     let _ = tx.commit();
 }
 
+#[cfg(test)]
 const MAX_RADAR_CHUNK_INDEX_ROWS: usize = 250_000;
+#[cfg(test)]
 const MAX_CACHED_KEYS_PER_FILE: usize = 16_384;
 
 pub(crate) fn normalize_crash_chunk_token(raw: &str) -> Option<String> {
@@ -703,6 +705,7 @@ pub(crate) fn normalize_crash_chunk_token(raw: &str) -> Option<String> {
     Some(low)
 }
 
+#[cfg(test)]
 pub fn replace_radar_chunk_index(vault_path: &str, rows: &[(String, String)]) {
     if vault_path.trim().is_empty() {
         return;
@@ -817,6 +820,7 @@ pub struct RadarCachedKeys {
     pub keys: Vec<String>,
 }
 
+#[cfg(test)]
 pub fn load_radar_analyzer_cache_map(
     vault_path: &str,
 ) -> HashMap<(String, String), RadarCachedKeys> {
@@ -866,6 +870,7 @@ pub fn load_radar_analyzer_cache_map(
     out
 }
 
+#[cfg(test)]
 pub fn save_radar_analyzer_cache_batch(
     vault_path: &str,
     rows: &[(String, String, u64, u64, Vec<String>)],

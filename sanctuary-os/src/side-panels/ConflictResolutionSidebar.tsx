@@ -1,11 +1,14 @@
-import { useState, Fragment, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { isDesktop } from "../utils/envUtils";
 import {
+  ActionButton,
   formatDisplayName,
   getExtensionRegex,
+  getModIcon,
+  isScriptExtension,
   stripPriorityTierPrefix,
   HoverTooltip,
   SidePanel,
@@ -17,18 +20,16 @@ import {
   openModDossier,
   VAULT_CHIP_CLASS,
 } from "../shared";
+import { UniversalCard } from "../components/universal/UniversalCard";
+import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
 import { ConflictLoadOrderInfo } from "../shared-components/ConflictCard";
-
-const extractType = (name: string) => {
-  const upper = String(name).toUpperCase();
-  const activeGameSchema = useStore.getState().activeGameSchema;
-  if (activeGameSchema?.extensions?.labels) {
-    for (const [ext, label] of Object.entries(activeGameSchema.extensions.labels)) {
-      if (upper.includes(`[${label}]`) || upper.endsWith(ext.toUpperCase())) return label;
-    }
-  }
-  return "PACKAGE";
-};
+import {
+  classifyAgnosticConflictKind,
+  describeAgnosticConflictMechanism,
+  extractConflictFolderDisambiguator,
+  resolveAgnosticArtifactTypeLabel,
+} from "../utils/conflictEngine";
+import { formatCleanModTitle } from "./incompatible-panel/issueEvaluator";
 
 const cleanModName = (name: string) => {
   let cleaned = formatDisplayName(String(name).split("/").pop()?.split("\\").pop() || name);
@@ -44,53 +45,8 @@ const cleanModName = (name: string) => {
     .replace(getExtensionRegex(activeGameSchema), "")
     .replace(/\.(zip|rar|7z|tar|gz)$/i, "")
     .trim();
-  return cleaned;
-};
-
-const ModNameWithBadge = ({
-  name,
-  elevatedTierLabel,
-  isLoadWinner,
-}: {
-  name: string;
-  elevatedTierLabel?: string;
-  isLoadWinner?: boolean;
-}) => {
-  const { t } = useLexicon();
-  const type = extractType(name);
-  const cleanName = cleanModName(name);
-  const isScript = String(type).toUpperCase().includes("SCRIPT");
-  return (
-    <div className="flex flex-col gap-1.5 min-w-0 w-full">
-      <div className="text-sm font-black text-[var(--text)] break-words whitespace-normal leading-tight">
-        {cleanName}
-      </div>
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <div className={VAULT_CHIP_CLASS}>
-          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-            {isScript ? t("icon_code", "code") : t("icon_extension", "extension")}
-          </span>
-          <span>{type as any}</span>
-        </div>
-        {elevatedTierLabel && (
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
-              {t("icon_low_priority", "low_priority")}
-            </span>
-            <span>{elevatedTierLabel}</span>
-          </div>
-        )}
-        {isLoadWinner && (
-          <div className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
-              {t("icon_verified", "verified")}
-            </span>
-            <span>{t("lo_status_loads_later_wins", "Loads Later • Wins Override")}</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  const cleanedTitle = formatCleanModTitle(cleaned);
+  return cleanedTitle || cleaned;
 };
 
 interface ConflictResolutionSidebarProps {
@@ -107,6 +63,7 @@ interface ConflictResolutionSidebarProps {
     loserName?: string
   ) => void;
   onUndo?: (winnerName: string) => void;
+  onIgnore?: (modPair: string) => void;
   onOpenLoadOrder?: (modName: string) => void;
 }
 
@@ -118,10 +75,13 @@ export default function ConflictResolutionSidebar({
   onClose,
   onVault,
   onOverride,
+  onIgnore,
   onOpenLoadOrder,
 }: ConflictResolutionSidebarProps) {
   const { t } = useLexicon();
   const activeGameSchema = useStore((state) => state.activeGameSchema);
+  const modList = useStore((state) => state.modList);
+  const showImages = useStore((state) => state.showImages);
   const playSets = useStore((state) => state.playSets);
   const setPlaySets = useStore((state) => state.setPlaySets);
   const vaultPath = useStore((state) => state.vaultPath);
@@ -138,23 +98,52 @@ export default function ConflictResolutionSidebar({
 
   useEffect(() => {
     if (!conflict) return;
-    if (loadOrderInfo?.winner === "A") {
+    const soluble =
+      conflict.is_load_order_soluble !== undefined
+        ? Boolean(conflict.is_load_order_soluble)
+        : Number(conflict.severity_rank || 3) !== 4 &&
+          Number(conflict.severity_rank || 3) !== 2 &&
+          conflict.conflict_kind !== "duplicate_variant";
+    if (soluble && loadOrderInfo?.winner === "A") {
       setSelectedMod(conflict.modA);
-    } else if (loadOrderInfo?.winner === "B") {
+    } else if (soluble && loadOrderInfo?.winner === "B") {
       setSelectedMod(conflict.modB);
     } else {
-      setSelectedMod(conflict.modA);
+      // Never pre-pick a favorite before the user chooses ("Advise. Never Dictate.")
+      setSelectedMod(null);
     }
   }, [conflict?.mod_pair, loadOrderInfo?.winner]);
 
   if (!conflict) return null;
 
-  const sevRank = Number(conflict.severity_rank || 3);
-  const isTier4 = sevRank >= 4;
-  const isTier3 = sevRank === 3;
-  const isTier2 = sevRank === 2;
-  const isTier1 = sevRank <= 1;
-  const isLoadOrderSoluble = isTier3 || isTier1;
+  const classification = classifyAgnosticConflictKind(
+    conflict,
+    String(conflict.modA || ""),
+    String(conflict.modB || ""),
+    undefined,
+    undefined,
+    activeGameSchema
+  );
+  const sevRank = Number(conflict.severity_rank || classification.severityRank || 3);
+  const isDuplicateVariant =
+    conflict.conflict_kind === "duplicate_variant" ||
+    classification.kind === "duplicate_variant" ||
+    sevRank === 2;
+  const isTier4 = !isDuplicateVariant && sevRank >= 4;
+  const isTier2 = isDuplicateVariant;
+  const isTier3 = !isTier4 && !isTier2 && sevRank === 3;
+  const isLoadOrderSoluble =
+    conflict.is_load_order_soluble !== undefined
+      ? Boolean(conflict.is_load_order_soluble)
+      : classification.isLoadOrderSoluble;
+  const mechanism = describeAgnosticConflictMechanism(
+    {
+      ...conflict,
+      conflict_kind: conflict.conflict_kind || classification.kind,
+      severity_rank: isTier2 ? 2 : sevRank,
+    },
+    t
+  );
   const collidingFiles: string[] =
     String(conflict.conflict_type || "").includes("virtual_fs_path") &&
     Array.isArray(conflict.sample_resources)
@@ -251,20 +240,44 @@ export default function ConflictResolutionSidebar({
     applyWinnerChoice(selectedMod);
   };
 
-  const heroSubtitle = isTier4
-    ? t("tier4_title", "Fatal Clash")?.replace("dY>` ", "") || "Fatal Clash"
+  const sharedCount = Number(conflict.shared_assets || 0);
+  const overlapPctText =
+    typeof conflict.overlap_ratio === "number" && conflict.overlap_ratio > 0
+      ? `${Math.round(conflict.overlap_ratio * 100)}%`
+      : "";
+  const isExactDup = String(conflict.conflict_type || "")
+    .toLowerCase()
+    .includes("exact_content_duplicate");
+  const plainCategoryLabel = isTier4
+    ? t("radar_chip_incompatible", "Incompatible")
     : isTier3
-      ? t("tier3_title", "Tuning Overlap")
+      ? t("radar_lane_load_overlaps", "Load Order Overlaps")
       : isTier2
-        ? t("duplicate_clones", "Duplicate Clones")
-        : t("tier1_title", "Visual / Texture Override");
+        ? isExactDup
+          ? t("conflict_kind_exact_dup", "Exact Duplicate")
+          : t("radar_chip_extra_copy", "Duplicate / Variant")
+        : t("radar_lane_minor_safe", "Minor Shared Resources");
+
+  const plainScopeValue = conflict.highlander_slot
+    ? String(conflict.highlander_slot)
+    : isExactDup
+      ? t("radar_badge_identical_copy", "Identical File Copy")
+      : isTier2 && sharedCount <= 1
+        ? t("radar_badge_multi_version", "Multiple Versions / Variants")
+        : sharedCount > 0
+          ? overlapPctText
+            ? `${sharedCount} (${overlapPctText})`
+            : `${sharedCount} ${t("radar_overlapping_records", "Overlapping Settings")}`
+          : mechanism.badgeLabel;
+
+  const heroSubtitle = mechanism.badgeLabel;
 
   const heroIcon = isTier4
     ? t("icon_crisis_alert", "crisis_alert")
-    : isTier3
-      ? t("icon_tune", "tune")
-      : isTier2
-        ? t("icon_file_copy", "file_copy")
+    : isTier2
+      ? t("icon_file_copy", "file_copy")
+      : isTier3
+        ? t("icon_tune", "tune")
         : t("icon_palette", "palette");
 
   return (
@@ -281,12 +294,28 @@ export default function ConflictResolutionSidebar({
             ? "text-[var(--warning)]"
             : "text-[var(--accent)]"
       }
-      widthClass="w-[90vw] md:w-[680px]"
+      widthClass="w-[94vw] md:w-[820px] lg:w-[880px]"
+      backdropZ="z-[45000]"
+      panelZ="z-[45001]"
       headerActions={
         <PanelHeaderGroup>
+          {onIgnore && conflict.mod_pair && (
+            <PanelHeaderButton
+              icon={t("icon_visibility_off", "visibility_off")}
+              tooltip={t("ignore_tooltip", "Ignore this conflict")}
+              onClick={() => {
+                onIgnore(conflict.mod_pair);
+                onClose();
+              }}
+            />
+          )}
           <PanelHeaderButton
             icon={t("icon_check_circle", "check_circle")}
-            tooltip={t("btn_set_winner", "Confirm Winner")}
+            tooltip={
+              isLoadOrderSoluble
+                ? t("btn_set_winner", "Confirm Winner")
+                : t("btn_keep_mod", "Keep Winner & Disable Rival")
+            }
             variant="success"
             disabled={!selectedMod}
             onClick={handleConfirmWinner}
@@ -303,70 +332,81 @@ export default function ConflictResolutionSidebar({
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full pt-1">
             <StatBox
-              label={t("radar_severity_label", "Severity")}
-              value={
-                isTier4
-                  ? `S4 • ${t("fatal", "Fatal")}`
-                  : isTier3
-                    ? `S3 • ${t("tuning", "Tuning")}`
-                    : isTier2
-                      ? `S2 • ${t("clone", "Clone")}`
-                      : `S1 • ${t("visual", "Visual")}`
-              }
+              label={t("category", "Category")}
+              value={plainCategoryLabel}
               icon={heroIcon}
               iconColorClass={
                 isTier4 ? "text-[var(--danger)]" : isTier3 ? "text-[var(--warning)]" : "text-[var(--accent)]"
               }
             />
             <StatBox
-              label={t("type", "Type")}
-              value={
-                isTier2
-                  ? t("duplicate_clones", "Duplicate Clones")
-                  : conflict.resolution_note
-                    ? t("radar_logical_rule", "Logical Rule")
-                    : heroSubtitle
-              }
+              label={t("radar_overlap_scope_label", "Shared Scope")}
+              value={plainScopeValue}
               icon={t("icon_layers", "layers")}
               iconColorClass="text-[var(--accent)]"
             />
             <StatBox
-              label={t("lo_current_winner", "Current Winner")}
+              label={
+                isLoadOrderSoluble
+                  ? t("lo_current_winner", "Current Winner")
+                  : t("status", "Status")
+              }
               value={
-                loadOrderInfo?.winner === "A"
-                  ? cleanModName(conflict.modA)
-                  : loadOrderInfo?.winner === "B"
-                    ? cleanModName(conflict.modB)
-                    : t("radar_winner_unresolved", "Unresolved")
+                !isLoadOrderSoluble
+                  ? t("radar_both_enabled", "Both Enabled")
+                  : loadOrderInfo?.winner === "A"
+                    ? cleanModName(conflict.modA)
+                    : loadOrderInfo?.winner === "B"
+                      ? cleanModName(conflict.modB)
+                      : t("radar_no_rule_set", "Default Order")
               }
               icon={t("icon_verified", "verified")}
-              iconColorClass={loadOrderInfo?.winner ? "text-[var(--success)]" : "text-[var(--subtext)]"}
+              iconColorClass={
+                isLoadOrderSoluble && loadOrderInfo?.winner
+                  ? "text-[var(--success)]"
+                  : "text-[var(--subtext)]"
+              }
             />
           </div>
-          {conflict.resolution_note && (
-            <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5 mt-1">
+          <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2 mt-1">
+            <div className="flex items-start gap-2.5">
               <span
                 className={`material-symbols-outlined !text-[16px] shrink-0 mt-0.5 ${
-                  isTier4 ? "text-[var(--danger)]" : "text-[var(--warning)]"
+                  isTier4 ? "text-[var(--danger)]" : isTier2 ? "text-[var(--accent)]" : "text-[var(--warning)]"
                 }`}
               >
                 {t("icon_policy", "policy")}
               </span>
-              <span className="text-xs font-bold text-[var(--text)] opacity-85 leading-relaxed">
-                {conflict.resolution_note}
+              <span className="text-xs font-bold text-[var(--text)] opacity-90 leading-relaxed">
+                {mechanism.explanation}
               </span>
             </div>
-          )}
+            {mechanism.samples.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+                <span className="text-[10px] font-mono font-black uppercase tracking-wider text-[var(--subtext)] mr-1">
+                  {t("radar_overlapping_evidence", "Overlapping Targets")}:
+                </span>
+                {mechanism.samples.map((samp) => (
+                  <span key={samp} className={`${VAULT_CHIP_CLASS} font-mono max-w-full`}>
+                    <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                      {t("icon_data_object", "data_object")}
+                    </span>
+                    <span className="truncate">{samp}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </SidePanelHeroCard>
 
         {/* 1. Pick a Winner / Resolution Action */}
         <UniversalGroup
           title={
             isLoadOrderSoluble
-              ? t("radar_step1_pick_winner", "1. Select Load Order Winner")
-              : t("radar_step1_keep_one", "1. Select Winner to Keep")
+              ? t("radar_choose_load_priority", "Choose Load Priority")
+              : t("radar_choose_which_to_keep", "Choose Which {Mod} to Keep")
           }
-          icon={t("icon_check_circle", "check_circle")}
+          icon={t("icon_compare_arrows", "compare_arrows")}
         >
           <div className="flex flex-col gap-3">
             <p className="text-[11px] font-bold text-[var(--subtext)] opacity-85">
@@ -375,12 +415,17 @@ export default function ConflictResolutionSidebar({
                     "radar_step1_winner_desc",
                     "Select the {mod} whose changes should take priority in-game. Sanctuary will promote it so it loads after the rival {mod}."
                   )
-                : t(
-                    "radar_step1_keep_desc",
-                    "Only one of these {mods} should remain active. Select the {mod} you want to keep; the other will be safely moved out of your active {blueprint}."
-                  )}
+                : isTier2
+                  ? t(
+                      "radar_step1_variant_desc",
+                      "Both files provide variants or duplicate copies of the same {mod}. Load Order cannot run both cleanly — choose the variant to keep active and Sanctuary will move the extra copy to standby."
+                    )
+                  : t(
+                      "radar_step1_keep_desc",
+                      "Only one of these {mods} should remain active. Select the {mod} you want to keep; the other will be safely moved out of your active {blueprint}."
+                    )}
             </p>
-            <div className="flex flex-col relative">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
               {[conflict.modA, conflict.modB].map((modName, idx) => {
                 const isActive = selectedMod === modName;
                 const isSideA = idx === 0;
@@ -388,65 +433,176 @@ export default function ConflictResolutionSidebar({
                   isLoadOrderSoluble &&
                   ((isSideA && loadOrderInfo?.winner === "A") ||
                     (!isSideA && loadOrderInfo?.winner === "B"));
-                const vsIconColor = isTier4
-                  ? "text-[var(--danger)]"
-                  : isTier3
-                    ? "text-[var(--warning)]"
-                    : "text-[var(--accent)]";
+                const cleanTitle = cleanModName(modName);
+                const folderHint = extractConflictFolderDisambiguator(
+                  String(modName || ""),
+                  activeGameSchema
+                );
+                const isScript = isScriptExtension(String(modName || ""), activeGameSchema);
+                const typeLabel = resolveAgnosticArtifactTypeLabel(
+                  modName,
+                  activeGameSchema,
+                  t
+                );
+                const leafLow =
+                  String(modName || "")
+                    .split(/[\\/]/)
+                    .pop()
+                    ?.toLowerCase() || "";
+                const vaultMod = Array.isArray(modList)
+                  ? modList.find((m: any) => {
+                      const mLeaf =
+                        String(m?.name || m?.path || "")
+                          .split(/[\\/]/)
+                          .pop()
+                          ?.toLowerCase() || "";
+                      return (
+                        mLeaf === leafLow ||
+                        cleanModName(mLeaf).toLowerCase() === cleanTitle.toLowerCase()
+                      );
+                    }) || null
+                  : null;
+                const cardImg =
+                  showImages &&
+                  (vaultMod?.image_url || vaultMod?.image) &&
+                  String(vaultMod?.image_url || vaultMod?.image) !== "null"
+                    ? vaultMod.image_url || vaultMod.image
+                    : undefined;
+                const cardIcon = vaultMod
+                  ? getModIcon(vaultMod, activeGameSchema, t)
+                  : isScript
+                    ? t("icon_code", "code")
+                    : t("icon_deployed_code", "deployed_code");
+                const creatorRaw = String(
+                  vaultMod?.author || vaultMod?.master_author || ""
+                ).trim();
+                const hasValidCreator =
+                  creatorRaw.length > 0 &&
+                  !["unknown", "local", "unknown mason", "unknown creator"].includes(
+                    creatorRaw.toLowerCase()
+                  );
+                const verRaw = String(vaultMod?.version || "")
+                  .replace(/^v\.?/i, "")
+                  .trim();
+                const hasValidVer =
+                  verRaw.length > 0 &&
+                  !["local", "unknown", "null"].includes(verRaw.toLowerCase());
+                const subtitleParts: string[] = [];
+                if (hasValidCreator) subtitleParts.push(formatCleanModTitle(creatorRaw));
+                else subtitleParts.push(typeLabel);
+                if (hasValidVer) subtitleParts.push(`v${verRaw}`);
 
                 return (
-                  <Fragment key={modName}>
-                    {idx === 1 && (
-                      <div className="relative h-8 flex items-center justify-center z-20 shrink-0">
-                        <div className="absolute left-6 right-6 h-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)] z-10 pointer-events-none" />
-                        <div className="relative z-20 px-2.5 py-0.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center gap-1 text-[9px] font-black uppercase tracking-wider text-[var(--text)] pointer-events-none">
-                          <span className={`material-symbols-outlined !text-[12px] ${vsIconColor}`}>
-                            {t("icon_bolt", "bolt")}
+                  <UniversalCard
+                    key={modName}
+                    layout="vertical-compact"
+                    isActive={isActive}
+                    title={cleanTitle}
+                    subtitle={subtitleParts.join(" • ")}
+                    description={
+                      folderHint
+                        ? `${t("folder", "Folder")}: ${folderHint}`
+                        : undefined
+                    }
+                    image={cardImg}
+                    icon={cardIcon}
+                    statusColor={
+                      isActive || isCurrentWinner
+                        ? "success"
+                        : isTier4
+                          ? "danger"
+                          : isTier3
+                            ? "warning"
+                            : "accent"
+                    }
+                    onClick={() =>
+                      setSelectedMod((prev) => (prev === modName ? null : modName))
+                    }
+                    onContextMenu={(e) => {
+                      const items: SanctuaryContextMenuItem[] = [
+                        {
+                          label: `${t("select", "Select")}: ${cleanTitle}`,
+                          icon: isActive
+                            ? t("icon_check_circle", "check_circle")
+                            : t("icon_radio_button_unchecked", "radio_button_unchecked"),
+                          onClick: () => setSelectedMod(modName),
+                        },
+                        {
+                          label: `${t("btn_inspect", "Inspect {Mod}")}: ${cleanTitle}`,
+                          icon: t("icon_open_in_new", "open_in_new"),
+                          dividerBefore: true,
+                          onClick: () => openModDossier(vaultMod || modName),
+                        },
+                      ];
+                      if (onOpenLoadOrder) {
+                        items.push({
+                          label: t("lo_configure_mod", "Configure {Mod}"),
+                          icon: t("icon_low_priority", "low_priority"),
+                          onClick: () => onOpenLoadOrder(modName),
+                        });
+                      }
+                      openSanctuaryContextMenu(e, items);
+                    }}
+                    imageOverlay={
+                      <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 max-w-[78%] pointer-events-auto">
+                        <span className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {isScript
+                              ? t("icon_code", "code")
+                              : t("icon_deployed_code", "deployed_code")}
                           </span>
-                          {t("vs", "VS")}
-                        </div>
-                      </div>
-                    )}
-                    <div
-                      onClick={() => setSelectedMod(modName)}
-                      className={`relative group cursor-pointer w-full rounded-xl p-4 transition-all duration-300 border glass-surface flex items-center gap-4 ${
-                        isActive
-                          ? "border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]"
-                          : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_25%,transparent)]"
-                      }`}
-                    >
-                      <div
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] transition-all duration-300 ${
-                          isActive
-                            ? "text-[var(--accent)]"
-                            : "text-[var(--subtext)] group-hover:text-[var(--text)]"
-                        }`}
-                      >
-                        <span className="material-symbols-outlined !text-[22px]">
-                          {t("icon_extension", "extension")}
+                          <span>{typeLabel}</span>
+                          <HoverTooltip
+                            title={cleanTitle}
+                            subtitle={String(modName || "")}
+                          />
                         </span>
+                        {isActive ? (
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                              {t("icon_check_circle", "check_circle")}
+                            </span>
+                            <span className="text-[var(--success)]">
+                              {t("selected", "Selected")}
+                            </span>
+                          </span>
+                        ) : (
+                          isCurrentWinner && (
+                            <span className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
+                              <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                                {t("icon_verified", "verified")}
+                              </span>
+                              <span className="text-[var(--success)]">
+                                {t("radar_winner_prefix", "Winner")}
+                              </span>
+                              <HoverTooltip
+                                title={t(
+                                  "lo_status_loads_later_wins",
+                                  "Loads Later • Wins Override"
+                                )}
+                              />
+                            </span>
+                          )
+                        )}
                       </div>
-
-                      <div className="flex-1 flex flex-col min-w-0 w-full">
-                        <ModNameWithBadge
-                          name={modName}
-                          isLoadWinner={isCurrentWinner}
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
+                    }
+                    actions={
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openModDossier(modName);
+                            openModDossier(vaultMod || modName);
                           }}
-                          className="group/dosbtn relative w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all"
+                          className="relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
                         >
-                          <span className="material-symbols-outlined !text-[16px]">
+                          <span className="material-symbols-outlined !text-[14px]">
                             {t("icon_open_in_new", "open_in_new")}
                           </span>
-                          <HoverTooltip title={t("btn_inspect", "Inspect {Mod}")} />
+                          <HoverTooltip
+                            className="z-[100] !right-0 !translate-x-0 !left-auto"
+                            title={t("btn_inspect", "Inspect {Mod}")}
+                          />
                         </button>
                         {onOpenLoadOrder && (
                           <button
@@ -455,48 +611,74 @@ export default function ConflictResolutionSidebar({
                               e.stopPropagation();
                               onOpenLoadOrder(modName);
                             }}
-                            className="group/lopbtn relative w-9 h-9 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all"
+                            className="relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
                           >
-                            <span className="material-symbols-outlined !text-[16px]">
+                            <span className="material-symbols-outlined !text-[14px]">
                               {t("icon_low_priority", "low_priority")}
                             </span>
-                            <HoverTooltip title={t("lo_configure_mod", "Configure {Mod}")} />
+                            <HoverTooltip
+                              className="z-[100] !right-0 !translate-x-0 !left-auto"
+                              title={t("lo_configure_mod", "Configure {Mod}")}
+                            />
                           </button>
                         )}
-                        <div
-                          className={`w-9 h-9 rounded-xl glass-surface border flex items-center justify-center shrink-0 transition-all duration-300 ${
-                            isActive
-                              ? "border-[color-mix(in_srgb,var(--accent)_55%,transparent)] text-[var(--accent)]"
-                              : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-transparent group-hover:text-[var(--subtext)]"
+                      </div>
+                    }
+                    footer={
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span
+                          className={`text-[11px] font-semibold truncate ${
+                            isActive ? "text-[var(--success)]" : "text-[var(--subtext)]"
                           }`}
                         >
-                          <span className="material-symbols-outlined font-black !text-base">
-                            {t("icon_check", "check")}
+                          {isActive
+                            ? t("selected", "Selected")
+                            : t("radar_click_to_select", "Click to Select")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openModDossier(vaultMod || modName);
+                          }}
+                          className="relative text-[11px] font-bold text-[var(--subtext)] hover:text-[var(--accent)] flex items-center gap-1 transition-colors cursor-pointer shrink-0 ml-auto"
+                        >
+                          <span>{t("inspect", "Inspect")}</span>
+                          <span className="material-symbols-outlined !text-[14px]">
+                            {t("icon_arrow_forward", "arrow_forward")}
                           </span>
-                        </div>
+                          <HoverTooltip
+                            title={`${t("btn_inspect", "Inspect {Mod}")}: ${cleanTitle}`}
+                          />
+                        </button>
                       </div>
-                    </div>
-                  </Fragment>
+                    }
+                  />
                 );
               })}
             </div>
 
-            {selectedMod && (
-              <button
-                type="button"
-                onClick={handleConfirmWinner}
-                className="w-full py-3 px-4 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[color-mix(in_srgb,var(--success)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-xs font-black uppercase tracking-widest text-[var(--text)] flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px] text-[var(--success)]">
-                  {t("icon_check_circle", "check_circle")}
-                </span>
-                <span>
-                  {isLoadOrderSoluble
-                    ? `${t("btn_set_winner", "Set Winner")}: ${cleanModName(selectedMod)}`
-                    : `${t("btn_keep_mod", "Keep Winner & Disable Rival")}: ${cleanModName(selectedMod)}`}
-                </span>
-              </button>
-            )}
+            <ActionButton
+              variant={selectedMod ? "accent" : "glass"}
+              className="w-full"
+              disabled={!selectedMod}
+              icon={
+                selectedMod
+                  ? t("icon_check_circle", "check_circle")
+                  : t("icon_touch_app", "touch_app")
+              }
+              label={
+                !selectedMod
+                  ? t(
+                      "radar_select_card_prompt",
+                      "Select a {Mod} Card Above to Confirm"
+                    )
+                  : isLoadOrderSoluble
+                    ? `${t("btn_set_winner", "Confirm Winner")}: ${cleanModName(selectedMod)}`
+                    : `${t("radar_confirm_keep_selected", "Confirm & Keep")}: ${cleanModName(selectedMod)}`
+              }
+              onClick={handleConfirmWinner}
+            />
           </div>
         </UniversalGroup>
 
@@ -511,43 +693,47 @@ export default function ConflictResolutionSidebar({
                 "Choose which {mod} supplies each overlapping asset file. The losing file is masked cleanly from virtual deployment."
               )}
             </p>
-            <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full">
               {collidingFiles.map((relFile) => {
                 const normKey = relFile.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
                 const activeSide = fileWinnerState[normKey];
                 return (
-                  <div
+                  <UniversalCard
                     key={relFile}
-                    className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2"
-                  >
-                    <span className="text-xs font-mono font-bold text-[var(--text)] break-all">
-                      {relFile}
-                    </span>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => void applyPerFileWinner(relFile, "A")}
-                        className={`px-2.5 py-1 rounded-lg glass-surface border text-[11px] font-bold transition-all cursor-pointer ${
-                          activeSide === "A"
-                            ? "border-[color-mix(in_srgb,var(--success)_55%,transparent)] text-[var(--success)]"
-                            : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
-                        }`}
-                      >
-                        {cleanModName(conflict.modA)}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void applyPerFileWinner(relFile, "B")}
-                        className={`px-2.5 py-1 rounded-lg glass-surface border text-[11px] font-bold transition-all cursor-pointer ${
-                          activeSide === "B"
-                            ? "border-[color-mix(in_srgb,var(--success)_55%,transparent)] text-[var(--success)]"
-                            : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
-                        }`}
-                      >
-                        {cleanModName(conflict.modB)}
-                      </button>
-                    </div>
-                  </div>
+                    layout="vertical-compact"
+                    headerStyle="inline"
+                    icon={t("icon_insert_drive_file", "insert_drive_file")}
+                    title={relFile.split("/").pop() || relFile}
+                    subtitle={relFile}
+                    footer={
+                      <div className="grid grid-cols-2 gap-1.5 w-full">
+                        <button
+                          type="button"
+                          onClick={() => void applyPerFileWinner(relFile, "A")}
+                          className={`relative h-7 px-2.5 rounded-lg glass-surface border text-[10.5px] font-bold transition-all cursor-pointer truncate ${
+                            activeSide === "A"
+                              ? "border-[color-mix(in_srgb,var(--success)_55%,transparent)] text-[var(--success)]"
+                              : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          <span className="truncate">{cleanModName(conflict.modA)}</span>
+                          <HoverTooltip title={cleanModName(conflict.modA)} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void applyPerFileWinner(relFile, "B")}
+                          className={`relative h-7 px-2.5 rounded-lg glass-surface border text-[10.5px] font-bold transition-all cursor-pointer truncate ${
+                            activeSide === "B"
+                              ? "border-[color-mix(in_srgb,var(--success)_55%,transparent)] text-[var(--success)]"
+                              : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          <span className="truncate">{cleanModName(conflict.modB)}</span>
+                          <HoverTooltip title={cleanModName(conflict.modB)} />
+                        </button>
+                      </div>
+                    }
+                  />
                 );
               })}
             </div>

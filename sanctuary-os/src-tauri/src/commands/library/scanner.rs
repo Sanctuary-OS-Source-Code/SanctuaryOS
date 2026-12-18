@@ -549,11 +549,12 @@ pub async fn scan_bunker(
                             .par_iter()
                             .map(|&item_idx| {
                                 let item = &items[item_idx];
-                                let (dna_hash, explicitly_local) = if item.needs_hash {
+                                let (dna_hash, real_sha_for_sec, explicitly_local) = if item.needs_hash {
+                                    let real_sha = calculate_hash(&item.path).unwrap_or_default();
                                     let lower_path = item.path_str.to_lowercase();
                                     let is_dev_folder = lower_path.contains("/dev/")
                                         || lower_path.contains("\\dev\\");
-                                    let h = if is_dev_folder {
+                                    let h = if is_dev_folder && !malware_hashes_set.contains(&real_sha) {
                                         format!(
                                             "dev_vault_{}",
                                             item.path
@@ -562,16 +563,16 @@ pub async fn scan_bunker(
                                                 .to_string_lossy()
                                         )
                                     } else {
-                                        calculate_hash(&item.path).unwrap_or_default()
+                                        real_sha.clone()
                                     };
                                     let explicit = check_is_explicitly_local(
                                         &item.path,
                                         item.is_script,
                                         &game_schema,
                                     );
-                                    (h, explicit)
+                                    (h, real_sha, explicit)
                                 } else {
-                                    (item.dna_hash.clone(), item.explicitly_local)
+                                    (item.dna_hash.clone(), item.dna_hash.clone(), item.explicitly_local)
                                 };
 
                                 let mut h_sig: Option<String> = None;
@@ -580,7 +581,7 @@ pub async fn scan_bunker(
 
                                 if !malware_override
                                     && !malware_hashes_set.contains(&dna_hash)
-                                    && !verified_hashes_set.contains(&dna_hash)
+                                    && !malware_hashes_set.contains(&real_sha_for_sec)
                                 {
                                     if let Some(detail) =
                                         check_heuristic_malware_detailed(&item.path, &compiled_sigs)
@@ -1064,6 +1065,13 @@ pub async fn scan_sandbox(
                         continue;
                     }
                     if p.is_dir() {
+                        let dname = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("");
+                        if dname.starts_with('.') {
+                            continue;
+                        }
                         walk_sandbox_files(&p, paths);
                     } else {
                         paths.push(p);
@@ -1168,6 +1176,49 @@ pub async fn scan_sandbox(
                 preview_data_url: None,
                 grouped_files: None,
             });
+        }
+
+        // Also surface Guided Creator recipe project folders in Dev/Sandbox that do not yet have a compiled output artifact
+        if let Ok(top_entries) = fs::read_dir(&dev_lane) {
+            for entry in top_entries.flatten() {
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let Some(folder_name) = p.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if folder_name.starts_with('.') {
+                    continue;
+                }
+                let has_recipe = p.join(".sanctuary.recipe-state.json").is_file()
+                    || p.join(".sanctuary.container-project.json").is_file();
+                if !has_recipe {
+                    continue;
+                }
+                let prefix = format!("{}/", folder_name);
+                let already_listed = results
+                    .iter()
+                    .any(|r| r.name == folder_name || r.name.starts_with(&prefix));
+                if !already_listed {
+                    let mtime = fs::metadata(&p)
+                        .and_then(|m| m.modified())
+                        .unwrap_or(SystemTime::UNIX_EPOCH)
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    results.push(ModData {
+                        name: folder_name.to_string(),
+                        hash: format!("dev_sandbox_{}", folder_name),
+                        status: "SANDBOX".to_string(),
+                        color: "var(--accent)".to_string(),
+                        is_script: false,
+                        mtime,
+                        preview_data_url: None,
+                        grouped_files: None,
+                    });
+                }
+            }
         }
 
         Ok(results)

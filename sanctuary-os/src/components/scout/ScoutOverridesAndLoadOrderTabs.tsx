@@ -17,6 +17,7 @@ import {
 } from "../../shared";
 import { parseLootRulesText } from "../../hooks/playset/lootRuleParser";
 import { UniversalCard } from "../universal/UniversalCard";
+import { LiquidGlassAlertCard } from "../patch-readiness/LiquidGlassReadinessWidgets";
 import { RadarPairPreviewBanner } from "../../shared-components/ConflictCard";
 import { parseConflictPairNames } from "../../hooks/playset/conflictPrecomputer";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../../shared-components/ContextMenu";
@@ -104,74 +105,44 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                             "Lock explicit load order dependencies between two {mods}."
                                                         )}
                                                         icon={t("icon_rule", "rule")}
-                                                        rightContent={
-                                                            typeof addLoadOrderRule === "function" ? (
-                                                                <ActionButton
-                                                                    variant="glass"
-                                                                    icon={t("icon_upload_file", "upload_file")}
-                                                                    label={t("lo_import_loot_rules", "Import Load Rules")}
-                                                                    onClick={() => setIsLootImportOpen(true)}
-                                                                />
-                                                            ) : undefined
-                                                        }
                                                     />
 
-                                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
-                                                        {/* LEADING CREATE NEW RULE CARD (Settings > Perks Alert Card Style) */}
-                                                        <div className="glass-panel rounded-[var(--radius)] p-5 flex flex-col gap-3.5 relative overflow-hidden bg-[color-mix(in_srgb,var(--accent)_4%,transparent)] border border-[color-mix(in_srgb,var(--accent)_22%,transparent)] h-full">
-                                                            <div
-                                                                className="pointer-events-none absolute inset-0 rounded-[inherit]"
-                                                                style={{
-                                                                    background:
-                                                                        "radial-gradient(circle at 88% 12%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 62%)",
-                                                                }}
-                                                            />
-                                                            <span className="material-symbols-outlined absolute -right-3 -bottom-4 !text-[84px] text-[var(--accent)] opacity-[0.04] pointer-events-none select-none rotate-[-10deg]">
-                                                                {t("icon_rule", "rule")}
-                                                            </span>
-
-                                                            <div className="flex items-center justify-between gap-3 relative z-10">
-                                                                <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                                                                    <span className="material-symbols-outlined !text-[22px]">
-                                                                        {t("icon_rule", "rule")}
-                                                                    </span>
-                                                                </div>
-                                                                <span className={VAULT_CHIP_CLASS}>
-                                                                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                                                        {t("icon_verified", "verified")}
-                                                                    </span>
-                                                                    <span>
-                                                                        {allActiveOverrides.length} • {t("load_order_rules", "Load Order Rules")}
-                                                                    </span>
-                                                                </span>
-                                                            </div>
-
-                                                            <div className="flex flex-col gap-1 relative z-10">
-                                                                <span className="text-[10px] font-mono font-black uppercase tracking-[0.14em] text-[var(--accent)] leading-snug">
-                                                                    {t("load_order_rules", "Load Order Rules")}
-                                                                </span>
-                                                                <h3 className="text-[15px] md:text-base font-black text-[var(--text)] tracking-tight leading-snug m-0">
-                                                                    {t("lo_add_rule", "Add Load Rule")}
-                                                                </h3>
-                                                            </div>
-
-                                                            <p className="text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed m-0 relative z-10">
-                                                                {t(
-                                                                    "lo_no_rules_desc",
-                                                                    "Add a load rule or pick a conflict winner to automatically lock load order dependencies."
-                                                                )}
-                                                            </p>
-
-                                                            <div className="pt-3 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 relative z-10 w-full">
-                                                                <ActionButton
-                                                                    variant="glass"
-                                                                    icon={t("icon_add", "add")}
-                                                                    label={t("lo_add_rule", "Add Load Rule")}
-                                                                    onClick={() => openLoadOrderInspector("", undefined, "RULE")}
-                                                                    className="w-full"
-                                                                />
-                                                            </div>
-                                                        </div>
+                                                    <div className="sa-card-grid">
+                                                        {/* LEADING CREATE NEW RULE CARD (Standard Amber LiquidGlassAlertCard) */}
+                                                        <LiquidGlassAlertCard
+                                                            isAlertCard={true}
+                                                            tintedBorder={true}
+                                                            accentVar="var(--warning)"
+                                                            iconColorClass="text-[var(--warning)]"
+                                                            icon={t("icon_rule", "rule")}
+                                                            badgeIcon={t("icon_verified", "verified")}
+                                                            badgeLabel={`${allActiveOverrides.length} • ${t("load_order_rules", "Load Order Rules")}`}
+                                                            overline={t("load_order_rules", "Load Order Rules")}
+                                                            title={t("lo_add_rule", "Add Load Rule")}
+                                                            description={t(
+                                                                "lo_no_rules_desc",
+                                                                "Add a load rule or pick a conflict winner to automatically lock load order dependencies."
+                                                            )}
+                                                            actionIcon={t("icon_add", "add")}
+                                                            actionLabel={t("lo_add_rule", "Add Load Rule")}
+                                                            onAction={() => openLoadOrderInspector("", undefined, "RULE")}
+                                                            secondaryActionIcon={
+                                                                typeof addLoadOrderRule === "function"
+                                                                    ? t("icon_upload_file", "upload_file")
+                                                                    : undefined
+                                                            }
+                                                            secondaryActionLabel={
+                                                                typeof addLoadOrderRule === "function"
+                                                                    ? t("btn_import", "Import")
+                                                                    : undefined
+                                                            }
+                                                            secondaryActionTooltip={t("lo_import_loot_rules", "Import Load Rules")}
+                                                            onSecondaryAction={
+                                                                typeof addLoadOrderRule === "function"
+                                                                    ? () => setIsLootImportOpen(true)
+                                                                    : undefined
+                                                            }
+                                                        />
 
                                                         {/* ACTIVE LOAD ORDER RULES & OVERRIDES (Mason Workshop > Artifacts Card Size & Style) */}
                                                         {allActiveOverrides.map((override: any, idx: number) => {
@@ -286,88 +257,23 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                         openSanctuaryContextMenu(e, menuItems);
                                                                     }}
                                                                     footer={
-                                                                        <div
-                                                                            className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold"
-                                                                            onClick={(e) => e.stopPropagation()}
-                                                                        >
-                                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => openModDossier(vaultWinner || cleanWinnerPath)}
-                                                                                    className="group/dosbtn relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-                                                                                >
-                                                                                    <span className="material-symbols-outlined !text-[14px]">
-                                                                                        {t("icon_open_in_new", "open_in_new")}
-                                                                                    </span>
-                                                                                    <HoverTooltip
-                                                                                        title={t("btn_inspect", "Inspect {Mod}")}
-                                                                                        className="z-[200]"
-                                                                                    />
-                                                                                </button>
-                                                                                {override.isRule && (
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={() => flipLoadOrderRule(scanScope, override.id)}
-                                                                                        className="group/flipbtn relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-                                                                                    >
-                                                                                        <span className="material-symbols-outlined !text-[14px]">
-                                                                                            {t("icon_swap_vert", "swap_vert")}
-                                                                                        </span>
-                                                                                        <HoverTooltip
-                                                                                            title={t("lo_flip_rule", "Invert Rule Direction")}
-                                                                                            className="z-[200]"
-                                                                                        />
-                                                                                    </button>
-                                                                                )}
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        if (override.isRule) {
-                                                                                            removeLoadOrderRule(scanScope, override.id);
-                                                                                        } else if (override.isManual) {
-                                                                                            undoOverride(cleanWinnerPath).then(() => runRadar());
-                                                                                        } else {
-                                                                                            unignoreConflict(override.pair).then(() =>
-                                                                                                undoOverride(cleanWinnerPath).then(() => runRadar())
-                                                                                            );
-                                                                                        }
-                                                                                    }}
-                                                                                    className="group/rmbtn relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-                                                                                >
-                                                                                    <span className="material-symbols-outlined !text-[14px]">
-                                                                                        {override.isRule
-                                                                                            ? t("icon_delete", "delete")
-                                                                                            : t("icon_undo", "undo")}
-                                                                                    </span>
-                                                                                    <HoverTooltip
-                                                                                        title={
-                                                                                            override.isRule
-                                                                                                ? t("remove", "Remove")
-                                                                                                : t("revert_override", "Revert Override")
-                                                                                        }
-                                                                                        variant="danger"
-                                                                                        className="z-[200]"
-                                                                                    />
-                                                                                </button>
-                                                                            </div>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() =>
-                                                                                    openLoadOrderInspector(cleanWinnerPath, undefined, "RULE")
-                                                                                }
-                                                                                className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
-                                                                            >
-                                                                                <span>{t("edit", "Edit")}</span>
-                                                                                <span className="text-base leading-none">&rarr;</span>
-                                                                            </button>
+                                                                        <div className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold">
+                                                                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80 truncate">
+                                                                                {override.isRule
+                                                                                    ? t("load_order_rules", "Load Order Rules")
+                                                                                    : t("lo_badge_wins_override", "Wins Override")}
+                                                                            </span>
+                                                                            <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                                                                                <span>{t("btn_inspect_short", "Inspect")}</span>
+                                                                                <span className="material-symbols-outlined !text-[13px] leading-none">
+                                                                                    {t("icon_arrow_forward", "arrow_forward")}
+                                                                                </span>
+                                                                            </span>
                                                                         </div>
                                                                     }
                                                                 >
-                                                                    {/* In-Card Overridden Rival Callout (2-line layout so name is never cut off) */}
-                                                                    <div
-                                                                        className="rounded-xl px-3 py-2.5 glass-surface border border-[color-mix(in_srgb,var(--accent)_26%,transparent)] flex items-center justify-between gap-2.5"
-                                                                        onClick={(e) => e.stopPropagation()}
-                                                                    >
+                                                                    {/* In-Card Overridden Rival Callout */}
+                                                                    <div className="rounded-xl px-3 py-2.5 glass-surface border border-[color-mix(in_srgb,var(--accent)_26%,transparent)] flex items-center justify-between gap-2.5">
                                                                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                                                             <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] flex items-center justify-center shrink-0">
                                                                                 <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
@@ -383,19 +289,6 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                                 </span>
                                                                             </div>
                                                                         </div>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => openModDossier(vaultLoser || cleanLoserPath)}
-                                                                            className="group/dosloser relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
-                                                                        >
-                                                                            <span className="material-symbols-outlined !text-[13px]">
-                                                                                {t("icon_open_in_new", "open_in_new")}
-                                                                            </span>
-                                                                            <HoverTooltip
-                                                                                title={`${t("btn_inspect", "Inspect {Mod}")}: ${displayLoserName}`}
-                                                                                className="z-[200]"
-                                                                            />
-                                                                        </button>
                                                                     </div>
                                                                 </UniversalCard>
                                                             );
@@ -412,7 +305,7 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                         icon={t("icon_visibility_off", "visibility_off")}
                                                     />
 
-                                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                                                    <div className="sa-card-grid">
                                                         {trueIgnoredPairs.map((pair: string, i: number) => {
                                                             const [left, rightRaw] = parseConflictPairNames(pair);
                                                             const right = rightRaw || t("unknown_file", "Unknown File");
@@ -431,6 +324,7 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                 <UniversalCard
                                                                     key={`ignored_${i}`}
                                                                     layout="vertical"
+                                                                    onClick={() => unignoreConflict(pair).then(() => runRadar())}
                                                                     onContextMenu={(e) => {
                                                                         const menuItems: SanctuaryContextMenuItem[] = [
                                                                             {
@@ -486,42 +380,20 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                         </div>
                                                                     }
                                                                     footer={
-                                                                        <div
-                                                                            className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold"
-                                                                            onClick={(e) => e.stopPropagation()}
-                                                                        >
-                                                                            <div className="flex items-center gap-1.5">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => openModDossier(vaultLeft || leftName)}
-                                                                                    className="group/dosig relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
-                                                                                >
-                                                                                    <span className="material-symbols-outlined !text-[14px]">
-                                                                                        {t("icon_open_in_new", "open_in_new")}
-                                                                                    </span>
-                                                                                    <HoverTooltip
-                                                                                        title={`${t("btn_inspect", "Inspect {Mod}")}: ${leftDisplay}`}
-                                                                                        className="z-[200]"
-                                                                                    />
-                                                                                </button>
-                                                                            </div>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => unignoreConflict(pair).then(() => runRadar())}
-                                                                                className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
-                                                                            >
+                                                                        <div className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold">
+                                                                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80 truncate">
+                                                                                {t("ignored", "Ignored")}
+                                                                            </span>
+                                                                            <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
                                                                                 <span>{t("unignore_conflict", "Unignore Conflict")}</span>
                                                                                 <span className="material-symbols-outlined !text-[14px] leading-none">
                                                                                     {t("icon_arrow_forward", "arrow_forward")}
                                                                                 </span>
-                                                                            </button>
+                                                                            </span>
                                                                         </div>
                                                                     }
                                                                 >
-                                                                    <div
-                                                                        className="rounded-xl px-3 py-2.5 glass-surface border border-[color-mix(in_srgb,var(--warning)_26%,transparent)] flex items-center justify-between gap-2.5"
-                                                                        onClick={(e) => e.stopPropagation()}
-                                                                    >
+                                                                    <div className="rounded-xl px-3 py-2.5 glass-surface border border-[color-mix(in_srgb,var(--warning)_26%,transparent)] flex items-center justify-between gap-2.5">
                                                                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                                                             <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] flex items-center justify-center shrink-0">
                                                                                 <span className="material-symbols-outlined !text-[14px] text-[var(--warning)]">
@@ -537,19 +409,6 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                                                 </span>
                                                                             </div>
                                                                         </div>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => openModDossier(vaultRight || rightName)}
-                                                                            className="group/dosigr relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
-                                                                        >
-                                                                            <span className="material-symbols-outlined !text-[13px]">
-                                                                                {t("icon_open_in_new", "open_in_new")}
-                                                                            </span>
-                                                                            <HoverTooltip
-                                                                                title={`${t("btn_inspect", "Inspect {Mod}")}: ${rightDisplay}`}
-                                                                                className="z-[200]"
-                                                                            />
-                                                                        </button>
                                                                     </div>
                                                                 </UniversalCard>
                                                             );
@@ -816,7 +675,7 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                     ) : (
                                                         <div ref={queueVirtual.containerRef}>
                                                             {queueVirtual.topPadding > 0 && <div style={{ height: queueVirtual.topPadding }} aria-hidden="true" />}
-                                                            <div ref={queueVirtual.gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                                                            <div ref={queueVirtual.gridRef} className="sa-card-grid">
                                                                 {visibleQueueSlice.map((item: any) => {
                                                                 const isSelected =
                                                                     selectedLoadOrderMod.toLowerCase() === item.cleanName.toLowerCase() &&
@@ -1121,7 +980,7 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                         />
 
                                                         {!isCollapsed && (
-                                                            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                                                            <div className="sa-card-grid">
                                                                 {/* LEADING CREATE NEW / SELECT {MOD} CARD FOR THIS PRIORITY TIER */}
                                                                 <div className="glass-panel rounded-[var(--radius)] p-5 flex flex-col gap-3.5 relative overflow-hidden bg-[color-mix(in_srgb,var(--accent)_4%,transparent)] border border-[color-mix(in_srgb,var(--accent)_22%,transparent)] h-full">
                                                                     <div

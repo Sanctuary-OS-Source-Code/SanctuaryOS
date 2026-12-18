@@ -311,7 +311,7 @@ export default function KeepersEmailRelayView({
               onJump={() => setActiveTab("inbox")}
               jumpTooltip={t("keepers_email_tab_inbox", "Inbox & Replies")}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {partitionedEmails.inboxList
                 .slice(0, 3)
                 .map(renderEmailThreadCard)}
@@ -335,7 +335,7 @@ export default function KeepersEmailRelayView({
             onJump={() => setActiveTab("inbox")}
             jumpTooltip={t("keepers_email_tab_inbox", "Inbox & Replies")}
           />
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+          <div className="sa-card-grid w-full">
             {renderLeadComposeCard()}
             {partitionedEmails.inboxList
               .slice(0, 2)
@@ -364,7 +364,7 @@ export default function KeepersEmailRelayView({
               )}
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {partitionedEmails.sentList
                 .slice(0, 3)
                 .map(renderEmailThreadCard)}

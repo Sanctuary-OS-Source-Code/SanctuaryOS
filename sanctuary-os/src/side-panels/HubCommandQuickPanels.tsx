@@ -13,6 +13,8 @@ import {
   CustomComplianceDropdown,
   PanelHeaderGroup,
   PanelHeaderButton,
+  DashboardStatTile,
+  SidePanelFilterBar,
   VAULT_CHIP_CLASS,
 } from "../shared";
 import {
@@ -20,6 +22,17 @@ import {
   UniversalTextArea,
   SidePanelPillToggle,
 } from "../components/universal/UniversalLayout";
+import { SpokeDatabaseHealthCard } from "../components/SpokeDatabaseHealthCard";
+import { PartnerOnboardingChecklistCard } from "../components/PartnerOnboardingChecklist";
+import { KeeperSpokeInfractionsSidePanel } from "./KeeperSpokeInfractionsSidePanel";
+import { resolveEffectiveLaunchStage } from "../utils/roleScopes";
+import {
+  fetchSpokeComplianceInfractions,
+  type SpokeComplianceInfraction,
+  type SpokeInfractionSeverity,
+} from "../utils/spokeInfractionsClient";
+import { fetchSpokeOnboardingChecklist } from "../utils/spokeHealthClient";
+import { mountApplyingSpokeExternalUserPreview } from "../utils/externalUserPreview";
 
 /* ============================================================================
  * 1. ARCHITECT SCANNER (SCOUT CONSENSUS) QUICK SIDE PANEL
@@ -1253,7 +1266,7 @@ export function CommandComplianceReviewSidePanel({
 }
 
 /* ============================================================================
- * 7. KEEPERS CORE PARTNER SPOKE NODE QUICK SIDE PANEL (NO DONATION FIELDS!)
+ * 7. KEEPERS CORE UNIFIED PARTNER SPOKE CONTROL DRAWER (1:1 WITH PARTNER SPOKES)
  * ============================================================================ */
 export function CommandSpokeNodeSidePanel({
   isOpen,
@@ -1269,17 +1282,72 @@ export function CommandSpokeNodeSidePanel({
   onOpenPartnerSpokes?: () => void;
 }) {
   const { t } = useLexicon();
+  const pushStatus = useStore((s: any) => s.pushStatus);
+  const [activeTab, setActiveTab] = useState<"governance" | "checklist" | "health">(
+    "governance"
+  );
   const [isActive, setIsActive] = useState(true);
   const [isKeepersOnly, setIsKeepersOnly] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    if (!gameNode) return;
-    setIsActive(Boolean(gameNode.is_active));
-    setIsKeepersOnly(Boolean(gameNode.is_keepers_only));
-  }, [gameNode]);
+  const currentStage = gameNode ? resolveEffectiveLaunchStage(gameNode) : "live";
+  const [pendingStage, setPendingStage] = useState<"live" | "staff_testing" | "hidden">("live");
+  const [stageReason, setStageReason] = useState("");
+  const [updatingStage, setUpdatingStage] = useState(false);
 
-  const handleSaveNodeFlags = async () => {
+  const [linkedApp, setLinkedApp] = useState<any | null>(null);
+  const [spokeInfractions, setSpokeInfractions] = useState<SpokeComplianceInfraction[]>([]);
+  const [infractionsDrawerMode, setInfractionsDrawerMode] = useState<
+    "active" | "record" | null
+  >(null);
+  const [infractionPrefill, setInfractionPrefill] = useState<{
+    severity?: SpokeInfractionSeverity;
+    title?: string;
+    reason?: string;
+  } | null>(null);
+
+  const [isSeverOpen, setIsSeverOpen] = useState(false);
+  const [severReason, setSeverReason] = useState("");
+  const [severConfirmText, setSeverConfirmText] = useState("");
+  const [confirmSever, setConfirmSever] = useState(false);
+  const [isSevering, setIsSevering] = useState(false);
+  const isSeverPhraseValid = severConfirmText.trim().toUpperCase() === "CUT THE CORD";
+
+  const loadSpokeGovernanceTelemetry = async (spokeId: string) => {
+    if (!spokeId) return;
+    const [infRes, onboardRes] = await Promise.all([
+      fetchSpokeComplianceInfractions({ isKeepersHub: true, spokeId }).catch(() => null),
+      fetchSpokeOnboardingChecklist(spokeId).catch(() => null),
+    ]);
+    setSpokeInfractions(infRes?.infractions || []);
+    setLinkedApp(onboardRes?.ticket || null);
+  };
+
+  useEffect(() => {
+    if (!isOpen || !gameNode) {
+      setActiveTab("governance");
+      setStageReason("");
+      setLinkedApp(null);
+      setSpokeInfractions([]);
+      setInfractionsDrawerMode(null);
+      setInfractionPrefill(null);
+      setIsSeverOpen(false);
+      setSeverReason("");
+      setSeverConfirmText("");
+      setConfirmSever(false);
+      return;
+    }
+    setIsActive(Boolean(gameNode.is_active !== false));
+    setIsKeepersOnly(Boolean(gameNode.is_keepers_only));
+    const eff = resolveEffectiveLaunchStage(gameNode);
+    setPendingStage(eff === "staff_testing" || eff === "hidden" ? eff : "live");
+    setStageReason("");
+    if (gameNode.id) {
+      void loadSpokeGovernanceTelemetry(String(gameNode.id));
+    }
+  }, [isOpen, gameNode?.id]);
+
+  const handleSaveKeepersSandboxFlags = async () => {
     if (!gameNode) return;
     setIsSaving(true);
     try {
@@ -1314,132 +1382,562 @@ export function CommandSpokeNodeSidePanel({
           is_keepers_only: { from: Boolean(gameNode.is_keepers_only), to: isKeepersOnly },
         }
       );
-      useStore
-        .getState()
-        .pushStatus(t("spoke_node_updated_toast", "Partner Spoke node updated."), "success");
+      pushStatus(t("spoke_node_updated_toast", "Partner Spoke node updated."), "success");
       onCompleted();
-      onClose();
     } catch (err: any) {
-      useStore
-        .getState()
-        .pushStatus(
-          `${t("err_save_failed", "Save failed:")} ${err?.message || String(err)}`,
-          "error"
-        );
+      pushStatus(
+        `${t("err_save_failed", "Save failed:")} ${err?.message || String(err)}`,
+        "error"
+      );
     } finally {
       setIsSaving(false);
     }
   };
 
-  return (
-    <SidePanel
-      isOpen={isOpen && Boolean(gameNode)}
-      onClose={onClose}
-      title={t("keepers_tab_partner_spokes", "Partner Spokes")}
-      subtitle={t("spoke_node_telemetry", "Federated Spoke Node Telemetry")}
-      icon={t("icon_dns", "dns")}
-      widthClass="w-[90vw] md:w-[580px]"
-      headerActions={
-        onOpenPartnerSpokes ? (
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_open_in_new", "open_in_new")}
-              tooltip={t("open_partner_spokes", "Open Full Partner Spokes Console")}
-              onClick={() => {
-                onClose();
-                onOpenPartnerSpokes();
-              }}
-            />
-          </PanelHeaderGroup>
-        ) : undefined
-      }
-    >
-      {gameNode && (
-        <div className="space-y-4 mt-2 pb-6">
-          <SidePanelHeroCard
-            icon={t("icon_dns", "dns")}
-            overline={gameNode.supabase_url || t("spoke_endpoint", "Spoke Endpoint")}
-            title={gameNode.name}
-            badge={isActive ? t("online", "Online") : t("offline", "Offline")}
-            badgeIcon={
-              isActive
-                ? t("icon_check_circle", "check_circle")
-                : t("icon_cloud_off", "cloud_off")
-            }
-          >
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <StatBox
-                label={t("schema_id", "Schema ID")}
-                value={String(gameNode.schema_id || "").toUpperCase()}
-                icon={t("icon_data_object", "data_object")}
-              />
-              <StatBox
-                label={t("registered", "Registered")}
-                value={
-                  gameNode.created_at
-                    ? new Date(gameNode.created_at).toLocaleDateString()
-                    : t("active", "Active")
-                }
-                icon={t("icon_calendar_today", "calendar_today")}
-              />
-            </div>
-          </SidePanelHeroCard>
+  const handleApplyPartnerStage = async () => {
+    if (!gameNode?.id || stageReason.trim().length < 3) return;
+    setUpdatingStage(true);
+    try {
+      const res: any = await (supabase as any).rpc(
+        "secure_keeper_update_partner_spoke_stage",
+        {
+          p_payload: {
+            game_id: gameNode.id,
+            launch_stage: pendingStage,
+            reason: stageReason.trim(),
+          },
+        }
+      );
+      const errMsg = res?.error?.message || res?.data?.error;
+      if (errMsg) throw new Error(errMsg);
+      pushStatus(
+        pendingStage === "hidden"
+          ? t("keeper_spoke_hidden_toast", "Partner Spoke hidden from Hub directory.")
+          : pendingStage === "staff_testing"
+            ? t(
+                "spoke_launch_stage_testing_toast",
+                "Community Spoke set to Pre-Launch Staff Testing (Architect+ only)."
+              )
+            : t("spoke_launch_stage_live_toast", "Community Spoke is now LIVE for all Citizens."),
+        "success"
+      );
+      setStageReason("");
+      onCompleted();
+    } catch (err: any) {
+      pushStatus(
+        err?.message || t("spoke_launch_stage_failed", "Failed to update launch stage"),
+        "error"
+      );
+    } finally {
+      setUpdatingStage(false);
+    }
+  };
 
-          <UniversalGroup title={t("routing_visibility", "Routing & Visibility")} icon={t("icon_alt_route", "alt_route")}>
-            <div className="space-y-3">
-              {isKeepersOnly ? (
-                <SidePanelPillToggle
-                  label={t("online", "Online")}
-                  checked={isActive}
-                  onChange={setIsActive}
-                />
-              ) : (
-                <p className="text-xs text-[var(--subtext)] leading-relaxed m-0">
-                  {t(
-                    "keepers_partner_spoke_sovereignty_note",
-                    "Partner Spokes are independently owned by their Wayfinders. Keepers cannot alter Spoke operations except via emergency Compliance Sever (Cut the Cord)."
-                  )}
-                </p>
-              )}
-              <SidePanelPillToggle
-                label={t(
-                  "keepers_only_spoke_toggle",
-                  "Keepers-Classified Spoke (Foundry Test Node)"
-                )}
-                checked={isKeepersOnly}
-                onChange={setIsKeepersOnly}
+  const handleExecuteSever = async () => {
+    if (!gameNode || !isSeverPhraseValid) return;
+    if (!confirmSever) {
+      setConfirmSever(true);
+      setTimeout(() => setConfirmSever(false), 6000);
+      return;
+    }
+    setIsSevering(true);
+    try {
+      const reasonText =
+        severReason.trim() || "Keeper Executed Severance Protocol (Cut the Cord)";
+      const res: any = await supabase.rpc("secure_sever_spoke_cord", {
+        p_game_id: gameNode.id || gameNode.schema_id,
+        p_payload: { reason: reasonText },
+      });
+      if (res?.error || res?.data?.error) {
+        throw new Error(res?.error?.message || res?.data?.error);
+      }
+      pushStatus(t("ui_fdw_severed", "Spoke uplink severed."), "info");
+      setIsSeverOpen(false);
+      onCompleted();
+      onClose();
+    } catch (err: any) {
+      pushStatus(err?.message || "Failed to sever uplink", "error");
+    } finally {
+      setIsSevering(false);
+    }
+  };
+
+  const isKeepersSandboxNode = Boolean(gameNode?.is_keepers_only);
+
+  return (
+    <>
+      <SidePanel
+        isOpen={isOpen && Boolean(gameNode)}
+        onClose={onClose}
+        title={
+          isKeepersSandboxNode
+            ? t("edit_db_node", "Edit Database Node")
+            : t("keeper_partner_spoke_gov_title", "Partner Spoke Control")
+        }
+        subtitle={gameNode?.name || gameNode?.schema_id || "SPOKE"}
+        icon={t("icon_dns", "dns")}
+        iconColorClass="text-[var(--accent)]"
+        widthClass="w-[92vw] md:w-[720px] lg:w-[760px]"
+        headerActions={
+          onOpenPartnerSpokes && gameNode ? (
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t("icon_open_in_new", "open_in_new")}
+                tooltip={t("open_partner_spokes", "Open Full Partner Spokes Console")}
+                onClick={() => {
+                  try {
+                    sessionStorage.setItem(
+                      "sanctuary_open_keeper_spoke_id",
+                      String(gameNode.id)
+                    );
+                  } catch {}
+                  onClose();
+                  onOpenPartnerSpokes();
+                }}
               />
-              {onOpenPartnerSpokes && !isKeepersOnly && (
-                <ActionButton
-                  variant="danger"
-                  icon={t("icon_link_off", "link_off")}
-                  label={t("keepers_sever_spoke_btn", "Spoke Sever (Cut the Cord)")}
-                  onClick={() => {
-                    onClose();
-                    onOpenPartnerSpokes();
+            </PanelHeaderGroup>
+          ) : undefined
+        }
+      >
+        {gameNode && (
+          <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+            <SidePanelHeroCard
+              icon={t("icon_dns", "dns")}
+              overline={gameNode.schema_id || t("partner_spoke", "Partner Spoke")}
+              title={gameNode.name || gameNode.schema_id}
+              description={gameNode.supabase_url || "--"}
+              badge={
+                isKeepersSandboxNode
+                  ? t("lex_studio_keepers_only_short", "Keepers Only")
+                  : currentStage === "staff_testing"
+                    ? t("launch_stage_staff_testing_short", "Pre-Launch Testing")
+                    : currentStage === "hidden"
+                      ? t("launch_stage_hidden_short", "Hidden / Unlisted")
+                      : t("launch_stage_live_short", "Live Public Spoke")
+              }
+              badgeIcon={
+                isKeepersSandboxNode
+                  ? t("icon_visibility_off", "visibility_off")
+                  : currentStage === "staff_testing"
+                    ? t("icon_science", "science")
+                    : currentStage === "hidden"
+                      ? t("icon_visibility_off", "visibility_off")
+                      : t("icon_public", "public")
+              }
+            />
+
+            <SidePanelFilterBar className="grid-cols-3 gap-2.5">
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_rocket_launch", "rocket_launch")}
+                label={t("spoke_ctrl_tab_gov_over", "Stage & Sever")}
+                number={t("keeper_partner_gov_short", "Governance")}
+                isActive={activeTab === "governance"}
+                onClick={() => setActiveTab("governance")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_checklist", "checklist")}
+                label={t("spoke_app_tab_checklist_over", "5-Stage Roadmap")}
+                number={t("spoke_ctrl_tab_checklist_short", "Checklist")}
+                isActive={activeTab === "checklist"}
+                onClick={() => setActiveTab("checklist")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_health_and_safety", "health_and_safety")}
+                label={t("spoke_ctrl_tab_health_over", "Read-Only Audit")}
+                number={t("spoke_ctrl_tab_health_short", "Health & Strikes")}
+                isActive={activeTab === "health"}
+                onClick={() => setActiveTab("health")}
+              />
+            </SidePanelFilterBar>
+
+            {activeTab === "checklist" && (() => {
+              const pApp = linkedApp?.metadata?.partner_application || {};
+              return (
+                <PartnerOnboardingChecklistCard
+                  ticket={linkedApp}
+                  linkedGame={gameNode}
+                  viewerRole="keeper"
+                  onTicketUpdated={(updated) => {
+                    setLinkedApp(updated);
+                    onCompleted();
                   }}
-                  className="!w-full !justify-center"
+                  onConnectExternalUserPreview={
+                    (pApp.supabase_url && pApp.supabase_anon_key) ||
+                    (/^https:\/\//i.test(String(gameNode.supabase_url || "")) &&
+                      gameNode.supabase_anon_key)
+                      ? () => {
+                          void mountApplyingSpokeExternalUserPreview({
+                            ticketId: linkedApp ? String(linkedApp.id) : undefined,
+                            gameTitle:
+                              pApp.approved_game_name ||
+                              pApp.game_title ||
+                              gameNode.name ||
+                              "Partner Spoke",
+                            schemaId:
+                              pApp.approved_schema_id || gameNode.schema_id || "SPOKE",
+                            supabaseUrl: String(
+                              pApp.supabase_url || gameNode.supabase_url
+                            ),
+                            supabaseAnonKey: String(
+                              pApp.supabase_anon_key || gameNode.supabase_anon_key
+                            ),
+                            uplinkBundle: pApp.uplink_bundle || undefined,
+                          });
+                        }
+                      : undefined
+                  }
                 />
-              )}
-              <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-[var(--border)]/40 w-full">
-                <ActionButton
-                  variant="glass"
-                  label={t("cancel", "Cancel")}
-                  onClick={onClose}
-                  disabled={isSaving}
+              );
+            })()}
+
+            {activeTab === "health" && (
+              <>
+                <SpokeDatabaseHealthCard
+                  gameId={String(gameNode.id)}
+                  supabaseUrl={gameNode.supabase_url}
+                  supabaseAnonKey={gameNode.supabase_anon_key}
+                  autoRunOnMount={/^https:\/\//i.test(String(gameNode.supabase_url || ""))}
+                  viewerMode={isKeepersSandboxNode ? "wayfinder" : "keeper"}
+                  onIssueGovernanceAction={
+                    !isKeepersSandboxNode
+                      ? (prefill) => {
+                          setInfractionPrefill(prefill);
+                          setInfractionsDrawerMode("record");
+                        }
+                      : undefined
+                  }
+                  onHealthResult={() => onCompleted()}
                 />
-                <ActionButton
-                  variant="primary"
-                  icon={t("icon_save", "save")}
-                  label={t("save", "Save")}
-                  disabled={isSaving}
-                  onClick={handleSaveNodeFlags}
-                />
-              </div>
+
+                <UniversalGroup
+                  title={t(
+                    "spoke_compliance_infractions_group",
+                    "Compliance Infractions & Violations"
+                  )}
+                  icon={t("icon_gavel", "gavel")}
+                >
+                  <div className="grid grid-cols-2 gap-2.5 w-full">
+                    <StatBox
+                      label={t("spoke_open_infractions_chip", "Open Infractions")}
+                      value={String(
+                        spokeInfractions.filter((inf) => inf.status !== "resolved").length
+                      )}
+                      icon={t("icon_error", "error")}
+                      iconColorClass={
+                        spokeInfractions.some((inf) => inf.status !== "resolved")
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--success)]"
+                      }
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                    <StatBox
+                      label={t("spoke_total_strikes_stat", "Recorded Strikes")}
+                      value={String(
+                        spokeInfractions.filter(
+                          (inf) => inf.severity === "strike" || inf.severity === "critical"
+                        ).length
+                      )}
+                      icon={t("icon_gpp_bad", "gpp_bad")}
+                      iconColorClass="text-[var(--warning)]"
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_add_alert", "add_alert")}
+                      label={t("spoke_infraction_new_btn", "Record Warning / Infraction")}
+                      className="w-full justify-center"
+                      onClick={() => {
+                        setInfractionPrefill(null);
+                        setInfractionsDrawerMode("record");
+                      }}
+                    />
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_open_in_new", "open_in_new")}
+                      label={t(
+                        "spoke_infractions_open_tab_btn",
+                        "Open Infractions Ledger"
+                      )}
+                      className="w-full justify-center"
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                  </div>
+                </UniversalGroup>
+              </>
+            )}
+
+            {activeTab === "governance" && (
+              <>
+                {isKeepersSandboxNode ? (
+                  <UniversalGroup
+                    title={t("routing_visibility", "Routing & Visibility")}
+                    icon={t("icon_alt_route", "alt_route")}
+                  >
+                    <div className="flex flex-col gap-3">
+                      <SidePanelPillToggle
+                        label={t("online", "Online")}
+                        checked={isActive}
+                        onChange={setIsActive}
+                      />
+                      <SidePanelPillToggle
+                        label={t(
+                          "keepers_only_spoke_toggle",
+                          "Keepers-Classified Spoke (Foundry Test Node)"
+                        )}
+                        checked={isKeepersOnly}
+                        onChange={setIsKeepersOnly}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                        {onOpenPartnerSpokes && (
+                          <ActionButton
+                            variant="glass"
+                            icon={t("icon_tune", "tune")}
+                            label={t("edit_db_node", "Edit Database Node")}
+                            onClick={() => {
+                              try {
+                                sessionStorage.setItem(
+                                  "sanctuary_open_keeper_spoke_id",
+                                  String(gameNode.id)
+                                );
+                              } catch {}
+                              onClose();
+                              onOpenPartnerSpokes();
+                            }}
+                          />
+                        )}
+                        <ActionButton
+                          variant="accent"
+                          icon={t("icon_save", "save")}
+                          label={t("save", "Save")}
+                          disabled={isSaving}
+                          onClick={handleSaveKeepersSandboxFlags}
+                          className="ml-auto"
+                        />
+                      </div>
+                    </div>
+                  </UniversalGroup>
+                ) : (
+                  <UniversalGroup
+                    title={t("spoke_launch_stage_group", "Community Launch Stage & Visibility")}
+                    icon={t("icon_rocket_launch", "rocket_launch")}
+                  >
+                    <div className="flex flex-col gap-2.5 w-full">
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                        {t(
+                          "keeper_partner_stage_desc",
+                          "Partner Spokes retain sovereign local administration. Keepers Core only adjusts Hub directory visibility or executes compliance severance."
+                        )}
+                      </p>
+                      <div role="radiogroup" className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {([
+                          {
+                            id: "live",
+                            label: t("launch_stage_live_short", "Live Public Spoke"),
+                            icon: t("icon_public", "public"),
+                            textClass: "text-[var(--success)]",
+                          },
+                          {
+                            id: "staff_testing",
+                            label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
+                            icon: t("icon_science", "science"),
+                            textClass: "text-[var(--warning)]",
+                          },
+                          {
+                            id: "hidden",
+                            label: t("launch_stage_hidden_short", "Hidden / Unlisted"),
+                            icon: t("icon_visibility_off", "visibility_off"),
+                            textClass: "text-[var(--danger)]",
+                          },
+                        ] as const).map((opt) => {
+                          const isSelected = pendingStage === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              disabled={updatingStage}
+                              onClick={() => setPendingStage(opt.id)}
+                              className={`rounded-xl p-3.5 border flex flex-col justify-between gap-2.5 text-left transition-all cursor-pointer disabled:opacity-50 min-h-[78px] ${
+                                isSelected
+                                  ? "glass-surface border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--text)]"
+                                  : "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-65 hover:opacity-95 text-[var(--subtext)]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 w-full">
+                                <span
+                                  className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                                    isSelected ? opt.textClass : "text-[var(--subtext)]"
+                                  }`}
+                                >
+                                  {opt.icon}
+                                </span>
+                                <span
+                                  className={`material-symbols-outlined !text-[17px] shrink-0 ${
+                                    isSelected
+                                      ? opt.textClass
+                                      : "text-[var(--subtext)] opacity-60"
+                                  }`}
+                                >
+                                  {isSelected
+                                    ? t("icon_check_circle", "check_circle")
+                                    : t("icon_radio_button_unchecked", "radio_button_unchecked")}
+                                </span>
+                              </div>
+                              <span className="text-xs font-black tracking-wide leading-snug">
+                                {opt.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        value={stageReason}
+                        onChange={(e) => setStageReason(e.target.value)}
+                        placeholder={t(
+                          "spoke_launch_stage_reason_ph",
+                          "Explain why visibility is changing (logged to Audit Trail)..."
+                        )}
+                        className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <ActionButton
+                        variant="accent"
+                        icon={t("icon_rocket_launch", "rocket_launch")}
+                        disabled={
+                          updatingStage ||
+                          pendingStage === currentStage ||
+                          stageReason.trim().length < 3
+                        }
+                        onClick={handleApplyPartnerStage}
+                        className="w-full justify-center !py-2.5"
+                      >
+                        {updatingStage
+                          ? t("loading", "Updating...")
+                          : t("spoke_launch_stage_apply_btn", "Apply Launch Stage")}
+                      </ActionButton>
+                    </div>
+                  </UniversalGroup>
+                )}
+
+                <UniversalGroup
+                  title={t("danger_zone", "Danger Zone")}
+                  icon={t("icon_warning", "warning")}
+                  headerColorClass="text-[var(--danger)]"
+                >
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_link_off", "link_off")}
+                    onClick={() => setIsSeverOpen(true)}
+                    className="w-full justify-center !py-3 !text-[var(--danger)]"
+                  >
+                    {t("keeper_open_sever_btn", "Open Spoke Sever (Cut the Cord)")}
+                  </ActionButton>
+                </UniversalGroup>
+              </>
+            )}
+          </div>
+        )}
+      </SidePanel>
+
+      <SidePanel
+        isOpen={isSeverOpen && Boolean(gameNode)}
+        onClose={() => {
+          setIsSeverOpen(false);
+          setConfirmSever(false);
+          setSeverConfirmText("");
+          setSeverReason("");
+        }}
+        title={t("wf_card_spoke_sever_title", "Spoke Sever (Cut the Cord)")}
+        subtitle={t("wf_badge_sovereign", "Bilateral Sovereignty")}
+        icon={t("icon_link_off", "link_off")}
+        iconColorClass="text-[var(--danger)]"
+        widthClass="w-[90vw] md:w-[680px]"
+        backdropZ="z-[100020]"
+        panelZ="z-[100021]"
+      >
+        <div className="flex flex-col gap-4 mt-2 pb-8">
+          <UniversalGroup
+            title={t("wf_cut_cord_title", "Cut the Cord (Sever Sanctuary Uplink)")}
+            icon={t("icon_link_off", "link_off")}
+            headerColorClass="text-[var(--danger)]"
+          >
+            <div className="flex flex-col gap-3.5 w-full">
+              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {t(
+                  "wf_sever_warning_desc",
+                  "Cutting the cord immediately deactivates the Spoke on the Sanctuary OS Hub, revokes all active Spoke Gateway Tokens, and permanently purges its sealed Vault credential from Keepers Core. 100% of the Spoke database tables remain intact in the community's own Supabase project."
+                )}
+              </p>
+              <input
+                type="text"
+                value={severReason}
+                onChange={(e) => setSeverReason(e.target.value)}
+                placeholder={t(
+                  "wf_cut_cord_reason_ph",
+                  "Optional reason for severing the uplink (logged to Audit Trail)..."
+                )}
+                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--danger)]"
+              />
+              <input
+                type="text"
+                value={severConfirmText}
+                onChange={(e) => {
+                  setSeverConfirmText(e.target.value);
+                  setConfirmSever(false);
+                }}
+                placeholder={t("wf_sever_type_confirm_ph", "CUT THE CORD")}
+                className="w-full glass-surface rounded-xl px-4 py-3 text-xs font-mono font-black uppercase tracking-wider text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--danger)]"
+              />
+              <ActionButton
+                variant="danger"
+                icon={t("icon_link_off", "link_off")}
+                onClick={handleExecuteSever}
+                disabled={isSevering || !isSeverPhraseValid}
+                className={`w-full justify-center !py-3.5 ${confirmSever ? "animate-pulse" : ""}`}
+              >
+                {!isSeverPhraseValid
+                  ? t("wf_sever_btn_locked", 'Type "CUT THE CORD" Above to Unlock')
+                  : confirmSever
+                    ? t(
+                        "wf_cut_cord_confirm_btn",
+                        "Confirm: Click Again to Permanently Sever Uplink"
+                      )
+                    : t("wf_cut_cord_btn", "Cut the Cord (Double-Click to Sever)")}
+              </ActionButton>
             </div>
           </UniversalGroup>
         </div>
+      </SidePanel>
+
+      {gameNode && (
+        <KeeperSpokeInfractionsSidePanel
+          isOpen={Boolean(infractionsDrawerMode)}
+          onClose={() => {
+            setInfractionsDrawerMode(null);
+            setInfractionPrefill(null);
+          }}
+          lockedSpoke={{
+            id: String(gameNode.id),
+            name: String(gameNode.name || gameNode.schema_id || "Spoke"),
+          }}
+          initialView={infractionsDrawerMode || "active"}
+          initialSeverity={infractionPrefill?.severity || "warning"}
+          prefillRecord={infractionPrefill}
+          onChanged={async () => {
+            await loadSpokeGovernanceTelemetry(String(gameNode.id));
+            onCompleted();
+          }}
+        />
       )}
-    </SidePanel>
+    </>
   );
 }

@@ -96,72 +96,6 @@ const WorkbenchFileCard = React.memo(
         baseTitle
       );
 
-    const actionsNode =
-      isTmpl && renamingFile !== file.path ? (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-1.5"
-        >
-          {deleteConfirmPath === file.path ? (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDeleteTemplate(file.path);
-                  setDeleteConfirmPath(null);
-                }}
-                className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)] flex items-center justify-center transition-all"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_check", "check")}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleteConfirmPath(null);
-                }}
-                className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_close", "close")}
-                </span>
-              </button>
-            </>
-          ) : (
-            <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRenamingFile(file.path);
-                  setRenameInput(baseTitle);
-                }}
-                className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--text)] opacity-80 hover:opacity-100 hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] hover:text-[var(--accent)] transition-all"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_edit", "edit")}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleteConfirmPath(file.path);
-                }}
-                className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--text)] opacity-80 hover:opacity-100 hover:border-[color-mix(in_srgb,var(--danger)_40%,transparent)] hover:text-[var(--danger)] transition-all"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_delete", "delete")}
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
-      ) : undefined;
-
     return (
       <UniversalCard
         layout="vertical"
@@ -249,7 +183,6 @@ const WorkbenchFileCard = React.memo(
             )}
           </div>
         }
-        actions={actionsNode}
         badges={
           <div className={VAULT_CHIP_CLASS}>
             <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
@@ -356,7 +289,7 @@ export const WorkbenchFileGrid = React.memo(
         )}
         <div
           ref={virtual.gridRef}
-          className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6"
+          className="sa-card-grid"
         >
           {renderLeadCard && onNewTemplate && (
             <LiquidGlassAlertCard

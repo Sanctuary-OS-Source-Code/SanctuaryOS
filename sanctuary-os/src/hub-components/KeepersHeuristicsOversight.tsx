@@ -836,7 +836,7 @@ export default function KeepersHeuristicsOversight() {
           title={t("comp_scanning", "Scanning...")}
         />
       ) : items.length > 0 || showLead ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        <div className="sa-card-grid animate-in fade-in slide-in-from-bottom-4 duration-500">
           {showLead && renderAddHeuristicLeadCard()}
           {items.map(renderCard)}
         </div>
@@ -854,7 +854,7 @@ export default function KeepersHeuristicsOversight() {
           title={t("malware_scanning_reports", "Scanning Threat Reports...")}
         />
       ) : groupedManifests.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        <div className="sa-card-grid">
           {groupedManifests.map(renderManifestCard)}
         </div>
       ) : (
@@ -1199,7 +1199,6 @@ export default function KeepersHeuristicsOversight() {
                     <UniversalCard
                       key={`${item.id}-${idx}`}
                       layout="vertical"
-                      headerStyle="inline"
                       onClick={() => {
                         setCopiedHash(false);
                         setSelectedItem(item);

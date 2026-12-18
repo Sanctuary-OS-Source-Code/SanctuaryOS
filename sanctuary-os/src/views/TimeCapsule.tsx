@@ -8,13 +8,13 @@ import {
   DashboardStatTile,
   HoverTabDrawer,
   VerticalTabButton,
-  ActionPill,
+    ActionPill,
   ActionButton,
-  HoverTooltip,
 } from "../shared";
 import { TimeCapsuleSidePanel } from "../side-panels/TimeCapsuleSidePanels";
 import {
   analyzeTimeCapsuleBackups,
+  normalizeCapsuleVersionKey,
   TimeCapsuleDefconShieldSidePanel,
   TimeCapsuleDuplicatesSidePanel,
 } from "../side-panels/TimeCapsuleOverviewDrawers";
@@ -46,6 +46,7 @@ export default function TimeCapsule({
   triggerPrePatchSnapshot,
   triggerFullEngineBackup,
   restoreGameBackup,
+  renameGameBackup,
   deleteBackup,
   backupList,
   getBackupSignature,
@@ -61,12 +62,8 @@ export default function TimeCapsule({
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
   const [isDuplicatesDrawerOpen, setIsDuplicatesDrawerOpen] = useState(false);
   const [isDefconDrawerOpen, setIsDefconDrawerOpen] = useState(false);
-  const [confirmRestoreBackup, setConfirmRestoreBackup] = useState<
-    string | null
-  >(null);
-  const [confirmDeleteBackup, setConfirmDeleteBackup] = useState<string | null>(
-    null
-  );
+  const [renamingBackup, setRenamingBackup] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState<string>("");
   const [confirmSealWorld, setConfirmSealWorld] = useState<boolean>(false);
   const [confirmSealEngine, setConfirmSealEngine] = useState<boolean>(false);
   const [confirmDualSeal, setConfirmDualSeal] = useState<boolean>(false);
@@ -381,6 +378,41 @@ export default function TimeCapsule({
     ]
   );
 
+  const handleRunSmartPrePatchSeal = useCallback(async () => {
+    setConfirmDualSeal(false);
+    const needWorld =
+      allWorldSorted.length === 0 ||
+      !diagnostics.liveWorldSealed ||
+      diagnostics.isWorldStale;
+    const needEngine =
+      Boolean(config?.live_path) &&
+      (allEngineSorted.length === 0 || !diagnostics.liveEngineSealed);
+
+    if (needWorld && triggerPrePatchSnapshot) {
+      await triggerPrePatchSnapshot(true);
+    }
+    if (needEngine && triggerFullEngineBackup) {
+      await triggerFullEngineBackup(true);
+    }
+    if (!needWorld && !needEngine) {
+      if (triggerPrePatchSnapshot) {
+        await triggerPrePatchSnapshot(true);
+      }
+      if (triggerFullEngineBackup) {
+        await triggerFullEngineBackup(true);
+      }
+    }
+  }, [
+    allWorldSorted.length,
+    allEngineSorted.length,
+    config?.live_path,
+    diagnostics.liveWorldSealed,
+    diagnostics.liveEngineSealed,
+    diagnostics.isWorldStale,
+    triggerPrePatchSnapshot,
+    triggerFullEngineBackup,
+  ]);
+
   const handleRunDualPrePatchSeal = useCallback(async () => {
     setConfirmDualSeal(false);
     if (triggerPrePatchSnapshot) {
@@ -390,6 +422,49 @@ export default function TimeCapsule({
       await triggerFullEngineBackup(true);
     }
   }, [triggerPrePatchSnapshot, triggerFullEngineBackup]);
+
+  const beginRenameSnapshot = useCallback(
+    (backupName: string, currentAlias: string) => {
+      setRenamingBackup(backupName);
+      setRenameDraft(currentAlias);
+    },
+    []
+  );
+
+  const commitRenameSnapshot = useCallback(
+    async (backupName: string) => {
+      if (!renameGameBackup) {
+        setRenamingBackup(null);
+        return;
+      }
+      const cleanedAlias = renameDraft
+        .trim()
+        .replace(/--+/g, "-")
+        .replace(/[<>:"/\\|?*]+/g, "")
+        .replace(/\s+/g, "_");
+      if (!cleanedAlias) {
+        setRenamingBackup(null);
+        return;
+      }
+      const archiveSuffixMatch = backupName.match(/(\.tar\.zst|\.tar|\.zst)$/i);
+      const archiveSuffix = archiveSuffixMatch ? archiveSuffixMatch[0] : "";
+      const baseWithoutExt = archiveSuffix
+        ? backupName.slice(0, -archiveSuffix.length)
+        : backupName;
+
+      let nextName = `${cleanedAlias}${archiveSuffix}`;
+      if (baseWithoutExt.includes("--")) {
+        const segments = baseWithoutExt.split("--");
+        const tail = segments.slice(1).join("--");
+        nextName = `${cleanedAlias}--${tail}${archiveSuffix}`;
+      }
+      setRenamingBackup(null);
+      if (nextName !== backupName) {
+        await renameGameBackup(backupName, nextName);
+      }
+    },
+    [renameDraft, renameGameBackup]
+  );
 
   const handleOpenInspector = useCallback((backupName: string) => {
     setSelectedBackupForInspection(backupName);
@@ -448,18 +523,18 @@ export default function TimeCapsule({
         }
         title={
           isEngine
-            ? t("btn_seal_engine", "Seal Engine Core")
+            ? t("tc_btn_seal_engine_cow", "Seal Engine Core")
             : t("btn_seal_state", "Seal World State")
         }
         description={
           isEngine
             ? t(
-                "tc_seal_engine_desc",
-                "Capture game installation binaries, delta patches, and base game data."
+                "tc_seal_engine_cow_desc",
+                "Seal an immutable Copy-on-Write Engine Core snapshot. Unchanged patch files deduplicate at 0 extra bytes, and any live game edit breaks the link so backups stay protected."
               )
             : t(
                 "tc_seal_world_desc",
-                "Capture save states, user assets, and configuration files using hardlink deduplication."
+                "Capture save states, user assets, and configuration files using Copy-on-Write deduplication."
               )
         }
         onClick={() => !isConfirming && setConfirming(true)}
@@ -467,8 +542,16 @@ export default function TimeCapsule({
           !isConfirming ? (
             <ActionButton
               variant="glass"
-              icon={t("icon_add_circle", "add_circle")}
-              label={t("create_new_snapshot", "Create New Snapshot")}
+              icon={
+                isEngine
+                  ? t("icon_link", "link")
+                  : t("icon_add_circle", "add_circle")
+              }
+              label={
+                isEngine
+                  ? t("tc_cta_index_current_patch", "Index Active Build")
+                  : t("create_new_snapshot", "Create New Snapshot")
+              }
               onClick={() => setConfirming(true)}
               className="w-full [&_span.material-symbols-outlined]:!text-[var(--warning)]"
             />
@@ -531,21 +614,31 @@ export default function TimeCapsule({
     const themeColor = isEngine
       ? "text-[var(--danger)]"
       : "text-[var(--accent)]";
-    const themeBorder = isEngine
-      ? "border-[color-mix(in_srgb,var(--danger)_38%,transparent)]"
-      : "border-[color-mix(in_srgb,var(--accent)_38%,transparent)]";
     const themeHoverBorder = isEngine
       ? "hover:border-[color-mix(in_srgb,var(--danger)_48%,transparent)]"
       : "hover:border-[color-mix(in_srgb,var(--accent)_48%,transparent)]";
 
     const versionLabel = sig?.version || backupName.replace(".tar.zst", "");
+    const normCardVer = normalizeCapsuleVersionKey(versionLabel);
+    const isActiveLiveEngineBuild =
+      isEngine &&
+      Boolean(diagnostics.normalizedLiveVersion) &&
+      normCardVer === diagnostics.normalizedLiveVersion;
     const isLatest = index === 0;
     const isBaselineSnapshot =
       backupName === (isEngine ? oldestEngineName : oldestWorldName);
     const isZeroDelta = !isBaselineSnapshot && sizeMb <= 0.00005;
     const showSeparateLogicalSize = !isBaselineSnapshot && logicalSizeMb > 0;
-    const isConfirmingRestore = confirmRestoreBackup === backupName;
-    const isConfirmingDelete = confirmDeleteBackup === backupName;
+    const isRenamingThis = renamingBackup === backupName;
+
+    const primaryRestoreLabel = isEngine
+      ? isActiveLiveEngineBuild
+        ? t("tc_btn_reverify_pointers", "Verify Pointers")
+        : t("tc_btn_swap_pointers", "Swap Pointers")
+      : t("btn_restore", "Restore");
+    const primaryRestoreIcon = isEngine
+      ? t("icon_swap_horiz", "swap_horiz")
+      : t("icon_restore", "restore");
 
     const formattedDate =
       sig?.timestamp && sig.timestamp !== "0"
@@ -561,15 +654,23 @@ export default function TimeCapsule({
         ? `${versionLabel} • ${formattedDate}`
         : versionLabel;
 
-    const bannerTopRight = isLatest
-      ? t("lineage_latest", "Latest")
-      : formattedDate || t("verified", "Verified");
+    const bannerTopRight = isActiveLiveEngineBuild
+      ? t("tc_badge_active_build", "Active Build")
+      : isLatest
+        ? t("lineage_latest", "Latest")
+        : formattedDate || t("verified", "Verified");
 
-    const bannerBottom = isBaselineSnapshot
-      ? t("tc_cow_baseline_status", "Copy-on-Write • Baseline")
-      : isZeroDelta
-        ? t("tc_cow_dedup_status", "Copy-on-Write • 0 MB Delta")
-        : `${t("tc_badge_delta", "Delta")}: ${formatSizeMb(sizeMb)} / ${formatSizeMb(logicalSizeMb || sizeMb)}`;
+    const bannerBottom = isEngine
+      ? isBaselineSnapshot
+        ? t("tc_pointer_baseline_status", "Pointer Index • Baseline")
+        : isZeroDelta
+          ? t("tc_pointer_identical_status", "Pointer Index • 0 MB Delta")
+          : `${t("tc_badge_patch_delta", "Patch Delta")}: ${formatSizeMb(sizeMb)} / ${formatSizeMb(logicalSizeMb || sizeMb)}`
+      : isBaselineSnapshot
+        ? t("tc_cow_baseline_status", "Copy-on-Write • Baseline")
+        : isZeroDelta
+          ? t("tc_cow_dedup_status", "Copy-on-Write • 0 MB Delta")
+          : `${t("tc_badge_delta", "Delta")}: ${formatSizeMb(sizeMb)} / ${formatSizeMb(logicalSizeMb || sizeMb)}`;
 
     return (
       <UniversalCard
@@ -586,12 +687,16 @@ export default function TimeCapsule({
           openSanctuaryContextMenu(e, {
             title: cardTitle,
             subtitle: cardSubtitle,
-            statusLabel: isZeroDelta
-              ? t("tc_delta_filter_dedup", "Hardlinked")
-              : formatSizeMb(sizeMb),
-            statusColorClass: isEngine
-              ? "text-[var(--danger)]"
-              : "text-[var(--accent)]",
+            statusLabel: isActiveLiveEngineBuild
+              ? t("tc_badge_active_build", "Active Build")
+              : isZeroDelta
+                ? t("tc_delta_filter_dedup", "Hardlinked")
+                : formatSizeMb(sizeMb),
+            statusColorClass: isActiveLiveEngineBuild
+              ? "text-[var(--success)]"
+              : isEngine
+                ? "text-[var(--danger)]"
+                : "text-[var(--accent)]",
             icon,
             iconColorClass: isEngine
               ? "text-[var(--danger)]"
@@ -603,10 +708,24 @@ export default function TimeCapsule({
                 icon: t("icon_open_in_new", "open_in_new"),
                 onClick: () => handleOpenInspector(backupName),
               },
+              ...(renameGameBackup
+                ? [
+                    {
+                      id: "rename",
+                      label: t("edit", "Edit"),
+                      icon: t("icon_edit", "edit"),
+                      onClick: () =>
+                        beginRenameSnapshot(
+                          backupName,
+                          isDefaultAlias ? "" : rawAlias
+                        ),
+                    },
+                  ]
+                : []),
               {
                 id: "restore",
-                label: t("btn_restore", "Restore"),
-                icon: t("icon_restore", "restore"),
+                label: primaryRestoreLabel,
+                icon: primaryRestoreIcon,
                 variant: "success",
                 onClick: () => {
                   useModalStore
@@ -630,26 +749,32 @@ export default function TimeCapsule({
         }}
         className={themeHoverBorder}
         imageOverlay={
-          isLatest || isBaselineSnapshot ? (
+          isActiveLiveEngineBuild || isLatest || isBaselineSnapshot ? (
             <div className="absolute top-3 left-3 flex items-center gap-1.5 z-30 pointer-events-none">
               <span className={VAULT_CHIP_CLASS}>
                 <span
                   className={`material-symbols-outlined !text-[12px] ${
-                    isLatest ? "text-[var(--success)]" : "text-[var(--accent)]"
+                    isActiveLiveEngineBuild || isLatest
+                      ? "text-[var(--success)]"
+                      : "text-[var(--accent)]"
                   }`}
                 >
-                  {isLatest
+                  {isActiveLiveEngineBuild || isLatest
                     ? t("icon_check_circle", "check_circle")
                     : t("icon_anchor", "anchor")}
                 </span>
                 <span
                   className={
-                    isLatest ? "text-[var(--success)]" : "text-[var(--accent)]"
+                    isActiveLiveEngineBuild || isLatest
+                      ? "text-[var(--success)]"
+                      : "text-[var(--accent)]"
                   }
                 >
-                  {isLatest
-                    ? t("lineage_latest", "Latest")
-                    : t("tc_delta_badge_baseline", "Baseline")}
+                  {isActiveLiveEngineBuild
+                    ? t("tc_badge_active_build", "Active Build")
+                    : isLatest
+                      ? t("lineage_latest", "Latest")
+                      : t("tc_delta_badge_baseline", "Baseline")}
                 </span>
               </span>
             </div>
@@ -660,16 +785,18 @@ export default function TimeCapsule({
             <div className={VAULT_CHIP_CLASS}>
               <span
                 className={`material-symbols-outlined !text-[12px] ${
-                  isZeroDelta ? "text-[var(--subtext)]" : themeColor
+                  isEngine || isZeroDelta ? "text-[var(--success)]" : themeColor
                 }`}
               >
-                {isZeroDelta
+                {isEngine || isZeroDelta
                   ? t("icon_link", "link")
                   : t("icon_hard_drive", "hard_drive")}
               </span>
               <span>
                 {isBaselineSnapshot
-                  ? `${t("tc_delta_badge_baseline", "Baseline")}: ${formatSizeMb(logicalSizeMb || sizeMb)}`
+                  ? isEngine
+                    ? `${t("tc_badge_pointers", "Pointers")}: ${formatSizeMb(logicalSizeMb || sizeMb)}`
+                    : `${t("tc_delta_badge_baseline", "Baseline")}: ${formatSizeMb(logicalSizeMb || sizeMb)}`
                   : isZeroDelta
                     ? t("tc_delta_filter_dedup", "Hardlinked")
                     : `${t("tc_badge_delta", "Delta")}: ${formatSizeMb(sizeMb)}`}
@@ -688,106 +815,67 @@ export default function TimeCapsule({
           </>
         }
         footer={
-          <div
-            className="flex items-center justify-between gap-2 w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {isConfirmingRestore ? (
-              <div className="grid grid-cols-2 gap-2 w-full">
+          <div className="flex items-center justify-between gap-2 w-full">
+            {isRenamingThis ? (
+              <div
+                className="flex items-center gap-1.5 w-full"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  placeholder={versionLabel}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      void commitRenameSnapshot(backupName);
+                    } else if (e.key === "Escape") {
+                      setRenamingBackup(null);
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[11px] font-bold text-[var(--text)] bg-transparent outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setConfirmRestoreBackup(null);
-                    useModalStore
-                      .getState()
-                      .setRestoreType(isEngine ? "engine" : "world");
-                    if (restoreGameBackup) restoreGameBackup(backupName);
-                  }}
-                  className={`w-full h-8 rounded-xl glass-surface border ${themeBorder} ${themeColor} hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[10px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer`}
+                  onClick={() => void commitRenameSnapshot(backupName)}
+                  className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--success)_45%,transparent)] text-[var(--success)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <span className="material-symbols-outlined !text-[14px]">
                     {t("icon_check", "check")}
                   </span>
-                  <span>{t("confirm", "Confirm")}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmRestoreBackup(null)}
-                  className="w-full h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[10px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  onClick={() => setRenamingBackup(null)}
+                  className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <span className="material-symbols-outlined !text-[14px]">
                     {t("icon_close", "close")}
                   </span>
-                  <span>{t("btn_cancel", "Cancel")}</span>
-                </button>
-              </div>
-            ) : isConfirmingDelete ? (
-              <div className="grid grid-cols-2 gap-2 w-full">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmDeleteBackup(null);
-                    handleDeleteBackupAndScanOrphans(backupName);
-                  }}
-                  className="w-full h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] text-[10px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[14px]">
-                    {t("icon_check", "check")}
-                  </span>
-                  <span>{t("confirm", "Confirm")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteBackup(null)}
-                  className="w-full h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[10px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[14px]">
-                    {t("icon_close", "close")}
-                  </span>
-                  <span>{t("btn_cancel", "Cancel")}</span>
                 </button>
               </div>
             ) : (
               <>
-                <span className="text-[10px] font-bold text-[var(--subtext)] opacity-70 truncate flex items-center gap-1">
+                <span className="text-[10px] font-bold text-[var(--subtext)] opacity-75 truncate flex items-center gap-1.5 min-w-0">
                   {formattedDate ? (
                     <>
-                      <span className="material-symbols-outlined !text-[12px]">
+                      <span className="material-symbols-outlined !text-[12px] shrink-0">
                         {t("icon_schedule", "schedule")}
                       </span>
-                      <span>{formattedDate}</span>
+                      <span className="truncate">{formattedDate}</span>
                     </>
                   ) : (
-                    t("tc_card_inspect_cta", "Inspect Snapshot")
+                    <span className="truncate">{categoryLabel}</span>
                   )}
                 </span>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRestoreBackup(backupName)}
-                    className={`px-3 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:${themeBorder} text-[var(--text)] hover:${themeColor} text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1.5 transition-all cursor-pointer`}
-                  >
-                    <span className="material-symbols-outlined !text-[14px]">
-                      {t("icon_restore", "restore")}
-                    </span>
-                    {t("btn_restore", "Restore")}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteBackup(backupName)}
-                    className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center transition-all relative cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined !text-[15px]">
-                      {t("icon_delete", "delete")}
-                    </span>
-                    <HoverTooltip
-                      title={t("btn_delete", "{Delete}")}
-                      variant="danger"
-                    />
-                  </button>
-                </div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                  <span>{t("inspect", "Inspect")}</span>
+                  <span className="material-symbols-outlined !text-[14px]">
+                    {t("icon_arrow_forward", "arrow_forward")}
+                  </span>
+                </span>
               </>
             )}
           </div>
@@ -798,50 +886,94 @@ export default function TimeCapsule({
 
   // Build Needs Attention items for Overview
   const needsAttentionCards: React.ReactNode[] = [];
+  const currentPatchAlreadyFullyIndexed =
+    diagnostics.liveWorldSealed &&
+    !diagnostics.isWorldStale &&
+    (!config?.live_path || diagnostics.liveEngineSealed);
+
   if (isDefconActive || hasPendingStorefrontUpdate) {
-    needsAttentionCards.push(
-      <LiquidGlassAlertCard
-        key="tc-attn-defcon"
-        isAlertCard={true}
-        tintedBorder={true}
-        icon={t("icon_crisis_alert", "crisis_alert")}
-        accentVar="var(--danger)"
-        iconColorClass="text-[var(--danger)]"
-        badgeIcon={t("icon_shield", "shield")}
-        badgeLabel={
-          hasPendingStorefrontUpdate
-            ? t("tc_badge_update_staged", "Update Staged")
-            : `${t("tc_defcon_level_prefix", "DEFCON")} ${defconLevel || 1}`
-        }
-        overline={t("tc_defcon_hero_overline", "Pre-Patch Emergency Protocol")}
-        title={
-          hasPendingStorefrontUpdate
-            ? t("tc_attn_pending_update_title", "Storefront Game Patch Staged on Disk")
-            : t("tc_attn_defcon_active_title", "DEFCON Patch Lockdown Active")
-        }
-        description={
-          hasPendingStorefrontUpdate
-            ? atRiskFilesCount > 0
+    if (currentPatchAlreadyFullyIndexed) {
+      needsAttentionCards.push(
+        <LiquidGlassAlertCard
+          key="tc-attn-defcon"
+          isAlertCard={true}
+          tintedBorder={true}
+          icon={t("icon_verified_user", "verified_user")}
+          accentVar="var(--success)"
+          iconColorClass="text-[var(--success)]"
+          badgeIcon={t("icon_check_circle", "check_circle")}
+          badgeLabel={t("tc_badge_patch_ready", "Pre-Patch Ready")}
+          overline={t("tc_defcon_hero_overline", "Pre-Patch Emergency Protocol")}
+          title={t(
+            "tc_attn_defcon_ready_title",
+            "Current Patch {0} Already Indexed — Let Launcher Update"
+          ).replace(
+            "{0}",
+            diagnostics.cleanLiveVersion || t("active", "Active")
+          )}
+          description={t(
+            "tc_attn_defcon_ready_desc",
+            "Your current build is already indexed in {Backups}—no redundant backup needed. Let your game launcher install the incoming update normally, then index the new version once it lands so you can swap pointers anytime without redownloading."
+          )}
+          actionLabel={t("tc_qa_defcon_title", "DEFCON Patch Shield")}
+          actionIcon={t("icon_shield", "shield")}
+          actionVariant="glass"
+          onAction={() => setIsDefconDrawerOpen(true)}
+          onClick={() => setIsDefconDrawerOpen(true)}
+        />
+      );
+    } else {
+      const onlyWorldMissing =
+        diagnostics.liveEngineSealed &&
+        (!diagnostics.liveWorldSealed || diagnostics.isWorldStale);
+      needsAttentionCards.push(
+        <LiquidGlassAlertCard
+          key="tc-attn-defcon"
+          isAlertCard={true}
+          tintedBorder={true}
+          icon={t("icon_crisis_alert", "crisis_alert")}
+          accentVar="var(--danger)"
+          iconColorClass="text-[var(--danger)]"
+          badgeIcon={t("icon_shield", "shield")}
+          badgeLabel={
+            hasPendingStorefrontUpdate
+              ? t("tc_badge_update_staged", "Update Staged")
+              : `${t("tc_defcon_level_prefix", "DEFCON")} ${defconLevel || 1}`
+          }
+          overline={t("tc_defcon_hero_overline", "Pre-Patch Emergency Protocol")}
+          title={
+            hasPendingStorefrontUpdate
+              ? t("tc_attn_pending_update_title", "Storefront Game Patch Staged on Disk")
+              : t("tc_attn_defcon_active_title", "DEFCON Patch Alarm — Index Current Build")
+          }
+          description={
+            onlyWorldMissing
               ? t(
-                  "tc_defcon_pending_at_risk_desc",
-                  "An incoming storefront update was detected on disk before launch, and {0} deployed {mod} routes sit in its overwrite path. Seal your rig before launching!"
-                ).replace("{0}", String(atRiskFilesCount))
-              : t(
-                  "tc_defcon_pending_clean_desc",
-                  "An incoming storefront update is staged on disk. Capture a pre-update snapshot now so you can roll back cleanly if {mods} break."
-                )
-            : t(
-                "tc_attn_defcon_active_desc",
-                "A game patch alert is active on this workspace. Capture a fresh World State and Engine Core snapshot before launching or updating."
-              )
-        }
-        actionLabel={t("tc_btn_emergency_seal_rig", "Emergency Seal Rig")}
-        actionIcon={t("icon_bolt", "bolt")}
-        actionVariant="danger"
-        onAction={() => void handleRunDualPrePatchSeal()}
-        onClick={() => setIsDefconDrawerOpen(true)}
-      />
-    );
+                  "tc_attn_defcon_world_only_desc",
+                  "Engine Core {0} is already indexed. Seal your latest World State save progress (<1s), then let your game launcher install the update normally."
+                ).replace("{0}", diagnostics.cleanLiveVersion || "")
+              : hasPendingStorefrontUpdate && atRiskFilesCount > 0
+                ? t(
+                    "tc_defcon_pending_at_risk_desc",
+                    "An incoming storefront update is staged on disk ({0} deployed {mod} routes in path). Index your current patch pointers now (~9s), then let your launcher update normally."
+                  ).replace("{0}", String(atRiskFilesCount))
+                : t(
+                    "tc_attn_defcon_active_desc",
+                    "Index your current build pointers now (~9s, zero data copying), then let your game launcher update normally—don't fight the launcher. Once the update lands, index the new version to swap pointers anytime."
+                  )
+          }
+          actionLabel={
+            onlyWorldMissing
+              ? t("btn_seal_state", "Seal World State")
+              : t("tc_btn_index_current_rig", "Index Current Build")
+          }
+          actionIcon={t("icon_bolt", "bolt")}
+          actionVariant="danger"
+          onAction={() => void handleRunSmartPrePatchSeal()}
+          onClick={() => setIsDefconDrawerOpen(true)}
+        />
+      );
+    }
   }
 
   const worldNeedsSeal =
@@ -921,51 +1053,60 @@ export default function TimeCapsule({
         !diagnostics.liveEngineSealed));
 
   if (engineNeedsSeal) {
+    const hasPreviousIndexedBuild =
+      allEngineSorted.length > 0 && Boolean(diagnostics.previousEngineVersion);
     needsAttentionCards.push(
       <LiquidGlassAlertCard
         key="tc-attn-engine-parity"
         isAlertCard={true}
         tintedBorder={true}
-        icon={t("icon_settings", "settings")}
+        icon={
+          hasPreviousIndexedBuild
+            ? t("icon_swap_horiz", "swap_horiz")
+            : t("icon_settings", "settings")
+        }
         accentVar="var(--warning)"
         iconColorClass="text-[var(--warning)]"
-        badgeIcon={t("icon_terminal", "terminal")}
+        badgeIcon={t("icon_link", "link")}
         badgeLabel={
           allEngineSorted.length === 0
             ? t("tc_badge_no_world_seal", "Unsealed")
-            : diagnostics.cleanLiveVersion || t("tc_parity_unsealed_short", "Build Drift")
+            : diagnostics.cleanLiveVersion ||
+              t("tc_parity_unsealed_short", "New Patch")
         }
         overline={t("engine_full", "Engine Core")}
         title={
           allEngineSorted.length === 0
-            ? t("tc_attn_no_engine_title", "No Engine Core Baseline Sealed")
+            ? t("tc_attn_no_engine_title", "No Engine Core Baseline Indexed")
             : t(
-                "tc_attn_engine_version_gap_title",
-                "Engine Core Unsealed for {0}"
+                "tc_attn_new_patch_landed_title",
+                "New Patch {0} Landed — Index Before Swapping"
               ).replace("{0}", diagnostics.cleanLiveVersion)
         }
         description={
           allEngineSorted.length === 0
             ? t(
-                "tc_attn_no_engine_desc",
-                "Seal your installation binaries so you can roll back immediately if an unwanted patch breaks core script {mods}."
+                "tc_attn_no_engine_pointer_desc",
+                "Your game files are already on this PC. Index their OS hardlink pointers (~9s, 0 extra bytes copied) so you can swap between game patches instantly without redownloading."
               )
             : t(
-                "tc_attn_engine_version_gap_desc",
-                "Latest Engine Core archive is {0} ({1}). Seal live build {2} via Copy-on-Write hardlinks so only changed patch bytes use disk space."
+                "tc_attn_new_patch_landed_desc",
+                "Patch {0} is already on your PC. Index its delta pointers now (~9s, zero data copying) so you never have to redownload this update—then swap pointers back to {1} anytime while {mods} catch up."
               )
-                .replace(
-                  "{0}",
-                  diagnostics.latestEngineVersion || t("engine_full", "Engine Core")
-                )
+                .replace("{0}", diagnostics.cleanLiveVersion)
                 .replace(
                   "{1}",
-                  diagnostics.latestEngineDate || t("unknown", "Earlier")
+                  diagnostics.previousEngineVersion ||
+                    diagnostics.latestEngineVersion ||
+                    t("engine_full", "Engine Core")
                 )
-                .replace("{2}", diagnostics.cleanLiveVersion)
         }
-        actionLabel={t("btn_seal_engine", "Seal Engine Core")}
-        actionIcon={t("icon_add_circle", "add_circle")}
+        actionLabel={
+          allEngineSorted.length === 0
+            ? t("tc_btn_index_engine_pointers", "Index Engine Pointers")
+            : t("tc_btn_index_new_patch", "Index New Patch")
+        }
+        actionIcon={t("icon_link", "link")}
         actionVariant="warning"
         onAction={() => triggerFullEngineBackup && triggerFullEngineBackup()}
       />
@@ -1272,10 +1413,10 @@ export default function TimeCapsule({
                   title={t("recent_engine_cores", "Recent Engine Cores")}
                   subtitle={
                     diagnostics.latestEngineDate
-                      ? `${t("tc_last_sealed_prefix", "Last Sealed")}: ${diagnostics.latestEngineDate} (${diagnostics.latestEngineVersion || formatAgeBadge(diagnostics.latestEngineAgeDays)})`
+                      ? `${t("tc_last_indexed_prefix", "Last Indexed")}: ${diagnostics.latestEngineDate} (${diagnostics.latestEngineVersion || formatAgeBadge(diagnostics.latestEngineAgeDays)})`
                       : t(
-                          "tc_engine_section_sub",
-                          "Copy-on-Write deduplicated game installation binaries and pre-patch rollbacks."
+                          "tc_engine_pointer_section_sub",
+                          "Zero-copy OS hardlink pointer indexes for instant game version swaps without redownloading patches."
                         )
                   }
                   onJump={() => setActiveTab("ENGINE")}
@@ -1498,7 +1639,7 @@ export default function TimeCapsule({
               "tc_world_section_sub",
               "Save progressions, user assets, and configuration checkpoints."
             )}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full"
+            gridClassName="sa-card-grid w-full"
           >
             {renderSealCard(false)}
             {worldBackups.map((b: any, idx: number) =>
@@ -1513,10 +1654,10 @@ export default function TimeCapsule({
             iconColorClass="text-[var(--danger)]"
             title={t("engine_full", "Engine Core")}
             subtitle={t(
-              "tc_engine_section_sub",
-              "Copy-on-Write deduplicated game installation binaries and pre-patch rollbacks."
+              "tc_engine_cow_section_sub",
+              "Immutable Copy-on-Write Engine Core snapshots with 0-byte unchanged file deduplication for clean game version rollbacks without redownloading patches."
             )}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full"
+            gridClassName="sa-card-grid w-full"
           >
             {renderSealCard(true)}
             {engineBackups.map((b: any, idx: number) =>
@@ -1535,6 +1676,19 @@ export default function TimeCapsule({
         onRestoreBackup={(name: string, isEng: boolean) => {
           useModalStore.getState().setRestoreType(isEng ? "engine" : "world");
           if (restoreGameBackup) restoreGameBackup(name);
+        }}
+        onRenameBackup={
+          renameGameBackup
+            ? async (oldName: string, nextName: string) => {
+                await renameGameBackup(oldName, nextName);
+                setSelectedBackupForInspection(nextName);
+              }
+            : undefined
+        }
+        onDeleteBackup={(name: string) => {
+          setIsSidePanelOpen(false);
+          setSelectedBackupForInspection(null);
+          handleDeleteBackupAndScanOrphans(name);
         }}
       />
 
@@ -1559,7 +1713,7 @@ export default function TimeCapsule({
         diagnostics={diagnostics}
         isDefconActive={isDefconActive}
         defconLevel={Number(defconLevel || 5)}
-        onRunDualSeal={() => void handleRunDualPrePatchSeal()}
+        onRunDualSeal={() => void handleRunSmartPrePatchSeal()}
       />
     </div>
   );

@@ -114,16 +114,16 @@ export function buildPhaseRoadmapSchema(
       {
         id: "phase_14",
         icon: t("icon_science", "science"),
-        overline: g("PHASE 14 (V0.6.0-DEV.15) • NOVEMBER 2026 — ACTIVE ERA"),
+        overline: g("PHASE 14 (V0.6.0-DEV.20) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA"),
         badge: g("ACTIVE PHASE"),
         title: g(
-          "Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive"
+          "Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive"
         ),
         footerMeta: g(
-          "Creator Airlock • Quartermaster • Zero-Copy Exodus • Rosetta Protocol • Save Doctor • 27 Presets • Differential VFS"
+          "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets"
         ),
         desc: g(
-          "Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, The Quartermaster guided package wizard, Zero-Copy Exodus MO2/Vortex migration, The Rosetta Protocol modlist translation + lockfile hydration, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (7,300+ strings), Crash Autopsy, Conflict Radar 2.0 (multi-engine binary TOCs + LOOT), Differential Rayon VFS, Million-Citizen Cloud Scale, and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0."
+          "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0."
         ),
         status: "active",
         subCards: [
@@ -213,9 +213,9 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_14_m10",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Code-Switch (7,400+ Keys)"),
+            title: g("Code-Switch (10,000+ Keys)"),
             desc: g(
-              "Lexicon Engine V2 with automated 7,400+-key Standard English extraction (7,409 keys), Sparse Delta Override packs, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking."
+              "Lexicon Engine V2 with automated 10,000+-key Standard English extraction (10,060+ keys), Sparse Delta Override packs, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking."
             ),
             pending: false,
           },
@@ -368,7 +368,7 @@ export function buildPhaseRoadmapSchema(
             icon: t("icon_check_circle", "check_circle"),
             title: g("Edge Direct Push"),
             desc: g(
-              "1-click OS Auto-Push for .sanctuary.manifest.json and multi-mod catalog.json files to GitHub, Gist, GitLab/Codeberg, Neocities, WebDAV, and Local Folders with automatic previous_hashes lineage rollover."
+              "1-click OS Auto-Push for .sanctuary.manifest.json and multi-mod .sanctuary.catalog.json files to GitHub, Gist, GitLab/Codeberg, Neocities, WebDAV, and Local Folders with automatic previous_hashes lineage rollover."
             ),
             pending: false,
           },
@@ -1050,7 +1050,7 @@ export function buildPhaseRoadmapSchema(
       _schemaVersion: CURRENT_DIRECTIVE_SCHEMA_VERSION,
       title: g("Engineering Phase Roadmap (Phase 16 → Phase 1)"),
       summary: g(
-        "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.15 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1."
+        "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.20 Sovereign Creator Toolchain, Deterministic Conflict Radar, CoW Time Capsule & Zero-PII Scale Architecture), down to Phase 1."
       ),
       tabs: [
         {

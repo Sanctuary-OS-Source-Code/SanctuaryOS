@@ -4,6 +4,10 @@ import { scrubLogUserData } from '../../utils/logScrubber';
 import packageJson from '../../../package.json';
 import { isClientOnDevBuildStream } from '../../utils/supporterManager';
 import {
+  submitValidatedPartnerSpokeApplication,
+  validateApplyingSpokeDatabase,
+} from '../../utils/spokeHealthClient';
+import {
   BLINDED_EMAIL_REGEX,
   collectAllLegalTargetIdentifiers,
   DEFAULT_LEGAL_COMPLIANCE_DRAFT,
@@ -73,6 +77,13 @@ export function useWebLandingSubmissionFlows({
   setPartnerSupabaseUrl,
   partnerSupabaseAnonKey = '',
   setPartnerSupabaseAnonKey,
+  partnerValidationReport,
+  setPartnerValidationReport,
+  setIsValidatingPartnerDb,
+  setPartnerValidationError,
+  isPartnerSandboxSimulation = false,
+  setIsPartnerSandboxSimulation,
+  setDirectConnectTicket,
   setPartnerVision,
   partnerVision,
   setActivePartnerStep,
@@ -177,6 +188,9 @@ export function useWebLandingSubmissionFlows({
     setPartnerCommunityUrl('');
     setPartnerSupabaseUrl?.('');
     setPartnerSupabaseAnonKey?.('');
+    setPartnerValidationReport?.(null);
+    setPartnerValidationError?.(null);
+    setIsPartnerSandboxSimulation?.(false);
     setPartnerVision('');
     setActivePartnerStep(0);
     setMaxPartnerStep(0);
@@ -268,7 +282,10 @@ export function useWebLandingSubmissionFlows({
   };
 
   const handleSubmitDirectContact = async () => {
-    if (contactChannel === 'Direct Contact - Legal & Compliance') {
+    if (
+      contactChannel === 'Direct Contact - Legal & Compliance' &&
+      legalDraft?.subType !== 'privacy_general'
+    ) {
       const rawSessionEmail = String(session?.user?.email || '');
       const unblinded = !BLINDED_EMAIL_REGEX.test(rawSessionEmail)
         ? rawSessionEmail
@@ -392,8 +409,12 @@ export function useWebLandingSubmissionFlows({
       return;
     }
 
-    const replyContact = contactReplyTo.trim() || session?.user?.email || '';
-    if (!replyContact || !contactSubject.trim() || !contactBody.trim()) {
+    const rawReplyContact = contactReplyTo.trim();
+    const replyContact =
+      rawReplyContact && !/@blind\.sanctuaryos\.(net|local)$/i.test(rawReplyContact)
+        ? rawReplyContact
+        : '';
+    if (!contactSubject.trim() || !contactBody.trim()) {
       pushToast(
         t('fill_required_fields', 'Please fill all required fields'),
         'warning'
@@ -407,33 +428,83 @@ export function useWebLandingSubmissionFlows({
           ? session.user.id
           : null;
       const ticketId = crypto.randomUUID();
+
+      // Mint a 128-bit Zero-PII Anonymous Ticket Claim Code (`SNCTK-XXXX-XXXX-XXXX-XXXX`)
+      // Only its SHA-256 hash is stored on the server so inquiries work with zero email or Discord PII.
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const rnd = new Uint8Array(16);
+      crypto.getRandomValues(rnd);
+      const groups: string[] = [];
+      for (let g = 0; g < 4; g++) {
+        let seg = '';
+        for (let j = 0; j < 4; j++) {
+          seg += alphabet[rnd[g * 4 + j] % alphabet.length];
+        }
+        groups.push(seg);
+      }
+      const rawClaimCode = `SNCTK-${groups.join('-')}`;
+      const normClaim = rawClaimCode.replace(/[^A-Z0-9]/g, '');
+      const claimDigest = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(`sanctuary-ticket-claim-v1:${normClaim}`)
+      );
+      const claimCodeHash = Array.from(new Uint8Array(claimDigest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+
+      const cleanBody = scrubLogUserData(contactBody.trim());
+      const cleanSubj = scrubLogUserData(contactSubject.trim());
+
       const { error } = await supabaseAuth.from('keeper_tickets').insert({
         id: ticketId,
         author_id: uid,
         ticket_type: contactChannel,
-        title: `[${contactChannel.replace('Direct Contact - ', 'Contact • ')}] ${contactSubject.trim()}`,
-        description: `${contactBody.trim()}\n\n---\nReply Contact: ${replyContact}`,
+        title: `[${contactChannel.replace('Direct Contact - ', 'Contact • ')}] ${cleanSubj}`,
+        description: replyContact
+          ? `${cleanBody}\n\n---\nReply Contact: ${replyContact}`
+          : cleanBody,
         status: 'NEW',
         metadata: {
           support_domain: 'platform',
           contact_meta: {
             channel: contactChannel,
-            reply_contact: replyContact,
+            ...(replyContact ? { reply_contact: replyContact } : {}),
+            claim_code_hash: claimCodeHash,
+            zero_pii_claim_enabled: true,
             human_review_guaranteed: true,
           },
         },
       });
       if (error) throw error;
-      void supabaseAuth.functions
-        .invoke('keeper-email-dispatch', {
-          body: { mode: 'ticket_ack', ticket_id: ticketId },
-        })
-        .catch(() => {});
+
+      try {
+        const savedRaw = localStorage.getItem('sanctuary_saved_claim_codes_v1');
+        const savedList = savedRaw ? JSON.parse(savedRaw) : [];
+        const nextSaved = [
+          {
+            ticket_id: ticketId,
+            claim_code: rawClaimCode,
+            title: cleanSubj,
+            created_at: new Date().toISOString(),
+          },
+          ...(Array.isArray(savedList) ? savedList : []).slice(0, 19),
+        ];
+        localStorage.setItem('sanctuary_saved_claim_codes_v1', JSON.stringify(nextSaved));
+        navigator.clipboard?.writeText(rawClaimCode).catch(() => {});
+      } catch {}
+
+      if (replyContact) {
+        void supabaseAuth.functions
+          .invoke('keeper-email-dispatch', {
+            body: { mode: 'ticket_ack', ticket_id: ticketId },
+          })
+          .catch(() => {});
+      }
       pushToast(
-        t(
-          'landing_contact_toast_success',
-          'Direct inquiry dispatched to the Keepers human review queue.'
-        ),
+        `${t(
+          'landing_contact_claim_code_toast',
+          'Inquiry dispatched! Zero-PII Claim Code copied to clipboard:'
+        )} ${rawClaimCode}`,
         'success'
       );
       setContactSubject('');
@@ -454,10 +525,103 @@ export function useWebLandingSubmissionFlows({
     }
   };
 
-  const handleSubmitPartnerApplication = async () => {
-    if (!partnerGate1 || !partnerGate2 || !partnerGate3 || !partnerGate4) {
+  const handleValidatePartnerDatabase = async () => {
+    const cleanPreUrl = String(partnerSupabaseUrl || '')
+      .trim()
+      .replace(/\/+$/, '');
+    const cleanPreAnon = String(partnerSupabaseAnonKey || '').trim();
+    if (!cleanPreUrl || !cleanPreAnon) {
       pushToast(
-        t('landing_partner_gate_hdr', 'Step 1: Partner Spoke Readiness Check'),
+        t(
+          'spoke_val_missing_coords',
+          'Paste your Spoke Supabase URL & Publishable/Anon Key first.'
+        ),
+        'warning'
+      );
+      return;
+    }
+    setIsValidatingPartnerDb?.(true);
+    setPartnerValidationError?.(null);
+    try {
+      const proposedSchemaId = partnerGameTitle
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 24);
+      const report = await validateApplyingSpokeDatabase({
+        supabaseUrl: cleanPreUrl,
+        supabaseAnonKey: cleanPreAnon,
+        gameTitle: partnerGameTitle.trim() || undefined,
+        schemaId: proposedSchemaId || undefined,
+        sandboxTestMode: Boolean(isPartnerSandboxSimulation),
+      });
+      setPartnerValidationReport?.(report);
+      if (report.is_ready) {
+        pushToast(
+          t(
+            'spoke_val_passed_toast',
+            'Spoke database, tables & Row-Level Security policies verified!'
+          ),
+          'success'
+        );
+      } else {
+        pushToast(
+          report.issues[0] ||
+            t(
+              'spoke_val_failed_err',
+              'Database or RLS validation found items needing attention.'
+            ),
+          'warning'
+        );
+      }
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        t(
+          'spoke_val_failed_err',
+          'Unable to validate Spoke database & RLS.'
+        );
+      setPartnerValidationReport?.(null);
+      setPartnerValidationError?.(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setIsValidatingPartnerDb?.(false);
+    }
+  };
+
+  const handleSubmitPartnerApplication = async () => {
+    const cleanPreUrl = String(partnerSupabaseUrl || '')
+      .trim()
+      .replace(/\/+$/, '');
+    const cleanPreAnon = String(partnerSupabaseAnonKey || '').trim();
+
+    if (!cleanPreUrl || !cleanPreAnon) {
+      pushToast(
+        t(
+          'spoke_val_missing_coords',
+          'Spoke Supabase URL & Publishable/Anon Key are required.'
+        ),
+        'warning'
+      );
+      return;
+    }
+    if (!partnerValidationReport?.is_ready) {
+      pushToast(
+        t(
+          'spoke_val_must_pass_err',
+          'Run and pass Live Spoke Database & RLS Validation before submitting.'
+        ),
+        'warning'
+      );
+      return;
+    }
+    if (!partnerGate4) {
+      pushToast(
+        t(
+          'partner_covenants_title',
+          'Review and accept the Partners Agreement & Compliance Protocol.'
+        ),
         'warning'
       );
       return;
@@ -465,7 +629,7 @@ export function useWebLandingSubmissionFlows({
     const lastSent = Number(
       localStorage.getItem('sanctuary_partner_app_last_ts') || '0'
     );
-    if (Date.now() - lastSent < 10 * 60 * 1000) {
+    if (!isPartnerSandboxSimulation && Date.now() - lastSent < 10 * 60 * 1000) {
       pushToast(
         t(
           'landing_partner_err_cooldown',
@@ -489,12 +653,6 @@ export function useWebLandingSubmissionFlows({
     }
     setIsSubmittingPartner(true);
     try {
-      const uid =
-        session?.user?.id && session.user.id !== 'local_citizen'
-          ? session.user.id
-          : null;
-      const cleanPreUrl = String(partnerSupabaseUrl || '').trim().replace(/\/+$/, '');
-      const cleanPreAnon = String(partnerSupabaseAnonKey || '').trim();
       const proposedSchemaId = partnerGameTitle
         .trim()
         .toUpperCase()
@@ -502,57 +660,80 @@ export function useWebLandingSubmissionFlows({
         .replace(/^_+|_+$/g, '')
         .slice(0, 24);
 
-      const formattedDossier = [
-        `Target Game & Engine: ${partnerGameTitle.trim()}`,
-        `Primary Mod File Formats: ${partnerExtensions.trim()}`,
-        `Lead Wayfinder & Direct Contact: ${partnerLeadContact.trim()}`,
-        `Community / Repository URL: ${partnerCommunityUrl.trim() || 'N/A'}`,
-        `Moderation Team Size: ${partnerTeamSize}`,
-        `Supabase Infrastructure Readiness: ${partnerInfraReadiness}`,
-        ...(cleanPreUrl ? [`Pre-Staged Supabase URL: ${cleanPreUrl}`] : []),
-        ``,
-        `Workspace Scope & Governance Plan:`,
-        partnerVision.trim(),
-      ].join('\n');
-
-      const ticketId = crypto.randomUUID();
-      const { error } = await supabaseAuth.from('keeper_tickets').insert({
-        id: ticketId,
-        author_id: uid,
-        ticket_type: 'Partner Spoke Application',
-        title: `[Partner Spoke] ${partnerGameTitle.trim()}`,
-        description: formattedDossier,
-        status: 'NEW',
-        metadata: {
-          partner_application: {
-            game_title: partnerGameTitle.trim(),
-            proposed_schema_id: proposedSchemaId,
-            primary_extensions: partnerExtensions.trim(),
-            lead_contact: partnerLeadContact.trim(),
-            community_url: partnerCommunityUrl.trim(),
-            team_size: partnerTeamSize,
-            infra_readiness: partnerInfraReadiness,
-            supabase_url: cleanPreUrl || undefined,
-            supabase_anon_key: cleanPreAnon || undefined,
-            onboarding_status: 'pending_review',
-            vision_summary: partnerVision.trim(),
-            readiness_gates_verified: true,
-            partners_covenant_accepted: true,
-          },
-        },
+      const res = await submitValidatedPartnerSpokeApplication({
+        gameTitle: partnerGameTitle.trim(),
+        proposedSchemaId,
+        primaryExtensions: partnerExtensions.trim(),
+        leadContact: partnerLeadContact.trim(),
+        communityUrl: partnerCommunityUrl.trim(),
+        teamSize: partnerTeamSize,
+        visionSummary: partnerVision.trim(),
+        supabaseUrl: cleanPreUrl,
+        supabaseAnonKey: cleanPreAnon,
+        partnersCovenantAccepted: Boolean(partnerGate4),
+        sandboxTestMode: Boolean(isPartnerSandboxSimulation),
       });
-      if (error) throw error;
-      void supabaseAuth.functions
-        .invoke('keeper-email-dispatch', {
-          body: { mode: 'ticket_ack', ticket_id: ticketId },
-        })
-        .catch(() => {});
-      localStorage.setItem('sanctuary_partner_app_last_ts', String(Date.now()));
+
+      if (res?.validation) {
+        setPartnerValidationReport?.(res.validation);
+      }
+      if (!res?.success || res?.validation_failed) {
+        const failMsg =
+          res?.error ||
+          t(
+            'spoke_val_failed_err',
+            'Applying Spoke database failed table & RLS validation.'
+          );
+        setPartnerValidationError?.(failMsg);
+        pushToast(failMsg, 'error');
+        return;
+      }
+
+      if (res.ticket_id) {
+        void supabaseAuth.functions
+          .invoke('keeper-email-dispatch', {
+            body: { mode: 'ticket_ack', ticket_id: res.ticket_id },
+          })
+          .catch(() => {});
+      }
+
+      if (res.claim_code && res.ticket_id) {
+        try {
+          const savedRaw = localStorage.getItem(
+            'sanctuary_saved_claim_codes_v1'
+          );
+          const savedList = savedRaw ? JSON.parse(savedRaw) : [];
+          const nextSaved = [
+            {
+              ticket_id: res.ticket_id,
+              claim_code: res.claim_code,
+              title: `[Partner Spoke] ${partnerGameTitle.trim()}`,
+              created_at: new Date().toISOString(),
+            },
+            ...(Array.isArray(savedList) ? savedList : []).slice(0, 19),
+          ];
+          localStorage.setItem(
+            'sanctuary_saved_claim_codes_v1',
+            JSON.stringify(nextSaved)
+          );
+          navigator.clipboard?.writeText(res.claim_code).catch(() => {});
+        } catch {}
+      }
+
+      if (!isPartnerSandboxSimulation) {
+        localStorage.setItem('sanctuary_partner_app_last_ts', String(Date.now()));
+      }
+      setIsPartnerSandboxSimulation?.(false);
       pushToast(
-        t(
-          'landing_partner_toast_success',
-          'Partner Spoke Dossier transmitted to Keepers Core for architectural review!'
-        ),
+        res.claim_code
+          ? `${t(
+              'landing_partner_toast_success',
+              'Partner Spoke Dossier transmitted to Keepers Core for architectural review!'
+            )} (${res.claim_code})`
+          : t(
+              'landing_partner_toast_success',
+              'Partner Spoke Dossier transmitted to Keepers Core for architectural review!'
+            ),
         'success'
       );
       setPartnerGameTitle('');
@@ -560,9 +741,14 @@ export function useWebLandingSubmissionFlows({
       setPartnerCommunityUrl('');
       setPartnerSupabaseUrl?.('');
       setPartnerSupabaseAnonKey?.('');
+      setPartnerValidationReport?.(null);
+      setPartnerValidationError?.(null);
       setPartnerVision('');
       setIsPartnerDrawerOpen(false);
-      fetchMyPlatformTickets();
+      await fetchMyPlatformTickets();
+      if (res.ticket) {
+        setDirectConnectTicket?.(res.ticket);
+      }
     } catch (err: any) {
       pushToast(
         err?.message ||
@@ -725,6 +911,7 @@ export function useWebLandingSubmissionFlows({
     resetPartnerFlow,
     handleSubmitPlatformFeedback,
     handleSubmitDirectContact,
+    handleValidatePartnerDatabase,
     handleSubmitPartnerApplication,
     resetKeeperFlow,
     handleSubmitKeeperApplication,

@@ -5,6 +5,8 @@ import {
   ActionButton,
   PanelHeaderGroup,
   PanelHeaderButton,
+  DashboardStatTile,
+  SidePanelFilterBar,
   VAULT_CHIP_CLASS,
 } from "../../shared";
 import {
@@ -17,17 +19,21 @@ import { SidePanelTitleInput, SidePanelPillToggle } from "../../components/layou
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
 import { KeeperSpokeInfractionsSidePanel } from "../../side-panels/KeeperSpokeInfractionsSidePanel";
 import { SpokeDatabaseHealthCard } from "../../components/SpokeDatabaseHealthCard";
+import { PartnerOnboardingChecklistCard } from "../../components/PartnerOnboardingChecklist";
 import { resolveEffectiveLaunchStage } from "../../utils/roleScopes";
 import {
   fetchSpokeComplianceInfractions,
   type SpokeComplianceInfraction,
+  type SpokeInfractionSeverity,
 } from "../../utils/spokeInfractionsClient";
+import { mountApplyingSpokeExternalUserPreview } from "../../utils/externalUserPreview";
 
 export function ActiveGamesSidePanels({
   MINT_SPOKE_TOKEN_SQL,
   t,
   pushStatus,
   games,
+  partnerApps = [],
   selectedPartnerApp,
   setSelectedPartnerApp,
   sidePanelMode,
@@ -80,6 +86,15 @@ export function ActiveGamesSidePanels({
   const [infractionsDrawerMode, setInfractionsDrawerMode] = useState<
     "active" | "record" | null
   >(null);
+  const [infractionPrefill, setInfractionPrefill] = useState<{
+    severity?: SpokeInfractionSeverity;
+    title?: string;
+    reason?: string;
+  } | null>(null);
+  const [partnerGovTab, setPartnerGovTab] = useState<
+    "governance" | "checklist" | "health"
+  >("governance");
+  const [editNodeTab, setEditNodeTab] = useState<"config" | "checklist">("config");
 
   const loadPartnerInfractions = async (spokeId: string) => {
     if (!spokeId) return;
@@ -99,6 +114,8 @@ export function ActiveGamesSidePanels({
       setPartnerStageReason("");
       setSpokeInfractions([]);
       setInfractionsDrawerMode(null);
+      setInfractionPrefill(null);
+      setPartnerGovTab("governance");
       return;
     }
     const baseStage = resolveEffectiveLaunchStage(partnerGovGame);
@@ -112,10 +129,57 @@ export function ActiveGamesSidePanels({
     );
     setPartnerStageReason("");
     setInfractionsDrawerMode(null);
+    setInfractionPrefill(null);
+    setPartnerGovTab(
+      partnerGovGame._initialGovTab === "checklist" ||
+        partnerGovGame._initialGovTab === "health"
+        ? partnerGovGame._initialGovTab
+        : "governance"
+    );
     if (partnerGovGame.id) {
       loadPartnerInfractions(String(partnerGovGame.id));
     }
-  }, [partnerGovGame?.id, partnerGovGame?._preselectedStage]);
+  }, [partnerGovGame?.id, partnerGovGame?._preselectedStage, partnerGovGame?._initialGovTab]);
+
+  useEffect(() => {
+    setEditNodeTab("config");
+  }, [sidePanelMode, formData?.id]);
+
+  const resolveLinkedApplicationForGame = (targetGame: any) => {
+    if (!targetGame) return null;
+    const cleanId = String(targetGame.id || "");
+    const cleanSchema = String(targetGame.schema_id || "").trim().toUpperCase();
+    const cleanUrl = String(targetGame.supabase_url || "")
+      .trim()
+      .replace(/\/+$/, "")
+      .toLowerCase();
+    return (
+      (partnerApps || []).find((a: any) => {
+        const pApp = a?.metadata?.partner_application || {};
+        if (cleanId && String(pApp.approved_game_id || "") === cleanId) return true;
+        if (
+          cleanSchema &&
+          String(pApp.approved_schema_id || pApp.proposed_schema_id || "")
+            .trim()
+            .toUpperCase() === cleanSchema
+        ) {
+          return true;
+        }
+        if (
+          cleanUrl &&
+          cleanUrl.startsWith("https://") &&
+          !pApp.is_sandbox_test &&
+          String(pApp.supabase_url || "")
+            .trim()
+            .replace(/\/+$/, "")
+            .toLowerCase() === cleanUrl
+        ) {
+          return true;
+        }
+        return false;
+      }) || null
+    );
+  };
 
   return (
     <>
@@ -208,43 +272,87 @@ export function ActiveGamesSidePanels({
             </div>
           </SidePanelHeroCard>
 
-          {handshakeStatus && (
-            <div
-              className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className={`material-symbols-outlined !text-[20px] ${
-                    handshakeStatus.ok ? "text-[var(--success)]" : "text-[var(--danger)]"
-                  }`}
-                >
-                  {handshakeStatus.ok
-                    ? t("icon_verified", "verified")
-                    : t("icon_error", "error")}
-                </span>
-                <div className="flex flex-col min-w-0">
-                  <span
-                    className={`text-xs font-black tracking-wide ${
-                      handshakeStatus.ok ? "text-[var(--success)]" : "text-[var(--danger)]"
-                    }`}
-                  >
-                    {handshakeStatus.message}
-                  </span>
-                  {handshakeStatus.wayfinder && (
-                    <span className="text-[10px] font-bold text-[var(--subtext)]">
-                      {t("spoke_wayfinder_provisioned", "Wayfinder role provisioned for: ")}
-                      {handshakeStatus.wayfinder}
-                    </span>
+          {sidePanelMode === "edit" && formData.id && (
+            <SidePanelFilterBar className="grid-cols-2 gap-3">
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_tune", "tune")}
+                label={t("spoke_ctrl_tab_config_over", "Node & Handshake")}
+                number={t("configure", "Configure")}
+                isActive={editNodeTab === "config"}
+                onClick={() => setEditNodeTab("config")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_checklist", "checklist")}
+                label={t("spoke_app_tab_checklist_over", "5-Stage Roadmap")}
+                number={t("spoke_app_tab_checklist", "Onboarding Checklist")}
+                isActive={editNodeTab === "checklist"}
+                onClick={() => setEditNodeTab("checklist")}
+              />
+            </SidePanelFilterBar>
+          )}
+
+          {sidePanelMode === "edit" && editNodeTab === "checklist" ? (
+            (() => {
+              const editingGameRec =
+                games.find((g: any) => g.id === formData.id) || formData;
+              const linkedApp = resolveLinkedApplicationForGame(editingGameRec);
+              const pApp = linkedApp?.metadata?.partner_application || {};
+              return (
+                <div className="flex flex-col gap-3.5">
+                  <PartnerOnboardingChecklistCard
+                    ticket={linkedApp}
+                    linkedGame={editingGameRec}
+                    viewerRole="keeper"
+                    onTicketUpdated={() => {
+                      fetchGames?.();
+                    }}
+                    onConnectExternalUserPreview={
+                      pApp.supabase_url && pApp.supabase_anon_key
+                        ? () => {
+                            void mountApplyingSpokeExternalUserPreview({
+                              ticketId: String(linkedApp.id),
+                              gameTitle:
+                                pApp.approved_game_name ||
+                                pApp.game_title ||
+                                editingGameRec.name ||
+                                "Test Spoke",
+                              schemaId:
+                                pApp.approved_schema_id ||
+                                pApp.proposed_schema_id ||
+                                editingGameRec.schema_id ||
+                                "TEST",
+                              supabaseUrl: String(pApp.supabase_url),
+                              supabaseAnonKey: String(pApp.supabase_anon_key),
+                              uplinkBundle: pApp.uplink_bundle || undefined,
+                            });
+                          }
+                        : undefined
+                    }
+                  />
+                  {linkedApp && (
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_open_in_new", "open_in_new")}
+                      label={t(
+                        "spoke_open_linked_app_dossier_btn",
+                        "Open Linked Partner Application Dossier"
+                      )}
+                      onClick={() => {
+                        setSidePanelMode(null);
+                        setSelectedPartnerApp(linkedApp);
+                      }}
+                      className="w-full justify-center"
+                    />
                   )}
                 </div>
-              </div>
-              {handshakeStatus.latency !== undefined && (
-                <span className="text-[10px] font-mono font-black text-[var(--subtext)] shrink-0">
-                  {handshakeStatus.latency} {t("icon_ms", "ms")}
-                </span>
-              )}
-            </div>
-          )}
+              );
+            })()
+          ) : (
+            <>
 
           <SidePanelTitleInput
             value={formData.name}
@@ -439,6 +547,42 @@ export function ActiveGamesSidePanels({
                 </div>
               );
             })()}
+            {handshakeStatus && (
+              <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                      handshakeStatus.ok ? "text-[var(--success)]" : "text-[var(--danger)]"
+                    }`}
+                  >
+                    {handshakeStatus.ok
+                      ? t("icon_verified", "verified")
+                      : t("icon_error", "error")}
+                  </span>
+                  <div className="flex flex-col min-w-0">
+                    <span
+                      className={`text-xs font-black tracking-wide ${
+                        handshakeStatus.ok ? "text-[var(--success)]" : "text-[var(--danger)]"
+                      }`}
+                    >
+                      {handshakeStatus.message}
+                    </span>
+                    {handshakeStatus.wayfinder && (
+                      <span className="text-[10px] font-bold text-[var(--subtext)]">
+                        {t("spoke_wayfinder_provisioned", "Wayfinder role provisioned for: ")}
+                        {handshakeStatus.wayfinder}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {handshakeStatus.latency !== undefined && (
+                  <span className="text-[10px] font-mono font-black text-[var(--subtext)] shrink-0">
+                    {handshakeStatus.latency} {t("icon_ms", "ms")}
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 w-full">
               <ActionButton
                 variant="glass"
@@ -489,6 +633,7 @@ export function ActiveGamesSidePanels({
               supabaseAnonKey={formData.supabase_anon_key}
               spokeGatewayToken={formData.spoke_gateway_token}
               autoRunOnMount={sidePanelMode === "edit"}
+              viewerMode={formData.is_keepers_only ? "wayfinder" : "keeper"}
               onHealthResult={() => {
                 if (sidePanelMode === "edit") fetchGames?.();
               }}
@@ -530,6 +675,8 @@ export function ActiveGamesSidePanels({
                 )}
               </div>
             </UniversalGroup>
+          )}
+            </>
           )}
         </div>
       </SidePanel>
@@ -769,15 +916,15 @@ export function ActiveGamesSidePanels({
         }}
       />
 
-      {/* Barebones Keepers Partner Spoke Governance Inspector */}
+      {/* Unified Keepers Partner Spoke Control Drawer (Governance | Onboarding Checklist | Health & Infractions) */}
       <SidePanel
         isOpen={Boolean(partnerGovGame)}
         onClose={() => setPartnerGovGame(null)}
-        title={t("keeper_partner_spoke_gov_title", "Partner Spoke Governance")}
+        title={t("keeper_partner_spoke_gov_title", "Partner Spoke Control")}
         subtitle={partnerGovGame?.name || partnerGovGame?.schema_id || "SPOKE"}
         icon={t("icon_dns", "dns")}
         iconColorClass="text-[var(--accent)]"
-        widthClass="w-[92vw] md:w-[700px] lg:w-[740px]"
+        widthClass="w-[92vw] md:w-[720px] lg:w-[760px]"
       >
         {partnerGovGame && (
           <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
@@ -802,103 +949,209 @@ export function ActiveGamesSidePanels({
               }
             />
 
-            <SpokeDatabaseHealthCard
-              gameId={String(partnerGovGame.id)}
-              supabaseUrl={partnerGovGame.supabase_url}
-              supabaseAnonKey={partnerGovGame.supabase_anon_key}
-              autoRunOnMount={Boolean(partnerGovGame.supabase_url)}
-              onHealthResult={() => {
-                fetchGames?.();
-              }}
-            />
+            <SidePanelFilterBar className="grid-cols-3 gap-2.5">
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_rocket_launch", "rocket_launch")}
+                label={t("spoke_ctrl_tab_gov_over", "Stage & Sever")}
+                number={t("keeper_partner_gov_short", "Governance")}
+                isActive={partnerGovTab === "governance"}
+                onClick={() => setPartnerGovTab("governance")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_checklist", "checklist")}
+                label={t("spoke_app_tab_checklist_over", "5-Stage Roadmap")}
+                number={t("spoke_ctrl_tab_checklist_short", "Checklist")}
+                isActive={partnerGovTab === "checklist"}
+                onClick={() => setPartnerGovTab("checklist")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_health_and_safety", "health_and_safety")}
+                label={t("spoke_ctrl_tab_health_over", "Read-Only Audit")}
+                number={t("spoke_ctrl_tab_health_short", "Health & Strikes")}
+                isActive={partnerGovTab === "health"}
+                onClick={() => setPartnerGovTab("health")}
+              />
+            </SidePanelFilterBar>
 
-            <UniversalGroup
-              title={t(
-                "spoke_compliance_infractions_group",
-                "Compliance Infractions & Violations"
-              )}
-              icon={t("icon_gavel", "gavel")}
-              headerColorClass={
-                spokeInfractions.some((inf) => inf.status !== "resolved")
-                  ? "text-[var(--danger)]"
-                  : undefined
-              }
-              headerAction={
-                <PanelHeaderGroup>
-                  <PanelHeaderButton
-                    icon={t("icon_add", "add")}
-                    tooltip={t("spoke_infraction_new_btn", "Record Infraction")}
-                    onClick={() => setInfractionsDrawerMode("record")}
+            {partnerGovTab === "checklist" && (() => {
+              const linkedApp = resolveLinkedApplicationForGame(partnerGovGame);
+              const pApp = linkedApp?.metadata?.partner_application || {};
+              return (
+                <div className="flex flex-col gap-3.5">
+                  <PartnerOnboardingChecklistCard
+                    ticket={linkedApp}
+                    linkedGame={partnerGovGame}
+                    viewerRole="keeper"
+                    onTicketUpdated={() => {
+                      fetchGames?.();
+                    }}
+                    onConnectExternalUserPreview={
+                      (pApp.supabase_url && pApp.supabase_anon_key) ||
+                      (partnerGovGame.supabase_url && partnerGovGame.supabase_anon_key)
+                        ? () => {
+                            void mountApplyingSpokeExternalUserPreview({
+                              ticketId: linkedApp ? String(linkedApp.id) : undefined,
+                              gameTitle:
+                                pApp.approved_game_name ||
+                                pApp.game_title ||
+                                partnerGovGame.name ||
+                                "Partner Spoke",
+                              schemaId:
+                                pApp.approved_schema_id ||
+                                partnerGovGame.schema_id ||
+                                "SPOKE",
+                              supabaseUrl: String(
+                                pApp.supabase_url || partnerGovGame.supabase_url
+                              ),
+                              supabaseAnonKey: String(
+                                pApp.supabase_anon_key || partnerGovGame.supabase_anon_key
+                              ),
+                              uplinkBundle: pApp.uplink_bundle || undefined,
+                            });
+                          }
+                        : undefined
+                    }
                   />
-                  <PanelHeaderButton
-                    icon={t("icon_open_in_new", "open_in_new")}
-                    variant="accent"
-                    tooltip={t(
-                      "spoke_infractions_open_tab_btn",
-                      "Open Infractions Ledger"
-                    )}
-                    onClick={() => setInfractionsDrawerMode("active")}
-                  />
-                </PanelHeaderGroup>
-              }
-            >
-              <div className="grid grid-cols-3 gap-2.5 w-full">
-                <StatBox
-                  label={t("spoke_open_infractions_chip", "Open Infractions")}
-                  value={String(
-                    spokeInfractions.filter((inf) => inf.status !== "resolved").length
+                  {linkedApp && (
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_open_in_new", "open_in_new")}
+                      label={t(
+                        "spoke_open_linked_app_dossier_btn",
+                        "Open Linked Partner Application Dossier"
+                      )}
+                      onClick={() => {
+                        setPartnerGovGame(null);
+                        setSelectedPartnerApp(linkedApp);
+                      }}
+                      className="w-full justify-center"
+                    />
                   )}
-                  icon={t("icon_error", "error")}
-                  iconColorClass={
+                </div>
+              );
+            })()}
+
+            {partnerGovTab === "health" && (
+              <>
+                <SpokeDatabaseHealthCard
+                  gameId={String(partnerGovGame.id)}
+                  supabaseUrl={partnerGovGame.supabase_url}
+                  supabaseAnonKey={partnerGovGame.supabase_anon_key}
+                  autoRunOnMount={Boolean(partnerGovGame.supabase_url)}
+                  viewerMode="keeper"
+                  onIssueGovernanceAction={(prefill) => {
+                    setInfractionPrefill(prefill);
+                    setInfractionsDrawerMode("record");
+                  }}
+                  onHealthResult={() => {
+                    fetchGames?.();
+                  }}
+                />
+
+                <UniversalGroup
+                  title={t(
+                    "spoke_compliance_infractions_group",
+                    "Compliance Infractions & Violations"
+                  )}
+                  icon={t("icon_gavel", "gavel")}
+                  headerColorClass={
                     spokeInfractions.some((inf) => inf.status !== "resolved")
                       ? "text-[var(--danger)]"
-                      : "text-[var(--success)]"
+                      : undefined
                   }
-                  onClick={() => setInfractionsDrawerMode("active")}
-                />
-                <StatBox
-                  label={t("spoke_total_strikes_stat", "Recorded Strikes")}
-                  value={String(
-                    spokeInfractions.filter(
-                      (inf) => inf.severity === "strike" || inf.severity === "critical"
-                    ).length
-                  )}
-                  icon={t("icon_gpp_bad", "gpp_bad")}
-                  iconColorClass="text-[var(--warning)]"
-                  onClick={() => setInfractionsDrawerMode("active")}
-                />
-                <StatBox
-                  label={t("dmca_sla_overdue_short", "Overdue Notices")}
-                  value={String(Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0))}
-                  icon={t("icon_schedule", "schedule")}
-                  iconColorClass={
-                    Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0) > 0
-                      ? "text-[var(--danger)]"
-                      : "text-[var(--accent)]"
+                  headerAction={
+                    <PanelHeaderGroup>
+                      <PanelHeaderButton
+                        icon={t("icon_add", "add")}
+                        tooltip={t("spoke_infraction_new_btn", "Record Infraction")}
+                        onClick={() => {
+                          setInfractionPrefill(null);
+                          setInfractionsDrawerMode("record");
+                        }}
+                      />
+                      <PanelHeaderButton
+                        icon={t("icon_open_in_new", "open_in_new")}
+                        variant="accent"
+                        tooltip={t(
+                          "spoke_infractions_open_tab_btn",
+                          "Open Infractions Ledger"
+                        )}
+                        onClick={() => setInfractionsDrawerMode("active")}
+                      />
+                    </PanelHeaderGroup>
                   }
-                />
-              </div>
+                >
+                  <div className="grid grid-cols-3 gap-2.5 w-full">
+                    <StatBox
+                      label={t("spoke_open_infractions_chip", "Open Infractions")}
+                      value={String(
+                        spokeInfractions.filter((inf) => inf.status !== "resolved").length
+                      )}
+                      icon={t("icon_error", "error")}
+                      iconColorClass={
+                        spokeInfractions.some((inf) => inf.status !== "resolved")
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--success)]"
+                      }
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                    <StatBox
+                      label={t("spoke_total_strikes_stat", "Recorded Strikes")}
+                      value={String(
+                        spokeInfractions.filter(
+                          (inf) => inf.severity === "strike" || inf.severity === "critical"
+                        ).length
+                      )}
+                      icon={t("icon_gpp_bad", "gpp_bad")}
+                      iconColorClass="text-[var(--warning)]"
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                    <StatBox
+                      label={t("dmca_sla_overdue_short", "Overdue Notices")}
+                      value={String(Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0))}
+                      icon={t("icon_schedule", "schedule")}
+                      iconColorClass={
+                        Number(overdueDmcaBySpoke[String(partnerGovGame.id)] || 0) > 0
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--accent)]"
+                      }
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
-                <ActionButton
-                  variant="glass"
-                  icon={t("icon_add_alert", "add_alert")}
-                  label={t("spoke_infraction_new_btn", "Record Infraction")}
-                  className="w-full justify-center"
-                  onClick={() => setInfractionsDrawerMode("record")}
-                />
-                <ActionButton
-                  variant="accent"
-                  icon={t("icon_open_in_new", "open_in_new")}
-                  label={t(
-                    "spoke_infractions_open_tab_btn",
-                    "Open Infractions Ledger"
-                  )}
-                  className="w-full justify-center"
-                  onClick={() => setInfractionsDrawerMode("active")}
-                />
-              </div>
-            </UniversalGroup>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_add_alert", "add_alert")}
+                      label={t("spoke_infraction_new_btn", "Record Warning / Infraction")}
+                      className="w-full justify-center"
+                      onClick={() => {
+                        setInfractionPrefill(null);
+                        setInfractionsDrawerMode("record");
+                      }}
+                    />
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_open_in_new", "open_in_new")}
+                      label={t(
+                        "spoke_infractions_open_tab_btn",
+                        "Open Infractions Ledger"
+                      )}
+                      className="w-full justify-center"
+                      onClick={() => setInfractionsDrawerMode("active")}
+                    />
+                  </div>
+                </UniversalGroup>
+              </>
+            )}
+
+            {partnerGovTab === "governance" && (
+              <>
 
             <UniversalGroup
               title={t("spoke_launch_stage_group", "Community Launch Stage & Visibility")}
@@ -1037,6 +1290,8 @@ export function ActiveGamesSidePanels({
                 {t("keeper_open_sever_btn", "Open Spoke Sever (Cut the Cord)")}
               </ActionButton>
             </UniversalGroup>
+              </>
+            )}
           </div>
         )}
       </SidePanel>
@@ -1044,7 +1299,10 @@ export function ActiveGamesSidePanels({
       {partnerGovGame && (
         <KeeperSpokeInfractionsSidePanel
           isOpen={Boolean(infractionsDrawerMode)}
-          onClose={() => setInfractionsDrawerMode(null)}
+          onClose={() => {
+            setInfractionsDrawerMode(null);
+            setInfractionPrefill(null);
+          }}
           lockedSpoke={{
             id: String(partnerGovGame.id),
             name: String(partnerGovGame.name || partnerGovGame.schema_id || "Spoke"),
@@ -1053,6 +1311,8 @@ export function ActiveGamesSidePanels({
             overdueDmcaBySpoke[String(partnerGovGame.id)] || 0
           )}
           initialView={infractionsDrawerMode || "active"}
+          initialSeverity={infractionPrefill?.severity || "warning"}
+          prefillRecord={infractionPrefill}
           onChanged={async () => {
             await loadPartnerInfractions(String(partnerGovGame.id));
             await fetchGames?.();

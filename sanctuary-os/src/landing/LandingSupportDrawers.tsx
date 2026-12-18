@@ -22,7 +22,12 @@ import CitizenTickets from '../views/CitizenTickets';
 import TicketDossierSidePanel from '../side-panels/TicketDossierSidePanel';
 import TicketLogViewer from '../side-panels/TicketLogViewer';
 import { useStore } from '../store';
-import { getActiveGameClient, supabase, findWorkspaceByIdentifier } from '../supabase';
+import {
+  getActiveGameClient,
+  supabase,
+  supabasePublicHub,
+  findWorkspaceByIdentifier,
+} from '../supabase';
 import { isDesktop } from '../utils/envUtils';
 import { isRootDomain } from '../utils/routingUtils';
 import {
@@ -239,9 +244,6 @@ export function LandingSupportDrawers({
       );
     }
     const missing: string[] = [];
-    if (!effectiveContactReply.trim()) {
-      missing.push(t('landing_contact_form_reply_to', 'Reply Email or Handle'));
-    }
     if (!contactSubject.trim()) {
       missing.push(t('landing_contact_form_subject', 'Subject'));
     }
@@ -257,6 +259,74 @@ export function LandingSupportDrawers({
     contactBody,
     t,
   ]);
+
+  const [claimCodeInput, setClaimCodeInput] = React.useState('');
+  const [claimTicketData, setClaimTicketData] = React.useState<any | null>(null);
+  const [claimReplyDraft, setClaimReplyDraft] = React.useState('');
+  const [isLookingUpClaim, setIsLookingUpClaim] = React.useState(false);
+  const [isReplyingClaim, setIsReplyingClaim] = React.useState(false);
+  const [showClaimLookup, setShowClaimLookup] = React.useState(false);
+
+  const handleLookupClaimCode = async () => {
+    const clean = claimCodeInput.trim().toUpperCase();
+    if (!clean || isLookingUpClaim) return;
+    setIsLookingUpClaim(true);
+    try {
+      const { data, error } = await supabasePublicHub.functions.invoke('game-gateway', {
+        body: {
+          action: 'lookup_anonymous_claim_ticket',
+          payload: { claim_code: clean },
+        },
+      });
+      if (error || data?.error || !data?.ticket) {
+        throw new Error(
+          error?.message ||
+            data?.error ||
+            t('claim_code_not_found_err', 'No inquiry matched this Claim Code.')
+        );
+      }
+      setClaimTicketData(data.ticket);
+    } catch (err: any) {
+      setClaimTicketData(null);
+      useStore.getState().pushStatus(err?.message || String(err), 'error');
+    } finally {
+      setIsLookingUpClaim(false);
+    }
+  };
+
+  const handleSendClaimReply = async () => {
+    const clean = claimCodeInput.trim().toUpperCase();
+    const msg = claimReplyDraft.trim();
+    if (!clean || !msg || isReplyingClaim) return;
+    setIsReplyingClaim(true);
+    try {
+      const { data, error } = await supabasePublicHub.functions.invoke('game-gateway', {
+        body: {
+          action: 'reply_anonymous_claim_ticket',
+          payload: { claim_code: clean, reply_text: msg },
+        },
+      });
+      if (error || data?.error || !data?.ok) {
+        throw new Error(
+          error?.message ||
+            data?.error ||
+            t('claim_code_reply_err', 'Failed to append reply.')
+        );
+      }
+      setClaimReplyDraft('');
+      await handleLookupClaimCode();
+      useStore
+        .getState()
+        .pushStatus(
+          t('claim_code_reply_sent_toast', 'Anonymous reply appended to inquiry.'),
+          'success'
+        );
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), 'error');
+    } finally {
+      setIsReplyingClaim(false);
+    }
+  };
 
   const contactDefaultBtnLabel = isStrictDmcaFlow
     ? legalDraft.subType === 'report_act_csam'
@@ -885,11 +955,18 @@ export function LandingSupportDrawers({
                     ? legalDraft.subType === 'report_act_csam'
                       ? t('report_act_email_opt_label', 'Email Address (Optional)')
                       : `${t('dmca_email_short_label', 'Email Address')} *`
-                    : `${t('landing_contact_form_reply_to', 'Reply Email or Handle')} *`
+                    : t(
+                        'landing_contact_form_reply_to_opt',
+                        'Reply Email or Handle (Optional — Omit for Zero-PII Claim Code)'
+                      )
                 }
                 type={isStrictDmcaFlow ? 'email' : 'text'}
                 className={isStrictDmcaFlow ? 'no-text-case' : undefined}
-                value={effectiveContactReply}
+                value={
+                  isStrictDmcaFlow
+                    ? effectiveContactReply
+                    : contactReplyTo || unblindedSessionEmail
+                }
                 onChange={setContactReplyTo}
                 placeholder={
                   isStrictDmcaFlow
@@ -897,11 +974,30 @@ export function LandingSupportDrawers({
                       ? t('report_act_email_opt_ph', 'Optional contact email (never shared with uploader)')
                       : 'legal@company.com'
                     : t(
-                      'landing_contact_form_reply_to_ph',
-                      'you@example.com or @handle...'
-                    )
+                        'landing_contact_form_reply_to_opt_ph',
+                        'Leave blank for a private SNCTK-* Claim Code, or enter email...'
+                      )
                 }
               />
+              {!isStrictDmcaFlow && (
+                <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+                  <span className="text-[11px] text-[var(--subtext)] no-text-case">
+                    {t(
+                      'claim_code_zero_pii_hint',
+                      'Every inquiry mints an anonymous 128-bit SNCTK-* Claim Code so you never have to share an email or handle.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowClaimLookup((prev) => !prev)}
+                    className="text-[10px] font-black uppercase tracking-wider text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+                  >
+                    {showClaimLookup
+                      ? t('hide', 'Hide')
+                      : t('claim_code_lookup_toggle', 'Check Claim Code')}
+                  </button>
+                </div>
+              )}
               {isStrictDmcaFlow &&
                 legalDraft.subType !== 'report_act_csam' &&
                 Boolean(sessionEmail) &&
@@ -932,6 +1028,108 @@ export function LandingSupportDrawers({
                 )}
             </div>
           </UniversalGroup>
+
+          {!isStrictDmcaFlow && showClaimLookup && (
+            <UniversalGroup
+              title={t('claim_code_lookup_title', 'Zero-PII Claim Code Lookup')}
+              icon={t('icon_key', 'key')}
+            >
+              <div className="flex flex-col sm:flex-row items-end gap-2.5">
+                <div className="flex-1 w-full">
+                  <UniversalInput
+                    label={t('claim_code_input_label', 'Anonymous Ticket Claim Code')}
+                    value={claimCodeInput}
+                    onChange={setClaimCodeInput}
+                    placeholder="SNCTK-XXXX-XXXX-XXXX-XXXX"
+                    className="font-mono no-text-case"
+                  />
+                </div>
+                <ActionButton
+                  variant="accent"
+                  icon={
+                    isLookingUpClaim
+                      ? t('icon_sync', 'sync')
+                      : t('icon_search', 'search')
+                  }
+                  disabled={isLookingUpClaim || !claimCodeInput.trim()}
+                  onClick={handleLookupClaimCode}
+                  label={
+                    isLookingUpClaim
+                      ? t('loading', 'Loading...')
+                      : t('claim_code_check_btn', 'Inspect Status')
+                  }
+                />
+              </div>
+
+              {claimTicketData && (
+                <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--accent)_26%,transparent)] flex flex-col gap-3 no-text-case">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-[var(--text)]">
+                      {claimTicketData.title}
+                    </span>
+                    <span className="text-[10px] font-mono font-bold uppercase text-[var(--accent)]">
+                      {claimTicketData.status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--subtext)] whitespace-pre-wrap m-0">
+                    {claimTicketData.description}
+                  </p>
+                  {Array.isArray(claimTicketData.replies) &&
+                    claimTicketData.replies.length > 0 && (
+                      <div className="flex flex-col gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                        {claimTicketData.replies.map((rep: any, idx: number) => (
+                          <div
+                            key={rep.id || idx}
+                            className="rounded-xl p-2.5 glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1"
+                          >
+                            <div className="flex items-center justify-between text-[10px] font-bold text-[var(--subtext)]">
+                              <span>{rep.author || t('keepers_title', 'Keepers Core')}</span>
+                              <span>
+                                {rep.time
+                                  ? new Date(rep.time).toLocaleString()
+                                  : ''}
+                              </span>
+                            </div>
+                            <span className="text-xs text-[var(--text)] whitespace-pre-wrap">
+                              {rep.text}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  {String(claimTicketData.status || '').toUpperCase() !== 'CLOSED' && (
+                    <div className="flex flex-col gap-2 pt-2">
+                      <UniversalTextArea
+                        label={t('claim_code_followup_label', 'Add Anonymous Follow-Up')}
+                        value={claimReplyDraft}
+                        onChange={setClaimReplyDraft}
+                        rows={3}
+                        placeholder={t(
+                          'claim_code_followup_ph',
+                          'Reply using only your Claim Code — zero email or account required...'
+                        )}
+                      />
+                      <ActionButton
+                        variant="glass"
+                        icon={
+                          isReplyingClaim
+                            ? t('icon_sync', 'sync')
+                            : t('icon_reply', 'reply')
+                        }
+                        disabled={isReplyingClaim || !claimReplyDraft.trim()}
+                        onClick={handleSendClaimReply}
+                        label={
+                          isReplyingClaim
+                            ? t('btn_submitting', 'Submitting...')
+                            : t('claim_code_send_reply_btn', 'Send Follow-Up')
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </UniversalGroup>
+          )}
 
           {isStrictDmcaFlow ? (
             <DmcaGuidedComplianceForm

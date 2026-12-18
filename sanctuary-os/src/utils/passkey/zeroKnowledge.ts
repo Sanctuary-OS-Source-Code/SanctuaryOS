@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabaseAuth, RESOLVED_SANCTUARY_CONFIG } from "../../supabase";
 import { useStore } from "../../store";
 import { BLIND_EMAIL_DOMAIN, isBlindedEmailAddress, bufferToBase64Url, getCachedMfaUserId, fetchMfaSecurityState, notifyMfaStateChanged } from "./core";
+import { primeKeyringWrappingSecret } from "../staging-crypto/cryptoPrimitives";
 
 export const OWASP_PBKDF2_SHA256_ITERATIONS = 600_000;
 const LEGACY_PBKDF2_PW_V1_ITERATIONS = 100_000;
@@ -347,7 +348,21 @@ export async function updateUserCredentialsZeroKnowledge(params: {
       mergedMeta.zk_password_v2 = true;
     }
 
-    const cleanNewEmail = params.newEmail ? params.newEmail.trim().toLowerCase() : null;
+    let cleanNewEmail: string | null = null;
+    if (params.newEmail && params.newEmail.trim()) {
+      const rawTargetEmail = params.newEmail.trim().toLowerCase();
+      cleanNewEmail = isBlindedEmailAddress(rawTargetEmail)
+        ? rawTargetEmail
+        : await deriveBlindedEmailAlias(rawTargetEmail);
+      mergedMeta.email_blinded = true;
+      mergedMeta.email_blinded_v1 = true;
+      mergedMeta.email_blinded_v2 = true;
+    }
+
+    const activeUid = useStore.getState().session?.user?.id || "";
+    if (activeUid) {
+      await primeKeyringWrappingSecret(activeUid, rawCurrent).catch(() => {});
+    }
 
     // 1. Try v2 (600k PBKDF2) + v1 (100k PBKDF2) first
     let { data, error } = await supabaseAuth.rpc("sanctuary_update_own_credentials", {
@@ -373,6 +388,10 @@ export async function updateUserCredentialsZeroKnowledge(params: {
 
     if (error) {
       return { error: new Error(error.message) };
+    }
+
+    if (activeUid && params.newPassword && params.newPassword.trim()) {
+      primeKeyringWrappingSecret(activeUid, params.newPassword.trim()).catch(() => {});
     }
 
     const updatedEmail = data?.email;
@@ -446,6 +465,11 @@ export async function resetPasswordFromVerifiedSession(
       }
     }
 
+    const activeUid = useStore.getState().session?.user?.id || "";
+    if (activeUid) {
+      primeKeyringWrappingSecret(activeUid, cleanPw).catch(() => {});
+    }
+
     supabaseAuth.auth
       .refreshSession()
       .then(({ data: refreshed }) => {
@@ -471,44 +495,10 @@ export async function resetPasswordFromVerifiedSession(
 export async function checkAccountRecoveryMethod(
   rawIdentifier: string
 ): Promise<{ isBlindedAccount: boolean; hasPlainEmail: boolean }> {
-  try {
-    const clean = (rawIdentifier || "").trim().toLowerCase();
-    if (!clean) return { isBlindedAccount: false, hasPlainEmail: false };
-    const [blindEmailV2, blindEmailV1] = await Promise.all([
-      deriveBlindedEmailAlias(clean),
-      deriveLegacyV1BlindedEmailAlias(clean),
-    ]);
-    const { data, error } = await supabaseAuth.rpc("sanctuary_check_recovery_method", {
-      p_email: clean,
-      p_blind_email: blindEmailV2,
-    });
-    if (!error && data) {
-      if (data.is_blinded_account || data.has_plain_email) {
-        return {
-          isBlindedAccount: Boolean(data.is_blinded_account),
-          hasPlainEmail: Boolean(data.has_plain_email),
-        };
-      }
-    }
-    if (blindEmailV1 && blindEmailV1 !== blindEmailV2) {
-      const v1Check = await supabaseAuth.rpc("sanctuary_check_recovery_method", {
-        p_email: clean,
-        p_blind_email: blindEmailV1,
-      });
-      if (!v1Check.error && v1Check.data) {
-        return {
-          isBlindedAccount: Boolean(v1Check.data.is_blinded_account),
-          hasPlainEmail: Boolean(v1Check.data.has_plain_email),
-        };
-      }
-    }
-    return {
-      isBlindedAccount: isBlindedEmailAddress(clean),
-      hasPlainEmail: !isBlindedEmailAddress(clean),
-    };
-  } catch {
-    return { isBlindedAccount: false, hasPlainEmail: true };
-  }
+  const clean = (rawIdentifier || "").trim().toLowerCase();
+  if (!clean) return { isBlindedAccount: true, hasPlainEmail: false };
+  // Mandatory Zero-Email Auth: all Citizen accounts use blinded aliases and recover via Passkey or Sovereign Key
+  return { isBlindedAccount: true, hasPlainEmail: false };
 }
 
 /**
@@ -530,39 +520,17 @@ export async function signInWithZeroKnowledgeFallback(
 
   const candidateEmails: string[] = [];
   if (cleanId.includes("@")) {
-    // Narrow down which email format exists in auth.users so we don't fire unnecessary /token calls
-    try {
-      const { data: checkV2 } = await supabaseAuth.rpc("sanctuary_check_recovery_method", {
-        p_email: cleanId.toLowerCase(),
-        p_blind_email: blindedEmailV2,
-      });
-      if (checkV2?.is_blinded_account) {
-        candidateEmails.push(blindedEmailV2);
-      } else if (checkV2?.has_plain_email) {
-        candidateEmails.push(cleanId);
-      } else if (blindedEmailV1 && blindedEmailV1 !== blindedEmailV2) {
-        const { data: checkV1 } = await supabaseAuth.rpc("sanctuary_check_recovery_method", {
-          p_email: cleanId.toLowerCase(),
-          p_blind_email: blindedEmailV1,
-        });
-        if (checkV1?.is_blinded_account) {
-          candidateEmails.push(blindedEmailV1);
-        }
-      }
-    } catch {}
-
-    if (candidateEmails.length === 0) {
-      if (blindedEmailV2 && blindedEmailV2.toLowerCase() !== cleanId.toLowerCase()) {
+    if (isBlindedEmailAddress(cleanId)) {
+      candidateEmails.push(cleanId.toLowerCase());
+    } else {
+      if (blindedEmailV2) {
         candidateEmails.push(blindedEmailV2);
       }
-      if (
-        blindedEmailV1 &&
-        blindedEmailV1 !== blindedEmailV2 &&
-        blindedEmailV1.toLowerCase() !== cleanId.toLowerCase()
-      ) {
+      if (blindedEmailV1 && blindedEmailV1 !== blindedEmailV2) {
         candidateEmails.push(blindedEmailV1);
       }
-      candidateEmails.push(cleanId);
+      // Legacy unblinded fallback (auto-blinds immediately upon verified sign-in below)
+      candidateEmails.push(cleanId.toLowerCase());
     }
   } else {
     try {
@@ -599,19 +567,29 @@ export async function signInWithZeroKnowledgeFallback(
         password: pwCandidate,
       });
       if (!res.error && res.data?.user) {
+        primeKeyringWrappingSecret(res.data.user.id, rawPassword).catch(() => {});
+
         const needsPasswordUpgrade = pwCandidate !== zkPasswordV2;
+        const isLegacyPlainEmail = !isBlindedEmailAddress(emailCandidate) && Boolean(blindedEmailV2);
         const needsEmailUpgrade =
-          emailCandidate === blindedEmailV1 && blindedEmailV2 !== blindedEmailV1;
+          isLegacyPlainEmail ||
+          (emailCandidate === blindedEmailV1 && blindedEmailV2 !== blindedEmailV1);
 
         if (needsPasswordUpgrade || needsEmailUpgrade) {
-          // Silently upgrade v1 (100k / 64k) or legacy account to 600,000-iteration PBKDF2-HMAC-SHA256
+          // Silently upgrade v1 (100k / 64k) or legacy plaintext email account to 600,000-iteration Zero-PII Blinded Alias
           supabaseAuth
             .rpc("sanctuary_update_own_credentials", {
               p_current_password: pwCandidate,
               p_current_zk_password: zkPasswordV2,
               p_new_email: needsEmailUpgrade ? blindedEmailV2 : null,
               p_new_password: needsPasswordUpgrade ? zkPasswordV2 : null,
-              p_metadata_patch: { zk_password_v1: true, zk_password_v2: true },
+              p_metadata_patch: {
+                zk_password_v1: true,
+                zk_password_v2: true,
+                email_blinded: true,
+                email_blinded_v1: true,
+                email_blinded_v2: true,
+              },
             })
             .then(({ error: rpcErr }) => {
               if (rpcErr && needsPasswordUpgrade) {

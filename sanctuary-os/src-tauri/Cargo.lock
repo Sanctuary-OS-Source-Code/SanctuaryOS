@@ -3995,7 +3995,9 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+ "webview2-com",
  "windows 0.62.2",
+ "windows-core 0.61.2",
  "zip 8.6.0",
  "zstd 0.13.3",
 ]

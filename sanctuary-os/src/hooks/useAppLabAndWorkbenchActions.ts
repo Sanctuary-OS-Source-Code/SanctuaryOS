@@ -11,6 +11,13 @@ import { scrubLogUserData, buildFormattedLabReportText, extractReportLoadoutFrom
 import { matchExceptionRules } from "../components/KnownErrorDiagnosisBanner";
 import { isUnrelatedGameBugLog, getExceptionRules } from "../components/KnownExceptionRules";
 import { checkAndPromptSymlinkCloudSyncConsent } from "../utils/cloudSyncGuard";
+import {
+  buildMasonTelemetrySignatureAndEnvelope,
+  isLabSessionStrictlyAllKnownTier0,
+  isModStrictlyKnownCatalogTier0,
+  submitDeduplicatedLabReportToSpoke,
+  type StageMasonReproEventDetail,
+} from "../utils/masonTelemetryClient";
 
 export function useAppLabAndWorkbenchActions({
   t,
@@ -196,12 +203,38 @@ export function useAppLabAndWorkbenchActions({
       setStatus(`${t("status_save_failure", "Save Failure:")}${err}`);
     }
   }
-  async function ensureSpokeModVersion(targetMod: any, desiredStatus = "under_review"): Promise<{ modId: string; versionId: string }> {
-    const modHash = targetMod.hash || targetMod.id || targetMod.name;
+  async function lookupVerifiedCatalogTier0ModVersion(
+    targetMod: any
+  ): Promise<{ modId: string; versionId: string } | null> {
+    if (!isModStrictlyKnownCatalogTier0(targetMod)) return null;
+    const modHash = String(targetMod.hash || targetMod.dna_hash || "").trim();
+    const targetDbId = String(targetMod.dbId || "").split("@")[0].trim();
+    if (!modHash || !targetDbId) return null;
+
+    const { data: modRow, error: modErr } = await supabase
+      .from("mods")
+      .select("id, compliance_tier, status, description")
+      .eq("id", targetDbId)
+      .maybeSingle();
+
+    if (
+      modErr ||
+      !modRow ||
+      Number(modRow.compliance_tier ?? -1) !== 0 ||
+      ["unverified", "rejected", "pending"].includes(
+        String(modRow.status || "").toLowerCase()
+      ) ||
+      String(modRow.description || "").trim() ===
+        "Homestead Lab Diagnostic Artifact"
+    ) {
+      return null;
+    }
+
     const { data: existingVer, error: searchError } = await supabase
       .from("mod_versions")
       .select("id, mod_id")
       .eq("dna_hash", modHash)
+      .eq("mod_id", modRow.id)
       .limit(1)
       .maybeSingle();
     if (searchError) throw searchError;
@@ -210,38 +243,13 @@ export function useAppLabAndWorkbenchActions({
       return { modId: existingVer.mod_id, versionId: existingVer.id };
     }
 
-    const rawName = targetMod.name || targetMod.displayName || "Unknown Artifact";
-    const cleanName = rawName.split(/[\\/]/).pop()?.replace(getExtensionRegex(activeGameSchema), "") || rawName;
-    const searchPattern = cleanName.replace(/[_ ]/g, "%");
-
-    const { data: existingMods } = await supabase
-      .from("mods")
-      .select("id")
-      .ilike("name", searchPattern)
-      .limit(1);
-
-    let targetModId = existingMods?.[0]?.id;
-    if (!targetModId) {
-      const { data: modData, error: modError } = await supabase
-        .from("mods")
-        .insert([
-          {
-            name: cleanName,
-            status: desiredStatus,
-            description: "Homestead Lab Diagnostic Artifact",
-          },
-        ])
-        .select("id")
-        .single();
-      if (modError) throw modError;
-      targetModId = modData.id;
-    }
-
+    const rawName =
+      targetMod.name || targetMod.displayName || "Verified Catalog Mod";
     const { data: createdVer, error: verError } = await supabase
       .from("mod_versions")
       .insert([
         {
-          mod_id: targetModId,
+          mod_id: modRow.id,
           version_label: deriveHumanReadableVersion(rawName, modHash),
           game_version: selectedVersion || "Local",
           dna_hash: modHash,
@@ -249,9 +257,9 @@ export function useAppLabAndWorkbenchActions({
       ])
       .select("id")
       .single();
-    if (verError) throw verError;
+    if (verError || !createdVer?.id) return null;
 
-    return { modId: targetModId, versionId: createdVer.id };
+    return { modId: modRow.id, versionId: createdVer.id };
   }
 
   async function submitLabReport(reportOverride?: any): Promise<boolean> {
@@ -263,24 +271,31 @@ export function useAppLabAndWorkbenchActions({
     const rawSnippet = reportOverride?.logSnippet || testLogSnippet || "";
     const targetSnippet = scrubLogUserData(rawSnippet);
     if (!targetMod) return false;
-    const isRestrictedOrUnknownMod = (m: any) =>
-      !m ||
-      Number(m.compliance_tier || 0) >= 1 ||
-      !m.isSynced ||
-      !m.dbId ||
-      String(m.status || "").toLowerCase() === "unverified";
-    const stagedModsForCheck = [
-      targetMod,
-      ...(reportOverride?.stagedExtras || []),
-      ...(associatedMods || []),
-      reportOverride?.conflictTarget || conflictTarget,
-      ...(reportOverride?.conflictExtras || []),
-    ].filter(Boolean);
-    if (stagedModsForCheck.some(isRestrictedOrUnknownMod)) {
+
+    const strictEligible = isLabSessionStrictlyAllKnownTier0({
+      primaryMod: targetMod,
+      stagedExtras: [
+        ...(Array.isArray(reportOverride?.stagedExtras)
+          ? reportOverride.stagedExtras
+          : []),
+        ...(Array.isArray(associatedMods) ? associatedMods : []),
+      ],
+      conflictTarget: reportOverride?.conflictTarget || conflictTarget,
+      conflictExtras: Array.isArray(reportOverride?.conflictExtras)
+        ? reportOverride.conflictExtras
+        : [],
+      linkedFiles: Array.isArray(reportOverride?.linkedFiles)
+        ? reportOverride.linkedFiles
+        : [],
+      modList,
+      activeGameSchema,
+    });
+
+    if (!strictEligible) {
       alert(
         t(
           "alert_restricted_no_lab_reports",
-          "Tier 1–8 and unverified/unknown {mods} cannot be submitted to the global Homestead {Lab} database."
+          "Only test sessions where every loaded {mod} is a known Tier 0 catalog {mod} can be submitted."
         )
       );
       return false;
@@ -289,31 +304,42 @@ export function useAppLabAndWorkbenchActions({
     setStatus(t("status_submitting_report", "Uploading Lab Intel..."));
     let ok = false;
     try {
-      const { modId, versionId } = await ensureSpokeModVersion(targetMod, "under_review");
+      const verifiedCatalogRef =
+        await lookupVerifiedCatalogTier0ModVersion(targetMod);
+      if (!verifiedCatalogRef) {
+        throw new Error(
+          t(
+            "alert_restricted_no_lab_reports",
+            "Only test sessions where every loaded {mod} is a known Tier 0 catalog {mod} can be submitted."
+          ) as string
+        );
+      }
+      const { modId, versionId } = verifiedCatalogRef;
       await supabase
         .from("mods")
         .update({ status: "under_review" })
         .eq("id", modId);
 
-      const autoLoadout = extractReportLoadoutFromLogAndContext({ targetMod, logText: targetSnippet, explicitDependencies: [...(reportOverride?.stagedExtras || []), ...(associatedMods || [])], explicitConflictTarget: reportOverride?.conflictTarget || conflictTarget, explicitConflictExtras: reportOverride?.conflictExtras, linkedFiles: reportOverride?.linkedFiles, modList, activeGameSchema });
-      const stagedDepsList = (autoLoadout.dependencies || []).map((m: any) => m.name).filter(Boolean);
-      const conflictExtrasList = (autoLoadout.conflictExtras || []).map((m: any) => m.name).filter(Boolean);
-      const hasContextPayload = Boolean(
-        autoLoadout.conflictTarget ||
-          stagedDepsList.length > 0 ||
-          conflictExtrasList.length > 0
-      );
-
-      const notePayload = hasContextPayload
-        ? JSON.stringify({
-            conflictTarget: autoLoadout.conflictTarget?.name,
-            dependencies: stagedDepsList,
-            conflictExtras: conflictExtrasList,
-          })
-        : t("status_report_automated", "Automated System Report");
+      const autoLoadout = extractReportLoadoutFromLogAndContext({
+        targetMod,
+        logText: targetSnippet,
+        explicitDependencies: [
+          ...(reportOverride?.stagedExtras || []),
+          ...(associatedMods || []),
+        ],
+        explicitConflictTarget:
+          reportOverride?.conflictTarget || conflictTarget,
+        explicitConflictExtras: reportOverride?.conflictExtras,
+        linkedFiles: reportOverride?.linkedFiles,
+        modList,
+        activeGameSchema,
+      });
 
       const currentExceptionRules = useStore.getState().exceptionRules || [];
-      const matchedRules = matchExceptionRules(targetSnippet, currentExceptionRules);
+      const matchedRules = matchExceptionRules(
+        targetSnippet,
+        currentExceptionRules
+      );
       const formattedReportLog = buildFormattedLabReportText({
         reportNumber: reportOverride?.reportNumber || 1,
         date: reportOverride?.time
@@ -334,18 +360,27 @@ export function useAppLabAndWorkbenchActions({
         modList,
       });
 
-      const { error } = await supabase.from("homestead_lab_logs").insert([
-        {
-          mod_id: modId,
-          version_id: versionId,
-          mod_version_id: versionId,
-          log_snippet: targetSnippet,
-          log_text: formattedReportLog,
-          status: "pending",
-          tester_note: notePayload,
-        },
-      ]);
-      if (error) throw error;
+      const { signatureHash, exceptionHeadline, reproEnvelope } =
+        await buildMasonTelemetrySignatureAndEnvelope({
+          targetMod,
+          dependencies: autoLoadout.dependencies,
+          conflictTarget: autoLoadout.conflictTarget,
+          conflictExtras: autoLoadout.conflictExtras,
+          gameVersion: selectedVersion || "Local",
+          rawLogText: targetSnippet || formattedReportLog,
+          matchedRuleIds: matchedRules.map((r: any) => String(r.id || "")).filter(Boolean),
+          modList,
+        });
+
+      await submitDeduplicatedLabReportToSpoke({
+        modId,
+        versionId,
+        signatureHash,
+        exceptionHeadline,
+        reproEnvelope,
+        compactLogSnippet: targetSnippet,
+        formattedReportLog,
+      });
       setStatus(t("status_report_secured", "Intel Secured"));
       useStore.getState().pushStatus(t("status_report_secured", "Intel Secured"), "success");
       ok = true;
@@ -458,18 +493,31 @@ export function useAppLabAndWorkbenchActions({
         ? t("status_corrupted", "Corrupted")
         : t("verified", "Verified");
       const uiColor = isError ? "var(--danger)" : "var(--success)";
-      const isTargetEligibleForCloudSync =
-        targetMod.isSynced &&
-        targetMod.dbId &&
-        Number(targetMod.compliance_tier || 0) === 0 &&
-        String(targetMod.status || "").toLowerCase() !== "unverified";
+      const isTargetEligibleForCloudSync = isLabSessionStrictlyAllKnownTier0({
+        primaryMod: targetMod,
+        stagedExtras: Array.isArray(labContext?.stagedExtras)
+          ? labContext.stagedExtras
+          : [],
+        conflictTarget: labContext?.conflictTarget || conflictTarget,
+        conflictExtras: Array.isArray(labContext?.conflictExtras)
+          ? labContext.conflictExtras
+          : [],
+        linkedFiles: Array.isArray(labContext?.linkedFiles)
+          ? labContext.linkedFiles
+          : [],
+        modList,
+        activeGameSchema,
+      });
       if (isTargetEligibleForCloudSync) {
         try {
-          const { modId } = await ensureSpokeModVersion(targetMod, spokeModStatus);
-          await supabase
-            .from("mods")
-            .update({ status: spokeModStatus })
-            .eq("id", modId);
+          const verifiedRef =
+            await lookupVerifiedCatalogTier0ModVersion(targetMod);
+          if (verifiedRef?.modId) {
+            await supabase
+              .from("mods")
+              .update({ status: spokeModStatus })
+              .eq("id", verifiedRef.modId);
+          }
         } catch (dbErr) {
           console.warn("Could not sync concluded test to Spoke DB:", dbErr);
         }
@@ -483,7 +531,7 @@ export function useAppLabAndWorkbenchActions({
       setModList((prev: any) =>
         prev.map((m: any) =>
           m.hash === targetMod.hash
-            ? { ...m, status: uiStatus, color: uiColor, isSynced: true }
+            ? { ...m, status: uiStatus, color: uiColor, isSynced: Boolean(m.isSynced) }
             : m,
         ),
       );
@@ -598,6 +646,30 @@ export function useAppLabAndWorkbenchActions({
     }
     setIsLoadingAssociated(false);
   };
+  useEffect(() => {
+    const onStageMasonRepro = (ev: Event) => {
+      const detail = (ev as CustomEvent<StageMasonReproEventDetail>)?.detail;
+      if (!detail) return;
+      (window as any).__sanctuaryPendingMasonRepro = detail;
+      useStore.getState().setView("lab");
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "mason_telemetry_repro_staged_toast",
+            "Staged report environment in {Lab} Active Test Bench."
+          ),
+          "info"
+        );
+    };
+    window.addEventListener("sanctuary-stage-mason-repro", onStageMasonRepro);
+    return () =>
+      window.removeEventListener(
+        "sanctuary-stage-mason-repro",
+        onStageMasonRepro
+      );
+  }, [t]);
+
   useEffect(() => {
     if (view === "lab" && activeLabMod) {
       fetchLabAssociated(activeLabMod);

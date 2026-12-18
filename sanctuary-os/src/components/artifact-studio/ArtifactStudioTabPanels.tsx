@@ -17,6 +17,7 @@ export function ArtifactStudioTabPanels({
   onSwitchMod,
   onRefreshParentList,
   onExportRelease,
+  onOpenGuidedRelease,
   onSyncToNetwork,
   onSaveCloudChanges,
   isCommitting,
@@ -502,6 +503,7 @@ export function ArtifactStudioTabPanels({
             persistLocalSandboxConfig({ static_manifest_url: url });
           }}
           onExportRelease={onExportRelease}
+          onOpenGuidedRelease={onOpenGuidedRelease}
           onSyncToNetwork={onSyncToNetwork}
           onSaveCloudChanges={onSaveCloudChanges}
         />

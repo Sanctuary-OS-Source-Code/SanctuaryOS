@@ -40,7 +40,10 @@ interface WayfinderKeeperTicketsProps {
   onTicketsLoaded?: (tickets: Ticket[]) => void;
 }
 
-function isLegalOrDmcaComplianceMirrorTicket(ticket: Ticket): boolean {
+function isExcludedFromSpokeWayfinderSupportQueue(
+  ticket: Ticket,
+  activeWorkspaceId?: string | null
+): boolean {
   const typeStr = String(ticket.ticket_type || "").toLowerCase();
   const catStr = String(ticket.metadata?.category || "").toLowerCase();
   const titleStr = String(ticket.title || "").toLowerCase();
@@ -54,6 +57,29 @@ function isLegalOrDmcaComplianceMirrorTicket(ticket: Ticket): boolean {
     (descStr.includes("512(c)(3)") || descStr.includes("dmca") || titleStr.includes("dmca"))
   ) {
     return true;
+  }
+  if (
+    Boolean(ticket.metadata?.keeper_application) ||
+    typeStr === "keeper application" ||
+    titleStr.startsWith("[keeper application]")
+  ) {
+    return true;
+  }
+  if (
+    Boolean(ticket.metadata?.partner_application) ||
+    typeStr === "partner spoke application" ||
+    titleStr.startsWith("[partner spoke]")
+  ) {
+    const pApp = ticket.metadata?.partner_application || {};
+    const wsUpper = String(activeWorkspaceId || "").trim().toUpperCase();
+    const appSchemaUpper = String(
+      pApp.approved_schema_id || pApp.proposed_schema_id || ""
+    )
+      .trim()
+      .toUpperCase();
+    if (!wsUpper || !appSchemaUpper || wsUpper !== appSchemaUpper) {
+      return true;
+    }
   }
   return false;
 }
@@ -112,7 +138,7 @@ export default function WayfinderKeeperTickets({
       
       if (cache?.tickets && cache.tickets.length > 0) {
         const cleanCached = (cache.tickets as Ticket[]).filter(
-          (tk) => !isLegalOrDmcaComplianceMirrorTicket(tk)
+          (tk) => !isExcludedFromSpokeWayfinderSupportQueue(tk, activeWorkspaceId)
         );
         if (performance.now() - cache.lastFetch < CACHE_TTL) {
           setTickets(cleanCached);
@@ -131,7 +157,7 @@ export default function WayfinderKeeperTickets({
 
       if (data && !error) {
         const cleanRows = (data as Ticket[]).filter(
-          (tk) => !isLegalOrDmcaComplianceMirrorTicket(tk)
+          (tk) => !isExcludedFromSpokeWayfinderSupportQueue(tk, activeWorkspaceId)
         );
         setTickets(cleanRows);
         if (window.__sanctuaryCache) {
@@ -222,8 +248,8 @@ export default function WayfinderKeeperTickets({
           isSidePanel
             ? "w-full grid grid-cols-1 sm:grid-cols-2 gap-4 content-start items-start auto-rows-max"
             : embedded
-              ? "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16"
-              : "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 px-6 md:px-8 overflow-y-auto custom-scrollbar flex-1 pb-20 content-start items-start auto-rows-max"
+              ? "w-full sa-card-grid pb-16"
+              : "w-full sa-card-grid px-6 md:px-8 overflow-y-auto custom-scrollbar flex-1 pb-20 content-start"
         }
       >
         {isLoading ? (

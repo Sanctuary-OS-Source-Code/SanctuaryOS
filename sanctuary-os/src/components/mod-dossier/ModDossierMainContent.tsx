@@ -1,4 +1,5 @@
 import { isDesktop } from "../../utils/envUtils";
+import { resolveSanctuaryImageSrc } from "../../utils/localThumbnailSrc";
 import {
   GameVersionMultiSelect,
   CustomDatePicker,
@@ -23,6 +24,7 @@ import { LabVerificationGate, LabVerificationBadge } from "../LabVerificationGat
 import { LabReportDiagnosticCards } from "../KnownExceptionRules";
 import { getComplianceTierDisplay } from "../../mod-dossier/dossierHelpersAndFetch";
 import { DossierModuleCard } from "../../mod-dossier/DossierModuleCard";
+import { resolveAgnosticArtifactTypeLabel } from "../../utils/conflictEngine";
 
 export function buildModDossierHeaderActions({
   onResetMetadata,
@@ -30,10 +32,17 @@ export function buildModDossierHeaderActions({
   editMode,
   setEditMode,
   onSecureShred,
+  onSendToLab,
   isCorrecting,
   setIsCorrecting,
   onSyncToNetwork,
   t,
+  activeGameSchema,
+  hasOverrides,
+  versionPoolItems,
+  filterVersionGroupsForTarget,
+  setActiveVersionModalGroups,
+  setSelectedVersionGroupKeys,
   mustPassLabForScout,
   session,
   isModLabVerified,
@@ -47,9 +56,6 @@ export function buildModDossierHeaderActions({
   targetDbId,
   isBanned,
   userRole,
-  allEquippableManifestNames,
-  allEquipped,
-  handleToggleAll,
   handleSave,
   handleExportLocalRelease,
   handleSubmitToVault,
@@ -125,9 +131,6 @@ export function buildModDossierHeaderActions({
 
           const resolvedMasonId = mod.mason_id || hydratedMeta?.mason_id;
           const canViewMasonProfile = Boolean(resolvedMasonId && onOpenMasonProfile);
-          const canEquipMain = Boolean(
-            !isNexusView && allEquippableManifestNames.length > 0
-          );
           const canSyncSandbox = Boolean(mod.hash?.startsWith("dev_sandbox_") && isDesktop());
           const canExportRelease = Boolean(
             (mod.hash?.startsWith("dev_sandbox_") ||
@@ -162,124 +165,165 @@ export function buildModDossierHeaderActions({
             !isBanned
           );
 
-          if (
-            !canViewMasonProfile &&
-            !canEquipMain &&
-            !canSyncSandbox &&
-            !canExportRelease &&
-            !canEditDesktop &&
-            !canShredMalware &&
-            !canFlagMod
-          ) {
-            return undefined;
-          }
+          const canSendToLab = Boolean(
+            onSendToLab && Number(mod.compliance_tier || 0) === 0 && isDesktop()
+          );
+          const canManageVersions = Boolean(
+            !isNexusView &&
+              isDesktop() &&
+              Array.isArray(versionPoolItems) &&
+              versionPoolItems.length > 0 &&
+              filterVersionGroupsForTarget &&
+              setActiveVersionModalGroups &&
+              setSelectedVersionGroupKeys
+          );
+          const webOrSourceLabel = !isDesktop()
+            ? mod.url || hasOverrides
+              ? t("btn_view", "View")
+              : t("btn_search_web", "Search Web")
+            : mod.url || hasOverrides
+              ? t("btn_download", "Download")
+              : t("btn_search_web", "Search Web");
+          const webOrSourceIcon = !isDesktop()
+            ? mod.url || hasOverrides
+              ? t("icon_open_in_new", "open_in_new")
+              : t("icon_search", "search")
+            : mod.url || hasOverrides
+              ? t("icon_download", "download")
+              : t("icon_search", "search");
 
           return (
-            <PanelHeaderGroup>
-              {canViewMasonProfile && (
-                <PanelHeaderButton
-                  icon={t("icon_person", "person")}
-                  tooltip={t("btn_view_profile", "View Profile")}
-                  onClick={() => {
-                    onOpenMasonProfile?.(resolvedMasonId);
-                  }}
-                />
+            <>
+              {(canSyncSandbox || canEditDesktop) && (
+                <PanelHeaderGroup>
+                  {canSyncSandbox && (
+                    <PanelHeaderButton
+                      icon={t("icon_cloud_sync", "cloud_sync")}
+                      tooltip={t("btn_sync_network", "Sync Network")}
+                      variant="success"
+                      onClick={() => {
+                        if (onSyncToNetwork) onSyncToNetwork(mod);
+                        else setEditMode(true);
+                      }}
+                    />
+                  )}
+                  {mod.name?.startsWith("LOCAL_SET_")
+                    ? canEditDesktop && (
+                      <PanelHeaderButton
+                        icon={t("icon_tune", "tune")}
+                        tooltip={t("local_folders_edit", "Edit Folder")}
+                        variant="warning"
+                        onClick={() => {
+                          handleClose();
+                          window.dispatchEvent(
+                            new CustomEvent("openLocalFolderEditor", {
+                              detail: mod.dbId,
+                            })
+                          );
+                        }}
+                      />
+                    )
+                    : canEditDesktop && (
+                      <PanelHeaderButton
+                        icon={t("icon_edit", "edit")}
+                        tooltip={
+                          isCorrecting
+                            ? t("btn_submit_corrections", "Submit Corrections")
+                            : t("btn_edit", "Edit")
+                        }
+                        variant="warning"
+                        onClick={() => setEditMode(true)}
+                      />
+                    )}
+                </PanelHeaderGroup>
               )}
-              {canEquipMain && (
-                <PanelHeaderButton
-                  icon={
-                    allEquipped
-                      ? t("icon_remove", "remove")
-                      : t("icon_add", "add")
-                  }
-                  tooltip={
-                    allEquipped
-                      ? t("btn_unequip", "Unequip {Mod}")
-                      : t("btn_equip", "Equip {Mod}")
-                  }
-                  variant={allEquipped ? "danger" : "success"}
-                  onClick={handleToggleAll}
-                />
-              )}
-              {canSyncSandbox && (
-                <PanelHeaderButton
-                  icon={t("icon_cloud_sync", "cloud_sync")}
-                  tooltip={t("btn_sync_network", "Sync Network")}
-                  variant="success"
-                  onClick={() => {
-                    if (onSyncToNetwork) onSyncToNetwork(mod);
-                    else setEditMode(true);
-                  }}
-                />
-              )}
-              {canReconfigureInstaller && (
-                <PanelHeaderButton
-                  icon={isReconfiguringInstaller ? t("icon_progress_activity", "progress_activity") : t("icon_tune", "tune")}
-                  tooltip={t("btn_reconfigure_installer", "Reconfigure Installer Options")}
-                  variant="accent"
-                  onClick={handleReconfigureInstaller}
-                  disabled={isReconfiguringInstaller}
-                />
-              )}
-              {canExportRelease && (
-                <PanelHeaderButton
-                  icon={t("icon_rocket_launch", "rocket_launch")}
-                  tooltip={t("btn_export_release", "Export Release")}
-                  onClick={handleExportLocalRelease}
-                  disabled={isSaving}
-                />
-              )}
-              {mod.name?.startsWith("LOCAL_SET_")
-                ? canEditDesktop && (
+              <PanelHeaderGroup overflow>
+                {canViewMasonProfile && (
                   <PanelHeaderButton
-                    icon={t("icon_tune", "tune")}
-                    tooltip={t("local_folders_edit", "Edit Folder")}
-                    variant="warning"
+                    icon={t("icon_person", "person")}
+                    tooltip={t("btn_view_profile", "View Profile")}
+                    onClick={() => {
+                      onOpenMasonProfile?.(resolvedMasonId);
+                    }}
+                  />
+                )}
+                {canSendToLab && (
+                  <PanelHeaderButton
+                    icon={t("icon_science", "science")}
+                    tooltip={t("btn_send_to_lab", "Send to {Lab}")}
                     onClick={() => {
                       handleClose();
-                      window.dispatchEvent(
-                        new CustomEvent("openLocalFolderEditor", {
-                          detail: mod.dbId,
-                        })
+                      onSendToLab();
+                    }}
+                  />
+                )}
+                {canManageVersions && (
+                  <PanelHeaderButton
+                    icon={t("icon_history", "history")}
+                    tooltip={t("version_pool_btn_versions", "Versions")}
+                    onClick={() => {
+                      const mainVersionGroups = filterVersionGroupsForTarget(mod);
+                      setActiveVersionModalGroups(mainVersionGroups);
+                      setSelectedVersionGroupKeys(
+                        mainVersionGroups.map((g: any) => g.key)
                       );
                     }}
                   />
-                )
-                : canEditDesktop && (
+                )}
+                {canReconfigureInstaller && (
                   <PanelHeaderButton
-                    icon={t("icon_edit", "edit")}
-                    tooltip={
-                      isCorrecting
-                        ? t("btn_submit_corrections", "Submit Corrections")
-                        : t("btn_edit", "Edit")
-                    }
-                    variant="warning"
-                    onClick={() => setEditMode(true)}
+                    icon={isReconfiguringInstaller ? t("icon_progress_activity", "progress_activity") : t("icon_tune", "tune")}
+                    tooltip={t("btn_reconfigure_installer", "Reconfigure Options")}
+                    variant="accent"
+                    onClick={handleReconfigureInstaller}
+                    disabled={isReconfiguringInstaller}
                   />
                 )}
-              {canShredMalware && (
+                {canExportRelease && (
+                  <PanelHeaderButton
+                    icon={t("icon_rocket_launch", "rocket_launch")}
+                    tooltip={t("btn_export_release", "Export Release")}
+                    onClick={handleExportLocalRelease}
+                    disabled={isSaving}
+                  />
+                )}
                 <PanelHeaderButton
-                  icon={t("icon_delete_forever", "delete_forever")}
-                  tooltip={t("malware_alert_btn_shred", "Shred")}
-                  variant="danger"
+                  icon={webOrSourceIcon}
+                  tooltip={webOrSourceLabel}
                   onClick={() => {
-                    handleClose();
-                    onSecureShred(mod.name);
+                    const url = getModFallbackUrl(
+                      mod.displayName || mod.name || "",
+                      mod.hash,
+                      activeGameSchema,
+                      { url: mod.url }
+                    );
+                    handleOpenUrl(url);
                   }}
                 />
-              )}
-              {canFlagMod && (
-                <PanelHeaderButton
-                  icon={t("icon_flag", "flag")}
-                  tooltip={t("btn_flag", "Flag {Mod}")}
-                  variant="warning"
-                  onClick={() => {
-                    if (onOpenFlagModal) onOpenFlagModal(null);
-                    else setShowFlagModal(true);
-                  }}
-                />
-              )}
-            </PanelHeaderGroup>
+                {canShredMalware && (
+                  <PanelHeaderButton
+                    icon={t("icon_delete_forever", "delete_forever")}
+                    tooltip={t("malware_alert_btn_shred", "Shred")}
+                    variant="danger"
+                    onClick={() => {
+                      handleClose();
+                      onSecureShred(mod.name);
+                    }}
+                  />
+                )}
+                {canFlagMod && (
+                  <PanelHeaderButton
+                    icon={t("icon_flag", "flag")}
+                    tooltip={t("btn_flag", "Flag {Mod}")}
+                    variant="warning"
+                    onClick={() => {
+                      if (onOpenFlagModal) onOpenFlagModal(null);
+                      else setShowFlagModal(true);
+                    }}
+                  />
+                )}
+              </PanelHeaderGroup>
+            </>
           );
 }
 
@@ -376,13 +420,12 @@ export function ModDossierMainContent({
               `${cleanArtifactTitle} • ${mod.author || t("unknown", "Unknown")}`
             }
             badge={
-              mod.name?.includes(".")
-                ? `.${(mod.name || "").split(".").pop()?.toUpperCase()}`
-                : isCollection
-                  ? t("collection", "Collection")
-                  : mod.isParent
-                    ? t("folder", "Folder")
-                    : localCategory || t("label_artifact", "{Mod}")
+              isCollection
+                ? t("collection", "Collection")
+                : mod.isParent
+                  ? t("folder", "Folder")
+                  : localCategory ||
+                    resolveAgnosticArtifactTypeLabel(mod.name || "", activeGameSchema, t)
             }
             badgeIcon={t("icon_inventory_2", "inventory_2")}
             badges={[
@@ -419,7 +462,9 @@ export function ModDossierMainContent({
               {hasValidCover && (
                 <div className="w-full h-40 rounded-xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_12%,transparent)] glass-surface relative">
                   <img
-                    src={coverImageUrl}
+                    src={resolveSanctuaryImageSrc(coverImageUrl) || coverImageUrl}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover opacity-80"
                     alt={t("cc_cover_url", "Cover")}
                     onError={(e) => (e.currentTarget.style.display = "none")}
@@ -427,20 +472,40 @@ export function ModDossierMainContent({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {!mod.isVirtual && mod.hash && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <LabVerificationBadge
-                      dnaHash={mod.hash}
-                      required={requireScoutLabTest && isCorrecting}
-                    />
-                  </div>
-                )}
+              {(() => {
+                const heroActions: React.ReactNode[] = [];
 
-                <div className="flex flex-wrap items-center gap-2 ml-auto">
-                  {!editMode && !isNexusView && allEquippableManifestNames.length > 0 && (
+                if (!editMode && !isNexusView && unresolvedRequirementsCount > 0) {
+                  heroActions.push(
                     <ActionButton
+                      key="resolve-deps"
+                      variant="success"
+                      className="w-full"
+                      disabled={isResolvingDeps}
+                      icon={
+                        isResolvingDeps
+                          ? t("icon_progress_activity", "progress_activity")
+                          : t("icon_auto_fix_high", "auto_fix_high")
+                      }
+                      label={
+                        unresolvedRequirementsCount === 1
+                          ? t("btn_resolve_single_dep", "Equip Required {Mod}")
+                          : t("btn_resolve_dependencies", "Resolve All ({0})").replace(
+                              "{0}",
+                              String(unresolvedRequirementsCount)
+                            )
+                      }
+                      onClick={handleResolveDependencies}
+                    />
+                  );
+                }
+
+                if (!editMode && !isNexusView && allEquippableManifestNames.length > 0) {
+                  heroActions.push(
+                    <ActionButton
+                      key="equip-toggle"
                       variant={allEquipped ? "danger" : "success"}
+                      className="w-full"
                       icon={
                         allEquipped
                           ? t("icon_remove_circle_outline", "remove_circle_outline")
@@ -457,10 +522,15 @@ export function ModDossierMainContent({
                       }
                       onClick={handleToggleAll}
                     />
-                  )}
-                  {!editMode && !isDesktop() && (
+                  );
+                }
+
+                if (!editMode && !isDesktop()) {
+                  heroActions.push(
                     <ActionButton
+                      key="stage-pc"
                       variant={isModStaged ? "accent" : "glass"}
+                      className="w-full"
                       icon={
                         isModStaged
                           ? t("icon_check_circle", "check_circle")
@@ -473,63 +543,24 @@ export function ModDossierMainContent({
                       }
                       onClick={() => handleStageTargetToPc(mod, isModStaged)}
                     />
-                  )}
-                  {!editMode &&
-                    Number(mod.compliance_tier || 0) === 0 &&
-                    isDesktop() && (
-                      <ActionButton
-                        variant="glass"
-                        icon={t("icon_science", "science")}
-                        label={t("btn_send_to_lab", "Send to Lab")}
-                        onClick={() => {
-                          handleClose();
-                          onSendToLab();
-                        }}
-                      />
-                    )}
-                  {!editMode && !isNexusView && isDesktop() && versionPoolItems.length > 0 && (
+                  );
+                }
+
+                if (!editMode && isNexusView && heroActions.length === 0) {
+                  heroActions.push(
                     <ActionButton
+                      key="nexus-source"
                       variant="glass"
-                      icon={t("icon_history", "history")}
-                      label={t("version_pool_btn_versions", "Versions")}
-                      onClick={() => {
-                        const mainVersionGroups = filterVersionGroupsForTarget(mod);
-                        setActiveVersionModalGroups(mainVersionGroups);
-                        setSelectedVersionGroupKeys(
-                          mainVersionGroups.map((g: any) => g.key)
-                        );
-                      }}
-                    />
-                  )}
-                  {!editMode && !isNexusView && canReconfigureInstaller && (
-                    <ActionButton
-                      variant="glass"
-                      disabled={isReconfiguringInstaller}
-                      icon={isReconfiguringInstaller ? t("icon_progress_activity", "progress_activity") : t("icon_tune", "tune")}
-                      label={t("btn_reconfigure_installer", "Reconfigure Options")}
-                      onClick={handleReconfigureInstaller}
-                    />
-                  )}
-                  {!editMode && (
-                    <ActionButton
-                      variant="glass"
+                      className="w-full"
                       icon={
-                        !isDesktop()
-                          ? mod.url || hasOverrides
-                            ? t("icon_open_in_new", "open_in_new")
-                            : t("icon_search", "search")
-                          : mod.url || hasOverrides
-                            ? t("icon_download", "download")
-                            : t("icon_search", "search")
+                        mod.url || hasOverrides
+                          ? t("icon_download", "download")
+                          : t("icon_search", "search")
                       }
                       label={
-                        !isDesktop()
-                          ? mod.url || hasOverrides
-                            ? t("btn_view", "View")
-                            : t("btn_search_web", "Search Web")
-                          : mod.url || hasOverrides
-                            ? t("btn_download", "Download")
-                            : t("btn_search_web", "Search Web")
+                        mod.url || hasOverrides
+                          ? t("btn_download", "Download")
+                          : t("btn_search_web", "Search Web")
                       }
                       onClick={() => {
                         const url = getModFallbackUrl(
@@ -541,11 +572,69 @@ export function ModDossierMainContent({
                         handleOpenUrl(url);
                       }}
                     />
-                  )}
-                </div>
-              </div>
+                  );
+                }
+
+                const showLabBadge = !mod.isVirtual && Boolean(mod.hash);
+                if (!showLabBadge && heroActions.length === 0) return null;
+
+                return (
+                  <div className="flex flex-col gap-2.5 w-full">
+                    {showLabBadge && (
+                      <div className="flex items-center">
+                        <LabVerificationBadge
+                          dnaHash={mod.hash}
+                          required={requireScoutLabTest && isCorrecting}
+                        />
+                      </div>
+                    )}
+                    {heroActions.length > 0 && (
+                      <div
+                        className={`grid gap-2.5 w-full ${
+                          heroActions.length >= 2
+                            ? "grid-cols-1 sm:grid-cols-2"
+                            : "grid-cols-1"
+                        }`}
+                      >
+                        {heroActions.slice(0, 2)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </SidePanelHeroCard>
+
+          {unresolvedRequirementsCount > 0 && groupedRelations.length > 0 && (
+            <UniversalGroup
+              title={`${t("network_protocols", "Required {Mods}")} (${groupedRelations.length})`}
+              icon={t("auto_extension", "extension")}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {groupedRelations.map((relItem: any, i: number) => (
+                  <DossierModuleCard
+                    key={
+                      relItem.dbId ||
+                      relItem.hash ||
+                      `${relItem._groupedTitle}_${i}`
+                    }
+                    item={relItem}
+                    activeMods={activeMods}
+                    isModNameEquipped={isModNameEquipped}
+                    isNexusView={isNexusView}
+                    activeGameSchema={activeGameSchema}
+                    showImages={showImages}
+                    t={t}
+                    onInspect={handleInspectKid}
+                    onToggleGroup={safeToggleGroup}
+                    onToggleSingle={safeToggle}
+                    isSingleItemStaged={isSingleItemStaged}
+                    handleStageTargetToPc={handleStageTargetToPc}
+                  />
+                ))}
+              </div>
+            </UniversalGroup>
+          )}
 
           {editMode && (
             <SidePanelTitleInput
@@ -1132,26 +1221,13 @@ export function ModDossierMainContent({
             </UniversalGroup>
           )}
 
-          {(groupedRelations.length > 0 || conflicts.length > 0) && (
+          {unresolvedRequirementsCount === 0 &&
+            (groupedRelations.length > 0 || conflicts.length > 0) && (
             <UniversalGroup
-              title={t("network_protocols", "Required {Mods}")}
+              title={`${t("network_protocols", "Required {Mods}")} (${groupedRelations.length})`}
               icon={t("auto_extension", "extension")}
-              headerAction={
-                !isNexusView && unresolvedRequirementsCount > 0 ? (
-                  <ActionButton
-                    variant="accent"
-                    disabled={isResolvingDeps}
-                    icon={isResolvingDeps ? t("icon_progress_activity", "progress_activity") : t("icon_auto_fix_high", "auto_fix_high")}
-                    label={t("btn_resolve_dependencies", "Resolve All ({0})").replace(
-                      "{0}",
-                      String(unresolvedRequirementsCount)
-                    )}
-                    onClick={handleResolveDependencies}
-                  />
-                ) : undefined
-              }
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {groupedRelations.map((relItem: any, i: number) => (
                   <DossierModuleCard
                     key={

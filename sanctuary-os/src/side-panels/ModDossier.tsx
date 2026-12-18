@@ -1441,7 +1441,17 @@ export default function ModDossier({
     .replace(/\.[^/.]+$/, "");
   const cleanArtifactTitle = formatCleanModTitle(rawArtifactTitle) || rawArtifactTitle;
 
+  const activeAlertIssue =
+    Array.isArray(mod?._issues) && mod._issues.length > 0 ? mod._issues[0] : null;
+  const hasUnresolvedRequirements = !isNexusView && unresolvedRequirements.length > 0;
+
   const statusLabel = (() => {
+    if (hasUnresolvedRequirements) {
+      return `${t("badge_missing_dep", "Missing Dependency")} (${unresolvedRequirements.length})`;
+    }
+    if (activeAlertIssue?.title && statusType !== "broken" && statusType !== "corrupted") {
+      return activeAlertIssue.title;
+    }
     if (
       !hasExplicitStatus &&
       (!mod.dbId || mod.version?.toLowerCase() === "v.local")
@@ -1462,30 +1472,40 @@ export default function ModDossier({
   })();
 
   const statusVariant: "accent" | "success" | "warning" | "danger" =
-    statusType === "stable"
-      ? "success"
-      : statusType === "broken" || statusType === "corrupted"
+    hasUnresolvedRequirements
+      ? "danger"
+      : activeAlertIssue?.type === "red"
         ? "danger"
-        : statusType === "unstable" || statusType === "paid"
+        : activeAlertIssue?.type === "amber"
           ? "warning"
-          : "accent";
+          : statusType === "stable"
+            ? "success"
+            : statusType === "broken" || statusType === "corrupted"
+              ? "danger"
+              : statusType === "unstable" || statusType === "paid"
+                ? "warning"
+                : "accent";
 
   const statusIcon =
-    statusType === "stable"
-      ? t("icon_verified_user", "verified_user")
-      : statusType === "unstable"
-        ? t("icon_warning", "warning")
-        : statusType === "broken" || statusType === "corrupted"
-          ? t("icon_pest_control", "pest_control")
-          : statusType === "under review"
-            ? t("icon_science", "science")
-            : statusType === "pending"
-              ? t("icon_pending", "pending")
-              : statusType === "early access"
-                ? t("icon_experiment", "experiment")
-                : statusType === "paid"
-                  ? t("icon_monetization_on", "monetization_on")
-                  : getModIcon(mod, activeGameSchema, t);
+    hasUnresolvedRequirements
+      ? t("icon_extension", "extension")
+      : activeAlertIssue?.icon
+        ? activeAlertIssue.icon
+        : statusType === "stable"
+          ? t("icon_verified_user", "verified_user")
+          : statusType === "unstable"
+            ? t("icon_warning", "warning")
+            : statusType === "broken" || statusType === "corrupted"
+              ? t("icon_pest_control", "pest_control")
+              : statusType === "under review"
+                ? t("icon_science", "science")
+                : statusType === "pending"
+                  ? t("icon_pending", "pending")
+                  : statusType === "early access"
+                    ? t("icon_experiment", "experiment")
+                    : statusType === "paid"
+                      ? t("icon_monetization_on", "monetization_on")
+                      : getModIcon(mod, activeGameSchema, t);
 
   const resolvedVersion = (() => {
     if (mod.isLocalOverride && mod.version && !isPlaceholderVersionStr(mod.version, t)) {
@@ -1568,10 +1588,17 @@ export default function ModDossier({
           editMode,
           setEditMode,
           onSecureShred,
+          onSendToLab,
           isCorrecting,
           setIsCorrecting,
           onSyncToNetwork,
           t,
+          activeGameSchema,
+          hasOverrides,
+          versionPoolItems,
+          filterVersionGroupsForTarget,
+          setActiveVersionModalGroups,
+          setSelectedVersionGroupKeys,
           mustPassLabForScout,
           session,
           isModLabVerified,

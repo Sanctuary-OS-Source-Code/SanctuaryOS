@@ -48,6 +48,11 @@ export interface KeeperSpokeInfractionsSidePanelProps {
   initialView?: "active" | "resolved" | "record";
   initialSeverity?: SpokeInfractionSeverity;
   initialSeverityFilter?: "all" | SpokeInfractionSeverity;
+  prefillRecord?: {
+    severity?: SpokeInfractionSeverity;
+    title?: string;
+    reason?: string;
+  } | null;
   onChanged?: () => Promise<void> | void;
   backdropZ?: string;
   panelZ?: string;
@@ -62,6 +67,7 @@ export function KeeperSpokeInfractionsSidePanel({
   initialView = "active",
   initialSeverity = "warning",
   initialSeverityFilter = "all",
+  prefillRecord = null,
   onChanged,
   backdropZ = "z-[100050]",
   panelZ = "z-[100051]",
@@ -116,7 +122,13 @@ export function KeeperSpokeInfractionsSidePanel({
   useEffect(() => {
     if (!isOpen) return;
     setActiveSubView(initialView);
-    setSeverity(initialSeverity);
+    setSeverity(prefillRecord?.severity || initialSeverity);
+    if (prefillRecord?.title !== undefined) {
+      setTitle(prefillRecord.title);
+    }
+    if (prefillRecord?.reason !== undefined) {
+      setReason(prefillRecord.reason);
+    }
     setDrawerSeverityFilter(initialSeverityFilter);
     setTargetSpokeId(lockedSpoke?.id || availableSpokes[0]?.id || "");
     loadInfractions();
@@ -125,6 +137,7 @@ export function KeeperSpokeInfractionsSidePanel({
     initialView,
     initialSeverity,
     initialSeverityFilter,
+    prefillRecord,
     lockedSpoke?.id,
     loadInfractions,
   ]);

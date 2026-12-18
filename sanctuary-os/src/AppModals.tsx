@@ -5,15 +5,20 @@ import { useLexicon } from "./LexiconContext";
 import { useStore } from './store';
 import { GlobalConfirmDialog } from "./app-modals/GlobalConfirmDialog";
 import { SignatureQueueSidePanel } from "./side-panels/SignatureQueueSidePanel";
-import SidePanelBrowser from "./side-panels/SidePanelBrowser";
 import { SystemStatusBar } from "./app-modals/SystemStatusBar";
-import { GlobalWorkbenchSidePanelHost } from "./app-modals/GlobalWorkbenchSidePanelHost";
 import { handleOpenUrl } from "./shared";
 import { useConflictOverride } from "./hooks/usePlaySetLogic";
 import { isDesktop } from "./utils/envUtils";
 import { resolveActiveBlueprintMods } from "./side-panels/CommandIncompatiblePanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { lazyWithRetry } from "./utils/lazyWithRetry";
+
+const SidePanelBrowser = lazyWithRetry(() => import("./side-panels/SidePanelBrowser"));
+const GlobalWorkbenchSidePanelHost = lazyWithRetry(() =>
+  import("./app-modals/GlobalWorkbenchSidePanelHost").then((m) => ({
+    default: m.GlobalWorkbenchSidePanelHost,
+  }))
+);
 
 const MissingImportsAlert = lazyWithRetry(() =>
   import("./side-panels/MissingImportsAlert").then((m) => ({ default: m.MissingImportsAlert }))
@@ -71,9 +76,88 @@ const FomodInstallerSidePanel = lazyWithRetry(() =>
   import("./app-modals/FomodInstallerSidePanel").then((m) => ({ default: m.FomodInstallerSidePanel }))
 );
 
+const ConnectedSystemStatusBar = React.memo(function ConnectedSystemStatusBar(props: any) {
+  const status = useStore((state) => state.status);
+  const isErrorStatus =
+    typeof status === "string" &&
+    (status.toLowerCase().includes("error") ||
+      status.toLowerCase().includes("fail") ||
+      status.toLowerCase().includes("fatal") ||
+      status.includes("❌"));
+  const isSuccessStatus =
+    typeof status === "string" &&
+    (status.toLowerCase().includes("success") ||
+      status.toLowerCase().includes("done") ||
+      status.includes("✅") ||
+      status.includes("icon_check_circle"));
+
+  const statusBgClass = isErrorStatus
+    ? "bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] border-[color-mix(in_srgb,var(--danger)_45%,transparent)] shadow-md"
+    : isSuccessStatus
+      ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] border-[color-mix(in_srgb,var(--success)_45%,transparent)] shadow-md"
+      : "bg-[color-mix(in_srgb,var(--bg)_40%,transparent)] border-[color-mix(in_srgb,var(--text)_8%,transparent)] shadow-[0_-5px_20px_rgba(0,0,0,0.5)]";
+  const statusTextClass = isErrorStatus
+    ? "text-[var(--danger)] font-black"
+    : isSuccessStatus
+      ? "text-[var(--success)] font-black"
+      : "theme-text-accent";
+  const statusAccentClass = isErrorStatus
+    ? "theme-bg-danger shadow-md"
+    : isSuccessStatus
+      ? "theme-bg-success shadow-md"
+      : "theme-bg-accent shadow-[0_0_10px_var(--accent)]";
+  const statusIconClass = isErrorStatus
+    ? "text-[var(--danger)]"
+    : isSuccessStatus
+      ? "text-[var(--success)]"
+      : "text-[var(--accent)]";
+
+  return (
+    <SystemStatusBar
+      {...props}
+      status={status}
+      isErrorStatus={isErrorStatus}
+      isSuccessStatus={isSuccessStatus}
+      statusBgClass={statusBgClass}
+      statusAccentClass={statusAccentClass}
+      statusIconClass={statusIconClass}
+      statusTextClass={statusTextClass}
+    />
+  );
+});
+
+const ConnectedSystemLogModal = React.memo(function ConnectedSystemLogModal({
+  propStatusLog,
+  ...rest
+}: any) {
+  const storeStatusLog = useStore((state) => state.statusLog);
+  const statusLog = storeStatusLog || propStatusLog;
+  return <SystemLogModal {...rest} statusLog={statusLog} />;
+});
+
+const ConnectedCommandRadarSweepPanel = React.memo(function ConnectedCommandRadarSweepPanel(
+  props: any
+) {
+  const status = useStore((state) => state.status);
+  return <CommandRadarSweepPanel {...props} status={status} />;
+});
+
 export const AppModals = React.memo(function AppModals(props: any) {
   const { t } = useLexicon();
   const [isScreenshotTourOpen, setIsScreenshotTourOpen] = React.useState(false);
+  const [hasRequestedGlobalWorkbenchHost, setHasRequestedGlobalWorkbenchHost] =
+    React.useState(false);
+  const [hasActivatedSideBrowser, setHasActivatedSideBrowser] = React.useState(false);
+
+  React.useEffect(() => {
+    const onActivateGlobalHost = () => setHasRequestedGlobalWorkbenchHost(true);
+    window.addEventListener("sanctuary-open-global-workbench", onActivateGlobalHost);
+    window.addEventListener("sanctuary-open-global-ide", onActivateGlobalHost);
+    return () => {
+      window.removeEventListener("sanctuary-open-global-workbench", onActivateGlobalHost);
+      window.removeEventListener("sanctuary-open-global-ide", onActivateGlobalHost);
+    };
+  }, []);
 
   React.useEffect(() => {
     const handleOpenTour = () => setIsScreenshotTourOpen(true);
@@ -90,9 +174,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
-  const { playSets, activePlaySetIndex, toggleInActiveSet, bulkModal, setBulkModal, bulkName, setBulkName, executeBulkDraft, selectedMods, resolveDisplayName, localFolderModal, setLocalFolderModal, localFolderType, setLocalFolderType, localFolderName, setLocalFolderName, createLocalFolder, missingImportMods, pendingImportSet, setMissingImportMods, setPendingImportSet, finalizeImport, setIsDropzoneOpen, isDropzoneOpen, isDragging, dropzoneState, droppedFiles, setDropzoneState, setDroppedFiles, setIsDragging, handleDroppedFiles, runRadarSweep, modList, isBackingUp, isRestoring, ingestProgress, isScanning, showDefconAlert, yeetConfirmPending, setYeetConfirmPending, dnaMatchQueue, setDnaMatchQueue, ignoredHashesRef, setStatus, statusLog, clearStatusLog, scoutQueue, setScoutQueue, onOpenScoutDossier, malwareAlert, setMalwareAlert, setPlaySets, isSidebarCollapsed, equipPlaySet } = props;
-
-  const status = useStore((state) => state.status);
+  const { playSets, activePlaySetIndex, toggleInActiveSet, bulkModal, setBulkModal, bulkName, setBulkName, executeBulkDraft, selectedMods, resolveDisplayName, localFolderModal, setLocalFolderModal, localFolderType, setLocalFolderType, localFolderName, setLocalFolderName, createLocalFolder, missingImportMods, pendingImportSet, setMissingImportMods, setPendingImportSet, finalizeImport, setIsDropzoneOpen, isDropzoneOpen, isDragging, dropzoneState, droppedFiles, setDropzoneState, setDroppedFiles, setIsDragging, handleDroppedFiles, runRadarSweep, modList, isBackingUp, isRestoring, ingestProgress, isScanning, showDefconAlert, yeetConfirmPending, setYeetConfirmPending, dnaMatchQueue, setDnaMatchQueue, ignoredHashesRef, setStatus, statusLog: propStatusLog, clearStatusLog, scoutQueue, setScoutQueue, onOpenScoutDossier, malwareAlert, setMalwareAlert, setPlaySets, isSidebarCollapsed, equipPlaySet } = props;
   const activeConflictCount = useStore((state) => state.activeConflictCount) || { total: 0, tier3: 0, tier4: 0 };
   const activeBrokenCounts = useStore((state) => state.activeBrokenCounts) || { broken: 0, unstable: 0 };
   const networkUpdates = useStore((state) => state.networkUpdates);
@@ -111,6 +193,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
     confirmDialog,
     updatePayload,
     setIsSideBrowserOpen,
+    hasSideBrowserActivity,
     isBlueprintSwapOpen,
     setIsBlueprintSwapOpen,
     isConflictRadarOpen,
@@ -138,6 +221,10 @@ export const AppModals = React.memo(function AppModals(props: any) {
       confirmDialog: s.confirmDialog,
       updatePayload: s.updatePayload,
       setIsSideBrowserOpen: s.setIsSideBrowserOpen,
+      hasSideBrowserActivity:
+        s.isSideBrowserOpen ||
+        s.guidedBrowserQueue.length > 0 ||
+        s.downloadsQueue.length > 0,
       isBlueprintSwapOpen: s.isBlueprintSwapOpen,
       setIsBlueprintSwapOpen: s.setIsBlueprintSwapOpen,
       isConflictRadarOpen: s.isConflictRadarOpen,
@@ -158,6 +245,33 @@ export const AppModals = React.memo(function AppModals(props: any) {
       hasInstallerWizard: s.installerWizardQueue.length > 0,
     }))
   );
+
+  React.useEffect(() => {
+    if (hasSideBrowserActivity) {
+      setHasActivatedSideBrowser(true);
+    }
+  }, [hasSideBrowserActivity]);
+
+  // Reclaim any orphaned hidden side-browser-tab-* child WebView2 renderer processes left over across reloads
+  React.useEffect(() => {
+    if (!isDesktop()) return;
+    if (useModalStore.getState().isSideBrowserOpen) return;
+    const timer = window.setTimeout(() => {
+      if (useModalStore.getState().isSideBrowserOpen) return;
+      import("@tauri-apps/api/webview")
+        .then(({ getAllWebviews }) => getAllWebviews())
+        .then((webviews) => {
+          if (useModalStore.getState().isSideBrowserOpen) return;
+          for (const wv of webviews || []) {
+            if (wv?.label?.startsWith("side-browser-tab-")) {
+              wv.close().catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const activePlaySet = playSets ? playSets[activePlaySetIndex] : null;
   const needsBlueprintMods = Boolean(showUpdatesModal || showIncompatiblePanel || showConflictsPanel);
@@ -222,14 +336,6 @@ export const AppModals = React.memo(function AppModals(props: any) {
     }
     e.currentTarget.releasePointerCapture(e.pointerId);
   };
-
-  const isErrorStatus = typeof status === 'string' && (status.toLowerCase().includes('error') || status.toLowerCase().includes('fail') || status.toLowerCase().includes('fatal') || status.includes('❌'));
-  const isSuccessStatus = typeof status === 'string' && (status.toLowerCase().includes('success') || status.toLowerCase().includes('done') || status.includes('✅') || status.includes('icon_check_circle'));
-  
-  const statusBgClass = isErrorStatus ? 'bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] border-[color-mix(in_srgb,var(--danger)_45%,transparent)] shadow-md' : isSuccessStatus ? 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] border-[color-mix(in_srgb,var(--success)_45%,transparent)] shadow-md' : 'bg-[color-mix(in_srgb,var(--bg)_40%,transparent)] border-[color-mix(in_srgb,var(--text)_8%,transparent)] shadow-[0_-5px_20px_rgba(0,0,0,0.5)]';
-  const statusTextClass = isErrorStatus ? 'text-[var(--danger)] font-black' : isSuccessStatus ? 'text-[var(--success)] font-black' : 'theme-text-accent';
-  const statusAccentClass = isErrorStatus ? 'theme-bg-danger shadow-md' : isSuccessStatus ? 'theme-bg-success shadow-md' : 'theme-bg-accent shadow-[0_0_10px_var(--accent)]';
-  const statusIconClass = isErrorStatus ? 'text-[var(--danger)]' : isSuccessStatus ? 'text-[var(--success)]' : 'text-[var(--accent)]';
 
 
   const hasDnaActivity = Boolean(dnaMatchQueue && dnaMatchQueue.length > 0);
@@ -322,12 +428,12 @@ export const AppModals = React.memo(function AppModals(props: any) {
       >
         <Suspense fallback={null}>
           {isLogExpanded && (
-            <SystemLogModal isLogExpanded={isLogExpanded} setIsLogExpanded={setIsLogExpanded} statusLog={statusLog} clearStatusLog={clearStatusLog} logModalRef={logModalRef} handleLogPointerDown={handleLogPointerDown} handleLogPointerMove={handleLogPointerMove} handleLogPointerUp={handleLogPointerUp} />
+            <ConnectedSystemLogModal isLogExpanded={isLogExpanded} setIsLogExpanded={setIsLogExpanded} propStatusLog={propStatusLog} clearStatusLog={clearStatusLog} logModalRef={logModalRef} handleLogPointerDown={handleLogPointerDown} handleLogPointerMove={handleLogPointerMove} handleLogPointerUp={handleLogPointerUp} />
           )}
         </Suspense>
       </ErrorBoundary>
 
-      <SystemStatusBar isSidebarCollapsed={isSidebarCollapsed} isNotificationSidebarOpen={props.isNotificationSidebarOpen} setIsNotificationSidebarOpen={props.setIsNotificationSidebarOpen} unreadNotificationCount={props.unreadNotificationCount} isLogExpanded={isLogExpanded} setIsLogExpanded={setIsLogExpanded} status={status} isScanning={isScanning} isErrorStatus={isErrorStatus} isSuccessStatus={isSuccessStatus} statusBgClass={statusBgClass} statusAccentClass={statusAccentClass} statusIconClass={statusIconClass} statusTextClass={statusTextClass} updatePayload={updatePayload} isSystemStatusOpen={isSystemStatusOpen} setIsSystemStatusOpen={setIsSystemStatusOpen} setIsSideBrowserOpen={setIsSideBrowserOpen} />
+      <ConnectedSystemStatusBar isSidebarCollapsed={isSidebarCollapsed} isNotificationSidebarOpen={props.isNotificationSidebarOpen} setIsNotificationSidebarOpen={props.setIsNotificationSidebarOpen} unreadNotificationCount={props.unreadNotificationCount} isLogExpanded={isLogExpanded} setIsLogExpanded={setIsLogExpanded} isScanning={isScanning} updatePayload={updatePayload} isSystemStatusOpen={isSystemStatusOpen} setIsSystemStatusOpen={setIsSystemStatusOpen} setIsSideBrowserOpen={setIsSideBrowserOpen} />
 
       <ErrorBoundary
         variant="overlay"
@@ -349,7 +455,11 @@ export const AppModals = React.memo(function AppModals(props: any) {
         </Suspense>
       </ErrorBoundary>
 
-      {isDesktop() && <SidePanelBrowser />}
+      {isDesktop() && (hasSideBrowserActivity || hasActivatedSideBrowser) && (
+        <Suspense fallback={null}>
+          <SidePanelBrowser />
+        </Suspense>
+      )}
 
       <ErrorBoundary
         variant="overlay"
@@ -372,10 +482,9 @@ export const AppModals = React.memo(function AppModals(props: any) {
           )}
 
           {isConflictRadarOpen && (
-            <CommandRadarSweepPanel
+            <ConnectedCommandRadarSweepPanel
               isOpen={isConflictRadarOpen}
               onClose={() => setIsConflictRadarOpen(false)}
-              status={status}
               runRadarSweep={runRadarSweep}
               isScanning={isScanning}
               networkUpdates={networkUpdates}
@@ -443,7 +552,11 @@ export const AppModals = React.memo(function AppModals(props: any) {
         </Suspense>
       </ErrorBoundary>
 
-      <GlobalWorkbenchSidePanelHost />
+      {hasRequestedGlobalWorkbenchHost && (
+        <Suspense fallback={null}>
+          <GlobalWorkbenchSidePanelHost />
+        </Suspense>
+      )}
 
       <ErrorBoundary
         variant="overlay"

@@ -1,6 +1,6 @@
 # DMCA Safe Harbor (`Tier 5`), Federal TAKE IT DOWN Act (`Tier 6`), REPORT Act Escalation (`Tier 7`) & Ownership Dispute SOP
 
-**Effective Date:** December 13, 2026 | **Document ID:** `SOP-GOV-01 (V1.3)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA), `47 U.S.C. § 223a` / `Pub. L. 119-12` (TAKE IT DOWN Act), `18 U.S.C. §§ 2258A–2258C` (REPORT Act) & Florida Law
+**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-01 (V1.4)` | **Applicable Framework:** `17 U.S.C. § 512` (DMCA), `47 U.S.C. § 223a` / `Pub. L. 119-12` (TAKE IT DOWN Act), `18 U.S.C. §§ 2258A–2258C` (REPORT Act) & Florida Law
 
 ---
 
@@ -9,11 +9,11 @@
 Sanctuary OS **never hosts, caches, or mirrors mod binaries (`$0` bandwidth storage)**. All public Nexus entries (`public.mods` / `public.mod_versions`) and Cloud Blueprints store **cryptographic metadata (`SHA-256` hashes, compatibility manifests, version ranges, and creator download URLs)** pointing to external creator hosts.
 
 Accordingly, Sanctuary OS separates statutory takedowns by urgency and legal regime:
-- **Compliance Tier `5` (`DMCA Copyright Hold`, `17 U.S.C. § 512`):** Sworn copyright takedown notices and verified creator-ownership disputes (immediate soft-hide, 48h Spoke SLA, claimant legal service details forwarded upon validation, 10–14 business day `§ 512(g)(3)` counter-notice eligible).
-- **Compliance Tier `6` (`Federal TAKE IT DOWN Act Hold`, `47 U.S.C. § 223a` / `Pub. L. 119-12`):** 48-hour non-consensual intimate imagery (NCII) and AI deepfake removals (immediate Tier `6` soft-hide + Spoke-wide duplicate SHA-256 hash scrub, `--danger` red countdown inside the final 12 hours, Keepers Core Hour-36 auto-hash-purge safeguard, victim identity sealed, non-counter-noticeable).
-- **Compliance Tier `7` (`Federal REPORT Act Lockdown`, `18 U.S.C. § 2258A`):** Emergency CSAM, child sexual exploitation, child trafficking, or minor enticement reports (immediate global & local lockdown, strict zero tip-off, and 1-year encrypted preservation on Keepers Core for NCMEC CyberTipline submission).
+- **Compliance Tier `5` (`DMCA Copyright Hold`, `17 U.S.C. § 512`):** Sworn copyright takedown notices and verified creator-ownership disputes (immediate soft-hide, 48h Spoke SLA, claimant legal service details forwarded upon validation, 10–14 US business day — `12 US federal business day` target — `§ 512(g)(3)` counter-notice eligible with `§ 512(g)(2)(B)` claimant email forwarding and `§ 512(g)(2)(C)` court-order freeze support).
+- **Compliance Tier `6` (`Federal TAKE IT DOWN Act Hold`, `47 U.S.C. § 223a` / `Pub. L. 119-12`):** 48-hour non-consensual intimate imagery (NCII) and AI deepfake removals (immediate Tier `6` soft-hide + Spoke-wide duplicate SHA-256 hash scrub, `--danger` red countdown inside the final 12 hours, Keepers Core 15-minute autonomous watchdog & Hour-36 auto-hash-purge safeguard, victim identity sealed & crypto-shredded `30 days` post-resolution, tracked separately from `§ 512(i)` copyright strikes, non-counter-noticeable).
+- **Compliance Tier `7` (`Federal REPORT Act Lockdown`, `18 U.S.C. § 2258A`):** Emergency CSAM, child sexual exploitation, child trafficking, or minor enticement reports (immediate global cloud-index suppression, `image_url = NULL` contraband preview suppression, strict zero tip-off using generic `'Terms of Service Violation'` external labels, zero local file inspection/quarantine, and 1-year encrypted preservation on Keepers Core for NCMEC CyberTipline submission with automatic purge upon `preserve_until` expiry unless under active `legal_hold`).
 
-**Tiers `5` and `6` never touch, modify, or delete files on any Citizen's local drive.**
+**Tiers `1` through `7` never touch, scan, quarantine, modify, or delete files on any Citizen's local drive (`public.get_quarantine_lockdown_hashes()` is strictly reserved for Compliance Tier `8` Confirmed Malware ONLY).**
 
 ```
 Claimant Notice ──▶ Keepers Core / Spoke Intake ──▶ Tier 5 Hold (`compliance_tier = 5`)
@@ -40,15 +40,17 @@ Because community catalogs live inside independent **Partner Spoke databases (`s
 3. **Keepers Core Compliance Audit Log (`public.dmca_compliance_notices`) & Federal REPORT Act Vault (`public.report_act_preservations`):** Keepers Core writes an **immutable compliance audit record** to `public.dmca_compliance_notices` (and `public.report_act_preservations` for Tier `7` `18 U.S.C. § 2258A` escalations), recording:
    - Target `spoke_id`, Direct URL / UUID / suite SHA-256 fingerprints, and notice category (`dmca_takedown` / `take_it_down_ncii` / `report_act_csam` / `dmca_counter`);
    - Notice submission timestamp, Spoke forwarding timestamp, SLA deadline (`+48h`), Hour-36 auto-purge timestamp (when triggered), and resolution status;
-   - Encrypted claimant/victim/counter-claimant statutory contact envelope (`enc:dmca1:...` ciphertext — personal contact PII is withheld from Partner Spoke responses by default and sealed on Keepers Core behind an explicit `Unseal Contact (Legal Service Only)` gate; victim PII on `take_it_down_ncii` is strictly sealed and never disclosed to uploaders; `enc:rep1:...` seals 1-year `18 U.S.C. § 2258A(h)` forensic & commingled evidence capsules with strict zero tip-off);
-   - Resolution action (`VALIDATED_HOLD`, `VALIDATED_PERMANENT_SUPPRESSION`, `AWAITING_AUTHORITY`, `RESTORED`, `NOTIFY_LINKED_MASON`, or `ESCALATED_REPORT_ACT_TIER7`), recorded simultaneously across both Keepers Core and Partner Spoke `audit_logs` (except Tier `7` `report_act_preservations`, which remains strictly Hub-isolated under `CORE_ONLY_AUDIT_TABLES`).
+   - Offline-key encrypted claimant/victim/counter-claimant statutory contact envelope & sealed electronic signature (`enc:asym1:...` ECDH P-256 + AES-256-GCM public-key sealing with offline legal private key, or `enc:dmca1:...` symmetric fallback — queue bulk reads never return or decrypt sealed contact PII; Keepers Core unseals a single record only via an explicit audited `UNSEAL_LEGAL_CONTACT` action with a mandatory legal reason; victim PII on `take_it_down_ncii` is strictly withheld from uploaders and crypto-shredded `30 days` post-resolution; `enc:asym1:` / `enc:rep1:` seals 1-year `18 U.S.C. § 2258A(h)` forensic & commingled evidence capsules with strict zero tip-off);
+   - Resolution action (`VALIDATED_HOLD`, `VALIDATED_PERMANENT_SUPPRESSION`, `AWAITING_AUTHORITY`, `RESTORED`, `NOTIFY_LINKED_MASON`, `RECORD_COURT_ACTION_FILED`, `UNSEAL_LEGAL_CONTACT`, or `ESCALATED_REPORT_ACT_TIER7`), recorded simultaneously across both Keepers Core and Partner Spoke `audit_logs` (except Tier `7` `report_act_preservations`, which remains strictly Hub-isolated under `CORE_ONLY_AUDIT_TABLES`).
 4. **Partner Spoke SLA Non-Compliance & Infractions Ledger (`public.spoke_compliance_infractions`):** If a Partner Spoke exceeds the **48-hour** triage SLA on a forwarded statutory Tier `5` or Tier `6` notice, Keepers Core operators use the read-only Partner Spoke notice view (`DmcaNoticeReviewSidePanel`) to **(a)** push an immediate **Urgent Alert** to that Spoke's Wayfinders (`keeper_push_spoke_dmca_alert` in `keeper_system_broadcasts`) and **(b)** optionally record a formal compliance violation (`Warning`, `Strike`, or `Critical`) in `public.spoke_compliance_infractions` (`keeper_record_spoke_infraction`), surfaced directly on `WayfinderCommandScreen` for 1-click Wayfinder remediation acknowledgment (`wayfinder_acknowledge_spoke_infraction`). Continued failure to remediate overdue notices results in Hub directory suspension (`launch_stage = 'hidden'` / `is_active = false`) and unilateral **Cut the Cord** review under the [Partners Agreement](../Partners%20Agreement.md).
 
 ---
 
-## 3. Requirements for a Valid DMCA Takedown Notice (`17 U.S.C. § 512(c)(3)`)
+## 3. Designated Agent (`17 U.S.C. § 512(c)(2)`) & Requirements for a Valid DMCA Takedown Notice (`17 U.S.C. § 512(c)(3)`)
 
-To trigger a statutory **Tier `5`** hold, a claimant (copyright owner or authorized agent) must submit in writing to `dmca@sanctuaryos.net` or the Spoke's Oversight DMCA intake:
+**Designated Copyright Agent:** Sanctuary Foundry Designated Copyright & Statutory Compliance Agent — reachable via the 1-click **DMCA & Legal / Abuse Notice** intake drawer on the Sanctuary OS Web Landing Page (which also displays full US Copyright Office Designated Agent directory details) or in writing to `dmca@sanctuaryos.net`.
+
+To trigger a statutory **Tier `5`** hold, a claimant (copyright owner or authorized agent) must submit in writing to `dmca@sanctuaryos.net`, the Web Landing Page Statutory Notice Portal, or the Spoke's Oversight DMCA intake:
 1. Physical or electronic signature of the copyright owner or authorized agent.
 2. Identification of the original copyrighted work (or representative list) claimed to have been infringed.
 3. Exact identification of the Sanctuary OS Nexus URL, `mod_id`, and/or `SHA-256` metadata entry requested to be suppressed (`compliance_tier = 5`), sufficient to locate the record.
@@ -77,9 +79,10 @@ A **Mason** whose catalog entry was placed into **Tier `5`** hold by mistake or 
 3. A statement **under penalty of perjury** that the submitter has a good-faith belief the record was suppressed as a result of mistake or misidentification.
 4. Submitter name, address, telephone number, and **consent to the jurisdiction** of the U.S. Federal District Court for the judicial district in which the address is located (or the Middle District of Florida if outside the United States), agreeing to accept service of process from the original claimant.
 
-### Statutory Waiting Window
-1. Upon receipt of a compliant Counter-Notice, the Spoke / Keepers Core log notifies the original claimant (`§ 512(g)(2)(B)`).
-2. Unless the original claimant provides written notice within **10 business days** that they have filed an action seeking a court order restraining the uploader, the suppressed metadata entry is restored to **Tier `0` Clean** between **10 and 14 business days** after receipt of the counter-notice.
+### Statutory Waiting Window (`addUsBusinessDays` 12-Business-Day Clock & Court-Action Freeze)
+1. Upon receipt of a compliant Counter-Notice, Keepers Core computes a **12 US federal business day** restoration target (`addUsBusinessDays`, excluding weekends and all 11 US federal holidays to fall squarely inside the statutory `10–14 business day` window) and immediately dispatches a copy of the Counter-Notice to the original claimant's email address (`keeper-email-dispatch` `mode: "direct_legal_notice"`) pursuant to `17 U.S.C. § 512(g)(2)(B)`.
+2. If the original claimant notifies our Designated Agent before restoration that they have filed a court action seeking to restrain the uploader (`17 U.S.C. § 512(g)(2)(C)`), staff execute **`RECORD_COURT_ACTION_FILED`** (recording the court name and docket number), immediately freezing automatic restoration and maintaining `compliance_tier = 5` pending judicial resolution.
+3. Absent timely notice of a filed court action, the autonomous watchdog restores the suppressed metadata entry to **Tier `0` Clean** once `counter_window_ends_at` elapses (`12 US business days`).
 
 ---
 
@@ -88,10 +91,10 @@ A **Mason** whose catalog entry was placed into **Tier `5`** hold by mistake or 
 In compliance with `17 U.S.C. § 512(i)`:
 - **Strike 1:** Confirmed Tier `5` infringement — entry stays suppressed; warning logged in Spoke `audit_logs`.
 - **Strike 2:** Second adjudicated Tier `5` violation — temporary **Verified Mason (`Tier 2`)** publishing suspension (**30 days**).
-- **Strike 3:** Third adjudicated Tier `5` violation — **permanent revocation** of Mason publishing privileges across the Spoke (and Keepers Core global SSO revocation if bad-faith ecosystem abuse persists). Successful statutory counter-notices or withdrawn claims do **not** count as strikes.
+- **Strike 3:** Third adjudicated Tier `5` copyright violation — **permanent revocation** of cloud publishing privileges (`cloud_publishing_revoked = true`) across Keepers Core and Partner Spoke RLS (`owns_verified_mason`, `is_verified_mason_or_staff`, protected against self-reset or `SRK1` relink reset). **Tier `6` Federal TAKE IT DOWN Act (NCII)** violations are tracked on a separate statutory abuse track rather than commingled with `§ 512(i)` copyright strikes. Successful statutory counter-notices or withdrawn claims decrement/void strikes and do **not** count toward repeat-infringer revocation.
 
 ---
 
-## 7. Zero Citizen File Deletion
+## 7. Strict Local File Sovereignty (Zero Citizen File Deletion Across Tiers `1–7`)
 
-Even when a catalog entry enters **Tier `5` (`Legal / DMCA Hold`)** or **Tier `6` (`TAKE IT DOWN Hold`)**, Sanctuary OS **never remotely deletes files from a Citizen's local Vault or game directory**. Citizens simply lose public Nexus discovery and Cloud Blueprint distribution for the held hash, and equipping it inside an active Blueprint triggers a non-destructive Community Mod Support Lock (`Keepers OS Bug Reports` remain unaffected).
+Even when a catalog entry enters **Tier `5` (`Legal / DMCA Hold`)**, **Tier `6` (`TAKE IT DOWN Hold`)**, or **Tier `7` (`REPORT Act Lockdown`)**, Sanctuary OS **never inspects, reports, quarantines, or remotely deletes files on a Citizen's local Vault or game directory** (`public.get_quarantine_lockdown_hashes()` and `MalwareAlertModal` operate exclusively on **Compliance Tier `8` Confirmed Malware**). Citizens simply lose public Nexus discovery and Cloud Blueprint distribution for the held hash, and equipping Tiers `1–6` inside an active Blueprint triggers a non-destructive Community Mod Support Lock (`Keepers OS Bug Reports` remain unaffected).

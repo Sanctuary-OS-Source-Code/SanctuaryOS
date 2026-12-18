@@ -40,7 +40,7 @@ input::selection,
 textarea::selection {
   background-color: color-mix(in srgb, var(--accent, #38bdf8) 35%, transparent) !important;
   color: var(--text, #f8fafc) !important;
-  text-shadow: 0 0 10px color-mix(in srgb, var(--accent, #38bdf8) 36%, transparent);
+  text-shadow: none;
 }
 
 ::-moz-selection,
@@ -49,7 +49,7 @@ input::-moz-selection,
 textarea::-moz-selection {
   background-color: color-mix(in srgb, var(--accent, #38bdf8) 35%, transparent) !important;
   color: var(--text, #f8fafc) !important;
-  text-shadow: 0 0 10px color-mix(in srgb, var(--accent, #38bdf8) 36%, transparent);
+  text-shadow: none;
 }
 
 html[data-sa-light-mode="true"] ::selection,

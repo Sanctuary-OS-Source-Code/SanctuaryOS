@@ -8,7 +8,7 @@ import { isScriptExtension } from "../../shared";
 import { sanitizeComplianceTierForLocal } from "../blueprintOverrideUtils";
 
 import type { StagedArtifactItem, StagedCloudPayload, VaultCompanionArtifact, VaultCompanionDesktopBlueprint, VaultCompanionSnapshot, ResolvedStagedPayload } from "./types";
-import { bytesToBase64, maybeCompressBytes, maybeDecompressBytes, base64ToBytes, resolveStagingVaultSecret, deriveUserStagingToken, deriveAesGcmKey, encryptStagingPayload, decryptStagingPayload } from "./cryptoPrimitives";
+import { bytesToBase64, maybeCompressBytes, maybeDecompressBytes, base64ToBytes, resolveStagingVaultSecret, deriveUserStagingToken, derivePushWakeupChannelTokens, deriveAesGcmKey, encryptStagingPayload, decryptStagingPayload } from "./cryptoPrimitives";
 import { normalizeBpKey, recordMobileBlueprintEdit, applyMobileEditsToBlueprints } from "./payloadResolver";
 
 export async function pushEncryptedStagingPayload(
@@ -144,11 +144,12 @@ export async function pushEncryptedStagingPayload(
       };
     }
 
+    const { stagingPushToken } = await derivePushWakeupChannelTokens(session.user.id);
     triggerPwaWebPush({
       type: "blueprint_staging",
-      staging_token: userToken,
-      title: "Blueprint Staged to Signature Queue",
-      body: `${mergedPayload.blueprintName} (${totalChanges} items) • ${mergedPayload.sourceDevice}`,
+      staging_token: stagingPushToken,
+      title: "Encrypted Sync Ready",
+      body: "An encrypted payload is waiting in your Signature Queue.",
     });
 
     if (mergedPayload.mode === "blueprint" && !mergedPayload.isFullRigBlueprint) {
@@ -574,14 +575,12 @@ export async function pushEncryptedVaultCompanionSnapshot(
         try {
           localStorage.setItem("sanctuary_last_pushed_companion_summary", summaryKey);
         } catch {}
-        const parts: string[] = [];
-        if (crit > 0) parts.push(`${crit} Critical Failures`);
-        if (upds > 0) parts.push(`${upds} Updates Available`);
+        const { companionPushToken } = await derivePushWakeupChannelTokens(session.user.id);
         triggerPwaWebPush({
           type: "companion_radar",
-          companion_token: companionToken,
+          companion_token: companionPushToken,
           title: "Vault Companion Radar Alert",
-          body: `${parts.join(" • ")}${snapshot.activeBlueprintName ? ` (${snapshot.activeBlueprintName})` : ""}`,
+          body: "New encrypted radar diagnostics are ready to view.",
           unique_id: `companion_radar_${summaryKey}`,
         });
       }
@@ -818,6 +817,27 @@ function toCompanionArtifact(
       m?.is_script ||
       isScriptExtension(String(m?.name || cleanName), activeSchema)
   );
+  const firstIssue =
+    Array.isArray(m?._issues) && m._issues.length > 0 ? m._issues[0] : null;
+  const resolvedReason =
+    m?._alert_reason ||
+    (firstIssue?.category === "missing_deps" && (firstIssue?.depTarget?.name || firstIssue?.detail)
+      ? `Required: ${firstIssue?.depTarget?.name || firstIssue?.detail}`
+      : firstIssue?.detail) ||
+    m?._issue_label ||
+    m?.status_reason ||
+    firstFlavor?.status_reason ||
+    undefined;
+  const resolvedCategory =
+    m?._alert_category || firstIssue?.category || undefined;
+  const resolvedImage =
+    m?.image_url || m?.imageUrl || firstFlavor?.image_url || undefined;
+  const groupedLen = Array.isArray(m?._groupedMods)
+    ? m._groupedMods.length
+    : Array.isArray(m?.flavors)
+      ? m.flavors.length
+      : 0;
+
   return {
     hash: resolvedHash,
     dbId: resolvedDbId,
@@ -841,7 +861,11 @@ function toCompanionArtifact(
     compatibleVersions: compatibleVersions && compatibleVersions.length > 0 ? compatibleVersions : undefined,
     isScript: isScript || undefined,
     alertType: overrideAlertType,
-    alertReason: m?._issue_label || m?.status_reason || undefined,
+    alertCategory: resolvedCategory,
+    alertReason: resolvedReason,
+    imageUrl:
+      resolvedImage && String(resolvedImage) !== "null" ? String(resolvedImage) : undefined,
+    moduleCount: groupedLen > 1 ? groupedLen : undefined,
   };
 }
 
@@ -1072,6 +1096,12 @@ export async function syncDesktopCompanionRadarSnapshot(
       compatibleVersions: compatibleVersions && compatibleVersions.length > 0 ? compatibleVersions : undefined,
       isScript: modIsScript || undefined,
       alertType: isCrit ? "critical" : isAlrt ? "alert" : undefined,
+      alertReason: mod.status_reason || firstFlavor?.status_reason || undefined,
+      imageUrl:
+        (mod.image_url || firstFlavor?.image_url) &&
+        String(mod.image_url || firstFlavor?.image_url) !== "null"
+          ? String(mod.image_url || firstFlavor?.image_url)
+          : undefined,
     });
 
     const registerLookup = (rawStr?: string) => {

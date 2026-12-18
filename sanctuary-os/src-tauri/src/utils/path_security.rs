@@ -621,9 +621,9 @@ pub fn get_allowed_workspace_roots(config: &WorkspaceConfig) -> Vec<PathBuf> {
     roots
 }
 
-/// Extends `get_allowed_workspace_roots` with shared Master Vault data/quarantine/templates
+/// Extends `get_allowed_workspace_roots` with shared Master Vault data/quarantine/templates/dev
 /// lanes (`<MasterVault>/Data`, `<MasterVault>/Quarantine`, `<MasterVault>/Templates`, `<MasterVault>/Backups`,
-/// and `<MasterVault>/Screenshots`) so Workbench/Themes/Lexicons/Quarantine stay readable without
+/// `<MasterVault>/Screenshots`, and `<MasterVault>/Dev`) so Workbench/Themes/Lexicons/Quarantine/Sandbox Studio stay readable without
 /// opening the rest of the filesystem.
 pub fn get_allowed_config_roots(config: &WorkspaceConfig) -> Vec<PathBuf> {
     let mut roots = get_allowed_workspace_roots(config);
@@ -631,12 +631,13 @@ pub fn get_allowed_config_roots(config: &WorkspaceConfig) -> Vec<PathBuf> {
     let master_candidates = [
         config.master_vault_path.as_deref(),
         global.vault_path.as_deref(),
+        Some(config.vault_path.as_str()),
     ];
     for mv_opt in master_candidates.into_iter().flatten() {
         let trimmed = mv_opt.trim();
         if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("web") {
             let mv = PathBuf::from(trimmed);
-            for sub in ["Data", "Quarantine", "Templates", "Backups", "Screenshots"] {
+            for sub in ["Data", "Quarantine", "Templates", "Backups", "Screenshots", "Dev"] {
                 roots.push(mv.join(sub));
             }
         }
@@ -741,6 +742,63 @@ pub fn is_safe_user_file_path(path: &std::path::Path) -> bool {
     }
 
     if protected_exact_dirs
+        .iter()
+        .any(|p| paths_equal_platform(&resolved, p))
+    {
+        return false;
+    }
+
+    true
+}
+
+/// Validates that `path` is a safe configured Vault root, Game installation root (`live_path`),
+/// or external synced release directory — blocking drive roots, OS/system directories, sensitive
+/// dot-directories (`~/.ssh`, etc.), and bare top-level user profile folders (`Desktop`, `Documents`,
+/// `$HOME` itself) WITHOUT rejecting the active `saved_coords.vault_path` or `saved_coords.live_path`
+/// (which `is_safe_user_file_path` protects against single-file deletion).
+pub fn is_safe_vault_or_workspace_root(path: &std::path::Path) -> bool {
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return false;
+    }
+    let Ok(resolved) = resolve_canonical_target(path) else {
+        return false;
+    };
+    if is_blocked_sensitive_or_system_path(&resolved) {
+        return false;
+    }
+
+    let mut bare_os_profile_roots: Vec<PathBuf> = vec![
+        PathBuf::from("C:\\Users"),
+        PathBuf::from("/Users"),
+        PathBuf::from("/home"),
+        PathBuf::from("/var/home"),
+        PathBuf::from("/Volumes"),
+        PathBuf::from("/run/media"),
+        PathBuf::from("/media"),
+        PathBuf::from("/mnt"),
+        PathBuf::from("/Applications"),
+    ];
+    for dir_opt in [
+        dirs::home_dir(),
+        dirs::document_dir(),
+        dirs::desktop_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::config_dir(),
+        dirs::data_dir(),
+        dirs::data_local_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Ok(canon) = resolve_canonical_target(&dir_opt) {
+            bare_os_profile_roots.push(canon);
+        } else {
+            bare_os_profile_roots.push(strip_windows_verbatim_prefix(&dir_opt));
+        }
+    }
+
+    if bare_os_profile_roots
         .iter()
         .any(|p| paths_equal_platform(&resolved, p))
     {
@@ -877,9 +935,14 @@ pub(super) struct LogScrubberRegexes {
     mac_host_re: regex::Regex,
     possessive_device_re: regex::Regex,
     sid_re: regex::Regex,
+    steam_and_tokens_re: regex::Regex,
+    cli_auth_re: regex::Regex,
+    url_query_secret_re: regex::Regex,
+    cloud_box_re: regex::Regex,
     mac_re: regex::Regex,
     email_re: regex::Regex,
     ipv4_re: regex::Regex,
+    ipv6_re: regex::Regex,
 }
 
 pub(super) static LOG_SCRUBBER_REGEXES: std::sync::OnceLock<LogScrubberRegexes> =
@@ -916,7 +979,7 @@ pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
         )
         .unwrap(),
         user_path_re: regex::Regex::new(
-            r#"(?i)(\\\\users\\\\|\\users\\|/users/|/var/home/|/home/|drive_c/users/|\\documents and settings\\|/documents and settings/|onedrive - )([^\\/"'<>\r\n&|]+)"#,
+            r#"(?i)((?:\\{1,4}|/|%5c|%2f)users(?:\\{1,4}|/|%5c|%2f)|/var/home/|/home/|drive_c/users/|(?:\\{1,4}|/)documents and settings(?:\\{1,4}|/)|onedrive - |googledrive-)([^\\/"'<>\r\n&|%]+)"#,
         )
         .unwrap(),
         media_mount_re: regex::Regex::new(
@@ -944,6 +1007,22 @@ pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
         )
         .unwrap(),
         sid_re: regex::Regex::new(r"\bS-1-5-21-[0-9-]{4,}\b").unwrap(),
+        steam_and_tokens_re: regex::Regex::new(
+            r"\b(?:7656119[0-9]{10}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|glpat-[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{16,}|spk_gw_[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b|\[U:1:[0-9]+\]",
+        )
+        .unwrap(),
+        cli_auth_re: regex::Regex::new(
+            r#"(?i)(-(?:epicuserid|epicusername|auth_login|auth_password)|--(?:accesstoken|uuid|sessionid)|\bauthorization\s*:\s*bearer)([ \t]*[:=]|[ \t]+)([^\s"'<>]+)"#,
+        )
+        .unwrap(),
+        url_query_secret_re: regex::Regex::new(
+            r#"(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|auth_token|sig|signature|x-amz-signature|x-amz-credential)=)([^&\s"'<>]+)"#,
+        )
+        .unwrap(),
+        cloud_box_re: regex::Regex::new(
+            r#"(?i)((?:dropbox|nextcloud)\s*\()([^)\r\n"'<>]+)(\))|((?:\\{1,4}|/)userdata(?:\\{1,4}|/))[0-9]{4,12}((?:\\{1,4}|/))"#,
+        )
+        .unwrap(),
         mac_re: regex::Regex::new(
             r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b|\b(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}\b",
         )
@@ -954,6 +1033,10 @@ pub(super) fn get_log_scrubber_regexes() -> &'static LogScrubberRegexes {
         .unwrap(),
         ipv4_re: regex::Regex::new(
             r"\b([1-9][0-9]{0,2})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?::([0-9]{1,5}))?\b",
+        )
+        .unwrap(),
+        ipv6_re: regex::Regex::new(
+            r"(?i)\b(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}|[0-9a-f]{1,4}:(?::[0-9a-f]{1,4}){1,6}|:(?::[0-9a-f]{1,4}){1,7})(?:%[0-9a-z._-]+)?\b",
         )
         .unwrap(),
     })
@@ -1129,8 +1212,32 @@ pub fn scrub_user_data_from_log(input: &str) -> String {
         }
     }
 
-    // 5. Redact Windows SIDs and MAC addresses
-    let s6 = rx.sid_re.replace_all(&text, SANCTUARY_REDACTED_TOKEN);
+    // 5. Redact Windows SIDs, SteamID64/Steam3, raw JWTs/API tokens, CLI auth args, cloud boxes, and MAC addresses
+    let s6_a = rx.sid_re.replace_all(&text, SANCTUARY_REDACTED_TOKEN);
+    let s6_b = rx.steam_and_tokens_re.replace_all(&s6_a, SANCTUARY_REDACTED_TOKEN);
+    let s6_c = rx.cli_auth_re.replace_all(&s6_b, |caps: &regex::Captures| {
+        if caps[3].starts_with(SANCTUARY_REDACTED_TOKEN) {
+            caps[0].to_string()
+        } else {
+            format!("{}{}{}", &caps[1], &caps[2], SANCTUARY_REDACTED_TOKEN)
+        }
+    });
+    let s6_d = rx.url_query_secret_re.replace_all(&s6_c, |caps: &regex::Captures| {
+        if caps[2].starts_with(SANCTUARY_REDACTED_TOKEN) {
+            caps[0].to_string()
+        } else {
+            format!("{}{}", &caps[1], SANCTUARY_REDACTED_TOKEN)
+        }
+    });
+    let s6 = rx.cloud_box_re.replace_all(&s6_d, |caps: &regex::Captures| {
+        if let Some(prefix) = caps.get(1) {
+            format!("{}{}{}", prefix.as_str(), SANCTUARY_REDACTED_TOKEN, &caps[3])
+        } else if let Some(ud_pre) = caps.get(4) {
+            format!("{}{}{}", ud_pre.as_str(), SANCTUARY_REDACTED_TOKEN, &caps[5])
+        } else {
+            SANCTUARY_REDACTED_TOKEN.to_string()
+        }
+    });
     let s7 = rx.mac_re.replace_all(&s6, SANCTUARY_REDACTED_TOKEN);
 
     // 6. Redact email addresses (filtering out @filename.ext code/asset tokens)
@@ -1236,7 +1343,8 @@ pub fn scrub_user_data_from_log(input: &str) -> String {
         }
     });
 
-    s9.into_owned()
+    let s10 = rx.ipv6_re.replace_all(&s9, SANCTUARY_REDACTED_TOKEN);
+    s10.into_owned()
 }
 
 

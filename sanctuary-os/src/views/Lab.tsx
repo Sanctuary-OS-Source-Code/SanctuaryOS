@@ -8,7 +8,9 @@ import {
 } from "../shared";
 import {
   DashboardStatTile,
+  CommandScreenLayout,
   CommandScreenQuickLink,
+  CommandScreenMetricTile,
   CommandScreenSectionHeading,
   CommandScreenBody,
   CommandScreenMain,
@@ -16,6 +18,7 @@ import {
   StatTileCarousel
 } from "../hub-components/SharedCommandScreenLayout";
 import { UniversalCard } from "../components/universal/UniversalCard";
+import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
 import { VAULT_CHIP_CLASS } from "../shared-components/constants";
 import { useStore } from "../store";
@@ -49,6 +52,11 @@ import {
 } from "../utils/logScrubber";
 import { LAB_PANEL_MEMORY_KEY, resolveSpokeLabScopeKey, resolveDefaultRealLogName, parseLabTimestamp, isLabTestableArtifact, LabFilterSection } from "../components/lab/labHelpers";
 import { useLabSaveAndToolActions } from "../hooks/useLabSaveAndToolActions";
+import {
+  isLabSessionStrictlyAllKnownTier0,
+  isModStrictlyKnownCatalogTier0,
+  type StageMasonReproEventDetail,
+} from "../utils/masonTelemetryClient";
 import { LabBuilderAndReportsTabs } from "../components/lab/LabBuilderAndReportsTabs";
 import { LabSidePanelsAndModals } from "../components/lab/LabSidePanelsAndModals";
 export default function Lab({
@@ -116,6 +124,7 @@ export default function Lab({
     customToolPath?: string;
   } | null>(null);
   const [copiedLogState, setCopiedLogState] = useState(false);
+  const [showBenchDrawer, setShowBenchDrawer] = useState(false);
   const freshSaveArmedKey = `sanctuary_lab_fresh_save_armed_${spokeLabKey}`;
   const [freshSaveArmed, setFreshSaveArmed] = useState<boolean>(() => {
     try {
@@ -1168,10 +1177,22 @@ export default function Lab({
   });
   reportsToListRef.current = reportsToList;
 
+  if (activeTab === "BUILDER") {
+    headerPillActions.push({
+      id: "open_test_bench",
+      icon: t("icon_science", "science"),
+      label: activeLabMod
+        ? `${t("lab_test_bench_title", "Active Test Bench")}: ${getCleanModBaseName(activeLabMod)}`
+        : (t("lab_test_bench_title", "Active Test Bench") as string),
+      onClick: () => setShowBenchDrawer(true),
+      activeClassName: activeLabMod ? "text-[var(--accent)]" : undefined,
+    });
+  }
+
   if (activeTab === "BUILDER" && shelterActive) {
     headerPillActions.push({
       id: "view_active_test",
-      icon: t("icon_science", "science"),
+      icon: t("icon_radar", "radar"),
       label: t("btn_view_test", "View Active Test") as string,
       onClick: () => setShowTestPanel(true),
       activeClassName: "text-[var(--success)]",
@@ -1197,33 +1218,134 @@ export default function Lab({
     }
   };
 
-  const isModKnownCloudTier0ForLabReport = (m: any): boolean => {
-    if (!m) return false;
-    const tier = Number(m.compliance_tier || 0);
-    const statusLower = String(m.status || "").trim().toLowerCase();
-    const mHash = String(m.hash || m.dna_hash || "").trim();
-    return (
-      tier === 0 &&
-      !m.is_unknown &&
-      Boolean(mHash) &&
-      mHash !== "calculating" &&
-      Boolean(m.isSynced) &&
-      Boolean(m.dbId) &&
-      statusLower !== "unverified" &&
-      statusLower !== "rejected"
-    );
-  };
+  const isModKnownCloudTier0ForLabReport = (m: any): boolean =>
+    isModStrictlyKnownCatalogTier0(m);
 
-  const canSubmitLabReportItem = (primaryMod: any, item: any): boolean => {
-    if (!primaryMod) return false;
-    const involved = [
+  const canSubmitLabReportItem = (primaryMod: any, item: any): boolean =>
+    isLabSessionStrictlyAllKnownTier0({
       primaryMod,
-      ...(Array.isArray(item?.stagedExtras) ? item.stagedExtras : []),
-      item?.conflictTarget,
-      ...(Array.isArray(item?.conflictExtras) ? item.conflictExtras : []),
-    ].filter(Boolean);
-    return involved.length > 0 && involved.every(isModKnownCloudTier0ForLabReport);
-  };
+      stagedExtras: Array.isArray(item?.stagedExtras) ? item.stagedExtras : [],
+      conflictTarget: item?.conflictTarget || null,
+      conflictExtras: Array.isArray(item?.conflictExtras)
+        ? item.conflictExtras
+        : [],
+      linkedFiles:
+        Array.isArray(item?.linkedFiles) && item.linkedFiles.length > 0
+          ? item.linkedFiles
+          : labSessionStatus?.linked_files || [],
+      modList,
+      activeGameSchema,
+    });
+
+  useEffect(() => {
+    const resolveReproMod = (ref: {
+      modId?: string;
+      dnaHash?: string;
+      name?: string;
+    }) => {
+      if (!ref) return null;
+      const flat: any[] = [];
+      for (const item of modList || []) {
+        if (!item) continue;
+        flat.push(item);
+        if (Array.isArray(item.flavors)) {
+          for (const fl of item.flavors) {
+            if (fl) flat.push(fl);
+          }
+        }
+      }
+      if (ref.dnaHash) {
+        const byHash = flat.find(
+          (m) =>
+            String(m.hash || m.dna_hash || "").toLowerCase() ===
+            String(ref.dnaHash).toLowerCase()
+        );
+        if (byHash) return byHash;
+      }
+      if (ref.modId) {
+        const byDbId = flat.find(
+          (m) =>
+            String(m.dbId || m.id || "").split("@")[0] === String(ref.modId)
+        );
+        if (byDbId) return byDbId;
+      }
+      if (ref.name) {
+        const cleanTarget = getCleanModBaseName(ref.name).toLowerCase();
+        const byName = flat.find(
+          (m) => getCleanModBaseName(m).toLowerCase() === cleanTarget
+        );
+        if (byName) return byName;
+      }
+      return null;
+    };
+
+    const applyPendingRepro = (detail: StageMasonReproEventDetail | null) => {
+      if (!detail) return;
+      const env = detail.reproEnvelope;
+      const primary = resolveReproMod({
+        modId: env?.target_mod?.mod_id || detail.modId,
+        dnaHash: env?.target_mod?.dna_hash || detail.dnaHash,
+        name: env?.target_mod?.name || detail.modName,
+      });
+      if (primary) {
+        setActiveLabMod(primary);
+      }
+      const deps = Array.isArray(env?.dependencies)
+        ? env!.dependencies
+            .map((d) =>
+              resolveReproMod({
+                modId: d.mod_id,
+                dnaHash: d.dna_hash,
+                name: d.name,
+              })
+            )
+            .filter(Boolean)
+        : [];
+      setStagedExtras(deps);
+
+      const cTarget = env?.conflict_target
+        ? resolveReproMod({
+            modId: env.conflict_target.mod_id,
+            dnaHash: env.conflict_target.dna_hash,
+            name: env.conflict_target.name,
+          })
+        : null;
+      setConflictTarget(cTarget);
+
+      const cExtras = Array.isArray(env?.conflict_extras)
+        ? env!.conflict_extras
+            .map((d) =>
+              resolveReproMod({
+                modId: d.mod_id,
+                dnaHash: d.dna_hash,
+                name: d.name,
+              })
+            )
+            .filter(Boolean)
+        : [];
+      setConflictExtras(cExtras);
+
+      setActiveTab("BUILDER");
+      setShowBenchDrawer(true);
+    };
+
+    const pending = (window as any).__sanctuaryPendingMasonRepro;
+    if (pending) {
+      delete (window as any).__sanctuaryPendingMasonRepro;
+      applyPendingRepro(pending);
+    }
+
+    const onStageRepro = (ev: Event) => {
+      const detail = (ev as CustomEvent<StageMasonReproEventDetail>)?.detail;
+      if (detail) {
+        delete (window as any).__sanctuaryPendingMasonRepro;
+        applyPendingRepro(detail);
+      }
+    };
+    window.addEventListener("sanctuary-stage-mason-repro", onStageRepro);
+    return () =>
+      window.removeEventListener("sanctuary-stage-mason-repro", onStageRepro);
+  }, [modList]);
 
   const hasActivePopoverFilter =
     activeTab === "BUILDER"
@@ -1366,20 +1488,131 @@ export default function Lab({
         </StatTileCarousel>
       </div>
 
-      {activeTab === "DASHBOARD" && (
+      {activeTab === "DASHBOARD" && (() => {
+        const testedCount = Math.max(0, builderBaseMods.length - untestedCount);
+        const hasLabAttention =
+          hasActiveMemorySession ||
+          airgapStatus.active ||
+          flaggedEligibleCount > 0 ||
+          !testSaveStatus?.has_test_save;
+
+        return (
         <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-8 duration-700 w-full">
-          <div className="flex flex-col gap-10 w-full">
+          <CommandScreenLayout>
             <CommandScreenBody>
               <CommandScreenMain>
+                {hasLabAttention && (
+                  <div className="flex flex-col gap-4 w-full">
+                    <CommandScreenSectionHeading
+                      title={t("needs_attention", "Needs Attention")}
+                      subtitle={t(
+                        "lab_attention_sub",
+                        "Active sandbox sessions, Save Airgap status, and flagged {mods} awaiting isolation."
+                      )}
+                      icon={t("icon_warning_amber", "warning_amber")}
+                      iconColorClass={
+                        airgapStatus.active || flaggedEligibleCount > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--accent)]"
+                      }
+                    />
+                    <div className="sa-card-grid">
+                      {hasActiveMemorySession && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_radar", "radar")}
+                          accentVar="var(--accent)"
+                          iconColorClass="text-[var(--accent)]"
+                          badgeIcon={t("icon_science", "science")}
+                          badgeLabel={t("status_active", "Active")}
+                          overline={t("term_lab", "{Lab}")}
+                          title={t("btn_view_test", "View Active Test")}
+                          description={
+                            activeLabMod
+                              ? getCleanModBaseName(activeLabMod)
+                              : t("test_running_wait", "Sandbox monitoring is active...")
+                          }
+                          actionIcon={t("icon_visibility", "visibility")}
+                          actionLabel={t("btn_view_test", "View Active Test")}
+                          onAction={() => setShowTestPanel(true)}
+                        />
+                      )}
+                      {airgapStatus.active && !hasActiveMemorySession && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_shield_lock", "shield_lock")}
+                          accentVar="var(--danger)"
+                          iconColorClass="text-[var(--danger)]"
+                          badgeIcon={t("icon_lock", "lock")}
+                          badgeLabel={t("status_active", "Active")}
+                          overline={t("term_lab", "{Lab}")}
+                          title={t("lab_btn_restore_saves", "Restore Live Saves")}
+                          description={t(
+                            "lab_airgap_active_sub",
+                            "Save Airgap engaged — restore normal saves"
+                          )}
+                          actionIcon={t("icon_restore", "restore")}
+                          actionLabel={t("lab_btn_restore_saves", "Restore Live Saves")}
+                          onAction={() => handleToggleAirgap(false)}
+                        />
+                      )}
+                      {flaggedEligibleCount > 0 && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_troubleshoot", "troubleshoot")}
+                          accentVar="var(--warning)"
+                          iconColorClass="text-[var(--warning)]"
+                          badgeIcon={t("icon_warning", "warning")}
+                          badgeLabel={`${flaggedEligibleCount}`}
+                          overline={t("tab_lab_builder", "Environment Builder")}
+                          title={t("lab_ql_isolate_flagged_title", "Isolate Unstable {Mods}")}
+                          description={t(
+                            "lab_isolate_alert_desc",
+                            "Unstable or corrupted {mods} in your {Vault} can be isolated against clean Engine Core."
+                          )}
+                          actionIcon={t("icon_science", "science")}
+                          actionLabel={t("tab_lab_builder", "Environment Builder")}
+                          onAction={() => {
+                            setBuilderFilter("flagged");
+                            setBuilderSearch("");
+                            setBuilderPage(1);
+                            setActiveTab("BUILDER");
+                          }}
+                        />
+                      )}
+                      {!testSaveStatus?.has_test_save && (
+                        <LiquidGlassAlertCard
+                          icon={t("icon_save", "save")}
+                          accentVar="var(--warning)"
+                          iconColorClass="text-[var(--warning)]"
+                          badgeIcon={t("icon_shield", "shield")}
+                          badgeLabel={t("recommended", "Recommended")}
+                          overline={t("term_lab", "{Lab}")}
+                          title={t("lab_test_save_title", "Dedicated Lab Test Save")}
+                          description={t(
+                            "lab_test_save_alert_desc",
+                            "Configure a dedicated sandbox test save so {Lab} sessions never touch your primary playthroughs."
+                          )}
+                          actionIcon={t("icon_save", "save")}
+                          actionLabel={t("configure", "Configure")}
+                          onAction={() => setShowTestSaveModal(true)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-4 w-full">
                   <CommandScreenSectionHeading
                     title={t("recent_tests_title", "Recent Tests")}
+                    subtitle={t("lab_recent_tests_sub", "Latest sandbox runs, exception captures, and verification certificates.")}
                     icon={t("icon_history", "history")}
+                    onJump={() => {
+                      setActiveTab("REPORTS");
+                      setLogFilter("all");
+                    }}
                   />
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                  <div className="sa-card-grid">
                     {reportsToList.length > 0 ? (
                       reportsToList
-                        .slice(0, 10)
+                        .slice(0, 6)
                         .map((test: any, index: number) => {
                           const isError = Boolean(test.errorFound);
                           const cardReportNum = resolveLabReportNumber(test, reportsToList);
@@ -1429,6 +1662,7 @@ export default function Lab({
                                       setConflictTarget(test.conflictTarget || null);
                                       setConflictExtras(Array.isArray(test.conflictExtras) ? test.conflictExtras : []);
                                       setActiveTab("BUILDER");
+                                      setShowBenchDrawer(true);
                                     },
                                   });
                                 }
@@ -1548,7 +1782,71 @@ export default function Lab({
                 </div>
               </CommandScreenMain>
 
-              <CommandScreenSidebar title={t("wf_quick_links", "Quick Links")} icon={t("icon_bolt", "bolt")}>
+              <CommandScreenSidebar
+                title={t("quick_actions", "Quick Actions")}
+                icon={t("icon_bolt", "bolt")}
+                metrics={
+                  <>
+                    <CommandScreenMetricTile
+                      icon={t("icon_science", "science")}
+                      value={builderBaseMods.length}
+                      label={t("tab_lab_builder", "Environment Builder")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setActiveTab("BUILDER")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_verified", "verified")}
+                      value={testedCount}
+                      label={t("lab_metric_tested", "Tested")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => {
+                        setBuilderFilter("tested");
+                        setActiveTab("BUILDER");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_biotech", "biotech")}
+                      value={untestedCount}
+                      label={t("lab_metric_untested", "Untested")}
+                      valueColorClass={untestedCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
+                      onClick={() => {
+                        setBuilderFilter("untested");
+                        setActiveTab("BUILDER");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_check_circle", "check_circle")}
+                      value={realStats.passed}
+                      label={t("status_stable", "Stable")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => {
+                        setActiveTab("REPORTS");
+                        setLogFilter("pass");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_warning", "warning")}
+                      value={realStats.failed}
+                      label={t("fatal", "Fatal")}
+                      valueColorClass={realStats.failed > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
+                      onClick={() => {
+                        setActiveTab("REPORTS");
+                        setLogFilter("fail");
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_rule_settings", "rule_settings")}
+                      value={spokeExceptionRulesCount}
+                      label={t("exc_rules_user_tab_title", "Known Errors")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => {
+                        setActiveTab("KNOWN_ERRORS");
+                        setKnownErrorFilter("all");
+                      }}
+                    />
+                  </>
+                }
+              >
                 <div className="flex flex-col gap-3.5 w-full">
                   {hasActiveMemorySession ? (
                     <CommandScreenQuickLink
@@ -1705,9 +2003,10 @@ export default function Lab({
                 </div>
               </CommandScreenSidebar>
             </CommandScreenBody>
-          </div>
+          </CommandScreenLayout>
         </div>
-      )}
+        );
+      })()}
 
       <LabBuilderAndReportsTabs
         activeLabMod={activeLabMod}
@@ -1759,6 +2058,16 @@ export default function Lab({
         reportsToList={reportsToList}
         filteredReports={filteredReports}
         canSubmitLabReportItem={canSubmitLabReportItem}
+        showBenchDrawer={showBenchDrawer}
+        setShowBenchDrawer={setShowBenchDrawer}
+        logFilter={logFilter}
+        setLogFilter={setLogFilter}
+        builderBaseMods={builderBaseMods}
+        onClearBuilderFilters={() => {
+          setBuilderFilter("all");
+          setBuilderSearch("");
+          setBuilderPage(1);
+        }}
       />
       <LabSidePanelsAndModals
         activeLabMod={activeLabMod}

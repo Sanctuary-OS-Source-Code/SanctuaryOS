@@ -4,6 +4,10 @@ import {
   PanelHeaderGroup,
   PanelHeaderButton,
   SidePanelHeroCard,
+  SidePanelFilterBar,
+  DashboardStatTile,
+  UniversalGroup,
+  VAULT_CHIP_CLASS,
 } from '../shared';
 import { LegalDocVersionInfoBlock } from '../components/release-notes/ReleaseMarkdownViewer';
 
@@ -115,11 +119,11 @@ export function LandingPartnerGuideDrawer({
             icon: t('icon_storage', 'storage'),
             title: t(
               'landing_partners_setup_h1',
-              '1. Provision Your Supabase Instance & Run schema.sql'
+              '1. Provision Supabase, Run schema.sql & Pass OS Validation'
             ),
             desc: t(
-              'landing_partners_setup_p1',
-              "Create a dedicated Supabase project owned by your community team. Open the SQL Editor, execute Sanctuary OS's 52-table schema.sql bootstrap script to initialize tables and RLS policies, and run SELECT public.mint_spoke_gateway_token(); to mint your one-time scoped Spoke Gateway Token (spk_gw_...)."
+              'landing_partners_setup_p1_v2',
+              "Create a dedicated Supabase project owned by your community team and run Sanctuary OS's idempotent schema.sql bootstrap in the SQL Editor. Paste your public Project URL and Publishable/Anon Key (zero secret keys!) into the Partner Application so the OS validates all 64 tables and 220+ Row-Level Security policies live."
             ),
           },
           {
@@ -173,36 +177,36 @@ export function LandingPartnerGuideDrawer({
         badgeIcon: t('icon_link', 'link'),
         items: [
           {
+            icon: t('icon_person_check', 'person_check'),
+            title: t(
+              'landing_partners_connect_h1_v2',
+              '1. Pre-Onboarding External {Citizen} Test (Zero Special Permissions)'
+            ),
+            desc: t(
+              'landing_partners_connect_p1_v2',
+              'When you apply, your validated public coordinates allow Keepers Core to connect externally to your Spoke strictly as a regular {Citizen} (zero Keeper, Wayfinder, or gateway permissions) to verify external reads and RLS boundaries before approval.'
+            ),
+          },
+          {
             icon: t('icon_key', 'key'),
             title: t(
-              'landing_partners_connect_h1',
-              '1. Link Your SANCTUARY-UPLINK:// Bundle & Gateway Token'
+              'landing_partners_connect_h2_v2',
+              '2. Split-Custody Direct Connect & Pre-Launch Testing'
             ),
             desc: t(
-              'landing_partners_connect_p1',
-              'Once your Partner Spoke application is approved by Keepers Core, click Direct Connect Spoke right on the Partner Spokes page (or inside My Platform Tickets) to paste your Project URL, Publishable/Anon Key, and one-time spk_gw_... Gateway Token directly into the Split-Custody Hub Vault.'
+              'landing_partners_connect_p2_v2',
+              'Once Keepers approve your dossier, run SELECT public.mint_spoke_gateway_token(); and seal your one-time spk_gw_... token in Partner Direct Connect. Your workspace mounts in Pre-Launch Testing while you configure your Master Schema, categories, and branding.'
             ),
           },
           {
-            icon: t('icon_verified_user', 'verified_user'),
+            icon: t('icon_checklist', 'checklist'),
             title: t(
-              'landing_partners_connect_h2',
-              '2. Cryptographic Verification & Live Hub Mounting'
+              'landing_partners_connect_h3_v2',
+              '3. Shared 5-Stage Bilateral Onboarding Checklist'
             ),
             desc: t(
-              'landing_partners_connect_p2',
-              'Keepers Core runs a live schema and RLS handshake check against your Spoke. Once verified, your workspace goes live on the Sanctuary OS Hub switcher for Desktop, Web, and Mobile PWA {Citizens}.'
-            ),
-          },
-          {
-            icon: t('icon_assignment_turned_in', 'assignment_turned_in'),
-            title: t(
-              'landing_partners_connect_h3',
-              '3. Submit Your Partner Spoke Application'
-            ),
-            desc: t(
-              'landing_partners_connect_p3',
-              'Complete the 4-step Partner Spoke Readiness Check & Dossier on this page. Human Keepers review your game metadata and Master Schema readiness in Keepers Core.'
+              'landing_partners_connect_p3_v2',
+              'Both your Founding Wayfinder team and Keepers Core share a live 5-stage onboarding checklist (Database Validation -> External {Citizen} Test -> Direct Connect -> Pre-Launch Setup -> Public Hub Launch) so everyone stays informed at every step.'
             ),
           },
           {
@@ -337,143 +341,67 @@ export function LandingPartnerGuideDrawer({
           <LegalDocVersionInfoBlock />
         </SidePanelHeroCard>
 
-        {/* Roadmap Timeline-Like Collapsible Stage Stack */}
-        <div className="flex flex-col gap-3.5 w-full">
-          {stages.map((stage) => {
-            const isExpanded = activeStage === stage.id;
+        <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {stages.map((stage, idx) => {
+            const selectedStageId = activeStage || 'what';
+            const isSelected = selectedStageId === stage.id;
             return (
-              <div
+              <DashboardStatTile
                 key={stage.id}
-                onClick={() => {
-                  if (!isExpanded) setActiveStage(stage.id);
-                }}
-                className={`glass-panel rounded-2xl transition-all duration-300 flex flex-col relative overflow-hidden ${isExpanded
-                  ? 'p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]'
-                  : 'px-4 py-3.5 opacity-55 hover:opacity-90 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer'
-                  }`}
-              >
-                {/* Stage Header Row */}
-                <div
-                  onClick={(e) => {
-                    if (isExpanded) {
-                      e.stopPropagation();
-                      setActiveStage(null);
-                    }
-                  }}
-                  className={`flex flex-col gap-2 w-full ${isExpanded ? 'cursor-pointer group/hdr' : ''
-                    }`}
-                >
-                  <div className="flex items-center sm:items-start justify-between gap-2.5 sm:gap-3 w-full">
-                    <div className="flex items-center sm:items-start gap-3 min-w-0">
-                      <div
-                        className={`${isExpanded ? 'w-10 h-10 sm:w-11 sm:h-11' : 'w-10 h-10'
-                          } rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] flex items-center justify-center shrink-0 transition-transform ${!isExpanded ? 'group-hover:scale-105' : ''
-                          }`}
-                      >
-                        <span
-                          className={`material-symbols-outlined ${isExpanded
-                            ? '!text-[20px] sm:!text-[22px] text-[var(--accent)]'
-                            : '!text-[19px] text-[var(--text)] opacity-80'
-                            }`}
-                        >
-                          {stage.icon}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-col gap-0.5 min-w-0">
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-[0.2em] leading-snug ${isExpanded
-                            ? 'text-[var(--accent)]'
-                            : 'text-[var(--subtext)]'
-                            }`}
-                        >
-                          {stage.overline}
-                        </span>
-                        <h3
-                          className={`hidden sm:block ${isExpanded ? 'text-lg' : 'text-base truncate'
-                            } font-black text-[var(--text)] tracking-tight leading-snug m-0`}
-                        >
-                          {stage.title}
-                        </h3>
-                        {!isExpanded && (
-                          <span className="hidden sm:block text-[11px] text-[var(--subtext)] opacity-75 truncate">
-                            {stage.subtitle}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Right Status Badge + Expand/Collapse Chevron */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--text)] text-[10px] font-black uppercase tracking-wider whitespace-nowrap">
-                        <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
-                          {stage.badgeIcon}
-                        </span>
-                        <span>{stage.badge}</span>
-                      </span>
-
-                      <span
-                        className={`w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--subtext)] transition-colors ${isExpanded
-                          ? 'group-hover/hdr:text-[var(--text)] group-hover/hdr:border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
-                          : 'group-hover:text-[var(--text)]'
-                          }`}
-                      >
-                        <span className="material-symbols-outlined !text-[16px]">
-                          {isExpanded
-                            ? t('icon_expand_less', 'expand_less')
-                            : t('icon_expand_more', 'expand_more')}
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex sm:hidden flex-col gap-0.5 min-w-0">
-                    <h3
-                      className={`${isExpanded ? 'text-base' : 'text-sm'
-                        } font-black text-[var(--text)] tracking-tight leading-snug m-0`}
-                    >
-                      {stage.title}
-                    </h3>
-                    {!isExpanded && (
-                      <span className="text-[11px] text-[var(--subtext)] opacity-75 truncate">
-                        {stage.subtitle}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Expanded Stage 2x2 Milestone Grid */}
-                {isExpanded && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="flex flex-col gap-3.5 pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] animate-in fade-in duration-200 cursor-default"
-                  >
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      {stage.items.map((item, idx) => (
-                        <div
-                          key={idx}
-                          className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] transition-all flex flex-col gap-2"
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <span className="material-symbols-outlined !text-[18px] mt-0.5 shrink-0 text-[var(--accent)]">
-                              {item.icon}
-                            </span>
-                            <h4 className="text-xs sm:text-sm font-black text-[var(--text)] leading-snug m-0">
-                              {item.title}
-                            </h4>
-                          </div>
-                          <p className="text-xs text-[var(--subtext)] leading-relaxed pl-7 m-0 opacity-90">
-                            {item.desc}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+                variant="filter"
+                active={isSelected}
+                onClick={() => setActiveStage(stage.id)}
+                icon={stage.icon}
+                label={stage.title}
+                value={`${String(idx + 1).padStart(2, '0')} / 04`}
+                colorClass="text-[var(--accent)]"
+                bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+              />
             );
           })}
-        </div>
+        </SidePanelFilterBar>
+
+        {(() => {
+          const currentStage =
+            stages.find((s) => s.id === (activeStage || 'what')) || stages[0];
+          return (
+            <UniversalGroup
+              title={currentStage.title}
+              icon={currentStage.icon}
+              headerAction={
+                <span className={`${VAULT_CHIP_CLASS} mr-2`}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {currentStage.badgeIcon}
+                  </span>
+                  <span>{currentStage.badge}</span>
+                </span>
+              }
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+                {currentStage.items.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 h-full"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {item.icon}
+                        </span>
+                      </div>
+                      <h4 className="text-xs sm:text-sm font-black text-[var(--text)] leading-snug m-0">
+                        {item.title}
+                      </h4>
+                    </div>
+                    <p className="text-xs text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed m-0">
+                      {item.desc}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </UniversalGroup>
+          );
+        })()}
       </div>
     </SidePanel>
   );

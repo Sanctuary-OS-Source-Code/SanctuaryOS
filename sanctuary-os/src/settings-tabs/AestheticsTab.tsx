@@ -12,6 +12,7 @@ import ChameleonSidePanel, { ChameleonPanelView } from '../side-panels/Chameleon
 import { ChameleonEditorPanel } from '../side-panels/ChameleonEditorPanel';
 import LexiconSidePanel, { LexiconPanelView } from '../side-panels/LexiconSidePanel';
 import DateFormatSidePanel, { formatSampleDatePreview } from '../side-panels/DateFormatSidePanel';
+import CardSizeSidePanel, { getCardSizeSummaryMeta } from '../side-panels/CardSizeSidePanel';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import {
   DynamicThemePreviewBanner,
@@ -366,6 +367,7 @@ export default function AestheticsTab({ config }: any) {
   const showCommLinkImages = useStore((state) => state.showCommLinkImages);
   const setShowCommLinkImages = useStore((state) => state.setShowCommLinkImages);
   const dateFormat = useStore((state) => state.dateFormat);
+  const cardSize = useStore((state) => state.cardSize);
 
   const [chameleonPanelState, setChameleonPanelState] = useState<{
     open: boolean;
@@ -382,6 +384,10 @@ export default function AestheticsTab({ config }: any) {
     view: LexiconPanelView;
   }>({ open: false, mounted: false, view: 'vault' });
   const [dateFormatState, setDateFormatState] = useState<{
+    open: boolean;
+    mounted: boolean;
+  }>({ open: false, mounted: false });
+  const [cardSizeState, setCardSizeState] = useState<{
     open: boolean;
     mounted: boolean;
   }>({ open: false, mounted: false });
@@ -408,6 +414,12 @@ export default function AestheticsTab({ config }: any) {
   const openDateFormatPanel = () => {
     setDateFormatState({ open: true, mounted: true });
   };
+
+  const openCardSizePanel = () => {
+    setCardSizeState({ open: true, mounted: true });
+  };
+
+  const cardSizeMeta = getCardSizeSummaryMeta(cardSize, t);
 
   const themeScopeLabel = useGlobalTheme
     ? t('scope_global', 'Global Scope')
@@ -617,6 +629,44 @@ export default function AestheticsTab({ config }: any) {
           <SettingsGrid>
             <UniversalCard
               layout="vertical"
+              title={t('settings_card_size_title', 'Card Size')}
+              subtitle={t(
+                'settings_card_size_desc',
+                'Set uniform card grid sizing across {Vault}, {Nexus}, {Blueprints}, Command Centers, and Hub views.'
+              )}
+              onClick={openCardSizePanel}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t('icon_grid_view', 'grid_view')}
+                  tone="accent"
+                  tileValue={cardSizeMeta.label.toUpperCase()}
+                  rows={[
+                    {
+                      label: t('card_size_stat_desktop', 'Desktop Layout'),
+                      value: cardSizeMeta.desktopCols,
+                      tone: 'accent',
+                    },
+                    {
+                      label: t('card_size_stat_handheld', 'Steam Deck & Mobile'),
+                      value: cardSizeMeta.deckMobileCols,
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone="accent"
+                  statusIcon={t('icon_grid_view', 'grid_view')}
+                  statusLabel={`${cardSizeMeta.label} • ${cardSizeMeta.shortBadge}`}
+                  actionIcon={t('icon_open_in_new', 'open_in_new')}
+                  actionTooltip={t('settings_card_size_title', 'Card Size')}
+                  onActionClick={openCardSizePanel}
+                />
+              }
+            />
+
+            <UniversalCard
+              layout="vertical"
               title={t('show_images', 'Show {Mod} Images')}
               subtitle={t(
                 'appearance_show_mod_images_card_desc',
@@ -778,6 +828,12 @@ export default function AestheticsTab({ config }: any) {
         <DateFormatSidePanel
           isOpen={dateFormatState.open}
           onClose={() => setDateFormatState((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+      {cardSizeState.mounted && (
+        <CardSizeSidePanel
+          isOpen={cardSizeState.open}
+          onClose={() => setCardSizeState((prev) => ({ ...prev, open: false }))}
         />
       )}
     </>

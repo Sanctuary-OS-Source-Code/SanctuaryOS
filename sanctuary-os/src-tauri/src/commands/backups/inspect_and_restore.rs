@@ -430,25 +430,21 @@ pub async fn extract_backup_file(
             let _ = std::fs::create_dir_all(parent_dir);
         }
 
-        // Strict Copy-on-Write (Break-Before-Write): unlink dest_file first so we never overwrite a shared hardlink in-place
-        if dest_file.exists() {
-            if let Ok(meta) = std::fs::metadata(&dest_file) {
-                if meta.permissions().readonly() {
-                    let mut perms = meta.permissions();
-                    perms.set_readonly(false);
-                    let _ = std::fs::set_permissions(&dest_file, perms);
-                }
-            }
-            let _ = std::fs::remove_file(&dest_file);
-        }
+        // Strict Copy-on-Write (Break-Before-Write): keep backup file locked read-only and never
+        // share its inode directly with a live mutable destination file.
+        set_file_readonly_flag(&src_file, true);
+        unlink_dest_break_cow(&dest_file);
 
-        std::fs::copy(&src_file, &dest_file).map_err(|e| e.to_string())?;
-        if let Ok(meta) = std::fs::metadata(&dest_file) {
-            if meta.permissions().readonly() {
-                let mut perms = meta.permissions();
-                perms.set_readonly(false);
-                let _ = std::fs::set_permissions(&dest_file, perms);
+        let src_mtime = std::fs::metadata(&src_file).ok().and_then(|m| m.modified().ok());
+        if !try_cow_reflink_with_meta(&src_file, &dest_file, src_mtime, false) {
+            std::fs::copy(&src_file, &dest_file).map_err(|e| e.to_string())?;
+            if let Some(mtime) = src_mtime {
+                let _ = filetime::set_file_mtime(
+                    &dest_file,
+                    filetime::FileTime::from_system_time(mtime),
+                );
             }
+            ensure_file_writable(&dest_file);
         }
         Ok("Success".into())
     })
@@ -543,21 +539,41 @@ pub async fn diff_backup(
 
         // For World State backups, also detect new files in live world_state_targets that did not exist when this snapshot was sealed
         if !is_engine_backup {
-            let mut sub_dirs: Vec<String> = Vec::new();
+            let mut sub_dirs: Vec<PathBuf> = Vec::new();
             if let Some(schema) = &game_schema {
                 if let Some(tc) = &schema.time_capsule {
                     for target in &tc.world_state_targets {
                         let expanded = crate::game_logic::expand_env_vars(&target.path);
-                        if !expanded.trim().is_empty() {
-                            sub_dirs.push(expanded);
+                        let trimmed = expanded.trim();
+                        if trimmed.is_empty() || trimmed == "." || trimmed == "*" {
+                            sub_dirs.push(target_root.clone());
+                        } else {
+                            sub_dirs.push(crate::utils::resolve_case_insensitive_path(
+                                &target_root,
+                                trimmed,
+                            ));
                         }
                     }
                 }
             }
 
+            let mut diff_cfg = config.clone();
+            if diff_cfg.vault_path.trim().is_empty() {
+                diff_cfg.vault_path = vault_path.clone();
+            }
+            let engine_root_for_bounds =
+                crate::game_logic::resolve_game_engine_root(&diff_cfg.live_path, &game_schema);
+            let boundaries = LaneBoundaryRules::compute(
+                false,
+                &target_root,
+                &engine_root_for_bounds,
+                &target_root,
+                &diff_cfg,
+                &game_schema,
+            );
+
             let mut scanned_dirs = std::collections::HashSet::new();
-            for sub in &sub_dirs {
-                let live_sub = target_root.join(sub);
+            for live_sub in sub_dirs {
                 if live_sub.exists() {
                     let canon = live_sub
                         .canonicalize()
@@ -574,10 +590,14 @@ pub async fn diff_backup(
                             }
                             if let Ok(rel) = entry.path().strip_prefix(&target_root) {
                                 let rel_str = rel.to_string_lossy().replace('\\', "/");
-                                if rel_str.split('/').any(|part| part.starts_with('.')) {
+                                let rel_low = rel_str.trim_matches('/').to_lowercase();
+                                if boundaries.should_exclude_file(entry.path(), &rel_low)
+                                    || boundaries.deployed_rel_set.contains(&rel_low)
+                                    || boundaries.is_symlink_into_vault(entry.path())
+                                {
                                     continue;
                                 }
-                                if checked_lower.insert(rel_str.to_lowercase()) {
+                                if checked_lower.insert(rel_low) {
                                     let l_size_mb = entry
                                         .metadata()
                                         .map(|m| m.len() as f64 / 1_048_576.0)
@@ -632,20 +652,32 @@ pub async fn restore_game_data(
         };
         let is_engine_restore =
             is_engine_backup_lane(&arc, &backup_name, &config.vault_path, &effective_live);
+        let resolved_engine_root =
+            crate::game_logic::resolve_game_engine_root(&effective_live, &game_schema);
+        let resolved_docs_root = crate::utils::resolve_effective_docs_path_with_override(
+            &docs_path,
+            &config,
+            &game_schema,
+        );
         let target = if is_engine_restore {
-            crate::game_logic::resolve_game_engine_root(&effective_live, &game_schema)
+            resolved_engine_root.clone()
         } else {
-            crate::utils::resolve_effective_docs_path_with_override(
-                &docs_path,
-                &config,
-                &game_schema,
-            )
+            resolved_docs_root.clone()
         };
         if !crate::utils::is_safe_workspace_target_dir(&target) {
             return Err("Blocked: Refusing to restore into a protected system path.".into());
         }
 
-        let mut protected_save_dirs: Vec<String> = Vec::new();
+        let boundaries = LaneBoundaryRules::compute(
+            is_engine_restore,
+            &target,
+            &resolved_engine_root,
+            &resolved_docs_root,
+            &config,
+            &game_schema,
+        );
+        let protected_save_dirs = boundaries.protected_restore_rels.clone();
+        let excluded_other_lane_dirs = boundaries.excluded_other_lane_rels.clone();
         let mut substituted_save_dirs: Vec<(String, PathBuf)> = Vec::new();
 
         if !is_engine_restore {
@@ -668,13 +700,15 @@ pub async fn restore_game_data(
                 &game_schema,
             );
 
-            protected_save_dirs =
-                crate::commands::deployment::resolve_deduplicated_save_targets(&target, &game_schema);
+            let save_only_dirs = crate::commands::deployment::resolve_deduplicated_save_targets(
+                &target,
+                &game_schema,
+            );
 
             // If this snapshot accidentally captured a legacy Lab sandbox marker inside a save directory,
             // automatically substitute the newest clean World State save directory so real live saves are restored!
             if arc.is_dir() {
-                for save_rel in &protected_save_dirs {
+                for save_rel in &save_only_dirs {
                     let arc_save_dir = crate::utils::resolve_case_insensitive_path(&arc, save_rel);
                     if arc_save_dir.is_dir()
                         && (arc_save_dir.join(".sanctuary_sandbox_marker").exists()
@@ -711,7 +745,7 @@ pub async fn restore_game_data(
             );
 
             let action_str: String = if is_engine_restore {
-                "Restoring Engine Core...".into()
+                "Restoring Engine Core CoW Snapshot...".into()
             } else {
                 "Restoring World State...".into()
             };
@@ -722,7 +756,10 @@ pub async fn restore_game_data(
                 &target,
                 &action_str,
                 &protected_save_dirs,
+                &excluded_other_lane_dirs,
                 &substituted_save_dirs,
+                &boundaries.routed_rel_to_backup,
+                is_engine_restore,
             )?;
         } else {
             // Legacy tar.zst
@@ -949,13 +986,17 @@ mod tests {
         let protected = vec!["Saves".to_string()];
         let substituted = vec![("Saves".to_string(), clean_saves.clone())];
 
+        let empty_routed = std::collections::HashMap::new();
         let restored_count = restore_snapshot_parallel_cow(
             None,
             &contaminated_arc,
             &target_docs,
             "Testing Restore...",
             &protected,
+            &[],
             &substituted,
+            &empty_routed,
+            false,
         )
         .expect("restore_snapshot_parallel_cow should succeed");
 
@@ -1086,8 +1127,19 @@ mod tests {
             &vault_dir.to_string_lossy(),
             "",
         ));
-        restore_snapshot_parallel_cow(None, &engine_arc, &engine_target, "Engine", &[], &[])
-            .expect("Engine snapshot restore should succeed");
+        let empty_routed = std::collections::HashMap::new();
+        restore_snapshot_parallel_cow(
+            None,
+            &engine_arc,
+            &engine_target,
+            "Engine",
+            &[],
+            &[],
+            &[],
+            &empty_routed,
+            true,
+        )
+        .expect("Engine snapshot restore should succeed");
         assert_eq!(
             std::fs::read(engine_target.join("Bin").join("runner.bin")).unwrap(),
             b"ENGINE_V1"
@@ -1125,8 +1177,18 @@ mod tests {
             "",
         ));
         let protected = vec!["Saves".to_string()];
-        restore_snapshot_parallel_cow(None, &world_arc, &world_target, "World", &protected, &[])
-            .expect("World snapshot restore should succeed");
+        restore_snapshot_parallel_cow(
+            None,
+            &world_arc,
+            &world_target,
+            "World",
+            &protected,
+            &[],
+            &[],
+            &empty_routed,
+            false,
+        )
+        .expect("World snapshot restore should succeed");
         assert_eq!(
             std::fs::read(world_target.join("Saves").join("Slot_001.sav")).unwrap(),
             b"WORLD_SAVE_1"
@@ -1140,6 +1202,246 @@ mod tests {
             b"PREFS_V1"
         );
         assert!(!world_target.join("Configs").join("old.cfg").exists());
+
+        // Verify wildcard "*" save protection and bidirectional Engine pointer swaps (v1 <-> v2)
+        let engine_v2 = vault_dir.join("Backups").join("Engine_Core--2.0");
+        std::fs::create_dir_all(engine_v2.join("Bin")).unwrap();
+        std::fs::write(engine_v2.join("Bin").join("runner.bin"), b"ENGINE_V2_PATCHED").unwrap();
+        std::fs::write(engine_v2.join("Bin").join("patch_only.pak"), b"NEW_DEPOT_PAK").unwrap();
+
+        // Simulate active Mods directory inside engine_target that must never be pruned during pointer swaps
+        std::fs::create_dir_all(engine_target.join("Mods")).unwrap();
+        std::fs::write(engine_target.join("Mods").join("user_mod.pak"), b"MOD_DATA").unwrap();
+
+        let eng_protected = vec!["Mods".to_string()];
+        restore_snapshot_parallel_cow(
+            None,
+            &engine_v2,
+            &engine_target,
+            "Swap to v2",
+            &eng_protected,
+            &eng_protected,
+            &[],
+            &empty_routed,
+            true,
+        )
+        .expect("Swap to v2 should succeed");
+        assert_eq!(
+            std::fs::read(engine_target.join("Bin").join("runner.bin")).unwrap(),
+            b"ENGINE_V2_PATCHED"
+        );
+        assert_eq!(
+            std::fs::read(engine_target.join("Bin").join("patch_only.pak")).unwrap(),
+            b"NEW_DEPOT_PAK"
+        );
+        assert_eq!(
+            std::fs::read(engine_target.join("Mods").join("user_mod.pak")).unwrap(),
+            b"MOD_DATA"
+        );
+
+        // Swap pointers back to v1: patch_only.pak is unlinked from live engine_target while staying intact in engine_v2!
+        restore_snapshot_parallel_cow(
+            None,
+            &engine_arc,
+            &engine_target,
+            "Swap back to v1",
+            &eng_protected,
+            &eng_protected,
+            &[],
+            &empty_routed,
+            true,
+        )
+        .expect("Swap back to v1 should succeed");
+        assert_eq!(
+            std::fs::read(engine_target.join("Bin").join("runner.bin")).unwrap(),
+            b"ENGINE_V1"
+        );
+        assert!(!engine_target.join("Bin").join("patch_only.pak").exists());
+        assert!(engine_v2.join("Bin").join("patch_only.pak").exists());
+        assert_eq!(
+            std::fs::read(engine_target.join("Mods").join("user_mod.pak")).unwrap(),
+            b"MOD_DATA"
+        );
+
+        // Swap pointers forward to v2 again without redownloading!
+        restore_snapshot_parallel_cow(
+            None,
+            &engine_v2,
+            &engine_target,
+            "Swap forward to v2",
+            &eng_protected,
+            &eng_protected,
+            &[],
+            &empty_routed,
+            true,
+        )
+        .expect("Swap forward to v2 should succeed");
+        assert_eq!(
+            std::fs::read(engine_target.join("Bin").join("runner.bin")).unwrap(),
+            b"ENGINE_V2_PATCHED"
+        );
+        assert_eq!(
+            std::fs::read(engine_target.join("Bin").join("patch_only.pak")).unwrap(),
+            b"NEW_DEPOT_PAK"
+        );
+
+        // Strict CoW Verification: Modifying a live restored file IN-PLACE (`OpenOptions::write(true)`)
+        // must NEVER mutate the backup file inside `engine_v2`!
+        {
+            use std::io::Write;
+            let live_runner = engine_target.join("Bin").join("runner.bin");
+            let backup_runner = engine_v2.join("Bin").join("runner.bin");
+            assert!(
+                !are_same_physical_inode(&live_runner, &backup_runner),
+                "Restored live file must NEVER share a physical inode with the sealed backup"
+            );
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(false)
+                .open(&live_runner)
+                .expect("Live restored file must be writable by game/launcher");
+            f.write_all(b"INPLACE_MUTATION_").unwrap();
+            drop(f);
+            assert_eq!(
+                std::fs::read(&backup_runner).unwrap(),
+                b"ENGINE_V2_PATCHED",
+                "In-place write to live file must NEVER mutate sealed backup bytes"
+            );
+        }
+
+        // Intertwined Game Root Boundary Verification (Engine + Mods + Saves in one shared directory):
+        {
+            use crate::schema::{
+                BackupTarget, GameSchema, SchemaInstallRoute, TimeCapsuleConfig,
+            };
+            let shared_game = tmp.join("shared_intertwined_game");
+            let shared_vault = tmp.join("shared_vault");
+            std::fs::create_dir_all(shared_game.join("Bin")).unwrap();
+            std::fs::create_dir_all(shared_game.join("Mods")).unwrap();
+            std::fs::create_dir_all(shared_game.join("Plugins")).unwrap();
+            std::fs::create_dir_all(shared_game.join("Saves")).unwrap();
+            std::fs::create_dir_all(&shared_vault).unwrap();
+
+            std::fs::write(shared_game.join("Bin").join("Engine.dll"), b"VANILLA_DLL").unwrap();
+            std::fs::write(shared_game.join("Mods").join("Addon.mod"), b"USER_MOD").unwrap();
+            std::fs::write(shared_game.join("Plugins").join("Hook.asi"), b"HOOK_PLUGIN").unwrap();
+            std::fs::write(shared_game.join("Saves").join("Profile1.sav"), b"SAVE_SLOT").unwrap();
+            std::fs::write(shared_game.join("PlayerPrefs.ini"), b"USER_PREFS").unwrap();
+            std::fs::write(shared_game.join("shader.cache"), b"TRANSIENT_CACHE").unwrap();
+
+            let mut schema = GameSchema::default();
+            schema.extensions.cache_files = Some(vec!["shader.cache".to_string()]);
+            schema.install_routes = Some(vec![SchemaInstallRoute {
+                id: "plugins".to_string(),
+                extensions: vec![".asi".to_string()],
+                target_root: "game".to_string(),
+                target_subdir: "Plugins".to_string(),
+                ..Default::default()
+            }]);
+            schema.time_capsule = Some(TimeCapsuleConfig {
+                save_airgap_targets: Some(vec!["Saves".to_string()]),
+                engine_state_targets: vec![BackupTarget {
+                    name: "Bin".to_string(),
+                    path: "Bin".to_string(),
+                }],
+                world_state_targets: vec![
+                    BackupTarget {
+                        name: "Saves".to_string(),
+                        path: "Saves".to_string(),
+                    },
+                    BackupTarget {
+                        name: "Prefs".to_string(),
+                        path: "PlayerPrefs.ini".to_string(),
+                    },
+                ],
+            });
+
+            let cfg = WorkspaceConfig {
+                vault_path: shared_vault.to_string_lossy().to_string(),
+                live_path: shared_game.to_string_lossy().to_string(),
+                mods_path: shared_game.join("Mods").to_string_lossy().to_string(),
+                docs_path: Some(shared_game.to_string_lossy().to_string()),
+                ..Default::default()
+            };
+            let schema_opt = Some(schema);
+
+            let eng_bounds = LaneBoundaryRules::compute(
+                true,
+                &shared_game,
+                &shared_game,
+                &shared_game,
+                &cfg,
+                &schema_opt,
+            );
+            assert!(eng_bounds.should_exclude_file(
+                &shared_game.join("Saves/Profile1.sav"),
+                "saves/profile1.sav"
+            ));
+            assert!(eng_bounds.should_exclude_file(
+                &shared_game.join("Mods/Addon.mod"),
+                "mods/addon.mod"
+            ));
+            assert!(eng_bounds.should_exclude_file(
+                &shared_game.join("PlayerPrefs.ini"),
+                "playerprefs.ini"
+            ));
+            assert!(eng_bounds.should_exclude_file(
+                &shared_game.join("shader.cache"),
+                "shader.cache"
+            ));
+            assert!(!eng_bounds.should_exclude_file(
+                &shared_game.join("Bin/Engine.dll"),
+                "bin/engine.dll"
+            ));
+            assert!(is_rel_under_protected_dir(
+                "Saves/Profile1.sav",
+                &eng_bounds.protected_restore_rels
+            ));
+            assert!(is_rel_under_protected_dir(
+                "Mods/Addon.mod",
+                &eng_bounds.protected_restore_rels
+            ));
+            assert!(is_rel_under_protected_dir(
+                "Plugins/Hook.asi",
+                &eng_bounds.protected_restore_rels
+            ));
+
+            let world_bounds = LaneBoundaryRules::compute(
+                false,
+                &shared_game,
+                &shared_game,
+                &shared_game,
+                &cfg,
+                &schema_opt,
+            );
+            assert!(world_bounds.should_exclude_file(
+                &shared_game.join("Bin/Engine.dll"),
+                "bin/engine.dll"
+            ));
+            assert!(world_bounds.should_exclude_file(
+                &shared_game.join("Mods/Addon.mod"),
+                "mods/addon.mod"
+            ));
+            assert!(world_bounds.should_exclude_file(
+                &shared_game.join("Plugins/Hook.asi"),
+                "plugins/hook.asi"
+            ));
+            assert!(world_bounds.should_exclude_file(
+                &shared_game.join("shader.cache"),
+                "shader.cache"
+            ));
+            assert!(!world_bounds.should_exclude_file(
+                &shared_game.join("Saves/Profile1.sav"),
+                "saves/profile1.sav"
+            ));
+            assert!(!world_bounds.should_exclude_file(
+                &shared_game.join("PlayerPrefs.ini"),
+                "playerprefs.ini"
+            ));
+        }
+
+        // Wildcard "*" save protection must match dynamic SteamID64 subdirectories
+        assert!(is_rel_under_protected_dir("76561198012345678/ER0000.sl2", &["*".to_string()]));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

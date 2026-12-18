@@ -225,9 +225,37 @@ export function parseTicketPresentation(
     };
   }
 
+  const partnerApp = ticket?.metadata?.partner_application;
+  const keeperApp = ticket?.metadata?.keeper_application;
+  let cleanNarrativeDesc = rawDesc;
+  if (partnerApp) {
+    const visionFromDesc = rawDesc.split(/Workspace Scope\s*&\s*Governance Plan:\s*/i)[1]?.trim();
+    cleanNarrativeDesc =
+      String(partnerApp.vision_summary || visionFromDesc || "").trim() ||
+      [
+        partnerApp.approved_schema_id || partnerApp.proposed_schema_id,
+        partnerApp.primary_extensions,
+        partnerApp.team_size,
+      ]
+        .filter(Boolean)
+        .join(" • ");
+  } else if (keeperApp) {
+    cleanNarrativeDesc =
+      String(
+        keeperApp.experience_summary ||
+          keeperApp.motivation_summary ||
+          [keeperApp.clearance_focus, keeperApp.availability].filter(Boolean).join(" • ")
+      ).trim() || rawDesc;
+  } else if (ticket?.metadata?.feedback_meta || ticket?.metadata?.contact_meta) {
+    const dblNewlineIdx = rawDesc.indexOf("\n\n");
+    if (dblNewlineIdx > 0 && /^[A-Za-z0-9 /&_-]+:\s+/m.test(rawDesc.slice(0, dblNewlineIdx))) {
+      cleanNarrativeDesc = rawDesc.slice(dblNewlineIdx + 2).trim() || rawDesc;
+    }
+  }
+
   const previewText = dmca
     ? [dmca.noticeTypeLabel, dmca.targetScope, dmca.noticeId].filter(Boolean).join(" • ")
-    : rawDesc;
+    : cleanNarrativeDesc;
 
   return {
     channelBadge,

@@ -6,6 +6,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isDesktop } from '../utils/envUtils';
 import {
+  getSanctuaryPowerState,
+  subscribeSanctuaryPowerState,
+} from '../utils/powerSleepEngine';
+import {
   SidePanel,
   PanelHeaderGroup,
   PanelHeaderButton,
@@ -24,7 +28,10 @@ import { INJECTED_BROWSER_SCRIPT } from './browserInjection';
 import { SidePanelBrowserDownloads } from './SidePanelBrowserDownloads';
 import { formatCleanModTitle } from './CommandIncompatiblePanel';
 
-function parseHexRgb(hexStr: string | undefined, fallback: [number, number, number]): [number, number, number] {
+function parseHexRgb(
+  hexStr: string | undefined,
+  fallback: [number, number, number]
+): [number, number, number] {
   if (!hexStr || hexStr === 'transparent') return fallback;
   const clean = hexStr.replace('#', '').trim();
   if (clean.length === 6) {
@@ -45,7 +52,9 @@ const SANCTUARY_BROWSER_NONCE = (() => {
   try {
     const buf = new Uint8Array(8);
     crypto.getRandomValues(buf);
-    return Array.from(buf).map((b) => b.toString(16).padStart(2, '0')).join('');
+    return Array.from(buf)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   } catch {
     return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
   }
@@ -69,6 +78,42 @@ function cleanDisplayUrl(rawUrl?: string | null): string {
     .replace(/#sanctuary-(?:new-tab(?:-[0-9a-f]+)?|action)=.*$/, '')
     .replace(/([?&])sanc_fs(?:_[0-9a-f]+)?=(true|false)&?/, '$1')
     .replace(/[?&]$/, '');
+}
+
+function extractUrlOriginHost(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`);
+    return parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function parseOmniboxSegments(rawUrl?: string | null): { host: string; path: string } {
+  const cleaned = cleanDisplayUrl(rawUrl);
+  if (!cleaned || cleaned === 'about:blank') return { host: '', path: '' };
+  try {
+    const parsed = new URL(cleaned.startsWith('http') ? cleaned : `https://${cleaned}`);
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const searchQ = parsed.searchParams.get('q') || parsed.searchParams.get('query');
+    if (searchQ) {
+      return { host, path: ` — ${searchQ}` };
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    if (!cleanPath || cleanPath === '') {
+      return { host, path: '' };
+    }
+    let decodedPath = cleanPath;
+    try {
+      decodedPath = decodeURIComponent(cleanPath);
+    } catch {
+      // keep raw
+    }
+    return { host, path: decodedPath };
+  } catch {
+    return { host: cleaned, path: '' };
+  }
 }
 
 function ensureValidNavUrl(rawInput: string): string {
@@ -121,6 +166,26 @@ function formatReadableUrlTitle(urlStr?: string | null, customTitle?: string | n
   }
 }
 
+function copyTextToClipboard(val: string) {
+  if (!val) return;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(val).catch(() => {});
+    return;
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  } catch {
+    // ignore
+  }
+}
+
 export default function SidePanelBrowser() {
   const { t } = useLexicon();
   const { currentTheme } = useTheme();
@@ -146,6 +211,8 @@ export default function SidePanelBrowser() {
     setGuidedBrowserIndex,
     clearGuidedBrowserQueue,
     dnaMatchQueue,
+    edgeOverrideQueue,
+    installerWizardQueue,
     confirmDialog,
     bulkModal,
     localFolderModal,
@@ -175,6 +242,8 @@ export default function SidePanelBrowser() {
       setGuidedBrowserIndex: s.setGuidedBrowserIndex,
       clearGuidedBrowserQueue: s.clearGuidedBrowserQueue,
       dnaMatchQueue: s.dnaMatchQueue,
+      edgeOverrideQueue: s.edgeOverrideQueue,
+      installerWizardQueue: s.installerWizardQueue,
       confirmDialog: s.confirmDialog,
       bulkModal: s.bulkModal,
       localFolderModal: s.localFolderModal,
@@ -184,23 +253,35 @@ export default function SidePanelBrowser() {
     }))
   );
 
-  // Compute theme-harmonized background colors for the Webview & corner mask
+  // Compute custom-Chameleon-safe colors for the razor-slim corner mask & empty canvas
   const browserThemeColors = useMemo(() => {
-    const sidebarRgb = parseHexRgb(currentTheme.sidebar || currentTheme.bg, [4, 8, 18]);
-    const tintRgb = parseHexRgb(currentTheme.panelTint || currentTheme.sidebar, [6, 13, 31]);
+    const rawBg =
+      currentTheme.bg && currentTheme.bg !== 'transparent'
+        ? currentTheme.bg
+        : currentTheme.sidebar || '#0a0d14';
+    const baseRgb = parseHexRgb(currentTheme.sidebar || rawBg, [10, 13, 20]);
+    const tintRgb = parseHexRgb(currentTheme.panelTint || rawBg, baseRgb);
     const accentRgb = parseHexRgb(currentTheme.accent, [56, 189, 248]);
-    const lum = (sidebarRgb[0] * 299 + sidebarRgb[1] * 587 + sidebarRgb[2] * 114) / 1000;
-    const isLight = lum > 140;
+    const lum = (baseRgb[0] * 299 + baseRgb[1] * 587 + baseRgb[2] * 114) / 1000;
+    const isLight = lum >= 128;
+    const textRgb = parseHexRgb(
+      currentTheme.text,
+      isLight ? [15, 23, 42] : [248, 250, 252]
+    );
 
-    // Frame color matches the SidePanel's smoked drawer surface
-    const frameR = Math.round(sidebarRgb[0] * 0.65 + tintRgb[0] * 0.35);
-    const frameG = Math.round(sidebarRgb[1] * 0.65 + tintRgb[1] * 0.35);
-    const frameB = Math.round(sidebarRgb[2] * 0.65 + tintRgb[2] * 0.35);
+    const rawGlassOp = parseFloat(String(currentTheme.glassOpacity ?? '0.16'));
+    const effectiveTintWeight = Math.max(
+      0.06,
+      Math.min(0.32, isNaN(rawGlassOp) ? 0.16 : rawGlassOp > 1 ? rawGlassOp / 100 : rawGlassOp)
+    );
 
-    // Harmonized surface color used to tint chalky #202124 website backgrounds
-    const bgR = Math.round(tintRgb[0] * 0.65 + sidebarRgb[0] * 0.35);
-    const bgG = Math.round(tintRgb[1] * 0.65 + sidebarRgb[1] * 0.35);
-    const bgB = Math.round(tintRgb[2] * 0.65 + sidebarRgb[2] * 0.35);
+    const frameR = Math.round(baseRgb[0] * (1 - effectiveTintWeight) + tintRgb[0] * effectiveTintWeight);
+    const frameG = Math.round(baseRgb[1] * (1 - effectiveTintWeight) + tintRgb[1] * effectiveTintWeight);
+    const frameB = Math.round(baseRgb[2] * (1 - effectiveTintWeight) + tintRgb[2] * effectiveTintWeight);
+
+    const bgR = frameR;
+    const bgG = frameG;
+    const bgB = frameB;
 
     return {
       isLight,
@@ -213,17 +294,31 @@ export default function SidePanelBrowser() {
       accentR: accentRgb[0],
       accentG: accentRgb[1],
       accentB: accentRgb[2],
+      textR: textRgb[0],
+      textG: textRgb[1],
+      textB: textRgb[2],
       frameCss: `rgb(${frameR}, ${frameG}, ${frameB})`,
       bgCss: `rgb(${bgR}, ${bgG}, ${bgB})`,
       wvBgTuple: [bgR, bgG, bgB, 255] as [number, number, number, number],
     };
-  }, [currentTheme.sidebar, currentTheme.bg, currentTheme.panelTint, currentTheme.accent]);
+  }, [
+    currentTheme.sidebar,
+    currentTheme.bg,
+    currentTheme.panelTint,
+    currentTheme.accent,
+    currentTheme.text,
+    currentTheme.glassOpacity,
+  ]);
 
   const wvBgTupleRef = useRef(browserThemeColors.wvBgTuple);
   wvBgTupleRef.current = browserThemeColors.wvBgTuple;
 
+  // Park native child HWND off-screen whenever a React modal (DNA match, FOMOD wizard, confirm) opens,
+  // WITHOUT closing or destroying the user's Side Browser session or Guided Update Queue.
   const isBlockingModalOpen =
     dnaMatchQueue.length > 0 ||
+    edgeOverrideQueue.length > 0 ||
+    installerWizardQueue.length > 0 ||
     !!confirmDialog ||
     bulkModal ||
     localFolderModal ||
@@ -232,22 +327,24 @@ export default function SidePanelBrowser() {
     isRestoring;
 
   const blockingModalRef = useRef(isBlockingModalOpen);
+  blockingModalRef.current = isBlockingModalOpen;
+
+  const browserTabsRef = useRef(browserTabs);
+  browserTabsRef.current = browserTabs;
+
+  const tabsStructureKey = useMemo(
+    () =>
+      browserTabs
+        .map((tab) => `${tab.id}:${tab.sleeping ? 1 : 0}:${tab.navSeq || 1}`)
+        .join('|'),
+    [browserTabs]
+  );
+
+  const updateBoundsFnRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    blockingModalRef.current = isBlockingModalOpen;
-    window.dispatchEvent(new Event('resize'));
-    if (isBlockingModalOpen && isSideBrowserOpen) {
-      setIsSideBrowserOpen(false);
-    }
-
-    if (!isSideBrowserOpen || isBlockingModalOpen) {
-      setBrowserTabs((prev: any[]) => {
-        if (prev.some((tab) => !tab.sleeping)) {
-          return prev.map((tab) => ({ ...tab, sleeping: true }));
-        }
-        return prev;
-      });
-    } else if (isSideBrowserOpen && !isBlockingModalOpen && activeBrowserTabId) {
+    updateBoundsFnRef.current?.();
+    if (isSideBrowserOpen && !isBlockingModalOpen && activeBrowserTabId) {
       setBrowserTabs((prev: any[]) => {
         if (prev.some((tab) => tab.id === activeBrowserTabId && tab.sleeping)) {
           return prev.map((tab) =>
@@ -257,18 +354,37 @@ export default function SidePanelBrowser() {
         return prev;
       });
     }
-  }, [
-    isBlockingModalOpen,
-    isSideBrowserOpen,
-    activeBrowserTabId,
-    setIsSideBrowserOpen,
-    setBrowserTabs,
-  ]);
+  }, [isBlockingModalOpen, isSideBrowserOpen, activeBrowserTabId, setBrowserTabs]);
 
   const [localUrlInput, setLocalUrlInput] = useState('');
+  const [isUrlInputFocused, setIsUrlInputFocused] = useState(false);
   const isUrlInputFocusedRef = useRef(false);
+  const urlInputElRef = useRef<HTMLInputElement>(null);
+
+  const [dimBrightPages, setDimBrightPages] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sanctuary_browser_dim_bright') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [isPageTransitioning, setIsPageTransitioning] = useState(false);
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const webviewsRef = useRef<Map<string, Webview>>(new Map());
+  const lastAppliedBoundsRef = useRef<
+    Map<string, { x: number; y: number; w: number; h: number; visible: boolean }>
+  >(new Map());
+  const appliedNavSeqRef = useRef<Map<string, number>>(new Map());
+  const lastInjectedSignatureRef = useRef<Map<string, string>>(new Map());
+  const pendingNavTargetRef = useRef<{
+    tabId: string;
+    targetUrl: string;
+    previousHost: string;
+    until: number;
+  } | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const activeGameSchema = useStore((state) => state.activeGameSchema);
 
@@ -285,6 +401,20 @@ export default function SidePanelBrowser() {
   const [editTitle, setEditTitle] = useState('');
   const [editUrl, setEditUrl] = useState('');
   const [expandedHistoryDays, setExpandedHistoryDays] = useState<Record<string, boolean>>({});
+
+  const startTransitionFeedback = useCallback(() => {
+    setIsPageTransitioning(true);
+    if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = setTimeout(() => {
+      setIsPageTransitioning(false);
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    };
+  }, []);
 
   const recordHistoryVisit = useCallback((rawUrl: string, customTitle?: string) => {
     const cleanUrl = cleanDisplayUrl(rawUrl);
@@ -316,34 +446,47 @@ export default function SidePanelBrowser() {
   }, []);
 
   const openUrlInNewTab = useCallback(
-    (targetUrl: string) => {
+    (targetUrl: string, customTitle?: string) => {
       const validUrl = ensureValidNavUrl(targetUrl);
       const newId = crypto.randomUUID();
+      startTransitionFeedback();
       setBrowserTabs((prev: any[]) => [
         ...prev,
-        { id: newId, url: validUrl, title: formatReadableUrlTitle(validUrl), sleeping: false },
+        {
+          id: newId,
+          url: validUrl,
+          title: customTitle || formatReadableUrlTitle(validUrl),
+          sleeping: false,
+          navSeq: 1,
+        },
       ]);
       setActiveBrowserTabId(newId);
       actualUrlRef.current = validUrl;
       setActualCurrentUrl(validUrl);
       setLocalUrlInput(validUrl);
-      recordHistoryVisit(validUrl);
+      recordHistoryVisit(validUrl, customTitle);
     },
-    [setBrowserTabs, setActiveBrowserTabId, recordHistoryVisit]
+    [setBrowserTabs, setActiveBrowserTabId, recordHistoryVisit, startTransitionFeedback]
   );
 
-  // Keep native Webview bounds in sync when sidebars, downloads, or fullscreen states toggle
+  // Keep native Webview bounds in sync locally (without broadcasting fake global window resize events)
   useEffect(() => {
-    window.dispatchEvent(new Event('resize'));
-    const t1 = setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
-    const t2 = setTimeout(() => window.dispatchEvent(new Event('resize')), 200);
-    const t3 = setTimeout(() => window.dispatchEvent(new Event('resize')), 360);
+    updateBoundsFnRef.current?.();
+    const t1 = setTimeout(() => updateBoundsFnRef.current?.(), 50);
+    const t2 = setTimeout(() => updateBoundsFnRef.current?.(), 180);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
-      clearTimeout(t3);
     };
-  }, [isBookmarksDropdownOpen, isBrowserFullscreen, downloadsQueue.length, isSideBrowserOpen]);
+  }, [
+    isBookmarksDropdownOpen,
+    isBrowserFullscreen,
+    downloadsQueue.length,
+    guidedBrowserQueue.length,
+    guidedBrowserIndex,
+    isSideBrowserOpen,
+    isBlockingModalOpen,
+  ]);
 
   const schemaDownloadExts = useMemo(() => {
     const containers = Array.isArray(activeGameSchema?.extensions?.archive_containers)
@@ -363,6 +506,15 @@ export default function SidePanelBrowser() {
     );
   }, [activeGameSchema]);
 
+  // Guarantee the OS Downloads folder watcher is active whenever SidePanelBrowser or a Guided Queue is open
+  useEffect(() => {
+    if (!isDesktop()) return;
+    if (!isSideBrowserOpen && guidedBrowserQueue.length === 0) return;
+    invoke('start_downloads_watch', {
+      extensions: schemaDownloadExts,
+    }).catch(() => {});
+  }, [isSideBrowserOpen, guidedBrowserQueue.length, schemaDownloadExts]);
+
   const contextMenuLabels = useMemo(
     () => ({
       openLinkNewTab: t('browser_ctx_open_new_tab', 'Open Link in New Tab'),
@@ -373,13 +525,119 @@ export default function SidePanelBrowser() {
       selectAll: t('btn_select_all', 'Select All'),
       reloadPage: t('refresh', 'Reload Page'),
       goBack: t('back', 'Back'),
+      download: t('btn_download', 'Download'),
     }),
     [t]
   );
 
+  const finderLabels = useMemo(
+    () => ({
+      download: t('btn_download', 'Download'),
+      prev: t('nav_prev', 'Prev'),
+      next: t('nav_next', 'Next'),
+      close: t('close', 'Close'),
+      noneFound: t(
+        'browser_find_downloads_none',
+        'No direct downloads detected on this page'
+      ),
+    }),
+    [t]
+  );
+
+  const chameleonEngineTokens = useMemo(() => {
+    const cs =
+      typeof window !== 'undefined' && document?.documentElement
+        ? window.getComputedStyle(document.documentElement)
+        : null;
+    const readVar = (name: string, fallback: string) => {
+      const val = cs?.getPropertyValue(name)?.trim();
+      return val || fallback;
+    };
+    const bodyFont =
+      typeof window !== 'undefined' && document?.body
+        ? window.getComputedStyle(document.body).fontFamily
+        : '';
+
+    return {
+      dropdownBg: readVar(
+        '--glass-dropdown-bg',
+        browserThemeColors.isLight ? 'rgba(244, 247, 252, 0.86)' : 'rgba(12, 22, 38, 0.78)'
+      ),
+      dropdownGradient: readVar('--glass-dropdown-gradient', 'none'),
+      borderTop: readVar(
+        '--glass-dropdown-border-top',
+        browserThemeColors.isLight ? 'rgba(255, 255, 255, 0.68)' : 'rgba(255, 255, 255, 0.24)'
+      ),
+      borderLeft: readVar(
+        '--glass-dropdown-border-left',
+        browserThemeColors.isLight ? 'rgba(255, 255, 255, 0.46)' : 'rgba(255, 255, 255, 0.16)'
+      ),
+      borderRight: readVar(
+        '--glass-dropdown-border-right',
+        browserThemeColors.isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.09)'
+      ),
+      borderBottom: readVar(
+        '--glass-dropdown-border-bottom',
+        browserThemeColors.isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.12)'
+      ),
+      dropdownShadow: readVar(
+        '--glass-dropdown-shadow',
+        '0 22px 48px -10px rgba(0, 0, 0, 0.56), 0 8px 20px -4px rgba(0, 0, 0, 0.36)'
+      ),
+      liveBlur: readVar('--glass-live-blur', '20px'),
+      iconBg: readVar(
+        '--glass-card-icon-bg',
+        browserThemeColors.isLight ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.08)'
+      ),
+      iconBorder: readVar(
+        '--glass-card-icon-border',
+        browserThemeColors.isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.20)'
+      ),
+      iconShadow: readVar(
+        '--glass-card-icon-shadow',
+        'inset 0 1px 0 0 rgba(255, 255, 255, 0.22)'
+      ),
+      itemHover: readVar(
+        '--glass-dropdown-item-hover',
+        browserThemeColors.isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.08)'
+      ),
+      inputBg: readVar(
+        '--glass-dropdown-input-bg',
+        browserThemeColors.isLight ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.06)'
+      ),
+      accent: readVar('--accent', currentTheme.accent || '#38bdf8'),
+      text: readVar('--text', currentTheme.text || (browserThemeColors.isLight ? '#0f172a' : '#f8fafc')),
+      subtext: readVar('--subtext', currentTheme.subtext || (browserThemeColors.isLight ? '#475569' : '#94a3b8')),
+      fontFamily: bodyFont || 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      radius: readVar('--radius', '14px'),
+    };
+  }, [currentTheme, browserThemeColors.isLight]);
+
+  const themeSignature = useMemo(
+    () =>
+      [
+        browserThemeColors.bgR,
+        browserThemeColors.bgG,
+        browserThemeColors.bgB,
+        browserThemeColors.frameR,
+        browserThemeColors.frameG,
+        browserThemeColors.frameB,
+        browserThemeColors.accentR,
+        browserThemeColors.accentG,
+        browserThemeColors.accentB,
+        browserThemeColors.textR,
+        browserThemeColors.textG,
+        browserThemeColors.textB,
+        browserThemeColors.isLight ? 1 : 0,
+        dimBrightPages ? 1 : 0,
+        chameleonEngineTokens.dropdownBg,
+        chameleonEngineTokens.accent,
+      ].join(','),
+    [browserThemeColors, dimBrightPages, chameleonEngineTokens.dropdownBg, chameleonEngineTokens.accent]
+  );
+
   const buildInjectedScript = useCallback(() => {
-    return INJECTED_BROWSER_SCRIPT
-      .replace(/__OS_BG_R__/g, String(browserThemeColors.bgR))
+    return INJECTED_BROWSER_SCRIPT.replace(/__OS_BG_R__/g, String(browserThemeColors.bgR))
       .replace(/__OS_BG_G__/g, String(browserThemeColors.bgG))
       .replace(/__OS_BG_B__/g, String(browserThemeColors.bgB))
       .replace(/__OS_FRAME_R__/g, String(browserThemeColors.frameR))
@@ -388,11 +646,106 @@ export default function SidePanelBrowser() {
       .replace(/__OS_ACCENT_R__/g, String(browserThemeColors.accentR))
       .replace(/__OS_ACCENT_G__/g, String(browserThemeColors.accentG))
       .replace(/__OS_ACCENT_B__/g, String(browserThemeColors.accentB))
+      .replace(/__OS_TEXT_R__/g, String(browserThemeColors.textR))
+      .replace(/__OS_TEXT_G__/g, String(browserThemeColors.textG))
+      .replace(/__OS_TEXT_B__/g, String(browserThemeColors.textB))
       .replace(/__OS_IS_LIGHT__/g, String(browserThemeColors.isLight))
+      .replace(/__OS_DIM_BRIGHT__/g, String(dimBrightPages))
+      .replace(/__SANCTUARY_CHAMELEON_TOKENS__/g, JSON.stringify(chameleonEngineTokens))
       .replace(/__SANCTUARY_CTX_LABELS__/g, JSON.stringify(contextMenuLabels))
+      .replace(/__SANCTUARY_FINDER_LABELS__/g, JSON.stringify(finderLabels))
       .replace(/__SANCTUARY_DOWNLOAD_EXTS__/g, JSON.stringify(schemaDownloadExts))
       .replace(/__SANCTUARY_BROWSER_NONCE__/g, SANCTUARY_BROWSER_NONCE);
-  }, [browserThemeColors, contextMenuLabels, schemaDownloadExts]);
+  }, [browserThemeColors, dimBrightPages, chameleonEngineTokens, contextMenuLabels, finderLabels, schemaDownloadExts]);
+
+  const navigateChildWebview = useCallback(
+    (label: string, targetUrl: string, tabId?: string) => {
+      const validUrl = ensureValidNavUrl(targetUrl);
+      const previousHost = extractUrlOriginHost(actualUrlRef.current);
+      pendingNavTargetRef.current = {
+        tabId: tabId || activeBrowserTabId || '',
+        targetUrl: validUrl,
+        previousHost,
+        until: Date.now() + 2800,
+      };
+      lastInjectedSignatureRef.current.delete(label);
+      startTransitionFeedback();
+
+      const recreateWebviewAtUrl = async () => {
+        try {
+          const appWin = getCurrentWindow();
+          const existing =
+            webviewsRef.current.get(label) || (await Webview.getByLabel(label).catch(() => null));
+          if (existing) {
+            await existing.close().catch(() => {});
+            webviewsRef.current.delete(label);
+          }
+          const container = document.getElementById('side-panel-browser-container');
+          const rect = container
+            ? container.getBoundingClientRect()
+            : { x: window.innerWidth, y: window.innerHeight, width: 1, height: 1 };
+          const shouldShow =
+            isSideBrowserOpen &&
+            !blockingModalRef.current &&
+            (tabId || activeBrowserTabId) === activeBrowserTabId;
+          const freshWv = new Webview(appWin, label, {
+            url: validUrl,
+            x: shouldShow ? rect.x : 0,
+            y: shouldShow ? rect.y : window.innerHeight,
+            width: Math.max(1, rect.width),
+            height: Math.max(1, rect.height),
+            transparent: false,
+            backgroundColor: wvBgTupleRef.current,
+          });
+          webviewsRef.current.set(label, freshWv);
+          freshWv.once('tauri://created', () => {
+            const script = buildInjectedScript();
+            setTimeout(() => {
+              invoke('webview_eval', { label, script }).catch(() => {});
+            }, 90);
+          });
+        } catch {
+          // ignore
+        }
+      };
+
+      const attemptNav = (retriesLeft: number) => {
+        invoke('webview_navigate', { label, url: validUrl })
+          .then(() => {
+            const script = buildInjectedScript();
+            setTimeout(() => {
+              invoke('webview_eval', { label, script }).catch(() => {});
+            }, 260);
+          })
+          .catch(() => {
+            if (retriesLeft > 0) {
+              setTimeout(() => attemptNav(retriesLeft - 1), 120);
+            } else {
+              invoke('webview_eval', {
+                label,
+                script: `window.location.href = ${JSON.stringify(validUrl)};`,
+              }).catch(() => {
+                void recreateWebviewAtUrl();
+              });
+            }
+          });
+      };
+
+      attemptNav(2);
+    },
+    [activeBrowserTabId, buildInjectedScript, isSideBrowserOpen, startTransitionFeedback]
+  );
+
+  // Re-apply script immediately when Comfort Dimmer or theme changes
+  useEffect(() => {
+    if (!isSideBrowserOpen || !activeBrowserTabId) return;
+    const activeLabel = `side-browser-tab-${activeBrowserTabId}`;
+    lastInjectedSignatureRef.current.delete(activeLabel);
+    invoke('webview_eval', {
+      label: activeLabel,
+      script: buildInjectedScript(),
+    }).catch(() => {});
+  }, [dimBrightPages, themeSignature, isSideBrowserOpen, activeBrowserTabId, buildInjectedScript]);
 
   useEffect(() => {
     if (!isSideBrowserOpen || !activeBrowserTabId) return;
@@ -423,7 +776,7 @@ export default function SidePanelBrowser() {
                   label: activeLabel,
                   script:
                     "window.history.replaceState(null, '', window.location.pathname + window.location.search);",
-                }).catch(console.error);
+                }).catch(() => {});
                 return;
               }
             }
@@ -433,12 +786,36 @@ export default function SidePanelBrowser() {
                 label: activeLabel,
                 script:
                   "window.history.replaceState(null, '', window.location.pathname + window.location.search);",
-              }).catch(console.error);
+              }).catch(() => {});
               return;
             }
 
             const displayUrl = cleanDisplayUrl(url);
-            if (displayUrl && displayUrl !== 'about:blank' && displayUrl !== actualUrlRef.current) {
+            if (!displayUrl || displayUrl === 'about:blank') return;
+
+            // Shield pending programmatic navigation so stale previous-page URLs never overwrite the new step's URL
+            const pending = pendingNavTargetRef.current;
+            if (pending && pending.tabId === activeBrowserTabId && Date.now() < pending.until) {
+              const reportedHost = extractUrlOriginHost(displayUrl);
+              const targetHost = extractUrlOriginHost(pending.targetUrl);
+              if (
+                pending.previousHost &&
+                targetHost &&
+                pending.previousHost !== targetHost &&
+                reportedHost === pending.previousHost
+              ) {
+                return;
+              }
+              if (
+                normalizeUrlForCompare(displayUrl) === normalizeUrlForCompare(pending.targetUrl) ||
+                (targetHost && reportedHost === targetHost)
+              ) {
+                pendingNavTargetRef.current = null;
+                setIsPageTransitioning(false);
+              }
+            }
+
+            if (displayUrl !== actualUrlRef.current) {
               actualUrlRef.current = displayUrl;
               setActualCurrentUrl(displayUrl);
               if (!isUrlInputFocusedRef.current) {
@@ -449,10 +826,13 @@ export default function SidePanelBrowser() {
                 const idx = prevTabs.findIndex((tab) => tab.id === activeBrowserTabId);
                 if (idx !== -1 && prevTabs[idx].url !== displayUrl) {
                   const newTabs = [...prevTabs];
+                  const isGuidedTab = String(newTabs[idx].id).startsWith('guided_');
                   newTabs[idx] = {
                     ...newTabs[idx],
                     url: displayUrl,
-                    title: formatReadableUrlTitle(displayUrl, newTabs[idx].title),
+                    title: isGuidedTab
+                      ? newTabs[idx].title || formatReadableUrlTitle(displayUrl)
+                      : formatReadableUrlTitle(displayUrl),
                   };
                   return newTabs;
                 }
@@ -462,11 +842,17 @@ export default function SidePanelBrowser() {
               recordHistoryVisit(displayUrl);
             }
 
-            if (displayUrl && displayUrl !== 'about:blank') {
+            const docSig = `${displayUrl}::${themeSignature}`;
+            if (lastInjectedSignatureRef.current.get(activeLabel) !== docSig) {
+              lastInjectedSignatureRef.current.set(activeLabel, docSig);
+              const script = buildInjectedScript();
               invoke('webview_eval', {
                 label: activeLabel,
-                script: buildInjectedScript(),
-              }).catch(console.error);
+                script,
+              }).catch(() => {});
+              setTimeout(() => {
+                invoke('webview_eval', { label: activeLabel, script }).catch(() => {});
+              }, 380);
             }
           })
           .catch(() => {});
@@ -476,46 +862,110 @@ export default function SidePanelBrowser() {
     };
 
     pollAndInject();
-    const interval = setInterval(pollAndInject, 180);
+    const interval = setInterval(() => {
+      if (getSanctuaryPowerState().mode === 'minimized') return;
+      pollAndInject();
+    }, 450);
 
     return () => clearInterval(interval);
   }, [
     isSideBrowserOpen,
     activeBrowserTabId,
+    themeSignature,
     buildInjectedScript,
     openUrlInNewTab,
     recordHistoryVisit,
     setBrowserTabs,
-    t,
   ]);
 
   useEffect(() => {
-    if (isSideBrowserOpen && !hasInitialized) {
-      setHasInitialized(true);
+    if (isSideBrowserOpen) {
+      if (!hasInitialized) {
+        setHasInitialized(true);
+      }
       if (browserTabs.length === 0) {
         const initialUrl = ensureValidNavUrl(sideBrowserUrl || 'https://www.google.com');
         const id = Date.now().toString();
         setBrowserTabs([
-          { id, url: initialUrl, title: formatReadableUrlTitle(initialUrl), sleeping: false },
+          {
+            id,
+            url: initialUrl,
+            title: formatReadableUrlTitle(initialUrl),
+            sleeping: false,
+            navSeq: 1,
+          },
         ]);
         setActiveBrowserTabId(id);
         actualUrlRef.current = initialUrl;
         setActualCurrentUrl(initialUrl);
         setLocalUrlInput(initialUrl);
         recordHistoryVisit(initialUrl);
+      } else if (activeBrowserTabId) {
+        // Wake the active tab automatically if it was hibernated while the browser drawer was closed
+        const activeTab = browserTabs.find((tab) => tab.id === activeBrowserTabId);
+        if (activeTab?.sleeping) {
+          setBrowserTabs((prevTabs: any[]) =>
+            prevTabs.map((tab) =>
+              tab.id === activeBrowserTabId ? { ...tab, sleeping: false } : tab
+            )
+          );
+        }
       }
     }
   }, [
     isSideBrowserOpen,
     hasInitialized,
-    browserTabs.length,
+    browserTabs,
+    activeBrowserTabId,
     sideBrowserUrl,
     setBrowserTabs,
     setActiveBrowserTabId,
     recordHistoryVisit,
   ]);
 
-  // Sync URL state when switching between tabs
+  // Auto-hibernate hidden child WebView2 processes 15s after SidePanelBrowser closes (when no queue/download is active)
+  // so third-party websites never keep 200-600 MB of Chromium renderers + ad/video network alive in the background.
+  useEffect(() => {
+    if (
+      !hasInitialized ||
+      isSideBrowserOpen ||
+      isBlockingModalOpen ||
+      guidedBrowserQueue.length > 0 ||
+      downloadsQueue.length > 0
+    ) {
+      return;
+    }
+    const hasLiveTab = browserTabs.some((tab) => !tab.sleeping);
+    if (!hasLiveTab && webviewsRef.current.size === 0) return;
+
+    const sleepTimer = window.setTimeout(() => {
+      const st = useModalStore.getState();
+      if (
+        st.isSideBrowserOpen ||
+        st.guidedBrowserQueue.length > 0 ||
+        st.downloadsQueue.length > 0
+      ) {
+        return;
+      }
+      setBrowserTabs((prevTabs: any[]) =>
+        prevTabs.some((t) => !t.sleeping)
+          ? prevTabs.map((t) => (t.sleeping ? t : { ...t, sleeping: true }))
+          : prevTabs
+      );
+    }, 15000);
+
+    return () => window.clearTimeout(sleepTimer);
+  }, [
+    hasInitialized,
+    isSideBrowserOpen,
+    isBlockingModalOpen,
+    guidedBrowserQueue.length,
+    downloadsQueue.length,
+    browserTabs,
+    setBrowserTabs,
+  ]);
+
+  // Sync Omnibox URL state when switching between tabs or stepping Guided Queue
   useEffect(() => {
     if (activeBrowserTabId) {
       const activeTab = browserTabs.find((tab) => tab.id === activeBrowserTabId);
@@ -548,9 +998,61 @@ export default function SidePanelBrowser() {
     let pendingUpdate = false;
     let isUpdating = false;
 
+    const applyWebviewGeometry = async (
+      label: string,
+      wv: Webview,
+      rect: { x: number; y: number; width: number; height: number },
+      shouldShow: boolean
+    ) => {
+      const prev = lastAppliedBoundsRef.current.get(label);
+      if (!shouldShow) {
+        if (!prev || prev.visible) {
+          await wv.hide().catch(() => {});
+          lastAppliedBoundsRef.current.set(label, {
+            x: prev?.x ?? 0,
+            y: prev?.y ?? 0,
+            w: prev?.w ?? 0,
+            h: prev?.h ?? 0,
+            visible: false,
+          });
+        }
+        return;
+      }
+
+      const x = Math.round(rect.x);
+      const y = Math.round(rect.y);
+      const w = Math.max(120, Math.round(rect.width));
+      const h = Math.max(120, Math.round(rect.height));
+
+      if (
+        prev &&
+        prev.visible &&
+        prev.x === x &&
+        prev.y === y &&
+        prev.w === w &&
+        prev.h === h
+      ) {
+        return;
+      }
+
+      const ops: Promise<any>[] = [];
+      if (!prev || prev.x !== x || prev.y !== y) {
+        ops.push(wv.setPosition(new LogicalPosition(x, y)).catch(() => {}));
+      }
+      if (!prev || prev.w !== w || prev.h !== h) {
+        ops.push(wv.setSize(new LogicalSize(w, h)).catch(() => {}));
+      }
+      if (ops.length > 0) {
+        await Promise.all(ops);
+      }
+      if (!prev || !prev.visible) {
+        await wv.show().catch(() => {});
+      }
+      lastAppliedBoundsRef.current.set(label, { x, y, w, h, visible: true });
+    };
+
     const updateBounds = async () => {
-      if (isUnmounted || !containerRef.current) return;
-      if (!isSideBrowserOpen) return;
+      if (isUnmounted || !containerRef.current || !activeBrowserTabId) return;
 
       if (isUpdating) {
         pendingUpdate = true;
@@ -558,30 +1060,20 @@ export default function SidePanelBrowser() {
       }
       isUpdating = true;
       try {
-        const rect = containerRef.current.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const activeLabel = `side-browser-tab-${activeBrowserTabId}`;
-          let activeWv = webviewsRef.current.get(activeLabel);
-          if (!activeWv) {
-            const existing = await Webview.getByLabel(activeLabel).catch(() => null);
-            if (existing) {
-              webviewsRef.current.set(activeLabel, existing);
-              activeWv = existing;
-            }
+        const activeLabel = `side-browser-tab-${activeBrowserTabId}`;
+        let activeWv = webviewsRef.current.get(activeLabel);
+        if (!activeWv) {
+          const existing = await Webview.getByLabel(activeLabel).catch(() => null);
+          if (existing) {
+            webviewsRef.current.set(activeLabel, existing);
+            activeWv = existing;
           }
-          if (activeWv) {
-            if (blockingModalRef.current) {
-              await activeWv.setSize(new LogicalSize(1, 1)).catch(console.error);
-              await activeWv
-                .setPosition(new LogicalPosition(0, window.innerHeight))
-                .catch(console.error);
-            } else {
-              await Promise.all([
-                activeWv.setPosition(new LogicalPosition(rect.x, rect.y)),
-                activeWv.setSize(new LogicalSize(rect.width, rect.height)),
-              ]);
-              await activeWv.show().catch(() => {});
-            }
+        }
+        if (activeWv) {
+          const shouldShow = isSideBrowserOpen && !blockingModalRef.current;
+          const rect = containerRef.current.getBoundingClientRect();
+          if (!shouldShow || (rect.width > 0 && rect.height > 0)) {
+            await applyWebviewGeometry(activeLabel, activeWv, rect, shouldShow);
           }
         }
       } catch (e) {
@@ -597,16 +1089,21 @@ export default function SidePanelBrowser() {
       }
     };
 
+    updateBoundsFnRef.current = () => {
+      void updateBounds();
+    };
+
     const syncWebviews = async () => {
       if (isUnmounted) return;
+      const currentTabs = browserTabsRef.current;
 
-      const activeWebviewsCount = browserTabs.filter((tab) => !tab.sleeping).length;
+      const activeWebviewsCount = currentTabs.filter((tab) => !tab.sleeping).length;
       if (activeWebviewsCount > maxActiveWebviews) {
-        const oldestNonActive = browserTabs.find(
+        const oldestNonActive = currentTabs.find(
           (tab) => !tab.sleeping && tab.id !== activeBrowserTabId
         );
         if (oldestNonActive) {
-          const newTabs = browserTabs.map((tab) =>
+          const newTabs = currentTabs.map((tab) =>
             tab.id === oldestNonActive.id ? { ...tab, sleeping: true } : tab
           );
           setBrowserTabs(newTabs);
@@ -614,9 +1111,8 @@ export default function SidePanelBrowser() {
         }
       }
 
-      // Adopt any existing Tauri webviews (e.g. after HMR) and close orphaned ones first
       const validOpenLabels = new Set(
-        browserTabs.filter((tab) => !tab.sleeping).map((tab) => `side-browser-tab-${tab.id}`)
+        currentTabs.filter((tab) => !tab.sleeping).map((tab) => `side-browser-tab-${tab.id}`)
       );
       const existingWebviews = await getAllWebviews().catch(() => []);
       for (const w of existingWebviews) {
@@ -628,6 +1124,8 @@ export default function SidePanelBrowser() {
           } else {
             await w.close().catch(() => {});
             webviewsRef.current.delete(w.label);
+            lastAppliedBoundsRef.current.delete(w.label);
+            lastInjectedSignatureRef.current.delete(w.label);
           }
         }
       }
@@ -637,183 +1135,149 @@ export default function SidePanelBrowser() {
       const container = document.getElementById('side-panel-browser-container');
       const containerRect = container
         ? container.getBoundingClientRect()
-        : { x: window.innerWidth, y: window.innerHeight, width: 1, height: 1 };
+        : { x: 0, y: 0, width: 800, height: 600 };
 
-      for (const tab of browserTabs) {
+      for (const tab of currentTabs) {
         const label = `side-browser-tab-${tab.id}`;
 
         if (tab.sleeping) {
           if (webviewsRef.current.has(label)) {
-            webviewsRef.current.get(label)?.close().catch(console.error);
+            webviewsRef.current.get(label)?.close().catch(() => {});
             webviewsRef.current.delete(label);
+            lastAppliedBoundsRef.current.delete(label);
+            appliedNavSeqRef.current.delete(tab.id);
+            lastInjectedSignatureRef.current.delete(label);
           }
           continue;
         }
 
         let wv = webviewsRef.current.get(label);
+        const tabNavSeq = tab.navSeq || 1;
 
         const isTabActive =
           isSideBrowserOpen && !blockingModalRef.current && tab.id === activeBrowserTabId;
-        const targetX = isTabActive ? containerRect.x : 0;
-        const targetY = isTabActive ? containerRect.y : window.innerHeight;
+        const initX = Math.round(containerRect.x);
+        const initY = Math.round(containerRect.y);
+        const initW = Math.max(120, Math.round(containerRect.width));
+        const initH = Math.max(120, Math.round(containerRect.height));
 
         if (!wv) {
+          appliedNavSeqRef.current.set(tab.id, tabNavSeq);
+          startTransitionFeedback();
           wv = new Webview(appWindow, label, {
-            url: tab.url,
-            x: targetX,
-            y: targetY,
-            width: Math.max(1, containerRect.width),
-            height: Math.max(1, containerRect.height),
+            url: ensureValidNavUrl(tab.url),
+            x: initX,
+            y: initY,
+            width: initW,
+            height: initH,
             transparent: false,
             backgroundColor: wvBgTupleRef.current,
           });
           webviewsRef.current.set(label, wv);
+          lastAppliedBoundsRef.current.set(label, {
+            x: initX,
+            y: initY,
+            w: initW,
+            h: initH,
+            visible: true,
+          });
+          if (!isTabActive) {
+            wv.hide().catch(() => {});
+            lastAppliedBoundsRef.current.set(label, {
+              x: initX,
+              y: initY,
+              w: initW,
+              h: initH,
+              visible: false,
+            });
+          }
           wv.once('tauri://created', () => {
             const script = buildInjectedScript();
-            [0, 50, 110, 200, 340].forEach((delay) => {
-              setTimeout(() => {
-                invoke('webview_eval', { label, script }).catch(() => {});
-              }, delay);
-            });
+            setTimeout(() => {
+              invoke('webview_eval', { label, script }).catch(() => {});
+            }, 90);
           });
         } else {
-          wv.setPosition(new LogicalPosition(targetX, targetY)).catch(console.error);
-          if (isTabActive) {
-            wv.setSize(
-              new LogicalSize(Math.max(1, containerRect.width), Math.max(1, containerRect.height))
-            ).catch(console.error);
-          } else {
-            wv.setSize(new LogicalSize(1, 1)).catch(console.error);
+          // Deterministically navigate existing child Webview whenever navSeq increments
+          const lastSeq = appliedNavSeqRef.current.get(tab.id);
+          if (lastSeq === undefined || lastSeq !== tabNavSeq) {
+            appliedNavSeqRef.current.set(tab.id, tabNavSeq);
+            navigateChildWebview(label, tab.url, tab.id);
           }
-        }
 
-        if (isTabActive) {
-          wv.show().catch(() => {});
-        } else {
-          wv.hide().catch((e) => {
-            if (!String(e).includes('not found')) console.error(e);
-          });
+          await applyWebviewGeometry(label, wv, containerRect, isTabActive);
         }
       }
 
-      const tabLabels = new Set(browserTabs.map((tab) => `side-browser-tab-${tab.id}`));
+      const tabLabels = new Set(currentTabs.map((tab) => `side-browser-tab-${tab.id}`));
       for (const [label, wv] of Array.from(webviewsRef.current.entries())) {
         if (!tabLabels.has(label)) {
-          wv.close().catch(console.error);
+          wv.close().catch(() => {});
           webviewsRef.current.delete(label);
+          lastAppliedBoundsRef.current.delete(label);
+          lastInjectedSignatureRef.current.delete(label);
         }
       }
-
-      setTimeout(updateBounds, 80);
     };
 
-    syncWebviews();
-    setTimeout(updateBounds, 80);
+    void syncWebviews();
 
     const observer = new ResizeObserver(() => {
-      updateBounds();
+      void updateBounds();
     });
 
     if (containerRef.current) {
       observer.observe(containerRef.current);
     }
 
-    const handleWindowResize = () => updateBounds();
+    const handleWindowResize = () => {
+      void updateBounds();
+    };
     window.addEventListener('resize', handleWindowResize);
+
+    let wasMinimized = getSanctuaryPowerState().mode === 'minimized';
+    const unsubscribePower = subscribeSanctuaryPowerState((power) => {
+      if (power.mode === 'minimized') {
+        wasMinimized = true;
+      } else if (wasMinimized) {
+        wasMinimized = false;
+        lastAppliedBoundsRef.current.clear();
+        void updateBounds();
+      }
+    });
 
     return () => {
       isUnmounted = true;
+      unsubscribePower();
       observer.disconnect();
       window.removeEventListener('resize', handleWindowResize);
     };
   }, [
     hasInitialized,
-    browserTabs,
+    tabsStructureKey,
     maxActiveWebviews,
     setBrowserTabs,
     activeBrowserTabId,
     isSideBrowserOpen,
+    isBlockingModalOpen,
+    buildInjectedScript,
+    navigateChildWebview,
+    startTransitionFeedback,
   ]);
 
   useEffect(() => {
     return () => {
       for (const wv of Array.from(webviewsRef.current.values())) {
-        wv.close().catch(console.error);
+        wv.close().catch(() => {});
       }
       webviewsRef.current.clear();
     };
   }, []);
 
   const lastProcessedTriggerRef = useRef(sideBrowserTrigger);
-  const autoIngestingSetRef = useRef<Set<string>>(new Set());
-
-  // Guided Batch Updater: Auto-ingest & auto-advance the instant Rust intercepts a downloaded archive
-  useEffect(() => {
-    if (!isDesktop() || guidedBrowserQueue.length === 0 || downloadsQueue.length === 0) return;
-    const nextFile = downloadsQueue.find((f) => !autoIngestingSetRef.current.has(f));
-    if (!nextFile) return;
-
-    autoIngestingSetRef.current.add(nextFile);
-    (async () => {
-      try {
-        const w: any = window;
-        if (!w.__processedDownloads || typeof w.__processedDownloads.set !== 'function') {
-          w.__processedDownloads = new Map();
-        }
-        w.__processedDownloads.set(nextFile, Date.now());
-        setDownloadsQueue((prev) => prev.filter((p) => p !== nextFile));
-
-        const moveOriginal =
-          (localStorage.getItem('sanctuary_ingest_file_mode') || 'copy') === 'move';
-        await invoke('ingest_dropped_file', {
-          path: nextFile,
-          forceReplace: false,
-          targetFolder: null,
-          moveOriginal,
-        });
-
-        const total = guidedBrowserQueue.length;
-        const res = advanceGuidedBrowserQueue('completed');
-        if (res.done) {
-          useStore
-            .getState()
-            .pushStatus(
-              t(
-                'guided_queue_completed_toast',
-                'Guided Update Queue complete! All {0} {mods} processed.'
-              ).replace('{0}', String(total)),
-              'success'
-            );
-          clearGuidedBrowserQueue();
-        } else if (res.nextItem) {
-          useStore
-            .getState()
-            .pushStatus(
-              t(
-                'guided_queue_advanced_toast',
-                'Verified archive! Advancing to {0} ({1} of {2})...'
-              )
-                .replace('{0}', res.nextItem.name || '')
-                .replace('{1}', String((res.nextIndex || 0) + 1))
-                .replace('{2}', String(total)),
-              'info'
-            );
-        }
-      } catch (err) {
-        console.warn('Guided queue auto-ingest error:', err);
-      }
-    })();
-  }, [
-    downloadsQueue,
-    guidedBrowserQueue.length,
-    advanceGuidedBrowserQueue,
-    clearGuidedBrowserQueue,
-    setDownloadsQueue,
-    t,
-  ]);
 
   const handleNavigate = useCallback(
-    async (urlToNavigate: string) => {
+    async (urlToNavigate: string, customTitle?: string) => {
       const trimmed = (urlToNavigate || '').trim();
       if (!trimmed) return;
 
@@ -822,53 +1286,46 @@ export default function SidePanelBrowser() {
       actualUrlRef.current = finalUrl;
       setActualCurrentUrl(finalUrl);
       setLocalUrlInput(finalUrl);
-      recordHistoryVisit(finalUrl);
+      recordHistoryVisit(finalUrl, customTitle);
 
-      // If no tabs exist yet, create and activate one
       if (!activeBrowserTabId || browserTabs.length === 0) {
         const newId = crypto.randomUUID();
         setBrowserTabs([
-          { id: newId, url: finalUrl, title: formatReadableUrlTitle(finalUrl), sleeping: false },
+          {
+            id: newId,
+            url: finalUrl,
+            title: customTitle || formatReadableUrlTitle(finalUrl),
+            sleeping: false,
+            navSeq: 1,
+          },
         ]);
         setActiveBrowserTabId(newId);
         return;
       }
 
       const label = `side-browser-tab-${activeBrowserTabId}`;
-      const navigateWebview = (retries = 3) => {
-        invoke('webview_eval', {
-          label,
-          script: `window.location.href = ${JSON.stringify(finalUrl)};`,
-        })
-          .then(() => {
-            const script = buildInjectedScript();
-            [50, 120, 220, 360].forEach((delay) => {
-              setTimeout(() => {
-                invoke('webview_eval', { label, script }).catch(() => {});
-              }, delay);
-            });
-          })
-          .catch((e) => {
-            if (retries > 0) setTimeout(() => navigateWebview(retries - 1), 150);
-            else console.error(e);
-          });
-      };
-      navigateWebview();
-
       setBrowserTabs((prevTabs: any[]) =>
-        prevTabs.map((tab) =>
-          tab.id === activeBrowserTabId
-            ? { ...tab, url: finalUrl, title: formatReadableUrlTitle(finalUrl), sleeping: false }
-            : tab
-        )
+        prevTabs.map((tab) => {
+          if (tab.id !== activeBrowserTabId) return tab;
+          const nextSeq = (tab.navSeq || 1) + 1;
+          appliedNavSeqRef.current.set(tab.id, nextSeq);
+          return {
+            ...tab,
+            url: finalUrl,
+            title: customTitle || formatReadableUrlTitle(finalUrl),
+            sleeping: false,
+            navSeq: nextSeq,
+          };
+        })
       );
+      navigateChildWebview(label, finalUrl, activeBrowserTabId);
 
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 100);
+      setTimeout(() => updateBoundsFnRef.current?.(), 80);
     },
     [
       activeBrowserTabId,
       browserTabs.length,
-      buildInjectedScript,
+      navigateChildWebview,
       recordHistoryVisit,
       setActiveBrowserTabId,
       setBrowserTabs,
@@ -877,27 +1334,22 @@ export default function SidePanelBrowser() {
 
   // External URL open trigger (e.g. handleOpenUrl from anywhere in Sanctuary OS)
   useEffect(() => {
-    if (isSideBrowserOpen && hasInitialized && sideBrowserUrl) {
-      if (sideBrowserTrigger !== lastProcessedTriggerRef.current) {
-        lastProcessedTriggerRef.current = sideBrowserTrigger;
-        const finalUrl = ensureValidNavUrl(sideBrowserUrl);
-        const activeTab = browserTabs.find((tab) => tab.id === activeBrowserTabId);
+    if (sideBrowserTrigger !== lastProcessedTriggerRef.current) {
+      if (!isSideBrowserOpen || !hasInitialized || !sideBrowserUrl) return;
+      lastProcessedTriggerRef.current = sideBrowserTrigger;
+      const finalUrl = ensureValidNavUrl(sideBrowserUrl);
+      const activeTab = browserTabs.find((tab) => tab.id === activeBrowserTabId);
 
-        if (!activeBrowserTabId || browserTabs.length === 0) {
-          openUrlInNewTab(finalUrl);
-        } else if (
-          activeTab &&
-          normalizeUrlForCompare(activeTab.url) === normalizeUrlForCompare(finalUrl)
-        ) {
-          const label = `side-browser-tab-${activeBrowserTabId}`;
-          invoke('webview_eval', {
-            label,
-            script: `window.location.href = ${JSON.stringify(finalUrl)};`,
-          }).catch(() => {});
-          recordHistoryVisit(finalUrl);
-        } else {
-          openUrlInNewTab(finalUrl);
-        }
+      if (!activeBrowserTabId || browserTabs.length === 0) {
+        openUrlInNewTab(finalUrl);
+      } else if (
+        activeTab &&
+        (activeTab.url === 'about:blank' ||
+          normalizeUrlForCompare(activeTab.url) === normalizeUrlForCompare(finalUrl))
+      ) {
+        void handleNavigate(finalUrl);
+      } else {
+        openUrlInNewTab(finalUrl);
       }
     }
   }, [
@@ -908,8 +1360,80 @@ export default function SidePanelBrowser() {
     activeBrowserTabId,
     browserTabs,
     openUrlInNewTab,
-    recordHistoryVisit,
+    handleNavigate,
   ]);
+
+  const handleFindDownloadsOnPage = useCallback(() => {
+    if (!activeBrowserTabId) return;
+    const label = `side-browser-tab-${activeBrowserTabId}`;
+    const guidedHints: string[] = [];
+    if (guidedBrowserQueue.length > 0) {
+      const currentItem =
+        guidedBrowserQueue[guidedBrowserIndex] || guidedBrowserQueue[0];
+      if (currentItem?.name) {
+        const cleaned = formatCleanModTitle(currentItem.name) || String(currentItem.name);
+        if (cleaned.trim().length >= 3) {
+          guidedHints.push(cleaned.trim().toLowerCase());
+        }
+      }
+      if (Array.isArray(currentItem?.installedFiles)) {
+        for (const f of currentItem.installedFiles) {
+          const base = String(f || '')
+            .split(/[\\/]/)
+            .pop()
+            ?.replace(/\.[^.]+$/, '')
+            .replace(/[-_.\s]*v?\d+(?:\.\d+)*$/i, '')
+            .trim()
+            .toLowerCase();
+          if (base && base.length >= 3) {
+            guidedHints.push(base);
+          }
+        }
+      }
+    }
+    const hintsJson = JSON.stringify(Array.from(new Set(guidedHints)).slice(0, 8));
+    invoke('webview_eval', {
+      label,
+      script: `${buildInjectedScript()}; if (typeof window.__sanc_find_downloads === 'function') { window.__sanc_find_downloads(false, ${hintsJson}, 1); }`,
+    }).catch(() => {});
+  }, [activeBrowserTabId, buildInjectedScript, guidedBrowserIndex, guidedBrowserQueue]);
+
+  const handleOpenInSystemBrowser = useCallback(
+    (explicitUrl?: string) => {
+      if (explicitUrl) {
+        const safe = sanitizeExternalHttpsUrl(explicitUrl);
+        if (safe) {
+          import('@tauri-apps/plugin-opener').then((m) => m.openUrl(safe)).catch(() => {});
+          if (guidedBrowserQueue.length > 0) {
+            useStore
+              .getState()
+              .pushStatus(
+                t(
+                  'guided_queue_external_watcher_toast',
+                  'Opened in system browser — Auto-Import Watcher is active for your Downloads folder.'
+                ),
+                'info'
+              );
+          }
+        }
+        return;
+      }
+      invoke('webview_url', { label: `side-browser-tab-${activeBrowserTabId}` })
+        .then((url) => {
+          const safe = sanitizeExternalHttpsUrl((url as string) || actualUrlRef.current);
+          if (safe) {
+            import('@tauri-apps/plugin-opener').then((m) => m.openUrl(safe)).catch(() => {});
+          }
+        })
+        .catch(() => {
+          const safe = sanitizeExternalHttpsUrl(actualUrlRef.current || localUrlInput);
+          if (safe) {
+            import('@tauri-apps/plugin-opener').then((m) => m.openUrl(safe)).catch(() => {});
+          }
+        });
+    },
+    [activeBrowserTabId, guidedBrowserQueue.length, localUrlInput, t]
+  );
 
   const createNewTab = () => {
     openUrlInNewTab('https://www.google.com');
@@ -945,9 +1469,16 @@ export default function SidePanelBrowser() {
     return cleanDisplayUrl(candidate);
   }, [actualCurrentUrl, activeTabObj, localUrlInput]);
 
+  const omniboxParts = useMemo(
+    () => parseOmniboxSegments(currentActiveUrl || localUrlInput),
+    [currentActiveUrl, localUrlInput]
+  );
+
   const safeBookmarks = useMemo(() => {
     if (!Array.isArray(browserBookmarks)) return [];
-    return browserBookmarks.filter((b) => b && typeof b.url === 'string' && b.url.trim().length > 0);
+    return browserBookmarks.filter(
+      (b) => b && typeof b.url === 'string' && b.url.trim().length > 0
+    );
   }, [browserBookmarks]);
 
   const safeHistory = useMemo(() => {
@@ -1033,8 +1564,8 @@ export default function SidePanelBrowser() {
       style={{ display: isSideBrowserOpen ? 'block' : 'none' }}
       className={
         isBlockingModalOpen
-          ? 'opacity-0 pointer-events-none transition-opacity duration-300'
-          : 'opacity-100 transition-opacity duration-300'
+          ? 'opacity-0 pointer-events-none transition-opacity duration-200'
+          : 'opacity-100 transition-opacity duration-200'
       }
     >
       <SidePanel
@@ -1047,7 +1578,7 @@ export default function SidePanelBrowser() {
         noPadding={true}
         noScroll={true}
         isResizable={!isBrowserFullscreen}
-        defaultWidth={Math.max(680, Math.round(window.innerWidth * 0.52))}
+        defaultWidth={Math.max(700, Math.round(window.innerWidth * 0.54))}
         panelClass={
           isBrowserFullscreen
             ? '!top-[0px] !inset-x-0 !bottom-0 !border-0 !rounded-none'
@@ -1056,18 +1587,19 @@ export default function SidePanelBrowser() {
         panelStyle={isBrowserFullscreen ? { width: '100vw', right: 0 } : { right: 0 }}
       >
         {/* Liquid Glass Browser Chrome Header */}
-        <div className="px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] shrink-0 relative z-30 flex flex-col gap-3">
-          {/* Row 1: Navigation Controls, Omnibox & Window Actions */}
-          <div className="flex items-center gap-2.5 w-full">
+        <div className="px-4 pt-3.5 pb-3 sm:px-5 sm:pt-4 sm:pb-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] shrink-0 relative z-30 flex flex-col gap-2.5">
+          {/* Row 1: Navigation Controls, Dual-Mode Smart Omnibox & Window Actions */}
+          <div className="flex items-center gap-2 w-full">
             {/* Back / Forward / Refresh Cluster */}
-            <div className="glass-surface rounded-2xl h-11 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center shrink-0 overflow-hidden">
+            <div className="glass-surface rounded-2xl h-10 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center shrink-0 overflow-hidden">
               <PanelHeaderButton
                 icon={t('icon_arrow_back', 'arrow_back')}
                 tooltip={t('nav_prev', 'Back')}
                 onClick={() => {
                   const label = `side-browser-tab-${activeBrowserTabId}`;
+                  startTransitionFeedback();
                   invoke('webview_eval', { label, script: 'window.history.back()' }).catch(
-                    console.error
+                    () => {}
                   );
                 }}
               />
@@ -1076,8 +1608,9 @@ export default function SidePanelBrowser() {
                 tooltip={t('nav_next', 'Forward')}
                 onClick={() => {
                   const label = `side-browser-tab-${activeBrowserTabId}`;
+                  startTransitionFeedback();
                   invoke('webview_eval', { label, script: 'window.history.forward()' }).catch(
-                    console.error
+                    () => {}
                   );
                 }}
               />
@@ -1086,109 +1619,179 @@ export default function SidePanelBrowser() {
                 tooltip={t('btn_refresh', 'Refresh')}
                 onClick={() => {
                   const label = `side-browser-tab-${activeBrowserTabId}`;
+                  startTransitionFeedback();
                   invoke('webview_eval', { label, script: 'window.location.reload()' }).catch(
-                    console.error
+                    () => {}
                   );
                 }}
               />
             </div>
 
-            {/* Liquid Glass Omnibox / URL Bar */}
-            <div className="glass-surface rounded-2xl px-3.5 h-11 flex-1 min-w-0 flex items-center gap-2.5 focus-within:!border-[color-mix(in_srgb,var(--text)_28%,transparent)] transition-all relative">
+            {/* Dual-Mode Smart Omnibox (Clean Domain + Path when idle, Full Editable URL on click) */}
+            <div
+              onClick={() => {
+                if (!isUrlInputFocused) {
+                  setLocalUrlInput(currentActiveUrl || localUrlInput);
+                  isUrlInputFocusedRef.current = true;
+                  setIsUrlInputFocused(true);
+                  setTimeout(() => {
+                    urlInputElRef.current?.focus();
+                    urlInputElRef.current?.select();
+                  }, 0);
+                }
+              }}
+              className="glass-surface rounded-2xl px-3 h-10 flex-1 min-w-0 flex items-center gap-2 focus-within:!border-[color-mix(in_srgb,var(--accent)_40%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] transition-all relative cursor-text"
+            >
               <span
-                className={`material-symbols-outlined !text-[17px] shrink-0 ${
-                  isSecureUrl ? 'text-[var(--accent)] opacity-85' : 'text-[var(--subtext)]'
+                className={`material-symbols-outlined !text-[16px] shrink-0 ${
+                  isPageTransitioning
+                    ? 'text-[var(--accent)] animate-spin'
+                    : isSecureUrl
+                      ? 'text-[var(--accent)] opacity-90'
+                      : 'text-[var(--subtext)]'
                 }`}
               >
-                {isSecureUrl ? t('icon_lock', 'lock') : t('icon_public', 'public')}
+                {isPageTransitioning
+                  ? t('icon_progress_activity', 'progress_activity')
+                  : isSecureUrl
+                    ? t('icon_lock', 'lock')
+                    : t('icon_public', 'public')}
               </span>
 
-              <input
-                type="text"
-                value={localUrlInput}
-                onFocus={() => {
-                  isUrlInputFocusedRef.current = true;
-                }}
-                onBlur={() => {
-                  isUrlInputFocusedRef.current = false;
-                }}
-                onChange={(e) => setLocalUrlInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.currentTarget.blur();
-                    handleNavigate(localUrlInput);
-                  }
-                }}
-                className="flex-1 min-w-0 bg-transparent border-none outline-none text-xs sm:text-sm text-[var(--text)] font-medium placeholder-[var(--subtext)]/70"
-                placeholder={t('browser_url', 'URL')}
-              />
-
-              {localUrlInput && (
-                <button
-                  type="button"
-                  onClick={() => setLocalUrlInput('')}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--subtext)] opacity-50 hover:opacity-100 hover:text-[var(--text)] transition-opacity shrink-0"
-                >
-                  <span className="material-symbols-outlined !text-[15px]">
-                    {t('icon_close', 'close')}
-                  </span>
-                </button>
+              {isUrlInputFocused ? (
+                <>
+                  <input
+                    ref={urlInputElRef}
+                    type="text"
+                    value={localUrlInput}
+                    onFocus={() => {
+                      isUrlInputFocusedRef.current = true;
+                      setIsUrlInputFocused(true);
+                    }}
+                    onBlur={() => {
+                      isUrlInputFocusedRef.current = false;
+                      setIsUrlInputFocused(false);
+                      setLocalUrlInput(currentActiveUrl || actualUrlRef.current);
+                    }}
+                    onChange={(e) => setLocalUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur();
+                        void handleNavigate(localUrlInput);
+                      } else if (e.key === 'Escape') {
+                        setLocalUrlInput(currentActiveUrl || actualUrlRef.current);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className="no-text-case flex-1 min-w-0 bg-transparent border-none outline-none text-xs text-[var(--text)] font-mono placeholder-[var(--subtext)]/70"
+                    placeholder={t('browser_url', 'URL')}
+                  />
+                  {localUrlInput && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLocalUrlInput('');
+                        urlInputElRef.current?.focus();
+                      }}
+                      className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--subtext)] opacity-60 hover:opacity-100 hover:text-[var(--text)] transition-opacity shrink-0 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined !text-[14px]">
+                        {t('icon_close', 'close')}
+                      </span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="no-text-case flex-1 min-w-0 flex items-baseline gap-0.5 truncate select-none">
+                  {omniboxParts.host ? (
+                    <>
+                      <span className="text-xs font-black text-[var(--text)] tracking-tight shrink-0">
+                        {omniboxParts.host}
+                      </span>
+                      {omniboxParts.path && (
+                        <span className="text-xs font-medium text-[var(--subtext)] opacity-65 truncate">
+                          {omniboxParts.path}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs text-[var(--subtext)] opacity-65 truncate">
+                      {t('browser_url', 'URL')}
+                    </span>
+                  )}
+                </div>
               )}
 
-              <div className="w-px h-5 bg-[color-mix(in_srgb,var(--text)_12%,transparent)] shrink-0" />
-
-              {/* Bookmark Star Toggle inside Omnibox */}
-              <div className="relative group/starbtn shrink-0">
-                <button
-                  type="button"
-                  onClick={toggleBookmark}
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-95 ${
-                    isCurrentUrlBookmarked
-                      ? 'text-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_12%,transparent)]'
-                      : 'text-[var(--subtext)] hover:text-[var(--warning)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)]'
-                  }`}
-                >
-                  <span
-                    className="material-symbols-outlined !text-[19px]"
-                    style={{
-                      fontVariationSettings: isCurrentUrlBookmarked ? "'FILL' 1" : "'FILL' 0",
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+              >
+                <div className="relative group/copyurlbtn shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentActiveUrl) {
+                        copyTextToClipboard(currentActiveUrl);
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t('browser_url_copied_toast', 'Copied page URL to clipboard.'),
+                            'info'
+                          );
+                      }
                     }}
+                    className="w-7 h-7 rounded-xl flex items-center justify-center text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] transition-all active:scale-95 cursor-pointer"
                   >
-                    {t('icon_star', 'star')}
-                  </span>
-                </button>
-                <HoverTooltip
-                  title={
-                    isCurrentUrlBookmarked
-                      ? t('browser_bookmarked', 'Bookmarked')
-                      : t('browser_bookmark_current', 'Bookmark Current Page')
-                  }
-                  vAlign="bottom"
-                />
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t('icon_content_copy', 'content_copy')}
+                    </span>
+                  </button>
+                  <HoverTooltip
+                    title={t('browser_ctx_copy_link', 'Copy Link Address')}
+                    vAlign="bottom"
+                  />
+                </div>
+
+                <div className="relative group/starbtn shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleBookmark}
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
+                      isCurrentUrlBookmarked
+                        ? 'text-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_12%,transparent)]'
+                        : 'text-[var(--subtext)] hover:text-[var(--warning)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)]'
+                    }`}
+                  >
+                    <span
+                      className="material-symbols-outlined !text-[17px]"
+                      style={{
+                        fontVariationSettings: isCurrentUrlBookmarked ? "'FILL' 1" : "'FILL' 0",
+                      }}
+                    >
+                      {t('icon_star', 'star')}
+                    </span>
+                  </button>
+                  <HoverTooltip
+                    title={
+                      isCurrentUrlBookmarked
+                        ? t('browser_bookmarked', 'Bookmarked')
+                        : t('browser_bookmark_current', 'Bookmark Current Page')
+                    }
+                    vAlign="bottom"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Right Action & Window Control Cluster (Matches SidePanel Header Standard) */}
-            <div className="glass-surface rounded-2xl h-11 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center shrink-0 overflow-hidden">
+            {/* Right Action & Window Control Cluster */}
+            <div className="glass-surface rounded-2xl h-10 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center shrink-0 overflow-hidden">
               <PanelHeaderGroup>
                 <PanelHeaderButton
                   icon={t('icon_open_in_new', 'open_in_new')}
                   tooltip={t('browser_open_external', 'Open External')}
-                  onClick={() => {
-                    invoke('webview_url', { label: `side-browser-tab-${activeBrowserTabId}` })
-                      .then((url) => {
-                        const safe = sanitizeExternalHttpsUrl((url as string) || currentActiveUrl);
-                        if (safe) {
-                          import('@tauri-apps/plugin-opener').then((m) => m.openUrl(safe));
-                        }
-                      })
-                      .catch(() => {
-                        const safe = sanitizeExternalHttpsUrl(currentActiveUrl || localUrlInput);
-                        if (safe) {
-                          import('@tauri-apps/plugin-opener').then((m) => m.openUrl(safe));
-                        }
-                      });
-                  }}
+                  onClick={() => handleOpenInSystemBrowser()}
                 />
                 <PanelHeaderButton
                   icon={
@@ -1230,216 +1833,313 @@ export default function SidePanelBrowser() {
             </div>
           </div>
 
-          {/* Row 2: Smoked Frosted Tab Strip (Matches Sidebar Active State — Zero Neon Outline) */}
-          <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
-            {browserTabs.map((tab) => {
-              const isActive = tab.id === activeBrowserTabId;
-              const tabTitle = formatReadableUrlTitle(tab.url, tab.title);
-              return (
-                <div
-                  key={tab.id}
+          {/* Row 2: Smoked Frosted Tab Strip + Live Page Helpers (Find Downloads & Comfort Dimmer) */}
+          <div className="flex items-center justify-between gap-2 w-full">
+            <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5 min-w-0 flex-1">
+              {browserTabs.map((tab) => {
+                const isActive = tab.id === activeBrowserTabId;
+                const tabTitle = formatReadableUrlTitle(tab.url, tab.title);
+                return (
+                  <div
+                    key={tab.id}
+                    onClick={() => {
+                      setActiveBrowserTabId(tab.id);
+                      if (tab.sleeping) {
+                        setBrowserTabs((prev) =>
+                          prev.map((item) =>
+                            item.id === tab.id ? { ...item, sleeping: false } : item
+                          )
+                        );
+                      }
+                    }}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) closeTab(e as any, tab.id);
+                    }}
+                    className={`group h-8 pl-2.5 pr-1.5 rounded-xl flex items-center gap-1.5 shrink-0 cursor-pointer transition-all select-none ${
+                      isActive
+                        ? 'sa-glass-active text-[var(--text)]'
+                        : 'bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] border border-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] opacity-75 hover:opacity-100'
+                    } ${tab.sleeping ? 'opacity-50' : ''}`}
+                  >
+                    <span
+                      className={`material-symbols-outlined !text-[14px] shrink-0 transition-colors ${
+                        isActive
+                          ? 'text-[var(--accent)]'
+                          : 'text-[var(--subtext)] opacity-70 group-hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {tab.sleeping
+                        ? t('icon_bedtime', 'bedtime')
+                        : String(tab.id).startsWith('guided_')
+                          ? t('icon_playlist_play', 'playlist_play')
+                          : t('icon_language', 'language')}
+                    </span>
+
+                    <span className="max-w-[200px] truncate text-[11px] font-bold tracking-tight">
+                      {tabTitle}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={(e) => closeTab(e, tab.id)}
+                      className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 transition-all hover:bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] hover:text-[var(--danger)] cursor-pointer ${
+                        isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t('icon_close', 'close')}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={createNewTab}
+                className="relative group/newtabbtn w-8 h-8 rounded-xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_9%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-center shrink-0 text-[var(--subtext)] hover:text-[var(--text)] active:scale-95 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined !text-[16px]">
+                  {t('icon_add', 'add')}
+                </span>
+                <HoverTooltip title={t('browser_new_tab', 'New Tab')} vAlign="top" />
+              </button>
+            </div>
+
+            {/* Creator-Safe Live Page Assist Pills (Find Downloads + Dim Bright Sites) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleFindDownloadsOnPage}
+                className="relative group/finddl h-8 px-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer"
+              >
+                <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
+                  {t('icon_travel_explore', 'travel_explore')}
+                </span>
+                <span className="hidden sm:inline">
+                  {t('browser_find_downloads_btn', 'Find Downloads')}
+                </span>
+                <HoverTooltip
+                  title={t('browser_find_downloads_btn', 'Find Downloads')}
+                  description={t(
+                    'browser_find_downloads_desc',
+                    'Highlights and scrolls to download buttons or archive links visible on the current page.'
+                  )}
+                  icon={t('icon_travel_explore', 'travel_explore')}
+                  variant="accent"
+                  align="right"
+                  vAlign="top"
+                />
+              </button>
+
+              {!browserThemeColors.isLight && (
+                <button
+                  type="button"
                   onClick={() => {
-                    setActiveBrowserTabId(tab.id);
-                    if (tab.sleeping) {
-                      setBrowserTabs((prev) =>
-                        prev.map((item) =>
-                          item.id === tab.id ? { ...item, sleeping: false } : item
-                        )
-                      );
+                    const next = !dimBrightPages;
+                    setDimBrightPages(next);
+                    try {
+                      localStorage.setItem('sanctuary_browser_dim_bright', String(next));
+                    } catch {
+                      // ignore
                     }
                   }}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) closeTab(e as any, tab.id);
-                  }}
-                  className={`group h-9 pl-3 pr-2 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer transition-all select-none ${
-                    isActive
-                      ? 'sa-glass-active text-[var(--text)]'
-                      : 'bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] border border-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] opacity-70 hover:opacity-100'
-                  } ${tab.sleeping ? 'opacity-50' : ''}`}
+                  className={`relative group/dimbtn w-8 h-8 rounded-xl glass-surface border flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
+                    dimBrightPages
+                      ? 'border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[var(--accent)]'
+                      : 'border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]'
+                  }`}
                 >
-                  <span
-                    className={`material-symbols-outlined !text-[15px] shrink-0 transition-colors ${
-                      isActive
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--subtext)] opacity-70 group-hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {tab.sleeping
-                      ? t('icon_bedtime', 'bedtime')
-                      : t('icon_language', 'language')}
+                  <span className="material-symbols-outlined !text-[15px]">
+                    {t('icon_contrast', 'contrast')}
                   </span>
-
-                  <span className="max-w-[160px] truncate text-[11px] font-bold tracking-tight">
-                    {tabTitle}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={(e) => closeTab(e, tab.id)}
-                    className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 transition-all hover:bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] hover:text-[var(--danger)] ${
-                      isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined !text-[13px]">
-                      {t('icon_close', 'close')}
-                    </span>
-                  </button>
-                </div>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={createNewTab}
-              className="w-9 h-9 rounded-xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_9%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-center shrink-0 text-[var(--subtext)] hover:text-[var(--text)] active:scale-95 transition-all"
-            >
-              <span className="material-symbols-outlined !text-[18px]">
-                {t('icon_add', 'add')}
-              </span>
-              <HoverTooltip title={t('browser_new_tab', 'New Tab')} />
-            </button>
+                  <HoverTooltip
+                    title={t('browser_comfort_dimmer_title', 'Dim Bright Sites')}
+                    description={t(
+                      'browser_comfort_dimmer_desc',
+                      'Softens pure-white page glare to blend comfortably with dark {Chameleons} without altering site layout.'
+                    )}
+                    icon={t('icon_contrast', 'contrast')}
+                    align="right"
+                    vAlign="top"
+                  />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Row 3: Guided Update Queue (1 of N) Stepper Card */}
-          {guidedBrowserQueue.length > 0 && (() => {
-            const currentItem =
-              guidedBrowserQueue[guidedBrowserIndex] || guidedBrowserQueue[0];
-            const totalCount = guidedBrowserQueue.length;
-            const stepNum = Math.min(totalCount, guidedBrowserIndex + 1);
-            const cleanItemName =
-              formatCleanModTitle(currentItem?.name) ||
-              (currentItem?.name && !/^\[object\s+object\]$/i.test(String(currentItem.name))
-                ? String(currentItem.name)
-                : formatReadableUrlTitle(currentItem?.url));
-            const cleanAuthor = currentItem?.author
-              ? formatCleanModTitle(currentItem.author) || currentItem.author
-              : undefined;
-            const cleanInstVer = currentItem?.installedVersion
-              ? String(currentItem.installedVersion).replace(/^v\.?/i, '').trim()
-              : undefined;
-            const cleanNewVer = currentItem?.version
-              ? String(currentItem.version).replace(/^v\.?/i, '').trim()
-              : undefined;
-            const itemIcon = currentItem?.icon || t('icon_playlist_play', 'playlist_play');
+          {/* Row 3: Guided Update Queue (1 of N) Sculpted 2-Tier Stepper & Continuous Glass Progress Rail */}
+          {guidedBrowserQueue.length > 0 &&
+            (() => {
+              const currentItem =
+                guidedBrowserQueue[guidedBrowserIndex] || guidedBrowserQueue[0];
+              const totalCount = guidedBrowserQueue.length;
+              const stepNum = Math.min(totalCount, guidedBrowserIndex + 1);
+              const completedCount = guidedBrowserQueue.filter(
+                (q) => q.status === 'completed'
+              ).length;
+              const progressPct =
+                totalCount > 0
+                  ? Math.max(
+                      6,
+                      Math.min(
+                        100,
+                        Math.round(((guidedBrowserIndex + 1) / totalCount) * 100)
+                      )
+                    )
+                  : 100;
 
-            return (
-              <div className="mt-1 p-3 sm:p-3.5 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 relative z-30">
-                <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[20px]">
-                        {itemIcon}
-                      </span>
-                    </div>
+              const cleanItemName =
+                formatCleanModTitle(currentItem?.name) ||
+                (currentItem?.name && !/^\[object\s+object\]$/i.test(String(currentItem.name))
+                  ? String(currentItem.name)
+                  : formatReadableUrlTitle(currentItem?.url));
+              const cleanAuthor = currentItem?.author
+                ? formatCleanModTitle(currentItem.author) || currentItem.author
+                : undefined;
+              const cleanInstVer = currentItem?.installedVersion
+                ? String(currentItem.installedVersion).replace(/^v\.?/i, '').trim()
+                : undefined;
+              const cleanNewVer = currentItem?.version
+                ? String(currentItem.version).replace(/^v\.?/i, '').trim()
+                : undefined;
+              const itemIcon = currentItem?.icon || t('icon_playlist_play', 'playlist_play');
+              const installedFiles = Array.isArray(currentItem?.installedFiles)
+                ? currentItem.installedFiles.filter(Boolean)
+                : [];
 
-                    <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[10px] font-black uppercase tracking-[0.16em] text-[var(--accent)] shrink-0">
-                          {t('guided_queue_bar_title', 'Guided Update Queue')}
-                        </span>
-                        <span className="hidden sm:inline text-[10px] font-bold text-[var(--subtext)] opacity-45 shrink-0">
-                          •
-                        </span>
-                        <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-[var(--subtext)] opacity-85 truncate">
-                          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                            {t('icon_bolt', 'bolt')}
-                          </span>
-                          <span className="truncate">
-                            {t('guided_queue_auto_advance_badge', 'Auto-Advances on Download')}
-                          </span>
-                        </span>
+              return (
+                <div className="mt-0.5 p-3 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 relative z-30">
+                  {/* Top Row: Mod Identity + Unified Stepper Capsule */}
+                  <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[20px]">{itemIcon}</span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-sm font-black text-[var(--text)] tracking-tight truncate">
-                          {cleanItemName}
-                        </span>
-                        {cleanAuthor && (
-                          <>
-                            <span className="text-xs font-semibold text-[var(--subtext)] opacity-40 shrink-0">
-                              •
+                      <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                        {/* Line 1: Mod Title + Copy Button + Version Chip */}
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-black text-[var(--text)] tracking-tight truncate">
+                            {cleanItemName}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              copyTextToClipboard(cleanItemName);
+                              useStore
+                                .getState()
+                                .pushStatus(
+                                  t(
+                                    'guided_queue_copied_name_toast',
+                                    'Copied "{0}" for creator page search.'
+                                  ).replace('{0}', cleanItemName),
+                                  'info'
+                                );
+                            }}
+                            className="relative group/copymod w-5 h-5 rounded-md glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined !text-[12px]">
+                              {t('icon_content_copy', 'content_copy')}
                             </span>
-                            <span className="text-xs font-semibold text-[var(--subtext)] opacity-85 truncate">
+                            <HoverTooltip
+                              title={t('guided_queue_copy_name_tip', 'Copy {Mod} Name')}
+                              vAlign="top"
+                            />
+                          </button>
+
+                          {(cleanInstVer || cleanNewVer) && (
+                            <span
+                              className={`no-text-case hidden md:inline-flex ${VAULT_CHIP_CLASS} font-mono !py-0.5 !px-2 !text-[10px] shrink-0`}
+                            >
+                              <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                                {t('icon_new_releases', 'new_releases')}
+                              </span>
+                              {cleanInstVer && cleanNewVer && cleanInstVer !== cleanNewVer ? (
+                                <>
+                                  <span className="text-[var(--subtext)]">v{cleanInstVer} &rarr; </span>
+                                  <span>v{cleanNewVer}</span>
+                                </>
+                              ) : (
+                                <span>v{cleanNewVer || cleanInstVer}</span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Line 2: Creator + Inline Installed File Reminder (Compact single line with full HoverTooltip) */}
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--subtext)] min-w-0">
+                          {cleanAuthor && (
+                            <span className="font-semibold opacity-90 shrink-0 max-w-[140px] truncate">
                               {cleanAuthor}
                             </span>
-                          </>
-                        )}
-                        {currentItem?.moduleCount && currentItem.moduleCount > 1 && (
-                          <>
-                            <span className="text-xs font-semibold text-[var(--subtext)] opacity-40 shrink-0">
-                              •
-                            </span>
-                            <span className="text-[11px] font-semibold text-[var(--subtext)] opacity-80 shrink-0">
-                              {currentItem.moduleCount} {t('badge_modules_count', 'Modules')}
-                            </span>
-                          </>
-                        )}
+                          )}
+
+                          {installedFiles.length > 0 && (
+                            <>
+                              {cleanAuthor && <span className="opacity-35 shrink-0">•</span>}
+                              <div className="no-text-case relative group/instinline flex items-center gap-1 min-w-0 truncate font-mono text-[10.5px] opacity-85 hover:opacity-100">
+                                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)] shrink-0">
+                                  {t('icon_deployed_code', 'deployed_code')}
+                                </span>
+                                <span className="truncate">{installedFiles[0]}</span>
+                                {installedFiles.length > 1 && (
+                                  <span className="text-[var(--accent)] font-bold shrink-0">
+                                    +{installedFiles.length - 1}
+                                  </span>
+                                )}
+                                <HoverTooltip
+                                  title={`${t('installed', 'Installed')} (${installedFiles.length})`}
+                                  description={installedFiles.join('\n')}
+                                  icon={t('icon_deployed_code', 'deployed_code')}
+                                  vAlign="top"
+                                />
+                              </div>
+                            </>
+                          )}
+
+                          {installedFiles.length === 0 && (
+                            <>
+                              {cleanAuthor && <span className="opacity-35 shrink-0">•</span>}
+                              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold opacity-80 truncate">
+                                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                                  {t('icon_bolt', 'bolt')}
+                                </span>
+                                <span className="truncate">
+                                  {t(
+                                    'guided_queue_auto_advance_badge',
+                                    'Auto-Advances on Download'
+                                  )}
+                                </span>
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0 ml-auto">
-                    {(cleanInstVer || cleanNewVer) && (
-                      <span className={`hidden lg:inline-flex ${VAULT_CHIP_CLASS} font-mono`}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                          {t('icon_new_releases', 'new_releases')}
-                        </span>
-                        {cleanInstVer && cleanNewVer && cleanInstVer !== cleanNewVer ? (
-                          <>
-                            <span className="text-[var(--subtext)]">v{cleanInstVer} &rarr; </span>
-                            <span>v{cleanNewVer}</span>
-                          </>
-                        ) : (
-                          <span>v{cleanNewVer || cleanInstVer}</span>
-                        )}
-                      </span>
-                    )}
+                    {/* Right Unified Stepper & Utility Capsule */}
+                    <div className="glass-surface rounded-xl h-9 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center shrink-0 overflow-hidden ml-auto">
+                      {totalCount > 1 && (
+                        <button
+                          type="button"
+                          disabled={guidedBrowserIndex <= 0}
+                          onClick={() => setGuidedBrowserIndex(guidedBrowserIndex - 1)}
+                          className="relative group/gprev h-9 w-8 text-[var(--text)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] disabled:opacity-30 flex items-center justify-center transition-all cursor-pointer disabled:cursor-default"
+                        >
+                          <span className="material-symbols-outlined !text-[17px]">
+                            {t('icon_chevron_left', 'chevron_left')}
+                          </span>
+                          <HoverTooltip title={t('nav_prev', 'Back')} vAlign="top" />
+                        </button>
+                      )}
 
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t('icon_playlist_play', 'playlist_play')}
-                      </span>
-                      <span>
-                        {t('guided_queue_step_counter', '{0} of {1}')
-                          .replace('{0}', String(stepNum))
-                          .replace('{1}', String(totalCount))}
-                      </span>
-                    </span>
-
-                    <div className="glass-surface rounded-xl h-9 divide-x divide-[color-mix(in_srgb,var(--text)_8%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center shrink-0 overflow-hidden">
-                      <button
-                        type="button"
-                        disabled={guidedBrowserIndex <= 0}
-                        onClick={() => setGuidedBrowserIndex(guidedBrowserIndex - 1)}
-                        className="relative group/gprev h-9 w-9 text-[var(--text)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] disabled:opacity-35 flex items-center justify-center transition-all cursor-pointer disabled:cursor-default"
-                      >
-                        <span className="material-symbols-outlined !text-[17px]">
-                          {t('icon_chevron_left', 'chevron_left')}
-                        </span>
-                        <HoverTooltip
-                          title={t('nav_prev', 'Back')}
-                          vAlign="bottom"
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (currentItem?.url) {
-                            handleNavigate(currentItem.url);
-                          }
-                        }}
-                        className="relative group/greload h-9 w-9 text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center justify-center transition-all cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined !text-[15px]">
-                          {t('icon_my_location', 'my_location')}
-                        </span>
-                        <HoverTooltip
-                          title={cleanItemName}
-                          subtitle={currentItem?.url}
-                          vAlign="bottom"
-                        />
-                      </button>
+                      <div className="h-9 px-2.5 flex items-center gap-1.5 text-[11px] font-mono font-bold text-[var(--text)] select-none shrink-0">
+                        <span className="text-[var(--accent)]">{stepNum}</span>
+                        <span className="text-[var(--subtext)] opacity-45">/</span>
+                        <span className="text-[var(--subtext)]">{totalCount}</span>
+                      </div>
 
                       <button
                         type="button"
@@ -1449,24 +2149,67 @@ export default function SidePanelBrowser() {
                             clearGuidedBrowserQueue();
                           }
                         }}
-                        className="h-9 px-3 text-[10px] font-black uppercase tracking-wider text-[var(--text)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                        className="h-9 px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--text)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
                       >
-                        <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                          {stepNum >= totalCount
-                            ? t('icon_check', 'check')
-                            : t('icon_skip_next', 'skip_next')}
-                        </span>
                         <span>
                           {stepNum >= totalCount
                             ? t('guided_queue_finish_btn', 'Finish Queue')
                             : t('guided_queue_skip_btn', 'Skip')}
                         </span>
+                        <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
+                          {stepNum >= totalCount
+                            ? t('icon_check', 'check')
+                            : t('icon_chevron_right', 'chevron_right')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (currentItem?.url) {
+                            void handleNavigate(currentItem.url, cleanItemName);
+                          }
+                        }}
+                        className="relative group/greload h-9 w-8 text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center justify-center transition-all cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t('icon_my_location', 'my_location')}
+                        </span>
+                        <HoverTooltip
+                          title={cleanItemName}
+                          subtitle={currentItem?.url}
+                          vAlign="top"
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInSystemBrowser(currentItem?.url)}
+                        className="relative group/gsysbrowser h-9 w-8 text-[var(--subtext)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center justify-center transition-all cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t('icon_open_in_new', 'open_in_new')}
+                        </span>
+                        <HoverTooltip
+                          title={t(
+                            'guided_queue_system_browser_tip',
+                            'Open in System Browser (Keep Auto-Import)'
+                          )}
+                          description={t(
+                            'guided_queue_system_browser_desc',
+                            'Use your logged-in default browser while Sanctuary continues watching Downloads to auto-install and advance.'
+                          )}
+                          icon={t('icon_open_in_new', 'open_in_new')}
+                          variant="accent"
+                          align="right"
+                          vAlign="top"
+                        />
                       </button>
 
                       <button
                         type="button"
                         onClick={clearGuidedBrowserQueue}
-                        className="relative group/gclose h-9 w-9 text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] flex items-center justify-center transition-all cursor-pointer"
+                        className="relative group/gclose h-9 w-8 text-[var(--subtext)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] flex items-center justify-center transition-all cursor-pointer"
                       >
                         <span className="material-symbols-outlined !text-[15px]">
                           {t('icon_close', 'close')}
@@ -1474,63 +2217,78 @@ export default function SidePanelBrowser() {
                         <HoverTooltip
                           title={t('btn_close', 'Close')}
                           variant="danger"
-                          vAlign="bottom"
+                          align="right"
+                          vAlign="top"
                         />
                       </button>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-1.5 w-full pt-0.5">
-                  {guidedBrowserQueue.map((qItem, qIdx) => {
-                    const isStepActive = qIdx === guidedBrowserIndex;
-                    const isStepCompleted = qItem.status === 'completed';
-                    const isStepSkipped = qItem.status === 'skipped';
-                    const qLabel =
-                      formatCleanModTitle(qItem.name) ||
-                      (qItem.name && !/^\[object\s+object\]$/i.test(String(qItem.name))
-                        ? String(qItem.name)
-                        : `${qIdx + 1}`);
-                    return (
-                      <button
-                        key={qItem.id || qIdx}
-                        type="button"
-                        onClick={() => setGuidedBrowserIndex(qIdx)}
-                        className={`relative group/gstep h-1.5 flex-1 rounded-full transition-all duration-200 cursor-pointer ${
-                          isStepActive
-                            ? 'bg-[var(--accent)]'
-                            : isStepCompleted
-                              ? 'bg-[var(--success)] opacity-85'
-                              : isStepSkipped
-                                ? 'bg-[color-mix(in_srgb,var(--warning)_60%,transparent)]'
-                                : 'bg-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_25%,transparent)]'
-                        }`}
-                      >
-                        <HoverTooltip
-                          title={`${qIdx + 1} / ${totalCount} • ${qLabel}`}
-                          subtitle={qItem.author ? `${qItem.author}` : undefined}
-                          vAlign="bottom"
+                  {/* Bottom Row: Sculpted Recessed Liquid Glass Continuous Progress Track + Interactive Step Jump Zones */}
+                  <div className="flex items-center gap-2.5 w-full">
+                    <div className="relative flex-1 h-2 rounded-full p-[1.5px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.25)]">
+                      <div className="w-full h-full rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[color-mix(in_srgb,var(--accent)_62%,transparent)] to-[var(--accent)] transition-all duration-300 ease-out"
+                          style={{ width: `${progressPct}%` }}
                         />
-                      </button>
-                    );
-                  })}
+                      </div>
+
+                      {/* Invisible Click-to-Jump Step Hit Zones Along the Progress Rail */}
+                      {totalCount > 1 && (
+                        <div className="absolute inset-0 flex items-stretch">
+                          {guidedBrowserQueue.map((qItem, qIdx) => {
+                            const qLabel =
+                              formatCleanModTitle(qItem.name) ||
+                              (qItem.name && !/^\[object\s+object\]$/i.test(String(qItem.name))
+                                ? String(qItem.name)
+                                : `${qIdx + 1}`);
+                            return (
+                              <button
+                                key={qItem.id || qIdx}
+                                type="button"
+                                onClick={() => setGuidedBrowserIndex(qIdx)}
+                                className="relative group/gstep flex-1 h-full cursor-pointer bg-transparent border-0 p-0"
+                              >
+                                <HoverTooltip
+                                  title={`${qIdx + 1} / ${totalCount} • ${qLabel}`}
+                                  subtitle={qItem.author ? `${qItem.author}` : undefined}
+                                  vAlign="top"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-[var(--subtext)] opacity-80 shrink-0">
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t('icon_bolt', 'bolt')}
+                      </span>
+                      <span>
+                        {completedCount > 0
+                          ? `${completedCount} ${t('installed', 'Installed')}`
+                          : t('guided_queue_auto_advance_badge', 'Auto-Advances on Download')}
+                      </span>
+                    </span>
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
         </div>
 
         {/* Main Workspace: Webview Viewport & Bookmarks / History Drawer */}
-        <div className="flex-1 w-full min-h-0 flex flex-row gap-3 px-4 py-3 sm:px-5 sm:py-4 relative overflow-hidden">
-          {/* Concentric 6px Recessed Webview Bezel (Guarantees 90° HWND corners stay inside the 17px curve with zero corner bleed) */}
+        <div className="flex-1 w-full min-h-0 flex flex-row gap-3 px-4 py-3 sm:px-5 sm:py-3.5 relative overflow-hidden">
+          {/* Slim 2px Chameleon-Weighted Webview Rim (Clips 90° HWND corners without a thick opaque collar) */}
           <div
-            className="flex-1 h-full min-w-0 rounded-[17px] p-[6px] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_28px_rgba(0,0,0,0.32)] flex flex-col relative overflow-hidden"
+            className="flex-1 h-full min-w-0 rounded-[15px] p-[2px] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] shadow-[0_8px_24px_rgba(0,0,0,0.22)] flex flex-col relative overflow-hidden"
             style={{ backgroundColor: browserThemeColors.frameCss }}
           >
             <div
               id="side-panel-browser-container"
               ref={containerRef}
-              className="flex-1 w-full h-full rounded-[11px] overflow-hidden relative"
+              className="flex-1 w-full h-full rounded-[13px] overflow-hidden relative"
               style={{ backgroundColor: browserThemeColors.bgCss }}
             >
               {browserTabs.length === 0 && (
@@ -1737,7 +2495,7 @@ export default function SidePanelBrowser() {
                           key={`${b.url}-${index}`}
                           onClick={() => {
                             if (!isEditing) {
-                              handleNavigate(b.url);
+                              void handleNavigate(b.url);
                             }
                           }}
                           onAuxClick={(e) => {
@@ -1882,7 +2640,6 @@ export default function SidePanelBrowser() {
                   />
                 ) : (
                   Object.entries(groupedHistory).map(([date, items]) => {
-                    // Default to expanded so recent history is immediately visible
                     const isExpanded = expandedHistoryDays[date] !== false;
                     return (
                       <div key={date} className="flex flex-col gap-2">
@@ -1931,7 +2688,7 @@ export default function SidePanelBrowser() {
                               return (
                                 <div
                                   key={`${h.timestamp}-${index}`}
-                                  onClick={() => handleNavigate(h.url)}
+                                  onClick={() => void handleNavigate(h.url)}
                                   onAuxClick={(e) => {
                                     if (e.button === 1) {
                                       openUrlInNewTab(h.url);

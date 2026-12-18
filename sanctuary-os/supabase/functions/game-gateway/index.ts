@@ -17,7 +17,11 @@ import {
 import { handlePreAuthGatewayActions, handleWebAuthnRegistration } from './publicAndWebauthnActions.ts'
 import { handleKeeperHubActions, handlePreClientSpokeAdminActions } from './keeperHubActions.ts'
 import { handleSpokeHealthAndOnboardingActions } from './spokeHealthAndOnboardingActions.ts'
+import {
+  handleAuthenticatedAccountErasureActions,
+} from './accountErasureAndClaimActions.ts'
 import { handleSpokeQueryAction } from './spokeQueryProxy.ts'
+import { runStatutoryAndRetentionWatchdog } from './statutoryHelpers.ts'
 import { createSpokeOwnershipHelpers, handleSpokeMutationAction } from './spokeMutationActions.ts'
 import {
   assertServerPasskeyClearance,
@@ -52,7 +56,8 @@ serve(async (req) => {
 
     let user: any = null
     let authError: any = null
-    const requireRemoteRevocationCheck = String(action).startsWith('webauthn_register')
+    const requireRemoteRevocationCheck =
+      String(action).startsWith('webauthn_register') || action === 'shred_citizen_identity'
     if (token && token.includes('.')) {
       const localRes = requireRemoteRevocationCheck
         ? { verified: false, user: null, shouldFallbackRemote: true }
@@ -74,6 +79,22 @@ serve(async (req) => {
 
     const rateLimitRes = checkGatewayRateLimit(req, String(action), user?.id ?? null, corsHeaders)
     if (rateLimitRes) return rateLimitRes
+
+    // Allow scheduled pg_cron / service_role watchdog invocations without a user JWT
+    if (action === 'cron_statutory_and_retention_watchdog') {
+      if (!token || token !== supabaseServiceKey) {
+        throw new Error('Forbidden: Service-role authorization required for cron watchdog.')
+      }
+      const cronRes = await runStatutoryAndRetentionWatchdog(supabaseAdmin, { force: true })
+      return new Response(JSON.stringify({ ok: true, ...cronRes }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
+
+    // Background 15-minute throttled autonomous watchdog so Hour-36 TAKE IT DOWN, 10–14BD DMCA restores,
+    // and Zero-PII rolling retention purges run continuously even without external cron daemons.
+    runStatutoryAndRetentionWatchdog(supabaseAdmin, { force: false }).catch(() => {})
 
     // Special Hub-wide action: WebAuthn Assertion Verification
 
@@ -119,6 +140,7 @@ serve(async (req) => {
       'keeper_verify_spoke_handshake',
       'keeper_update_partner_spoke_stage',
       'keeper_approve_partner_application',
+      'keeper_record_partner_external_test',
       'inspect_spoke_health',
       'repair_spoke_health',
       'founder_complete_spoke_direct_connect',
@@ -142,6 +164,22 @@ serve(async (req) => {
         requireForElevatedRole: isElevatedHubRole,
       })
     }
+
+    const accountErasureRes = await handleAuthenticatedAccountErasureActions({
+      action,
+      payload,
+      token,
+      user,
+      v_user_id,
+      hubUsername,
+      hubRole,
+      hubIsBanned,
+      supabaseUrl,
+      supabaseAnonKey,
+      supabaseAdmin,
+      corsHeaders,
+    })
+    if (accountErasureRes) return accountErasureRes
 
     const healthAndOnboardingRes = await handleSpokeHealthAndOnboardingActions({
       action, payload, game_id, v_user_id, hubUsername, hubRole, hubIsBanned, supabaseAdmin, corsHeaders,
@@ -314,8 +352,15 @@ serve(async (req) => {
 
     const ownershipHelpers = createSpokeOwnershipHelpers({ gameDb, v_user_id, isCallerStaff })
 
+    const isBatchSelectOnly =
+      action === 'spoke_query_batch' &&
+      Array.isArray(payload?.queries) &&
+      payload.queries.every(
+        (q: any) => !q || (!q.op && !q.operation) || String(q.op || q.operation).toLowerCase() === 'select'
+      )
+    const singleSpokeOp = String(payload?.op || payload?.operation || 'select').toLowerCase()
     const isSpokeReadQuery =
-      action === 'spoke_query_batch' ||
+      isBatchSelectOnly ||
       action === 'list_spoke_infractions' ||
       action === 'list_spoke_dmca_notices' ||
       action === 'list_mason_dmca_notices' ||
@@ -324,9 +369,10 @@ serve(async (req) => {
       action === 'get_my_mason_application_state' ||
       action === 'verify_mason_proof_url' ||
       action === 'list_spoke_mason_applications' ||
+      action === 'list_mason_signing_keys' ||
       action === 'get_my_spoke_staff_application_state' ||
       action === 'list_spoke_staff_applications' ||
-      (action === 'spoke_query' && (!payload?.operation || payload.operation === 'select'))
+      (action === 'spoke_query' && singleSpokeOp === 'select')
     if (!isSpokeReadQuery) {
       await assertServerPasskeyClearance({
         user,
@@ -334,7 +380,11 @@ serve(async (req) => {
         supabaseUrl,
         supabaseAnonKey,
         supabaseAdmin,
-        requireForElevatedRole: isElevatedHubRole || isCallerStaff,
+        requireForElevatedRole:
+          isElevatedHubRole ||
+          isCallerStaff ||
+          action === 'enroll_mason_signing_key' ||
+          action === 'rotate_or_revoke_mason_signing_key',
       })
     }
 

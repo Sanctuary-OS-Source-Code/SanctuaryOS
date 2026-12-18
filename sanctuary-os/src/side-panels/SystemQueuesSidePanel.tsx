@@ -278,7 +278,7 @@ export function SystemQueuesSidePanel({
     (hasAppUpdate ? 1 : 0) +
     blueprintQueueCount +
     nexusCount +
-    scoutCount;
+    (scoutCount > 0 ? 1 : 0);
 
   const heroVariant: "danger" | "warning" | "success" | "accent" =
     isDefconActive || isVaultLockdownActive

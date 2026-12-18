@@ -2,7 +2,29 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { useLexicon } from '../LexiconContext';
 import { useTooltipStore } from '../store/tooltipStore';
+import { renderTextWithIcons } from './stringUtils';
 export { useTooltipStore };
+
+const MAX_TOOLTIP_LINES = 4;
+const MAX_TOOLTIP_LINE_CHARS = 185;
+
+function truncateTooltipLine(input: string, maxChars = MAX_TOOLTIP_LINE_CHARS): string {
+  const clean = input.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  let cut = clean.slice(0, maxChars);
+  // Never slice mid-way through an inline `[ICON:glyph_name]` token
+  const openIconIdx = cut.lastIndexOf('[ICON:');
+  const openIconLowerIdx = cut.lastIndexOf('[icon:');
+  const lastTagStart = Math.max(openIconIdx, openIconLowerIdx);
+  if (lastTagStart !== -1 && cut.indexOf(']', lastTagStart) === -1) {
+    cut = cut.slice(0, lastTagStart).trimEnd();
+  }
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > Math.floor(maxChars * 0.6)) {
+    cut = cut.slice(0, lastSpace);
+  }
+  return `${cut.replace(/[,;:\s-]+$/, '')}…`;
+}
 
 export function GlobalTooltip() {
   const { t } = useLexicon();
@@ -107,6 +129,21 @@ export function GlobalTooltip() {
     finalTop = window.innerHeight - size.height - padding;
   }
 
+  // Keep tooltips clear of the native child Webview HWND (#side-panel-browser-container), which composites above all DOM z-indices
+  if (size.width > 0 && size.height > 0) {
+    const browserEl = document.getElementById('side-panel-browser-container');
+    if (browserEl && window.getComputedStyle(browserEl).visibility !== 'hidden') {
+      const bRect = browserEl.getBoundingClientRect();
+      if (bRect.width > 80 && bRect.height > 80) {
+        const overlapsX = finalLeft + size.width > bRect.left - 4 && finalLeft < bRect.right + 4;
+        const overlapsY = finalTop + size.height > bRect.top - 4 && finalTop < bRect.bottom + 4;
+        if (overlapsX && overlapsY && y <= bRect.top + 24) {
+          finalTop = Math.max(4, bRect.top - size.height - 6);
+        }
+      }
+    }
+  }
+
   const roundedLeft = Math.round(finalLeft);
   const roundedTop = Math.round(finalTop);
 
@@ -133,29 +170,94 @@ export function GlobalTooltip() {
           >
             <div className="relative z-10 w-full">{content}</div>
           </div>
-        ) : (
-          <div
-            ref={tooltipRef}
-            style={variantStyle}
-            className="sa-tooltip-glass flex flex-col items-start justify-center px-3 py-1.5 max-w-[360px] w-max relative overflow-hidden"
-          >
-            <div className="relative z-10 flex flex-col items-start gap-1 w-full">
-              <div className={`${normalFont ? 'text-xs font-semibold' : 'text-[11px] font-bold tracking-wide'} flex items-center text-left gap-2 whitespace-pre-wrap leading-snug ${textColorClass}`}>
-                {!noIcon && (
-                  <span className={`material-symbols-outlined !text-[15px] shrink-0 ${iconColorClass}`}>
-                    {iconName}
-                  </span>
+        ) : (() => {
+          const titleStr = typeof title === 'string' ? title.trim() : '';
+          const rawSubStr = typeof subtitle === 'string' ? subtitle.trim() : '';
+          const subtitleLines = rawSubStr
+            ? rawSubStr
+                .split(/\r?\n|\s+\|\s+/)
+                .flatMap((line) => line.split(/\s+•\s+/))
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, idx) => {
+                  if (idx === 0 && titleStr) {
+                    const lowLine = line.toLowerCase();
+                    const lowTitle = titleStr.toLowerCase();
+                    if (lowLine.startsWith(`${lowTitle}:`)) {
+                      return line.slice(titleStr.length + 1).trim();
+                    }
+                  }
+                  return line;
+                })
+                .filter(Boolean)
+            : [];
+
+          return (
+            <div
+              ref={tooltipRef}
+              style={variantStyle}
+              className="sa-tooltip-glass flex flex-col items-start justify-center px-3.5 py-2.5 max-w-[340px] max-h-[220px] w-max relative overflow-hidden"
+            >
+              <div className="relative z-10 flex flex-col items-start gap-1.5 w-full overflow-hidden">
+                {title && (
+                  <div
+                    className={`${
+                      normalFont
+                        ? 'text-xs font-semibold'
+                        : 'text-[11.5px] font-bold tracking-wide'
+                    } flex items-start text-left gap-2 whitespace-normal leading-snug w-full ${textColorClass}`}
+                  >
+                    {!noIcon && (
+                      <span
+                        className={`material-symbols-outlined !text-[15px] shrink-0 mt-[1px] ${iconColorClass}`}
+                      >
+                        {iconName}
+                      </span>
+                    )}
+                    <span className="break-words min-w-0 line-clamp-2">
+                      {typeof title === 'string' ? renderTextWithIcons(title) : title}
+                    </span>
+                  </div>
                 )}
-                <span className="break-words">{title}</span>
+                {subtitleLines.length > 0 ? (
+                  <div
+                    className={`${
+                      title
+                        ? 'pt-1.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]'
+                        : ''
+                    } flex flex-col gap-1 w-full text-left no-text-case max-h-[160px] overflow-hidden`}
+                  >
+                    {subtitleLines.slice(0, MAX_TOOLTIP_LINES).map((rawLine, idx) => {
+                      const line = truncateTooltipLine(rawLine);
+                      const kvMatch = line.match(/^([^:]{2,26}):\s+(.+)$/);
+                      return (
+                        <div
+                          key={idx}
+                          className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed break-words line-clamp-3"
+                        >
+                          {kvMatch ? (
+                            <>
+                              <span className="font-bold text-[var(--text)] opacity-90">
+                                {renderTextWithIcons(kvMatch[1])}:
+                              </span>{' '}
+                              <span>{renderTextWithIcons(kvMatch[2])}</span>
+                            </>
+                          ) : (
+                            renderTextWithIcons(line)
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : subtitle && typeof subtitle !== 'string' ? (
+                  <div className="pt-1.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[11px] font-medium text-[var(--subtext)] text-left w-full leading-relaxed break-words no-text-case max-h-[160px] overflow-hidden">
+                    {subtitle}
+                  </div>
+                ) : null}
               </div>
-              {subtitle && (
-                <span className="text-[11px] font-medium text-[var(--subtext)] text-left whitespace-pre-line w-full leading-relaxed break-words line-clamp-6">
-                  {subtitle}
-                </span>
-              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>,
     portalRoot

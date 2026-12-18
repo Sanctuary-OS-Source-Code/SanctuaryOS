@@ -19,6 +19,7 @@ interface WorkbenchRawEditorProps {
    isResizingPreview?: boolean;
    wordWrap?: boolean;
    fileName?: string;
+   isDirty?: boolean;
    showSyncScroll?: boolean;
    isScrollLocked?: boolean;
    onToggleScrollLock?: () => void;
@@ -29,10 +30,12 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
    onChange,
    language,
    isLight,
+   problemsList,
    onEditorMount,
    isResizingPreview = false,
    wordWrap: initialWordWrap = true,
    fileName,
+   isDirty,
    showSyncScroll = false,
    isScrollLocked = false,
    onToggleScrollLock,
@@ -59,13 +62,13 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
 
    return (
       <div className={`monaco-wrapper flex-1 relative w-full h-full flex flex-col min-w-0 overflow-hidden rounded-2xl ${isResizingPreview ? 'pointer-events-none select-none' : ''}`}>
-         <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)] bg-[color-mix(in_srgb,var(--bg-surface)_45%,transparent)]">
+         <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
             <div className="flex items-center gap-2 min-w-0">
                <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-                  {t("icon_code", "code")}
+                  {language === "json" ? t("icon_data_object", "data_object") : t("icon_code", "code")}
                </span>
                {fileName && (
-                  <span className="text-[11px] font-bold text-[var(--text-main)] truncate font-mono">
+                  <span className="text-xs font-black text-[var(--text)] truncate font-mono">
                      {fileName}
                   </span>
                )}
@@ -74,19 +77,33 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
                </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+               <div className="relative flex">
+                  <button
+                     type="button"
+                     onClick={() => setWordWrap(prev => !prev)}
+                     className={`${VAULT_CHIP_CLASS} ${
+                        wordWrap ? 'sa-glass-pill-active' : 'hover:sa-glass-pill-active'
+                     } transition-all cursor-pointer`}
+                  >
+                     <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_wrap_text", "wrap_text")}
+                     </span>
+                     <span className="hidden sm:inline">{t("cw_wrap_lines", "Wrap Lines")}</span>
+                  </button>
+                  <HoverTooltip title={t("cw_wrap_lines", "Wrap Lines")} />
+               </div>
+
                {showSyncScroll && onToggleScrollLock && (
                   <div className="relative flex">
                      <button
                         type="button"
                         onClick={onToggleScrollLock}
-                        className={`h-7 px-2.5 rounded-xl text-[10px] font-bold flex items-center gap-1.5 transition-all cursor-pointer glass-surface border ${
-                           isScrollLocked
-                              ? 'sa-glass-pill-active text-[var(--accent)] border-[var(--accent)]/40'
-                              : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                        }`}
+                        className={`${VAULT_CHIP_CLASS} ${
+                           isScrollLocked ? 'sa-glass-pill-active' : 'hover:sa-glass-pill-active'
+                        } transition-all cursor-pointer`}
                      >
-                        <span className="material-symbols-outlined !text-[13px]">
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                            {isScrollLocked ? t("icon_lock", "lock") : t("icon_lock_open", "lock_open")}
                         </span>
                         <span className="hidden sm:inline">{t("sync_scroll", "Sync Scroll")}</span>
@@ -95,23 +112,28 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
                   </div>
                )}
 
-               <div className="relative flex">
-                  <button
-                     type="button"
-                     onClick={() => setWordWrap(prev => !prev)}
-                     className={`h-7 px-2.5 rounded-xl text-[10px] font-bold flex items-center gap-1.5 transition-all cursor-pointer glass-surface border ${
-                        wordWrap
-                           ? 'sa-glass-pill-active text-[var(--accent)] border-[var(--accent)]/40'
-                           : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                     }`}
-                  >
-                     <span className="material-symbols-outlined !text-[13px]">
-                        {t("icon_wrap_text", "wrap_text")}
+               {isDirty !== undefined && (
+                  <div className={VAULT_CHIP_CLASS}>
+                     <span
+                        className={`material-symbols-outlined !text-[12px] ${
+                           problemsList.length > 0
+                              ? "text-[var(--danger)]"
+                              : isDirty
+                                 ? "text-[var(--warning)]"
+                                 : "text-[var(--success)]"
+                        }`}
+                     >
+                        {problemsList.length > 0
+                           ? t("icon_error", "error")
+                           : isDirty
+                              ? t("icon_edit_note", "edit_note")
+                              : t("icon_check_circle", "check_circle")}
                      </span>
-                     <span className="hidden sm:inline">{t("cw_wrap_lines", "Wrap Lines")}</span>
-                  </button>
-                  <HoverTooltip title={t("cw_wrap_lines", "Wrap Lines")} />
-               </div>
+                     <span className="hidden sm:inline">
+                        {isDirty ? t("unsaved_changes", "Modified") : t("status_synced", "Synced")}
+                     </span>
+                  </div>
+               )}
             </div>
          </div>
 

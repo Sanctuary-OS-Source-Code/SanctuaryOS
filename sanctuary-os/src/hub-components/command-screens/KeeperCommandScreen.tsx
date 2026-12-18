@@ -181,7 +181,7 @@ export function KeeperCommandScreen({
       supabaseAuth
         .from("sanctuary_games")
         .select(
-          "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only"
+          "id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage, spoke_schema_version"
         )
         .order("created_at", { ascending: false }),
       supabaseAuth
@@ -359,6 +359,8 @@ export function KeeperCommandScreen({
                 : "text-[var(--warning)]"
             }
             onClick={() => setHealthOpen(true)}
+            tooltipTitle={t("core_hub_latency", "Core Hub Health")}
+            tooltipSubtitle={`${t("status", "Status")}: ${stats.networkStatus} • ${stats.networkLatency}ms`}
           />
         )}
         <DashboardStatTile
@@ -367,6 +369,11 @@ export function KeeperCommandScreen({
           label={t("keepers_tab_partner_spokes", "Partner Spokes")}
           colorClass="theme-text-accent"
           onClick={() => setTab("active_games")}
+          tooltipTitle={t("keepers_tab_partner_spokes", "Partner Spokes")}
+          tooltipSubtitle={t(
+            "cmd_tile_partner_spokes_hover",
+            "Monitor federated Partner Spoke nodes, onboarding checklists, and health audits."
+          )}
         />
         <DashboardStatTile
           icon={t("icon_handshake", "handshake")}
@@ -374,6 +381,11 @@ export function KeeperCommandScreen({
           label={t("keepers_tab_partner_apps", "Partner Applications")}
           colorClass={stats.partnerApps > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
           onClick={() => setTab("partner_apps")}
+          tooltipTitle={t("keepers_tab_partner_apps", "Partner Applications")}
+          tooltipSubtitle={t(
+            "cmd_tile_partner_apps_hover",
+            "Review validated Partner Spoke dossiers and run external {Citizen} previews."
+          )}
         />
         <DashboardStatTile
           icon={t("icon_support_agent", "support_agent")}
@@ -381,6 +393,11 @@ export function KeeperCommandScreen({
           label={t("support_queue", "Support Queue")}
           colorClass={stats.supportTickets > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
           onClick={() => setTab("platform_support")}
+          tooltipTitle={t("support_queue", "Support Queue")}
+          tooltipSubtitle={t(
+            "cmd_tile_keeper_support_hover",
+            "Respond to platform inquiries, Wayfinder escalations, and statutory filings."
+          )}
         />
         <DashboardStatTile
           icon={t("icon_shield_lock", "shield_lock")}
@@ -388,6 +405,11 @@ export function KeeperCommandScreen({
           label={t("core_heuristics_tab", "Core Heuristics")}
           colorClass="theme-text-accent"
           onClick={() => setTab("heuristics")}
+          tooltipTitle={t("core_heuristics_tab", "Core Heuristics")}
+          tooltipSubtitle={t(
+            "cmd_tile_heuristics_hover",
+            "Manage global Bytecode Hound v4 malware signatures and baseline rules."
+          )}
         />
       </CommandScreenStats>
 
@@ -425,7 +447,7 @@ export function KeeperCommandScreen({
               onJump={() => setTab("legal_compliance")}
               jumpTooltip={`${t("keepers_tab_legal_compliance", "Legal & Compliance")} (${stats.dmcaActive || 0})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane={leadDmcaLane}
                 count={leadDmcaCount}
@@ -458,7 +480,7 @@ export function KeeperCommandScreen({
               jumpTooltip={`${t("keepers_tab_partner_spokes", "Partner Spokes")} (${stats.onlineGames}/${stats.totalGames})`}
             />
             {recentPartnerApps.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentPartnerApps.map((app: any) => (
                   <UniversalCard
                     key={app.id}
@@ -491,7 +513,7 @@ export function KeeperCommandScreen({
             )}
 
             {spokeNodes.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {spokeNodes.map((node: any) => (
                   <UniversalCard
                     key={node.id}
@@ -504,35 +526,39 @@ export function KeeperCommandScreen({
                     onClick={() => setSelectedSpokeNode(node)}
                     badges={
                       <>
-                        <span
-                          className={`${VAULT_CHIP_CLASS} ${
-                            node.is_active
-                              ? "!text-[var(--success)] !border-[color-mix(in_srgb,var(--success)_35%,transparent)]"
-                              : "!text-[var(--subtext)]"
-                          }`}
-                        >
-                          <span className="material-symbols-outlined !text-[12px]">
+                        <span className={VAULT_CHIP_CLASS}>
+                          <span
+                            className={`material-symbols-outlined !text-[12px] ${
+                              node.is_active ? "text-[var(--success)]" : "text-[var(--subtext)]"
+                            }`}
+                          >
                             {node.is_active
                               ? t("icon_check_circle", "check_circle")
                               : t("icon_cloud_off", "cloud_off")}
                           </span>
-                          <span>{node.is_active ? t("online", "Online") : t("offline", "Offline")}</span>
+                          <span
+                            className={
+                              node.is_active ? "text-[var(--success)]" : "text-[var(--subtext)]"
+                            }
+                          >
+                            {node.is_active ? t("online", "Online") : t("offline", "Offline")}
+                          </span>
                         </span>
                         {node.is_keepers_only && (
-                          <span className={`${VAULT_CHIP_CLASS} !text-[var(--warning)] !border-[color-mix(in_srgb,var(--warning)_35%,transparent)]`}>
-                            <span className="material-symbols-outlined !text-[12px]">
+                          <span className={VAULT_CHIP_CLASS}>
+                            <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
                               {t("icon_visibility_off", "visibility_off")}
                             </span>
-                            <span>{t("keepers_only_badge", "Keepers-Classified")}</span>
+                            <span className="text-[var(--warning)]">
+                              {t("keepers_only_badge", "Keepers-Classified")}
+                            </span>
                           </span>
                         )}
                       </>
                     }
                     footer={
                       <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1">
-                        {node.is_keepers_only
-                          ? t("configure_node", "Configure Test Node")
-                          : t("spoke_compliance_status", "Compliance & Status")}
+                        {t("wf_tab_spoke_control", "Spoke Control")}
                         <span className="material-symbols-outlined !text-[12px]">
                           {t("icon_arrow_forward", "arrow_forward")}
                         </span>
@@ -567,7 +593,7 @@ export function KeeperCommandScreen({
               jumpTooltip={`${t("support_queue", "Support Queue")} (${stats.supportTickets})`}
             />
             {recentSupport.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentSupport.map((tk: any) => (
                   <UniversalCard
                     key={tk.id}
@@ -624,7 +650,7 @@ export function KeeperCommandScreen({
               onJump={() => setTab("schemas")}
               jumpTooltip={t("default_master_schema_card", "Default Master Schema")}
             />
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <UniversalCard
                 layout="vertical"
                 icon={t("icon_data_object", "data_object")}

@@ -80,6 +80,7 @@ type DmcaTriageDecisionId =
   | "VALIDATE_TAKEDOWN"
   | "HOLD_VERIFY_AUTHORITY"
   | "ACCEPT_COUNTER_NOTICE"
+  | "RECORD_COURT_ACTION_FILED"
   | "RESTORE_MATERIAL"
   | "ESCALATE_REPORT_ACT_TIER7"
   | "REJECT_DEFECTIVE_ID"
@@ -92,12 +93,14 @@ const DECISION_TO_BACKEND_ACTION: Record<
   | "HOLD_VERIFY_AUTHORITY"
   | "REJECT_NOTICE"
   | "ACCEPT_COUNTER_NOTICE"
+  | "RECORD_COURT_ACTION_FILED"
   | "RESTORE_MATERIAL"
   | "ESCALATE_REPORT_ACT_TIER7"
 > = {
   VALIDATE_TAKEDOWN: "VALIDATE_TAKEDOWN",
   HOLD_VERIFY_AUTHORITY: "HOLD_VERIFY_AUTHORITY",
   ACCEPT_COUNTER_NOTICE: "ACCEPT_COUNTER_NOTICE",
+  RECORD_COURT_ACTION_FILED: "RECORD_COURT_ACTION_FILED",
   RESTORE_MATERIAL: "RESTORE_MATERIAL",
   ESCALATE_REPORT_ACT_TIER7: "ESCALATE_REPORT_ACT_TIER7",
   REJECT_DEFECTIVE_ID: "REJECT_NOTICE",
@@ -765,9 +768,17 @@ export function DmcaNoticeReviewSidePanel({
   const [recordingInfractionOnly, setRecordingInfractionOnly] = useState(false);
   const [resolvingInfractionId, setResolvingInfractionId] = useState<string | null>(null);
   const [showSealedLegalPii, setShowSealedLegalPii] = useState(false);
+  const [unsealedContact, setUnsealedContact] = useState<Record<string, any> | null>(null);
+  const [isUnsealingContact, setIsUnsealingContact] = useState(false);
+  const [offlinePrivKeyJwk, setOfflinePrivKeyJwk] = useState("");
+  const [showOfflineKeyPrompt, setShowOfflineKeyPrompt] = useState(false);
   const [isNotifyingMason, setIsNotifyingMason] = useState(false);
 
   const presetNotesByDecision: Partial<Record<DmcaTriageDecisionId, string>> = {
+    RECORD_COURT_ACTION_FILED: t(
+      "dmca_preset_court_action_note",
+      "Frozen under 17 U.S.C. § 512(g)(2)(C): Original claimant provided written notice that a federal court action has been filed to restrain the subscriber — automatic 10–14 business day restoration cancelled."
+    ),
     REJECT_DEFECTIVE_ID: t(
       "dmca_preset_defective_id_note",
       "Rejected under 17 U.S.C. § 512(c)(3)(A): Notice uses an alias/incomplete identity, missing physical street address, or omits exact target UUID/hash/{Blueprint} identifiers."
@@ -803,6 +814,9 @@ export function DmcaNoticeReviewSidePanel({
     setDossierTarget(null);
     setDirectiveNote("");
     setShowSealedLegalPii(false);
+    setUnsealedContact(null);
+    setOfflinePrivKeyJwk("");
+    setShowOfflineKeyPrompt(false);
     const nextTimer = getNoticeActiveTimerInfo(notice, t);
     setAlsoRecordInfraction(Boolean(nextTimer.isOverdue));
     setInfractionSeverity(nextTimer.isOverdue ? "strike" : "warning");
@@ -928,7 +942,12 @@ export function DmcaNoticeReviewSidePanel({
                         "dmca_triage_counter_toast",
                         "Counter-notice accepted — 10–14 business day statutory clock started."
                       )
-                    : backendAction === "ESCALATE_REPORT_ACT_TIER7"
+                    : backendAction === "RECORD_COURT_ACTION_FILED"
+                      ? t(
+                          "dmca_triage_court_action_toast",
+                          "Court action recorded under § 512(g)(2)(C) — automatic restoration frozen."
+                        )
+                      : backendAction === "ESCALATE_REPORT_ACT_TIER7"
                       ? t(
                           "dmca_triage_report_act_t7_toast",
                           "Escalated to Tier 7 REPORT Act Vault — 1-year forensic preservation sealed and uploader tip-offs suppressed."
@@ -1122,6 +1141,75 @@ export function DmcaNoticeReviewSidePanel({
     }
   };
 
+  const activeDecryptedContact = unsealedContact || notice?.decrypted_contact || null;
+
+  const handleToggleAuditedUnseal = async () => {
+    if (!notice || !isKeepersView || isUnsealingContact) return;
+    if (showSealedLegalPii) {
+      setShowSealedLegalPii(false);
+      setUnsealedContact(null);
+      setOfflinePrivKeyJwk("");
+      setShowOfflineKeyPrompt(false);
+      return;
+    }
+    if (notice.decrypted_contact?.email || notice.decrypted_contact?.full_legal_name) {
+      setUnsealedContact(notice.decrypted_contact);
+      setShowSealedLegalPii(true);
+      return;
+    }
+    if (notice.metadata?.offline_public_key_sealed && !offlinePrivKeyJwk.trim()) {
+      setShowOfflineKeyPrompt(true);
+      return;
+    }
+    setIsUnsealingContact(true);
+    try {
+      const token = useStore.getState().session?.access_token || "";
+      const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: {
+          action: "execute_dmca_triage_action",
+          payload: {
+            notice_id: notice.id,
+            triage_action: "UNSEAL_LEGAL_CONTACT",
+            resolution_notes:
+              resolutionNotes.trim() ||
+              "Audited Keepers Core statutory legal service unseal",
+            caller_context: "keepers_core",
+            ...(offlinePrivKeyJwk.trim()
+              ? { offline_private_key_jwk: offlinePrivKeyJwk.trim() }
+              : {}),
+          },
+        },
+      });
+      if (data?.requires_offline_private_key) {
+        setShowOfflineKeyPrompt(true);
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              "dmca_offline_privkey_required_toast",
+              "Offline P-256 Private Key JWK required to unseal this asymmetric statutory envelope."
+            ),
+            "warning"
+          );
+        return;
+      }
+      if (error || data?.error || !data?.decrypted_contact) {
+        throw new Error(
+          error?.message || data?.error || "Failed to unseal statutory contact envelope"
+        );
+      }
+      setUnsealedContact(data.decrypted_contact);
+      setShowSealedLegalPii(true);
+      setShowOfflineKeyPrompt(false);
+      setOfflinePrivKeyJwk("");
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setIsUnsealingContact(false);
+    }
+  };
+
   return (
     <>
       <SidePanel
@@ -1272,35 +1360,72 @@ export function DmcaNoticeReviewSidePanel({
               icon={t("icon_shield_lock", "shield_lock")}
               headerAction={
                 isKeepersView &&
-                Boolean(
-                  notice.decrypted_contact?.email ||
-                    notice.decrypted_contact?.full_legal_name
-                ) ? (
+                String(notice.sealed_legal_contact || "") !==
+                  "shredded:victim-pii-purged-post-resolution" ? (
                   <ActionButton
                     variant="glass"
                     icon={
-                      showSealedLegalPii
-                        ? t("icon_lock", "lock")
-                        : t("icon_lock_open", "lock_open")
+                      isUnsealingContact
+                        ? t("icon_sync", "sync")
+                        : showSealedLegalPii
+                          ? t("icon_lock", "lock")
+                          : t("icon_lock_open", "lock_open")
                     }
-                    onClick={() => setShowSealedLegalPii((prev) => !prev)}
+                    disabled={isUnsealingContact}
+                    onClick={handleToggleAuditedUnseal}
                     className="!h-8 !px-3 !text-[10px]"
                   >
-                    {showSealedLegalPii
-                      ? t("dmca_reseal_contact_btn", "Re-Seal Contact PII")
-                      : t(
-                          "dmca_unseal_contact_btn",
-                          "Unseal Contact (Legal Service Only)"
-                        )}
+                    {isUnsealingContact
+                      ? t("loading", "Loading...")
+                      : showSealedLegalPii
+                        ? t("dmca_reseal_contact_btn", "Re-Seal Contact PII")
+                        : t(
+                            "dmca_unseal_contact_btn",
+                            "Unseal Contact (Legal Service Only)"
+                          )}
                   </ActionButton>
                 ) : undefined
               }
             >
+              {isKeepersView && showOfflineKeyPrompt && !showSealedLegalPii && (
+                <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col gap-2.5 no-text-case">
+                  <UniversalTextArea
+                    label={t(
+                      "dmca_offline_privkey_jwk_label",
+                      "Offline Statutory P-256 Private Key (JWK)"
+                    )}
+                    value={offlinePrivKeyJwk}
+                    onChange={setOfflinePrivKeyJwk}
+                    rows={3}
+                    placeholder='{"kty":"EC","crv":"P-256","d":"..."}'
+                    className="font-mono text-xs"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <ActionButton
+                      variant="glass"
+                      label={t("cancel", "Cancel")}
+                      onClick={() => {
+                        setShowOfflineKeyPrompt(false);
+                        setOfflinePrivKeyJwk("");
+                      }}
+                    />
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_lock_open", "lock_open")}
+                      disabled={!offlinePrivKeyJwk.trim() || isUnsealingContact}
+                      label={t("dmca_decrypt_envelope_btn", "Unseal Envelope")}
+                      onClick={handleToggleAuditedUnseal}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
                 <StatBox
                   label={t("dmca_claimant_entity_label", "Claimant Representation")}
                   value={
-                    notice.decrypted_contact?.company_or_agent ||
+                    activeDecryptedContact?.company_or_agent ||
+                    notice.metadata?.claimant_company_or_agent ||
                     t("dmca_individual_sealed_label", "Individual Rights Holder (Sealed)")
                   }
                   icon={t("icon_domain", "domain")}
@@ -1333,7 +1458,7 @@ export function DmcaNoticeReviewSidePanel({
                       {t("dmca_legal_name_label", "Full Legal Name")}
                     </span>
                     <div className="font-bold text-[var(--text)] mt-0.5 no-text-case">
-                      {notice.decrypted_contact?.full_legal_name ||
+                      {activeDecryptedContact?.full_legal_name ||
                         notice.claimant_name_masked ||
                         t("none", "None")}
                     </div>
@@ -1343,28 +1468,28 @@ export function DmcaNoticeReviewSidePanel({
                       {t("dmca_email_short_label", "Email Address")}
                     </span>
                     <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5 break-all">
-                      {notice.decrypted_contact?.email ||
+                      {activeDecryptedContact?.email ||
                         notice.reply_email_masked ||
                         t("none", "None")}
                     </div>
                   </div>
-                  {notice.decrypted_contact?.phone && (
+                  {activeDecryptedContact?.phone && (
                     <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
                       <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
                         {t("dmca_phone_label", "Phone Number")}
                       </span>
                       <div className="font-mono font-bold text-[var(--text)] no-text-case mt-0.5">
-                        {notice.decrypted_contact.phone}
+                        {activeDecryptedContact.phone}
                       </div>
                     </div>
                   )}
-                  {notice.decrypted_contact?.physical_address && (
+                  {activeDecryptedContact?.physical_address && (
                     <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_24%,transparent)]">
                       <span className="text-[10px] font-black uppercase text-[var(--subtext)]">
                         {t("dmca_physical_address_label", "Mailing Address")}
                       </span>
                       <div className="font-medium text-[var(--text)] whitespace-pre-wrap mt-0.5 no-text-case">
-                        {notice.decrypted_contact.physical_address}
+                        {activeDecryptedContact.physical_address}
                       </div>
                     </div>
                   )}
@@ -2127,6 +2252,13 @@ export function DmcaNoticeReviewSidePanel({
                                 "Start 10–14d Counter Window"
                               ),
                             },
+                            {
+                              id: "RECORD_COURT_ACTION_FILED",
+                              label: t(
+                                "dmca_btn_record_court_action",
+                                "Freeze Restoration — § 512(g)(2)(C) Court Action Filed"
+                              ),
+                            },
                           ]
                         : []),
                       {
@@ -2405,7 +2537,7 @@ export default function DmcaOversightQueueSection({
                 "Tier 7 Lockdown • 18 U.S.C. § 2258A(h) Encrypted Forensic & Commingled Records • Zero Tip-Off"
               )}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {filteredReportActRecords.map((rec) => (
                 <ReportActPreservationCard
                   key={rec.id}
@@ -2437,7 +2569,7 @@ export default function DmcaOversightQueueSection({
               onJump={() => setAllDrawerLane("urgent")}
               jumpTooltip={`${t("dmca_open_all_urgent", "View All Urgent")} (${lanes.urgent.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane="urgent"
                 count={lanes.urgent.length}
@@ -2485,7 +2617,7 @@ export default function DmcaOversightQueueSection({
               onJump={() => setAllDrawerLane("pending")}
               jumpTooltip={`${t("dmca_open_all_pending", "View All Pending")} (${lanes.pending.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane="pending"
                 count={lanes.pending.length}
@@ -2519,7 +2651,7 @@ export default function DmcaOversightQueueSection({
               onJump={() => setAllDrawerLane("settled")}
               jumpTooltip={`${t("dmca_open_all_settled", "View Settled Archive")} (${lanes.settled.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane="settled"
                 count={lanes.settled.length}

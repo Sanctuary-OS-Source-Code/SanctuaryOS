@@ -754,10 +754,12 @@ pub async fn backup_universe(
                 for target in &time_capsule.world_state_targets {
                     let resolved = crate::game_logic::expand_env_vars(&target.path);
                     let trimmed = resolved.trim();
-                    if trimmed.is_empty() || trimmed == "." {
+                    if trimmed.is_empty() || trimmed == "." || trimmed == "*" {
                         targets.push((target.name.clone(), game_docs_path.clone()));
                     } else {
-                        targets.push((target.name.clone(), game_docs_path.join(trimmed)));
+                        let resolved_target =
+                            crate::utils::resolve_case_insensitive_path(&game_docs_path, trimmed);
+                        targets.push((target.name.clone(), resolved_target));
                     }
                 }
             }
@@ -768,10 +770,51 @@ pub async fn backup_universe(
             );
         }
 
-        let mut files_to_backup = Vec::new();
+        let engine_root_for_bounds =
+            crate::game_logic::resolve_game_engine_root(&config.live_path, &game_schema);
+        let boundaries = LaneBoundaryRules::compute(
+            false,
+            &game_docs_path,
+            &engine_root_for_bounds,
+            &game_docs_path,
+            &config,
+            &game_schema,
+        );
+
+        let mut raw_files = Vec::new();
         for (_name, path) in targets {
             if path.exists() {
-                files_to_backup.extend(get_all_files(&path));
+                raw_files.extend(get_all_files(&path));
+            }
+        }
+
+        let mut seen_rel = std::collections::HashSet::new();
+        let mut source_substitutions: std::collections::HashMap<String, PathBuf> =
+            std::collections::HashMap::new();
+        let mut files_to_backup = Vec::new();
+        for fp in raw_files {
+            if let Ok(rel) = fp.strip_prefix(&game_docs_path) {
+                let rel_norm = rel.to_string_lossy().replace('\\', "/");
+                let rel_low = rel_norm.trim_matches('/').to_lowercase();
+                if boundaries.should_exclude_file(&fp, &rel_low) {
+                    continue;
+                }
+                if boundaries.deployed_rel_set.contains(&rel_low)
+                    || boundaries.is_symlink_into_vault(&fp)
+                {
+                    if let Some(Some(clean_bak)) = boundaries.routed_rel_to_backup.get(&rel_low) {
+                        if clean_bak.is_file() && seen_rel.insert(rel_low.clone()) {
+                            source_substitutions.insert(rel_low, clean_bak.clone());
+                            files_to_backup.push(fp);
+                        }
+                    }
+                    continue;
+                }
+                if seen_rel.insert(rel_low) {
+                    files_to_backup.push(fp);
+                }
+            } else if !boundaries.is_symlink_into_vault(&fp) {
+                files_to_backup.push(fp);
             }
         }
 
@@ -801,6 +844,8 @@ pub async fn backup_universe(
                 &backup_path,
                 &previous_backup,
                 "Sealing World State...",
+                false,
+                &source_substitutions,
             );
 
         crate::utils::write_snapshot_meta_file(
@@ -909,28 +954,166 @@ pub async fn backup_engine_full(
         let _ = std::fs::create_dir_all(&backup_path);
         crate::utils::clean_stray_snapshot_meta_files(&base_path);
 
-        let mut targets = Vec::new();
+        let mut targets: Vec<(String, PathBuf)> = Vec::new();
+        let mut covers_entire_engine_root = false;
         if let Some(schema) = &game_schema {
             if let Some(time_capsule) = &schema.time_capsule {
                 for target in &time_capsule.engine_state_targets {
                     let resolved = crate::game_logic::expand_env_vars(&target.path);
-                    targets.push((target.name.clone(), base_path.join(&resolved)));
+                    let trimmed = resolved.trim();
+                    if trimmed.is_empty() || trimmed == "." || trimmed == "*" {
+                        covers_entire_engine_root = true;
+                        targets.push((target.name.clone(), base_path.clone()));
+                    } else {
+                        let resolved_target =
+                            crate::utils::resolve_case_insensitive_path(&base_path, trimmed);
+                        targets.push((target.name.clone(), resolved_target));
+                    }
                 }
             }
         }
+
+        if targets.is_empty() {
+            targets.push(("Engine Root".to_string(), base_path.clone()));
+        } else if !covers_entire_engine_root {
+            // Also include schema-declared DLC pack directories (`dlc_folder_prefixes` / `dlc_subdirs` / `dlc_catalog`)
+            // and root-level build/version files so expansion binary patches are never missed.
+            if let Some(schema) = &game_schema {
+                let dlc_prefixes: Vec<String> = schema
+                    .dlc_folder_prefixes
+                    .as_ref()
+                    .map(|list| {
+                        list.iter()
+                            .map(|p| p.trim().to_lowercase())
+                            .filter(|p| !p.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let dlc_catalog_keys: std::collections::HashSet<String> = schema
+                    .dlc_catalog
+                    .as_ref()
+                    .map(|m| m.keys().map(|k| k.trim().to_lowercase()).collect())
+                    .unwrap_or_default();
+
+                let mut scan_roots = vec![base_path.clone()];
+                if let Some(ref dlc_subs) = schema.dlc_subdirs {
+                    for sub in dlc_subs {
+                        let clean = sub.trim();
+                        if !clean.is_empty() && clean != "." {
+                            let sub_p =
+                                crate::utils::resolve_case_insensitive_path(&base_path, clean);
+                            if sub_p.is_dir() && !scan_roots.contains(&sub_p) {
+                                scan_roots.push(sub_p);
+                            }
+                        }
+                    }
+                }
+
+                for s_root in scan_roots {
+                    if let Ok(entries) = std::fs::read_dir(&s_root) {
+                        for e in entries.flatten() {
+                            let p = e.path();
+                            let fname = e.file_name().to_string_lossy().to_string();
+                            if fname.starts_with('.') {
+                                continue;
+                            }
+                            let fname_low = fname.to_lowercase();
+                            if p.is_file() && s_root == base_path {
+                                targets.push((fname, p));
+                            } else if p.is_dir() {
+                                let matches_dlc = dlc_catalog_keys.contains(&fname_low)
+                                    || dlc_prefixes.iter().any(|pref| {
+                                        fname_low.starts_with(pref)
+                                            && fname_low[pref.len()..]
+                                                .chars()
+                                                .next()
+                                                .map_or(false, |c| c.is_ascii_digit())
+                                    });
+                                if matches_dlc {
+                                    targets.push((fname, p));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ref ver_ext) = schema.version_extraction {
+                    let rel_v = ver_ext.relative_path.trim();
+                    if !rel_v.is_empty() && !rel_v.contains("..") {
+                        let vp = crate::utils::resolve_case_insensitive_path(&base_path, rel_v);
+                        if vp.is_file() {
+                            targets.push(("Version Descriptor".to_string(), vp));
+                        }
+                    }
+                }
+            }
+        }
+
+        let docs_root_for_bounds =
+            crate::utils::resolve_effective_docs_path(&config, &game_schema);
+        let boundaries = LaneBoundaryRules::compute(
+            true,
+            &base_path,
+            &base_path,
+            Path::new(&docs_root_for_bounds),
+            &config,
+            &game_schema,
+        );
 
         let _ = app.emit(
             "backup-progress",
             serde_json::json!({
                 "current": 0,
                 "total": 100,
-                "action": "Scanning Engine Core..."
+                "action": "Sealing Engine Core CoW Snapshot..."
             }),
         );
-        let mut files_to_backup = Vec::new();
+        let mut raw_files = Vec::new();
         for (_name, path) in targets {
             if path.exists() {
-                files_to_backup.extend(get_all_files(&path));
+                raw_files.extend(get_all_files(&path));
+            }
+        }
+
+        let mut seen_rel = std::collections::HashSet::new();
+        let mut source_substitutions: std::collections::HashMap<String, PathBuf> =
+            std::collections::HashMap::new();
+        let mut files_to_backup = Vec::new();
+
+        for fp in raw_files {
+            if let Ok(rel) = fp.strip_prefix(&base_path) {
+                let rel_norm = rel.to_string_lossy().replace('\\', "/");
+                let rel_low = rel_norm.trim_matches('/').to_lowercase();
+                if boundaries.should_exclude_file(&fp, &rel_low) {
+                    continue;
+                }
+                if boundaries.deployed_rel_set.contains(&rel_low)
+                    || boundaries.is_symlink_into_vault(&fp)
+                {
+                    if let Some(Some(clean_bak)) = boundaries.routed_rel_to_backup.get(&rel_low) {
+                        if clean_bak.is_file() && seen_rel.insert(rel_low.clone()) {
+                            source_substitutions.insert(rel_low, clean_bak.clone());
+                            files_to_backup.push(fp);
+                        }
+                    }
+                    continue;
+                }
+                if seen_rel.insert(rel_low) {
+                    files_to_backup.push(fp);
+                }
+            }
+        }
+
+        // Also re-inject any vanilla engine files currently replaced by a symlinked install_route
+        for (rel_low, bak_opt) in &boundaries.routed_rel_to_backup {
+            if let Some(clean_bak) = bak_opt {
+                if clean_bak.is_file()
+                    && !boundaries.should_exclude_file(&base_path.join(rel_low), rel_low)
+                    && seen_rel.insert(rel_low.clone())
+                {
+                    source_substitutions.insert(rel_low.clone(), clean_bak.clone());
+                    files_to_backup.push(base_path.join(rel_low));
+                }
             }
         }
 
@@ -948,7 +1131,7 @@ pub async fn backup_engine_full(
                 "total": 100,
                 "files_done": 0,
                 "files_total": total,
-                "action": "Sealing Engine Core..."
+                "action": "Sealing Engine Core CoW Snapshot..."
             }),
         );
 
@@ -959,7 +1142,9 @@ pub async fn backup_engine_full(
                 &base_path,
                 &backup_path,
                 &previous_backup,
-                "Sealing Engine Core...",
+                "Sealing Engine Core CoW Snapshot...",
+                false,
+                &source_substitutions,
             );
 
         crate::utils::write_snapshot_meta_file(

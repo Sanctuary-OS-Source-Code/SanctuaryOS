@@ -113,7 +113,12 @@ export default function WayfinderSupportSidePanel({
                 if (!fullPath.endsWith('\\') && !fullPath.endsWith('/')) fullPath += '/';
                 fullPath += source.file_pattern;
 
-                const text = await readTextFile(fullPath);
+                let text = "";
+                try {
+                  text = await invoke<string>("read_workspace_telemetry_log", { path: fullPath });
+                } catch {
+                  text = await readTextFile(fullPath);
+                }
                 if (text) {
                    finalLogs += `\n--- TELEMETRY: ${source.label} ---\n` + scrubLogUserData(text).substring(0, 20000) + "\n";
                 }

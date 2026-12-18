@@ -295,6 +295,10 @@ pub struct EdgeChannelPointer {
     pub version: String,
     pub download_url: String,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
     #[serde(default)]
     pub game_version: String,
     #[serde(default)]
@@ -308,6 +312,14 @@ pub struct EdgeManifestSignature {
     pub public_key_b64: String,
     pub signature_b64: String,
     pub signed_payload_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_manifest_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_signature_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -334,6 +346,30 @@ pub struct EdgePayloadMeta {
     pub download_url: String,
     pub sha256: String,
     pub archive_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct EdgeProvenanceEnvelope {
+    pub schema_version: String,
+    pub artifact_id: String,
+    pub artifact_name: String,
+    pub mason_id: String,
+    pub version: String,
+    pub channel: String,
+    pub primary_dna_sha256: String,
+    pub modules: Vec<EdgeModuleEntry>,
+    pub previous_hashes: Vec<String>,
+    pub signer_pubkey_b64: String,
+    pub key_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_signature_sha256: Option<String>,
+    pub provenance_signature_b64: String,
+    pub signed_at: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -653,6 +689,12 @@ pub(crate) fn resolve_effective_manifest_for_channel(
         }
         if !ptr.download_url.trim().is_empty() {
             effective.payload.download_url = ptr.download_url.clone();
+        }
+        if ptr.archive_sha256.is_some() {
+            effective.payload.archive_sha256 = ptr.archive_sha256.clone();
+        }
+        if !ptr.mirrors.is_empty() {
+            effective.payload.mirrors = ptr.mirrors.clone();
         }
         if !ptr.sha256.trim().is_empty() {
             effective.payload.sha256 = ptr.sha256.clone();

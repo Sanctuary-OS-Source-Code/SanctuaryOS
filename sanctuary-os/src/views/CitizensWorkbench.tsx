@@ -10,8 +10,9 @@ import VersionTimeline from "../shared-components/VersionTimeline";
 import { invoke } from '@tauri-apps/api/core';
 import { supabaseServices } from '../lib/supabase-services';
 import { joinLocalPath } from '../utils/localTemplateInspector';
-import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSidebar, CommandScreenQuickLink, DashboardStatTile, CommandScreenSectionHeading, StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
+import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSidebar, CommandScreenQuickLink, CommandScreenMetricTile, DashboardStatTile, CommandScreenSectionHeading, StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
 import { UniversalCard } from '../components/universal/UniversalCard';
+import { LiquidGlassAlertCard } from '../components/patch-readiness/LiquidGlassReadinessWidgets';
 
 import { useWorkbenchFiles } from '../workbench/hooks/useWorkbenchFiles';
 import { useWorkbenchEditor } from '../workbench/hooks/useWorkbenchEditor';
@@ -28,7 +29,6 @@ export default function CitizensWorkbench({ onOpenMasonProfile }: { onOpenMasonP
    const unsavedEdits = useStore(state => state.cwUnsavedEdits);
 
    const [mainSearchQuery, setMainSearchQuery] = useState("");
-   const [feedFilter] = useState<"ALL" | "CONFIGS" | "TEMPLATES">("ALL");
    const [gridFilter, setGridFilter] = useState<"ALL" | "UNSAVED">("ALL");
 
    const selectedFile = useStore(state => state.cwSelectedFile);
@@ -177,121 +177,239 @@ export default function CitizensWorkbench({ onOpenMasonProfile }: { onOpenMasonP
          </div>
 
          <div className="flex flex-col w-full animate-in slide-in-from-top-4 duration-500 flex-1 min-h-[400px]">
-            {mainTab === "COMMAND" && (
+            {mainTab === "COMMAND" && (() => {
+               const totalUnsaved = unsavedConfigsCount + unsavedTemplatesCount;
+               const configFiles = fileState.files.filter((f: any) => !isSanctuaryTemplateFile(f));
+               const templateFiles = fileState.files.filter((f: any) => isSanctuaryTemplateFile(f));
+               const communityTemplateCount = Array.isArray(fileState.availableTemplates)
+                  ? fileState.availableTemplates.filter((tmpl: any) => Boolean(tmpl?.isCommunity)).length
+                  : 0;
+
+               const renderOverviewWorkbenchCard = (file: any) => {
+                  const isTmpl = isSanctuaryTemplateFile(file);
+                  const isSanctuaryTmplName = isSanctuaryTemplateFileName(file.name);
+                  const dotIndex = file.name.lastIndexOf('.');
+                  const baseTitle = isSanctuaryTmplName
+                     ? file.name.slice(0, -'.sanctuary.template.json'.length)
+                     : (dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name);
+                  const extLabel = isSanctuaryTmplName
+                     ? '.sanctuary.template.json'
+                     : (dotIndex > 0 ? file.name.substring(dotIndex) : (isTmpl ? t("schema_json", ".json") : t("schema_system", ".cfg")));
+                  const hasUnsaved = Boolean(unsavedEdits && unsavedEdits[file.path] !== undefined);
+
+                  return (
+                     <UniversalCard
+                        key={file.path}
+                        layout="vertical"
+                        onClick={() => fileState.openFile(file)}
+                        icon={isTmpl ? t("icon_data_object", "data_object") : t("icon_settings", "settings")}
+                        title={baseTitle}
+                        subtitle={isTmpl ? t("ql_templates", "Templates") : t("configs", "Configs")}
+                        imageOverlay={
+                           <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                              <div className={VAULT_CHIP_CLASS}>
+                                 <span className={`material-symbols-outlined !text-[12px] ${hasUnsaved ? "text-[var(--warning)]" : "text-[var(--accent)]"}`}>
+                                    {hasUnsaved ? t("icon_edit_note", "edit_note") : isTmpl ? t("icon_data_object", "data_object") : t("icon_settings", "settings")}
+                                 </span>
+                                 <span>
+                                    {hasUnsaved
+                                       ? t("unsaved", "Unsaved")
+                                       : isTmpl
+                                          ? t("ql_templates", "Templates")
+                                          : t("configs", "Configs")}
+                                 </span>
+                              </div>
+                           </div>
+                        }
+                        badges={
+                           <div className={VAULT_CHIP_CLASS}>
+                              <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                                 {isTmpl ? t("icon_data_object", "data_object") : t("icon_description", "description")}
+                              </span>
+                              <span className="text-[var(--subtext)]">{extLabel}</span>
+                           </div>
+                        }
+                        footer={
+                           <div className="flex gap-2 items-center justify-between w-full">
+                              <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 uppercase tracking-wider truncate pr-2">
+                                 {extLabel}
+                              </span>
+                              <span className="text-[10px] font-black text-[var(--subtext)] group-hover/card:text-[var(--accent)] uppercase tracking-wider transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                                 <span>{t("btn_inspect_short", "Inspect")}</span>
+                                 <span className="material-symbols-outlined !text-[14px] leading-none">
+                                    {t("icon_arrow_forward", "arrow_forward")}
+                                 </span>
+                              </span>
+                           </div>
+                        }
+                     />
+                  );
+               };
+
+               return (
                <CommandScreenLayout>
                   <CommandScreenBody>
                      <CommandScreenMain>
+                        {totalUnsaved > 0 && (
+                           <div className="flex flex-col gap-4">
+                              <CommandScreenSectionHeading
+                                 title={t("needs_attention", "Needs Attention")}
+                                 subtitle={t("unsaved_desc", "Files with unsaved edits will appear here.")}
+                                 icon={t("icon_warning_amber", "warning_amber")}
+                                 iconColorClass="text-[var(--warning)]"
+                              />
+                              <div className="sa-card-grid">
+                                 {unsavedConfigsCount > 0 && (
+                                    <LiquidGlassAlertCard
+                                       icon={t("icon_edit_document", "edit_document")}
+                                       accentVar="var(--warning)"
+                                       iconColorClass="text-[var(--warning)]"
+                                       badgeIcon={t("icon_settings", "settings")}
+                                       badgeLabel={`${unsavedConfigsCount}`}
+                                       overline={t("configs", "Configs")}
+                                       title={t("unsaved_configs", "Unsaved Configs")}
+                                       description={t("workbench_unsaved_configs_desc", "Pending configuration changes have not yet been written to disk.")}
+                                       actionIcon={t("icon_visibility", "visibility")}
+                                       actionLabel={t("configs", "Configs")}
+                                       onAction={() => { setMainTab("CONFIGS" as any); setGridFilter("UNSAVED"); }}
+                                    />
+                                 )}
+                                 {unsavedTemplatesCount > 0 && (
+                                    <LiquidGlassAlertCard
+                                       icon={t("icon_edit_note", "edit_note")}
+                                       accentVar="var(--warning)"
+                                       iconColorClass="text-[var(--warning)]"
+                                       badgeIcon={t("icon_data_object", "data_object")}
+                                       badgeLabel={`${unsavedTemplatesCount}`}
+                                       overline={t("ql_templates", "Templates")}
+                                       title={t("unsaved_templates", "Unsaved Templates")}
+                                       description={t("workbench_unsaved_templates_desc", "Draft template schema edits are staged in memory awaiting save.")}
+                                       actionIcon={t("icon_visibility", "visibility")}
+                                       actionLabel={t("ql_templates", "Templates")}
+                                       onAction={() => { setMainTab("TEMPLATES" as any); setGridFilter("UNSAVED"); }}
+                                    />
+                                 )}
+                              </div>
+                           </div>
+                        )}
+
                         <div className="flex flex-col gap-4">
                            <CommandScreenSectionHeading
-                              title={t("recent_activity", "Recent Activity")}
-                              icon={t("icon_history", "history")}
+                              title={t("configs", "Configs")}
+                              subtitle={t("workbench_subtitle", "Community-powered configuration editor")}
+                              icon={t("icon_settings", "settings")}
+                              onJump={() => setMainTab("CONFIGS" as any)}
                            />
+                           {configFiles.length > 0 ? (
+                              <div className="sa-card-grid">
+                                 {configFiles.slice(0, 3).map(renderOverviewWorkbenchCard)}
+                              </div>
+                           ) : (
+                              <EmptyState
+                                 icon={t("icon_settings", "settings")}
+                                 title={t("no_recent_activity", "No Recent Activity")}
+                                 minHeightClass="min-h-[160px]"
+                              />
+                           )}
+                        </div>
 
-                           {(() => {
-                              const recentActivityFiles = fileState.files.filter((f: any) => {
-                                 const isTmpl = isSanctuaryTemplateFile(f);
-                                 if (feedFilter === "CONFIGS" && isTmpl) return false;
-                                 if (feedFilter === "TEMPLATES" && !isTmpl) return false;
-                                 return unsavedEdits && unsavedEdits[f.path] !== undefined;
-                              });
-
-                              if (recentActivityFiles.length === 0) {
-                                 return (
-                                    <EmptyState
-                                       icon={t("icon_history", "history")}
-                                       title={t("no_recent_activity", "No Recent Activity")}
-                                       subtitle={t("unsaved_desc", "Files with unsaved edits will appear here.")}
-                                       minHeightClass="min-h-[260px]"
-                                    />
-                                 );
-                              }
-
-                              return (
-                                 <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
-                                    {recentActivityFiles.map((file: any) => {
-                                       const isTmpl = isSanctuaryTemplateFile(file);
-                                       const isSanctuaryTmplName = isSanctuaryTemplateFileName(file.name);
-                                       const dotIndex = file.name.lastIndexOf('.');
-                                       const baseTitle = isSanctuaryTmplName
-                                          ? file.name.slice(0, -'.sanctuary.template.json'.length)
-                                          : (dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name);
-                                       const extLabel = isSanctuaryTmplName
-                                          ? '.sanctuary.template.json'
-                                          : (dotIndex > 0 ? file.name.substring(dotIndex) : (isTmpl ? t("schema_json", ".json") : t("schema_system", ".cfg")));
-                                       return (
-                                          <UniversalCard
-                                             key={file.path}
-                                             layout="vertical"
-                                             onClick={() => fileState.openFile(file)}
-                                             icon={isTmpl ? t("icon_data_object", "data_object") : t("icon_settings", "settings")}
-                                             title={baseTitle}
-                                             subtitle={isTmpl ? t("ql_templates", "Templates") : t("configs", "Configs")}
-                                             imageOverlay={
-                                                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                                                   <div className={VAULT_CHIP_CLASS}>
-                                                      <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                                                         {t("icon_edit_note", "edit_note")}
-                                                      </span>
-                                                      <span>{t("unsaved", "Unsaved")}</span>
-                                                   </div>
-                                                </div>
-                                             }
-                                             badges={
-                                                <div className={VAULT_CHIP_CLASS}>
-                                                   <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                                                      {isTmpl ? t("icon_data_object", "data_object") : t("icon_description", "description")}
-                                                   </span>
-                                                   <span className="text-[var(--subtext)]">{extLabel}</span>
-                                                </div>
-                                             }
-                                             footer={
-                                                <div className="flex gap-2 items-center justify-between group">
-                                                   <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
-                                                      {extLabel}
-                                                   </span>
-                                                   <button
-                                                      type="button"
-                                                      className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0"
-                                                   >
-                                                      {t("edit", "Edit")} <span className="text-base leading-none">&rarr;</span>
-                                                   </button>
-                                                </div>
-                                             }
-                                          />
-                                       );
-                                    })}
-                                 </div>
-                              );
-                           })()}
+                        <div className="flex flex-col gap-4">
+                           <CommandScreenSectionHeading
+                              title={t("ql_templates", "Templates")}
+                              subtitle={t("ql_templates_desc", "Manage Metadata Formats")}
+                              icon={t("icon_data_object", "data_object")}
+                              onJump={() => setMainTab("TEMPLATES" as any)}
+                           />
+                           {templateFiles.length > 0 ? (
+                              <div className="sa-card-grid">
+                                 {templateFiles.slice(0, 3).map(renderOverviewWorkbenchCard)}
+                              </div>
+                           ) : (
+                              <EmptyState
+                                 icon={t("icon_data_object", "data_object")}
+                                 title={t("ql_templates", "Templates")}
+                                 subtitle={t("ql_templates_desc", "Manage Metadata Formats")}
+                                 minHeightClass="min-h-[160px]"
+                              />
+                           )}
                         </div>
                      </CommandScreenMain>
 
-                     <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_bolt", "bolt")}>
+                     <CommandScreenSidebar
+                        title={t("quick_actions", "Quick Actions")}
+                        icon={t("icon_bolt", "bolt")}
+                        metrics={
+                           <>
+                              <CommandScreenMetricTile
+                                 icon={t("icon_folder_open", "folder_open")}
+                                 value={fileState.files.length}
+                                 label={t("workbench_filter_all", "All Files")}
+                                 valueColorClass="theme-text-accent"
+                                 onClick={() => setMainTab("CONFIGS" as any)}
+                              />
+                              <CommandScreenMetricTile
+                                 icon={t("icon_settings", "settings")}
+                                 value={configsCount}
+                                 label={t("configs", "Configs")}
+                                 valueColorClass="theme-text-accent"
+                                 onClick={() => setMainTab("CONFIGS" as any)}
+                              />
+                              <CommandScreenMetricTile
+                                 icon={t("icon_data_object", "data_object")}
+                                 value={templatesCount}
+                                 label={t("ql_templates", "Templates")}
+                                 valueColorClass="theme-text-accent"
+                                 onClick={() => setMainTab("TEMPLATES" as any)}
+                              />
+                              <CommandScreenMetricTile
+                                 icon={t("icon_edit_note", "edit_note")}
+                                 value={totalUnsaved}
+                                 label={t("unsaved", "Unsaved")}
+                                 valueColorClass={totalUnsaved > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
+                                 onClick={() => {
+                                    if (unsavedTemplatesCount > 0 && unsavedConfigsCount === 0) {
+                                       setMainTab("TEMPLATES" as any);
+                                    } else {
+                                       setMainTab("CONFIGS" as any);
+                                    }
+                                    if (totalUnsaved > 0) setGridFilter("UNSAVED");
+                                 }}
+                              />
+                              <CommandScreenMetricTile
+                                 icon={t("icon_cloud_done", "cloud_done")}
+                                 value={communityTemplateCount}
+                                 label={t("nexus_templates", "Nexus Templates")}
+                                 valueColorClass="theme-text-accent"
+                                 onClick={() => setView("nexus")}
+                              />
+                              <CommandScreenMetricTile
+                                 icon={t("icon_verified", "verified")}
+                                 value={totalUnsaved === 0 ? t("synced_badge", "Synced") : t("active", "Active")}
+                                 label={t("status", "Status")}
+                                 valueColorClass={totalUnsaved === 0 ? "text-[var(--success)]" : "text-[var(--warning)]"}
+                              />
+                           </>
+                        }
+                     >
                         <CommandScreenQuickLink
                            icon={t("icon_settings", "settings")}
                            title={t("configs", "Configs")}
                            subtitle={t("workbench_subtitle", "Manage Configuration Files")}
-                           textColorClass="text-blue-400"
-                           hoverTextColorClass="group-hover:text-blue-300"
-                           dotColorClass="bg-blue-400"
+                           iconColorClass="text-[var(--accent)]"
                            onClick={() => setMainTab("CONFIGS" as any)}
                         />
                         <CommandScreenQuickLink
                            icon={t("icon_data_object", "data_object")}
                            title={t("ql_templates", "Templates")}
                            subtitle={t("ql_templates_desc", "Manage Metadata Formats")}
-                           textColorClass="text-emerald-400"
-                           hoverTextColorClass="group-hover:text-emerald-300"
-                           dotColorClass="bg-emerald-400"
+                           iconColorClass="text-[var(--accent)]"
                            onClick={() => setMainTab("TEMPLATES" as any)}
                         />
                         <CommandScreenQuickLink
                            icon={t("icon_note_add", "note_add")}
                            title={t("btn_new_template", "New Template")}
                            subtitle={t("author_mode", "Author Mode")}
-                           textColorClass="text-cyan-400"
-                           hoverTextColorClass="group-hover:text-cyan-300"
-                           dotColorClass="bg-cyan-400"
+                           iconColorClass="text-[var(--accent)]"
                            onClick={() => {
                               setMainTab("TEMPLATES" as any);
                               fileState.handleNewTemplate(true);
@@ -302,9 +420,7 @@ export default function CitizensWorkbench({ onOpenMasonProfile }: { onOpenMasonP
                               icon={t("icon_edit_document", "edit_document")}
                               title={t("unsaved_configs", "Unsaved Configs")}
                               subtitle={`${unsavedConfigsCount} ${t("unsaved_changes", "unsaved")}`}
-                              textColorClass="text-amber-400"
-                              hoverTextColorClass="group-hover:text-amber-300"
-                              dotColorClass="bg-amber-400"
+                              iconColorClass="text-[var(--warning)]"
                               onClick={() => { setMainTab("CONFIGS" as any); setGridFilter("UNSAVED"); }}
                            />
                         )}
@@ -313,9 +429,7 @@ export default function CitizensWorkbench({ onOpenMasonProfile }: { onOpenMasonP
                               icon={t("icon_edit_note", "edit_note")}
                               title={t("unsaved_templates", "Unsaved Templates")}
                               subtitle={`${unsavedTemplatesCount} ${t("unsaved_changes", "unsaved")}`}
-                              textColorClass="text-orange-400"
-                              hoverTextColorClass="group-hover:text-orange-300"
-                              dotColorClass="bg-orange-400"
+                              iconColorClass="text-[var(--warning)]"
                               onClick={() => { setMainTab("TEMPLATES" as any); setGridFilter("UNSAVED"); }}
                            />
                         )}
@@ -323,15 +437,14 @@ export default function CitizensWorkbench({ onOpenMasonProfile }: { onOpenMasonP
                            icon={t("icon_explore", "explore")}
                            title={t("nexus_templates", "Nexus Templates")}
                            subtitle={t("search_nexus", "Search The {Nexus}")}
-                           textColorClass="text-fuchsia-400"
-                           hoverTextColorClass="group-hover:text-fuchsia-300"
-                           dotColorClass="bg-fuchsia-400"
+                           iconColorClass="text-[var(--accent)]"
                            onClick={() => setView("nexus")}
                         />
                      </CommandScreenSidebar>
                   </CommandScreenBody>
                </CommandScreenLayout>
-            )}
+               );
+            })()}
 
             {mainTab !== "COMMAND" && (
                <div className="flex flex-col gap-4 min-h-max w-full">

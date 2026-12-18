@@ -12,7 +12,13 @@ import {
   getActiveGameClient,
   getBrandConfig,
 } from "../supabase";
-import { buildSpokeRelinkToken, parseSpokeRelinkToken } from "../utils/stagingCrypto";
+import {
+  buildSpokeRelinkToken,
+  clearLocalStagingSecrets,
+  collectAllCitizenStagingTokens,
+  parseSpokeRelinkToken,
+} from "../utils/stagingCrypto";
+import { getLocalPushEndpoint } from "../utils/webPushClient";
 import {
   TabContainer,
   SettingsGrid,
@@ -87,9 +93,7 @@ export default function CoreTab() {
   const [isBanned, setIsBanned] = useState(false);
   const [banReason, setBanReason] = useState("");
   const [emailInput, setEmailInput] = useState("");
-  const [blindEmailOnSave, setBlindEmailOnSave] = useState<boolean>(() =>
-    Boolean(session?.user?.email && isBlindedEmailAddress(session.user.email))
-  );
+  const [blindEmailOnSave, setBlindEmailOnSave] = useState<boolean>(true);
   const [currentPasswordInput, setCurrentPasswordInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
@@ -129,13 +133,16 @@ export default function CoreTab() {
     protocolPrefs.ror2mm,
     protocolPrefs.curseforge,
   ].filter(Boolean).length;
-  const [activePanel, setActivePanel] = useState<"email" | "password" | "system_id" | "2fa" | null>(() => {
+  const [activePanel, setActivePanel] = useState<"email" | "password" | "system_id" | "2fa" | "delete_account" | null>(() => {
     if (typeof window !== "undefined" && localStorage.getItem("sanctuary_open_2fa_panel") === "true") {
       localStorage.removeItem("sanctuary_open_2fa_panel");
       return "2fa";
     }
     return null;
   });
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
+  const [shreddingAccount, setShreddingAccount] = useState(false);
+  const [exportingAccountJson, setExportingAccountJson] = useState(false);
 
   const initialMfa = getCachedMfaSecurityState(session?.user?.id);
   const [factors, setFactors] = useState<any[]>(() => initialMfa?.allVerifiedFactors || []);
@@ -643,14 +650,14 @@ export default function CoreTab() {
       if (type === "email") {
         const typedEmail = emailInput.trim();
         const fallbackCurrentEmail =
-          !typedEmail && !isCurrentEmailBlinded && blindEmailOnSave
+          !typedEmail && !isCurrentEmailBlinded
             ? (session?.user?.email || "").trim()
             : "";
         const sourceEmail = typedEmail || fallbackCurrentEmail;
 
-        if (!sourceEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sourceEmail)) {
+        if (!sourceEmail || sourceEmail.length < 3) {
           useStore.getState().pushStatus(
-            t("auth_email_invalid_err", "Please enter a valid email address."),
+            t("auth_blind_seed_invalid_err", "Please enter an email or blind login handle (min. 3 characters)."),
             "error"
           );
           setAuthLoading(false);
@@ -665,28 +672,24 @@ export default function CoreTab() {
           return;
         }
 
-        const targetEmail = blindEmailOnSave
-          ? await deriveBlindedEmailAlias(sourceEmail)
-          : sourceEmail.toLowerCase();
+        const targetEmail = await deriveBlindedEmailAlias(sourceEmail);
 
         const { error } = await updateUserCredentialsZeroKnowledge({
           currentPassword: currentPasswordInput,
           newEmail: targetEmail,
           metadataPatch: {
-            email_blinded_v2: blindEmailOnSave,
-            email_blinded_v1: blindEmailOnSave,
-            email_blinded: blindEmailOnSave,
+            email_blinded_v2: true,
+            email_blinded_v1: true,
+            email_blinded: true,
           },
         });
         if (error) throw error;
 
         useStore.getState().pushStatus(
-          blindEmailOnSave
-            ? t(
-              "auth_blind_email_converted_toast",
-              "Personal email shredded! Account converted to Blinded Email Alias."
-            )
-            : t("auto_email_update_initiated_45", "Email update initiated."),
+          t(
+            "auth_blind_email_converted_toast",
+            "Personal email shredded! Account converted to Blinded Email Alias."
+          ),
           "success"
         );
         handleClosePanel();
@@ -774,13 +777,84 @@ export default function CoreTab() {
     );
   };
 
-  const handleCopyRelinkToken = async () => {
+  const handleCopyRelinkToken = async (spokeScope?: string, spokeLabel?: string) => {
     if (!session?.user?.id) return;
+    const cleanScope = String(spokeScope || "").trim();
+    if (!cleanScope) {
+      useStore.getState().pushStatus(
+        t(
+          "spoke_relink_scope_required",
+          "Select a Spoke or enter a Spoke URL to derive its isolated Relink Token."
+        ),
+        "warning"
+      );
+      return;
+    }
     try {
-      const token = await buildSpokeRelinkToken(session.user.id);
+      const token = await buildSpokeRelinkToken(session.user.id, {
+        spokeScope: cleanScope,
+      });
       await navigator.clipboard.writeText(token);
       useStore.getState().pushStatus(
-        t("spoke_relink_token_copied", "Spoke Relink Token copied to clipboard!"),
+        spokeLabel
+          ? t(
+              "spoke_relink_token_copied_for",
+              "Isolated Relink Token for {0} copied to clipboard!"
+            ).replace("{0}", spokeLabel)
+          : t("spoke_relink_token_copied", "Spoke Relink Token copied to clipboard!"),
+        "success"
+      );
+    } catch (err: any) {
+      useStore.getState().pushStatus(
+        err?.message || t("spoke_relink_token_copy_fail", "Failed to generate Spoke Relink Token."),
+        "error"
+      );
+    }
+  };
+
+  const handleExportRelinkBackup = async (
+    entries: Array<{ scope: string; host: string; label: string; isArchived?: boolean }>
+  ) => {
+    if (!session?.user?.id || !Array.isArray(entries) || entries.length === 0) return;
+    try {
+      const lines: string[] = [
+        "====================================================================",
+        "SANCTUARY OS — PER-SPOKE RELINK TOKENS (OFFLINE RECOVERY SHEET)",
+        "====================================================================",
+        `Generated: ${new Date().toISOString()}`,
+        `System ID (UUID): ${session.user.id}`,
+        "",
+        "SECURITY NOTE:",
+        "- Every Spoke below has its own cryptographically isolated SRK1 token.",
+        "- Sharing one Spoke's token never exposes any other Spoke or your Hub.",
+        "- Store this file in a password manager or encrypted offline backup.",
+        "====================================================================",
+        "",
+      ];
+
+      for (const entry of entries) {
+        const token = await buildSpokeRelinkToken(session.user.id, {
+          spokeScope: entry.scope,
+        });
+        lines.push(`[${entry.label}]${entry.isArchived ? " (Archived / Disconnected)" : ""}`);
+        lines.push(`Spoke Host : ${entry.host}`);
+        lines.push(`Spoke Scope: ${entry.scope}`);
+        lines.push(`Token      : ${token}`);
+        lines.push("");
+      }
+
+      const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sanctuary-spoke-relink-tokens-${new Date().toISOString().slice(0, 10)}.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      useStore.getState().pushStatus(
+        t(
+          "spoke_relink_backup_exported",
+          "Exported offline per-Spoke Relink Token backup (.txt)."
+        ),
         "success"
       );
     } catch (err: any) {
@@ -827,6 +901,109 @@ export default function CoreTab() {
       );
     } finally {
       setClaimingRelink(false);
+    }
+  };
+
+  const handleExportAccountJson = async () => {
+    if (!session?.user?.id || exportingAccountJson) return;
+    setExportingAccountJson(true);
+    try {
+      const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
+        body: {
+          action: "export_citizen_account_json",
+          payload: {},
+        },
+      });
+      if (error || data?.error) {
+        throw new Error(error?.message || data?.error || "Export failed");
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sanctuary-account-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      useStore.getState().pushStatus(
+        t("auth_account_export_success_toast", "Zero-PII account metadata exported to JSON."),
+        "success"
+      );
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setExportingAccountJson(false);
+    }
+  };
+
+  const handleShredAccount = async () => {
+    if (!session?.user?.id || shreddingAccount) return;
+    if (deleteConfirmInput.trim().toUpperCase() !== "DELETE MY ACCOUNT") {
+      useStore.getState().pushStatus(
+        t(
+          "auth_delete_account_phrase_err",
+          'Please type "DELETE MY ACCOUNT" to confirm irreversible account erasure.'
+        ),
+        "warning"
+      );
+      return;
+    }
+    setShreddingAccount(true);
+    try {
+      if (passkeys.length > 0 && !isPasskeyVerified) {
+        const { error: stepUpErr } = await authenticateFidoPasskey(passkeys[0]?.id);
+        if (stepUpErr) {
+          throw new Error(formatPasskeyError(stepUpErr.message));
+        }
+      }
+      const uid = session.user.id;
+      const stagingTokens = await collectAllCitizenStagingTokens(uid, session.user.email);
+      const pushEndpoint = getLocalPushEndpoint();
+
+      const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
+        body: {
+          action: "shred_citizen_identity",
+          payload: {
+            confirm_phrase: "DELETE MY ACCOUNT",
+            staging_tokens: stagingTokens,
+            push_endpoint: pushEndpoint,
+            delete_public_blueprints: true,
+          },
+        },
+      });
+      if (error || data?.error) {
+        throw new Error(error?.message || data?.error || "Account erasure failed");
+      }
+
+      clearLocalStagingSecrets();
+      try {
+        if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          const sub = await reg?.pushManager?.getSubscription();
+          await sub?.unsubscribe();
+        }
+      } catch {}
+      try {
+        localStorage.removeItem("sanctuary_pwa_push_endpoint");
+        localStorage.removeItem("sanctuary_last_login_handle");
+        localStorage.removeItem("sanctuary_blind_donation_vouchers_v1");
+        sessionStorage.clear();
+      } catch {}
+
+      await supabase.auth.signOut().catch(() => {});
+      useStore.getState().setSession(null);
+      setDeleteConfirmInput("");
+      handleClosePanel();
+      useStore.getState().pushStatus(
+        t(
+          "auth_delete_account_success_toast",
+          "Account and federated Spoke traces permanently shredded. Local {Vault} files remain untouched."
+        ),
+        "success"
+      );
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setShreddingAccount(false);
     }
   };
 
@@ -1200,6 +1377,54 @@ export default function CoreTab() {
                       />
                     );
                   })()}
+
+                <UniversalCard
+                  title={t("auth_delete_account_card_title", "{Delete} Sanctuary Account")}
+                  subtitle={t(
+                    "auth_delete_account_card_sub",
+                    "Export your Zero-PII network record or permanently shred your Hub identity, E2EE staging queues, and federated Spoke profiles."
+                  )}
+                  statusColor="danger"
+                  onClick={() => {
+                    resetSecurityInputs();
+                    setDeleteConfirmInput("");
+                    setHasSecurityPanelMounted(true);
+                    setActivePanel("delete_account");
+                  }}
+                  customIcon={
+                    <SettingsTelemetryBanner
+                      icon={t("icon_person_remove", "person_remove")}
+                      tone="danger"
+                      rows={[
+                        {
+                          label: t("scope", "Scope"),
+                          value: t("auth_delete_scope_val", "Hub + All Spokes"),
+                          tone: "danger",
+                        },
+                        {
+                          label: t("term_vault", "Local {Vault}"),
+                          value: t("auth_delete_local_untouched", "Untouched"),
+                          tone: "success",
+                        },
+                      ]}
+                    />
+                  }
+                  imageOverlay={
+                    <SettingsBannerOverlay
+                      tone="danger"
+                      statusIcon={t("icon_delete_forever", "delete_forever")}
+                      statusLabel={t("auth_self_service_erasure_chip", "Self-Service Erasure")}
+                      actionIcon={t("icon_open_in_new", "open_in_new")}
+                      actionTooltip={t("auth_delete_account_card_title", "{Delete} Sanctuary Account")}
+                      onActionClick={() => {
+                        resetSecurityInputs();
+                        setDeleteConfirmInput("");
+                        setHasSecurityPanelMounted(true);
+                        setActivePanel("delete_account");
+                      }}
+                    />
+                  }
+                />
               </>
             )}
           </SettingsGrid>
@@ -1652,7 +1877,14 @@ export default function CoreTab() {
           updateAuth={updateAuth}
           handleCopySystemId={handleCopySystemId}
           handleCopyRelinkToken={handleCopyRelinkToken}
+          handleExportRelinkBackup={handleExportRelinkBackup}
           handleClaimLegacySpokeProfile={handleClaimLegacySpokeProfile}
+          deleteConfirmInput={deleteConfirmInput}
+          setDeleteConfirmInput={setDeleteConfirmInput}
+          shreddingAccount={shreddingAccount}
+          exportingAccountJson={exportingAccountJson}
+          handleShredAccount={handleShredAccount}
+          handleExportAccountJson={handleExportAccountJson}
           activeTabFactors={activeTabFactors}
           isPasskeyFormOpen={isPasskeyFormOpen}
         />

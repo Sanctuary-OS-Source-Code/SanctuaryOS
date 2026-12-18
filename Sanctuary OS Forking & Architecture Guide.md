@@ -2,8 +2,8 @@
 
 Sanctuary OS is architected to support three seamless deployment and forking models across **Windows**, **macOS**, and **Linux / SteamOS (Steam Deck)**:
 1. **Official Hub-and-Spoke Partner Network (Zero Code Edits):** Connect your community's Supabase Spoke database ([`schema.sql`](./schema.sql)) to the official Sanctuary OS Hub ([`schema_os.sql`](./schema_os.sql)) using a `SANCTUARY-UPLINK://` bundle.
-2. **True Standalone Codebase Fork (1 Database — `sanctuary.fork.json`):** Run your own completely independent desktop/web build of Sanctuary OS backed by **a single Supabase database ([`schema.sql`](./schema.sql) — 62 tables)**—requiring **no separate Hub database**, **no Edge Functions (`game-gateway`)**, and configured via the zero-merge-conflict **`sanctuary.fork.json` overlay + `npm run fork:configure`** (`scripts/configure-fork.mjs`), rather than editing tracked [`sanctuary-os/src/supabase.ts`](./sanctuary-os/src/supabase.ts) or `tauri.conf.json` directly.
-3. **Full Hub-and-Spoke Multi-Game Federation Fork (Hub DB + Multiple Spoke DBs):** Fork the entire multi-game Hub-and-Spoke ecosystem—running your own Central Core OS Hub ([`schema_os.sql`](./schema_os.sql) — **31 tables** + [`sanctuary-os/supabase/functions/game-gateway`](./sanctuary-os/supabase/functions/game-gateway) Edge Function) connected to multiple independent community Spoke databases ([`schema.sql`](./schema.sql)).
+2. **True Standalone Codebase Fork (1 Database — `sanctuary.fork.json`):** Run your own completely independent desktop/web build of Sanctuary OS backed by **a single Supabase database ([`schema.sql`](./schema.sql) — 64 tables)**—requiring **no separate Hub database**, **no Edge Functions (`game-gateway`)**, and configured via the zero-merge-conflict **`sanctuary.fork.json` overlay + `npm run fork:configure`** (`scripts/configure-fork.mjs`), rather than editing tracked [`sanctuary-os/src/supabase.ts`](./sanctuary-os/src/supabase.ts) or `tauri.conf.json` directly.
+3. **Full Hub-and-Spoke Multi-Game Federation Fork (Hub DB + Multiple Spoke DBs):** Fork the entire multi-game Hub-and-Spoke ecosystem—running your own Central Core OS Hub ([`schema_os.sql`](./schema_os.sql) — **32 tables** + [`sanctuary-os/supabase/functions/game-gateway`](./sanctuary-os/supabase/functions/game-gateway) Edge Function) connected to multiple independent community Spoke databases ([`schema.sql`](./schema.sql)).
 
 ---
 
@@ -14,8 +14,8 @@ If your community wants to fork Sanctuary OS into a standalone desktop/web appli
 ### Step 1: Set Up Your Single Supabase Database (`schema.sql`)
 1. Create a free project at [supabase.com](https://supabase.com).
 2. Open the **SQL Editor** in your Supabase Dashboard.
-3. Copy and paste the entire contents of [`schema.sql`](./schema.sql) (62 tables; available via the **Copy `schema.sql`** button inside **Wayfinder Operations -> Spoke Control -> Forking Help & Walkthrough**, on the Landing Page Forking Matrix, or in the repository root) and click **Run**. For existing databases, run incremental upgrades in [`migrations/spoke/`](./migrations/spoke) (`v1..v8`, including `0006_compliance_tiers_0_to_8_take_it_down_split.sql` and `0007_zero_tattle_scout_queue_privacy.sql`).
-   - This single script provisions all 62 Spoke tables, foreign-key indexes, triggers, `sanctuary_internal` RBAC helpers, non-permissive Row-Level Security (RLS) policies, `spoke_relink_commitments`, `dmca_compliance_notices`, `sanctuary_ticket_internal_notes`, `counter_shards`, `schema_migrations`, and the `on_auth_user_created_spoke` trigger (which automatically promotes the **very first user who signs up** in your forked app to `role = 'wayfinder'`).
+3. Copy and paste the entire contents of [`schema.sql`](./schema.sql) (64 tables — 61 `public` + 3 `sanctuary_internal`; available via the **Copy `schema.sql`** button inside **Wayfinder Operations -> Spoke Control -> Forking Help & Walkthrough**, on the Landing Page Forking Matrix, or in the repository root) and click **Run**. For existing databases, run incremental upgrades in [`migrations/spoke/`](./migrations/spoke) (`v1..v16`, or use Wayfinder's 1-click **Run Live Self-Repair** via `repair_spoke_database_health()`).
+   - This single script provisions all 64 Spoke tables, foreign-key indexes, triggers, `sanctuary_internal` RBAC helpers, non-permissive Row-Level Security (RLS) policies (`223` policies verified by `validate_spoke_application_readiness()`), `spoke_relink_commitments`, `dmca_compliance_notices`, `mason_signing_keys`, `sanctuary_ticket_internal_notes`, `counter_shards`, `schema_migrations`, and the `on_auth_user_created_spoke` trigger (which automatically promotes the **very first user who signs up** in your forked app to `role = 'wayfinder'`).
 
 ### Step 2: Configure `sanctuary-os/sanctuary.fork.json` (Zero-Conflict CLI)
 Copy [`sanctuary-os/sanctuary.fork.example.json`](./sanctuary-os/sanctuary.fork.example.json) to `sanctuary-os/sanctuary.fork.json` (or edit the fallback defaults in `sanctuary-os/src/supabase.ts` only if not using `sanctuary.fork.json`):
@@ -486,7 +486,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
       ]
     }
   ],
-  "_bodySig": 2389851746,
+  "_bodySig": 126190561,
   "isActive": true
 }
 -->

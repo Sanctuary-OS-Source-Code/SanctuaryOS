@@ -50,6 +50,14 @@ import {
   isUuid,
 } from "../../components/ArtifactStudioTabs";
 import { StaticPollingGuideSidePanel } from "../../side-panels/StaticPollingGuideSidePanel";
+import { GuidedReleaseWizardSidePanel } from "../../side-panels/GuidedReleaseWizardSidePanel";
+import { GuidedRecipeGallerySidePanel } from "../../side-panels/GuidedRecipeGallerySidePanel";
+import { VirtualArchiveExplorerSidePanel } from "../../side-panels/VirtualArchiveExplorerSidePanel";
+import { StructuredTableStudioSidePanel } from "../../side-panels/StructuredTableStudioSidePanel";
+import { TextureAndAudioStudioSidePanel } from "../../side-panels/TextureAndAudioStudioSidePanel";
+import { Mesh3dAndSwatchStudioSidePanel } from "../../side-panels/Mesh3dAndSwatchStudioSidePanel";
+import { ModularInstallerStudioSidePanel } from "../../side-panels/ModularInstallerStudioSidePanel";
+import { ModCreationStudioSidePanel } from "../../side-panels/ModCreationStudioSidePanel";
 import {
   MasonComplianceAppealSidePanel,
   MasonComplianceFlagCard,
@@ -82,7 +90,7 @@ export function MasonSandbox({
   initialSandboxMod?: any;
   initialActiveModId?: string | null;
   onClearActiveMod?: () => void;
-  initialViewTab?: "overview" | "sandbox" | "nexus" | "flagged";
+  initialViewTab?: "overview" | "sandbox" | "metadata" | "nexus" | "flagged";
   onClear?: any;
   onOpenInProtocols?: (mod: any) => void;
   vaultPath?: string;
@@ -120,12 +128,27 @@ export function MasonSandbox({
   const [activeCategory, setActiveCategory] = useState("ALL");
   const [activeSubType, setActiveSubType] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [hubTab, setHubTab] = useState<"overview" | "sandbox" | "nexus" | "flagged">(
-    initialViewTab || "overview"
-  );
+  const [hubTab, setHubTab] = useState<
+    "overview" | "sandbox" | "metadata" | "nexus" | "flagged"
+  >(initialViewTab || "overview");
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [isEditorOpen, setIsEditorOpen] = useState(!!initialSandboxMod);
+  const [isCreationStudioOpen, setIsCreationStudioOpen] = useState(false);
+  const [topStackedDrawer, setTopStackedDrawer] = useState<"creation" | "metadata">("metadata");
   const [isStaticGuideOpen, setIsStaticGuideOpen] = useState(false);
+  const [isGuidedWizardOpen, setIsGuidedWizardOpen] = useState(false);
+  const [isRecipeGalleryOpen, setIsRecipeGalleryOpen] = useState(false);
+  const [isArchiveClonerOpen, setIsArchiveClonerOpen] = useState(false);
+  const [suggestedCloneProjectName, setSuggestedCloneProjectName] = useState<string | undefined>(
+    undefined
+  );
+  const [isTableStudioOpen, setIsTableStudioOpen] = useState(false);
+  const [tableStudioTargetPath, setTableStudioTargetPath] = useState<string | undefined>(undefined);
+  const [isTexAudioStudioOpen, setIsTexAudioStudioOpen] = useState(false);
+  const [texAudioTargetPath, setTexAudioTargetPath] = useState<string | undefined>(undefined);
+  const [isMesh3dStudioOpen, setIsMesh3dStudioOpen] = useState(false);
+  const [mesh3dTargetPath, setMesh3dTargetPath] = useState<string | undefined>(undefined);
+  const [isModularInstallerOpen, setIsModularInstallerOpen] = useState(false);
 
   useEffect(() => {
     if (initialViewTab) setHubTab(initialViewTab);
@@ -266,7 +289,7 @@ export function MasonSandbox({
     }
   }, [initialActiveModId, existingMods]);
 
-  const openSandboxMod = (mod: any) => {
+  const hydrateSandboxModRecord = (mod: any) => {
     const matchedCloudMod = mod.hash ? hashToModMap.get(mod.hash) : null;
     setEditorMode("sandbox");
     if (matchedCloudMod) {
@@ -296,13 +319,27 @@ export function MasonSandbox({
       setActiveMod({
         ...mod,
         ...saved,
-        id: saved.linked_target_mod_id && isUuid(saved.linked_target_mod_id) ? saved.linked_target_mod_id : undefined,
+        id:
+          saved.linked_target_mod_id && isUuid(saved.linked_target_mod_id)
+            ? saved.linked_target_mod_id
+            : undefined,
         physical_path: mod.physical_path || mod.name,
       });
     }
-    setStudioTab("overview");
-    setIsEditorOpen(true);
     setConfirmPurge(false);
+  };
+
+  const openSandboxMod = (mod: any) => {
+    hydrateSandboxModRecord(mod);
+    setStudioTab("overview");
+    setTopStackedDrawer("metadata");
+    setIsEditorOpen(true);
+  };
+
+  const openSandboxInCreationStudio = (mod: any) => {
+    hydrateSandboxModRecord(mod);
+    setTopStackedDrawer("creation");
+    setIsCreationStudioOpen(true);
   };
 
   const openCloudMod = (mod: any) => {
@@ -371,17 +408,19 @@ export function MasonSandbox({
     return [];
   };
 
-  const fetchSandboxMods = async () => {
+  const fetchSandboxMods = async (): Promise<any[]> => {
     if (!vaultPath) {
       setIsLoading(false);
-      return;
+      return [];
     }
     try {
       setIsLoading(true);
       const mods = await invoke<any[]>("scan_sandbox", { vaultPath });
       setSandboxMods(mods);
+      return mods;
     } catch (e) {
       console.error(e);
+      return [];
     } finally {
       setIsLoading(false);
     }
@@ -1376,7 +1415,7 @@ export function MasonSandbox({
   const totalModsCount =
     filteredSandboxMods.length + (isVerifiedMason ? filteredNexusMods.length : 0);
 
-  // 4 Top StatTileCarousel Tabs
+  // 5 Top StatTileCarousel Tabs: Overview | Sandbox (Mods) | Metadata Records | Nexus | Flagged & Issues
   const tabs = [
     {
       id: "overview",
@@ -1390,15 +1429,21 @@ export function MasonSandbox({
     },
     {
       id: "sandbox",
-      label: t("mason_mods_tab_sandbox", "Sandbox (Local)"),
-      icon: t("icon_science", "science"),
+      label: t("mason_tab_sandbox_mods", "Sandbox ({Mods})"),
+      icon: t("icon_architecture", "architecture"),
+      number: String(filteredSandboxMods.length),
+    },
+    {
+      id: "metadata",
+      label: t("mason_tab_metadata_records", "Metadata Records"),
+      icon: t("icon_inventory_2", "inventory_2"),
       number: String(filteredSandboxMods.length),
     },
     ...(isVerifiedMason
       ? [
         {
           id: "nexus",
-          label: t("mason_mods_tab_nexus", "Nexus Uploads"),
+          label: t("tab_nexus", "{Nexus}"),
           icon: t("icon_cloud_done", "cloud_done"),
           number: String(filteredNexusMods.length),
         },
@@ -1412,7 +1457,10 @@ export function MasonSandbox({
       : []),
   ];
 
-  const renderSandboxCard = (mod: any) => {
+  const renderSandboxCard = (
+    mod: any,
+    openTarget: "creation" | "metadata" = "metadata"
+  ) => {
     const isSynced = existingHashes.has(mod.hash);
     const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
     const savedLocal = savedAll[mod.hash] || {};
@@ -1451,13 +1499,48 @@ export function MasonSandbox({
 
     return (
       <ArtifactCard
-        key={mod.hash}
+        key={`${openTarget}_${mod.hash}`}
         mod={cardMod}
         activeModId={activeMod?.hash || activeMod?.id}
-        onClick={() => openSandboxMod(mod)}
+        onClick={() =>
+          openTarget === "creation"
+            ? openSandboxInCreationStudio(mod)
+            : openSandboxMod(mod)
+        }
       />
     );
   };
+
+  const renderCreateNewModLeadCard = () => (
+    <LiquidGlassAlertCard
+      isAlertCard={true}
+      tintedBorder={true}
+      icon={t("icon_auto_awesome", "auto_awesome")}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      badgeIcon={t("icon_architecture", "architecture")}
+      badgeLabel={t("creation_studio_title", "{Mod} Creation Studio")}
+      overline={t("term_mods", "{Mods}")}
+      title={t("mason_create_new_mod_lead_title", "Build New {Mod}")}
+      description={t(
+        "mason_create_new_mod_lead_desc",
+        "Create a {mod} from scratch using Community Asset Kits, inline game guides, or the Game Asset Cloner."
+      )}
+      actionLabel={t("mason_open_studio_btn", "Open Creation Studio")}
+      actionIcon={t("icon_auto_awesome", "auto_awesome")}
+      actionVariant="glass"
+      onAction={() => {
+        setActiveMod(null);
+        setTopStackedDrawer("creation");
+        setIsCreationStudioOpen(true);
+      }}
+      onClick={() => {
+        setActiveMod(null);
+        setTopStackedDrawer("creation");
+        setIsCreationStudioOpen(true);
+      }}
+    />
+  );
 
   const renderImportSandboxLeadCard = () => (
     <LiquidGlassAlertCard
@@ -1546,6 +1629,18 @@ export function MasonSandbox({
           ]
         : []),
       {
+        id: "qa-build-new-mod",
+        icon: t("icon_auto_awesome", "auto_awesome"),
+        title: t("mason_create_new_mod_lead_title", "Build New {Mod}"),
+        subtitle: t("mason_qa_build_new_mod_sub", "Community visual kits & asset cloner"),
+        onClick: () => {
+          setActiveMod(null);
+          setTopStackedDrawer("creation");
+          setIsCreationStudioOpen(true);
+        },
+        iconColorClass: "text-[var(--accent)]",
+      },
+      {
         id: "qa-import-sandbox",
         icon: t("icon_upload", "upload"),
         title: t("mason_import_sandbox_title", "Import {Mod}"),
@@ -1557,17 +1652,24 @@ export function MasonSandbox({
       },
       {
         id: "qa-open-sandbox",
-        icon: t("icon_science", "science"),
-        title: t("mason_mods_tab_sandbox", "Sandbox (Local)"),
+        icon: t("icon_architecture", "architecture"),
+        title: t("mason_tab_sandbox_mods", "Sandbox ({Mods})"),
         subtitle: `${filteredSandboxMods.length} ${t("term_mods", "{Mods}")}`,
         onClick: () => setHubTab("sandbox"),
+      },
+      {
+        id: "qa-open-metadata-records",
+        icon: t("icon_inventory_2", "inventory_2"),
+        title: t("mason_tab_metadata_records", "Metadata Records"),
+        subtitle: t("mason_qa_metadata_records_sub", "Dossiers, rules, {Lab} & publishing"),
+        onClick: () => setHubTab("metadata"),
       },
       ...(isVerifiedMason
         ? [
             {
               id: "qa-open-nexus-mods",
               icon: t("icon_cloud_done", "cloud_done"),
-              title: t("mason_mods_tab_nexus", "Nexus Uploads"),
+              title: t("tab_nexus", "{Nexus}"),
               subtitle: `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`,
               onClick: () => setHubTab("nexus"),
               iconColorClass: "text-[var(--success)]",
@@ -1587,21 +1689,39 @@ export function MasonSandbox({
         quickActions={quickActions}
       >
         <HubOverviewSection
-          icon={t("icon_science", "science")}
+          icon={t("icon_architecture", "architecture")}
           iconColorClass="text-[var(--accent)]"
-          title={t("mason_mods_tab_sandbox", "Sandbox (Local)")}
+          title={t("mason_tab_sandbox_mods", "Sandbox ({Mods})")}
           subtitle={t(
-            "mason_sandbox_section_sub",
-            "Stage, verify, and package local {mod} builds before release"
+            "mason_sandbox_creation_section_sub",
+            "Build new {mods} with Community Creation Kits or click a Sandbox {mod} to open its Studio"
           )}
           onJump={() => setHubTab("sandbox")}
-          jumpTooltip={t("mason_mods_tab_sandbox", "Sandbox (Local)")}
+          jumpTooltip={t("mason_tab_sandbox_mods", "Sandbox ({Mods})")}
           isEmpty={!vaultPath && sandboxPreviewSlice.length === 0}
           emptyIcon={t("icon_deployed_code", "deployed_code")}
           emptyTitle={t("registry_no_mods", "No {Mods} Found")}
         >
+          {renderCreateNewModLeadCard()}
+          {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod, "creation"))}
+        </HubOverviewSection>
+
+        <HubOverviewSection
+          icon={t("icon_inventory_2", "inventory_2")}
+          iconColorClass="text-[var(--accent)]"
+          title={t("mason_tab_metadata_records", "Metadata Records")}
+          subtitle={t(
+            "mason_metadata_section_sub",
+            "Configure {mod} dossiers, dependencies, {Lab} verification, and multi-host releases"
+          )}
+          onJump={() => setHubTab("metadata")}
+          jumpTooltip={t("mason_tab_metadata_records", "Metadata Records")}
+          isEmpty={!vaultPath && sandboxPreviewSlice.length === 0}
+          emptyIcon={t("icon_inventory_2", "inventory_2")}
+          emptyTitle={t("registry_no_mods", "No {Mods} Found")}
+        >
           {vaultPath && renderImportSandboxLeadCard()}
-          {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod))}
+          {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod, "metadata"))}
         </HubOverviewSection>
 
         {isVerifiedMason && (
@@ -1647,7 +1767,7 @@ export function MasonSandbox({
     }
 
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="sa-card-grid pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
         {listToRender.slice(0, 80).map((mod: any) => (
           <ArtifactCard
             key={mod.id}
@@ -1672,6 +1792,24 @@ export function MasonSandbox({
       onTabChange={(id) => setHubTab(id as any)}
       hideSearch={hubTab === "overview"}
       actions={[
+        {
+          id: "build_new_mod",
+          icon: t("icon_auto_awesome", "auto_awesome"),
+          label: t("mason_create_new_mod_lead_title", "Build New {Mod}") as string,
+          onClick: () => {
+            setActiveMod(null);
+            setTopStackedDrawer("creation");
+            setIsCreationStudioOpen(true);
+          },
+        },
+        {
+          id: "import_sandbox_mod",
+          icon: t("icon_upload", "upload"),
+          label: t("mason_import_sandbox_title", "Import {Mod}") as string,
+          onClick: () => {
+            if (!isImporting) handleImportToSandbox();
+          },
+        },
         {
           id: "static_polling_guide",
           icon: t("icon_menu_book", "menu_book"),
@@ -1742,7 +1880,7 @@ export function MasonSandbox({
           : undefined
       }
     >
-      {isLoading && hubTab === "sandbox" ? (
+      {isLoading && (hubTab === "sandbox" || hubTab === "metadata") ? (
         <EmptyState
           icon={t("icon_sync", "sync")}
           title={t("scanning", "Scanning...")}
@@ -1751,6 +1889,21 @@ export function MasonSandbox({
         renderLanding()
       ) : hubTab === "sandbox" ? (
         <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+          {Boolean(searchTerm.trim()) && filteredSandboxMods.length === 0 ? (
+            <EmptyState
+              icon={t("icon_folder_off", "folder_off")}
+              title={t("empty", "Empty")}
+              className="col-span-full py-16"
+            />
+          ) : (
+            <div className="sa-card-grid">
+              {!searchTerm.trim() && renderCreateNewModLeadCard()}
+              {filteredSandboxMods.map((mod) => renderSandboxCard(mod, "creation"))}
+            </div>
+          )}
+        </div>
+      ) : hubTab === "metadata" ? (
+        <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
           {(!vaultPath || Boolean(searchTerm.trim())) && filteredSandboxMods.length === 0 ? (
             <EmptyState
               icon={t("icon_folder_off", "folder_off")}
@@ -1758,9 +1911,9 @@ export function MasonSandbox({
               className="col-span-full py-16"
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            <div className="sa-card-grid">
               {vaultPath && !searchTerm.trim() && renderImportSandboxLeadCard()}
-              {filteredSandboxMods.map((mod) => renderSandboxCard(mod))}
+              {filteredSandboxMods.map((mod) => renderSandboxCard(mod, "metadata"))}
             </div>
           )}
         </div>
@@ -1774,7 +1927,7 @@ export function MasonSandbox({
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+          <div className="sa-card-grid pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
             {filteredComplianceFlags.map((flagItem) => (
               <MasonComplianceFlagCard
                 key={`comp_${flagItem.mod_id}`}
@@ -1810,25 +1963,45 @@ export function MasonSandbox({
           title={
             editorMode === "registry"
               ? t("ui_edit_metadata", "Edit Metadata")
-              : t("artifact_config", "{Mod} Config")
+              : t("mason_metadata_record_title", "Metadata Record")
           }
           subtitle={
             editorMode === "registry"
               ? `UUID: ${activeMod?.id}`
               : `${t("hash_prefix", "HASH:")} ${formatDisplayHash(activeMod?.hash)}`
           }
-          icon={editorMode === "registry" ? t("icon_inventory_2", "inventory_2") : t("icon_settings", "settings")}
+          icon={t("icon_inventory_2", "inventory_2")}
           widthClass="w-[92vw] md:w-[min(1120px,calc(100vw-var(--sidebarWidth,260px)-2.5rem))]"
-          backdropZ="z-[50000]"
-          panelZ="z-[50001]"
+          backdropZ={topStackedDrawer === "metadata" ? "z-[55000]" : "z-[50000]"}
+          panelZ={topStackedDrawer === "metadata" ? "z-[55001]" : "z-[50001]"}
           noScroll
           noPadding
           headerActions={
             <PanelHeaderGroup>
+              {editorMode === "sandbox" && (
+                <PanelHeaderButton
+                  icon={t("icon_architecture", "architecture")}
+                  variant="accent"
+                  onClick={() => {
+                    setTopStackedDrawer("creation");
+                    setIsCreationStudioOpen(true);
+                  }}
+                  tooltip={t(
+                    "metadata_open_creation_studio_overlay",
+                    "Open {Mod} Creation Studio On Top"
+                  )}
+                />
+              )}
               <PanelHeaderButton
                 icon={t("icon_menu_book", "menu_book")}
                 onClick={() => setIsStaticGuideOpen(true)}
                 tooltip={t("studio_static_guide_btn", "Static Polling Guide")}
+              />
+              <PanelHeaderButton
+                icon={t("icon_rocket_launch", "rocket_launch")}
+                onClick={() => setIsGuidedWizardOpen(true)}
+                disabled={isCommitting}
+                tooltip={t("guided_rel_open_btn", "Guided Release & Multi-Host Push")}
               />
               <PanelHeaderButton
                 icon={t("icon_move_to_inbox", "move_to_inbox")}
@@ -1910,6 +2083,7 @@ export function MasonSandbox({
               fetchExistingMods();
             }}
             onExportRelease={handleExportRelease}
+            onOpenGuidedRelease={() => setIsGuidedWizardOpen(true)}
             onSyncToNetwork={editorMode === "sandbox" ? handleSyncToNetwork : undefined}
             onSaveCloudChanges={editorMode === "registry" ? handleSaveCloudModChanges : undefined}
             isCommitting={isCommitting}
@@ -1932,7 +2106,8 @@ export function MasonSandbox({
                 <LabVerificationGate
                   dnaHash={activeMod.hash}
                   modName={
-                    (activeMod.name || "Sandbox Artifact").split(/[\\/]/).pop() || "Sandbox Artifact"
+                    (activeMod.name || "Sandbox Artifact").split(/[\\/]/).pop() ||
+                    "Sandbox Artifact"
                   }
                   physicalPath={activeMod.physical_path || activeMod.name}
                   isSandboxMod={true}
@@ -2129,11 +2304,144 @@ export function MasonSandbox({
         </SidePanel>
       )}
 
+      <ModCreationStudioSidePanel
+        isOpen={isCreationStudioOpen}
+        onClose={() => setIsCreationStudioOpen(false)}
+        vaultPath={vaultPath}
+        activeMod={activeMod}
+        masonName={masonName}
+        isVerifiedMason={isVerifiedMason}
+        backdropZ={topStackedDrawer === "creation" ? "z-[56000]" : "z-[51000]"}
+        panelZ={topStackedDrawer === "creation" ? "z-[56001]" : "z-[51001]"}
+        onModBuilt={async (projectFolder) => {
+          const latest = await fetchSandboxMods();
+          const match = latest.find(
+            (m) =>
+              m.name === projectFolder ||
+              String(m.name || "").startsWith(`${projectFolder}/`)
+          );
+          if (match) {
+            hydrateSandboxModRecord(match);
+          }
+        }}
+        onOpenMetadataOverlay={() => {
+          setStudioTab("overview");
+          setTopStackedDrawer("metadata");
+          setIsEditorOpen(true);
+        }}
+        onOpenArchiveCloner={(suggestedName) => {
+          setSuggestedCloneProjectName(suggestedName);
+          setIsArchiveClonerOpen(true);
+        }}
+        onOpenTableStudio={(fp) => {
+          setTableStudioTargetPath(fp);
+          setIsTableStudioOpen(true);
+        }}
+        onOpenTextureAudioStudio={(fp) => {
+          setTexAudioTargetPath(fp);
+          setIsTexAudioStudioOpen(true);
+        }}
+        onOpenMesh3dStudio={(fp) => {
+          setMesh3dTargetPath(fp);
+          setIsMesh3dStudioOpen(true);
+        }}
+        onOpenModularInstaller={() => setIsModularInstallerOpen(true)}
+        onOpenHasherGallery={() => setIsRecipeGalleryOpen(true)}
+      />
+
       <StaticPollingGuideSidePanel
         isOpen={isStaticGuideOpen}
         onClose={() => setIsStaticGuideOpen(false)}
         mod={activeMod}
         masonName={masonName}
+      />
+
+      <GuidedReleaseWizardSidePanel
+        isOpen={isGuidedWizardOpen}
+        onClose={() => setIsGuidedWizardOpen(false)}
+        mod={activeMod}
+        onUpdateMod={setActiveMod}
+        masonId={masonId}
+        masonName={masonName}
+        isVerifiedMason={isVerifiedMason}
+        vaultPath={vaultPath}
+        onReleaseCompleted={() => fetchExistingMods()}
+      />
+
+      <GuidedRecipeGallerySidePanel
+        isOpen={isRecipeGalleryOpen}
+        onClose={() => setIsRecipeGalleryOpen(false)}
+        vaultPath={vaultPath}
+        masonName={masonName}
+        onProjectCreated={async (created) => {
+          const latest = await fetchSandboxMods();
+          setHubTab("sandbox");
+          const match = latest.find(
+            (m) =>
+              m.name === created.project_folder ||
+              String(m.name || "").startsWith(`${created.project_folder}/`)
+          );
+          if (match) {
+            openSandboxInCreationStudio(match);
+          }
+        }}
+        onOpenArchiveCloner={(suggestedName) => {
+          setSuggestedCloneProjectName(suggestedName);
+          setIsArchiveClonerOpen(true);
+        }}
+      />
+
+      <VirtualArchiveExplorerSidePanel
+        isOpen={isArchiveClonerOpen}
+        onClose={() => setIsArchiveClonerOpen(false)}
+        vaultPath={vaultPath}
+        initialProjectName={suggestedCloneProjectName}
+        onCloneCompleted={async (res) => {
+          const latest = await fetchSandboxMods();
+          setHubTab("sandbox");
+          const match = latest.find(
+            (m) =>
+              m.name === res.project_folder ||
+              String(m.name || "").startsWith(`${res.project_folder}/`)
+          );
+          if (match) {
+            openSandboxInCreationStudio(match);
+          }
+        }}
+      />
+
+      <StructuredTableStudioSidePanel
+        isOpen={isTableStudioOpen}
+        onClose={() => setIsTableStudioOpen(false)}
+        vaultPath={vaultPath}
+        initialFilePath={tableStudioTargetPath}
+        onSaved={() => void fetchSandboxMods()}
+      />
+
+      <TextureAndAudioStudioSidePanel
+        isOpen={isTexAudioStudioOpen}
+        onClose={() => setIsTexAudioStudioOpen(false)}
+        vaultPath={vaultPath}
+        initialFilePath={texAudioTargetPath}
+        onOutputWritten={() => void fetchSandboxMods()}
+      />
+
+      <Mesh3dAndSwatchStudioSidePanel
+        isOpen={isMesh3dStudioOpen}
+        onClose={() => setIsMesh3dStudioOpen(false)}
+        vaultPath={vaultPath}
+        sandboxModName={activeMod?.physical_path || activeMod?.name}
+        initialMeshFilePath={mesh3dTargetPath}
+        onOutputSaved={() => void fetchSandboxMods()}
+      />
+
+      <ModularInstallerStudioSidePanel
+        isOpen={isModularInstallerOpen}
+        onClose={() => setIsModularInstallerOpen(false)}
+        vaultPath={vaultPath}
+        sandboxModName={activeMod?.physical_path || activeMod?.name}
+        masonName={masonName}
+        onCompiled={() => void fetchSandboxMods()}
       />
 
       <MasonComplianceAppealSidePanel

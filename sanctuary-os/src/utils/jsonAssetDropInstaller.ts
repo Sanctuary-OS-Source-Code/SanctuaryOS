@@ -498,6 +498,11 @@ export async function installDroppedJsonAssets(
       delete cleanSchema.mod_categories;
       delete cleanSchema.taxonomy;
       delete cleanSchema.dlc_catalog;
+      // Strip untrusted post-deploy executable hooks from dropped local JSON schemas to prevent command-execution smuggling
+      delete cleanSchema.post_deploy_hooks;
+      if (cleanSchema.deployment && typeof cleanSchema.deployment === "object") {
+        delete cleanSchema.deployment.post_deploy_hooks;
+      }
 
       const serialized = JSON.stringify(cleanSchema, null, 2);
       try {

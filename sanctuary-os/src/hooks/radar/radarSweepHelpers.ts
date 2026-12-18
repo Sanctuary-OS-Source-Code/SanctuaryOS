@@ -472,7 +472,8 @@ export function buildRadarPhysicalMods({
           category_override: modLocalOvr?.category_override || effectiveDbMod?.category_override,
           sub_type: modLocalOvr?.sub_type || effectiveDbMod?.sub_type,
           image_url: resolvedImageUrl,
-          imageUrl: resolvedImageUrl,
+          imageUrl: undefined,
+          preview_data_url: undefined,
           description: modLocalOvr?.description !== undefined ? modLocalOvr.description : (effectiveDbMod?.description || (!isHashRestricted ? mod.description : undefined)),
           folder_structure:
             modLocalOvr?.folder_structure !== undefined

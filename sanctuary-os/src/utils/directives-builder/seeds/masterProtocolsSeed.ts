@@ -47,7 +47,7 @@ export function buildMasterProtocolsSchema(
             title: g("FCL Public Scrubbed"),
             footerMeta: g("TIERS 1–2 • FCL CLASSIFICATION"),
             desc: g(
-              "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public {Nexus}/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked {Masons}."
+              "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / .sanctuary.catalog.json), hidden from public {Nexus}/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked {Masons}."
             ),
             subCards: [],
           },
@@ -284,7 +284,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_cloud_done", "cloud_done"),
                 title: g("Edge Pulse"),
                 desc: g(
-                  "Concurrently polls .sanctuary.manifest.json, .sanctuary.override.json, and catalog.json endpoints in Rust with ETag/304 caching and SSRF guards, paired with 6-provider 1-click Direct Push and automatic previous_hashes rollover."
+                  "Concurrently polls .sanctuary.manifest.json, .sanctuary.override.json, and .sanctuary.catalog.json endpoints in Rust with ETag/304 caching and SSRF guards, paired with 6-provider 1-click Direct Push and automatic previous_hashes rollover."
                 ),
               },
               {
@@ -393,7 +393,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_history", "history"),
                 title: g("Time Capsule"),
                 desc: g(
-                  "Multi-threaded rayon Copy-on-Write OS hardlink snapshots for World State and Engine Core with explicit .delta_manifest.json lane guards, storage-cap pruning, and strictly additive save restoration."
+                  "Multi-threaded rayon delta-math and zero-copy OS hardlink pointer indexing across Engine Core (instant version pointer swaps without redownloading patches, keeping shared files writable for launchers) and World State (strictly additive save slot restoration)."
                 ),
               },
               {
@@ -452,9 +452,9 @@ export function buildMasterProtocolsSchema(
               {
                 id: "proto_d4_r4",
                 icon: t("icon_gpp_bad", "gpp_bad"),
-                title: g("Zero-Choice Lockdown"),
+                title: g("Zero-Choice Lockdown (Tier 8 Malware ONLY)"),
                 desc: g(
-                  "Executes Bytecode Hound heuristics (decompressing Zlib/Zstd streams, archives, and bytecode) to halt game launches on Tier 8 Malware (and confirmed Tier 7 Lockdown hashes), isolate payloads in Quarantine, and require {Citizen}-signed Secure Shred."
+                  "Executes Bytecode Hound v4 heuristics (decompressing Zlib/Zstd/Gzip streams, .NET #US heaps, archives, and bytecode) to halt game launches strictly on Compliance Tier 8 (Confirmed Malware) ONLY (Tiers 1–7 never inspect, quarantine, or delete local {Citizen} files), isolate payloads in Quarantine, and require {Citizen}-signed Secure Shred."
                 ),
               },
               {
@@ -470,7 +470,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_warning", "warning"),
                 title: g("DEFCON 1 Shield"),
                 desc: g(
-                  "Monitors live global_network_status events plus Next-Desktop-Open and offline game updates on startup (Auto Backup, Alert, or Lone Wolf) to seal saves before breaking patches launch."
+                  "Monitors live global_network_status events, pending storefront updates, and offline patch landings (Auto Backup, Alert, or Lone Wolf)—smartly skipping builds already indexed when they dropped and guiding post-update pointer indexing so patches never need redownloading."
                 ),
               },
               {

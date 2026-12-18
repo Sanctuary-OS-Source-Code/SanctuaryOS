@@ -29,6 +29,7 @@ export default function MasonProfileHeader({
     if (activeView === 'LEXICONS') return t("tab_lexicons", "Lexicons");
     if (activeView === 'CHAMELEONS') return t("chameleon", "Chameleon");
     if (activeView === 'TEMPLATES') return t("ql_templates", "Templates");
+    if (activeView === 'CREATION_KITS') return t("creation_kits_tab", "Creation Kits");
     if (activeView === 'COMM-LINK') return t("tab_commlink", "Comm-Link");
     return activeView;
   })();
@@ -210,21 +211,8 @@ export default function MasonProfileHeader({
               <button
                 type="button"
                 onClick={onOpenSupportModal}
-                className="relative h-full px-3.5 sm:px-0 sm:w-12 max-sm:flex-1 rounded-none text-[var(--text)] opacity-85 hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-center gap-2 text-[11px] font-bold capitalize tracking-wider transition-colors cursor-pointer"
+                className="relative h-full px-4 max-sm:flex-1 rounded-none text-[var(--text)] opacity-90 hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-center gap-2 text-[11px] font-bold capitalize tracking-wider transition-colors cursor-pointer shrink-0"
               >
-                <HoverTooltip
-                  title={
-                    isVerifiedSupporter
-                      ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
-                      : t("supporter_btn_support_creator", "Support")
-                  }
-                  icon={
-                    isVerifiedSupporter
-                      ? t("icon_verified", "verified")
-                      : t("icon_volunteer_activism", "volunteer_activism")
-                  }
-                  delay={120}
-                />
                 <span
                   className={`material-symbols-outlined !text-[18px] ${
                     isVerifiedSupporter ? 'text-[var(--success)]' : 'text-[var(--warning)]'
@@ -234,7 +222,7 @@ export default function MasonProfileHeader({
                     ? t("icon_verified", "verified")
                     : t("icon_volunteer_activism", "volunteer_activism")}
                 </span>
-                <span className="sm:hidden">
+                <span>
                   {isVerifiedSupporter
                     ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
                     : t("supporter_btn_support_creator", "Support")}
@@ -264,17 +252,8 @@ export default function MasonProfileHeader({
             <button
               type="button"
               onClick={toggleFollow}
-              className="relative h-full px-3.5 sm:px-0 sm:w-12 max-sm:flex-1 rounded-none text-[var(--text)] opacity-85 hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-center gap-2 text-[11px] font-bold capitalize tracking-wider transition-colors cursor-pointer"
+              className="relative h-full px-4 max-sm:flex-1 rounded-none text-[var(--text)] opacity-90 hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-center gap-2 text-[11px] font-bold capitalize tracking-wider transition-colors cursor-pointer shrink-0"
             >
-              <HoverTooltip
-                title={isFollowing ? t("following", "Following") : t("btn_follow", "Follow")}
-                icon={
-                  isFollowing
-                    ? t("icon_check_circle", "check_circle")
-                    : t("icon_person_add", "person_add")
-                }
-                delay={120}
-              />
               <span
                 className={`material-symbols-outlined !text-[18px] ${
                   isFollowing ? 'text-[var(--success)]' : 'text-[var(--accent)]'
@@ -284,7 +263,7 @@ export default function MasonProfileHeader({
                   ? t("icon_check_circle", "check_circle")
                   : t("icon_person_add", "person_add")}
               </span>
-              <span className="sm:hidden">
+              <span>
                 {isFollowing ? t("following", "Following") : t("btn_follow", "Follow")}
               </span>
             </button>

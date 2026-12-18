@@ -93,6 +93,9 @@ impl DeploymentPlan {
         asset_last_wins: bool,
         mods_dir: &Path,
     ) -> bool {
+        if crate::utils::is_protected_drm_or_anticheat_target(&dest) {
+            return false;
+        }
         let key = crate::utils::normalize_path_key(&dest);
         if key.is_empty() {
             return false;
@@ -133,6 +136,9 @@ impl DeploymentPlan {
         asset_last_wins: bool,
         mods_dir: &Path,
     ) -> bool {
+        if crate::utils::is_protected_drm_or_anticheat_target(&dest) {
+            return false;
+        }
         let key = crate::utils::normalize_path_key(&dest);
         if key.is_empty() {
             return false;
@@ -161,6 +167,9 @@ impl DeploymentPlan {
         is_mutable_cfg: bool,
         asset_last_wins: bool,
     ) -> bool {
+        if crate::utils::is_protected_drm_or_anticheat_target(&target_file) {
+            return false;
+        }
         let key = crate::utils::normalize_path_key(&target_file);
         if key.is_empty() {
             return false;

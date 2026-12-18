@@ -1787,7 +1787,15 @@ export async function uploadThemeAssetsToCloud(
       compressImageBytesToDataUrl(extracted.bytes, extracted.mime, 1920, 1080, 250_000),
       compressImageBytesToDataUrl(extracted.bytes, extracted.mime, 480, 270, 22_000),
     ]);
-    const bgWebp = (await extractImageBytes(bgDataUrl)) || extracted;
+    const bgWebp = await extractImageBytes(bgDataUrl);
+    if (!bgWebp) {
+      throw new Error(
+        t(
+          "forge_err_decode_wallpaper",
+          "Unable to transcode custom {Chameleon} wallpaper into EXIF-free WebP."
+        )
+      );
+    }
     const thumbWebp = (await extractImageBytes(thumbDataUrl)) || bgWebp;
 
     const [bgPublicUrl, thumbPublicUrl] = await Promise.all([
@@ -1809,13 +1817,17 @@ export async function uploadThemeAssetsToCloud(
         720,
         95_000
       );
-      const prevWebp = (await extractImageBytes(prevDataUrl)) || extractedPrev;
-      themeData.previewImage = await uploadBinaryAsset(
-        prevWebp.bytes,
-        prevWebp.mime,
-        prevWebp.ext,
-        "preview"
-      );
+      const prevWebp = await extractImageBytes(prevDataUrl);
+      if (prevWebp) {
+        themeData.previewImage = await uploadBinaryAsset(
+          prevWebp.bytes,
+          prevWebp.mime,
+          prevWebp.ext,
+          "preview"
+        );
+      } else {
+        delete themeData.previewImage;
+      }
     } else {
       delete themeData.previewImage;
     }

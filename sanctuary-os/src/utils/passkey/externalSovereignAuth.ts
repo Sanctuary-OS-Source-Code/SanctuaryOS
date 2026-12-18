@@ -195,13 +195,23 @@ export async function authenticateWithExternalSpoke({
       }
     } catch {}
 
-    let tokenToTry = String(explicitRelinkToken || "").trim();
-    if (!tokenToTry && hubUserId) {
-      tokenToTry = await buildSpokeRelinkToken(hubUserId).catch(() => "");
+    const candidateTokens: string[] = [];
+    const explicitTrim = String(explicitRelinkToken || "").trim();
+    if (explicitTrim) {
+      candidateTokens.push(explicitTrim);
+    } else if (hubUserId) {
+      const scopedToken = await buildSpokeRelinkToken(hubUserId, {
+        spokeScope: extWs.supabase_url || extWs.id,
+      }).catch(() => "");
+      if (scopedToken) candidateTokens.push(scopedToken);
+      // Graceful fallback for Spokes severed prior to per-Spoke key isolation
+      const legacyToken = await buildSpokeRelinkToken(hubUserId).catch(() => "");
+      if (legacyToken && legacyToken !== scopedToken) candidateTokens.push(legacyToken);
     }
 
-    const parsedToken = tokenToTry ? parseSpokeRelinkToken(tokenToTry) : null;
-    if (parsedToken) {
+    for (const tokenToTry of candidateTokens) {
+      const parsedToken = parseSpokeRelinkToken(tokenToTry);
+      if (!parsedToken) continue;
       try {
         const { data: claimData, error: claimErr } = await client.rpc(
           "claim_severed_spoke_profile",
@@ -215,10 +225,11 @@ export async function authenticateWithExternalSpoke({
           if ((claimData as any).role) {
             role = String((claimData as any).role).toLowerCase();
           }
+          break;
         }
       } catch (e: any) {
         const msg = String(e?.message || "");
-        if (!/not found|already|invalid|no matching/i.test(msg)) {
+        if (!/not found|already|invalid|no matching|verification failed/i.test(msg)) {
           relinkWarning = msg;
         }
       }

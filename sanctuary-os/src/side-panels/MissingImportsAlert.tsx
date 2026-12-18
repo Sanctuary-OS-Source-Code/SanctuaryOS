@@ -271,12 +271,20 @@ export function MissingImportsAlert({
       }
 
       if (Array.isArray(report?.gated_browser_items) && report.gated_browser_items.length > 0) {
-        const guided = report.gated_browser_items.map((g) => ({
-          id: g.id,
-          name: cleanSearchName(g.name, schema),
-          url: g.url,
-          status: "pending" as const,
-        }));
+        const enrichedByName = new Map<string, any>(
+          enrichedTargets.map((et: any) => [String(et?.name || "").toLowerCase(), et])
+        );
+        const guided = report.gated_browser_items.map((g) => {
+          const matched = enrichedByName.get(String(g.name || "").toLowerCase());
+          return {
+            id: g.id,
+            name: cleanSearchName(g.name, schema),
+            author: matched?.author ? String(matched.author) : undefined,
+            url: g.url,
+            installedFiles: matched?.name ? [String(matched.name)] : undefined,
+            status: "pending" as const,
+          };
+        });
         mStore.startGuidedBrowserQueue(guided);
         mStore.setIsSideBrowserOpen(true);
       }
@@ -390,6 +398,24 @@ export function MissingImportsAlert({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                const mStore = useModalStore.getState();
+                const isLockdownActive =
+                  typeof document !== "undefined" &&
+                  document.body.classList.contains("sa-malware-lockdown");
+                if (isDesktop() && mStore.useInternalBrowser && !isLockdownActive && targetUrl) {
+                  mStore.startGuidedBrowserQueue([
+                    {
+                      id: String(mod.hash || mod.name || idx),
+                      name: cleanSearchName(mod.name, activeSchema),
+                      author: customAuthor ? String(customAuthor) : undefined,
+                      url: targetUrl,
+                      installedFiles: mod?.name ? [String(mod.name)] : undefined,
+                      status: "pending",
+                    },
+                  ]);
+                  mStore.setIsSideBrowserOpen(true);
+                  return;
+                }
                 handleOpenUrl(targetUrl);
               }}
               className="w-9 h-9 shrink-0 flex items-center justify-center glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] hover:text-[var(--accent)] rounded-xl transition-all text-[var(--text)] group/btn relative cursor-pointer"

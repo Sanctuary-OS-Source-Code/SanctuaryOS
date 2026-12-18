@@ -638,7 +638,7 @@ export function SpokeIdentityTierBody({
   };
 
   const SECTION_FOUR_COL_GRID =
-    "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full";
+    "sa-card-grid w-full";
   const RECENT_SECTION_LIMIT = 7;
 
   return (

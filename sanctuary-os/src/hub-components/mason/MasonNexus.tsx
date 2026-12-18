@@ -24,6 +24,7 @@ import {
   DynamicLexiconPreviewBanner,
   DynamicBlueprintPreviewBanner,
   DynamicTemplatePreviewBanner,
+  DynamicCreationKitPreviewBanner,
 } from "../../chameleon-components/ThemeCard";
 import { uploadThemeAssetsToCloud } from "../../chameleon-components/ChameleonShared";
 import {
@@ -58,7 +59,7 @@ export function MasonNexus({
   const [availableLanguages, setAvailableLanguages] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<
-    "overview" | "lexicon" | "chameleon" | "workbench_template" | "blueprint"
+    "overview" | "lexicon" | "chameleon" | "workbench_template" | "creation_kit" | "blueprint"
   >("overview");
   const [blueprints, setBlueprints] = useState<any[]>([]);
   const [flags, setFlags] = useState<any[]>([]);
@@ -233,7 +234,12 @@ export function MasonNexus({
         ...s,
         fileContent: parsed,
         fileName,
-        name: s.name || parsed._meta_name || parsed.name || fileName.replace(/\.json$/i, ""),
+        name:
+          s.name ||
+          parsed._meta_name ||
+          parsed.title ||
+          parsed.name ||
+          fileName.replace(/(\.sanctuary\.kit)?\.json$/i, ""),
         version:
           parsed.version ||
           parsed._meta_version ||
@@ -357,6 +363,10 @@ export function MasonNexus({
         if (finalContent.template_version !== undefined)
           finalContent.template_version = uploadState.version;
         else finalContent.version = uploadState.version;
+      } else if (uploadState.assetType === "creation_kit") {
+        finalContent.title = uploadState.name || finalContent.title;
+        finalContent.description = uploadState.description || finalContent.description;
+        finalContent.version = uploadState.version;
       } else {
         finalContent.version = uploadState.version;
         finalContent._meta_version = uploadState.version;
@@ -568,9 +578,15 @@ export function MasonNexus({
     },
     {
       id: "workbench_template",
-      label: t("tab_templates", "Templates"),
-      icon: t("icon_draw", "draw"),
+      label: t("tab_config_templates", "Config Templates"),
+      icon: t("icon_tune", "tune"),
       number: getFilteredAssets(getTabAssets("workbench_template")).length,
+    },
+    {
+      id: "creation_kit",
+      label: t("tab_creation_kits", "Creation Kits"),
+      icon: t("icon_architecture", "architecture"),
+      number: getFilteredAssets(getTabAssets("creation_kit")).length,
     },
     {
       id: "blueprint",
@@ -648,19 +664,23 @@ export function MasonNexus({
       displayAssetType === "chameleon"
         ? t("icon_palette", "palette")
         : displayAssetType === "workbench_template"
-          ? t("icon_draw", "draw")
-          : displayAssetType === "blueprint"
-            ? t("icon_account_tree", "account_tree")
-            : t("icon_translate", "translate");
+          ? t("icon_tune", "tune")
+          : displayAssetType === "creation_kit"
+            ? t("icon_architecture", "architecture")
+            : displayAssetType === "blueprint"
+              ? t("icon_account_tree", "account_tree")
+              : t("icon_translate", "translate");
 
     const typeLabel =
       displayAssetType === "chameleon"
         ? t("chameleon", "Theme")
         : displayAssetType === "workbench_template"
-          ? t("workbench_template", "Template")
-          : displayAssetType === "blueprint"
-            ? t("blueprint", "{Blueprint}")
-            : t("lex_lexicon", "Lexicon");
+          ? t("tab_config_templates", "Config Templates")
+          : displayAssetType === "creation_kit"
+            ? t("kit_community_badge", "Creation Kit")
+            : displayAssetType === "blueprint"
+              ? t("blueprint", "{Blueprint}")
+              : t("lex_lexicon", "Lexicon");
 
     const authorName =
       asset.author || masonProfile?.name || t("unknown_mason", "Unknown {Mason}");
@@ -678,6 +698,8 @@ export function MasonNexus({
         />
       ) : displayAssetType === "workbench_template" ? (
         <DynamicTemplatePreviewBanner data={asset} heightClass="h-full" />
+      ) : displayAssetType === "creation_kit" ? (
+        <DynamicCreationKitPreviewBanner data={asset} heightClass="h-full" />
       ) : displayAssetType === "blueprint" ? (
         <DynamicBlueprintPreviewBanner data={asset} heightClass="h-full" />
       ) : (
@@ -836,7 +858,8 @@ export function MasonNexus({
 
   const getUploadLeadTitle = (assetType: string) => {
     if (assetType === "lexicon") return t("upload_lexicon_title", "Upload {Lexicon}");
-    if (assetType === "workbench_template") return t("upload_template_title", "Upload Template");
+    if (assetType === "workbench_template") return t("upload_template_title", "Upload Config Template");
+    if (assetType === "creation_kit") return t("upload_kit_title", "Upload Creation Kit");
     return t("upload_chameleon_title", "Upload {Chameleon}");
   };
 
@@ -879,6 +902,7 @@ export function MasonNexus({
     const lexiconCount = getTabAssets("lexicon").length;
     const chameleonCount = getTabAssets("chameleon").length;
     const templateCount = getTabAssets("workbench_template").length;
+    const creationKitCount = getTabAssets("creation_kit").length;
 
     const quickActions: HubOverviewQuickAction[] = [
       ...(isVerifiedMason
@@ -919,10 +943,17 @@ export function MasonNexus({
       },
       {
         id: "qa-nexus-templates",
-        icon: t("icon_draw", "draw"),
-        title: t("tab_templates", "Templates"),
-        subtitle: `${templateCount} ${t("tab_templates", "Templates")}`,
+        icon: t("icon_tune", "tune"),
+        title: t("tab_config_templates", "Config Templates"),
+        subtitle: `${templateCount} ${t("tab_config_templates", "Config Templates")}`,
         onClick: () => setActiveTab("workbench_template"),
+      },
+      {
+        id: "qa-nexus-creation-kits",
+        icon: t("icon_architecture", "architecture"),
+        title: t("tab_creation_kits", "Creation Kits"),
+        subtitle: `${creationKitCount} ${t("tab_creation_kits", "Creation Kits")}`,
+        onClick: () => setActiveTab("creation_kit"),
       },
     ];
 
@@ -988,7 +1019,7 @@ export function MasonNexus({
             className="col-span-full py-16"
           />
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+          <div className="sa-card-grid">
             {showUploadLead && renderUploadLeadCard(activeTab)}
             {filteredAssets.map((asset) => {
               const isBp = activeTab === "blueprint";
@@ -1007,8 +1038,10 @@ export function MasonNexus({
     : uploadState.assetType === "lexicon"
       ? t("upload_lexicon_title", "Upload {Lexicon}")
       : uploadState.assetType === "workbench_template"
-        ? t("upload_template_title", "Upload Template")
-        : t("upload_chameleon_title", "Upload {Chameleon}");
+        ? t("upload_template_title", "Upload Config Template")
+        : uploadState.assetType === "creation_kit"
+          ? t("upload_kit_title", "Upload Creation Kit")
+          : t("upload_chameleon_title", "Upload {Chameleon}");
 
   return (
     <ElevatedHubLayout
@@ -1170,10 +1203,12 @@ export function MasonNexus({
               uploadState.assetType === "lexicon"
                 ? t("upload_lexicon_name", "{Lexicon} Name")
                 : uploadState.assetType === "workbench_template"
-                  ? t("upload_template_name", "Template Name")
-                  : uploadState.assetType === "blueprint"
-                    ? t("upload_blueprint_name", "{Blueprint} Name")
-                    : t("upload_chameleon_name", "{Chameleon} Name")
+                  ? t("upload_config_template_name", "Config Template Name")
+                  : uploadState.assetType === "creation_kit"
+                    ? t("kit_author_title_lbl", "Kit Title")
+                    : uploadState.assetType === "blueprint"
+                      ? t("upload_blueprint_name", "{Blueprint} Name")
+                      : t("upload_chameleon_name", "{Chameleon} Name")
             }
             value={uploadState.name}
             onChange={(val) => setUploadState((s) => ({ ...s, name: val }))}
@@ -1181,10 +1216,12 @@ export function MasonNexus({
               uploadState.assetType === "lexicon"
                 ? t("upload_lexicon_name", "{Lexicon} Name")
                 : uploadState.assetType === "workbench_template"
-                  ? t("upload_template_name", "Template Name")
-                  : uploadState.assetType === "blueprint"
-                    ? t("upload_blueprint_name", "{Blueprint} Name")
-                    : t("upload_chameleon_name", "{Chameleon} Name")
+                  ? t("upload_config_template_name", "Config Template Name")
+                  : uploadState.assetType === "creation_kit"
+                    ? t("kit_author_title_lbl", "Kit Title")
+                    : uploadState.assetType === "blueprint"
+                      ? t("upload_blueprint_name", "{Blueprint} Name")
+                      : t("upload_chameleon_name", "{Chameleon} Name")
             }
           />
 

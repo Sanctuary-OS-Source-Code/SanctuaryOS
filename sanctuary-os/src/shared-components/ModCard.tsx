@@ -182,7 +182,6 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
   const brokenMods = (mod.isVirtual && mod.flavors ? mod.flavors.filter(getIsBroken) : []).concat(getIsBroken(mod) && !(mod.isVirtual && mod.flavors) ? [mod] : []);
 
   const isShadowed = (isGhosted || isNemesisEquipped || isSwappedState || brokenMods.length > 0) && !isInActiveSet;
-  const hasTier3 = tier3List.length > 0;
 
   const reqCount = (() => {
     const extRegex = getExtensionRegex(activeGameSchema);
@@ -251,21 +250,6 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
 
     return uniqueReqs.size;
   })();
-
-  const handleToggleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (pendingToggleRef.current) return;
-    if (!isInActiveSet) {
-      if (isSwappedState && casualtyList.length > 0) { setConfirmMode('flavor_swap'); return; }
-      if (isNemesisEquipped) { setConfirmMode('casualty'); return; }
-      if (isGhosted) { setConfirmMode('dlc'); return; }
-      if (hasTier3) { setConfirmMode('tier3'); return; }
-      if (brokenMods.length > 0) { setConfirmMode('broken'); return; }
-    }
-    if (isInActiveSet && isFlavorSwap && casualtyList.length > 0) { setConfirmMode('flavor_swap'); return; }
-    if (isInActiveSet && casualtyList.length > 0) { setConfirmMode('casualty'); return; }
-    triggerToggle(e, true, false);
-  };
 
   const chipClass =
     "px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0";
@@ -434,8 +418,16 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
               />
             }
             imageOverlay={
-              <div className="absolute top-3 left-3 z-30 pointer-events-auto">
+              <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-30 pointer-events-auto max-w-[85%]">
                 {statusBadgeNode}
+                {isInActiveSet && (
+                  <div className={chipClass}>
+                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                      {t("icon_verified_user", "verified_user")}
+                    </span>
+                    <span>{t("status_active", "Active")}</span>
+                  </div>
+                )}
               </div>
             }
             title={formatDisplayName(mod.displayName || mod.name)}
@@ -548,8 +540,8 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
               </div>
             }
             actions={
-              <div className="flex items-center gap-1.5 pointer-events-auto">
-                {isBulkMode ? (
+              isBulkMode ? (
+                <div className="flex items-center gap-1.5 pointer-events-auto">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -566,73 +558,8 @@ function ModCardInner({ mod, gameVersion, isInActiveSet, onSelect: _onSelect, on
                       {t("icon_check", "check")}
                     </span>
                   </button>
-                ) : !mod.status?.includes('QUARANTINED') && !mod.status?.includes('ARCHIVED') && (
-                  <button
-                    type="button"
-                    disabled={isToggling}
-                    onClick={handleToggleClick}
-                    className={`relative group/actionbtn w-7 h-7 rounded-lg glass-surface border flex items-center justify-center transition-all cursor-pointer pointer-events-auto ${
-                      isToggling ? 'opacity-50 pointer-events-none' : ''
-                    } ${
-                      isShadowed
-                        ? isSwappedState
-                          ? 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--accent)]'
-                          : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--danger)]'
-                        : hasTier3 && !isInActiveSet
-                          ? 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--warning)]'
-                          : isInActiveSet
-                            ? 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--danger)]'
-                            : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--success)]'
-                    }`}
-                  >
-                    {isShadowed ? (
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {isSwappedState
-                          ? t("icon_swap_horiz", "swap_horiz")
-                          : isNemesisEquipped
-                            ? t("icon_crisis_alert", "crisis_alert")
-                            : isGameVersionMismatch
-                              ? t("icon_sports_esports", "sports_esports")
-                              : hasMissingDeps
-                                ? t("icon_extension", "extension")
-                                : isGhosted
-                                  ? t("icon_currency_exchange", "currency_exchange")
-                                  : t("icon_broken_image", "broken_image")}
-                      </span>
-                    ) : hasTier3 && !isInActiveSet ? (
-                      <span className="material-symbols-outlined !text-[15px]">{t("icon_tune", "tune")}</span>
-                    ) : (
-                      <span className={`material-symbols-outlined !text-[16px] transition-transform duration-200 ${isInActiveSet ? 'rotate-45' : ''}`}>{t("icon_add", "add")}</span>
-                    )}
-
-                    {(isShadowed || hasTier3 || isSwappedState) && !confirmMode && !delayedConfirmMode && (
-                      <HoverTooltip
-                        className="z-[100] !right-0 !translate-x-0 !left-auto"
-                        variant={isShadowed && !isSwappedState ? 'danger' : isSwappedState ? 'accent' : 'warning'}
-                        title={isNemesisEquipped ? t("fatal_conflict", "Severity 4 Collision") : isGameVersionMismatch ? t("unsupported_version", "Unsupported Game Version") : hasMissingDeps ? t("missing_artifacts", "Missing {Mods}") : isGhosted ? t("missing_dlc", "Missing DLC") : isSwappedState ? (isBetaSwap ? t("badge_beta", "BETA") : exclusiveSlotName ? `${t("highlander_exclusive_slot", "Exclusive Slot")}: ${exclusiveSlotName}` : t("flavor_swap", "Flavor Swap")) : t("tier3_conflict", "Severity 3 Collision")}
-                        subtitle={isNemesisEquipped
-                          ? formatDisplayName(casualtyList[0]?.name || casualtyList[0] || "") + (casualtyList[0]?.note ? ` - ${casualtyList[0].note}` : "") + (casualtyList.length > 1 ? ` (+${casualtyList.length - 1})` : "")
-                          : isGameVersionMismatch
-                            ? (
-                              <>
-                                <div className="w-full truncate">{t("tooltip_required", "Required:")} {formatVersionRangesLabel(requiredVersions || [])}</div>
-                                <div className="w-full truncate">{t("tooltip_current", "Current:")} {gameVersion || t("unknown", "Unknown")}</div>
-                              </>
-                            )
-                            : hasMissingDeps
-                              ? formatDisplayName(typeof missingDeps[0] === 'string' ? missingDeps[0] : (missingDeps[0]?.name || missingDeps[0]?.id || '')) + (missingDeps.length > 1 ? ` (+${missingDeps.length - 1})` : "")
-                              : isGhosted
-                                ? missingPacks.map((p: string) => mapDlcCode(p)).join(", ")
-                                : isSwappedState
-                                  ? formatDisplayName(casualtyList[0]?.name || casualtyList[0] || "") + (casualtyList.length > 1 ? ` (+${casualtyList.length - 1})` : "")
-                                  : hasTier3
-                                    ? formatDisplayName(tier3List[0]?.name || tier3List[0] || "") + (tier3List[0]?.note ? ` - ${tier3List[0].note}` : "")
-                                    : ""}
-                      />
-                    )}
-                  </button>
-                )}
-              </div>
+                </div>
+              ) : undefined
             }
             footer={
               isParent && !hideHitBox ? (

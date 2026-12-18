@@ -347,6 +347,8 @@ pub struct SchemaConflictAnalyzer {
     pub selector_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignored_key_prefixes: Option<Vec<String>>,
 }
 
 fn default_true() -> bool {
@@ -699,6 +701,312 @@ pub struct SchemaPreviewExtractor {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaRecipeStarterFile {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub content_template: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaCreatorRecipe {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub title_lexicon_key: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub desc_lexicon_key: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub difficulty: Option<String>,
+    #[serde(default)]
+    pub workflow_kind: String,
+    #[serde(default)]
+    pub target_extension: Option<String>,
+    #[serde(default)]
+    pub scaffold_folders: Vec<String>,
+    #[serde(default)]
+    pub starter_files: Vec<SchemaRecipeStarterFile>,
+    #[serde(default)]
+    pub coach_steps: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaContainerAuthoringCodec {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub codec_family: String,
+    #[serde(default)]
+    pub magic_bytes: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub format_major_version: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub format_minor_version: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub header_size: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub header_offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub index_count_offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub index_offset_pos: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub index_size_offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub entry_size: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub key_size: Option<u64>,
+    #[serde(default)]
+    pub endian: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub bitmask_constant_header: Option<bool>,
+    #[serde(default)]
+    pub compression_codec: Option<String>,
+    #[serde(default)]
+    pub hash_algorithm: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaBinaryFieldEnumOption {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaBinaryFieldDef {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub field_type: String,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub byte_len: Option<u64>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub enum_options: Option<Vec<SchemaBinaryFieldEnumOption>>,
+    #[serde(default)]
+    pub min_value: Option<f64>,
+    #[serde(default)]
+    pub max_value: Option<f64>,
+    #[serde(default)]
+    pub foreign_key_hint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaTableStructDescriptor {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub magic_bytes: Option<String>,
+    #[serde(default)]
+    pub endian: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub header_size: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub row_count_offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub row_offset_pos: Option<u64>,
+    #[serde(default)]
+    pub row_stride: u64,
+    #[serde(default)]
+    pub primary_key_field: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub supports_sparse_row_delta: Option<bool>,
+    #[serde(default)]
+    pub fields: Vec<SchemaBinaryFieldDef>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaTextureAudioProfile {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub preferred_dds_format: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub require_power_of_two: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub generate_mipmaps: Option<bool>,
+    #[serde(default)]
+    pub r_channel_role: Option<String>,
+    #[serde(default)]
+    pub g_channel_role: Option<String>,
+    #[serde(default)]
+    pub b_channel_role: Option<String>,
+    #[serde(default)]
+    pub a_channel_role: Option<String>,
+    #[serde(default)]
+    pub audio_loop_tag_style: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaMeshVertexAttribute {
+    #[serde(default)]
+    pub semantic: String, // "POSITION" | "NORMAL" | "TEXCOORD_0" | "JOINTS_0" | "WEIGHTS_0"
+    #[serde(default)]
+    pub component_type: String, // "f32" | "f16" | "snorm16" | "unorm16" | "u8" | "u8_norm"
+    #[serde(default)]
+    pub offset: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaMeshRigAdapter {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub magic_bytes: Option<String>,
+    #[serde(default)]
+    pub endian: Option<String>,
+    #[serde(default)]
+    pub up_axis: Option<String>, // "Y_UP" | "Z_UP"
+    #[serde(default)]
+    pub header_size: u64,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub vertex_count_offset: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64_flex")]
+    pub index_count_offset: Option<u64>,
+    #[serde(default)]
+    pub vertex_stride: u64,
+    #[serde(default)]
+    pub index_type: Option<String>, // "u16" | "u32"
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub max_bones_per_mesh: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub max_vertices_per_lod: Option<u32>,
+    #[serde(default)]
+    pub skeleton_joint_names: Vec<String>,
+    #[serde(default)]
+    pub attributes: Vec<SchemaMeshVertexAttribute>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaCreationKitRails {
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub require_creator_namespace: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub max_subfolder_depth: Option<u32>,
+    #[serde(default)]
+    pub target_container_mode: Option<String>, // "loose_files" | "zip_container" | "binary_chunk_index"
+    #[serde(default)]
+    pub target_extension: Option<String>,
+    #[serde(default)]
+    pub exclusive_slot_hint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaCreationKitField {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub field_type: String, // "text" | "textarea" | "number" | "slider" | "boolean" | "select" | "color" | "texture" | "audio" | "mesh_3d"
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub help_text: Option<String>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub default_value: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub required: Option<bool>,
+    #[serde(default)]
+    pub min_value: Option<f64>,
+    #[serde(default)]
+    pub max_value: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub options: Vec<SchemaBinaryFieldEnumOption>,
+    #[serde(default)]
+    pub texture_format: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub texture_width: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flex")]
+    pub texture_height: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub generate_mipmaps: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaCreationKitOutputRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub output_kind: String, // "template_text" | "compiled_texture" | "copied_asset"
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub container_entry_key_template: Option<String>,
+    #[serde(default)]
+    pub source_field_id: Option<String>,
+    #[serde(default)]
+    pub content_template: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaAssetCreationKit {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub difficulty: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub is_official_rail: Option<bool>,
+    #[serde(default)]
+    pub community_guide_notes: Vec<String>,
+    #[serde(default)]
+    pub rails: Option<SchemaCreationKitRails>,
+    #[serde(default)]
+    pub fields: Vec<SchemaCreationKitField>,
+    #[serde(default)]
+    pub outputs: Vec<SchemaCreationKitOutputRule>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct SchemaExceptionCorrelation {
     #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
     pub enabled: Option<bool>,
@@ -879,6 +1187,18 @@ pub struct GameSchema {
     pub artifact_groups: Option<Vec<SchemaArtifactGroupRule>>,
     #[serde(default)]
     pub preview_extractors: Option<Vec<SchemaPreviewExtractor>>,
+    #[serde(default)]
+    pub creator_recipes: Option<Vec<SchemaCreatorRecipe>>,
+    #[serde(default)]
+    pub authoring_codecs: Option<Vec<SchemaContainerAuthoringCodec>>,
+    #[serde(default)]
+    pub table_struct_schemas: Option<Vec<SchemaTableStructDescriptor>>,
+    #[serde(default)]
+    pub texture_audio_profiles: Option<Vec<SchemaTextureAudioProfile>>,
+    #[serde(default)]
+    pub mesh_rig_adapters: Option<Vec<SchemaMeshRigAdapter>>,
+    #[serde(default)]
+    pub creation_kits: Option<Vec<SchemaAssetCreationKit>>,
     #[serde(default)]
     pub exception_correlation: Option<SchemaExceptionCorrelation>,
     #[serde(default)]

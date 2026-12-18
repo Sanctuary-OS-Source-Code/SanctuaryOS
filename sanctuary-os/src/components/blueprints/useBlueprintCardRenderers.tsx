@@ -1,4 +1,4 @@
-import { HoverTooltip, countBlueprintArtifacts } from "../../shared";
+import { countBlueprintArtifacts } from "../../shared";
 import { UniversalCard } from "../universal/UniversalCard";
 import { DynamicBlueprintPreviewBanner } from "../../chameleon-components/ThemeCard";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../../shared-components/ContextMenu";
@@ -184,93 +184,16 @@ export function useBlueprintCardRenderers({
           </>
         }
         footer={
-          <div className="flex flex-col gap-2.5 w-full">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleOpenInSignatureQueue(cloudTarget, queueIdx);
-              }}
-              className="w-full h-9 rounded-xl font-black text-[10px] tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 relative border bg-transparent glass-surface border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] cursor-pointer"
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {t("icon_draw", "draw")}
+          <div className="flex items-center justify-between w-full gap-2">
+            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80 truncate">
+              {sourceDevice}
+            </span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+              <span>{t("pipeline_btn_open_sig_queue", "Inspect & Deploy")}</span>
+              <span className="material-symbols-outlined !text-[14px] leading-none">
+                {t("icon_arrow_forward", "arrow_forward")}
               </span>
-              <span className="truncate">
-                {t("pipeline_btn_open_sig_queue", "Inspect & Deploy")}
-              </span>
-            </button>
-
-            <div className={`grid ${matchingLocalSet ? "grid-cols-3" : "grid-cols-2"} gap-2`}>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleTogglePipelineCompleteLocally(cloudTarget);
-                }}
-                className={`h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer ${cloudTarget.isCompletedLocally
-                    ? "text-[var(--success)]"
-                    : "text-[var(--subtext)] hover:text-[var(--success)]"
-                  }`}
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {cloudTarget.isCompletedLocally
-                    ? t("icon_check_circle", "check_circle")
-                    : t("icon_task_alt", "task_alt")}
-                </span>
-                <HoverTooltip
-                  title={
-                    cloudTarget.isCompletedLocally
-                      ? t("sig_queue_btn_mark_pending_local", "Mark Pending on This System")
-                      : t("sig_queue_btn_mark_complete_local", "Mark Complete on This System")
-                  }
-                />
-              </button>
-
-              {matchingLocalSet && (
-                <button
-                  type="button"
-                  disabled={stagingRigSetName === matchingLocalSet.name}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleStageSetToRigQueue(matchingLocalSet);
-                  }}
-                  className="h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer"
-                >
-                  <span
-                    className={`material-symbols-outlined !text-[16px] ${stagingRigSetName === matchingLocalSet.name
-                        ? "animate-spin text-[var(--accent)]"
-                        : ""
-                      }`}
-                  >
-                    {stagingRigSetName === matchingLocalSet.name
-                      ? t("icon_sync", "sync")
-                      : t("icon_devices", "devices")}
-                  </span>
-                  <HoverTooltip
-                    title={t("pipeline_btn_update_beam", "Update in Pipeline")}
-                  />
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={shreddingRowId === cloudTarget.rowId}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleShredPipelineRow(cloudTarget);
-                }}
-                className="h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--danger)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_delete_forever", "delete_forever")}
-                </span>
-                <HoverTooltip
-                  title={t("staging_btn_shred_short", "Clear")}
-                  variant="danger"
-                />
-              </button>
-            </div>
+            </span>
           </div>
         }
       />
@@ -293,53 +216,20 @@ export function useBlueprintCardRenderers({
     const isDeployed = activeSetName === set.name;
     const linkedModsCount = countBlueprintArtifacts(set.mods, activeGameSchema);
 
-    const titleNode =
-      editingSetName === set.name ? (
-        <div onClick={(e) => e.stopPropagation()} className="w-full">
-          <input
-            autoFocus
-            value={newSetName}
-            onChange={(e) => setNewSetName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (renamePlaySet && newSetName.trim() !== "" && newSetName !== set.name) {
-                  renamePlaySet(set.name, newSetName.trim());
-                }
-                setEditingSetName(null);
-              } else if (e.key === "Escape") {
-                setEditingSetName(null);
-              }
-            }}
-            onBlur={() => {
-              if (renamePlaySet && newSetName.trim() !== "" && newSetName !== set.name) {
-                renamePlaySet(set.name, newSetName.trim());
-              }
-              setEditingSetName(null);
-            }}
-            className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] px-3 py-1.5 rounded-xl text-sm font-black text-[var(--text)] tracking-tight outline-none focus:border-[var(--accent)] transition-colors"
-          />
-        </div>
-      ) : (
-        <div
-          className="flex items-center gap-2 cursor-pointer w-full group/editbtn"
-          onClick={(e) => {
-            e.stopPropagation();
-            setNewSetName(set.name);
-            setEditingSetName(set.name);
-          }}
-        >
-          <span className="truncate">{set.name}</span>
-          <span className="material-symbols-outlined !text-[14px] opacity-0 group-hover/editbtn:opacity-100 transition-opacity text-[var(--subtext)] hover:text-[var(--accent)] shrink-0">
-            {t("icon_edit", "edit")}
-          </span>
-        </div>
-      );
+    const openBlueprintDrawer = () => {
+      if (setActivePlaySetIndex) {
+        const idx = playSets.findIndex((s: any) => s.name === set.name);
+        if (idx >= 0) setActivePlaySetIndex(idx);
+      }
+      setIsArchitectOpen(true);
+    };
 
     return (
       <UniversalCard
         key={set.name}
         layout="vertical"
         isActive={isDeployed}
+        onClick={openBlueprintDrawer}
         icon={isDeployed ? t("icon_verified_user", "verified_user") : t("icon_map", "map")}
         customIcon={
           <DynamicBlueprintPreviewBanner
@@ -348,7 +238,7 @@ export function useBlueprintCardRenderers({
             heightClass="h-full"
           />
         }
-        title={titleNode}
+        title={set.name}
         subtitle={isDeployed ? t("btn_deployed", "Deployed") : t("term_blueprint", "{Blueprint}")}
         onContextMenu={(e) => {
           const items: SanctuaryContextMenuItem[] = [
@@ -537,38 +427,45 @@ export function useBlueprintCardRenderers({
                 </span>
               </div>
             )}
+            {isPinned && (
+              <div className={`${VAULT_CHIP_CLASS} text-[var(--accent)]`}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_keep", "keep")}
+                </span>
+                <span>{t("pinned", "Pinned")}</span>
+              </div>
+            )}
           </div>
         }
-        actions={
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              togglePin(set.name);
-            }}
-            className={`w-6 h-6 rounded-lg glass-surface border flex items-center justify-center transition-all relative cursor-pointer ${isPinned
-                ? "text-[var(--accent)] border-[color-mix(in_srgb,var(--text)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] opacity-100"
-                : "text-[var(--subtext)] opacity-75 hover:opacity-100 border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)]"
-              }`}
-          >
-            <span
-              className="material-symbols-outlined !text-[14px]"
-              style={{
-                fontVariationSettings: isPinned ? "'FILL' 1" : "'FILL' 0",
-              }}
-            >
-              {isPinned
-                ? t("icon_keep", "keep")
-                : t("icon_keep_off", "keep_off")}
-            </span>
-            <HoverTooltip
-              title={
-                isPinned
-                  ? t("action_unpin", "Unpin {Blueprint}")
-                  : t("action_pin", "Pin {Blueprint}")
-              }
-            />
-          </button>
+        badges={
+          <>
+            <div className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                {t("icon_extension", "extension")}
+              </span>
+              <span>
+                {linkedModsCount} {t("artifacts_linked", "{Mods} Linked")}
+              </span>
+            </div>
+            {hasAlerts && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    alertStatus.tier4 > 0 || alertStatus.broken > 0
+                      ? "text-[var(--danger)]"
+                      : "text-[var(--warning)]"
+                  }`}
+                >
+                  {alertStatus.tier4 > 0 || alertStatus.broken > 0
+                    ? t("icon_error", "error")
+                    : t("icon_warning", "warning")}
+                </span>
+                <span>
+                  {alertStatus.total} {t("system_alerts_title", "Alerts")}
+                </span>
+              </div>
+            )}
+          </>
         }
         footer={
           <div className="flex flex-col gap-2.5 w-full">
@@ -621,170 +518,18 @@ export function useBlueprintCardRenderers({
                 />
               </button>
             )}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  equipPlaySet && equipPlaySet(set.name);
-                }}
-                className={`flex-1 h-9 rounded-xl font-black text-[10px] tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 relative border glass-surface border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] ${isDeployed
-                    ? "text-[var(--success)]"
-                    : "text-[var(--accent)]"
-                  }`}
-              >
-                <span className="material-symbols-outlined !text-[15px]">
-                  {isDeployed
-                    ? t("icon_verified_user", "verified_user")
-                    : t("icon_play_circle", "play_circle")}
+            <div className="flex items-center justify-between w-full gap-2">
+              <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80 truncate">
+                {isDeployed
+                  ? t("btn_deployed", "Deployed")
+                  : t("status_standby", "Standby")}
+              </span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                <span>{t("btn_inspect_short", "Inspect")}</span>
+                <span className="material-symbols-outlined !text-[14px] leading-none">
+                  {t("icon_arrow_forward", "arrow_forward")}
                 </span>
-                <span>
-                  {isDeployed ? t("btn_deployed", "Deployed") : t("playsets_btn_equip", "Equip")}
-                </span>
-                <HoverTooltip
-                  title={
-                    isDeployed
-                      ? t("btn_deployed", "Deployed")
-                      : t("action_equip", "Equip {Blueprint}")
-                  }
-                />
-              </button>
-
-              {handleOpenQuickBuilder && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenQuickBuilder(set.name);
-                  }}
-                  className="h-9 px-3 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-xl transition-all flex items-center justify-center relative text-[var(--text)] hover:text-[var(--accent)] cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[17px]">
-                    {t("icon_playlist_add_check", "playlist_add_check")}
-                  </span>
-                  <HoverTooltip
-                    title={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
-                  />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (setActivePlaySetIndex)
-                    setActivePlaySetIndex(playSets.findIndex((s: any) => s.name === set.name));
-                  setIsArchitectOpen(true);
-                }}
-                className={`h-9 px-3.5 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-xl transition-all flex items-center justify-center gap-1.5 relative font-black uppercase text-[10px] tracking-wider ${hasAlerts
-                    ? alertStatus.tier4 > 0 || alertStatus.broken > 0
-                      ? "text-[var(--danger)]"
-                      : "text-[var(--warning)]"
-                    : "text-[var(--text)] hover:text-[var(--accent)]"
-                  }`}
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {hasAlerts
-                    ? alertStatus.tier4 > 0 || alertStatus.broken > 0
-                      ? t("icon_error", "error")
-                      : t("icon_warning", "warning")
-                    : t("icon_tune", "tune")}
-                </span>
-                <HoverTooltip
-                  title={
-                    hasAlerts
-                      ? `${alertStatus.total} ${t("system_alerts_title", "Alerts")}`
-                      : t("architect", "Blueprint Architect")
-                  }
-                />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-4 gap-2">
-              <button
-                type="button"
-                disabled={stagingRigSetName === set.name}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleStageSetToRigQueue(set);
-                }}
-                className={`h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer ${stagedRigSuccessSetName === set.name
-                    ? "text-[var(--success)]"
-                    : "text-[var(--subtext)] hover:text-[var(--accent)]"
-                  }`}
-              >
-                <span
-                  className={`material-symbols-outlined !text-[16px] ${stagingRigSetName === set.name ? "animate-spin text-[var(--accent)]" : ""
-                    }`}
-                >
-                  {stagingRigSetName === set.name
-                    ? t("icon_sync", "sync")
-                    : stagedRigSuccessSetName === set.name
-                      ? t("icon_check_circle", "check_circle")
-                      : t("icon_devices", "devices")}
-                </span>
-                <HoverTooltip
-                  title={
-                    stagedRigSuccessSetName === set.name
-                      ? t("status_rig_queue_sent", "{Blueprint} Staged to Rig Queue!")
-                      : t("action_send_rig_queue", "Send to Rig Queue")
-                  }
-                />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenMatrix(set.name);
-                }}
-                className="h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_cloud", "cloud")}
-                </span>
-                <HoverTooltip title={t("action_uplink", "Uplink")} />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  exportPlaySet && exportPlaySet(set.name);
-                }}
-                className="h-8 glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] rounded-lg transition-all flex items-center justify-center relative cursor-pointer"
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {t("icon_upload", "upload")}
-                </span>
-                <HoverTooltip title={t("action_export", "Export")} />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (deleteConfirm === set.name) {
-                    deletePlaySet && deletePlaySet(set.name);
-                    setDeleteConfirm(null);
-                  } else {
-                    setDeleteConfirm(set.name);
-                    setTimeout(() => setDeleteConfirm(null), 3000);
-                  }
-                }}
-                className={`h-8 transition-all flex items-center justify-center rounded-lg border glass-surface border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] relative cursor-pointer ${deleteConfirm === set.name
-                    ? "text-[var(--danger)]"
-                    : "text-[var(--subtext)] hover:text-[var(--danger)]"
-                  }`}
-              >
-                <span className="material-symbols-outlined !text-[16px]">
-                  {deleteConfirm === set.name
-                    ? t("icon_warning", "warning")
-                    : t("icon_delete", "delete")}
-                </span>
-                <HoverTooltip
-                  title={
-                    deleteConfirm === set.name ? t("confirm", "Confirm") : t("purge", "Delete")
-                  }
-                />
-              </button>
+              </span>
             </div>
           </div>
         }

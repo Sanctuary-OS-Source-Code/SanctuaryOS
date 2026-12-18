@@ -126,15 +126,29 @@ export function StatTileCarousel({ children, innerClassName = "px-1" }: any) {
 
 export function AlertStatTile({ broadcast, alertType, onClick, active, className = "" }: any) {
     const { t } = useLexicon();
+    const resolvedMeta = React.useMemo(
+        () => (broadcast ? extractDispatchMetadata(broadcast) : null),
+        [broadcast]
+    );
     const resolvedAlertType = React.useMemo(() => {
         if (alertType) return alertType;
-        if (broadcast) {
-            const meta = extractDispatchMetadata(broadcast);
-            return formatDispatchCategory(meta.alertOrDispatchType, t);
+        if (resolvedMeta) {
+            return formatDispatchCategory(resolvedMeta.alertOrDispatchType, t);
         }
         return t("comms_btn_alert", "Alert");
-    }, [alertType, broadcast, t]);
-    
+    }, [alertType, resolvedMeta, t]);
+
+    const previewSubtitle = React.useMemo(() => {
+        if (!broadcast) return undefined;
+        const raw =
+            resolvedMeta?.cleanContent ||
+            broadcast.description ||
+            broadcast.message ||
+            broadcast.content ||
+            "";
+        return stripMarkdown(String(raw)) || resolvedAlertType;
+    }, [broadcast, resolvedMeta, resolvedAlertType]);
+
     return (
         <DashboardStatTile
             className={className}
@@ -144,6 +158,10 @@ export function AlertStatTile({ broadcast, alertType, onClick, active, className
             disableBgStrip={true}
             colorClass={active ? "!bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] !border-[color-mix(in_srgb,var(--danger)_40%,transparent)] !text-[var(--danger)] shadow-[0_0_20px_color-mix(in_srgb,var(--danger)_15%,transparent)] animate-pulse w-full" : "border-[color-mix(in_srgb,var(--warning)_30%,transparent)] text-[var(--warning)] w-full"}
             onClick={onClick}
+            tooltipTitle={broadcast?.title || t("tile_global_alert", "Global Alert")}
+            tooltipSubtitle={previewSubtitle}
+            tooltipVariant={active ? "danger" : "warning"}
+            tooltipIcon={broadcast?.icon || t("icon_campaign", "campaign")}
         />
     );
 }
@@ -278,7 +296,7 @@ export function CommandScreenStats({ children, gridClassOverride }: any) {
 
 export function CommandScreenBody({ children }: any) {
     return (
-        <div className="flex flex-col lg:flex-row gap-8 xl:gap-10 w-full min-h-0 flex-1">
+        <div className="flex flex-col lg:flex-row gap-8 xl:gap-10 w-full min-h-0 flex-1 sa-command-body">
             {children}
         </div>
     );
@@ -295,7 +313,7 @@ export function CommandScreenMain({ children }: any) {
 export function CommandScreenSidebar({ title, subtitle: _subtitle, icon, children, metrics, metricsTitle, metricsSubtitle, metricsIcon }: any) {
     const { t } = useLexicon();
     return (
-        <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8">
+        <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8 sa-command-sidebar">
             <div className="flex flex-col gap-4">
                 <CommandScreenSectionHeading
                     title={title || t("command_operations", "Command Operations")}
@@ -341,7 +359,7 @@ export function SystemBroadcastsGrid({ broadcasts, setViewingPost }: any) {
     const showCommLinkImages = useStore((state) => state.showCommLinkImages);
     const dateFormat = useStore((state) => state.dateFormat);
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+        <div className="sa-card-grid w-full">
             {broadcasts.length > 0 ? broadcasts.map((post: any) => {
                 const postImg = showCommLinkImages !== false ? extractPostImage(post) : undefined;
                 const authorName = post.masons?.name || t("author_sanctuary_team", "Sanctuary Foundry");

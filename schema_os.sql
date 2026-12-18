@@ -177,14 +177,12 @@ $$;
 CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     username TEXT UNIQUE,
-    email TEXT,
     role TEXT DEFAULT 'citizen',
     is_banned BOOLEAN DEFAULT false,
     blacklist_reason TEXT,
     dev_build_until TIMESTAMP WITH TIME ZONE,
     donation_credit_cents INTEGER DEFAULT 0,
     total_months_unlocked INTEGER DEFAULT 0,
-    last_donation_at TIMESTAMP WITH TIME ZONE,
     web_dev_channel_enabled BOOLEAN NOT NULL DEFAULT false,
     dmca_strike_count SMALLINT NOT NULL DEFAULT 0,
     cloud_publishing_revoked BOOLEAN NOT NULL DEFAULT false,
@@ -856,11 +854,10 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-    INSERT INTO public.profiles (id, username, email, role)
+    INSERT INTO public.profiles (id, username, role)
     VALUES (
         NEW.id,
         NEW.raw_user_meta_data->>'username',
-        NEW.email,
         'citizen'
     )
     ON CONFLICT (id) DO NOTHING;
@@ -910,7 +907,10 @@ BEGIN
             NEW.dev_build_until := NULL;
             NEW.donation_credit_cents := 0;
             NEW.total_months_unlocked := 0;
-            NEW.last_donation_at := NULL;
+            NEW.dmca_strike_count := 0;
+            NEW.cloud_publishing_revoked := false;
+            NEW.cloud_publishing_revoked_reason := NULL;
+            NEW.dmca_strike_log := '[]'::jsonb;
         ELSE
             NEW.role := OLD.role;
             NEW.role_scopes := OLD.role_scopes;
@@ -921,7 +921,10 @@ BEGIN
             NEW.dev_build_until := OLD.dev_build_until;
             NEW.donation_credit_cents := OLD.donation_credit_cents;
             NEW.total_months_unlocked := OLD.total_months_unlocked;
-            NEW.last_donation_at := OLD.last_donation_at;
+            NEW.dmca_strike_count := OLD.dmca_strike_count;
+            NEW.cloud_publishing_revoked := OLD.cloud_publishing_revoked;
+            NEW.cloud_publishing_revoked_reason := OLD.cloud_publishing_revoked_reason;
+            NEW.dmca_strike_log := OLD.dmca_strike_log;
         END IF;
     END IF;
     RETURN NEW;
@@ -1045,6 +1048,9 @@ AS $$
 BEGIN
     IF TG_OP = 'DELETE' AND COALESCE(current_setting('sanctuary.allow_audit_prune', true), '') = 'true' THEN
         RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE' AND COALESCE(current_setting('sanctuary.allow_audit_prune', true), '') = 'true' THEN
+        RETURN NEW;
     END IF;
     RAISE EXCEPTION 'Audit logs are append-only. Modification or deletion is strictly forbidden.';
 END;
@@ -1178,8 +1184,7 @@ BEGIN
     UPDATE public.profiles
     SET dev_build_until = v_new_until,
         donation_credit_cents = v_new_credit,
-        total_months_unlocked = v_new_months,
-        last_donation_at = NOW()
+        total_months_unlocked = v_new_months
     WHERE id = p_user_id;
 
     RETURN jsonb_build_object(
@@ -1803,11 +1808,11 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_uid UUID := (SELECT auth.uid());
     v_endpoint TEXT := btrim(COALESCE(p_payload->>'endpoint', ''));
     v_p256dh TEXT := btrim(COALESCE(p_payload->>'p256dh', ''));
     v_auth TEXT := btrim(COALESCE(p_payload->>'auth', ''));
-    v_existing_uid UUID;
+    v_user_hash TEXT := NULLIF(btrim(COALESCE(p_payload->>'user_hash', '')), '');
+    v_existing_hash TEXT;
     v_spokes TEXT[];
 BEGIN
     IF v_endpoint !~* '^https://([a-z0-9-]+\.)*(fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com|push\.opera\.com)/'
@@ -1816,13 +1821,13 @@ BEGIN
         RAISE EXCEPTION 'Invalid Web Push subscription payload';
     END IF;
 
-    SELECT user_id INTO v_existing_uid
+    SELECT user_hash INTO v_existing_hash
     FROM public.pwa_push_subscriptions
     WHERE endpoint = v_endpoint
     FOR UPDATE;
 
-    IF FOUND AND v_existing_uid IS NOT NULL AND v_existing_uid IS DISTINCT FROM v_uid THEN
-        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another authenticated citizen';
+    IF FOUND AND v_existing_hash IS NOT NULL AND v_user_hash IS NOT NULL AND v_existing_hash IS DISTINCT FROM v_user_hash THEN
+        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another blinded user hash';
     END IF;
 
     IF jsonb_typeof(p_payload->'subscribed_spokes') = 'array' THEN
@@ -1850,12 +1855,12 @@ BEGIN
         v_endpoint,
         v_p256dh,
         v_auth,
-        v_uid,
-        NULLIF(btrim(COALESCE(p_payload->>'user_hash', '')), ''),
+        NULL,
+        v_user_hash,
         NULLIF(btrim(COALESCE(p_payload->>'handshake_token', '')), ''),
         NULLIF(btrim(COALESCE(p_payload->>'staging_token', '')), ''),
         NULLIF(btrim(COALESCE(p_payload->>'companion_token', '')), ''),
-        NULLIF(btrim(COALESCE(p_payload->>'device_label', '')), ''),
+        NULL,
         v_spokes,
         COALESCE(p_payload->'prefs', '{}'::jsonb),
         NOW()
@@ -1863,12 +1868,12 @@ BEGIN
     ON CONFLICT (endpoint) DO UPDATE SET
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
-        user_id = COALESCE(v_uid, public.pwa_push_subscriptions.user_id),
+        user_id = NULL,
         user_hash = EXCLUDED.user_hash,
         handshake_token = EXCLUDED.handshake_token,
         staging_token = EXCLUDED.staging_token,
         companion_token = EXCLUDED.companion_token,
-        device_label = EXCLUDED.device_label,
+        device_label = NULL,
         subscribed_spokes = EXCLUDED.subscribed_spokes,
         prefs = EXCLUDED.prefs,
         updated_at = NOW();
@@ -1937,11 +1942,14 @@ BEGIN
 
     IF p_new_email IS NOT NULL AND btrim(p_new_email) <> '' THEN
         v_clean_email := lower(btrim(p_new_email));
+        IF v_clean_email NOT LIKE 'zk-%@blind.%' THEN
+            RAISE EXCEPTION 'Zero-PII Policy: Plaintext email storage is prohibited. Supply a blinded zk-*@blind.* alias.';
+        END IF;
         IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email AND id <> v_uid) THEN
             RAISE EXCEPTION 'That email or blind alias is already registered to another account.';
         END IF;
 
-        v_updated_meta := v_updated_meta || v_safe_patch || jsonb_build_object('email', v_clean_email);
+        v_updated_meta := (v_updated_meta - 'email') || (v_safe_patch - 'email') || jsonb_build_object('blinded_email_enabled', true);
 
         UPDATE auth.users
         SET email = v_clean_email,
@@ -1955,13 +1963,11 @@ BEGIN
         WHERE id = v_uid;
 
         UPDATE auth.identities
-        SET identity_data = COALESCE(identity_data, '{}'::jsonb) || jsonb_build_object('email', v_clean_email),
+        SET identity_data = (COALESCE(identity_data, '{}'::jsonb) - 'email') || jsonb_build_object('email', v_clean_email),
             updated_at = NOW()
         WHERE user_id = v_uid AND provider = 'email';
-
-        UPDATE public.profiles SET email = v_clean_email WHERE id = v_uid;
     ELSIF v_safe_patch <> '{}'::jsonb THEN
-        v_updated_meta := v_updated_meta || v_safe_patch;
+        v_updated_meta := (v_updated_meta - 'email') || (v_safe_patch - 'email');
         UPDATE auth.users
         SET raw_user_meta_data = v_updated_meta,
             updated_at = NOW()
@@ -2123,45 +2129,22 @@ REVOKE ALL ON FUNCTION public.sanctuary_reset_own_password_from_recovery(TEXT, J
 GRANT EXECUTE ON FUNCTION public.sanctuary_reset_own_password_from_recovery(TEXT, JSONB) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_check_recovery_method(
-    p_email TEXT,
+    p_email TEXT DEFAULT NULL,
     p_blind_email TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth
+SET search_path = public
 AS $$
-DECLARE
-    v_clean_email TEXT := lower(trim(COALESCE(p_email, '')));
-    v_clean_blind TEXT := lower(trim(COALESCE(p_blind_email, '')));
-    v_matched_blind BOOLEAN := false;
-    v_matched_plain BOOLEAN := false;
 BEGIN
-    IF length(v_clean_email) NOT BETWEEN 3 AND 254
-       OR position('@' in v_clean_email) <= 1
-       OR v_clean_blind NOT LIKE 'zk-%@blind.%'
-       OR length(v_clean_blind) > 254 THEN
-        RETURN jsonb_build_object('is_blinded_account', false);
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM auth.users WHERE lower(email) = v_clean_blind
-    ) THEN
-        v_matched_blind := true;
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email
-    ) THEN
-        v_matched_plain := true;
-    END IF;
-
-    RETURN jsonb_build_object(
-        'is_blinded_account', (v_matched_blind AND NOT v_matched_plain)
-    );
+    -- Zero-PII Constant-Time Response: All Sanctuary accounts use blinded aliases and FIDO2/Sovereign recovery.
+    -- Never probe auth.users for plaintext emails to eliminate account-enumeration oracles.
+    RETURN jsonb_build_object('is_blinded_account', true);
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.sanctuary_check_recovery_method(TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.sanctuary_check_recovery_method(TEXT, TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_resolve_login_identifier(
@@ -2892,11 +2875,11 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'buckets') THEN
         INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-        VALUES ('backgrounds', 'backgrounds', true, 524288, ARRAY['image/webp', 'image/png', 'image/jpeg'])
+        VALUES ('backgrounds', 'backgrounds', true, 262144, ARRAY['image/webp'])
         ON CONFLICT (id) DO UPDATE
         SET public = true,
-            file_size_limit = 524288,
-            allowed_mime_types = ARRAY['image/webp', 'image/png', 'image/jpeg'];
+            file_size_limit = 262144,
+            allowed_mime_types = ARRAY['image/webp'];
 
         EXECUTE 'DROP POLICY IF EXISTS "Backgrounds are publicly accessible." ON storage.objects';
         EXECUTE 'DROP POLICY IF EXISTS "Anyone can upload backgrounds." ON storage.objects';
@@ -2918,7 +2901,7 @@ DROP INDEX IF EXISTS public.idx_keeper_tickets_user_created;
 DROP INDEX IF EXISTS public.idx_keeper_broadcasts_category;
 CREATE INDEX IF NOT EXISTS idx_keeper_tickets_author_created ON public.keeper_tickets(author_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_hub_profiles_lower_username ON public.profiles (LOWER(username));
-CREATE INDEX IF NOT EXISTS idx_hub_profiles_lower_email ON public.profiles (LOWER(email)) WHERE email IS NOT NULL;
+DROP INDEX IF EXISTS public.idx_hub_profiles_lower_email;
 
 -- ============================================================================
 -- MULTI-TENANT PARTNER SPOKE WEBHOOK SECRETS (SERVICE_ROLE ONLY)
@@ -2993,6 +2976,315 @@ SET schema_slot = 'live'
 WHERE id = 'default'
   AND schema_slot IS DISTINCT FROM 'live';
 
+-- ============================================================================
+-- 13. ZERO-PII & STATUTORY COMPLIANCE HARDENING (0008)
+-- ============================================================================
+
+ALTER TABLE IF EXISTS public.profiles
+    DROP COLUMN IF EXISTS email,
+    DROP COLUMN IF EXISTS last_donation_at;
+
+UPDATE public.pwa_push_subscriptions
+SET user_id = NULL,
+    device_label = NULL
+WHERE user_id IS NOT NULL OR device_label IS NOT NULL;
+
+DROP POLICY IF EXISTS "hub_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions;
+CREATE POLICY "hub_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions
+    FOR SELECT TO authenticated
+    USING (sanctuary_internal.is_hub_keeper());
+
+DROP POLICY IF EXISTS "hub_pwa_push_subscriptions_update" ON public.pwa_push_subscriptions;
+CREATE POLICY "hub_pwa_push_subscriptions_update" ON public.pwa_push_subscriptions
+    FOR UPDATE TO authenticated
+    USING (sanctuary_internal.is_hub_keeper())
+    WITH CHECK (sanctuary_internal.is_hub_keeper());
+
+DROP POLICY IF EXISTS "hub_pwa_push_subscriptions_delete" ON public.pwa_push_subscriptions;
+CREATE POLICY "hub_pwa_push_subscriptions_delete" ON public.pwa_push_subscriptions
+    FOR DELETE TO authenticated
+    USING (sanctuary_internal.is_hub_keeper());
+
+-- Blind Payment Vouchers (Zero-PII Stripe / Ko-fi Voucher Commitments)
+CREATE TABLE IF NOT EXISTS public.donation_blind_vouchers (
+    voucher_code TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL DEFAULT 'keepers_core',
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    months_unlocked INTEGER NOT NULL DEFAULT 0,
+    tx_hash TEXT NOT NULL,
+    redeemed BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '30 days')
+);
+
+ALTER TABLE public.donation_blind_vouchers ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.donation_blind_vouchers FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.donation_blind_vouchers TO service_role;
+DROP POLICY IF EXISTS "hub_donation_blind_vouchers_service_only" ON public.donation_blind_vouchers;
+CREATE POLICY "hub_donation_blind_vouchers_service_only" ON public.donation_blind_vouchers
+    FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- Prevent raw tx_nonces enumeration on monthly_donation_ledgers (public reads use get_monthly_donation_summaries RPC)
+DROP POLICY IF EXISTS "hub_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers;
+CREATE POLICY "hub_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers
+    FOR SELECT TO authenticated
+    USING (sanctuary_internal.is_hub_keeper());
+
+-- Prevent full hardware_bans table enumeration by non-staff; expose constant-time boolean lookup RPC
+DROP POLICY IF EXISTS "hub_hardware_bans_select" ON public.hardware_bans;
+CREATE POLICY "hub_hardware_bans_select" ON public.hardware_bans
+    FOR SELECT TO authenticated
+    USING (sanctuary_internal.is_hub_staff());
+
+CREATE OR REPLACE FUNCTION public.is_hardware_banned(p_hwid_hash TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.hardware_bans hb
+        WHERE hb.hwid_hash = lower(btrim(COALESCE(p_hwid_hash, '')))
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_hardware_banned(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_hardware_banned(TEXT) TO anon, authenticated, service_role;
+
+-- Poll votes: revoke anon enumeration (authenticated only)
+REVOKE SELECT ON TABLE public.keeper_dispatch_poll_votes FROM anon;
+REVOKE SELECT ON TABLE public.dispatch_poll_votes FROM anon;
+DROP POLICY IF EXISTS "hub_keeper_dispatch_poll_votes_select" ON public.keeper_dispatch_poll_votes;
+CREATE POLICY "hub_keeper_dispatch_poll_votes_select" ON public.keeper_dispatch_poll_votes
+    FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "hub_dispatch_poll_votes_select" ON public.dispatch_poll_votes;
+CREATE POLICY "hub_dispatch_poll_votes_select" ON public.dispatch_poll_votes
+    FOR SELECT TO authenticated USING (true);
+
+-- Best-effort GoTrue auth.sessions IP/UA scrubber trigger & immediate scrub
+CREATE OR REPLACE FUNCTION sanctuary_internal.scrub_auth_session_pii_trigger()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+    NEW.ip := NULL;
+    NEW.user_agent := NULL;
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.scrub_auth_session_pii_trigger() FROM PUBLIC, anon, authenticated;
+
+DO $$
+BEGIN
+    UPDATE auth.sessions SET ip = NULL, user_agent = NULL WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    DELETE FROM auth.audit_log_entries;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    IF to_regclass('auth.webauthn_credentials') IS NOT NULL THEN
+        EXECUTE 'UPDATE auth.webauthn_credentials SET friendly_name = ''FIDO2 Passkey'' WHERE friendly_name IS DISTINCT FROM ''FIDO2 Passkey''';
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_auth_session_pii ON auth.sessions';
+    EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_auth_session_pii_trigger()';
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+-- Federated Account Erasure Helper (Service-Role Only)
+CREATE OR REPLACE FUNCTION public.internal_purge_erased_citizen_traces(
+    p_user_id UUID,
+    p_username TEXT DEFAULT NULL,
+    p_keep_security_tombstone BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal
+AS $$
+DECLARE
+    v_tickets_scrubbed INTEGER := 0;
+    v_audit_scrubbed INTEGER := 0;
+BEGIN
+    IF COALESCE(auth.role(), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    DELETE FROM public.user_encrypted_keyrings WHERE user_id = p_user_id;
+    DELETE FROM public.pwa_push_subscriptions WHERE user_id = p_user_id;
+    DELETE FROM public.keeper_dispatch_poll_votes WHERE user_id = p_user_id;
+    DELETE FROM public.dispatch_poll_votes WHERE user_id = p_user_id;
+
+    DELETE FROM public.keeper_tickets
+    WHERE author_id = p_user_id
+      AND COALESCE(ticket_type, '') NOT ILIKE '%DMCA%'
+      AND COALESCE(ticket_type, '') NOT ILIKE '%Legal%';
+
+    UPDATE public.keeper_tickets
+    SET author_id = NULL
+    WHERE author_id = p_user_id;
+    GET DIAGNOSTICS v_tickets_scrubbed = ROW_COUNT;
+
+    UPDATE public.keeper_ticket_internal_notes
+    SET author_id = NULL,
+        author_label = '[ERASED]'
+    WHERE author_id = p_user_id;
+
+    UPDATE public.keeper_email_dispatches
+    SET sender_user_id = NULL
+    WHERE sender_user_id = p_user_id;
+
+    UPDATE public.dmca_compliance_notices
+    SET submitter_user_id = NULL
+    WHERE submitter_user_id = p_user_id;
+
+    IF NOT p_keep_security_tombstone THEN
+        UPDATE public.dmca_compliance_notices
+        SET affected_user_id = NULL
+        WHERE affected_user_id = p_user_id;
+    END IF;
+
+    PERFORM set_config('sanctuary.allow_audit_prune', 'true', true);
+    UPDATE public.audit_logs
+    SET actor_id = NULL,
+        target_name = CASE
+            WHEN p_username IS NOT NULL AND btrim(p_username) <> '' AND lower(COALESCE(target_name, '')) = lower(btrim(p_username))
+            THEN '[ERASED_CITIZEN]'
+            ELSE target_name
+        END
+    WHERE actor_id = p_user_id
+       OR (p_username IS NOT NULL AND btrim(p_username) <> '' AND lower(COALESCE(target_name, '')) = lower(btrim(p_username)));
+    GET DIAGNOSTICS v_audit_scrubbed = ROW_COUNT;
+    PERFORM set_config('sanctuary.allow_audit_prune', 'false', true);
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'tickets_scrubbed', v_tickets_scrubbed,
+        'audit_rows_anonymized', v_audit_scrubbed
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.internal_purge_erased_citizen_traces(UUID, TEXT, BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.internal_purge_erased_citizen_traces(UUID, TEXT, BOOLEAN) TO service_role;
+
+-- Autonomous Zero-PII Rolling Retention & Session Scrubber Watchdog RPC (Service-Role Only)
+CREATE OR REPLACE FUNCTION public.internal_execute_zero_pii_retention_sweep()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal
+AS $$
+DECLARE
+    v_sessions_scrubbed INTEGER := 0;
+    v_staging_purged INTEGER := 0;
+    v_push_purged INTEGER := 0;
+    v_emails_purged INTEGER := 0;
+    v_vouchers_purged INTEGER := 0;
+    v_nonces_purged INTEGER := 0;
+    v_tickets_purged INTEGER := 0;
+    v_dmca_purged INTEGER := 0;
+    v_report_act_purged INTEGER := 0;
+BEGIN
+    IF COALESCE(auth.role(), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    BEGIN
+        UPDATE auth.sessions
+        SET ip = NULL,
+            user_agent = NULL
+        WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+        GET DIAGNOSTICS v_sessions_scrubbed = ROW_COUNT;
+    EXCEPTION WHEN OTHERS THEN
+        v_sessions_scrubbed := 0;
+    END;
+
+    BEGIN
+        DELETE FROM auth.audit_log_entries;
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
+
+    DELETE FROM public.citizen_staging_queue
+    WHERE expires_at IS NOT NULL AND expires_at < NOW();
+    GET DIAGNOSTICS v_staging_purged = ROW_COUNT;
+
+    DELETE FROM public.pwa_push_subscriptions
+    WHERE updated_at < (NOW() - INTERVAL '30 days');
+    GET DIAGNOSTICS v_push_purged = ROW_COUNT;
+
+    DELETE FROM public.keeper_email_dispatches
+    WHERE created_at < (NOW() - INTERVAL '90 days');
+    GET DIAGNOSTICS v_emails_purged = ROW_COUNT;
+
+    DELETE FROM public.donation_blind_vouchers
+    WHERE expires_at < NOW() OR created_at < (NOW() - INTERVAL '30 days');
+    GET DIAGNOSTICS v_vouchers_purged = ROW_COUNT;
+
+    DELETE FROM public.donation_event_nonces
+    WHERE processed_at < (NOW() - INTERVAL '365 days');
+    GET DIAGNOSTICS v_nonces_purged = ROW_COUNT;
+
+    DELETE FROM public.keeper_tickets
+    WHERE upper(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')
+      AND COALESCE(updated_at, created_at) < (NOW() - INTERVAL '365 days')
+      AND COALESCE(ticket_type, '') NOT ILIKE '%DMCA%'
+      AND COALESCE(ticket_type, '') NOT ILIKE '%Legal%';
+    GET DIAGNOSTICS v_tickets_purged = ROW_COUNT;
+
+    DELETE FROM public.dmca_compliance_notices
+    WHERE relay_status IN ('RESTORED', 'REJECTED_INVALID', 'VALIDATED_HOLD', 'VALIDATED_PERMANENT_SUPPRESSION')
+      AND COALESCE(resolved_at, updated_at, created_at) < (NOW() - INTERVAL '3 years');
+    GET DIAGNOSTICS v_dmca_purged = ROW_COUNT;
+
+    DELETE FROM public.report_act_preservations
+    WHERE legal_hold = false
+      AND (
+          preservation_status = 'DISMISSED_FALSE_POSITIVE'
+          OR NOW() >= preserve_until
+      )
+      AND COALESCE(preserve_until, created_at) < NOW();
+    GET DIAGNOSTICS v_report_act_purged = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'sessions_scrubbed', v_sessions_scrubbed,
+        'staging_purged', v_staging_purged,
+        'push_purged', v_push_purged,
+        'emails_purged', v_emails_purged,
+        'vouchers_purged', v_vouchers_purged,
+        'nonces_purged', v_nonces_purged,
+        'tickets_purged', v_tickets_purged,
+        'dmca_purged', v_dmca_purged,
+        'report_act_purged', v_report_act_purged
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.internal_execute_zero_pii_retention_sweep() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.internal_execute_zero_pii_retention_sweep() TO service_role;
+
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_hub_baseline'),
     (2, '0002_hub_schema_versioning_and_staging_scale'),
@@ -3000,7 +3292,8 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (4, '0004_spoke_compliance_infractions'),
     (5, '0005_keeper_broadcast_forwardable_template'),
     (6, '0006_report_act_preservations_and_statutory_tiers'),
-    (7, '0007_take_it_down_36h_auto_purge_infraction')
+    (7, '0007_take_it_down_36h_auto_purge_infraction'),
+    (8, '0008_zero_pii_and_statutory_hardening')
 ON CONFLICT (version) DO NOTHING;
 
-SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.15 Initialized Successfully' AS status;
+SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.16 Initialized Successfully' AS status;

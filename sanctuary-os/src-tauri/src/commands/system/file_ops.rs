@@ -231,14 +231,14 @@ fn validate_child_webview_label(label: &str) -> Result<&str, String> {
 
 #[tauri::command]
 pub fn webview_eval(
-    window: tauri::WebviewWindow,
+    caller_webview: tauri::Webview,
     app_handle: tauri::AppHandle,
     label: String,
     script: String,
 ) -> Result<(), String> {
     use tauri::Manager;
-    if window.label() != "main" {
-        return Err("Unauthorized caller: only the main window may invoke webview_eval.".into());
+    if caller_webview.label() != "main" {
+        return Err("Unauthorized caller: only the main webview may invoke webview_eval.".into());
     }
     let target_label = validate_child_webview_label(&label)?;
     let trimmed_script = script.trim();
@@ -259,14 +259,43 @@ pub fn webview_eval(
 }
 
 #[tauri::command]
+pub fn webview_navigate(
+    caller_webview: tauri::Webview,
+    app_handle: tauri::AppHandle,
+    label: String,
+    url: String,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if caller_webview.label() != "main" {
+        return Err("Unauthorized caller: only the main webview may navigate child webviews.".into());
+    }
+    let target_label = validate_child_webview_label(&label)?;
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() {
+        return Err("Refusing to navigate to empty URL.".into());
+    }
+    let parsed_url = tauri::Url::parse(trimmed_url)
+        .map_err(|e| format!("Invalid navigation URL: {}", e))?;
+    let scheme = parsed_url.scheme();
+    if scheme != "https" && scheme != "http" && trimmed_url != "about:blank" {
+        return Err(format!("Blocked unsupported URL scheme '{}' in webview_navigate.", scheme));
+    }
+    if let Some(webview) = app_handle.get_webview(target_label) {
+        webview.navigate(parsed_url).map_err(|e| e.to_string())
+    } else {
+        Err("Webview not found".into())
+    }
+}
+
+#[tauri::command]
 pub fn webview_url(
-    window: tauri::WebviewWindow,
+    caller_webview: tauri::Webview,
     app_handle: tauri::AppHandle,
     label: String,
 ) -> Result<String, String> {
     use tauri::Manager;
-    if window.label() != "main" {
-        return Err("Unauthorized caller: only the main window may query child webview URLs.".into());
+    if caller_webview.label() != "main" {
+        return Err("Unauthorized caller: only the main webview may query child webview URLs.".into());
     }
     let target_label = validate_child_webview_label(&label)?;
     if let Some(webview) = app_handle.get_webview(target_label) {

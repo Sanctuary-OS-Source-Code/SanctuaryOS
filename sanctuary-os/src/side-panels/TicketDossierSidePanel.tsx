@@ -14,6 +14,8 @@ import {
   PanelHeaderGroup,
   PanelHeaderButton,
   VAULT_CHIP_CLASS,
+  SidePanelFilterBar,
+  DashboardStatTile,
 } from "../shared";
 import { UniversalInput, UniversalTextArea, SidePanelPillToggle } from "../components/universal/UniversalLayout";
 import {
@@ -56,7 +58,17 @@ import EmailConversationSidePanel from "../hub-components/keepers-email/EmailCon
 import {
   approvePartnerSpokeApplication,
   formatCompactSpokeHost,
+  getFullSpokeBootstrapSql,
+  recordKeeperPartnerExternalUserTest,
+  validateApplyingSpokeDatabase,
+  type SpokeApplicationValidationReport,
 } from "../utils/spokeHealthClient";
+import {
+  PartnerOnboardingChecklistCard,
+  SpokeApplicationValidationCard,
+} from "../components/PartnerOnboardingChecklist";
+import { computePartnerOnboardingModel } from "../utils/partnerOnboardingChecklist";
+import { mountApplyingSpokeExternalUserPreview } from "../utils/externalUserPreview";
 
 function PartnerApplicationKeeperApprovalBox({
   t,
@@ -66,6 +78,7 @@ function PartnerApplicationKeeperApprovalBox({
   isApprovedForConnect,
   isAlreadyConnected,
   onApproved,
+  onTicketUpdated,
 }: {
   t: any;
   ticket: any;
@@ -74,6 +87,7 @@ function PartnerApplicationKeeperApprovalBox({
   isApprovedForConnect: boolean;
   isAlreadyConnected: boolean;
   onApproved: () => void;
+  onTicketUpdated?: (updatedTicket: any) => void;
 }) {
   const pushStatus = useStore((s: any) => s.pushStatus);
   const pApp = ticket?.metadata?.partner_application || {};
@@ -84,6 +98,14 @@ function PartnerApplicationKeeperApprovalBox({
   );
   const [keeperNote, setKeeperNote] = useState(String(pApp.approval_note || ""));
   const [approving, setApproving] = useState(false);
+  const [markingUserTest, setMarkingUserTest] = useState(false);
+  const [connectingPreview, setConnectingPreview] = useState(false);
+
+  const hasPublicCoords = Boolean(pApp.supabase_url && pApp.supabase_anon_key);
+  const isExternalUserTested = Boolean(
+    pApp.external_user_test_verified ||
+      pApp.onboarding_checklist?.keeper_external_user_tested
+  );
 
   useEffect(() => {
     setGameName(defaultGameName);
@@ -93,6 +115,68 @@ function PartnerApplicationKeeperApprovalBox({
     );
     setKeeperNote(String(pApp.approval_note || ""));
   }, [ticket?.id, defaultGameName, defaultSchemaId]);
+
+  const handleConnectExternalUserPreview = async () => {
+    if (!hasPublicCoords) return;
+    setConnectingPreview(true);
+    try {
+      await mountApplyingSpokeExternalUserPreview({
+        ticketId: String(ticket.id),
+        gameTitle: gameName.trim() || defaultGameName,
+        schemaId: schemaId.trim() || defaultSchemaId,
+        supabaseUrl: String(pApp.supabase_url),
+        supabaseAnonKey: String(pApp.supabase_anon_key),
+        uplinkBundle: pApp.uplink_bundle || undefined,
+      });
+    } catch (err: any) {
+      pushStatus(
+        err?.message ||
+          t("spoke_preview_mount_err", "Failed to mount external {Citizen} preview."),
+        "error"
+      );
+      setConnectingPreview(false);
+    }
+  };
+
+  const handleMarkExternalUserTestVerified = async () => {
+    setMarkingUserTest(true);
+    try {
+      const res = await recordKeeperPartnerExternalUserTest({
+        ticketId: String(ticket.id),
+        verified: true,
+        note: keeperNote.trim() || undefined,
+      });
+      if (!res?.success || res?.validation_failed) {
+        pushStatus(
+          res?.error ||
+            t(
+              "spoke_val_failed_err",
+              "Database or RLS validation failed on external check."
+            ),
+          "error"
+        );
+        return;
+      }
+      if (res?.ticket) {
+        onTicketUpdated?.(res.ticket);
+      }
+      pushStatus(
+        t(
+          "spoke_preview_verified_toast",
+          "External {Citizen}-mode test & live RLS audit recorded on shared onboarding checklist!"
+        ),
+        "success"
+      );
+    } catch (err: any) {
+      pushStatus(
+        err?.message ||
+          t("spoke_preview_verify_err", "Failed to record external user test verification."),
+        "error"
+      );
+    } finally {
+      setMarkingUserTest(false);
+    }
+  };
 
   const handleApprove = async () => {
     if (!gameName.trim() || !schemaId.trim()) return;
@@ -167,10 +251,82 @@ function PartnerApplicationKeeperApprovalBox({
 
       <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
         {t(
-          "spoke_app_keeper_approval_desc",
-          "Approving creates a pre-launch Partner Spoke slot and unlocks the Direct Connect setup wizard for the Founding Wayfinder so they can link their Supabase URL, Anon Key, and one-time spk_gw_... token directly without emailing secrets."
+          "spoke_app_keeper_approval_desc_v2",
+          "Connect externally to the applying Spoke as a regular {Citizen} (zero special permissions) to confirm live operation, then approve to provision a Pre-Launch slot and unlock Split-Custody Direct Connect."
         )}
       </p>
+
+      {hasPublicCoords && (
+        <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5">
+              <span className="material-symbols-outlined !text-[16px] text-[var(--warning)]">
+                {t("icon_person_check", "person_check")}
+              </span>
+              <span>
+                {t(
+                  "spoke_preview_keeper_box_hdr",
+                  "Pre-Onboarding External {Citizen} Test (Zero Special Permissions)"
+                )}
+              </span>
+            </span>
+            <span className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  isExternalUserTested ? "text-[var(--success)]" : "text-[var(--warning)]"
+                }`}
+              >
+                {isExternalUserTested
+                  ? t("icon_verified", "verified")
+                  : t("icon_pending_actions", "pending_actions")}
+              </span>
+              <span
+                className={
+                  isExternalUserTested ? "text-[var(--success)]" : "text-[var(--warning)]"
+                }
+              >
+                {isExternalUserTested
+                  ? t("spoke_preview_chip_verified", "{Citizen} Test Verified")
+                  : t("spoke_preview_chip_ready", "Ready to Test")}
+              </span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+            <ActionButton
+              variant="glass"
+              icon={
+                connectingPreview
+                  ? t("icon_sync", "sync")
+                  : t("icon_open_in_new", "open_in_new")
+              }
+              label={t(
+                "spoke_preview_connect_user_btn",
+                "Connect as {Citizen} (User Mode)"
+              )}
+              disabled={connectingPreview}
+              onClick={handleConnectExternalUserPreview}
+              className="w-full justify-center !py-2"
+            />
+            <ActionButton
+              variant={isExternalUserTested ? "glass" : "accent"}
+              icon={
+                markingUserTest
+                  ? t("icon_sync", "sync")
+                  : t("icon_task_alt", "task_alt")
+              }
+              label={
+                isExternalUserTested
+                  ? t("spoke_preview_reconfirm_btn", "Re-Verify {Citizen} Test & RLS")
+                  : t("spoke_preview_mark_ok_btn", "Mark {Citizen} Test Verified")
+              }
+              disabled={markingUserTest}
+              onClick={handleMarkExternalUserTestVerified}
+              className="w-full justify-center !py-2"
+            />
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <UniversalInput
@@ -301,6 +457,23 @@ export default function TicketDossierSidePanel({
     dispatchId?: string | null;
     subject?: string;
   } | null>(null);
+  const [livePartnerTicketOverride, setLivePartnerTicketOverride] = useState<any | null>(null);
+  const [livePartnerValidation, setLivePartnerValidation] =
+    useState<SpokeApplicationValidationReport | null>(null);
+  const [isRevalidatingPartnerDb, setIsRevalidatingPartnerDb] = useState(false);
+  const [partnerValidationErr, setPartnerValidationErr] = useState<string | null>(null);
+  const [activeDossierTab, setActiveDossierTab] = useState<
+    "details" | "validation" | "checklist" | "discussion"
+  >("details");
+
+  useEffect(() => {
+    setActiveDossierTab("details");
+    setLivePartnerTicketOverride(null);
+    setLivePartnerValidation(
+      ticket?.metadata?.partner_application?.validation_report || null
+    );
+    setPartnerValidationErr(null);
+  }, [ticket?.id]);
 
   useEffect(() => {
     setRevealContactEmail(false);
@@ -1016,7 +1189,127 @@ export default function TicketDossierSidePanel({
           );
         })()}
 
-        {ticket.metadata?.restricted_violations &&
+        {(() => {
+          const activePartnerTicketForTabs = livePartnerTicketOverride || ticket;
+          const isPartnerApp = Boolean(activePartnerTicketForTabs?.metadata?.partner_application);
+          const isKeeperApp = Boolean(ticket?.metadata?.keeper_application);
+          const discussionTotal =
+            replies.length +
+            (viewerIsStaff ? internalNotes.length : 0) +
+            (Array.isArray(ticket?.metadata?.email_dispatches)
+              ? ticket.metadata.email_dispatches.length
+              : 0);
+
+          if (isPartnerApp) {
+            const pAppTab = activePartnerTicketForTabs.metadata.partner_application || {};
+            const checklistModel = computePartnerOnboardingModel({
+              ticket: activePartnerTicketForTabs,
+            });
+            const effectiveVal = livePartnerValidation || pAppTab.validation_report || null;
+            const dbStatusVal = effectiveVal?.is_ready
+              ? t("verified", "Verified")
+              : t("review", "Review");
+            const schemaShortVal = String(
+              pAppTab.approved_schema_id ||
+                pAppTab.proposed_schema_id ||
+                t("details", "Details")
+            ).trim();
+
+            return (
+              <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <DashboardStatTile
+                  variant="filter"
+                  active={activeDossierTab === "details"}
+                  onClick={() => setActiveDossierTab("details")}
+                  icon={t("icon_assignment", "assignment")}
+                  label={t("spoke_app_tab_application", "Application")}
+                  value={schemaShortVal}
+                  colorClass="text-[var(--accent)]"
+                  bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  active={activeDossierTab === "validation"}
+                  onClick={() => setActiveDossierTab("validation")}
+                  icon={t("icon_database", "database")}
+                  label={t("spoke_dossier_tab_validation", "DB & Approval")}
+                  value={dbStatusVal}
+                  colorClass={
+                    effectiveVal?.is_ready
+                      ? "text-[var(--success)]"
+                      : "text-[var(--warning)]"
+                  }
+                  bgClass={
+                    effectiveVal?.is_ready
+                      ? "bg-[var(--success)]/10 border-[var(--success)]/20"
+                      : "bg-[var(--warning)]/10 border-[var(--warning)]/20"
+                  }
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  active={activeDossierTab === "checklist"}
+                  onClick={() => setActiveDossierTab("checklist")}
+                  icon={t("icon_checklist", "checklist")}
+                  label={t("spoke_app_tab_checklist_short", "Checklist")}
+                  value={`${checklistModel.completedCount}/${checklistModel.totalCount}`}
+                  colorClass="text-[var(--accent)]"
+                  bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+                />
+                <DashboardStatTile
+                  variant="filter"
+                  active={activeDossierTab === "discussion"}
+                  onClick={() => setActiveDossierTab("discussion")}
+                  icon={t("icon_forum", "forum")}
+                  label={t("spoke_dossier_tab_discussion", "Discussion")}
+                  value={discussionTotal}
+                  colorClass="text-[var(--accent)]"
+                  bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+                />
+              </SidePanelFilterBar>
+            );
+          }
+
+          return (
+            <SidePanelFilterBar className="grid-cols-2 gap-2.5">
+              <DashboardStatTile
+                variant="filter"
+                active={activeDossierTab === "details"}
+                onClick={() => setActiveDossierTab("details")}
+                icon={
+                  isKeeperApp
+                    ? t("icon_assignment", "assignment")
+                    : t("icon_description", "description")
+                }
+                label={
+                  isKeeperApp
+                    ? t("spoke_app_tab_application", "Application")
+                    : t("details", "Details")
+                }
+                value={
+                  isKeeperApp
+                    ? ticket.metadata?.keeper_application?.clearance_focus ||
+                      t("dossier_subtitle", "Dossier")
+                    : statusLabel
+                }
+                colorClass="text-[var(--accent)]"
+                bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+              />
+              <DashboardStatTile
+                variant="filter"
+                active={activeDossierTab === "discussion"}
+                onClick={() => setActiveDossierTab("discussion")}
+                icon={t("icon_forum", "forum")}
+                label={t("spoke_dossier_tab_discussion", "Discussion")}
+                value={discussionTotal}
+                colorClass="text-[var(--accent)]"
+                bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
+              />
+            </SidePanelFilterBar>
+          );
+        })()}
+
+        {activeDossierTab === "details" &&
+          ticket.metadata?.restricted_violations &&
           ticket.metadata.restricted_violations.length > 0 && (
             <SidePanelHeroCard
               icon={t("icon_warning", "warning")}
@@ -1042,9 +1335,10 @@ export default function TicketDossierSidePanel({
             </SidePanelHeroCard>
           )}
 
-        {(ticket.metadata?.claimed_by ||
-          ticket.target_mod_id ||
-          ticket.metadata?.target_mod_id) && (
+        {activeDossierTab === "details" &&
+          (ticket.metadata?.claimed_by ||
+            ticket.target_mod_id ||
+            ticket.metadata?.target_mod_id) && (
           <UniversalGroup
             title={t("ticket_assignment_title", "Assignment & Target")}
             icon={t("icon_extension", "extension")}
@@ -1148,7 +1442,231 @@ export default function TicketDossierSidePanel({
           </UniversalGroup>
         )}
 
-        {(() => {
+        {activeDossierTab === "details" && ticket.metadata?.feedback_meta && (
+          <UniversalGroup
+            title={t("landing_feedback_section_title", "Platform Feedback & Core Support")}
+            icon={t("icon_rate_review", "rate_review")}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <StatBox
+                label={t("landing_feedback_form_platform", "Target Platform")}
+                value={ticket.metadata.feedback_meta.platform || "Core OS"}
+                icon={t("icon_devices", "devices")}
+                iconColorClass="text-[var(--accent)]"
+              />
+              <StatBox
+                label={t("landing_feedback_form_stream", "Feedback / Support Stream")}
+                value={ticket.metadata.feedback_meta.stream || ticket.ticket_type || "Feedback"}
+                icon={t("icon_alt_route", "alt_route")}
+                iconColorClass="text-[var(--accent)]"
+              />
+              <StatBox
+                label={t("landing_feedback_form_sentiment", "Sentiment")}
+                value={ticket.metadata.feedback_meta.sentiment || "Constructive"}
+                icon={t("icon_mood", "mood")}
+                iconColorClass="text-[var(--accent)]"
+              />
+            </div>
+          </UniversalGroup>
+        )}
+
+        {activeDossierTab === "details" && ticket.metadata?.contact_meta && (
+          <UniversalGroup
+            title={t("landing_contact_card_title", "Direct Human Contact")}
+            icon={t("icon_support_agent", "support_agent")}
+            headerAction={
+              String(ticket.metadata.contact_meta.reply_contact || "").includes("@") ? (
+                <PanelHeaderGroup>
+                  <PanelHeaderButton
+                    icon={
+                      revealContactEmail
+                        ? t("icon_visibility_off", "visibility_off")
+                        : t("icon_visibility", "visibility")
+                    }
+                    tooltip={
+                      revealContactEmail
+                        ? t("keepers_email_mask_recipient", "Hide Recipient Email")
+                        : t("keepers_email_reveal_recipient", "Reveal Recipient Email")
+                    }
+                    onClick={() => setRevealContactEmail((prev) => !prev)}
+                  />
+                </PanelHeaderGroup>
+              ) : undefined
+            }
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <StatBox
+                label={t("landing_contact_form_channel", "Inquiry Channel")}
+                value={ticket.metadata.contact_meta.channel || ticket.ticket_type || "General"}
+                icon={t("icon_mail", "mail")}
+                iconColorClass="text-[var(--accent)]"
+              />
+              <StatBox
+                label={t("landing_contact_form_reply_to", "Reply Contact")}
+                value={
+                  ticket.metadata.contact_meta.reply_contact
+                    ? revealContactEmail
+                      ? ticket.metadata.contact_meta.reply_contact
+                      : maskEmailsInText(ticket.metadata.contact_meta.reply_contact)
+                    : "Account Profile"
+                }
+                icon={t("icon_alternate_email", "alternate_email")}
+                iconColorClass="text-[var(--accent)]"
+              />
+            </div>
+          </UniversalGroup>
+        )}
+
+        {activeDossierTab === "details" && ticket.metadata?.keeper_application && (() => {
+          const kApp = ticket.metadata.keeper_application || {};
+          const kSkills: string[] = Array.isArray(kApp.skills) ? kApp.skills : [];
+          const safePortfolioUrl = kApp.portfolio_url
+            ? normalizeExternalUrl(String(kApp.portfolio_url))
+            : null;
+          return (
+            <>
+              <UniversalGroup
+                title={t("landing_keeper_drawer_title", "Foundry Team Application")}
+                icon={t("icon_verified_user", "verified_user")}
+                headerAction={
+                  String(kApp.applicant_contact || "").includes("@") ? (
+                    <PanelHeaderGroup>
+                      <PanelHeaderButton
+                        icon={
+                          revealContactEmail
+                            ? t("icon_visibility_off", "visibility_off")
+                            : t("icon_visibility", "visibility")
+                        }
+                        tooltip={
+                          revealContactEmail
+                            ? t("keepers_email_mask_recipient", "Hide Recipient Email")
+                            : t("keepers_email_reveal_recipient", "Reveal Recipient Email")
+                        }
+                        onClick={() => setRevealContactEmail((prev) => !prev)}
+                      />
+                    </PanelHeaderGroup>
+                  ) : undefined
+                }
+              >
+                <div className="flex flex-col gap-3 w-full">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <StatBox
+                      label={t("landing_keeper_handle_label", "Applicant Handle")}
+                      value={kApp.applicant_handle || authorName}
+                      icon={t("icon_person", "person")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                    <StatBox
+                      label={t("landing_keeper_contact_label", "Direct Contact")}
+                      value={
+                        kApp.applicant_contact
+                          ? revealContactEmail
+                            ? kApp.applicant_contact
+                            : maskEmailsInText(kApp.applicant_contact)
+                          : "N/A"
+                      }
+                      icon={t("icon_alternate_email", "alternate_email")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                    <StatBox
+                      label={t("landing_keeper_focus_label", "Clearance Focus")}
+                      value={kApp.clearance_focus || "N/A"}
+                      icon={t("icon_work", "work")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                    <StatBox
+                      label={t("landing_keeper_exp_level_label", "Experience Level")}
+                      value={kApp.experience_level || "N/A"}
+                      icon={t("icon_military_tech", "military_tech")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                    <StatBox
+                      label={t("landing_keeper_availability_label", "Availability")}
+                      value={kApp.availability || "N/A"}
+                      icon={t("icon_schedule", "schedule")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                    <StatBox
+                      label={t("landing_keeper_timezone_label", "Timezone")}
+                      value={kApp.timezone || "N/A"}
+                      icon={t("icon_public", "public")}
+                      iconColorClass="text-[var(--accent)]"
+                    />
+                  </div>
+
+                  {kApp.portfolio_url && (
+                    <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 no-text-case">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 text-[var(--accent)]">
+                          <span className="material-symbols-outlined !text-[18px]">
+                            {t("icon_link", "link")}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                          <span className="text-[10px] font-black text-[var(--subtext)] uppercase tracking-widest">
+                            {t("landing_keeper_portfolio_label", "Portfolio / GitHub")}
+                          </span>
+                          <span className="text-xs font-mono font-bold text-[var(--text)] truncate">
+                            {kApp.portfolio_url}
+                          </span>
+                        </div>
+                      </div>
+                      {safePortfolioUrl && (
+                        <ActionButton
+                          variant="glass"
+                          icon={t("icon_open_in_new", "open_in_new")}
+                          label={t("open", "Open")}
+                          onClick={() => handleOpenUrl(safePortfolioUrl)}
+                          className="ml-auto shrink-0"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {kSkills.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {kSkills.map((sk) => (
+                        <span key={sk} className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_code", "code")}
+                          </span>
+                          <span>{sk}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </UniversalGroup>
+
+              {kApp.experience_summary && (
+                <UniversalGroup
+                  title={t("landing_keeper_exp_summary_title", "Technical & Moderation Experience")}
+                  icon={t("icon_engineering", "engineering")}
+                >
+                  <div className="w-full glass-surface rounded-xl px-4 py-3.5 text-[var(--text)] text-sm border border-[color-mix(in_srgb,var(--text)_12%,transparent)] whitespace-pre-wrap leading-relaxed no-text-case">
+                    {kApp.experience_summary}
+                  </div>
+                </UniversalGroup>
+              )}
+
+              {kApp.motivation_summary && (
+                <UniversalGroup
+                  title={t("landing_keeper_motivation_title", "Motivation & Alignment")}
+                  icon={t("icon_psychology", "psychology")}
+                >
+                  <div className="w-full glass-surface rounded-xl px-4 py-3.5 text-[var(--text)] text-sm border border-[color-mix(in_srgb,var(--text)_12%,transparent)] whitespace-pre-wrap leading-relaxed no-text-case">
+                    {kApp.motivation_summary}
+                  </div>
+                </UniversalGroup>
+              )}
+            </>
+          );
+        })()}
+
+        {activeDossierTab === "details" && (() => {
+          if (ticket.metadata?.partner_application || ticket.metadata?.keeper_application) {
+            return null;
+          }
           const parsedBody = parseTicketPresentation(ticket, t);
           if (parsedBody.dmca) {
             const dmca = parsedBody.dmca;
@@ -1339,105 +1857,93 @@ export default function TicketDossierSidePanel({
             );
           }
 
+          const rawText = String(ticket.description || "").trim();
+          let displayBody = rawText;
+          let extractedPairs: { label: string; value: string }[] = [];
+
+          if (ticket.metadata?.feedback_meta || ticket.metadata?.contact_meta) {
+            const dblIdx = rawText.indexOf("\n\n");
+            if (dblIdx > 0 && /^[A-Za-z0-9 /&()_-]+:\s+/m.test(rawText.slice(0, dblIdx))) {
+              displayBody = rawText.slice(dblIdx + 2).trim() || rawText;
+            }
+          } else {
+            const dblIdx = rawText.indexOf("\n\n");
+            const headerBlock = dblIdx > 0 ? rawText.slice(0, dblIdx) : "";
+            const headerLines = headerBlock
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            if (
+              headerLines.length >= 2 &&
+              headerLines.every((l) => /^[A-Za-z0-9 /&()_-]{2,48}:\s+.+/.test(l))
+            ) {
+              extractedPairs = headerLines.map((l) => {
+                const colonIdx = l.indexOf(":");
+                return {
+                  label: l.slice(0, colonIdx).trim(),
+                  value: l.slice(colonIdx + 1).trim(),
+                };
+              });
+              displayBody = rawText.slice(dblIdx + 2).trim();
+            }
+          }
+
           return (
-            <UniversalGroup
-              title={t("upload_desc", "Description")}
-              icon={t("icon_description", "description")}
-            >
-              <div className="w-full glass-surface rounded-xl px-4 py-3.5 text-[var(--text)] text-sm border border-[color-mix(in_srgb,var(--text)_12%,transparent)] min-h-28 whitespace-pre-wrap leading-relaxed no-text-case">
-                {ticket.description}
-              </div>
-            </UniversalGroup>
+            <>
+              {extractedPairs.length > 0 && (
+                <UniversalGroup
+                  title={t("spoke_dossier_submitted_fields", "Submitted Form Details")}
+                  icon={t("icon_fact_check", "fact_check")}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {extractedPairs.map((pair, idx) => (
+                      <StatBox
+                        key={`${pair.label}-${idx}`}
+                        label={pair.label}
+                        value={
+                          revealContactEmail
+                            ? pair.value
+                            : maskEmailsInText(pair.value)
+                        }
+                        icon={t("icon_info", "info")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                    ))}
+                  </div>
+                </UniversalGroup>
+              )}
+              {displayBody && (
+                <UniversalGroup
+                  title={t("upload_desc", "Description")}
+                  icon={t("icon_description", "description")}
+                >
+                  <div className="w-full glass-surface rounded-xl px-4 py-3.5 text-[var(--text)] text-sm border border-[color-mix(in_srgb,var(--text)_12%,transparent)] min-h-24 whitespace-pre-wrap leading-relaxed no-text-case">
+                    {displayBody}
+                  </div>
+                </UniversalGroup>
+              )}
+            </>
           );
         })()}
 
-        {ticket.metadata?.feedback_meta && (
-          <UniversalGroup
-            title={t("landing_feedback_section_title", "Platform Feedback & Core Support")}
-            icon={t("icon_rate_review", "rate_review")}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <StatBox
-                label={t("landing_feedback_form_platform", "Target Platform")}
-                value={ticket.metadata.feedback_meta.platform || "Core OS"}
-                icon={t("icon_devices", "devices")}
-                iconColorClass="text-[var(--accent)]"
-              />
-              <StatBox
-                label={t("landing_feedback_form_stream", "Feedback / Support Stream")}
-                value={ticket.metadata.feedback_meta.stream || ticket.ticket_type || "Feedback"}
-                icon={t("icon_alt_route", "alt_route")}
-                iconColorClass="text-[var(--accent)]"
-              />
-              <StatBox
-                label={t("landing_feedback_form_sentiment", "Sentiment")}
-                value={ticket.metadata.feedback_meta.sentiment || "Constructive"}
-                icon={t("icon_mood", "mood")}
-                iconColorClass="text-[var(--accent)]"
-              />
-            </div>
-          </UniversalGroup>
-        )}
-
-        {ticket.metadata?.contact_meta && (
-          <UniversalGroup
-            title={t("landing_contact_card_title", "Direct Human Contact")}
-            icon={t("icon_support_agent", "support_agent")}
-            headerAction={
-              String(ticket.metadata.contact_meta.reply_contact || "").includes("@") ? (
-                <PanelHeaderGroup>
-                  <PanelHeaderButton
-                    icon={
-                      revealContactEmail
-                        ? t("icon_visibility_off", "visibility_off")
-                        : t("icon_visibility", "visibility")
-                    }
-                    tooltip={
-                      revealContactEmail
-                        ? t("keepers_email_mask_recipient", "Hide Recipient Email")
-                        : t("keepers_email_reveal_recipient", "Reveal Recipient Email")
-                    }
-                    onClick={() => setRevealContactEmail((prev) => !prev)}
-                  />
-                </PanelHeaderGroup>
-              ) : undefined
-            }
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <StatBox
-                label={t("landing_contact_form_channel", "Inquiry Channel")}
-                value={ticket.metadata.contact_meta.channel || ticket.ticket_type || "General"}
-                icon={t("icon_mail", "mail")}
-                iconColorClass="text-[var(--accent)]"
-              />
-              <StatBox
-                label={t("landing_contact_form_reply_to", "Reply Contact")}
-                value={
-                  ticket.metadata.contact_meta.reply_contact
-                    ? revealContactEmail
-                      ? ticket.metadata.contact_meta.reply_contact
-                      : maskEmailsInText(ticket.metadata.contact_meta.reply_contact)
-                    : "Account Profile"
-                }
-                icon={t("icon_alternate_email", "alternate_email")}
-                iconColorClass="text-[var(--accent)]"
-              />
-            </div>
-          </UniversalGroup>
-        )}
-
         {ticket.metadata?.partner_application && (() => {
-          const pApp = ticket.metadata.partner_application;
+          const activePartnerTicket = livePartnerTicketOverride || ticket;
+          const pApp = activePartnerTicket.metadata.partner_application;
           const onboardingStatus = String(pApp.onboarding_status || "").toLowerCase();
           const isApprovedForConnect =
             onboardingStatus === "approved_awaiting_connect" ||
             onboardingStatus === "connected" ||
-            String(ticket.status || "").toUpperCase() === "APPROVED";
-          const isAlreadyConnected = onboardingStatus === "connected";
+            onboardingStatus === "ready_for_live_review" ||
+            onboardingStatus === "live" ||
+            String(activePartnerTicket.status || "").toUpperCase() === "APPROVED";
+          const isAlreadyConnected =
+            onboardingStatus === "connected" ||
+            onboardingStatus === "ready_for_live_review" ||
+            onboardingStatus === "live";
           const defaultGameName = String(
             pApp.approved_game_name ||
               pApp.game_title ||
-              String(ticket.title || "").replace(/^\[Partner Spoke\]\s*/i, "")
+              String(activePartnerTicket.title || "").replace(/^\[Partner Spoke\]\s*/i, "")
           ).trim();
           const defaultSchemaId = String(
             pApp.approved_schema_id ||
@@ -1449,147 +1955,337 @@ export default function TicketDossierSidePanel({
                 .slice(0, 24)
           ).trim();
 
-          return (
-            <UniversalGroup
-              title={t("landing_partner_drawer_title", "Partner Game Spoke Application")}
-              icon={t("icon_handshake", "handshake")}
-              headerAction={
-                String(pApp.lead_contact || "").includes("@") ? (
-                  <PanelHeaderGroup>
-                    <PanelHeaderButton
-                      icon={
-                        revealContactEmail
-                          ? t("icon_visibility_off", "visibility_off")
-                          : t("icon_visibility", "visibility")
-                      }
-                      tooltip={
-                        revealContactEmail
-                          ? t("keepers_email_mask_recipient", "Hide Recipient Email")
-                          : t("keepers_email_reveal_recipient", "Reveal Recipient Email")
-                      }
-                      onClick={() => setRevealContactEmail((prev) => !prev)}
-                    />
-                  </PanelHeaderGroup>
-                ) : undefined
-              }
-            >
-              <div className="flex flex-col gap-3 w-full">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <StatBox
-                    label={t("landing_partner_game_title", "Target Game Title & Engine")}
-                    value={pApp.game_title || "N/A"}
-                    icon={t("icon_sports_esports", "sports_esports")}
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <StatBox
-                    label={t("landing_partner_extensions", "Primary {Mod} File Formats")}
-                    value={pApp.primary_extensions || "N/A"}
-                    icon={t("icon_extension", "extension")}
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <StatBox
-                    label={t("landing_partner_lead_contact", "Lead Wayfinder Contact")}
-                    value={
-                      pApp.lead_contact
-                        ? revealContactEmail
-                          ? pApp.lead_contact
-                          : maskEmailsInText(pApp.lead_contact)
-                        : "N/A"
-                    }
-                    icon={t("icon_person", "person")}
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <StatBox
-                    label={t("landing_partner_team_size", "Moderation Team Size")}
-                    value={pApp.team_size || "N/A"}
-                    icon={t("icon_groups", "groups")}
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <StatBox
-                    label={t("landing_partner_community_url", "Community / GitHub URL")}
-                    value={pApp.community_url || "N/A"}
-                    icon={t("icon_link", "link")}
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <StatBox
-                    label={t("landing_partner_infra_ready", "Supabase Infrastructure")}
-                    value={
-                      pApp.supabase_url
-                        ? formatCompactSpokeHost(pApp.supabase_url)
-                        : pApp.infra_readiness || "N/A"
-                    }
-                    icon={t("icon_dns", "dns")}
-                    iconColorClass={
-                      pApp.supabase_url ? "text-[var(--success)]" : "text-[var(--accent)]"
-                    }
-                  />
-                </div>
+          const rawDescStr = String(activePartnerTicket.description || "").trim();
+          const parsedVisionFallback = rawDescStr
+            .split(/Workspace Scope\s*&\s*Governance Plan:\s*/i)[1]
+            ?.trim();
+          const visionNarrative = String(
+            pApp.vision_summary || parsedVisionFallback || ""
+          ).trim();
+          const safeCommunityUrl = pApp.community_url
+            ? normalizeExternalUrl(String(pApp.community_url))
+            : null;
 
-                {viewerIsStaff && isKeeperTicketTable && !effectiveReadOnly && (
-                  <PartnerApplicationKeeperApprovalBox
-                    t={t}
-                    ticket={ticket}
-                    defaultGameName={defaultGameName}
-                    defaultSchemaId={defaultSchemaId}
-                    isApprovedForConnect={isApprovedForConnect}
-                    isAlreadyConnected={isAlreadyConnected}
-                    onApproved={() => {
-                      onReplyAdded?.();
-                      onClose();
-                    }}
-                  />
-                )}
+          const handleLiveDossierRevalidate = async () => {
+            if (!pApp.supabase_url || !pApp.supabase_anon_key) return;
+            setIsRevalidatingPartnerDb(true);
+            setPartnerValidationErr(null);
+            try {
+              const snap = await validateApplyingSpokeDatabase({
+                supabaseUrl: String(pApp.supabase_url),
+                supabaseAnonKey: String(pApp.supabase_anon_key),
+                gameTitle: defaultGameName,
+                schemaId: defaultSchemaId,
+                excludeGameId: pApp.approved_game_id
+                  ? String(pApp.approved_game_id)
+                  : undefined,
+              });
+              setLivePartnerValidation(snap);
+            } catch (err: any) {
+              setPartnerValidationErr(
+                err?.message ||
+                  t("spoke_val_failed_err", "Database or RLS validation failed.")
+              );
+            } finally {
+              setIsRevalidatingPartnerDb(false);
+            }
+          };
 
-                {!viewerIsStaff && isApprovedForConnect && pApp.approved_game_id && (
-                  <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--success)_30%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-xs font-black text-[var(--success)] flex items-center gap-1.5">
-                        <span className="material-symbols-outlined !text-[16px]">
-                          {isAlreadyConnected
-                            ? t("icon_verified", "verified")
-                            : t("icon_rocket_launch", "rocket_launch")}
-                        </span>
-                        <span>
-                          {isAlreadyConnected
-                            ? t("spoke_direct_connect_complete_hdr", "Partner Spoke Connected & Sealed")
-                            : t("spoke_direct_connect_ready_hdr", "Application Approved — Direct Connect Ready")}
-                        </span>
-                      </span>
-                      <span className="text-[11px] font-medium text-[var(--subtext)]">
-                        {isAlreadyConnected
-                          ? `${pApp.approved_game_name || defaultGameName} (${pApp.approved_schema_id || defaultSchemaId})`
-                          : t(
-                              "spoke_direct_connect_ready_sub",
-                              "Connect your Supabase Project URL, Anon Key, and one-time spk_gw_... token directly."
-                            )}
-                      </span>
+          if (activeDossierTab === "details") {
+            return (
+              <>
+                <UniversalGroup
+                  title={t("landing_partner_drawer_title", "Partner Game Spoke Application")}
+                  icon={t("icon_handshake", "handshake")}
+                  headerAction={
+                    String(pApp.lead_contact || "").includes("@") ? (
+                      <PanelHeaderGroup>
+                        <PanelHeaderButton
+                          icon={
+                            revealContactEmail
+                              ? t("icon_visibility_off", "visibility_off")
+                              : t("icon_visibility", "visibility")
+                          }
+                          tooltip={
+                            revealContactEmail
+                              ? t("keepers_email_mask_recipient", "Hide Recipient Email")
+                              : t("keepers_email_reveal_recipient", "Reveal Recipient Email")
+                          }
+                          onClick={() => setRevealContactEmail((prev) => !prev)}
+                        />
+                      </PanelHeaderGroup>
+                    ) : undefined
+                  }
+                >
+                  <div className="flex flex-col gap-3 w-full">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <StatBox
+                        label={t("landing_partner_game_title", "Target Game Title & Engine")}
+                        value={pApp.game_title || defaultGameName || "N/A"}
+                        icon={t("icon_sports_esports", "sports_esports")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("spoke_proposed_schema_id_label", "Proposed Schema ID")}
+                        value={defaultSchemaId || "N/A"}
+                        icon={t("icon_data_object", "data_object")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("landing_partner_extensions", "Primary {Mod} File Formats")}
+                        value={pApp.primary_extensions || "N/A"}
+                        icon={t("icon_extension", "extension")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("landing_partner_team_size", "Moderation Team Size")}
+                        value={pApp.team_size || "N/A"}
+                        icon={t("icon_groups", "groups")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("landing_partner_lead_contact", "Lead Wayfinder Contact")}
+                        value={
+                          pApp.lead_contact
+                            ? revealContactEmail
+                              ? pApp.lead_contact
+                              : maskEmailsInText(pApp.lead_contact)
+                            : "N/A"
+                        }
+                        icon={t("icon_person", "person")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("landing_partner_infra_ready", "Supabase Infrastructure")}
+                        value={
+                          pApp.supabase_url
+                            ? formatCompactSpokeHost(pApp.supabase_url)
+                            : pApp.infra_readiness || "N/A"
+                        }
+                        icon={t("icon_dns", "dns")}
+                        iconColorClass={
+                          pApp.supabase_url ? "text-[var(--success)]" : "text-[var(--accent)]"
+                        }
+                      />
+                      <StatBox
+                        label={t("landing_partner_community_url", "Community / GitHub URL")}
+                        value={pApp.community_url || "N/A"}
+                        icon={t("icon_link", "link")}
+                        iconColorClass="text-[var(--accent)]"
+                      />
+                      <StatBox
+                        label={t("spoke_covenants_status_label", "Partners Agreement & Covenants")}
+                        value={
+                          pApp.covenant_gates_verified !== false
+                            ? t("verified", "Verified")
+                            : t("pending", "Pending")
+                        }
+                        icon={t("icon_verified", "verified")}
+                        iconColorClass={
+                          pApp.covenant_gates_verified !== false
+                            ? "text-[var(--success)]"
+                            : "text-[var(--warning)]"
+                        }
+                      />
                     </div>
-                    <ActionButton
-                      variant="accent"
-                      icon={t("icon_link", "link")}
-                      label={
-                        isAlreadyConnected
-                          ? t("spoke_direct_connect_manage_btn", "Inspect Direct Connect")
-                          : t("spoke_direct_connect_open_btn", "Direct Connect Spoke")
-                      }
-                      onClick={() => {
-                        onClose();
-                        window.dispatchEvent(
-                          new CustomEvent("sanctuary-open-partner-direct-connect", {
-                            detail: ticket,
-                          })
-                        );
-                      }}
-                      className="shrink-0 justify-center"
-                    />
+
+                    {safeCommunityUrl && (
+                      <div className="flex justify-end">
+                        <ActionButton
+                          variant="glass"
+                          icon={t("icon_open_in_new", "open_in_new")}
+                          label={t("spoke_open_community_link_btn", "Open Community / Repository")}
+                          onClick={() => handleOpenUrl(safeCommunityUrl)}
+                        />
+                      </div>
+                    )}
                   </div>
+                </UniversalGroup>
+
+                {visionNarrative && (
+                  <UniversalGroup
+                    title={t(
+                      "spoke_workspace_scope_plan_title",
+                      "Workspace Scope & Governance Plan"
+                    )}
+                    icon={t("icon_architecture", "architecture")}
+                  >
+                    <div className="w-full glass-surface rounded-xl px-4 py-3.5 text-[var(--text)] text-sm border border-[color-mix(in_srgb,var(--text)_12%,transparent)] whitespace-pre-wrap leading-relaxed no-text-case">
+                      {visionNarrative}
+                    </div>
+                  </UniversalGroup>
                 )}
-              </div>
-            </UniversalGroup>
-          );
+              </>
+            );
+          }
+
+          if (activeDossierTab === "validation") {
+            return (
+              <UniversalGroup
+                title={t(
+                  "spoke_dossier_validation_group_title",
+                  "Spoke Database Validation & Keeper Review"
+                )}
+                icon={t("icon_database", "database")}
+              >
+                <div className="flex flex-col gap-3 w-full">
+                  {(pApp.supabase_url || livePartnerValidation) && (
+                    <SpokeApplicationValidationCard
+                      validation={livePartnerValidation || pApp.validation_report || null}
+                      isValidating={isRevalidatingPartnerDb}
+                      validationError={partnerValidationErr}
+                      supabaseUrl={pApp.supabase_url}
+                      canValidate={Boolean(pApp.supabase_url && pApp.supabase_anon_key)}
+                      onValidate={handleLiveDossierRevalidate}
+                      onCopyBootstrapSql={() => {
+                        navigator.clipboard.writeText(getFullSpokeBootstrapSql());
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "spoke_bootstrap_sql_copied_toast",
+                              "Full Spoke schema.sql bootstrap script copied to clipboard."
+                            ),
+                            "success"
+                          );
+                      }}
+                    />
+                  )}
+
+                  {viewerIsStaff && isKeeperTicketTable && !effectiveReadOnly && (
+                    <PartnerApplicationKeeperApprovalBox
+                      t={t}
+                      ticket={activePartnerTicket}
+                      defaultGameName={defaultGameName}
+                      defaultSchemaId={defaultSchemaId}
+                      isApprovedForConnect={isApprovedForConnect}
+                      isAlreadyConnected={isAlreadyConnected}
+                      onTicketUpdated={(updated) => {
+                        setLivePartnerTicketOverride(updated);
+                        if (updated?.metadata?.partner_application?.validation_report) {
+                          setLivePartnerValidation(
+                            updated.metadata.partner_application.validation_report
+                          );
+                        }
+                        onReplyAdded?.(updated?.metadata);
+                      }}
+                      onApproved={() => {
+                        onReplyAdded?.();
+                        onClose();
+                      }}
+                    />
+                  )}
+
+                  {!viewerIsStaff && (
+                    <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_25%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-xs font-black text-[var(--accent)] flex items-center gap-1.5">
+                          <span className="material-symbols-outlined !text-[16px]">
+                            {isAlreadyConnected
+                              ? t("icon_verified", "verified")
+                              : isApprovedForConnect
+                                ? t("icon_rocket_launch", "rocket_launch")
+                                : t("icon_checklist", "checklist")}
+                          </span>
+                          <span>
+                            {isAlreadyConnected
+                              ? t(
+                                  "spoke_direct_connect_complete_hdr",
+                                  "Partner Spoke Connected & Sealed"
+                                )
+                              : isApprovedForConnect
+                                ? t(
+                                    "spoke_direct_connect_ready_hdr",
+                                    "Application Approved — Direct Connect Ready"
+                                  )
+                                : t("spoke_onboard_hub_open_hdr", "Partner Spoke Onboarding Hub")}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-medium text-[var(--subtext)]">
+                          {isAlreadyConnected
+                            ? `${pApp.approved_game_name || defaultGameName} (${pApp.approved_schema_id || defaultSchemaId})`
+                            : isApprovedForConnect
+                              ? t(
+                                  "spoke_direct_connect_ready_sub",
+                                  "Connect your Supabase Project URL, Anon Key, and one-time spk_gw_... token directly."
+                                )
+                              : t(
+                                  "spoke_onboard_hub_open_sub",
+                                  "Open your onboarding hub to inspect live database/RLS status or update public coordinates."
+                                )}
+                        </span>
+                      </div>
+                      <ActionButton
+                        variant="accent"
+                        icon={
+                          isApprovedForConnect
+                            ? t("icon_link", "link")
+                            : t("icon_checklist", "checklist")
+                        }
+                        label={
+                          isAlreadyConnected
+                            ? t("spoke_direct_connect_manage_btn", "Inspect Direct Connect")
+                            : isApprovedForConnect
+                              ? t("spoke_direct_connect_open_btn", "Direct Connect Spoke")
+                              : t("spoke_onboard_open_checklist_btn", "Open Onboarding Checklist")
+                        }
+                        onClick={() => {
+                          onClose();
+                          window.dispatchEvent(
+                            new CustomEvent("sanctuary-open-partner-direct-connect", {
+                              detail: activePartnerTicket,
+                            })
+                          );
+                        }}
+                        className="shrink-0 justify-center"
+                      />
+                    </div>
+                  )}
+                </div>
+              </UniversalGroup>
+            );
+          }
+
+          if (activeDossierTab === "checklist") {
+            return (
+              <PartnerOnboardingChecklistCard
+                ticket={activePartnerTicket}
+                viewerRole={viewerIsStaff && isKeeperTicketTable ? "keeper" : "applicant"}
+                onTicketUpdated={(updated) => {
+                  setLivePartnerTicketOverride(updated);
+                  onReplyAdded?.(updated?.metadata);
+                }}
+                onOpenDirectConnect={() => {
+                  onClose();
+                  window.dispatchEvent(
+                    new CustomEvent("sanctuary-open-partner-direct-connect", {
+                      detail: activePartnerTicket,
+                    })
+                  );
+                }}
+                onConnectExternalUserPreview={
+                  pApp.supabase_url && pApp.supabase_anon_key
+                    ? () => {
+                        void mountApplyingSpokeExternalUserPreview({
+                          ticketId: String(activePartnerTicket.id),
+                          gameTitle: defaultGameName,
+                          schemaId: defaultSchemaId,
+                          supabaseUrl: String(pApp.supabase_url),
+                          supabaseAnonKey: String(pApp.supabase_anon_key),
+                          uplinkBundle: pApp.uplink_bundle || undefined,
+                        });
+                      }
+                    : undefined
+                }
+              />
+            );
+          }
+
+          return null;
         })()}
 
-        {ticket.metadata?.logs &&
+        {activeDossierTab === "details" &&
+          ticket.metadata?.logs &&
           ticket.metadata.logs !== "null" &&
           ticket.metadata.logs.trim() !== "" && (
             <UniversalGroup
@@ -1600,7 +2296,7 @@ export default function TicketDossierSidePanel({
             </UniversalGroup>
           )}
 
-        {viewerIsStaff && !effectiveReadOnly && (
+        {activeDossierTab === "discussion" && viewerIsStaff && !effectiveReadOnly && (
           <UniversalGroup
             title={t("ticket_specialists_title", "Assigned Specialists")}
             icon={t("icon_engineering", "engineering")}
@@ -1665,7 +2361,26 @@ export default function TicketDossierSidePanel({
           </UniversalGroup>
         )}
 
-        {(replies.length > 0 || (viewerIsStaff && internalNotes.length > 0)) && (
+        {activeDossierTab === "discussion" &&
+          replies.length === 0 &&
+          (!viewerIsStaff || internalNotes.length === 0) &&
+          (!Array.isArray(ticket.metadata?.email_dispatches) ||
+            ticket.metadata.email_dispatches.length === 0) && (
+            <UniversalGroup
+              title={t("ticket_replies", "Replies")}
+              icon={t("icon_forum", "forum")}
+            >
+              <div className="glass-surface rounded-xl px-4 py-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-xs text-[var(--subtext)]">
+                {t(
+                  "ticket_no_replies_yet",
+                  "No replies or staff notes have been posted on this ticket yet."
+                )}
+              </div>
+            </UniversalGroup>
+          )}
+
+        {activeDossierTab === "discussion" &&
+          (replies.length > 0 || (viewerIsStaff && internalNotes.length > 0)) && (
           <UniversalGroup
             title={t("ticket_replies", "Replies")}
             icon={t("icon_forum", "forum")}
@@ -1733,7 +2448,8 @@ export default function TicketDossierSidePanel({
           </UniversalGroup>
         )}
 
-        {Array.isArray(ticket.metadata?.email_dispatches) &&
+        {activeDossierTab === "discussion" &&
+          Array.isArray(ticket.metadata?.email_dispatches) &&
           ticket.metadata.email_dispatches.length > 0 && (
             <UniversalGroup
               title={t("keeper_email_dispatches_title", "Outbound Custom Email Dispatches")}
@@ -1811,7 +2527,8 @@ export default function TicketDossierSidePanel({
             </UniversalGroup>
           )}
 
-        {effectiveCanReply &&
+        {activeDossierTab === "discussion" &&
+          effectiveCanReply &&
           !effectiveReadOnly &&
           !["resolved", "rejected"].includes(statusLower) && (
             <UniversalGroup
@@ -1950,7 +2667,7 @@ export default function TicketDossierSidePanel({
             </UniversalGroup>
           )}
 
-        {isKeepersSpokeViewCopy && (
+        {activeDossierTab === "details" && isKeepersSpokeViewCopy && (
           <UniversalGroup
             title={t("dmca_spoke_view_copy_title", "Partner Spoke Relay Copy (Read-Only)")}
             icon={t("icon_visibility", "visibility")}
@@ -1969,7 +2686,8 @@ export default function TicketDossierSidePanel({
           </UniversalGroup>
         )}
 
-        {!effectiveReadOnly &&
+        {(activeDossierTab === "discussion" || activeDossierTab === "validation") &&
+          !effectiveReadOnly &&
           onTakeAction &&
           !["resolved", "rejected"].includes(statusLower) && (
             <UniversalGroup

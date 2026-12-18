@@ -21,7 +21,7 @@ import { getExternalHostname } from "./utils/externalWorkspaces";
 import { VAULT_CHIP_CLASS } from "./shared";
 import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
 
-export function TitleBar({
+export const TitleBar = React.memo(function TitleBar({
   unreadNotificationCount = 0,
   setIsNotificationSidebarOpen,
   onTriggerShelter,
@@ -50,7 +50,6 @@ export function TitleBar({
   const isQueuesPanelOpen = useModalStore((state) => state.isQueuesPanelOpen);
   const setIsQueuesPanelOpen = useModalStore((state) => state.setIsQueuesPanelOpen);
 
-  const [globalGames, setGlobalGames] = React.useState<any[]>([]);
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = React.useState(false);
   const [hasMountedWorkspacePanel, setHasMountedWorkspacePanel] = React.useState(false);
   const [workspacePanelFilter, setWorkspacePanelFilter] = React.useState<
@@ -137,22 +136,6 @@ export function TitleBar({
     };
   }, []);
 
-  React.useEffect(() => {
-    const loadGames = () => {
-      import('./supabase').then(({ supabase }) => {
-        supabase
-          .from('sanctuary_games')
-          .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active')
-          .then(({ data }) => {
-            if (data) setGlobalGames(data.filter((g: any) => g.is_active !== false));
-          });
-      });
-    };
-    loadGames();
-    window.addEventListener('sanctuary-games-updated', loadGames);
-    return () => window.removeEventListener('sanctuary-games-updated', loadGames);
-  }, []);
-
   // Automatically tuck the TitleBar capsule when any SidePanel drawer is open so it never gets sliced by a panel border
   React.useEffect(() => {
     const checkPanels = () => {
@@ -206,10 +189,12 @@ export function TitleBar({
     activeGameSchema?.schema_id ||
     activeGameSchema?.id ||
     activeWorkspaceId;
-  const activeGame = globalGames.find(
-    (g) =>
-      String(g.schema_id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase() ||
-      String(g.id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase()
+  const activeGame = (workspaces || []).find(
+    (g: any) =>
+      g &&
+      g.id !== "default_workspace" &&
+      (String(g.schema_id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase() ||
+        String(g.id || "").toLowerCase() === String(targetSchemaId || "").toLowerCase())
   );
   const extWorkspace = getActiveExternalWorkspace();
   const isExternalStandalone = Boolean(extWorkspace);
@@ -257,7 +242,7 @@ export function TitleBar({
     (hasAppUpdate ? 1 : 0) +
     blueprintQueueCount +
     nexusCount +
-    scoutCount;
+    (scoutCount > 0 ? 1 : 0);
 
   const notifCount = unreadNotificationCount || 0;
   const isToolbarToolsVisible = !isRoot && !isSideBrowserOpen && !isHubLockdownActive;
@@ -728,7 +713,7 @@ export function TitleBar({
       )}
     </>
   );
-}
+});
 
 
 

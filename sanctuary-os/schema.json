@@ -88,7 +88,9 @@
   "schema_version": 8,
   "xbox_store_ids": [],
   "artifact_groups": [],
+  "creator_recipes": [],
   "default_lexicon": "en-default",
+  "authoring_codecs": [],
   "executable_names": [],
   "lab_verification": {
     "require_focus": true,
@@ -112,6 +114,7 @@
   },
   "manifest_content": null,
   "mod_unit_markers": [],
+  "mesh_rig_adapters": [],
   "conflict_analyzers": [],
   "preview_extractors": [],
   "version_extraction": {
@@ -124,6 +127,7 @@
   "dlc_file_extensions": [],
   "dlc_folder_prefixes": [],
   "install_folder_names": [],
+  "table_struct_schemas": [],
   "exception_correlation": {
     "enabled": false,
     "id_regexes": [],
@@ -132,5 +136,6 @@
   },
   "min_scout_submissions": 3,
   "mod_metadata_extractor": null,
+  "texture_audio_profiles": [],
   "launch_args_dlc_mask_template": null
 }

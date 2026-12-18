@@ -264,7 +264,7 @@ export default function CommandAlertsPanel({
       subtitle={`${totalIssues} ${t("term_mods", "Items")} • ${activeMods.length} ${t("active", "Active")}`}
       icon={heroIcon}
       iconColorClass={accentColorClass}
-      widthClass="w-[90vw] md:w-[760px]"
+      widthClass="w-[94vw] md:w-[820px] lg:w-[880px]"
       headerActions={
         allow_write && allBrokenMods.length > 0 ? (
           <PanelHeaderGroup>
@@ -413,7 +413,7 @@ export default function CommandAlertsPanel({
             title={`${t("bp_load_order_conflicts", "Conflicts Detected")} (${filteredConflicts.length})`}
             icon={t("icon_crisis_alert", "crisis_alert")}
           >
-            <div className="flex flex-col gap-3 w-full">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
               {filteredConflicts.map((ac) => (
                 <ConflictComparisonCard
                   key={ac.pairId}

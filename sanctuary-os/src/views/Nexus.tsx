@@ -20,6 +20,9 @@ import {
   buildGroupedNexusTier0Artifacts,
   invalidateNexusCatalogCache,
   fetchNexusTier0CatalogSummary,
+  readPersistedNexusCatalogSummary,
+  readPersistedNexusRecentFeed,
+  persistNexusRecentFeed,
 } from "../utils/nexusCatalogStats";
 import { useLexicon } from "../LexiconContext";
 import { useShallow } from "zustand/react/shallow";
@@ -30,6 +33,7 @@ import { useTheme, useThemePreview } from "../ThemeContext";
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from "../utils/envUtils";
 import { loadInstalledTemplatesVersionMap, writeLocalTemplateFile } from "../utils/localTemplateInspector";
+import { saveCreationKitLocally, type SchemaAssetCreationKit } from "../utils/communityCreationKitsClient";
 import { DashboardStatTile, StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
 import { uploadThemeAssetsToCloud } from "../chameleon-components/ChameleonShared";
 import { useVerifiedMasonOrStaff } from "../utils/hubCommandCache";
@@ -85,18 +89,19 @@ const cleanModName = (raw: string) => {
 
   const parts = raw.split(/[/\\]/);
   const filename = parts[parts.length - 1];
-  let ext = "PACKAGE";
+  let ext = "MODULE";
   let name = filename;
-  const label = getFileLabel(filename, activeSchema);
+  const label = String(getFileLabel(filename, activeSchema) || "").toUpperCase();
   if (label === "SCRIPT") {
     ext = "SCRIPT";
     name = filename.replace(cachedCleanModExtRegex, "").replace(/\.[^.]+$/, "");
-  } else if (label === "PACKAGE") {
+  } else if (label) {
+    ext = label;
     name = filename.replace(cachedCleanModExtRegex, "").replace(/\.[^.]+$/, "");
-  } else if (filename.includes('.')) {
-    const splitExt = filename.split('.');
+  } else if (filename.includes(".")) {
+    const splitExt = filename.split(".");
     ext = splitExt[splitExt.length - 1].toUpperCase();
-    name = splitExt.slice(0, -1).join('.');
+    name = splitExt.slice(0, -1).join(".");
   }
   const computed = { name: name.replace(/_/g, ' '), ext };
   if (cleanModNameCache.size > 12000) cleanModNameCache.clear();
@@ -184,6 +189,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   const [sortBy, setSortBy] = useState<string>("newest");
   const [gameVersions, setGameVersions] = useState<any[]>([]);
   const [installedTemplates, setInstalledTemplates] = useState<Record<string, string>>({});
+  const [installedCreationKits, setInstalledCreationKits] = useState<Record<string, string>>({});
   const [selectedGameVersion, setSelectedGameVersion] = useState<string>(selectedVersion || "all");
   const [dlcFilter] = useState<string>("all");
   const [, setDlcRegistry] = useState<any[]>([]);
@@ -245,13 +251,45 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
 
   const [isOffline, setIsOffline] = useState(!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true");
 
-  const [stats, setStats] = useState(
-    () => window.__sanctuaryCache!.nexus?.homeStats || { artifacts: 0, blueprints: 0, lexicons: 0, chameleons: 0, templates: 0 }
-  );
-  const [recentFeed, setRecentFeed] = useState<any[]>(
-    () => (window.__sanctuaryCache!.nexus?.recentFeed || []).filter((item: any) => item.is_public !== false)
-  );
-  const [loadingHome, setLoadingHome] = useState(() => !window.__sanctuaryCache!.nexus?.homeStats);
+  const [stats, setStats] = useState(() => {
+    if (window.__sanctuaryCache!.nexus?.homeStats) {
+      return window.__sanctuaryCache!.nexus.homeStats;
+    }
+    const persisted = readPersistedNexusCatalogSummary(
+      useStore.getState().activeWorkspaceId,
+      true
+    );
+    if (persisted) {
+      return {
+        artifacts: persisted.artifacts,
+        blueprints: persisted.blueprints,
+        lexicons: persisted.lexicons,
+        chameleons: persisted.chameleons,
+        templates: persisted.templates,
+        creationKits: persisted.creationKits,
+      };
+    }
+    return {
+      artifacts: 0,
+      blueprints: 0,
+      lexicons: 0,
+      chameleons: 0,
+      templates: 0,
+      creationKits: 0,
+    };
+  });
+  const [recentFeed, setRecentFeed] = useState<any[]>(() => {
+    const memFeed = (window.__sanctuaryCache!.nexus?.recentFeed || []).filter(
+      (item: any) => item.is_public !== false && item?.has_pending_flag !== true
+    );
+    if (memFeed.length > 0) return memFeed;
+    return readPersistedNexusRecentFeed(useStore.getState().activeWorkspaceId, true);
+  });
+  const [loadingHome, setLoadingHome] = useState(() => {
+    const hasMemFeed = (window.__sanctuaryCache!.nexus?.recentFeed?.length || 0) > 0;
+    if (hasMemFeed) return false;
+    return readPersistedNexusRecentFeed(useStore.getState().activeWorkspaceId, true).length === 0;
+  });
 
   useEffect(() => {
     if (marketSearchQuery) {
@@ -272,6 +310,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               lexicons: s.lexicons,
               chameleons: s.chameleons,
               templates: s.templates,
+              creationKits: s.creationKits || 0,
             });
           })
           .catch(() => {});
@@ -328,6 +367,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               lexicons: s.lexicons,
               chameleons: s.chameleons,
               templates: s.templates,
+              creationKits: s.creationKits || 0,
             });
           })
           .catch(() => {});
@@ -353,47 +393,96 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           lexicons: s.lexicons,
           chameleons: s.chameleons,
           templates: s.templates,
+          creationKits: s.creationKits || 0,
         });
       })
       .catch(() => {});
   }, [isOffline, marketTab]);
 
   useEffect(() => {
+    const onNexusSummaryReady = (e: Event) => {
+      const s = (e as CustomEvent)?.detail;
+      if (s && typeof s.total === "number" && s.total > 0) {
+        setStats({
+          artifacts: s.artifacts,
+          blueprints: s.blueprints,
+          lexicons: s.lexicons,
+          chameleons: s.chameleons,
+          templates: s.templates,
+          creationKits: s.creationKits || 0,
+        });
+      }
+    };
+    window.addEventListener("sanctuary-nexus-summary-ready", onNexusSummaryReady);
+    return () => {
+      window.removeEventListener("sanctuary-nexus-summary-ready", onNexusSummaryReady);
+    };
+  }, []);
+
+  useEffect(() => {
     if (marketTab === 'HOME' && !isOffline) {
       const fetchHomeData = async () => {
-        const cachedFeed = window.__sanctuaryCache!.nexus!.recentFeed || [];
+        const wsId = useStore.getState().activeWorkspaceId;
+        const memFeed = window.__sanctuaryCache!.nexus!.recentFeed || [];
+        const cachedFeed =
+          memFeed.length > 0 ? memFeed : readPersistedNexusRecentFeed(wsId, true);
         const hasIncompleteSuiteCache = cachedFeed.some(
           (item: any) => (item.familyCount || 0) > 1 && (item.flavors?.length || 0) < 2
         );
         const isCacheFresh =
           !hasIncompleteSuiteCache &&
+          memFeed.length > 0 &&
           window.__sanctuaryCache!.nexus!.homeStats &&
           window.__sanctuaryCache!.nexus!.lastHomeFetch > 0 &&
           (performance.now() - window.__sanctuaryCache!.nexus!.lastHomeFetch < CACHE_TTL);
 
-        // Stale-While-Revalidate: Show cache immediately if we have it
-        if (window.__sanctuaryCache!.nexus!.homeStats && !hasIncompleteSuiteCache) {
+        // Stale-While-Revalidate: Show memory or persisted recent feed + stats immediately on frame 0
+        if (window.__sanctuaryCache!.nexus!.homeStats) {
           setStats(window.__sanctuaryCache!.nexus!.homeStats);
-          setRecentFeed(cachedFeed.filter((item: any) => item.is_public !== false && item?.has_pending_flag !== true));
+        }
+        if (cachedFeed.length > 0 && !hasIncompleteSuiteCache) {
+          setRecentFeed(
+            cachedFeed.filter(
+              (item: any) => item.is_public !== false && item?.has_pending_flag !== true
+            )
+          );
           setLoadingHome(false);
         }
 
         if (isCacheFresh) {
-          fetchNexus(false, true);
-          fetchNexusAssets(false, true);
           return;
         }
 
-        if (!window.__sanctuaryCache!.nexus!.homeStats) setLoadingHome(true);
+        // Run Tier 0 catalog summary independently so Recent Activity renders in ~120ms without waiting on 2,500+ rows
+        void fetchNexusTier0CatalogSummary(supabase, {
+          forceRefresh: false,
+          workspaceId: wsId,
+        })
+          .then((catalogSummary) => {
+            const newStats = {
+              artifacts: catalogSummary.artifacts,
+              blueprints: catalogSummary.blueprints,
+              lexicons: catalogSummary.lexicons,
+              chameleons: catalogSummary.chameleons,
+              templates: catalogSummary.templates,
+              creationKits: catalogSummary.creationKits || 0,
+            };
+            setStats(newStats);
+            window.__sanctuaryCache!.nexus!.homeStats = newStats;
+            (window.__sanctuaryCache!.nexus as any).schemaRev = NEXUS_CACHE_SCHEMA_REV;
+          })
+          .catch((err) => {
+            console.warn("NEXUS LOG WARN: Catalog summary fetch failed:", err);
+          });
+
+        if (cachedFeed.length === 0) setLoadingHome(true);
         try {
           const selectFields = "*";
           const [
-            catalogSummary,
             { data: recentModsRawData },
             { data: recentBps },
             { data: recentAssets }
           ] = await Promise.all([
-            fetchNexusTier0CatalogSummary(supabase, { forceRefresh: true }),
             supabase
               .from('mods')
               .select(selectFields)
@@ -401,25 +490,13 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               .eq('has_pending_flag', false)
               .in('status', [...NEXUS_ELIGIBLE_MOD_STATUSES])
               .order('created_at', { ascending: false })
-              .limit(100),
-            supabase.from('blueprints').select('*').eq('is_public', true).eq('is_market_listed', true).eq('compliance_tier', 0).eq('has_pending_flag', false).order('created_at', { ascending: false }).limit(20),
-            supabase.from('nexus_assets').select('*').eq('has_pending_flag', false).or('is_public.eq.true,is_public.is.null').order('created_at', { ascending: false }).limit(20)
+              .limit(40),
+            supabase.from('blueprints').select('*').eq('is_public', true).eq('is_market_listed', true).eq('compliance_tier', 0).eq('has_pending_flag', false).order('created_at', { ascending: false }).limit(12),
+            supabase.from('nexus_assets').select('*').eq('has_pending_flag', false).or('is_public.eq.true,is_public.is.null').order('created_at', { ascending: false }).limit(12)
           ]);
 
           const visibleRecentBps = (recentBps || []).filter((b: any) => b?.has_pending_flag !== true && isStrictTier0Value(b?.compliance_tier));
           const visibleRecentAssets = (recentAssets || []).filter((a: any) => a?.has_pending_flag !== true && a?.is_public !== false);
-
-          const newStats = {
-            artifacts: catalogSummary.artifacts,
-            blueprints: catalogSummary.blueprints || visibleRecentBps.length || 0,
-            lexicons: catalogSummary.lexicons,
-            chameleons: catalogSummary.chameleons,
-            templates: catalogSummary.templates
-          };
-
-          setStats(newStats);
-          window.__sanctuaryCache!.nexus!.homeStats = newStats;
-          (window.__sanctuaryCache!.nexus as any).schemaRev = NEXUS_CACHE_SCHEMA_REV;
 
           let recentModsRaw = recentModsRawData ? recentModsRawData.filter(m => isNexusTier0EligibleMod(m)).slice(0, 50) : [];
 
@@ -637,13 +714,12 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           setRecentFeed(finalFeed);
           window.__sanctuaryCache!.nexus!.recentFeed = finalFeed;
           window.__sanctuaryCache!.nexus!.lastHomeFetch = performance.now();
+          persistNexusRecentFeed(finalFeed, wsId);
 
         } catch (err) {
           console.error("NEXUS LOG ERROR: Failed to fetch home data:", err);
         } finally {
           setLoadingHome(false);
-          fetchNexus(false, true);
-          fetchNexusAssets(false, true);
         }
       };
       fetchHomeData();
@@ -657,6 +733,17 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
         const config: any = await invoke('get_saved_coordinates');
         const map = await loadInstalledTemplatesVersionMap(config?.vault_path);
         setInstalledTemplates(map);
+        const kits = await invoke<SchemaAssetCreationKit[]>('list_local_and_schema_creation_kits', {
+          vaultPath: config?.vault_path || null,
+        });
+        if (Array.isArray(kits)) {
+          const kitMap: Record<string, string> = {};
+          for (const k of kits) {
+            if (k?.id) kitMap[k.id] = k.version || '1.0.0';
+            if (k?.title) kitMap[k.title] = k.version || '1.0.0';
+          }
+          setInstalledCreationKits(kitMap);
+        }
       } catch { }
     };
     fetchLocalTemplates();
@@ -681,7 +768,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   }, []);
 
   useEffect(() => {
-    if (!isOffline && marketTab !== 'HOME') {
+    if (!isOffline && marketTab !== 'HOME' && marketTab !== 'MODS') {
       fetchNexusAssets();
     }
   }, [isOffline, marketTab]);
@@ -797,12 +884,14 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
         const lexicons = allAssets?.filter((a: any) => a.asset_type === 'lexicon') || [];
         const chameleons = allAssets?.filter((a: any) => a.asset_type === 'chameleon') || [];
         const templates = allAssets?.filter((a: any) => a.asset_type === 'workbench_template') || [];
+        const creationKits = allAssets?.filter((a: any) => a.asset_type === 'creation_kit') || [];
 
         const newMap: Record<string, any[]> = {
           'BLUEPRINTS': processedBlueprints || [],
           'LEXICONS': lexicons,
           'CHAMELEONS': chameleons,
           'TEMPLATES': templates,
+          'CREATION_KITS': creationKits,
           'MASON_DATA': masonData || []
         };
 
@@ -816,6 +905,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
             lexicons: lexicons.length,
             chameleons: chameleons.length,
             templates: templates.length,
+            creationKits: creationKits.length,
           };
           if (window.__sanctuaryCache?.nexus) {
             window.__sanctuaryCache.nexus.homeStats = updated;
@@ -931,7 +1021,14 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       }
 
       const payload: any = {
-        asset_type: marketTab === 'CHAMELEONS' ? 'chameleon' : marketTab === 'TEMPLATES' ? 'workbench_template' : 'lexicon',
+        asset_type:
+          marketTab === 'CHAMELEONS'
+            ? 'chameleon'
+            : marketTab === 'TEMPLATES'
+              ? 'workbench_template'
+              : marketTab === 'CREATION_KITS'
+                ? 'creation_kit'
+                : 'lexicon',
         name: uploadState.name,
         version: uploadState.version,
         author: session?.user?.user_metadata?.username || 'Citizen',
@@ -1038,6 +1135,9 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       return theme?.version || '1.0.0';
     } else if (marketTab === 'TEMPLATES') {
       return installedTemplates[asset.name];
+    } else if (marketTab === 'CREATION_KITS') {
+      const parsedId = typeof asset?.json_data === 'object' ? asset.json_data?.id : null;
+      return (parsedId && installedCreationKits[parsedId]) || installedCreationKits[asset.name];
     } else {
       const lex = registry?.[asset.name];
       return lex?._meta_version || '1.0.0';
@@ -1049,6 +1149,9 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       return Object.values({ ...CORE_THEMES, ...customThemes }).some((th: any) => th.name === asset.name);
     } else if (marketTab === 'TEMPLATES') {
       return !!installedTemplates[asset.name];
+    } else if (marketTab === 'CREATION_KITS') {
+      const parsedId = typeof asset?.json_data === 'object' ? asset.json_data?.id : null;
+      return Boolean((parsedId && installedCreationKits[parsedId]) || installedCreationKits[asset.name]);
     } else {
       return !!registry?.[asset.name];
     }
@@ -1093,6 +1196,31 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       console.error("Failed to install template", err);
       throw err;
     }
+  };
+
+  const importCreationKit = async (kitJson: any, fallbackTitle?: string) => {
+    if (!isDesktop()) {
+      if (onSetStatus) onSetStatus(t("error_web_feature_disabled", "Desktop App Required") || "Not available on Web");
+      return;
+    }
+    const config: any = await invoke('get_saved_coordinates');
+    const vaultPath = config?.vault_path || useStore.getState().vaultPath;
+    if (!vaultPath) throw new Error("Vault path not configured.");
+    const parsed = typeof kitJson === 'string' ? JSON.parse(kitJson) : kitJson;
+    const normalizedKit: SchemaAssetCreationKit = {
+      ...parsed,
+      id: parsed?.id || (fallbackTitle || 'community_kit').toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
+      title: parsed?.title || fallbackTitle || 'Creation Kit',
+      fields: Array.isArray(parsed?.fields) ? parsed.fields : [],
+      outputs: Array.isArray(parsed?.outputs) ? parsed.outputs : [],
+    };
+    await saveCreationKitLocally(vaultPath, normalizedKit);
+    const savedVer = normalizedKit.version || '1.0.0';
+    setInstalledCreationKits((prev) => ({
+      ...prev,
+      [normalizedKit.id]: savedVer,
+      [normalizedKit.title]: savedVer,
+    }));
   };
 
   async function fetchGameVersions() {
@@ -1593,6 +1721,8 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
     getAssetDisplayVersion,
     isOutdated,
     importTemplate,
+    importCreationKit,
+    setInstalledCreationKits,
   });
 
   return (
@@ -1603,7 +1733,17 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           subtitle={`${t("subtitle_suffix", "Community index, {mod} discovery, and metadata links")}`}
           icon={t("icon_hub", "hub")}
           iconColorClass="text-[var(--accent)] border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-          breadcrumb={marketTab !== 'HOME' ? (marketTab === 'HOME' ? t('tab_overview', 'Overview') : marketTab === 'STAGING' ? t('tab_staging', 'Staging') : t(`tab_${marketTab.toLowerCase()}`, marketTab)) : undefined}
+          breadcrumb={
+            marketTab !== 'HOME'
+              ? marketTab === 'STAGING'
+                ? t('tab_staging', 'Staging')
+                : marketTab === 'TEMPLATES'
+                  ? t('tab_config_templates', 'Config Templates')
+                  : marketTab === 'CREATION_KITS'
+                    ? t('tab_creation_kits', 'Creation Kits')
+                    : t(`tab_${marketTab.toLowerCase()}`, marketTab)
+              : undefined
+          }
           onTitleClick={() => setMarketTab('HOME')}
         >
           {marketTab !== 'HOME' && marketTab !== 'STAGING' && (
@@ -1618,9 +1758,10 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                 searchPlaceholder={
                   marketTab === 'MODS' ? (t("search_placeholder", "Search {Mods} or {Masons}...") as string) :
                     marketTab === 'LEXICONS' ? (t("search_lexicons", "Search {Lexicons} or {Masons}...") as string) :
-                      marketTab === 'TEMPLATES' ? (t("search_tmpl", "Search Templates...") as string) :
-                        marketTab === 'BLUEPRINTS' ? (t("search_blueprints", "Search {Blueprints}...") as string) :
-                          (t("search_chameleons", "Search {Chameleons} or {Masons}...") as string)
+                      marketTab === 'TEMPLATES' ? (t("search_config_tmpl", "Search Config Templates...") as string) :
+                        marketTab === 'CREATION_KITS' ? (t("search_creation_kits", "Search Creation Kits or {Masons}...") as string) :
+                          marketTab === 'BLUEPRINTS' ? (t("search_blueprints", "Search {Blueprints}...") as string) :
+                            (t("search_chameleons", "Search {Chameleons} or {Masons}...") as string)
                 }
                 primaryPopover={{
                   icon: t("icon_tune", "tune"),
@@ -1738,13 +1879,56 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
 
         <div className="flex flex-col w-full gap-3 mb-8 md:mb-10 relative z-10 animate-in slide-in-from-top-4 duration-500 shrink-0">
           <StatTileCarousel>
-            {['HOME', 'MODS', 'BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES'].map((tab) => (
+            {['HOME', 'MODS', 'BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES', 'CREATION_KITS'].map((tab) => (
               <DashboardStatTile
                 key={tab}
                 variant="tab"
-                icon={tab === 'HOME' ? 'dashboard' : tab === 'MODS' ? "extension" : tab === 'BLUEPRINTS' ? "map" : tab === 'LEXICONS' ? "translate" : tab === 'TEMPLATES' ? "draw" : "palette"}
-                label={tab === 'HOME' ? t('tab_overview', 'Overview') : t(`tab_${tab.toLowerCase()}`, tab)}
-                number={tab === 'HOME' ? (stats.artifacts + stats.blueprints + stats.lexicons + stats.chameleons + stats.templates) : tab === 'MODS' ? stats.artifacts : tab === 'BLUEPRINTS' ? stats.blueprints : tab === 'LEXICONS' ? stats.lexicons : tab === 'CHAMELEONS' ? stats.chameleons : tab === 'TEMPLATES' ? stats.templates : ""}
+                icon={
+                  tab === 'HOME'
+                    ? t('icon_dashboard', 'dashboard')
+                    : tab === 'MODS'
+                      ? t('icon_extension', 'extension')
+                      : tab === 'BLUEPRINTS'
+                        ? t('icon_map', 'map')
+                        : tab === 'LEXICONS'
+                          ? t('icon_translate', 'translate')
+                          : tab === 'TEMPLATES'
+                            ? t('icon_tune', 'tune')
+                            : tab === 'CREATION_KITS'
+                              ? t('icon_architecture', 'architecture')
+                              : t('icon_palette', 'palette')
+                }
+                label={
+                  tab === 'HOME'
+                    ? t('tab_overview', 'Overview')
+                    : tab === 'TEMPLATES'
+                      ? t('tab_config_templates', 'Config Templates')
+                      : tab === 'CREATION_KITS'
+                        ? t('tab_creation_kits', 'Creation Kits')
+                        : t(`tab_${tab.toLowerCase()}`, tab)
+                }
+                number={
+                  tab === 'HOME'
+                    ? (stats.artifacts || 0) +
+                      (stats.blueprints || 0) +
+                      (stats.lexicons || 0) +
+                      (stats.chameleons || 0) +
+                      (stats.templates || 0) +
+                      (stats.creationKits || 0)
+                    : tab === 'MODS'
+                      ? stats.artifacts
+                      : tab === 'BLUEPRINTS'
+                        ? stats.blueprints
+                        : tab === 'LEXICONS'
+                          ? stats.lexicons
+                          : tab === 'CHAMELEONS'
+                            ? stats.chameleons
+                            : tab === 'TEMPLATES'
+                              ? stats.templates
+                              : tab === 'CREATION_KITS'
+                                ? stats.creationKits || 0
+                                : ''
+                }
                 onClick={() => setMarketTab(tab as any)}
                 isActive={marketTab === tab}
               />
@@ -1826,6 +2010,8 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           getAssetDisplayVersion={getAssetDisplayVersion}
           isOutdated={isOutdated}
           importTemplate={importTemplate}
+          importCreationKit={importCreationKit}
+          setInstalledCreationKits={setInstalledCreationKits}
           assetTotalPages={assetTotalPages}
           assetPaginatedResults={assetPaginatedResults}
           allAssetResults={filteredAssetResults}

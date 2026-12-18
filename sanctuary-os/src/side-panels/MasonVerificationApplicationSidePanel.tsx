@@ -832,7 +832,7 @@ export function MasonVerificationApplicationSidePanel({
                     {proofMethod === "manifest_or_repo"
                       ? t(
                           "mason_apply_manifest_instructions",
-                          "Paste this token inside your live .sanctuary.manifest.json / catalog.json (via 1-click Edge Direct Push), a public GitHub Gist / README, or https://your-domain/.well-known/sanctuary-mason.txt, then verify below."
+                          "Paste this token inside your live .sanctuary.manifest.json / .sanctuary.catalog.json (via 1-click Edge Direct Push), a public GitHub Gist / README, or https://your-domain/.well-known/sanctuary-mason.txt, then verify below."
                         )
                       : t(
                           "mason_apply_bio_instructions",

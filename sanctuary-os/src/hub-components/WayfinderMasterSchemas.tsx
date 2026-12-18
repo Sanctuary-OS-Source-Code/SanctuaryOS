@@ -70,6 +70,7 @@ import {
   fetchSpokeComplianceInfractions,
   type SpokeComplianceInfraction,
 } from "../utils/spokeInfractionsClient";
+import { fetchSpokeOnboardingChecklist } from "../utils/spokeHealthClient";
 
 import { useWayfinderOverviewCards } from "./wayfinder-schemas/useWayfinderOverviewCards";
 import { WayfinderSchemasSidePanels } from "./wayfinder-schemas/WayfinderSchemasSidePanels";
@@ -109,9 +110,9 @@ export default function WayfinderMasterSchemas({
   const [activeTab, setActiveTab] = useState<string>(() => resolveInitialTab(initialTab));
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Active Spoke Operation SidePanel ("setup" | "infractions" | "forking" | "donations" | null)
+  // Active Spoke Operation SidePanel ("setup" | "checklist" | "infractions" | "forking" | "donations" | null)
   const [activeSpokePanel, setActiveSpokePanel] = useState<
-    "setup" | "sever" | "infractions" | "forking" | "donations" | null
+    "setup" | "checklist" | "sever" | "infractions" | "forking" | "donations" | null
   >(() => {
     if (initialTab === "spoke_sever") return "setup";
     if (initialTab === "spoke_infractions") return "infractions";
@@ -207,6 +208,26 @@ export default function WayfinderMasterSchemas({
   const [spokeInfractions, setSpokeInfractions] = useState<SpokeComplianceInfraction[]>([]);
   const [loadingInfractions, setLoadingInfractions] = useState<boolean>(false);
   const [acknowledgingInfractionId, setAcknowledgingInfractionId] = useState<string | null>(null);
+  const [spokeOnboardingTicket, setSpokeOnboardingTicket] = useState<any | null>(null);
+  const [spokeOnboardingGame, setSpokeOnboardingGame] = useState<any | null>(null);
+
+  useEffect(() => {
+    const targetGameId = String(
+      activeWs?.game_id || activeWs?.id || activeWs?.schema_id || activeWorkspaceId || ""
+    ).trim();
+    if (!targetGameId) return;
+    let cancelled = false;
+    fetchSpokeOnboardingChecklist(targetGameId)
+      .then((res) => {
+        if (cancelled) return;
+        setSpokeOnboardingTicket(res.ticket);
+        setSpokeOnboardingGame(res.game);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWs?.game_id, activeWs?.id, activeWs?.schema_id, activeWorkspaceId, activeSpokePanel]);
   const [syncedPartnersMd, setSyncedPartnersMd] = useState<string>(
     PARTNERS_AGREEMENT_MD
   );
@@ -1336,6 +1357,7 @@ export default function WayfinderMasterSchemas({
 
   const {
     renderSpokeSetupCard,
+    renderSpokeOnboardingCard,
     renderSpokeSeverCard,
     renderSpokeInfractionsCard,
     renderDonationsCard,
@@ -1373,6 +1395,8 @@ export default function WayfinderMasterSchemas({
     handleQuickSetSchemaSlot,
     onOpenSchemaChannelsPanel: () => setIsSchemaChannelsPanelOpen(true),
     spokeInfractions,
+    spokeOnboardingTicket,
+    spokeOnboardingGame,
   });
 
   // 5 Purpose-Built Domain Tabs — Overview acts as Mini Command Screen with front-and-center issues
@@ -1595,7 +1619,7 @@ export default function WayfinderMasterSchemas({
                     "Active warnings, unconfigured Spoke links, schema issues, and open Keepers escalations"
                   )}
                 />
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   {activeSpokeInfractions.length > 0 && renderSpokeInfractionsCard()}
 
                   {missingSpokeUplink && (
@@ -1784,8 +1808,9 @@ export default function WayfinderMasterSchemas({
                 onJump={() => setActiveTab("spoke_setup")}
                 jumpTooltip={t("wf_tab_spoke_node", "Spoke Node")}
               />
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {renderSpokeSetupCard()}
+                {renderSpokeOnboardingCard()}
                 {renderSpokeInfractionsCard()}
                 {canManageSpokeDonations && renderDonationsCard()}
               </div>
@@ -1803,7 +1828,7 @@ export default function WayfinderMasterSchemas({
                 onJump={() => setActiveTab("schemas")}
                 jumpTooltip={t("tab_schemas", "Master Schemas")}
               />
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 <LiquidGlassAlertCard
                   isAlertCard={true}
                   tintedBorder={true}
@@ -1842,6 +1867,12 @@ export default function WayfinderMasterSchemas({
               title={t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")}
               subtitle={t("wf_uplink_key_rotation_short", "Key Rotation")}
               onClick={() => setActiveSpokePanel("setup")}
+            />
+            <CommandScreenQuickLink
+              icon={t("icon_checklist", "checklist")}
+              title={t("spoke_app_tab_checklist", "Onboarding Checklist")}
+              subtitle={t("spoke_app_tab_checklist_over", "5-Stage Roadmap")}
+              onClick={() => setActiveSpokePanel("checklist")}
             />
             <CommandScreenQuickLink
               icon={t("icon_content_copy", "content_copy")}
@@ -1885,8 +1916,9 @@ export default function WayfinderMasterSchemas({
       {/* 2. SPOKE NODE TAB (Operational Cards separated cleanly from Destructive Bilateral Severance) */}
       {activeTab === "spoke_setup" && (
         <div className="flex flex-col gap-10 w-full pb-16 animate-in fade-in">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+          <div className="sa-card-grid w-full">
             {renderSpokeSetupCard()}
+            {renderSpokeOnboardingCard()}
             {renderSpokeInfractionsCard()}
             {canManageSpokeDonations && renderDonationsCard()}
           </div>
@@ -1901,7 +1933,7 @@ export default function WayfinderMasterSchemas({
                 "Permanent unilateral disconnection from the Sanctuary OS Hub while retaining 100% of community data"
               )}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {renderSpokeSeverCard()}
             </div>
           </section>
@@ -1952,7 +1984,7 @@ export default function WayfinderMasterSchemas({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+          <div className="sa-card-grid w-full">
             {!searchQuery.trim() && (
               <LiquidGlassAlertCard
                 isAlertCard={true}
@@ -2151,6 +2183,11 @@ export default function WayfinderMasterSchemas({
         acknowledgingInfractionId={acknowledgingInfractionId}
         onRefreshInfractions={loadSpokeInfractions}
         onAcknowledgeInfraction={handleAcknowledgeSpokeInfraction}
+        spokeOnboardingTicket={spokeOnboardingTicket}
+        spokeOnboardingGame={spokeOnboardingGame}
+        onSpokeOnboardingUpdated={(updated: any) => {
+          setSpokeOnboardingTicket(updated);
+        }}
       />
     </ElevatedHubLayout>
   );

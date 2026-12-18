@@ -123,6 +123,23 @@ export function FilterPopover({
     return () => window.removeEventListener("sa-close-popovers", onOtherOpen);
   }, [isOpen, instanceId]);
 
+  const computeInitialPopoverCoords = () => {
+    if (!btnRef.current || typeof window === "undefined") {
+      return { top: 0, left: 0, maxH: 560 };
+    }
+    const rect = btnRef.current.getBoundingClientRect();
+    const estWidth = 220;
+    const maxViewportHeight = Math.max(240, window.innerHeight - 28);
+    let leftPos = rect.left >= window.innerWidth / 2 ? rect.right - estWidth : rect.left;
+    leftPos = Math.max(12, Math.min(leftPos, window.innerWidth - estWidth - 12));
+    const topPos = rect.bottom + 8;
+    const availableMaxH = Math.max(
+      200,
+      Math.min(maxViewportHeight, window.innerHeight - topPos - 14),
+    );
+    return { top: topPos, left: leftPos, maxH: availableMaxH };
+  };
+
   React.useLayoutEffect(() => {
     if (!isOpen) return;
     const updatePosition = () => {
@@ -154,26 +171,26 @@ export function FilterPopover({
             topPos = Math.max(14, window.innerHeight - popHeight - 14);
           }
         } else {
-          // Fallback before render
           leftPos =
-            rect.left >= window.innerWidth / 2 ? rect.right - 200 : rect.left;
-          leftPos = Math.max(12, Math.min(leftPos, window.innerWidth - 200 - 12));
-
-          // Re-trigger layout effect after popup paints
-          requestAnimationFrame(() => {
-            updatePosition();
-          });
+            rect.left >= window.innerWidth / 2 ? rect.right - 220 : rect.left;
+          leftPos = Math.max(12, Math.min(leftPos, window.innerWidth - 220 - 12));
         }
 
         const availableMaxH = Math.max(
           200,
           Math.min(maxViewportHeight, window.innerHeight - topPos - 14),
         );
-        setCoords({
-          top: topPos,
-          left: leftPos,
-          maxH: availableMaxH,
-        });
+        setCoords((prev) =>
+          Math.abs(prev.top - topPos) < 1 &&
+          Math.abs(prev.left - leftPos) < 1 &&
+          Math.abs(prev.maxH - availableMaxH) < 1
+            ? prev
+            : {
+                top: topPos,
+                left: leftPos,
+                maxH: availableMaxH,
+              },
+        );
       }
     };
     updatePosition();
@@ -246,8 +263,13 @@ export function FilterPopover({
       <button
         ref={btnRef}
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center justify-center gap-2 ${isFlushCell ? "h-full" : "h-12"} ${showLabelText ? "px-5" : "w-12"} ${radiusClass} ${effectiveVariant === "inline" ? "transition-colors" : "transition-all duration-300"} group relative cursor-pointer ${baseBg} ${hoverBg} ${
+        onClick={() => {
+          if (!isOpen) {
+            setCoords(computeInitialPopoverCoords());
+          }
+          setIsOpen(!isOpen);
+        }}
+        className={`flex items-center justify-center gap-2 ${isFlushCell ? "h-full" : "h-12"} ${showLabelText ? "px-5" : "w-12"} ${radiusClass} transition-colors group relative cursor-pointer ${baseBg} ${hoverBg} ${
           isOpen || hasActiveFilter ? activeStateClass : borderClass
         } ${buttonClassName}`}
       >
@@ -275,7 +297,7 @@ export function FilterPopover({
               <div
                 ref={popoverRef}
                 onClick={(e) => e.stopPropagation()}
-                className="!fixed glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto animate-in fade-in zoom-in-95 duration-150 flex flex-col min-w-[210px] !rounded-2xl w-max max-w-[calc(100vw-32px)] overflow-hidden text-[var(--text)]"
+                className="!fixed glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto animate-in fade-in duration-100 flex flex-col min-w-[210px] !rounded-2xl w-max max-w-[calc(100vw-32px)] overflow-hidden text-[var(--text)]"
                 style={{
                   zIndex: 200001,
                   top: coords.top,

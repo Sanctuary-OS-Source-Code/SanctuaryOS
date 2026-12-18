@@ -1,6 +1,7 @@
-import { supabaseAuth, getActiveGameClient } from "../supabase";
+import { supabaseAuth } from "../supabase";
 import { useStore } from "../store";
 import { isDesktop } from "./envUtils";
+import { derivePushWakeupChannelTokens } from "./staging-crypto/cryptoPrimitives";
 import {
   ALL_NOTIFICATION_CATEGORIES,
   SPOKE_NOTIFICATION_CATEGORIES,
@@ -39,16 +40,6 @@ export function getLocalPushEndpoint(): string {
   } catch {
     return "";
   }
-}
-
-function getDeviceLabel(): string {
-  if (typeof navigator === "undefined") return "PWA Client";
-  const ua = navigator.userAgent || "";
-  if (/iPhone|iPad|iPod/i.test(ua)) return "iOS Mobile PWA";
-  if (/Android/i.test(ua)) return "Android Mobile PWA";
-  if (/Mac/i.test(ua)) return "macOS Web Client";
-  if (/Win/i.test(ua)) return "Windows Web Client";
-  return "Web / PWA Client";
 }
 
 function buildNotificationPrefsSnapshot(spokeIds: string[]): Record<string, any> {
@@ -137,12 +128,9 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
         handshakeToken = await sha256Hex(
           `sanctuary_citizen_passkey_handshake_v1:${userId}:${email}`
         );
-        stagingToken = await sha256Hex(
-          `sanctuary_citizen_stage_v1:${userId}:${email}`
-        );
-        companionToken = await sha256Hex(
-          `sanctuary_citizen_companion_v1:${userId}:${email}`
-        );
+        const wakeupTokens = await derivePushWakeupChannelTokens(userId);
+        stagingToken = wakeupTokens.stagingPushToken;
+        companionToken = wakeupTokens.companionPushToken;
       }
 
       const workspaces = state.workspaces || [];
@@ -175,16 +163,18 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
             ? lastActiveWs
             : allowedSpokes[0] || "global";
 
+      // Zero-PII De-Linked Subscription: user_id and device_label are omitted so push endpoints
+      // can never be cross-joined with citizen_staging_queue.user_token or leaked to third-party Spokes.
       const rowPayload = {
         endpoint,
         p256dh,
         auth,
-        user_id: userId,
+        user_id: null,
         user_hash: userHash,
         handshake_token: handshakeToken,
         staging_token: stagingToken,
         companion_token: companionToken,
-        device_label: getDeviceLabel(),
+        device_label: null,
         subscribed_spokes: subscribedSpokes,
         prefs,
         updated_at: new Date().toISOString(),
@@ -193,13 +183,6 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
       await supabaseAuth.rpc("upsert_pwa_push_subscription", {
         p_payload: rowPayload,
       });
-
-      const spokeClient = getActiveGameClient();
-      if (spokeClient && spokeClient !== (supabaseAuth as any)) {
-        spokeClient
-          .rpc("upsert_pwa_push_subscription", { p_payload: rowPayload })
-          .then(() => {});
-      }
 
       return true;
     } catch (err) {

@@ -417,7 +417,19 @@
       "header_offset": 0,
       "index_offset_pos": 64,
       "index_count_offset": 36,
-      "bitmask_constant_header": true
+      "bitmask_constant_header": true,
+      "ignored_key_prefixes": [
+        "da570522",
+        "8c036601",
+        "de5c390c",
+        "2e75c764",
+        "e254ae66",
+        "0580a2b5",
+        "0580a2b6",
+        "ad366f3c",
+        "3c1af1f2",
+        "3c2a8647"
+      ]
     },
     {
       "id": "script_archive_members",

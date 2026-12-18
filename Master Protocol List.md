@@ -77,12 +77,12 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 ## 4. Load Order, Atomic Logic & Sandbox Protocols (9 Protocols)
 
 * **Priority Compiler:** Compiles deployment priority across `folder_priority`, `manifest_list`, `numeric_prefix`, and `timestamp` strategies with topological sorting, strategy-aware tiers, scoped scans, and 1-click DFS cycle resolution.
-* **Conflict Radar 2.0:** Executes declarative `virtual_fs_path`, `archive_member`, `binary_chunk_index`, and `json_xml_key` analyzers across a 5-Tier Severity Matrix (`S1–S5`), unified 1:1 across Command Center tiles and resolution drawers.
+* **Deterministic Conflict Radar:** Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (`Exclusive Slots`, `.sanctuary.manifest.json`, and verified Spoke `logical_conflicts`), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across `S5–S1` lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution.
 * **The Highlander Rule:** Enforces mutually exclusive slots (`highlander_group_id` & `atomic_logic.highlander_group`) with explicit **Swap / Keep Both / Cancel** prompts—never silently evicting equipped `{Mods}`—and routes intentional co-equips to Conflict Radar at Severity 3.
 * **Nuclear Family Cohesion:** Automatically couples multi-module sibling files across the same suite folder so enabling, disabling, hot-swapping, or cloning never splits critical frameworks from their runtime companions.
 * **Deep Yeet:** Performs complete lifecycle teardown across active symlinks, secondary `install_routes`, isolated `Vault/Mods/` archives, override rules, and active Blueprints without stranding orphaned files.
 * **Groundhog Sandbox:** Pairs `SanctuarySaveVault` externalized **Save Doctor** Golden Baselines with **Homestead Save Airgap** isolation, Stage 4 magic-byte corruption auditing, 1v1 conflict pairing, passive 4-stage launch timing, **Crash Autopsy** log matching, and automatic post-test save rewind.
-* **Time Capsule:** Multi-threaded `rayon` Copy-on-Write OS hardlink snapshots across World State (purple) and Engine Core (pink) with explicit `.delta_manifest.json` lane isolation, delta-aware cap pruning, and strictly additive World-lane save slot restoration.
+* **Time Capsule:** Multi-threaded `rayon` delta-math and zero-copy OS hardlink pointer indexing across Engine Core (pink — instant version pointer swaps without redownloading patches, keeping shared files writable for launchers and automatically excluding deployed mods) and World State (purple — strictly additive save slot restoration and delta-aware cap pruning).
 * **Creator Airlock:** Save-airgapped external modding tool runner inside **Homestead Lab** launching authoring suites (via host or Steam Proton) without risking live player saves (distinct from the in-app **Open Mason Workshop**).
 * **Save Doctor:** Records per-save mod DNA manifests (`.sanctuary-save-manifest.json`) and performs sub-second pre-launch checks paired with SQLite `<10ms` **Crash Autopsy** exception correlation.
 
@@ -94,9 +94,9 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 * **Echo Suppressor:** Suppresses repetitive startup banners, already-read announcement popups, and redundant system alerts across multi-rig desktop and PWA sessions via Zero-PII AES-256-GCM state sync (`notification_state_sync`) with per-Spoke muting (`Pocket Radar` sync defaults strict opt-in OFF).
 * **Ghost Scrubber:** Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (never mutating live open game logs) before diagnostics leave your rig.
 * **Bytecode Hound Dual-Tier Heuristics:** Merges Keepers Core (`keeper_heuristic_signatures`) and community Spoke (`heuristic_signatures`) regexes with Zlib/Zstd decompression and terminal extension anti-masquerading to inspect archives, scripts, `.pyc` bytecode, and native plugins.
-* **Zero-Choice Lockdown (`Tier 8 Malware`):** Enforces instant OS workspace lock and isolated Move-mode Quarantine whenever **Tier 8 Malware** (or confirmed **Tier 7 Lockdown** hashes) triggers **Bytecode Hound** or SHA-256 blacklists (`compliance_tier = 8`), requiring explicit Citizen confirmation for zero-fill Secure Shred.
+* **Zero-Choice Lockdown (`Tier 8 Malware ONLY`):** Enforces instant OS workspace lock and isolated Move-mode Quarantine strictly whenever **Compliance Tier 8 (Confirmed Malware)** triggers **Bytecode Hound v4** or SHA-256 blacklists (`compliance_tier = 8`), requiring explicit Citizen confirmation for zero-fill Secure Shred (`Tiers 1–7` never inspect, quarantine, or delete local Citizen files).
 * **Tiered Surface Isolation & Active Blueprint Support Lock (`Compliance Tiers 0–8`):** Restricts **The Nexus**, **Comm-Link**, **Architect Console**, and **Community Mod Support** to **Tier 0 Clean**, while isolating **Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo)**, **Tier 5 (DMCA Soft-Hide)**, **Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub)**, and **Tier 7 (Federal REPORT Act Lockdown)** (`NOT IN (1, 2, 3, 4, 5, 6, 7)` / `Pending` flags via `has_pending_flag`) from public discovery (`trg_purge_flagged_hash_from_blueprints` auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive **Active Blueprint Support Lock** (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).
-* **DEFCON 1 Shield & Bidirectional Nuclear Override:** Evaluates active Spoke lockdowns, `audit_logs` DEFCON 1 alerts, and 100% offline game updates on startup (`Auto Backup`, `Alert`, or `Lone Wolf`), alongside the hidden 5-click System Preferences **Nuclear Override** that toggles offline airgap mode bidirectionally (writing or clearing local airgap state without permanently locking Citizens out unless explicitly submitted).
+* **DEFCON 1 Shield & Bidirectional Nuclear Override:** Evaluates active Spoke alerts, `audit_logs` DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (`Auto Backup`, `Alert`, or `Lone Wolf`)—smartly skipping redundant backups if the active build was already indexed when it dropped and guiding post-update pointer indexing—alongside the hidden 5-click System Preferences **Nuclear Override** that toggles offline airgap mode bidirectionally.
 * **Statutory Tier 5 DMCA, Tier 6 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (`17 U.S.C. § 512`, `47 U.S.C. § 223a` & `18 U.S.C. § 2258A`):** Sworn DMCA (`Tier 5`) and Federal TAKE IT DOWN (`Tier 6` + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (`mod_relationships`) under a `48h` Spoke SLA (`public.dmca_compliance_notices` with sealed contact PII), while Tier 7 REPORT Act (`18 U.S.C. § 2258A`) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (`public.report_act_preservations`). Zero local files are ever deleted by a Tier 5 or Tier 6 hold.
 
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
@@ -180,7 +180,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "role_mas_s4",
               "icon": "volunteer_activism",
               "title": "0%-Cut Supporter Bridge & Static Manifests",
-              "desc": "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish Tier 1–4 artifacts responsibly via decentralized Static Edge manifests."
+              "desc": "Connect Patreon, Ko-fi, or custom supporter links with 0% Sanctuary cut, and publish FCL Tiers 1–4 or self-hosted Tier 0 artifacts cleanly via decentralized Static Edge manifests."
             }
           ]
         },
@@ -204,7 +204,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "role_arc_s2",
               "icon": "dynamic_feed",
               "title": "Citizen Support Desk & Diagnostic Dossiers",
-              "desc": "Claim and resolve encrypted Citizen support tickets with PII-scrubbed crash logs and active loadout telemetry."
+              "desc": "Review unknown/unverified community submissions in Dedicated Queues, run Check Hash verification, and escalate FCL Tier 1–4 or statutory flags cleanly to Oversight."
             },
             {
               "id": "role_arc_s3",
@@ -227,13 +227,13 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "badge": "FIDO2 Passkey",
           "title": "Oversight",
           "footerMeta": "Tier 4 • Spoke Security Admin",
-          "desc": "Unlocks Oversight Command: Tiers 1–4 FCL & Pending Flag Confirmation, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h Soft-Hide, Tier 7 Federal REPORT Act Escalation, Tier 8 Spoke Heuristic Signatures & Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
+          "desc": "Unlocks Oversight Command: Tiers 1–4 FCL & Pending Flag Confirmation, Tier 5 DMCA & Tier 6 TAKE IT DOWN 48h Soft-Hide, Tier 7 Federal REPORT Act Escalation, Spoke Heuristic Signatures, Tier 8 Malware blacklisting, DEFCON 1 override, Game/DLC patch registration, Mass Batch Updater, Mason Linker, and Spoke Identity Matrix (up to Architect).",
           "status": "passkey",
           "subCards": [
             {
               "id": "role_ovr_s1",
               "icon": "security",
-              "title": "Tier 1–7 FCL & Statutory Compliance, DMCA & Pending Flag Review",
+              "title": "Tier 1–7 Statutory Compliance, DMCA & Pending Flag Review",
               "desc": "Exclusive reviewer for Tiers 1–4 FCL records, Pending community flags, Tier 5 DMCA & Tier 6 48h TAKE IT DOWN notices forwarded to the Spoke, and zero-tip-off Tier 7 REPORT Act escalations."
             },
             {
@@ -282,7 +282,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "role_way_s3",
               "icon": "manage_accounts",
               "title": "Full Identity Matrix & Tier 1–8 Authority",
-              "desc": "Appoint Oversight admins and peer Wayfinders, confirm or dismiss compliance flags, and run in-hub Mass Update compatibility sweeps."
+              "desc": "Appoint Oversight admins and peer Wayfinders, fulfill Tiers 1–4 FCL / Tier 5 DMCA & Tier 6 48h TAKE IT DOWN compliance governance within the Spoke SLA, and oversee Oversight compatibility operations."
             },
             {
               "id": "role_way_s4",
@@ -355,11 +355,11 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
         {
           "id": "comp_t12",
           "icon": "visibility_off",
-          "overline": "Tiers 1–2 • Fcl Explicit & Illicit",
+          "overline": "Tiers 1–2 • Fcl Mature & Illicit",
           "badge": "TIERS 1–2",
           "title": "FCL Public Scrubbed",
           "footerMeta": "Tiers 1–2 • Fcl Classification",
-          "desc": "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked Masons.",
+          "desc": "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / .sanctuary.catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked Masons.",
           "subCards": []
         },
         {
@@ -642,8 +642,8 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
             {
               "id": "proto_d3_r2",
               "icon": "radar",
-              "title": "Conflict Radar 2.0",
-              "desc": "Executes declarative virtual_fs_path, archive_member, binary_chunk_index, and json_xml_key analyzers across a 5-Tier Severity Matrix (S1–S5), unified 1:1 across Command Center tiles and resolution drawers.",
+              "title": "Deterministic Conflict Radar",
+              "desc": "Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (Exclusive Slots, .sanctuary.manifest.json, and verified Spoke logical_conflicts), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across S5–S1 lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -683,7 +683,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d3_r7",
               "icon": "history",
               "title": "Time Capsule",
-              "desc": "Multi-threaded rayon Copy-on-Write OS hardlink snapshots across World State (purple) and Engine Core (pink) with explicit .delta_manifest.json lane isolation, delta-aware cap pruning, and strictly additive World-lane save slot restoration.",
+              "desc": "Multi-threaded rayon delta-math and zero-copy OS hardlink pointer indexing across Engine Core (pink — instant version pointer swaps without redownloading patches, keeping shared files writable for launchers and automatically excluding deployed mods) and World State (purple — strictly additive save slot restoration and delta-aware cap pruning).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -749,8 +749,8 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
             {
               "id": "proto_d4_r5",
               "icon": "visibility_off",
-              "title": "Zero-Choice Lockdown (Tier 8 Malware)",
-              "desc": "Enforces instant OS workspace lock and isolated Move-mode Quarantine whenever Tier 8 Malware (or confirmed Tier 7 Lockdown hashes) triggers Bytecode Hound or SHA-256 blacklists (compliance_tier = 8), requiring explicit Citizen confirmation for zero-fill Secure Shred.",
+              "title": "Zero-Choice Lockdown (Tier 8 Malware ONLY)",
+              "desc": "Enforces instant OS workspace lock and isolated Move-mode Quarantine strictly whenever Compliance Tier 8 (Confirmed Malware) triggers Bytecode Hound v4 or SHA-256 blacklists (compliance_tier = 8), requiring explicit Citizen confirmation for zero-fill Secure Shred (Tiers 1–7 never inspect, quarantine, or delete local Citizen files).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -766,7 +766,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d4_r7",
               "icon": "policy",
               "title": "DEFCON 1 Shield & Bidirectional Nuclear Override",
-              "desc": "Evaluates active Spoke lockdowns, audit_logs DEFCON 1 alerts, and 100% offline game updates on startup (Auto Backup, Alert, or Lone Wolf), alongside the hidden 5-click System Preferences Nuclear Override that toggles offline airgap mode bidirectionally (writing or clearing local airgap state without permanently locking Citizens out unless explicitly submitted).",
+              "desc": "Evaluates active Spoke alerts, audit_logs DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (Auto Backup, Alert, or Lone Wolf)—smartly skipping redundant backups if the active build was already indexed when it dropped and guiding post-update pointer indexing—alongside the hidden 5-click System Preferences Nuclear Override that toggles offline airgap mode bidirectionally.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -783,7 +783,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
       ]
     }
   ],
-  "_bodySig": 4272551537,
+  "_bodySig": 2343021415,
   "isActive": true
 }
 -->

@@ -41,6 +41,12 @@ const KNOWN_OPTIONAL_SCHEMA_PATHS = new Set<string>([
    'deployment.runtime_output_capture.include_subdirs',
    'deployment.runtime_output_capture.include_extensions',
    'deployment.runtime_output_capture.exclude_patterns',
+   'creator_recipes',
+   'authoring_codecs',
+   'table_struct_schemas',
+   'texture_audio_profiles',
+   'mesh_rig_adapters',
+   'creation_kits',
 ]);
 
 const isKnownOptionalSchemaPath = (path: string, isLexicon: boolean): boolean => {
@@ -112,6 +118,7 @@ export function deepCompare(base: any, target: any, isLexicon: boolean): { missi
             if (isTargetKeyAbsent) {
                // Sparse delta lexicons inherit omitted keys from en-default automatically
                if (isLexicon) continue;
+               if (isKnownOptionalSchemaPath(nextPath, isLexicon)) continue;
 
                if (currentPath === '' && k === 'display_name' && t && typeof t.name === 'string' && t.name.trim() !== '') {
                   continue;

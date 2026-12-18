@@ -541,7 +541,12 @@ pub async fn hydrate_blueprint_lockfile_batch(
                     .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
                     .collect();
 
+            let vault_path_for_sigs = vault_path.clone();
             let applied = tauri::async_runtime::spawn_blocking(move || -> usize {
+                let heuristic_sigs =
+                    crate::commands::game_info::get_heuristic_signatures(vault_path_for_sigs)
+                        .unwrap_or_default();
+                let compiled_sigs = crate::utils::CompiledSignatures::new(&heuristic_sigs);
                 let mut count = 0usize;
                 for delta in deltas {
                     if (delta.content.len() as u64) > MAX_CONFIG_DELTA_BYTES {
@@ -563,6 +568,18 @@ pub async fn hydrate_blueprint_lockfile_batch(
                         .is_err()
                     {
                         continue;
+                    }
+                    // Scan staged config delta before committing to Vault
+                    let stage_tmp = dest.with_extension(format!(
+                        "cfg_delta_stage_{}",
+                        uuid::Uuid::new_v4()
+                    ));
+                    if atomic_write_bytes(&stage_tmp, delta.content.as_bytes()).is_ok() {
+                        if crate::utils::check_heuristic_malware_detailed(&stage_tmp, &compiled_sigs).is_some() {
+                            let _ = std::fs::remove_file(&stage_tmp);
+                            continue;
+                        }
+                        let _ = std::fs::remove_file(&stage_tmp);
                     }
                     if atomic_write_bytes(&dest, delta.content.as_bytes()).is_ok() {
                         count += 1;

@@ -1189,14 +1189,27 @@ export const ThemeProvider = ({ children }: any) => {
     }
   }, [wsId, useGlobalThemeState, readWorkspaceStoredThemeId]);
 
+  const lastCoreThemeSyncRoleRef = useRef<string | null>(null);
+  const lastPostedDevCoreThemesRef = useRef<string>("");
+
   useEffect(() => {
+    const targetRole = String(osRole || 'citizen').toLowerCase();
+    if (lastCoreThemeSyncRoleRef.current === targetRole) return;
+
+    let cancelled = false;
+    let idleId: number | null = null;
+
     const fetchCoreThemes = async () => {
+      if (cancelled) return;
       try {
         if (!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") return;
 
         // Pull Core OS Themes from Keepers Core Hub for ALL users; src/data/core_themes.json is strictly offline fallback.
         const { data, error } = await supabaseAuth.from('sanctuary_themes').select('*');
+        if (cancelled) return;
         if (error) throw error;
+        lastCoreThemeSyncRoleRef.current = targetRole;
+
         if (data && data.length > 0) {
           const fetchedThemes: Record<string, any> = { ...DEFAULT_CORE_THEMES };
           const cloudIds = new Set<string>();
@@ -1214,10 +1227,29 @@ export const ThemeProvider = ({ children }: any) => {
             };
           });
 
+          const serializedFetched = JSON.stringify(fetchedThemes);
           try {
-            localStorage.setItem(CORE_THEMES_CACHE_KEY, JSON.stringify(fetchedThemes));
+            // Strip oversized inline data: wallpapers (>16KB) from the localStorage cache copy so we never starve alert caches
+            const compactForCache: Record<string, any> = {};
+            for (const [tid, tval] of Object.entries(fetchedThemes)) {
+              if (
+                tval &&
+                typeof tval === 'object' &&
+                typeof tval.bgImage === 'string' &&
+                tval.bgImage.startsWith('data:') &&
+                tval.bgImage.length > 16384
+              ) {
+                const { bgImage: _omitBg, ...restTheme } = tval;
+                compactForCache[tid] = restTheme;
+              } else {
+                compactForCache[tid] = tval;
+              }
+            }
+            localStorage.setItem(CORE_THEMES_CACHE_KEY, JSON.stringify(compactForCache));
           } catch { }
-          setCoreThemes(fetchedThemes);
+          setCoreThemes((prev: any) =>
+            JSON.stringify(prev) === serializedFetched ? prev : fetchedThemes
+          );
 
           if (import.meta.env.DEV) {
             const isKeeper = useStore.getState().osRole === 'keeper';
@@ -1242,10 +1274,18 @@ export const ThemeProvider = ({ children }: any) => {
               }
             }
             if (Object.keys(diskCoreMap).length > 0) {
-              await postDevCoreAssetSync({
-                kind: 'core_themes',
-                content: diskCoreMap,
-              });
+              const serializedDisk = JSON.stringify(diskCoreMap);
+              const bundledDisk = JSON.stringify(coreThemesJson || {});
+              if (
+                serializedDisk !== bundledDisk &&
+                serializedDisk !== lastPostedDevCoreThemesRef.current
+              ) {
+                lastPostedDevCoreThemesRef.current = serializedDisk;
+                await postDevCoreAssetSync({
+                  kind: 'core_themes',
+                  content: diskCoreMap,
+                });
+              }
             }
           }
         }
@@ -1253,10 +1293,41 @@ export const ThemeProvider = ({ children }: any) => {
         console.error("Failed to fetch Core Hub themes", err);
       }
     };
-    fetchCoreThemes();
+
+    // Defer background cloud theme sync slightly off frame 0 (bundled + cached themes already paint frame 0)
+    const timer = window.setTimeout(() => {
+      const w = window as any;
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(() => fetchCoreThemes(), { timeout: 1500 });
+      } else {
+        fetchCoreThemes();
+      }
+    }, 600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, [osRole]);
 
+  const lastGameThemeSyncSigRef = useRef<string>("");
+
   useEffect(() => {
+    const wsSig = (workspaces || [])
+      .map(
+        (w: any) =>
+          `${w?.id || ''}:${w?.supabase_url || ''}:${w?.launch_stage || ''}:${Boolean(w?.is_keepers_only)}`
+      )
+      .join('|');
+    const syncSig = `${String(osRole || 'citizen').toLowerCase()}::${wsId || ''}::${wsSig}`;
+    if (lastGameThemeSyncSigRef.current === syncSig) return;
+
+    let cancelled = false;
+    let idleId: number | null = null;
+
     const isValidHttpUrl = (raw?: string) => {
       if (!raw || typeof raw !== "string") return false;
       const trimmed = raw.trim();
@@ -1290,9 +1361,13 @@ export const ThemeProvider = ({ children }: any) => {
     };
 
     const fetchGameThemes = async () => {
+      if (cancelled) return;
       try {
         if (!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") {
-          setGameThemes(readOfflineSpokeThemesFallback(workspaces, wsId));
+          const fallback = readOfflineSpokeThemesFallback(workspaces, wsId);
+          setGameThemes((prev: any) =>
+            JSON.stringify(prev) === JSON.stringify(fallback) ? prev : fallback
+          );
           return;
         }
 
@@ -1302,36 +1377,40 @@ export const ThemeProvider = ({ children }: any) => {
         const keepersOnlyUrls = new Set<string>();
         const targets: Array<{ url: string; anonKey: string; suffix: string; badge: string; schemaKey: string }> = [];
 
-        // 1. Collect registered Spoke databases from Core Hub (`supabaseAuth`)
-        try {
-          const { data: publicGames } = await supabaseAuth
-            .from('sanctuary_games')
-            .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only, launch_stage')
-            .eq('is_active', true);
-          if (Array.isArray(publicGames)) {
-            for (const game of publicGames) {
-              if (!isValidHttpUrl(game.supabase_url) || !game.supabase_anon_key) continue;
-              const cleanUrl = game.supabase_url.trim().replace(/\/+$/, '');
-              if (!isGameVisibleToClient(game, isKeeper)) {
-                keepersOnlyUrls.add(cleanUrl);
-                continue;
+        // 1. Reuse synced store workspaces when available (or query sanctuary_games if Keeper / not yet synced)
+        const storeSynced = useStore.getState().isGameDatabasesSynced;
+        if (!storeSynced || isKeeper) {
+          try {
+            const { data: publicGames } = await supabaseAuth
+              .from('sanctuary_games')
+              .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only, launch_stage')
+              .eq('is_active', true);
+            if (cancelled) return;
+            if (Array.isArray(publicGames)) {
+              for (const game of publicGames) {
+                if (!isValidHttpUrl(game.supabase_url) || !game.supabase_anon_key) continue;
+                const cleanUrl = game.supabase_url.trim().replace(/\/+$/, '');
+                if (!isGameVisibleToClient(game, isKeeper)) {
+                  keepersOnlyUrls.add(cleanUrl);
+                  continue;
+                }
+                if (queriedUrls.has(cleanUrl)) continue;
+                queriedUrls.add(cleanUrl);
+                targets.push({
+                  url: cleanUrl,
+                  anonKey: game.supabase_anon_key,
+                  suffix: String(game.id || game.name || 'game'),
+                  badge: game.name || 'Community',
+                  schemaKey: String(game.schema_id || '').trim().toLowerCase(),
+                });
               }
-              if (queriedUrls.has(cleanUrl)) continue;
-              queriedUrls.add(cleanUrl);
-              targets.push({
-                url: cleanUrl,
-                anonKey: game.supabase_anon_key,
-                suffix: String(game.id || game.name || 'game'),
-                badge: game.name || 'Community',
-                schemaKey: String(game.schema_id || '').trim().toLowerCase(),
-              });
             }
+          } catch (err) {
+            console.warn('Failed to fetch Spoke databases from Core Hub', err);
           }
-        } catch (err) {
-          console.warn('Failed to fetch Spoke databases from Core Hub', err);
         }
 
-        // 2. Collect user Workspace Spoke overrides (respecting Keepers-only & hidden visibility)
+        // 2. Collect user Workspace Spoke entries (respecting Keepers-only & hidden visibility)
         for (const ws of workspaces) {
           if (ws.id === 'default_workspace' || !isValidHttpUrl(ws.supabase_url) || !ws.supabase_anon_key) continue;
           const wsStage = resolveEffectiveLaunchStage(ws);
@@ -1358,6 +1437,8 @@ export const ThemeProvider = ({ children }: any) => {
             return { badge: target.badge, schemaKey: target.schemaKey, rows: data };
           })
         );
+        if (cancelled) return;
+        lastGameThemeSyncSigRef.current = syncSig;
 
         for (const res of settled) {
           if (res.status !== 'fulfilled') continue;
@@ -1385,19 +1466,60 @@ export const ThemeProvider = ({ children }: any) => {
         }
 
         if (Object.keys(fetchedGameThemes).length > 0) {
+          const serializedSpokes = JSON.stringify(fetchedGameThemes);
           try {
-            localStorage.setItem(SPOKE_THEMES_CACHE_KEY, JSON.stringify(fetchedGameThemes));
+            const compactSpokes: Record<string, any> = {};
+            for (const [tid, tval] of Object.entries(fetchedGameThemes)) {
+              if (
+                tval &&
+                typeof tval === 'object' &&
+                typeof (tval as any).bgImage === 'string' &&
+                (tval as any).bgImage.startsWith('data:') &&
+                (tval as any).bgImage.length > 16384
+              ) {
+                const { bgImage: _omitBg, ...restTheme } = tval as any;
+                compactSpokes[tid] = restTheme;
+              } else {
+                compactSpokes[tid] = tval;
+              }
+            }
+            localStorage.setItem(SPOKE_THEMES_CACHE_KEY, JSON.stringify(compactSpokes));
           } catch { }
-          setGameThemes(fetchedGameThemes);
+          setGameThemes((prev: any) =>
+            JSON.stringify(prev) === serializedSpokes ? prev : fetchedGameThemes
+          );
         } else {
-          setGameThemes(readOfflineSpokeThemesFallback(workspaces, wsId));
+          const fallback = readOfflineSpokeThemesFallback(workspaces, wsId);
+          setGameThemes((prev: any) =>
+            JSON.stringify(prev) === JSON.stringify(fallback) ? prev : fallback
+          );
         }
       } catch (err) {
         console.error("Failed to fetch game themes", err);
-        setGameThemes(readOfflineSpokeThemesFallback(workspaces, wsId));
+        const fallback = readOfflineSpokeThemesFallback(workspaces, wsId);
+        setGameThemes((prev: any) =>
+          JSON.stringify(prev) === JSON.stringify(fallback) ? prev : fallback
+        );
       }
     };
-    fetchGameThemes();
+
+    // Coalesce boot workspace/role hydration bursts into a single idle fetch
+    const timer = window.setTimeout(() => {
+      const w = window as any;
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(() => fetchGameThemes(), { timeout: 2000 });
+      } else {
+        fetchGameThemes();
+      }
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, [wsId, workspaces, osRole]);
 
   const mergedCoreThemes = useMemo(() => ({ ...DEFAULT_CORE_THEMES, ...CORE_THEMES }), [CORE_THEMES]);

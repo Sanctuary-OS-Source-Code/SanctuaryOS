@@ -19,6 +19,7 @@ import {
   DynamicLexiconPreviewBanner,
   DynamicBlueprintPreviewBanner,
   DynamicTemplatePreviewBanner,
+  DynamicCreationKitPreviewBanner,
   resolveThemePreviewData,
 } from "../../chameleon-components/ThemeCard";
 import { getLuminance } from "../../chameleon-components/ChameleonShared";
@@ -58,11 +59,12 @@ export function NexusAssetTabs({
   getAssetDisplayVersion,
   isOutdated,
   importTemplate,
+  importCreationKit,
   assetPaginatedResults,
   allAssetResults,
   handleNexusAssetContextMenu,
 }: any) {
-  const isActiveAssetTab = ['BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES'].includes(marketTab);
+  const isActiveAssetTab = ['BLUEPRINTS', 'LEXICONS', 'CHAMELEONS', 'TEMPLATES', 'CREATION_KITS'].includes(marketTab);
   const assetList: any[] = Array.isArray(allAssetResults)
     ? allAssetResults
     : Array.isArray(assetPaginatedResults)
@@ -97,7 +99,7 @@ export function NexusAssetTabs({
         )}
         <div
           ref={assetVirtual.gridRef}
-          className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 mt-6"
+          className="sa-card-grid grid-flow-row-dense mt-6"
         >
           {loadingAssets ? (
             <EmptyState
@@ -118,6 +120,7 @@ export function NexusAssetTabs({
                       else if (marketTab === 'LEXICONS') setPreviewAsset({ id: asset.id, type: 'lexicon' });
                       else if (marketTab === 'CHAMELEONS') setPreviewAsset({ id: asset.id, type: 'chameleon' });
                       else if (marketTab === 'TEMPLATES') setPreviewAsset({ id: asset.id, type: 'workbench_template' });
+                      else if (marketTab === 'CREATION_KITS') setPreviewAsset({ id: asset.id, type: 'creation_kit' });
                       else if (onOpenDossier) onOpenDossier({ ...asset, isNexusView: true });
                     }}
                     onContextMenu={(e) => handleNexusAssetContextMenu(e, asset, marketTab)}
@@ -153,6 +156,10 @@ export function NexusAssetTabs({
                       ) : marketTab === 'TEMPLATES' ? (
                         <div className="w-full h-full">
                           <DynamicTemplatePreviewBanner data={asset} heightClass="h-full" />
+                        </div>
+                      ) : marketTab === 'CREATION_KITS' ? (
+                        <div className="w-full h-full">
+                          <DynamicCreationKitPreviewBanner data={asset} heightClass="h-full" />
                         </div>
                       ) : (
                         <div
@@ -254,12 +261,47 @@ export function NexusAssetTabs({
                           })();
                           const targetFile = String(parsedTpl?.target_file || asset.name || 'settings.cfg').split(/[\\/]/).pop();
                           return (
-                            <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                                {t("icon_tune", "tune")}
-                              </span>
-                              <span>{targetFile}</span>
-                            </div>
+                            <>
+                              <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                                  {t("icon_tune", "tune")}
+                                </span>
+                                <span>{t("badge_config_template", "Config UI")}</span>
+                              </div>
+                              <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-mono font-bold text-[var(--subtext)] flex items-center gap-1.5 shrink-0">
+                                <span>{targetFile}</span>
+                              </div>
+                            </>
+                          );
+                        })()}
+
+                        {marketTab === 'CREATION_KITS' && (() => {
+                          const parsedKit = (() => {
+                            try {
+                              const raw = typeof asset.json_data === 'string' ? JSON.parse(asset.json_data) : (asset.json_data || {});
+                              return raw || {};
+                            } catch {
+                              return {};
+                            }
+                          })();
+                          const isSpokeDefault = Boolean(asset.is_community_default || parsedKit?.is_official_rail);
+                          const fieldsLen = Array.isArray(parsedKit?.fields) ? parsedKit.fields.length : 0;
+                          return (
+                            <>
+                              <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                                <span className={`material-symbols-outlined !text-[12px] ${isSpokeDefault ? 'text-[var(--success)]' : 'text-[var(--accent)]'}`}>
+                                  {isSpokeDefault ? t("icon_verified", "verified") : t("icon_architecture", "architecture")}
+                                </span>
+                                <span>
+                                  {isSpokeDefault
+                                    ? t("active_default", "Default")
+                                    : t("kit_community_badge", "Creation Kit")}
+                                </span>
+                              </div>
+                              <div className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-mono font-bold text-[var(--accent)] flex items-center gap-1 shrink-0">
+                                <span>{`${fieldsLen} ${t("kit_fields_short", "Fields")}`}</span>
+                              </div>
+                            </>
                           );
                         })()}
 
@@ -410,12 +452,19 @@ export function NexusAssetTabs({
                               </button>
                             );
                           })() : (() => {
-                            const assetTypeKey = marketTab === 'LEXICONS' ? 'lexicon' : marketTab === 'CHAMELEONS' ? 'chameleon' : 'workbench_template';
+                            const assetTypeKey =
+                              marketTab === 'LEXICONS'
+                                ? 'lexicon'
+                                : marketTab === 'CHAMELEONS'
+                                  ? 'chameleon'
+                                  : marketTab === 'CREATION_KITS'
+                                    ? 'creation_kit'
+                                    : 'workbench_template';
                             const assetStagingId = `asset_${assetTypeKey}_${asset.id}`;
                             const isAssetStaged = stagedModKeys.has(assetStagingId.toLowerCase());
 
                             if (!isDesktop()) {
-                              if (marketTab === 'TEMPLATES') {
+                              if (marketTab === 'TEMPLATES' || marketTab === 'CREATION_KITS') {
                                 return (
                                   <button
                                     type="button"
@@ -547,6 +596,11 @@ export function NexusAssetTabs({
                                     await importTemplate({ ...parsedData, version: versionToSave });
                                     setInstalledTemplates((prev: any) => ({ ...prev, [asset.name]: versionToSave }));
                                     onSetStatus(`Successfully Installed Template: ${asset.name}`);
+                                  } else if (marketTab === 'CREATION_KITS') {
+                                    const parsedData = typeof asset.json_data === 'string' ? JSON.parse(asset.json_data) : asset.json_data;
+                                    const versionToSave = getAssetDisplayVersion(asset);
+                                    await importCreationKit?.({ ...parsedData, version: versionToSave }, asset.name);
+                                    onSetStatus(`${t("kit_installed_to_studio_msg", "Installed Creation Kit to Studio:")} ${asset.name}`);
                                   } else {
                                     const parsedData = typeof asset.json_data === 'string' ? JSON.parse(asset.json_data) : asset.json_data;
                                     importLexicon({ ...parsedData, _meta_language: asset.language || "Custom", _meta_version: asset.version || '1.0.0' }, asset.name);
@@ -588,17 +642,21 @@ export function NexusAssetTabs({
                     marketTab === 'BLUEPRINTS'
                       ? t("icon_map", "map")
                       : marketTab === 'TEMPLATES'
-                        ? t("icon_draw", "draw")
-                        : t("icon_palette", "palette")
+                        ? t("icon_tune", "tune")
+                        : marketTab === 'CREATION_KITS'
+                          ? t("icon_architecture", "architecture")
+                          : t("icon_palette", "palette")
                   }
                   title={
                     marketTab === 'CHAMELEONS'
                       ? t("empty_title_chameleons", "No {Chameleon} found.")
                       : marketTab === 'TEMPLATES'
-                        ? t("empty_title_templates", "No Templates Found")
-                        : marketTab === 'BLUEPRINTS'
-                          ? t("bp_no_blueprints_found", "No {Blueprints} Found")
-                          : t("empty_title_lexicons", "No {Lexicons} found.")
+                        ? t("empty_title_config_templates", "No Config Templates Found")
+                        : marketTab === 'CREATION_KITS'
+                          ? t("empty_title_creation_kits", "No Creation Kits Found")
+                          : marketTab === 'BLUEPRINTS'
+                            ? t("bp_no_blueprints_found", "No {Blueprints} Found")
+                            : t("empty_title_lexicons", "No {Lexicons} found.")
                   }
                   subtitle={t("empty_desc", "Everything in The {Nexus} is already in Your {Vault}.")}
                   className="col-span-full py-16"

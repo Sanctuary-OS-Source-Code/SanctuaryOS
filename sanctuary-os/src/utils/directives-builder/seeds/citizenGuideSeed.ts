@@ -139,7 +139,7 @@ export function buildCitizenGuideSchema(
                   title: t("dir_walk_s3_c3_name", "{Mod} Dossier Drawer"),
                   desc: t(
                     "dir_walk_s3_c3_desc",
-                    "Click any card to open its right-hand Dossier: edit custom local names/URLs/tags, bind a static .sanctuary.manifest.json / catalog.json URL, or inspect module files."
+                    "Click any card to open its right-hand Dossier: edit custom local names/URLs/tags, bind a static .sanctuary.manifest.json / .sanctuary.catalog.json URL, or inspect module files."
                   ),
                 },
               ],
@@ -259,10 +259,10 @@ export function buildCitizenGuideSchema(
                 {
                   id: "walk_6_c3",
                   icon: t("icon_history", "history"),
-                  title: t("dir_walk_s6_c3_name", "{Backups} (World State & Engine Core)"),
+                  title: t("dir_walk_s6_c3_name", "{Backups} (Zero-Copy Pointer Swaps)"),
                   desc: t(
                     "dir_walk_s6_c3_desc",
-                    "Uses OS hardlinks so unchanged files consume 0 extra bytes, paired with differential rollback restoration."
+                    "Computes delta math and writes zero-copy OS hardlink pointers for game builds already on your PC (~9s), enabling instant pointer swaps between patches without redownloading."
                   ),
                 },
               ],
@@ -314,10 +314,10 @@ export function buildCitizenGuideSchema(
               overline: "STAGE 8 OF 10",
               badge: t("dir_walk_s8_short", "8. Static Edge"),
               title: t("dir_walk_s8_title", "Edge Pulse & Static Manifest Engine"),
-              footerMeta: t("dir_walk_s8_sub", ".sanctuary.manifest.json • catalog.json • Lineage Hash Rollover"),
+              footerMeta: t("dir_walk_s8_sub", ".sanctuary.manifest.json • .sanctuary.catalog.json • Lineage Hash Rollover"),
               desc: t(
                 "dir_walk_s8_desc",
-                "Publish {mod} updates without a central server using static .sanctuary.manifest.json or multi-{mod} catalog.json endpoints with 1-click Edge Direct Push and automatic SHA-256 lineage rollover."
+                "Publish {mod} updates without a central server using static .sanctuary.manifest.json or multi-{mod} .sanctuary.catalog.json endpoints with 1-click Edge Direct Push and automatic SHA-256 lineage rollover."
               ),
               subCards: [
                 {
@@ -326,7 +326,7 @@ export function buildCitizenGuideSchema(
                   title: t("dir_walk_s8_c1_name", "Edge Direct Push (6 Providers)"),
                   desc: t(
                     "dir_walk_s8_c1_desc",
-                    "Push .sanctuary.manifest.json or catalog.json directly from your PC to GitHub Repo/Cloudflare Pages, GitHub Gist, GitLab/Codeberg, Neocities, WebDAV, or a Local Synced Folder."
+                    "Push .sanctuary.manifest.json or .sanctuary.catalog.json directly from your PC to GitHub Repo/Cloudflare Pages, GitHub Gist, GitLab/Codeberg, Neocities, WebDAV, or a Local Synced Folder."
                   ),
                 },
                 {
@@ -341,10 +341,10 @@ export function buildCitizenGuideSchema(
                 {
                   id: "walk_8_c3",
                   icon: t("icon_library_books", "library_books"),
-                  title: t("dir_walk_s8_c3_name", "Single Master catalog.json Support"),
+                  title: t("dir_walk_s8_c3_name", "Single Master .sanctuary.catalog.json Support"),
                   desc: t(
                     "dir_walk_s8_c3_desc",
-                    "Point all of your {mods} to one shared catalog.json URL—Sanctuary OS matches each installed {mod} by artifact ID, current_hashes, or previous_hashes."
+                    "Point all of your {mods} to one shared .sanctuary.catalog.json URL—Sanctuary OS matches each installed {mod} by artifact ID, current_hashes, or previous_hashes."
                   ),
                 },
               ],
@@ -514,7 +514,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_system_update_alt", "system_update_alt"),
                   title: g("{Mod} Updates Available (Blue State)"),
                   desc: g(
-                    "Newer SHA-256 versions have been detected either via the Spoke Cloud Registry or decentralized {mason} .sanctuary.manifest.json / catalog.json endpoints."
+                    "Newer SHA-256 versions have been detected either via the Spoke Cloud Registry or decentralized {mason} .sanctuary.manifest.json / .sanctuary.catalog.json endpoints."
                   ),
                 },
                 {
@@ -562,7 +562,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_cloud_done", "cloud_done"),
                   title: g("Edge Pulse (.sanctuary.override.json)"),
                   desc: g(
-                    "When a {mod} archive includes a {mason}'s .sanctuary.override.json, Sanctuary binds its SHA-256 lineage to the {mason}'s static .sanctuary.manifest.json or catalog.json URL for serverless update alerts."
+                    "When a {mod} archive includes a {mason}'s .sanctuary.override.json, Sanctuary binds its SHA-256 lineage to the {mason}'s static .sanctuary.manifest.json or .sanctuary.catalog.json URL for serverless update alerts."
                   ),
                 },
                 {
@@ -781,12 +781,12 @@ export function buildCitizenGuideSchema(
               overline: "MODULE 8 OF 12",
               badge: g("8. {Backups} & IDE"),
               title: g("{Backups} & Live-Wire Workbench"),
-              footerMeta: g("HARDLINK SNAPSHOTS • LIVE-WIRE DIFF"),
+              footerMeta: g("ZERO-COPY POINTERS • LIVE-WIRE DIFF"),
               desc: g(
-                "Protect your saves and game binaries with zero-duplication hardlink backups, and fine-tune {mod} configuration files using visual sliders or the built-in Monaco IDE."
+                "Index game patches already on your PC via zero-copy OS hardlink pointers (~9s delta math, zero data copying), swap active version pointers without redownloading updates, protect saves additively, and tune {mod} configs visually."
               ),
               tip: g(
-                "When DEFCON 1 is declared for an incoming game patch, Sanctuary automatically prompts to seal a Pre-Patch {Backups} before launching."
+                "When DEFCON 1 sounds, Sanctuary skips redundant backups if your current build is already indexed—let your launcher update normally, index the new patch once it lands, and Swap Pointers between builds anytime."
               ),
               subCards: [
                 {
@@ -794,23 +794,23 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_archive", "archive"),
                   title: g("World State (Purple) & Engine Core (Pink)"),
                   desc: g(
-                    "Independently snapshot your user saves, profiles, and configs (World State) and your actual Game Installation Binaries (Engine Core) before patches hit."
+                    "Independently safeguard user saves, profiles, and configs (World State) and index clean vanilla game binaries + DLC folders (Engine Core, automatically excluding deployed {mods})."
                   ),
                 },
                 {
                   id: "mod_8_c2",
                   icon: t("icon_home_storage", "home_storage"),
-                  title: g("0 MB Delta Hardlink Deduplication"),
+                  title: g("9-Second Delta Math & Zero-Copy Pointers"),
                   desc: g(
-                    "Unchanged files are linked via native OS hardlinks rather than copied—making snapshots near-instant and consuming disk space only for changed bytes."
+                    "Because game and patch files are already on your PC, indexing computes delta math and writes native OS hardlink pointers instead of copying gigabytes of data."
                   ),
                 },
                 {
                   id: "mod_8_c3",
                   icon: t("icon_settings_backup_restore", "settings_backup_restore"),
-                  title: g("Differential Rollback & Surgical Extraction"),
+                  title: g("Instant Version Pointer Swaps & Additive Saves"),
                   desc: g(
-                    "Restore an entire snapshot via fast differential sync, or browse inside any {Backups} to surgically extract an individual save slot."
+                    "Let your launcher update normally, index the new patch to avoid redownloading, and Swap Pointers between builds in seconds—or surgically extract individual save slots."
                   ),
                 },
                 {
@@ -877,12 +877,12 @@ export function buildCitizenGuideSchema(
               overline: "MODULE 10 OF 12",
               badge: g("10. Edge Pulse"),
               title: g("Edge Pulse & Catalog Distribution"),
-              footerMeta: g(".SANCTUARY.MANIFEST.JSON • CATALOG.JSON • EDGE DIRECT PUSH"),
+              footerMeta: g(".SANCTUARY.MANIFEST.JSON • .SANCTUARY.CATALOG.JSON • EDGE DIRECT PUSH"),
               desc: g(
                 "Zero-server update distribution for independent {Masons} and FCL Tiers 1–4 creators (or self-hosted Tier 0)—supporting 1-click Edge Direct Push, automatic SHA-256 lineage rollover, and in-place {Vault} upgrades."
               ),
               tip: g(
-                "Use a single catalog.json URL across your entire {mod} portfolio so {Citizens} receive update pings for every {mod} from one static file."
+                "Use a single .sanctuary.catalog.json URL across your entire {mod} portfolio so {Citizens} receive update pings for every {mod} from one static file."
               ),
               subCards: [
                 {
@@ -890,7 +890,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_cloud_upload", "cloud_upload"),
                   title: g("Edge Direct Push (6 Providers)"),
                   desc: g(
-                    "Push .sanctuary.manifest.json or catalog.json directly from the Rust backend to GitHub, GitHub Gist, GitLab/Codeberg, Neocities, WebDAV, or a Local Synced Folder."
+                    "Push .sanctuary.manifest.json or .sanctuary.catalog.json directly from the Rust backend to GitHub, GitHub Gist, GitLab/Codeberg, Neocities, WebDAV, or a Local Synced Folder."
                   ),
                 },
                 {

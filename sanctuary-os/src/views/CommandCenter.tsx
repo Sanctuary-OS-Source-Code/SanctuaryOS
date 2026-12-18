@@ -36,7 +36,8 @@ import {
 
 import { fetchEncryptedVaultCompanionSnapshots, syncDesktopCompanionRadarSnapshot, VaultCompanionSnapshot, VaultCompanionArtifact } from "../utils/stagingCrypto";
 import { groupUpdateMods } from '../side-panels/CommandCenterSidePanels';
-import { fetchNexusTier0CatalogSummary, NEXUS_CACHE_SCHEMA_REV } from "../utils/nexusCatalogStats";
+import { fetchNexusTier0CatalogSummary, NEXUS_CACHE_SCHEMA_REV, readPersistedNexusCatalogSummary } from "../utils/nexusCatalogStats";
+import { findMatchingWorkspaceEntry } from "../utils/workspaceConfigMatch";
 import {
   extractQueueTokens,
   isSystemCardIgnored,
@@ -46,6 +47,7 @@ import {
 } from "../side-panels/SystemQueuesSidePanel";
 import { useCloudSyncGuard } from "../utils/cloudSyncGuard";
 import { evaluateModIssues, groupBrokenMods, resolveActiveBlueprintMods, resolveBlueprintConflicts } from "../side-panels/CommandIncompatiblePanel";
+import { ensureBlueprintRadarCacheFresh } from "../hooks/playset/conflictPrecomputer";
 import {
   CommandScreenStats,
   CommandScreenBody,
@@ -60,6 +62,10 @@ import {
 } from "../utils/spokeStaffApplicationsClient";
 import { SpokeStaffApplicationSidePanel } from "../side-panels/SpokeStaffApplicationSidePanels";
 import { extractDispatchMetadata, formatDispatchCategory } from "../components/universal/DispatchPollAndMeta";
+import {
+  exitApplyingSpokeExternalUserPreview,
+  getActiveUserOnlyPreviewWorkspace,
+} from "../utils/externalUserPreview";
 
 const CommandAlertsPanel = React.lazy(() => import("../side-panels/CommandAlertsPanel"));
 const VaultCompanionRadarSidePanel = React.lazy(() => import("../side-panels/VaultCompanionRadarSidePanel"));
@@ -67,15 +73,16 @@ const AuditLogViewer = React.lazy(() => import("../side-panels/SAAuditLogViewer"
 const MasonPostViewer = React.lazy(() => import("../side-panels/MasonPostViewer"));
 const CommunitySupportSidePanel = React.lazy(() => import("../side-panels/CommunitySupportSidePanel").then((m) => ({ default: m.CommunitySupportSidePanel })));
 const TicketDossierSidePanel = React.lazy(() => import("../side-panels/TicketDossierSidePanel"));
-export default function CommandCenter({
+const CommandCenter = React.memo(function CommandCenter({
   isScanning, modsPath, isConfigured, toggleInActiveSet,
-  modList, quarantineList, shelterContents, shelterActive, runRadarSweep, runSanitization, massIngestToCloud, triggerShelter, setView, setFilterStatus, setShowBrokenModal, setShowQuarantineModal, handleOpenMasonProfile, networkUpdates, setIsSupportDeskOpen, setIsCitizenTicketsOpen, equipPlaySet, onOpenDossier
+  modList, displayModList, quarantineList, shelterContents, shelterActive, runRadarSweep, runSanitization, massIngestToCloud, triggerShelter, setView, setFilterStatus, setShowBrokenModal, setShowQuarantineModal, handleOpenMasonProfile, networkUpdates, setIsSupportDeskOpen, setIsCitizenTicketsOpen, equipPlaySet, onOpenDossier
 }: any) {
   const { t } = useLexicon();
   const ownedDLC = useStore((state) => state.ownedDLC);
   const maskedDLC = useStore((state) => state.maskedDLC);
   const selectedVersion = useStore((state) => state.selectedVersion);
   const playSets = useStore((state) => state.playSets);
+  const playsetsLoaded = useStore((state) => state.playsetsLoaded);
   const activeSetName = useStore((state) => state.activeSetName);
   const activePlaySetIndex = React.useMemo(() => playSets ? playSets.findIndex((ps: any) => ps.name === activeSetName) : -1, [playSets, activeSetName]);
   const activePlaySet = activePlaySetIndex !== -1 ? playSets[activePlaySetIndex] : null;
@@ -135,7 +142,9 @@ export default function CommandCenter({
   const defconLevel = useStore((state) => state.defconLevel);
   const isPatchDetected = useStore((state) => state.isPatchDetected);
   const cwUnsavedEdits = useStore((state) => state.cwUnsavedEdits);
-  const statusLog = useStore((state) => state.statusLog);
+  const statusLogCount = useStore((state) =>
+    Array.isArray(state.statusLog) ? state.statusLog.length : 0
+  );
   const {
     setShowUpdatesModal,
     setIsConflictRadarOpen,
@@ -198,8 +207,36 @@ export default function CommandCenter({
   const setIsAlertsOpen = useStore((state) => state.setIsAlertsOpen);
   const [alertsPanelMode, setAlertsPanelMode] = useState<"critical" | "alert" | null>(null);
   const [viewingPost, setViewingPost] = useState<any>(null);
-  const [urgentBroadcast, setUrgentBroadcast] = useState<any>(null);
+  const [urgentBroadcast, setUrgentBroadcast] = useState<any>(() => {
+    try {
+      const wsKey = String(
+        activeWorkspaceId ||
+          localStorage.getItem("sanctuary_last_active_workspace") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+      if (!wsKey || wsKey === "default_workspace") return null;
+      const raw = localStorage.getItem(`sanctuary_urgent_broadcast_${wsKey}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [alertSyncTick, setAlertSyncTick] = useState(0);
+
+  useEffect(() => {
+    const onNexusSummaryReady = (e: Event) => {
+      const summary = (e as CustomEvent)?.detail;
+      if (summary && typeof summary.total === "number" && summary.total > 0) {
+        setNexusCount(summary.total);
+      }
+    };
+    window.addEventListener("sanctuary-nexus-summary-ready", onNexusSummaryReady);
+    return () => {
+      window.removeEventListener("sanctuary-nexus-summary-ready", onNexusSummaryReady);
+    };
+  }, []);
 
   useEffect(() => {
     const bumpAlertSync = () => setAlertSyncTick((n) => n + 1);
@@ -218,10 +255,37 @@ export default function CommandCenter({
       nexusCache?.schemaRev === NEXUS_CACHE_SCHEMA_REV &&
       typeof hs.artifacts === "number"
     ) {
-      return (hs.artifacts || 0) + (hs.blueprints || 0) + (hs.lexicons || 0) + (hs.chameleons || 0) + (hs.templates || 0);
+      const total =
+        (hs.artifacts || 0) +
+        (hs.blueprints || 0) +
+        (hs.lexicons || 0) +
+        (hs.chameleons || 0) +
+        (hs.templates || 0) +
+        (hs.creationKits || 0);
+      if (total > 0) return total;
+    }
+    const persisted = readPersistedNexusCatalogSummary(activeWorkspaceId, true);
+    if (persisted && typeof persisted.total === "number" && persisted.total > 0) {
+      return persisted.total;
     }
     return "-";
   });
+
+  useEffect(() => {
+    if (!activeWorkspaceId || activeWorkspaceId === "default_workspace") return;
+    const persisted = readPersistedNexusCatalogSummary(activeWorkspaceId, true);
+    if (persisted && typeof persisted.total === "number" && persisted.total > 0) {
+      setNexusCount((prev) => (prev === "-" || prev === 0 ? persisted.total : prev));
+    }
+    try {
+      const wsKey = String(activeWorkspaceId).trim().toLowerCase();
+      const rawUrgent = localStorage.getItem(`sanctuary_urgent_broadcast_${wsKey}`);
+      if (rawUrgent) {
+        const parsedUrgent = JSON.parse(rawUrgent);
+        setUrgentBroadcast((prev: any) => prev || parsedUrgent);
+      }
+    } catch {}
+  }, [activeWorkspaceId]);
   const [ticketCount, setTicketCount] = useState<number | "-">("-");
   const [openCitizenTickets, setOpenCitizenTickets] = useState<any[]>([]);
   const [selectedCitizenTicket, setSelectedCitizenTicket] = useState<any | null>(null);
@@ -237,12 +301,6 @@ export default function CommandCenter({
     }
   }, [patchFireDrillEnabled, patchReadinessDrawerBp]);
 
-  useEffect(() => {
-    const preloadTimer = setTimeout(() => {
-      import("./Blueprints").catch(() => { });
-    }, 350);
-    return () => clearTimeout(preloadTimer);
-  }, []);
   const [companionSnapshots, setCompanionSnapshots] = useState<VaultCompanionSnapshot[]>([]);
   const [isCompanionRadarOpen, setIsCompanionRadarOpen] = useState(false);
   const [companionRadarInitialFilter, setCompanionRadarInitialFilter] = useState<
@@ -331,7 +389,9 @@ export default function CommandCenter({
   );
 
   const vaultItemCount = React.useMemo(() => {
-    const cleanModList = sanitizeVaultModList(modList, activeGameSchema);
+    const cleanModList = Array.isArray(displayModList)
+      ? displayModList
+      : sanitizeVaultModList(modList, activeGameSchema);
     if (!Array.isArray(cleanModList) || cleanModList.length === 0) return 0;
     const virtualFolderIds = new Set<string>();
     cleanModList.forEach((v: any) => {
@@ -367,7 +427,7 @@ export default function CommandCenter({
       count++;
     }
     return count;
-  }, [modList, activeGameSchema]);
+  }, [displayModList, modList, activeGameSchema]);
 
   const workspaces = useStore((state) => state.workspaces);
   const ignoredSystemCards = useIgnoredSystemCards(activeWorkspaceId);
@@ -399,54 +459,100 @@ export default function CommandCenter({
       .catch(() => setHasSymlinkPerms(false));
   };
 
+  const activeSpokeEndpointKey = React.useMemo(() => {
+    if (!activeWorkspaceId || activeWorkspaceId === 'default_workspace') return '';
+    const matched = findMatchingWorkspaceEntry(activeWorkspaceId, workspaces || []);
+    const url = String(matched?.supabase_url || '').trim();
+    if (url) return `${activeWorkspaceId}::${url}`;
+    return '';
+  }, [activeWorkspaceId, workspaces]);
+
   useEffect(() => {
     checkPerms();
-    if (activeWorkspaceId === 'default_workspace' || !workspaces || workspaces.length === 0) return;
+    if (!activeWorkspaceId || activeWorkspaceId === 'default_workspace') return;
 
     let cancelled = false;
 
     const refreshCommandStats = (forceRefresh = false) => {
-      import('../supabase').then(async ({ supabase, supabaseAuth }) => {
-        if (cancelled || !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") return;
+      import('../supabase').then(async ({ supabase, supabaseAuth, hasActiveGameDatabase }) => {
+        if (
+          cancelled ||
+          !navigator.onLine ||
+          localStorage.getItem("sanctuary_local_only") === "true" ||
+          !hasActiveGameDatabase()
+        ) {
+          return;
+        }
+
+        const wsStorageKey = String(activeWorkspaceId).trim().toLowerCase();
 
         const fetchUrgent = async () => {
-          if (session?.user?.id) {
-            await syncCrossDeviceNotificationState(session);
-          }
-          const { data } = await supabase.from('system_broadcasts').select('*').eq('is_active', true).eq('is_pinned', true).or('target_audience.ilike.%All%,target_audience.eq.Citizens,target_audience.ilike."Citizens,%",target_audience.ilike."%,Citizens,%",target_audience.ilike."%,Citizens"').order('created_at', { ascending: false }).limit(1);
-          if (cancelled) return;
-          if (data && data.length > 0) {
-            setUrgentBroadcast((prev: any) => {
-              if (!prev || prev.id !== data[0].id) {
-                if (!isGlobalAlertDismissed(data[0].id, activeWorkspaceId)) {
-                  dispatchSanctuaryNotification({
-                    uniqueId: `urgent_broadcast:${data[0].id}`,
-                    category: 'alert_banner',
-                    spokeId: activeWorkspaceId || undefined,
-                    title: data[0].title || t('notify_alert_banner', 'Urgent Global Alert'),
-                    body: data[0].message || data[0].content || '',
-                    data: { broadcastId: data[0].id, referenceId: data[0].id, type: 'urgent_broadcast' },
-                  });
+          try {
+            if (session?.user?.id) {
+              await syncCrossDeviceNotificationState(session);
+            }
+            const { data, error } = await supabase
+              .from('system_broadcasts')
+              .select('*')
+              .eq('is_active', true)
+              .eq('is_pinned', true)
+              .or('target_audience.ilike.%All%,target_audience.eq.Citizens,target_audience.ilike."Citizens,%",target_audience.ilike."%,Citizens,%",target_audience.ilike."%,Citizens"')
+              .order('created_at', { ascending: false })
+              .limit(1);
+            if (cancelled || error) return;
+            if (data && data.length > 0) {
+              try {
+                localStorage.setItem(
+                  `sanctuary_urgent_broadcast_${wsStorageKey}`,
+                  JSON.stringify(data[0])
+                );
+              } catch {}
+              setUrgentBroadcast((prev: any) => {
+                if (!prev || prev.id !== data[0].id) {
+                  if (!isGlobalAlertDismissed(data[0].id, activeWorkspaceId)) {
+                    dispatchSanctuaryNotification({
+                      uniqueId: `urgent_broadcast:${data[0].id}`,
+                      category: 'alert_banner',
+                      spokeId: activeWorkspaceId || undefined,
+                      title: data[0].title || t('notify_alert_banner', 'Urgent Global Alert'),
+                      body: data[0].message || data[0].content || '',
+                      data: { broadcastId: data[0].id, referenceId: data[0].id, type: 'urgent_broadcast' },
+                    });
+                  }
                 }
-              }
-              return data[0];
-            });
-          } else {
-            setUrgentBroadcast(null);
+                return data[0];
+              });
+            } else {
+              try {
+                localStorage.removeItem(`sanctuary_urgent_broadcast_${wsStorageKey}`);
+              } catch {}
+              setUrgentBroadcast(null);
+            }
+          } catch (err) {
+            console.warn("Failed to fetch urgent broadcast", err);
           }
         };
 
-        try {
-          const summary = await fetchNexusTier0CatalogSummary(supabase, { forceRefresh });
-          if (!cancelled) {
-            setNexusCount(summary.total);
+        const fetchSummaryCount = async () => {
+          try {
+            const summary = await fetchNexusTier0CatalogSummary(supabase, {
+              forceRefresh,
+              workspaceId: activeWorkspaceId,
+            });
+            if (!cancelled) {
+              setNexusCount(summary.total);
+            }
+          } catch (err: any) {
+            console.warn("Failed to fetch total nexus count", err);
+            if (!cancelled) {
+              setNexusCount((prev) => (typeof prev === "number" && prev > 0 ? prev : "-"));
+            }
           }
+        };
 
-          fetchUrgent();
-        } catch (err: any) {
-          console.warn("Failed to fetch total nexus count", err);
-          if (!cancelled) setNexusCount("-");
-        }
+        // Run Global Alert and Nexus summary independently in parallel so neither can block the other
+        void fetchUrgent();
+        void fetchSummaryCount();
 
         try {
           const uid =
@@ -547,30 +653,42 @@ export default function CommandCenter({
     };
 
     const handleTicketRefresh = () => refreshCommandStats(false);
+    const handleGamesListUpdated = () => refreshCommandStats(false);
     const handleCatalogForceRefresh = () => refreshCommandStats(true);
 
     refreshCommandStats(false);
-    window.addEventListener('sanctuary-games-updated', handleCatalogForceRefresh);
+    window.addEventListener('sanctuary-games-updated', handleGamesListUpdated);
     window.addEventListener('sanctuary-tickets-updated', handleTicketRefresh);
     window.addEventListener('sanctuary-compliance-updated', handleCatalogForceRefresh);
     window.addEventListener('sanctuary-content-flagged', handleCatalogForceRefresh);
     return () => {
       cancelled = true;
-      window.removeEventListener('sanctuary-games-updated', handleCatalogForceRefresh);
+      window.removeEventListener('sanctuary-games-updated', handleGamesListUpdated);
       window.removeEventListener('sanctuary-tickets-updated', handleTicketRefresh);
       window.removeEventListener('sanctuary-compliance-updated', handleCatalogForceRefresh);
       window.removeEventListener('sanctuary-content-flagged', handleCatalogForceRefresh);
     };
-  }, [activeWorkspaceId, workspaces, session?.user?.id]);
+  }, [activeWorkspaceId, activeSpokeEndpointKey, session?.user?.id]);
 
   useEffect(() => {
     if (!isDesktop() || hasSymlinkPerms === true || hasSymlinkPerms === null) return;
-    const interval = setInterval(checkPerms, 3000);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && (document.visibilityState === "hidden" || !document.hasFocus())) {
+        return;
+      }
+      checkPerms();
+    }, 3000);
     return () => clearInterval(interval);
   }, [hasSymlinkPerms]);
 
   const cachedStoreBrokenCounts = useStore((state) => state.activeBrokenCounts);
   const cachedStoreConflictCount = useStore((state) => state.activeConflictCount);
+  const canEvaluateLiveBlueprint = Boolean(
+    Array.isArray(modList) &&
+      modList.length > 0 &&
+      playsetsLoaded &&
+      activePlaySet
+  );
   const activeBlueprintMods = React.useMemo(() => {
     if (!activePlaySet) return [];
     return resolveActiveBlueprintMods(
@@ -597,6 +715,9 @@ export default function CommandCenter({
       });
       return groupUpdateMods(matchedCachedUpdates);
     }
+    if (!activePlaySet && Array.isArray(networkUpdates?.updated) && networkUpdates.updated.length > 0 && !playsetsLoaded) {
+      return groupUpdateMods(networkUpdates.updated);
+    }
     const rawUpdates = activeBlueprintMods
       .filter((m: any) => m.hasUpdate)
       .map((m: any) => ({
@@ -604,10 +725,9 @@ export default function CommandCenter({
         dbId: m.dbId,
       }));
     return groupUpdateMods(rawUpdates);
-  }, [activeBlueprintMods, modList, networkUpdates, activePlaySet, activeGameSchema]);
+  }, [activeBlueprintMods, modList, networkUpdates, activePlaySet, playsetsLoaded, activeGameSchema]);
   const groupedBrokenAndAlertMods = React.useMemo(() => {
-    const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
-    if (!hasLoadedMods) return [];
+    if (!canEvaluateLiveBlueprint) return [];
     const evaluated = activeBlueprintMods
       .map((mod: any) =>
         evaluateModIssues(mod, {
@@ -621,11 +741,10 @@ export default function CommandCenter({
       )
       .filter(Boolean);
     return groupBrokenMods(evaluated);
-  }, [activeBlueprintMods, modList, selectedVersion, ownedDLC, maskedDLC, t, activeGameSchema]);
+  }, [canEvaluateLiveBlueprint, activeBlueprintMods, selectedVersion, ownedDLC, maskedDLC, t, activeGameSchema]);
 
   const activeBrokenCounts = React.useMemo(() => {
-    const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
-    if (!hasLoadedMods && cachedStoreBrokenCounts && (cachedStoreBrokenCounts.broken > 0 || cachedStoreBrokenCounts.unstable > 0)) {
+    if (!canEvaluateLiveBlueprint && cachedStoreBrokenCounts && (cachedStoreBrokenCounts.broken > 0 || cachedStoreBrokenCounts.unstable > 0)) {
       return cachedStoreBrokenCounts;
     }
     return groupedBrokenAndAlertMods.reduce(
@@ -636,7 +755,7 @@ export default function CommandCenter({
       },
       { broken: 0, unstable: 0 }
     );
-  }, [groupedBrokenAndAlertMods, modList, cachedStoreBrokenCounts]);
+  }, [groupedBrokenAndAlertMods, canEvaluateLiveBlueprint, cachedStoreBrokenCounts]);
 
   const [radarCacheTick, setRadarCacheTick] = React.useState(0);
   React.useEffect(() => {
@@ -644,6 +763,14 @@ export default function CommandCenter({
     window.addEventListener("sanctuary-radar-cache-updated", handleRadarCacheUpdate);
     return () => window.removeEventListener("sanctuary-radar-cache-updated", handleRadarCacheUpdate);
   }, []);
+
+  React.useEffect(() => {
+    const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
+    if (!isDesktop() || !hasLoadedMods || !activePlaySet) return;
+    const scopeKey = activeSetName || activePlaySet?.name || "";
+    if (!scopeKey) return;
+    ensureBlueprintRadarCacheFresh(scopeKey, activePlaySet?.mods);
+  }, [modList, activePlaySet, activeSetName]);
 
   const resolvedActiveConflicts = React.useMemo(() => {
     const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
@@ -668,9 +795,8 @@ export default function CommandCenter({
   ]);
 
   const activeConflictCount = React.useMemo(() => {
-    const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
     if (
-      !hasLoadedMods &&
+      !canEvaluateLiveBlueprint &&
       cachedStoreConflictCount &&
       (cachedStoreConflictCount.tier4 > 0 || cachedStoreConflictCount.tier3 > 0)
     ) {
@@ -690,19 +816,19 @@ export default function CommandCenter({
       tier3: tier3Count,
       tier4: tier4Count,
     };
-  }, [resolvedActiveConflicts, modList, cachedStoreConflictCount]);
+  }, [resolvedActiveConflicts, canEvaluateLiveBlueprint, cachedStoreConflictCount]);
 
   React.useEffect(() => {
-    if (Array.isArray(modList) && modList.length > 0) {
+    if (canEvaluateLiveBlueprint) {
       useStore.getState().setActiveConflictCount(activeConflictCount);
     }
-  }, [activeConflictCount.total, activeConflictCount.tier3, activeConflictCount.tier4, modList]);
+  }, [activeConflictCount.total, activeConflictCount.tier3, activeConflictCount.tier4, canEvaluateLiveBlueprint]);
 
   React.useEffect(() => {
-    if (Array.isArray(modList) && modList.length > 0) {
+    if (canEvaluateLiveBlueprint) {
       useStore.getState().setActiveBrokenCounts(activeBrokenCounts);
     }
-  }, [activeBrokenCounts.broken, activeBrokenCounts.unstable, modList]);
+  }, [activeBrokenCounts.broken, activeBrokenCounts.unstable, canEvaluateLiveBlueprint]);
 
   const radarUpdatesCount = activeUpdates.length || 0;
   const radarTier4Count = activeConflictCount.tier4 || 0;
@@ -862,7 +988,6 @@ export default function CommandCenter({
   const unsavedWorkbenchCount = cwUnsavedEdits
     ? Object.keys(cwUnsavedEdits).length
     : 0;
-  const statusLogCount = Array.isArray(statusLog) ? statusLog.length : 0;
   const openBrowserTabCount = Array.isArray(browserTabs)
     ? browserTabs.length
     : 0;
@@ -1377,6 +1502,12 @@ export default function CommandCenter({
               disableBgStrip={true}
               colorClass="!bg-[color-mix(in_srgb,var(--success)_10%,transparent)] !border-[color-mix(in_srgb,var(--success)_20%,transparent)] !text-[var(--success)]"
               onClick={() => setIsConflictRadarOpen(true)}
+              tooltipTitle={t("sys_stable", "System Stable")}
+              tooltipSubtitle={t(
+                "cmd_tile_stable_hover",
+                "Zero active critical conflicts or missing dependencies detected in your active {Blueprint}."
+              )}
+              tooltipIcon={t("icon_check_circle", "check_circle")}
             />
           );
         }
@@ -1390,6 +1521,12 @@ export default function CommandCenter({
               label={t("vault_title", "Your {Vault}")}
               colorClass="text-[var(--text)]"
               onClick={() => { if (activeGameSchema?.features?.has_cc !== false) { if (setView) setView("vault"); if (setFilterStatus) setFilterStatus("ALL"); } }}
+              tooltipTitle={t("vault_title", "Your {Vault}")}
+              tooltipSubtitle={t(
+                "cmd_tile_vault_hover",
+                "Browse and manage locally installed {mods}, collections, and folders in your {Vault}."
+              )}
+              tooltipIcon={t("icon_account_balance", "account_balance")}
             />
           ) : activeCompanionSnapshot ? (
             <DashboardStatTile
@@ -1402,6 +1539,12 @@ export default function CommandCenter({
                 setCompanionRadarInitialFilter("ALL");
                 setIsCompanionRadarOpen(true);
               }}
+              tooltipTitle={t("vault_title", "Your {Vault}")}
+              tooltipSubtitle={t(
+                "cmd_tile_vault_hover",
+                "Browse and manage locally installed {mods}, collections, and folders in your {Vault}."
+              )}
+              tooltipIcon={t("icon_account_balance", "account_balance")}
             />
           ) : null,
           <DashboardStatTile
@@ -1411,6 +1554,12 @@ export default function CommandCenter({
             label={t("market_title", "The {Nexus}")}
             colorClass="text-[var(--text)]"
             onClick={() => { if (setView) setView("nexus"); }}
+            tooltipTitle={t("market_title", "The {Nexus}")}
+            tooltipSubtitle={t(
+              "cmd_tile_nexus_hover",
+              "Explore Verified {Mason} {mods}, {blueprints}, {chameleons}, {lexicons}, and creation kits."
+            )}
+            tooltipIcon={t("icon_hub", "hub")}
           />,
           isDesktop() ? (
             <DashboardStatTile
@@ -1420,6 +1569,12 @@ export default function CommandCenter({
               label={t("playsets_title", "{Blueprints}")}
               colorClass="text-[var(--text)]"
               onClick={() => { if (activeGameSchema?.features?.has_cc !== false) setIsBlueprintSwapOpen(true); }}
+              tooltipTitle={t("playsets_title", "{Blueprints}")}
+              tooltipSubtitle={t(
+                "cmd_tile_blueprints_hover",
+                "Switch active {Blueprints} or inspect deployed loadouts without duplicating files."
+              )}
+              tooltipIcon={t("icon_map", "map")}
             />
           ) : activeCompanionSnapshot ? (
             <DashboardStatTile
@@ -1431,6 +1586,12 @@ export default function CommandCenter({
               onClick={() => {
                 setIsBlueprintSwapOpen(true);
               }}
+              tooltipTitle={t("playsets_title", "{Blueprints}")}
+              tooltipSubtitle={t(
+                "cmd_tile_blueprints_hover",
+                "Switch active {Blueprints} or inspect deployed loadouts without duplicating files."
+              )}
+              tooltipIcon={t("icon_map", "map")}
             />
           ) : null,
           <div key="support" className="relative group/ticket flex-1 flex min-w-0">
@@ -1451,6 +1612,16 @@ export default function CommandCenter({
               colorClass="text-[var(--text)]"
               onClick={() => { if (setIsCitizenTicketsOpen) setIsCitizenTicketsOpen(true); }}
               disabled={!session}
+              tooltipTitle={session ? t("sidebar_support", "Sanctuary Support") : undefined}
+              tooltipSubtitle={
+                session
+                  ? t(
+                      "cmd_tile_support_hover",
+                      "View active support threads, diagnostics, and creator help tickets."
+                    )
+                  : undefined
+              }
+              tooltipIcon={t("icon_local_activity", "local_activity")}
             />
           </div>
         ];
@@ -1482,39 +1653,88 @@ export default function CommandCenter({
       <div className="mt-10 md:mt-12 relative z-20">
         <CommandScreenBody>
           <CommandScreenMain>
-            {/* 1. Active System Queues & Telemetry (Alert Cards — Auto-Hides When Clear or Ignored) */}
-            {visibleQueueCards.length > 0 && (
-              <div className="flex flex-col gap-4">
-                <CommandScreenSectionHeading
-                  title={t("system_queues_title", "System Queues & Updates")}
-                  subtitle={t(
-                    "system_queues_subtitle",
-                    "Pending updates, file verification queues, and quick system utilities."
-                  )}
-                  icon={t("icon_layers", "layers")}
-                  iconColorClass={visibleQueueCards[0]?.iconColorClass || "text-[var(--accent)]"}
-                  onJump={() => setIsQueuesPanelOpen(true)}
-                  rightSlot={
-                    <PanelHeaderGroup>
-                      {ignoredQueueCardCount > 0 && (
-                        <PanelHeaderButton
-                          icon={t("icon_visibility", "visibility")}
-                          tooltip={`${t("btn_restore", "Restore")} (${ignoredQueueCardCount})`}
-                          onClick={() =>
-                            restoreIgnoredSystemCard(activeWorkspaceId)
-                          }
-                        />
-                      )}
-                      <PanelHeaderButton
-                        icon={t("icon_arrow_forward", "arrow_forward")}
-                        tooltip={`${t("system_queues_title", "System Queues & Updates")} (${activeQueueCards.length})`}
-                        onClick={() => setIsQueuesPanelOpen(true)}
+            {(() => {
+              const previewWs = getActiveUserOnlyPreviewWorkspace(activeWorkspaceId);
+              if (!previewWs && visibleQueueCards.length === 0) return null;
+              return (
+                <div className="flex flex-col gap-4">
+                  <CommandScreenSectionHeading
+                    title={t("system_queues_title", "System Queues & Updates")}
+                    subtitle={t(
+                      "system_queues_subtitle",
+                      "Pending updates, file verification queues, and quick system utilities."
+                    )}
+                    icon={t("icon_layers", "layers")}
+                    iconColorClass={
+                      visibleQueueCards[0]?.iconColorClass ||
+                      (previewWs ? "text-[var(--warning)]" : "text-[var(--accent)]")
+                    }
+                    onJump={
+                      visibleQueueCards.length > 0
+                        ? () => setIsQueuesPanelOpen(true)
+                        : undefined
+                    }
+                    rightSlot={
+                      visibleQueueCards.length > 0 || ignoredQueueCardCount > 0 ? (
+                        <PanelHeaderGroup>
+                          {ignoredQueueCardCount > 0 && (
+                            <PanelHeaderButton
+                              icon={t("icon_visibility", "visibility")}
+                              tooltip={`${t("btn_restore", "Restore")} (${ignoredQueueCardCount})`}
+                              onClick={() =>
+                                restoreIgnoredSystemCard(activeWorkspaceId)
+                              }
+                            />
+                          )}
+                          {visibleQueueCards.length > 0 && (
+                            <PanelHeaderButton
+                              icon={t("icon_arrow_forward", "arrow_forward")}
+                              tooltip={`${t("system_queues_title", "System Queues & Updates")} (${activeQueueCards.length})`}
+                              onClick={() => setIsQueuesPanelOpen(true)}
+                            />
+                          )}
+                        </PanelHeaderGroup>
+                      ) : undefined
+                    }
+                  />
+                  <div className="sa-card-grid gap-6 w-full">
+                    {previewWs && (
+                      <LiquidGlassAlertCard
+                        isAlertCard={true}
+                        tintedBorder={true}
+                        icon={t("icon_person_check", "person_check")}
+                        accentVar="var(--warning)"
+                        iconColorClass="text-[var(--warning)]"
+                        badgeIcon={t("icon_shield", "shield")}
+                        badgeLabel={t(
+                          "spoke_preview_user_only_chip",
+                          "{Citizen} Mode • Zero Elevated Permissions"
+                        )}
+                        overline={t(
+                          "spoke_preview_user_mode_overline",
+                          "Pre-Onboarding External {Citizen} Preview"
+                        )}
+                        title={
+                          previewWs.onboarding_preview_game_title ||
+                          previewWs.name ||
+                          previewWs.schema_id
+                        }
+                        description={t(
+                          "spoke_preview_user_mode_banner_desc",
+                          "Connected externally to this applying Partner Spoke strictly as a regular {Citizen} using only its public Publishable/Anon Key (zero Keeper, Wayfinder, or gateway permissions). Browse {Nexus}, dispatches, and public schemas to confirm external operation before returning to Keepers Core."
+                        )}
+                        actionLabel={t(
+                          "spoke_preview_exit_full_btn",
+                          "Exit Preview & Return to Keepers Core"
+                        )}
+                        actionIcon={t("icon_exit_to_app", "exit_to_app")}
+                        actionVariant="glass"
+                        onAction={() => {
+                          void exitApplyingSpokeExternalUserPreview(previewWs.id);
+                        }}
                       />
-                    </PanelHeaderGroup>
-                  }
-                />
-                <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6 w-full">
-                  {visibleQueueCards.slice(0, 6).map((q) => (
+                    )}
+                    {visibleQueueCards.slice(0, 6).map((q) => (
                     <LiquidGlassAlertCard
                       key={q.id}
                       isAlertCard={true}
@@ -1543,7 +1763,8 @@ export default function CommandCenter({
                   ))}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* 2. Community Dispatches / Comm-Link Feed (Tailored to Followed Masons) */}
             <div className="flex flex-col gap-4">
@@ -1566,7 +1787,6 @@ export default function CommandCenter({
                 noCardWrapper={true}
                 noBottomPad={true}
                 maxItems={3}
-                gridCols="grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3"
               />
             </div>
 
@@ -1591,7 +1811,7 @@ export default function CommandCenter({
                     jumpTooltip={t("patch_sim_tab_title", "Patch Readiness")}
                   />
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6 w-full">
+                  <div className="sa-card-grid w-full">
                     <PatchReadinessSimulatorInfoCard readiness={patchReadiness} />
 
                     {patchReadiness.blueprintReports.slice(0, 5).map((rep) => (
@@ -1622,7 +1842,7 @@ export default function CommandCenter({
                 }
                 jumpTooltip={t("support_tickets", "Support Tickets")}
               />
-              <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 <LiquidGlassAlertCard
                   isAlertCard={true}
                   tintedBorder={true}
@@ -2190,7 +2410,9 @@ export default function CommandCenter({
       />
     </div>
   );
-}
+});
+
+export default CommandCenter;
 
 
 

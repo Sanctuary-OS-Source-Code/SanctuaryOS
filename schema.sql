@@ -206,11 +206,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     blacklist_reason TEXT,
     is_comm_banned BOOLEAN DEFAULT false,
     comm_blacklist_reason TEXT,
-    email TEXT,
     dev_build_until TIMESTAMP WITH TIME ZONE,
     donation_credit_cents INTEGER DEFAULT 0,
     total_months_unlocked INTEGER DEFAULT 0,
-    last_donation_at TIMESTAMP WITH TIME ZONE,
     web_dev_channel_enabled BOOLEAN DEFAULT false,
     dmca_strike_count SMALLINT NOT NULL DEFAULT 0,
     cloud_publishing_revoked BOOLEAN NOT NULL DEFAULT false,
@@ -219,11 +217,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 ALTER TABLE IF EXISTS public.profiles
     ADD COLUMN IF NOT EXISTS role_scopes TEXT[] DEFAULT NULL,
-    ADD COLUMN IF NOT EXISTS email TEXT,
     ADD COLUMN IF NOT EXISTS dev_build_until TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS donation_credit_cents INTEGER DEFAULT 0,
     ADD COLUMN IF NOT EXISTS total_months_unlocked INTEGER DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS last_donation_at TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS web_dev_channel_enabled BOOLEAN DEFAULT false,
     ADD COLUMN IF NOT EXISTS dmca_strike_count SMALLINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS cloud_publishing_revoked BOOLEAN NOT NULL DEFAULT false;
@@ -363,7 +359,11 @@ CREATE TABLE IF NOT EXISTS public.mods (
     file_extension TEXT,
     is_paid BOOLEAN DEFAULT false,
     is_early_access BOOLEAN DEFAULT false,
-    highlander_group_id UUID
+    highlander_group_id UUID,
+    lineage_root_pubkey TEXT,
+    genesis_dna_hash TEXT,
+    latest_manifest_sig_b64 TEXT,
+    latest_signed_payload_sha256 TEXT
 );
 
 CREATE TABLE IF NOT EXISTS public.mod_versions (
@@ -375,8 +375,135 @@ CREATE TABLE IF NOT EXISTS public.mod_versions (
     download_url TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     is_core_file BOOLEAN DEFAULT false,
-    parent_hash TEXT
+    parent_hash TEXT,
+    signer_pubkey_b64 TEXT,
+    manifest_sig_b64 TEXT,
+    prev_signature_sha256 TEXT
 );
+
+CREATE TABLE IF NOT EXISTS public.mason_signing_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    mason_id UUID NOT NULL REFERENCES public.masons(id) ON DELETE CASCADE,
+    profile_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+    public_key_b64 TEXT NOT NULL CHECK (char_length(public_key_b64) BETWEEN 42 AND 48),
+    key_fingerprint TEXT NOT NULL CHECK (char_length(key_fingerprint) BETWEEN 16 AND 64),
+    key_slot_label TEXT NOT NULL DEFAULT 'Primary Studio Rig' CHECK (char_length(key_slot_label) BETWEEN 1 AND 80),
+    rotated_from_pubkey TEXT,
+    rotation_cert_sig_b64 TEXT,
+    fido2_attested_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    revoked_at TIMESTAMP WITH TIME ZONE,
+    revocation_reason TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    UNIQUE (mason_id, public_key_b64)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_mason_id ON public.mason_signing_keys(mason_id);
+CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_profile_id ON public.mason_signing_keys(profile_id);
+CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_pubkey ON public.mason_signing_keys(public_key_b64);
+
+ALTER TABLE public.mason_signing_keys ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "spoke_mason_signing_keys_select" ON public.mason_signing_keys;
+CREATE POLICY "spoke_mason_signing_keys_select" ON public.mason_signing_keys
+    FOR SELECT
+    TO anon, authenticated
+    USING (true);
+
+DROP POLICY IF EXISTS "spoke_mason_signing_keys_insert" ON public.mason_signing_keys;
+CREATE POLICY "spoke_mason_signing_keys_insert" ON public.mason_signing_keys
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR (
+            (SELECT auth.uid()) IS NOT NULL
+            AND profile_id = (SELECT auth.uid())
+            AND EXISTS (
+                SELECT 1
+                FROM public.masons m
+                WHERE m.id = mason_id
+                  AND m.profile_id = (SELECT auth.uid())
+                  AND m.is_verified = true
+            )
+        )
+    );
+
+DROP POLICY IF EXISTS "spoke_mason_signing_keys_update" ON public.mason_signing_keys;
+CREATE POLICY "spoke_mason_signing_keys_update" ON public.mason_signing_keys
+    FOR UPDATE
+    TO anon, authenticated
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR (
+            (SELECT auth.uid()) IS NOT NULL
+            AND profile_id = (SELECT auth.uid())
+            AND EXISTS (
+                SELECT 1
+                FROM public.masons m
+                WHERE m.id = mason_id
+                  AND m.profile_id = (SELECT auth.uid())
+                  AND m.is_verified = true
+            )
+        )
+    )
+    WITH CHECK (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR (
+            (SELECT auth.uid()) IS NOT NULL
+            AND profile_id = (SELECT auth.uid())
+            AND EXISTS (
+                SELECT 1
+                FROM public.masons m
+                WHERE m.id = mason_id
+                  AND m.profile_id = (SELECT auth.uid())
+                  AND m.is_verified = true
+            )
+        )
+    );
+
+GRANT SELECT, INSERT, UPDATE ON public.mason_signing_keys TO anon, authenticated;
+GRANT ALL ON public.mason_signing_keys TO service_role;
+
+CREATE OR REPLACE FUNCTION public.enforce_mod_genesis_lineage_immutability()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+    IF OLD.genesis_dna_hash IS NOT NULL AND btrim(OLD.genesis_dna_hash) <> '' THEN
+        IF NEW.genesis_dna_hash IS NULL OR btrim(NEW.genesis_dna_hash) = '' THEN
+            NEW.genesis_dna_hash := OLD.genesis_dna_hash;
+        ELSIF btrim(NEW.genesis_dna_hash) <> btrim(OLD.genesis_dna_hash) THEN
+            RAISE EXCEPTION 'Forbidden: Mod genesis_dna_hash is cryptographically immutable once sealed.';
+        END IF;
+    END IF;
+
+    IF OLD.lineage_root_pubkey IS NOT NULL AND btrim(OLD.lineage_root_pubkey) <> '' THEN
+        IF NEW.lineage_root_pubkey IS NULL OR btrim(NEW.lineage_root_pubkey) = '' THEN
+            NEW.lineage_root_pubkey := OLD.lineage_root_pubkey;
+        ELSIF btrim(NEW.lineage_root_pubkey) <> btrim(OLD.lineage_root_pubkey) THEN
+            IF OLD.mason_id IS NULL OR NOT EXISTS (
+                SELECT 1
+                FROM public.mason_signing_keys k
+                WHERE k.mason_id = OLD.mason_id
+                  AND k.public_key_b64 = btrim(NEW.lineage_root_pubkey)
+                  AND k.revoked_at IS NULL
+            ) THEN
+                RAISE EXCEPTION 'Forbidden: lineage_root_pubkey can only rotate to an active FIDO2-attested signing key owned by this Creator.';
+            END IF;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_mod_genesis_lineage ON public.mods;
+CREATE TRIGGER trg_enforce_mod_genesis_lineage
+    BEFORE UPDATE ON public.mods
+    FOR EACH ROW
+    EXECUTE FUNCTION public.enforce_mod_genesis_lineage_immutability();
 
 CREATE TABLE IF NOT EXISTS public.mod_bundles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -681,8 +808,16 @@ CREATE TABLE IF NOT EXISTS public.global_network_status (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()),
     status_message TEXT DEFAULT 'Network Secure. All systems nominal.',
     accepting_architect_applications BOOLEAN NOT NULL DEFAULT true,
-    accepting_oversight_applications BOOLEAN NOT NULL DEFAULT false
+    accepting_oversight_applications BOOLEAN NOT NULL DEFAULT false,
+    baseline_game_version TEXT DEFAULT NULL,
+    incoming_game_version TEXT DEFAULT NULL,
+    patch_notes_url TEXT DEFAULT NULL
 );
+
+ALTER TABLE IF EXISTS public.global_network_status
+    ADD COLUMN IF NOT EXISTS baseline_game_version TEXT DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS incoming_game_version TEXT DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS patch_notes_url TEXT DEFAULT NULL;
 
 INSERT INTO public.global_network_status (id, defcon_level, status_message)
 VALUES (1, 5, 'Network Secure. All systems nominal.')
@@ -826,8 +961,12 @@ CREATE TABLE IF NOT EXISTS public.dlc_registry (
 
 CREATE TABLE IF NOT EXISTS public.game_versions (
     version VARCHAR PRIMARY KEY,
-    release_date DATE NOT NULL DEFAULT CURRENT_DATE
+    release_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    patch_notes_url TEXT DEFAULT NULL
 );
+
+ALTER TABLE IF EXISTS public.game_versions
+    ADD COLUMN IF NOT EXISTS patch_notes_url TEXT DEFAULT NULL;
 
 CREATE TABLE IF NOT EXISTS public.taxonomy (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -844,6 +983,14 @@ CREATE TABLE IF NOT EXISTS public.homestead_lab_logs (
     mod_version_id UUID REFERENCES public.mod_versions(id) ON DELETE CASCADE,
     version_id UUID REFERENCES public.mod_versions(id) ON DELETE CASCADE,
     session_id TEXT,
+    signature_hash TEXT,
+    exception_headline TEXT,
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    repro_envelope JSONB,
+    mason_resolution_note TEXT,
+    fixed_in_version TEXT,
+    raw_log_pruned_at TIMESTAMP WITH TIME ZONE,
     log_text TEXT,
     log_snippet TEXT,
     severity TEXT,
@@ -1086,6 +1233,11 @@ CREATE INDEX IF NOT EXISTS idx_tickets_status ON public.sanctuary_tickets(status
 CREATE INDEX IF NOT EXISTS idx_spoke_homestead_lab_logs_mod_id ON public.homestead_lab_logs(mod_id);
 CREATE INDEX IF NOT EXISTS idx_spoke_homestead_lab_logs_mod_version_id ON public.homestead_lab_logs(mod_version_id);
 CREATE INDEX IF NOT EXISTS idx_spoke_homestead_lab_logs_version_id ON public.homestead_lab_logs(version_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_homestead_lab_logs_mod_signature_dedup
+    ON public.homestead_lab_logs(mod_id, signature_hash)
+    WHERE signature_hash IS NOT NULL AND mod_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_homestead_lab_logs_status_last_seen
+    ON public.homestead_lab_logs(mod_id, status, last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_spoke_tracked_template_files_added_by ON public.tracked_template_files(added_by);
 
 CREATE INDEX IF NOT EXISTS idx_citizen_staging_queue_user_token ON public.citizen_staging_queue(user_token);
@@ -1130,6 +1282,7 @@ AS $$
         SELECT p.role
         FROM public.profiles p
         WHERE p.id = (SELECT auth.uid())
+          AND COALESCE(p.is_banned, false) = false
     ), ''));
 $$;
 
@@ -1175,7 +1328,14 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
-    SELECT sanctuary_internal.spoke_user_role() IN ('wayfinder', 'oversight', 'architect', 'senior_architect', 'admin', 'mason');
+    SELECT sanctuary_internal.is_spoke_staff() OR (
+        sanctuary_internal.spoke_user_role() = 'mason'
+        AND NOT EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = (SELECT auth.uid())
+              AND (COALESCE(p.cloud_publishing_revoked, false) = true OR COALESCE(p.is_banned, false) = true)
+        )
+    );
 $$;
 
 CREATE OR REPLACE FUNCTION sanctuary_internal.owns_mason(p_mason_id UUID)
@@ -1203,9 +1363,12 @@ AS $$
     SELECT p_mason_id IS NOT NULL AND EXISTS (
         SELECT 1
         FROM public.masons m
+        LEFT JOIN public.profiles p ON p.id = m.profile_id
         WHERE m.id = p_mason_id
           AND m.profile_id = (SELECT auth.uid())
           AND COALESCE(m.is_verified, false) = true
+          AND COALESCE(p.cloud_publishing_revoked, false) = false
+          AND COALESCE(p.is_banned, false) = false
     );
 $$;
 
@@ -1220,9 +1383,12 @@ AS $$
         SELECT 1
         FROM public.mods m
         JOIN public.masons ms ON ms.id = m.mason_id
+        LEFT JOIN public.profiles p ON p.id = ms.profile_id
         WHERE m.id = p_mod_id
           AND ms.profile_id = (SELECT auth.uid())
           AND COALESCE(ms.is_verified, false) = true
+          AND COALESCE(p.cloud_publishing_revoked, false) = false
+          AND COALESCE(p.is_banned, false) = false
     );
 $$;
 
@@ -1236,8 +1402,11 @@ AS $$
     SELECT sanctuary_internal.is_spoke_staff() OR EXISTS (
         SELECT 1
         FROM public.masons m
+        LEFT JOIN public.profiles p ON p.id = m.profile_id
         WHERE m.profile_id = (SELECT auth.uid())
           AND COALESCE(m.is_verified, false) = true
+          AND COALESCE(p.cloud_publishing_revoked, false) = false
+          AND COALESCE(p.is_banned, false) = false
     );
 $$;
 
@@ -1613,7 +1782,9 @@ BEGIN
         is_banned = COALESCE(v_new_profile.is_banned, false) OR COALESCE(v_legacy_profile.is_banned, false),
         blacklist_reason = COALESCE(v_new_profile.blacklist_reason, v_legacy_profile.blacklist_reason),
         is_comm_banned = COALESCE(v_new_profile.is_comm_banned, false) OR COALESCE(v_legacy_profile.is_comm_banned, false),
-        comm_blacklist_reason = COALESCE(v_new_profile.comm_blacklist_reason, v_legacy_profile.comm_blacklist_reason)
+        comm_blacklist_reason = COALESCE(v_new_profile.comm_blacklist_reason, v_legacy_profile.comm_blacklist_reason),
+        dmca_strike_count = GREATEST(COALESCE(v_new_profile.dmca_strike_count, 0), COALESCE(v_legacy_profile.dmca_strike_count, 0)),
+        cloud_publishing_revoked = COALESCE(v_new_profile.cloud_publishing_revoked, false) OR COALESCE(v_legacy_profile.cloud_publishing_revoked, false)
     WHERE id = p_new_uid;
 
     INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
@@ -1621,8 +1792,8 @@ BEGIN
         'Cryptographic Spoke Profile Relink',
         'profiles',
         v_final_username,
-        p_new_uid,
-        'Verified SHA-256 relink commitment for legacy System ID ' || p_legacy_uuid::text
+        NULL,
+        'Verified SHA-256 relink commitment (legacy identity de-linked)'
     );
 
     PERFORM set_config('sanctuary.allow_profile_relink', 'false', true);
@@ -1730,20 +1901,16 @@ BEGIN
         NEW.dev_build_until := NULL;
         NEW.donation_credit_cents := 0;
         NEW.total_months_unlocked := 0;
-        NEW.last_donation_at := NULL;
-        IF NEW.id IS DISTINCT FROM v_uid THEN
-            NEW.email := NULL;
-        END IF;
+        NEW.dmca_strike_count := 0;
+        NEW.cloud_publishing_revoked := false;
         RETURN NEW;
     END IF;
 
     NEW.dev_build_until := OLD.dev_build_until;
     NEW.donation_credit_cents := OLD.donation_credit_cents;
     NEW.total_months_unlocked := OLD.total_months_unlocked;
-    NEW.last_donation_at := OLD.last_donation_at;
-    IF OLD.id IS DISTINCT FROM v_uid THEN
-        NEW.email := OLD.email;
-    END IF;
+    NEW.dmca_strike_count := OLD.dmca_strike_count;
+    NEW.cloud_publishing_revoked := OLD.cloud_publishing_revoked;
 
     IF v_caller_role = 'oversight' THEN
         IF OLD.role IN ('wayfinder', 'admin', 'oversight') OR NEW.role IN ('wayfinder', 'admin', 'oversight') THEN
@@ -2381,6 +2548,7 @@ DROP TRIGGER IF EXISTS trg_sync_content_flag_pending_flag ON public.content_flag
 CREATE TRIGGER trg_sync_content_flag_pending_flag
     AFTER INSERT OR UPDATE OR DELETE ON public.content_flags
     FOR EACH ROW EXECUTE FUNCTION public.sync_content_flag_pending_flag();
+REVOKE ALL ON FUNCTION public.sync_content_flag_pending_flag() FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_blueprints_premium_status(b_ids BIGINT[])
 RETURNS TABLE(id BIGINT, is_paid BOOLEAN, is_early_access BOOLEAN)
@@ -2511,11 +2679,13 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
+    -- STRICT LOCAL FILE SOVEREIGNTY: Only Tier 8 (Malware) is returned for local desktop quarantine/shred.
+    -- Tier 7 (REPORT Act) is strictly a cloud-index restriction and NEVER touches or triggers local files.
     SELECT LOWER(mv.dna_hash) AS dna_hash,
            MAX(COALESCE(m.compliance_tier, 0))::SMALLINT AS compliance_tier
     FROM public.mod_versions mv
     INNER JOIN public.mods m ON m.id = mv.mod_id
-    WHERE COALESCE(m.compliance_tier, 0) IN (7, 8)
+    WHERE COALESCE(m.compliance_tier, 0) = 8
       AND LOWER(COALESCE(m.status, '')) NOT IN ('rejected', 'pending', 'under_review', 'unverified')
       AND mv.dna_hash IS NOT NULL
       AND btrim(mv.dna_hash) <> ''
@@ -2546,8 +2716,14 @@ DECLARE
         WHEN v_is_oversight THEN LEAST(8, GREATEST(1, COALESCE(p_tier, 1)))
         ELSE LEAST(4, GREATEST(1, COALESCE(p_tier, 1)))
     END;
-    v_reason TEXT := COALESCE(NULLIF(btrim(p_reason), ''), 'Flagged Tier ' || v_tier || ' for Compliance Review');
-    v_tagged_reason TEXT := '[' || CASE WHEN v_role <> '' THEN upper(v_role) WHEN v_is_gateway THEN 'WAYFINDER' ELSE 'CITIZEN' END || ' FLAG - TIER ' || v_tier || '] ' || left(v_reason, 1000);
+    v_reason TEXT := CASE
+        WHEN v_tier = 7 THEN 'Terms of Service Violation'
+        ELSE COALESCE(NULLIF(btrim(p_reason), ''), 'Flagged Tier ' || v_tier || ' for Compliance Review')
+    END;
+    v_tagged_reason TEXT := CASE
+        WHEN v_tier = 7 THEN '[POLICY HOLD] Terms of Service Violation'
+        ELSE '[' || CASE WHEN v_role <> '' THEN upper(v_role) WHEN v_is_gateway THEN 'WAYFINDER' ELSE 'CITIZEN' END || ' FLAG - TIER ' || v_tier || '] ' || left(v_reason, 1000)
+    END;
     v_hash TEXT := lower(btrim(COALESCE(p_dna_hash, '')));
     v_mod_id UUID := p_mod_id;
     v_existing public.mods%ROWTYPE;
@@ -2643,14 +2819,16 @@ BEGIN
         END IF;
     END IF;
 
-    INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
-    VALUES (
-        'Flagged Artifact for Compliance (Tier ' || v_tier || ')',
-        'mods',
-        COALESCE(v_existing.name, v_mod_id::text),
-        v_uid,
-        v_tagged_reason
-    );
+    IF v_tier <> 7 THEN
+        INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
+        VALUES (
+            'Flagged Artifact for Compliance (Tier ' || v_tier || ')',
+            'mods',
+            COALESCE(v_existing.name, v_mod_id::text),
+            v_uid,
+            v_tagged_reason
+        );
+    END IF;
 
     RETURN jsonb_build_object(
         'success', true,
@@ -3475,11 +3653,11 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_uid UUID := (SELECT auth.uid());
     v_endpoint TEXT := btrim(COALESCE(p_payload->>'endpoint', ''));
     v_p256dh TEXT := btrim(COALESCE(p_payload->>'p256dh', ''));
     v_auth TEXT := btrim(COALESCE(p_payload->>'auth', ''));
-    v_existing_uid UUID;
+    v_user_hash TEXT := NULLIF(btrim(COALESCE(p_payload->>'user_hash', '')), '');
+    v_existing_hash TEXT;
     v_spokes TEXT[];
 BEGIN
     IF v_endpoint !~* '^https://([a-z0-9-]+\.)*(fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com|push\.opera\.com)/'
@@ -3488,13 +3666,13 @@ BEGIN
         RAISE EXCEPTION 'Invalid Web Push subscription payload';
     END IF;
 
-    SELECT user_id INTO v_existing_uid
+    SELECT user_hash INTO v_existing_hash
     FROM public.pwa_push_subscriptions
     WHERE endpoint = v_endpoint
     FOR UPDATE;
 
-    IF FOUND AND v_existing_uid IS NOT NULL AND v_existing_uid IS DISTINCT FROM v_uid THEN
-        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another authenticated citizen';
+    IF FOUND AND v_existing_hash IS NOT NULL AND v_user_hash IS NOT NULL AND v_existing_hash IS DISTINCT FROM v_user_hash THEN
+        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another blinded user hash';
     END IF;
 
     IF jsonb_typeof(p_payload->'subscribed_spokes') = 'array' THEN
@@ -3522,12 +3700,12 @@ BEGIN
         v_endpoint,
         v_p256dh,
         v_auth,
-        v_uid,
-        NULLIF(btrim(COALESCE(p_payload->>'user_hash', '')), ''),
+        NULL,
+        v_user_hash,
         NULLIF(btrim(COALESCE(p_payload->>'handshake_token', '')), ''),
         NULLIF(btrim(COALESCE(p_payload->>'staging_token', '')), ''),
         NULLIF(btrim(COALESCE(p_payload->>'companion_token', '')), ''),
-        NULLIF(btrim(COALESCE(p_payload->>'device_label', '')), ''),
+        NULL,
         v_spokes,
         COALESCE(p_payload->'prefs', '{}'::jsonb),
         NOW()
@@ -3535,12 +3713,12 @@ BEGIN
     ON CONFLICT (endpoint) DO UPDATE SET
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
-        user_id = COALESCE(v_uid, public.pwa_push_subscriptions.user_id),
+        user_id = NULL,
         user_hash = EXCLUDED.user_hash,
         handshake_token = EXCLUDED.handshake_token,
         staging_token = EXCLUDED.staging_token,
         companion_token = EXCLUDED.companion_token,
-        device_label = EXCLUDED.device_label,
+        device_label = NULL,
         subscribed_spokes = EXCLUDED.subscribed_spokes,
         prefs = EXCLUDED.prefs,
         updated_at = NOW();
@@ -3609,11 +3787,14 @@ BEGIN
 
     IF p_new_email IS NOT NULL AND btrim(p_new_email) <> '' THEN
         v_clean_email := lower(btrim(p_new_email));
+        IF v_clean_email NOT LIKE 'zk-%@blind.%' THEN
+            RAISE EXCEPTION 'Zero-PII Policy: Plaintext email storage is prohibited. Supply a blinded zk-*@blind.* alias.';
+        END IF;
         IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email AND id <> v_uid) THEN
             RAISE EXCEPTION 'That email or blind alias is already registered to another account.';
         END IF;
 
-        v_updated_meta := v_updated_meta || v_safe_patch || jsonb_build_object('email', v_clean_email);
+        v_updated_meta := (v_updated_meta - 'email') || (v_safe_patch - 'email') || jsonb_build_object('blinded_email_enabled', true);
 
         UPDATE auth.users
         SET email = v_clean_email,
@@ -3627,11 +3808,11 @@ BEGIN
         WHERE id = v_uid;
 
         UPDATE auth.identities
-        SET identity_data = COALESCE(identity_data, '{}'::jsonb) || jsonb_build_object('email', v_clean_email),
+        SET identity_data = (COALESCE(identity_data, '{}'::jsonb) - 'email') || jsonb_build_object('email', v_clean_email),
             updated_at = NOW()
         WHERE user_id = v_uid AND provider = 'email';
     ELSIF v_safe_patch <> '{}'::jsonb THEN
-        v_updated_meta := v_updated_meta || v_safe_patch;
+        v_updated_meta := (v_updated_meta - 'email') || (v_safe_patch - 'email');
         UPDATE auth.users
         SET raw_user_meta_data = v_updated_meta,
             updated_at = NOW()
@@ -3827,7 +4008,7 @@ BEGIN
     END IF;
 
     RETURN jsonb_build_object(
-        'is_blinded_account', (v_matched_blind AND NOT v_matched_plain)
+        'is_blinded_account', true
     );
 END;
 $$;
@@ -4003,10 +4184,40 @@ CREATE POLICY "spoke_profiles_delete" ON public.profiles
     FOR DELETE TO anon, authenticated
     USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff());
 
--- Append-only Audit Logs (strictly SELECT / INSERT; zero UPDATE or DELETE via gateway or users)
+-- Append-only Audit Logs (staff & gateway SELECT, plus Zero-PII Spoke public governance & Tier 8 Malware transparency; zero UPDATE or DELETE)
 DROP POLICY IF EXISTS "spoke_audit_logs_select" ON public.audit_logs;
 CREATE POLICY "spoke_audit_logs_select" ON public.audit_logs
-    FOR SELECT TO public USING (true);
+    FOR SELECT TO public
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR sanctuary_internal.is_spoke_staff()
+        OR (
+            target_table IN (
+                'mods',
+                'mod_versions',
+                'collections',
+                'blueprints',
+                'masons',
+                'game_versions',
+                'dlc_registry',
+                'global_network_status',
+                'system_broadcasts',
+                'sanctuary_schemas'
+            )
+            AND COALESCE(action, '') NOT ILIKE '%Gateway Token%'
+            AND COALESCE(action, '') NOT ILIKE '%Support Ticket%'
+            AND COALESCE(action, '') NOT ILIKE '%Support Category%'
+            AND COALESCE(action, '') NOT ILIKE '%Log Source%'
+            AND COALESCE(action, '') NOT ILIKE '%Relink%'
+            AND COALESCE(action, '') NOT ILIKE '%DMCA%'
+            AND COALESCE(action, '') NOT ILIKE '%TAKE IT DOWN%'
+            AND COALESCE(action, '') NOT ILIKE '%REPORT Act%'
+            AND (
+                COALESCE(action, '') NOT ILIKE '%Compliance%'
+                OR COALESCE(action, '') ILIKE '%Tier 8%'
+            )
+        )
+    );
 DROP POLICY IF EXISTS "spoke_audit_logs_insert" ON public.audit_logs;
 CREATE POLICY "spoke_audit_logs_insert" ON public.audit_logs
     FOR INSERT TO anon, authenticated
@@ -4164,7 +4375,13 @@ CREATE POLICY "spoke_mason_followers_delete" ON public.mason_followers
 -- Creator Comm-Link (Posts, Comments, Likes, Views)
 DROP POLICY IF EXISTS "spoke_mason_posts_select" ON public.mason_posts;
 CREATE POLICY "spoke_mason_posts_select" ON public.mason_posts
-    FOR SELECT TO public USING (true);
+    FOR SELECT TO public
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR COALESCE(is_active, true) = true
+        OR sanctuary_internal.owns_mason(mason_id)
+        OR sanctuary_internal.is_spoke_staff()
+    );
 DROP POLICY IF EXISTS "spoke_mason_posts_insert" ON public.mason_posts;
 CREATE POLICY "spoke_mason_posts_insert" ON public.mason_posts
     FOR INSERT TO anon, authenticated
@@ -4443,9 +4660,29 @@ CREATE POLICY "spoke_homestead_lab_logs_insert" ON public.homestead_lab_logs
     WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR (SELECT auth.uid()) IS NOT NULL);
 DROP POLICY IF EXISTS "spoke_homestead_lab_logs_update" ON public.homestead_lab_logs;
 CREATE POLICY "spoke_homestead_lab_logs_update" ON public.homestead_lab_logs
-    FOR UPDATE TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff())
-    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_creator_or_staff());
+    FOR UPDATE TO authenticated
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR sanctuary_internal.is_spoke_creator_or_staff()
+        OR EXISTS (
+            SELECT 1
+            FROM public.mods m
+            JOIN public.masons ms ON ms.id = m.mason_id
+            WHERE m.id = public.homestead_lab_logs.mod_id
+              AND ms.profile_id = (SELECT auth.uid())
+        )
+    )
+    WITH CHECK (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR sanctuary_internal.is_spoke_creator_or_staff()
+        OR EXISTS (
+            SELECT 1
+            FROM public.mods m
+            JOIN public.masons ms ON ms.id = m.mason_id
+            WHERE m.id = public.homestead_lab_logs.mod_id
+              AND ms.profile_id = (SELECT auth.uid())
+        )
+    );
 DROP POLICY IF EXISTS "spoke_homestead_lab_logs_delete" ON public.homestead_lab_logs;
 CREATE POLICY "spoke_homestead_lab_logs_delete" ON public.homestead_lab_logs
     FOR DELETE TO anon, authenticated
@@ -5254,14 +5491,14 @@ CREATE POLICY "spoke_sanctuary_tickets_insert" ON public.sanctuary_tickets
 -- STANDALONE FORK & QUERY INDEX PARITY ADDITIONS
 -- ============================================================================
 ALTER TABLE IF EXISTS public.profiles
-    ADD COLUMN IF NOT EXISTS email TEXT,
     ADD COLUMN IF NOT EXISTS dev_build_until TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS donation_credit_cents INTEGER DEFAULT 0,
     ADD COLUMN IF NOT EXISTS total_months_unlocked INTEGER DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS last_donation_at TIMESTAMP WITH TIME ZONE,
-    ADD COLUMN IF NOT EXISTS web_dev_channel_enabled BOOLEAN DEFAULT false;
+    ADD COLUMN IF NOT EXISTS web_dev_channel_enabled BOOLEAN DEFAULT false,
+    DROP COLUMN IF EXISTS email,
+    DROP COLUMN IF EXISTS last_donation_at;
 
-REVOKE SELECT (email, donation_credit_cents) ON public.profiles FROM anon;
+REVOKE SELECT (donation_credit_cents, blacklist_reason, comm_blacklist_reason, dmca_strike_count) ON public.profiles FROM anon;
 
 CREATE TABLE IF NOT EXISTS public.user_encrypted_keyrings (
     user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -5418,8 +5655,7 @@ BEGIN
     UPDATE public.profiles
     SET dev_build_until = v_new_until,
         donation_credit_cents = v_new_credit,
-        total_months_unlocked = v_new_months,
-        last_donation_at = NOW()
+        total_months_unlocked = v_new_months
     WHERE id = p_user_id;
 
     RETURN jsonb_build_object(
@@ -5569,11 +5805,17 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'buckets') THEN
         INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-        VALUES ('sanctuary_theme_images', 'sanctuary_theme_images', true, 524288, ARRAY['image/webp', 'image/png', 'image/jpeg'])
+        VALUES ('sanctuary_theme_images', 'sanctuary_theme_images', true, 262144, ARRAY['image/webp'])
         ON CONFLICT (id) DO UPDATE
         SET public = true,
-            file_size_limit = 524288,
-            allowed_mime_types = ARRAY['image/webp', 'image/png', 'image/jpeg'];
+            file_size_limit = 262144,
+            allowed_mime_types = ARRAY['image/webp'];
+        INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+        VALUES ('backgrounds', 'backgrounds', true, 262144, ARRAY['image/webp'])
+        ON CONFLICT (id) DO UPDATE
+        SET public = true,
+            file_size_limit = 262144,
+            allowed_mime_types = ARRAY['image/webp'];
 
         EXECUTE 'DROP POLICY IF EXISTS "spoke_theme_images_select" ON storage.objects';
         EXECUTE 'DROP POLICY IF EXISTS "spoke_theme_images_insert" ON storage.objects';
@@ -5593,7 +5835,7 @@ CREATE INDEX IF NOT EXISTS idx_mods_mason_id ON public.mods(mason_id);
 CREATE INDEX IF NOT EXISTS idx_mods_status_compliance ON public.mods(status, compliance_tier);
 CREATE INDEX IF NOT EXISTS idx_spoke_mod_versions_lower_dna_hash ON public.mod_versions (LOWER(dna_hash));
 CREATE INDEX IF NOT EXISTS idx_spoke_profiles_lower_username ON public.profiles (LOWER(username));
-CREATE INDEX IF NOT EXISTS idx_spoke_profiles_lower_email ON public.profiles (LOWER(email)) WHERE email IS NOT NULL;
+DROP INDEX IF EXISTS public.idx_spoke_profiles_lower_email;
 CREATE INDEX IF NOT EXISTS idx_spoke_malware_reports_hash ON public.malware_reports (detected_hash);
 CREATE INDEX IF NOT EXISTS idx_spoke_malware_reports_created ON public.malware_reports (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_spoke_lab_logs_created ON public.homestead_lab_logs (created_at DESC);
@@ -5650,6 +5892,40 @@ BEGIN
     END IF;
 END $$;
 
+ALTER TABLE IF EXISTS public.nexus_assets
+    ADD COLUMN IF NOT EXISTS compliance_tier INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS has_pending_flag BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE IF EXISTS public.sanctuary_themes
+    ADD COLUMN IF NOT EXISTS compliance_tier INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS has_pending_flag BOOLEAN NOT NULL DEFAULT false;
+
+-- De-identify mason_post_views & lock Spoke keeper_email_dispatches
+UPDATE public.mason_post_views SET user_id = NULL WHERE user_id IS NOT NULL;
+DROP POLICY IF EXISTS "spoke_mason_post_views_select" ON public.mason_post_views;
+CREATE POLICY "spoke_mason_post_views_select" ON public.mason_post_views
+    FOR SELECT TO anon, authenticated
+    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff());
+
+DROP POLICY IF EXISTS "spoke_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions;
+CREATE POLICY "spoke_pwa_push_subscriptions_select" ON public.pwa_push_subscriptions
+    FOR SELECT TO anon, authenticated
+    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_staff());
+
+DO $$
+BEGIN
+    UPDATE auth.sessions SET ip = NULL, user_agent = NULL WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    DELETE FROM auth.audit_log_entries;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_spoke_baseline'),
     (2, '0002_spoke_batched_push_sharded_counters_and_storage'),
@@ -5662,7 +5938,10 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (9, '0009_compliance_tiers_1_to_6_fcl_statutory_reorder'),
     (10, '0010_verified_mason_applications'),
     (11, '0011_spoke_staff_applications_and_recruiting'),
-    (12, '0012_spoke_database_health_and_self_repair')
+    (12, '0012_spoke_database_health_and_self_repair'),
+    (13, '0013_zero_pii_and_statutory_hardening'),
+    (14, '0014_cryptographic_mod_lineage_and_signing_keys'),
+    (15, '0015_spoke_application_readiness_validator')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()
@@ -5672,11 +5951,287 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 12);
+    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 15);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_spoke_schema_version() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_spoke_schema_version() TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.validate_spoke_application_readiness()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, extensions, sanctuary_internal
+AS $$
+DECLARE
+    v_expected_version INTEGER := 15;
+    v_min_supported_version INTEGER := 14;
+    v_current_version INTEGER := 0;
+    v_required_public_tables TEXT[] := ARRAY[
+        'profiles', 'masons', 'mason_followers', 'mason_applications', 'mason_signing_keys', 'spoke_staff_applications',
+        'mods', 'mod_versions', 'mod_bundles', 'mod_dependencies', 'mod_relationships',
+        'version_dependencies', 'logical_conflicts', 'community_groups', 'community_group_members',
+        'flavor_groups', 'flavor_group_members', 'collections', 'collection_members',
+        'blueprints', 'blueprint_reports', 'nexus_assets', 'nexus_reports',
+        'mason_posts', 'mason_post_comments', 'mason_post_likes', 'mason_post_views',
+        'system_broadcasts', 'dispatch_poll_votes', 'notifications', 'audit_logs',
+        'content_flags', 'global_network_status', 'global_security', 'hardware_bans',
+        'heuristic_signatures', 'malware_reports', 'scout_suggestions',
+        'sanctuary_support_categories', 'sanctuary_telemetry_sources', 'sanctuary_tickets',
+        'sanctuary_ticket_internal_notes', 'dlc_registry', 'game_versions', 'taxonomy',
+        'homestead_lab_logs', 'known_exception_rules', 'homestead_workbench_templates',
+        'tracked_template_files', 'sanctuary_lexicons', 'sanctuary_schemas', 'sanctuary_themes',
+        'citizen_staging_queue', 'pwa_push_subscriptions', 'system_directives',
+        'keeper_email_dispatches', 'counter_shards', 'user_encrypted_keyrings',
+        'donation_event_nonces', 'monthly_donation_ledgers', 'schema_migrations'
+    ];
+    v_required_internal_tables TEXT[] := ARRAY[
+        'runtime_secrets', 'spoke_gateway_tokens', 'spoke_relink_commitments'
+    ];
+    v_service_only_public_tables TEXT[] := ARRAY['counter_shards', 'donation_event_nonces'];
+    v_select_only_public_tables TEXT[] := ARRAY['schema_migrations', 'monthly_donation_ledgers'];
+    v_missing_tables TEXT[] := ARRAY[]::TEXT[];
+    v_missing_columns TEXT[] := ARRAY[]::TEXT[];
+    v_rls_disabled_tables TEXT[] := ARRAY[]::TEXT[];
+    v_tables_without_policies TEXT[] := ARRAY[]::TEXT[];
+    v_missing_table_grants TEXT[] := ARRAY[]::TEXT[];
+    v_exposed_internal_tables TEXT[] := ARRAY[]::TEXT[];
+    v_rls_boundary_issues TEXT[] := ARRAY[]::TEXT[];
+    v_missing_functions TEXT[] := ARRAY[]::TEXT[];
+    v_missing_buckets TEXT[] := ARRAY[]::TEXT[];
+    v_network_seeded BOOLEAN := false;
+    v_total_public_tables INTEGER := 0;
+    v_total_internal_tables INTEGER := 0;
+    v_total_policies INTEGER := 0;
+    v_tbl TEXT;
+    v_fn TEXT;
+    v_has_storage BOOLEAN := false;
+BEGIN
+    IF to_regclass('public.schema_migrations') IS NOT NULL THEN
+        SELECT COALESCE(MAX(version), 0)
+        INTO v_current_version
+        FROM public.schema_migrations;
+    END IF;
+
+    FOREACH v_tbl IN ARRAY v_required_public_tables LOOP
+        IF to_regclass('public.' || quote_ident(v_tbl)) IS NULL THEN
+            v_missing_tables := array_append(v_missing_tables, 'public.' || v_tbl);
+        ELSE
+            v_total_public_tables := v_total_public_tables + 1;
+        END IF;
+    END LOOP;
+
+    FOREACH v_tbl IN ARRAY v_required_internal_tables LOOP
+        IF to_regclass('sanctuary_internal.' || quote_ident(v_tbl)) IS NULL THEN
+            v_missing_tables := array_append(v_missing_tables, 'sanctuary_internal.' || v_tbl);
+        ELSE
+            v_total_internal_tables := v_total_internal_tables + 1;
+        END IF;
+    END LOOP;
+
+    IF to_regclass('public.mods') IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mods' AND column_name = 'compliance_tier') THEN
+            v_missing_columns := array_append(v_missing_columns, 'mods.compliance_tier');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mods' AND column_name = 'status_reason') THEN
+            v_missing_columns := array_append(v_missing_columns, 'mods.status_reason');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mods' AND column_name = 'lineage_root_pubkey') THEN
+            v_missing_columns := array_append(v_missing_columns, 'mods.lineage_root_pubkey');
+        END IF;
+    END IF;
+
+    IF to_regclass('public.profiles') IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'role_scopes') THEN
+            v_missing_columns := array_append(v_missing_columns, 'profiles.role_scopes');
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'email') THEN
+            v_rls_boundary_issues := array_append(v_rls_boundary_issues, 'profiles.email_column_must_be_dropped_zero_pii');
+        END IF;
+    END IF;
+
+    IF to_regclass('public.sanctuary_tickets') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sanctuary_tickets' AND column_name = 'specialist_ids'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'sanctuary_tickets.specialist_ids');
+    END IF;
+
+    IF to_regclass('public.sanctuary_schemas') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sanctuary_schemas' AND column_name = 'schema_slot'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'sanctuary_schemas.schema_slot');
+    END IF;
+
+    IF to_regclass('public.scout_suggestions') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scout_suggestions' AND column_name = 'dedup_blind_tag'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'scout_suggestions.dedup_blind_tag');
+    END IF;
+
+    IF to_regclass('public.global_network_status') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'global_network_status' AND column_name = 'accepting_architect_applications'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'global_network_status.accepting_architect_applications');
+    END IF;
+
+    FOR v_tbl IN
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind = 'r'
+        ORDER BY c.relname
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relname = v_tbl
+              AND c.relrowsecurity = true
+        ) THEN
+            v_rls_disabled_tables := array_append(v_rls_disabled_tables, v_tbl);
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_policies p
+            WHERE p.schemaname = 'public'
+              AND p.tablename = v_tbl
+        ) THEN
+            v_tables_without_policies := array_append(v_tables_without_policies, v_tbl);
+        END IF;
+    END LOOP;
+
+    SELECT COUNT(*)::INTEGER
+    INTO v_total_policies
+    FROM pg_policies
+    WHERE schemaname = 'public';
+
+    FOREACH v_tbl IN ARRAY v_required_public_tables LOOP
+        IF to_regclass('public.' || quote_ident(v_tbl)) IS NULL THEN
+            CONTINUE;
+        END IF;
+
+        IF v_tbl = ANY(v_service_only_public_tables) THEN
+            IF has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'SELECT') THEN
+                v_exposed_internal_tables := array_append(v_exposed_internal_tables, 'public.' || v_tbl);
+            END IF;
+        ELSIF v_tbl = ANY(v_select_only_public_tables) THEN
+            IF NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'SELECT') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+            IF has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'DELETE')
+               OR has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'DELETE') THEN
+                v_rls_boundary_issues := array_append(v_rls_boundary_issues, v_tbl || '.delete_must_be_revoked');
+            END IF;
+        ELSIF v_tbl = 'audit_logs' THEN
+            IF NOT has_table_privilege('anon', 'public.audit_logs', 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.audit_logs', 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.audit_logs', 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.audit_logs', 'INSERT') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+            IF has_table_privilege('anon', 'public.audit_logs', 'UPDATE')
+               OR has_table_privilege('anon', 'public.audit_logs', 'DELETE')
+               OR has_table_privilege('authenticated', 'public.audit_logs', 'UPDATE')
+               OR has_table_privilege('authenticated', 'public.audit_logs', 'DELETE') THEN
+                v_rls_boundary_issues := array_append(v_rls_boundary_issues, 'audit_logs.append_only_violated');
+            END IF;
+        ELSE
+            IF NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'UPDATE')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'UPDATE') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+        END IF;
+    END LOOP;
+
+    FOREACH v_tbl IN ARRAY v_required_internal_tables LOOP
+        IF to_regclass('sanctuary_internal.' || quote_ident(v_tbl)) IS NOT NULL THEN
+            IF has_table_privilege('anon', 'sanctuary_internal.' || quote_ident(v_tbl), 'SELECT')
+               OR has_table_privilege('authenticated', 'sanctuary_internal.' || quote_ident(v_tbl), 'SELECT') THEN
+                v_exposed_internal_tables := array_append(v_exposed_internal_tables, 'sanctuary_internal.' || v_tbl);
+            END IF;
+        END IF;
+    END LOOP;
+
+    FOREACH v_fn IN ARRAY ARRAY[
+        'public.verify_spoke_gateway_handshake()',
+        'public.mint_spoke_gateway_token(text,integer)',
+        'public.revoke_spoke_gateway_tokens()',
+        'public.get_spoke_schema_version()',
+        'public.get_quarantine_lockdown_hashes()',
+        'public.inspect_spoke_database_health()',
+        'public.repair_spoke_database_health()',
+        'public.validate_spoke_application_readiness()',
+        'sanctuary_internal.is_verified_hub_gateway()'
+    ] LOOP
+        IF to_regprocedure(v_fn) IS NULL THEN
+            v_missing_functions := array_append(v_missing_functions, v_fn);
+        END IF;
+    END LOOP;
+
+    v_has_storage := to_regclass('storage.buckets') IS NOT NULL;
+    IF v_has_storage THEN
+        IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'backgrounds') THEN
+            v_missing_buckets := array_append(v_missing_buckets, 'backgrounds');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'sanctuary_theme_images') THEN
+            v_missing_buckets := array_append(v_missing_buckets, 'sanctuary_theme_images');
+        END IF;
+    END IF;
+
+    IF to_regclass('public.global_network_status') IS NOT NULL THEN
+        SELECT EXISTS (SELECT 1 FROM public.global_network_status WHERE id = 1)
+        INTO v_network_seeded;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'validator_rpc_installed', true,
+        'is_ready', (
+            cardinality(v_missing_tables) = 0
+            AND cardinality(v_missing_columns) = 0
+            AND cardinality(v_rls_disabled_tables) = 0
+            AND cardinality(v_tables_without_policies) = 0
+            AND cardinality(v_missing_table_grants) = 0
+            AND cardinality(v_exposed_internal_tables) = 0
+            AND cardinality(v_rls_boundary_issues) = 0
+            AND cardinality(v_missing_functions) = 0
+            AND cardinality(v_missing_buckets) = 0
+            AND v_current_version >= v_min_supported_version
+        ),
+        'schema_version', v_current_version,
+        'expected_schema_version', v_expected_version,
+        'required_tables_total', cardinality(v_required_public_tables) + cardinality(v_required_internal_tables),
+        'required_public_tables_total', cardinality(v_required_public_tables),
+        'present_public_tables', v_total_public_tables,
+        'present_internal_tables', v_total_internal_tables,
+        'total_rls_policies', v_total_policies,
+        'missing_tables', to_jsonb(v_missing_tables),
+        'missing_columns', to_jsonb(v_missing_columns),
+        'rls_disabled_tables', to_jsonb(v_rls_disabled_tables),
+        'tables_without_policies', to_jsonb(v_tables_without_policies),
+        'missing_table_grants', to_jsonb(v_missing_table_grants),
+        'exposed_internal_tables', to_jsonb(v_exposed_internal_tables),
+        'rls_boundary_issues', to_jsonb(v_rls_boundary_issues),
+        'missing_functions', to_jsonb(v_missing_functions),
+        'missing_storage_buckets', to_jsonb(v_missing_buckets),
+        'network_status_seeded', v_network_seeded,
+        'checked_at', NOW()
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.validate_spoke_application_readiness() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.validate_spoke_application_readiness() TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.inspect_spoke_database_health()
 RETURNS JSONB
@@ -5689,11 +6244,11 @@ DECLARE
         OR sanctuary_internal.spoke_user_role() IN ('wayfinder', 'admin')
         OR COALESCE(auth.role(), '') = 'service_role'
         OR session_user IN ('postgres', 'supabase_admin');
-    v_expected_version INTEGER := 12;
+    v_expected_version INTEGER := 15;
     v_current_version INTEGER := 0;
     v_applied_migrations JSONB := '[]'::jsonb;
     v_required_public_tables TEXT[] := ARRAY[
-        'profiles', 'masons', 'mason_followers', 'mason_applications', 'spoke_staff_applications',
+        'profiles', 'masons', 'mason_followers', 'mason_applications', 'mason_signing_keys', 'spoke_staff_applications',
         'mods', 'mod_versions', 'mod_bundles', 'mod_dependencies', 'mod_relationships',
         'version_dependencies', 'logical_conflicts', 'community_groups', 'community_group_members',
         'flavor_groups', 'flavor_group_members', 'collections', 'collection_members',
@@ -5761,6 +6316,9 @@ BEGIN
         END IF;
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mods' AND column_name = 'status_reason') THEN
             v_missing_columns := array_append(v_missing_columns, 'mods.status_reason');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mods' AND column_name = 'lineage_root_pubkey') THEN
+            v_missing_columns := array_append(v_missing_columns, 'mods.lineage_root_pubkey');
         END IF;
     END IF;
     IF to_regclass('public.profiles') IS NOT NULL AND NOT EXISTS (
@@ -5869,6 +6427,7 @@ BEGIN
         'public.get_quarantine_lockdown_hashes()',
         'public.inspect_spoke_database_health()',
         'public.repair_spoke_database_health()',
+        'public.validate_spoke_application_readiness()',
         'sanctuary_internal.is_verified_hub_gateway()'
     ] LOOP
         IF to_regprocedure(v_fn) IS NULL THEN
@@ -5923,7 +6482,8 @@ BEGIN
                 'public.counter_shards',
                 'public.user_encrypted_keyrings',
                 'public.donation_event_nonces',
-                'public.monthly_donation_ledgers'
+                'public.monthly_donation_ledgers',
+                'public.mason_signing_keys'
             ]::TEXT[] AND cardinality(v_missing_tables) > 0
             OR v_network_seeded = false
         ),
@@ -5966,7 +6526,7 @@ DECLARE
         OR COALESCE(auth.role(), '') = 'service_role'
         OR session_user IN ('postgres', 'supabase_admin');
     v_required_public_tables TEXT[] := ARRAY[
-        'profiles', 'masons', 'mason_followers', 'mason_applications', 'spoke_staff_applications',
+        'profiles', 'masons', 'mason_followers', 'mason_applications', 'mason_signing_keys', 'spoke_staff_applications',
         'mods', 'mod_versions', 'mod_bundles', 'mod_dependencies', 'mod_relationships',
         'version_dependencies', 'logical_conflicts', 'community_groups', 'community_group_members',
         'flavor_groups', 'flavor_group_members', 'collections', 'collection_members',
@@ -6061,9 +6621,47 @@ BEGIN
         v_repairs := array_append(v_repairs, 'created_table:public.monthly_donation_ledgers');
     END IF;
 
+    IF to_regclass('public.mason_signing_keys') IS NULL THEN
+        EXECUTE 'CREATE TABLE IF NOT EXISTS public.mason_signing_keys (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            mason_id UUID NOT NULL REFERENCES public.masons(id) ON DELETE CASCADE,
+            profile_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+            public_key_b64 TEXT NOT NULL CHECK (char_length(public_key_b64) BETWEEN 42 AND 48),
+            key_fingerprint TEXT NOT NULL CHECK (char_length(key_fingerprint) BETWEEN 16 AND 64),
+            key_slot_label TEXT NOT NULL DEFAULT ''Primary Studio Rig'' CHECK (char_length(key_slot_label) BETWEEN 1 AND 80),
+            rotated_from_pubkey TEXT,
+            rotation_cert_sig_b64 TEXT,
+            fido2_attested_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+            revoked_at TIMESTAMP WITH TIME ZONE,
+            revocation_reason TEXT,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+            UNIQUE (mason_id, public_key_b64)
+        )';
+        EXECUTE 'CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_mason_id ON public.mason_signing_keys(mason_id)';
+        EXECUTE 'CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_profile_id ON public.mason_signing_keys(profile_id)';
+        EXECUTE 'CREATE INDEX IF NOT EXISTS idx_mason_signing_keys_pubkey ON public.mason_signing_keys(public_key_b64)';
+        EXECUTE 'ALTER TABLE public.mason_signing_keys ENABLE ROW LEVEL SECURITY';
+        EXECUTE 'DROP POLICY IF EXISTS "spoke_mason_signing_keys_select" ON public.mason_signing_keys';
+        EXECUTE 'CREATE POLICY "spoke_mason_signing_keys_select" ON public.mason_signing_keys FOR SELECT TO anon, authenticated USING (true)';
+        EXECUTE 'DROP POLICY IF EXISTS "spoke_mason_signing_keys_insert" ON public.mason_signing_keys';
+        EXECUTE 'CREATE POLICY "spoke_mason_signing_keys_insert" ON public.mason_signing_keys FOR INSERT TO anon, authenticated WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()))';
+        EXECUTE 'DROP POLICY IF EXISTS "spoke_mason_signing_keys_update" ON public.mason_signing_keys';
+        EXECUTE 'CREATE POLICY "spoke_mason_signing_keys_update" ON public.mason_signing_keys FOR UPDATE TO anon, authenticated USING ((SELECT sanctuary_internal.is_verified_hub_gateway())) WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()))';
+        v_repairs := array_append(v_repairs, 'created_table:public.mason_signing_keys');
+    END IF;
+
     IF to_regclass('public.mods') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS compliance_tier INTEGER DEFAULT 0';
         EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS status_reason TEXT';
+        EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS lineage_root_pubkey TEXT';
+        EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS genesis_dna_hash TEXT';
+        EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS latest_manifest_sig_b64 TEXT';
+        EXECUTE 'ALTER TABLE public.mods ADD COLUMN IF NOT EXISTS latest_signed_payload_sha256 TEXT';
+    END IF;
+    IF to_regclass('public.mod_versions') IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE public.mod_versions ADD COLUMN IF NOT EXISTS signer_pubkey_b64 TEXT';
+        EXECUTE 'ALTER TABLE public.mod_versions ADD COLUMN IF NOT EXISTS manifest_sig_b64 TEXT';
+        EXECUTE 'ALTER TABLE public.mod_versions ADD COLUMN IF NOT EXISTS prev_signature_sha256 TEXT';
     END IF;
     IF to_regclass('public.profiles') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS role_scopes TEXT[]';
@@ -6128,13 +6726,13 @@ BEGIN
     IF to_regclass('storage.buckets') IS NOT NULL THEN
         IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'backgrounds') THEN
             INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-            VALUES ('backgrounds', 'backgrounds', true, 524288, ARRAY['image/webp', 'image/png', 'image/jpeg'])
+            VALUES ('backgrounds', 'backgrounds', true, 262144, ARRAY['image/webp'])
             ON CONFLICT (id) DO NOTHING;
             v_repairs := array_append(v_repairs, 'created_bucket:backgrounds');
         END IF;
         IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'sanctuary_theme_images') THEN
             INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-            VALUES ('sanctuary_theme_images', 'sanctuary_theme_images', true, 524288, ARRAY['image/webp', 'image/png', 'image/jpeg'])
+            VALUES ('sanctuary_theme_images', 'sanctuary_theme_images', true, 262144, ARRAY['image/webp'])
             ON CONFLICT (id) DO NOTHING;
             EXECUTE 'DROP POLICY IF EXISTS "spoke_theme_images_select" ON storage.objects';
             EXECUTE 'DROP POLICY IF EXISTS "spoke_theme_images_insert" ON storage.objects';

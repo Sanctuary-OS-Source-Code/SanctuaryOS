@@ -154,8 +154,8 @@ interface ModalState {
   sideBrowserTrigger: number;
   setSideBrowserUrl: (val: string) => void;
   
-  browserTabs: { id: string, url: string, title?: string, sleeping?: boolean }[];
-  setBrowserTabs: (val: { id: string, url: string, title?: string, sleeping?: boolean }[] | ((prev: any[]) => any[])) => void;
+  browserTabs: { id: string, url: string, title?: string, sleeping?: boolean, navSeq?: number }[];
+  setBrowserTabs: (val: { id: string, url: string, title?: string, sleeping?: boolean, navSeq?: number }[] | ((prev: any[]) => any[])) => void;
   
   activeBrowserTabId: string | null;
   setActiveBrowserTabId: (val: string | null) => void;
@@ -186,6 +186,9 @@ interface ModalState {
     version?: string;
     icon?: string;
     moduleCount?: number;
+    installedFiles?: string[];
+    targetFolder?: string | null;
+    isUpdate?: boolean;
     status: "pending" | "completed" | "skipped";
   }[];
   guidedBrowserIndex: number;
@@ -200,6 +203,9 @@ interface ModalState {
       version?: string;
       icon?: string;
       moduleCount?: number;
+      installedFiles?: string[];
+      targetFolder?: string | null;
+      isUpdate?: boolean;
       status?: "pending" | "completed" | "skipped";
     }[]
   ) => void;
@@ -1265,15 +1271,25 @@ export const useModalStore = create<ModalState>((set, get) => ({
       }));
     if (valid.length === 0) return;
     const first = valid[0];
-    const tabId = `guided_${Date.now()}`;
-    set((state) => ({
+    const state = get();
+    const existingGuidedTab = state.browserTabs.find((t) => String(t.id).startsWith("guided_"));
+    const tabId = existingGuidedTab ? existingGuidedTab.id : `guided_${Date.now()}`;
+    const nextNavSeq = (existingGuidedTab?.navSeq || 0) + 1;
+    set({
       guidedBrowserQueue: valid,
       guidedBrowserIndex: 0,
-      browserTabs: [{ id: tabId, url: first.url, title: first.name, sleeping: false }],
+      browserTabs: [
+        {
+          id: tabId,
+          url: first.url,
+          title: first.name,
+          sleeping: false,
+          navSeq: nextNavSeq,
+        },
+      ],
       activeBrowserTabId: tabId,
       sideBrowserUrl: first.url,
-      sideBrowserTrigger: state.sideBrowserTrigger + 1,
-    }));
+    });
   },
   advanceGuidedBrowserQueue: (markCurrentAs = "completed") => {
     const state = get();
@@ -1301,20 +1317,20 @@ export const useModalStore = create<ModalState>((set, get) => ({
             t.id === activeTabId
               ? {
                   ...t,
-                  url: sameUrl ? t.url : nextItem.url,
+                  url: nextItem.url,
                   title: nextItem.name,
                   sleeping: false,
+                  navSeq: sameUrl ? t.navSeq || 1 : (t.navSeq || 1) + 1,
                 }
               : t
           )
-        : [{ id: activeTabId, url: nextItem.url, title: nextItem.name, sleeping: false }];
+        : [{ id: activeTabId, url: nextItem.url, title: nextItem.name, sleeping: false, navSeq: 1 }];
     set({
       guidedBrowserQueue: queue,
       guidedBrowserIndex: nextIdx,
       browserTabs: nextTabs,
       activeBrowserTabId: activeTabId,
       sideBrowserUrl: nextItem.url,
-      sideBrowserTrigger: sameUrl ? state.sideBrowserTrigger : state.sideBrowserTrigger + 1,
     });
     return { done: false, nextItem, nextIndex: nextIdx };
   },
@@ -1322,32 +1338,27 @@ export const useModalStore = create<ModalState>((set, get) => ({
     const state = get();
     const queue = state.guidedBrowserQueue || [];
     if (idx < 0 || idx >= queue.length) return;
-    const prevItem = queue[state.guidedBrowserIndex];
     const item = queue[idx];
     const activeTabId = state.activeBrowserTabId || `guided_${Date.now()}`;
-    const sameUrl =
-      Boolean(prevItem?.url) &&
-      String(prevItem.url).trim().replace(/\/+$/, "").toLowerCase() ===
-        String(item.url).trim().replace(/\/+$/, "").toLowerCase();
     const nextTabs =
       state.browserTabs.length > 0
         ? state.browserTabs.map((t) =>
             t.id === activeTabId
               ? {
                   ...t,
-                  url: sameUrl ? t.url : item.url,
+                  url: item.url,
                   title: item.name,
                   sleeping: false,
+                  navSeq: (t.navSeq || 1) + 1,
                 }
               : t
           )
-        : [{ id: activeTabId, url: item.url, title: item.name, sleeping: false }];
+        : [{ id: activeTabId, url: item.url, title: item.name, sleeping: false, navSeq: 1 }];
     set({
       guidedBrowserIndex: idx,
       browserTabs: nextTabs,
       activeBrowserTabId: activeTabId,
       sideBrowserUrl: item.url,
-      sideBrowserTrigger: sameUrl ? state.sideBrowserTrigger : state.sideBrowserTrigger + 1,
     });
   },
   clearGuidedBrowserQueue: () => set({ guidedBrowserQueue: [], guidedBrowserIndex: 0 }),

@@ -431,6 +431,43 @@ pub fn apply_binary_patch_bytes(source: &[u8], patch: &[u8]) -> Result<Vec<u8>, 
 }
 
 /// Applies a binary patch on disk within `allowed_roots`, verifies optional SHA-256, and writes atomically.
+/// Blocks patching or replacing DRM, entitlement, or kernel/user-mode anti-cheat binaries
+/// for strict DMCA `17 U.S.C. § 1201` anti-circumvention and platform ToS compliance.
+pub fn is_protected_drm_or_anticheat_target(path: &Path) -> bool {
+    let norm = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let leaf = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        leaf.as_str(),
+        "steam_api.dll"
+            | "steam_api64.dll"
+            | "libsteam_api.so"
+            | "libsteam_api.dylib"
+            | "steamclient.dll"
+            | "steamclient64.dll"
+            | "emp.dll"
+            | "codex.dll"
+            | "codex64.dll"
+            | "eossdk-win64-shipping.dll"
+            | "easyanticheat.exe"
+            | "easyanticheat_eos.exe"
+            | "easyanticheat_x64.dll"
+            | "beservice.exe"
+            | "beclient_x64.dll"
+            | "beclient.dll"
+            | "vgk.sys"
+            | "vgc.exe"
+    ) {
+        return true;
+    }
+    norm.contains("/easyanticheat/")
+        || norm.contains("/battleye/")
+        || norm.contains("/gamingservices/")
+}
+
 pub fn apply_binary_patch_file(
     source_path: &Path,
     patch_path: &Path,
@@ -438,6 +475,14 @@ pub fn apply_binary_patch_file(
     expected_sha256: Option<&str>,
     allowed_roots: &[PathBuf],
 ) -> Result<String, String> {
+    if is_protected_drm_or_anticheat_target(source_path)
+        || is_protected_drm_or_anticheat_target(output_path)
+    {
+        return Err(
+            "Blocked (17 U.S.C. § 1201): Binary patching of DRM or anti-cheat modules is prohibited."
+                .to_string(),
+        );
+    }
     if !allowed_roots.is_empty() {
         crate::utils::ensure_path_within_roots(source_path, allowed_roots)?;
         crate::utils::ensure_path_within_roots(patch_path, allowed_roots)?;

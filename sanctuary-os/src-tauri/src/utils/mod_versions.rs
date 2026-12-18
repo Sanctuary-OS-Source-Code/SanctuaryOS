@@ -420,7 +420,9 @@ pub fn cleanup_live_counterparts_on_delete(deleted_path: &Path, deleted_file_nam
                 | ".sanctuary_cache.db"
                 | ".sanctuary_cache.json"
                 | SANCTUARY_EDGE_MANIFEST_FILE
+                | SANCTUARY_EDGE_MANIFEST_SIG_FILE
                 | SANCTUARY_EDGE_OVERRIDE_FILE
+                | SANCTUARY_EDGE_CATALOG_FILE
         )
     };
 

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, Suspense } from "react";
 import { useLexicon } from "../LexiconContext";
 import { createPortal } from "react-dom";
 import { useStore } from "../store";
 import { useTooltipStore } from "../store/tooltipStore";
-import IconPicker from "./IconPicker";
 import { spellChecker } from "../utils/SpellChecker";
+
+const LazyIconPicker = React.lazy(() => import("./IconPicker"));
 
 export interface SanctuaryContextMenuItem {
   id?: string;
@@ -959,7 +960,7 @@ export function ContextMenu() {
           zIndex: 120000,
           pointerEvents: "auto",
         }}
-        className="relative flex flex-col w-[292px] pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+        className="relative flex flex-col w-[292px] pointer-events-auto animate-in fade-in duration-100"
         onMouseLeave={() => setActiveSubmenuIdx(null)}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
@@ -1180,7 +1181,7 @@ export function ContextMenu() {
       onClick={(e) => e.stopPropagation()}
     >
       <div
-        className="w-56 h-max glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
+        className="w-56 h-max glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto rounded-2xl p-2 flex flex-col gap-1 animate-in fade-in duration-100"
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1361,12 +1362,14 @@ export function ContextMenu() {
               : "left-full ml-2 [&>div]:left-0"
           }`}
         >
-          <IconPicker
-            anchorElement={menuRef.current}
-            preferSidePlacement={true}
-            onSelect={(icon) => handleAction(`insert_icon:${icon}`)}
-            onClose={() => setShowIconPicker(false)}
-          />
+          <Suspense fallback={null}>
+            <LazyIconPicker
+              anchorElement={menuRef.current}
+              preferSidePlacement={true}
+              onSelect={(icon) => handleAction(`insert_icon:${icon}`)}
+              onClose={() => setShowIconPicker(false)}
+            />
+          </Suspense>
         </div>
       )}
     </div>,

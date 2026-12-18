@@ -1389,6 +1389,157 @@ export function parseBulletGroupIntoCards(bulletLines: string[]): ParsedReleaseC
   ];
 }
 
+function isMarkdownTableRow(line: string): boolean {
+  const t = (line || "").trim();
+  return t.startsWith("|") && t.endsWith("|") && t.length >= 3 && t.split("|").length >= 3;
+}
+
+function isMarkdownTableDividerRow(line: string): boolean {
+  const t = (line || "").trim();
+  if (!isMarkdownTableRow(t)) return false;
+  const cells = splitMarkdownTableCells(t);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function splitMarkdownTableCells(line: string): string[] {
+  const trimmed = (line || "").trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let cur = "";
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "\\" && trimmed[i + 1] === "|") {
+      cur += "|";
+      i++;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function stripOuterBoldMarkdown(val: string): string {
+  return (val || "")
+    .trim()
+    .replace(/^\*\*([\s\S]+?)\*\*$/, "$1")
+    .replace(/^__([\s\S]+?)__$/, "$1")
+    .trim();
+}
+
+export function parseMarkdownTableIntoCards(tableLines: string[]): ParsedReleaseCard[] {
+  const validRows = tableLines.map((l) => l.trim()).filter(isMarkdownTableRow);
+  if (validRows.length < 2) return [];
+
+  const hasDivider = isMarkdownTableDividerRow(validRows[1]);
+  const headers = splitMarkdownTableCells(validRows[0]).map(stripOuterBoldMarkdown);
+  const dataRows = validRows.slice(hasDivider ? 2 : 1).filter((r) => !isMarkdownTableDividerRow(r));
+  if (dataRows.length === 0) return [];
+
+  const cards: ParsedReleaseCard[] = [];
+  for (const row of dataRows) {
+    const cells = splitMarkdownTableCells(row);
+    if (cells.every((c) => !c)) continue;
+
+    const rawFirst = stripOuterBoldMarkdown(cells[0] || "");
+    const titleHeader = headers[0] || "";
+    const cardTitle = rawFirst || titleHeader;
+
+    if (headers.length <= 2 && cells.length <= 2) {
+      const bodyCell = (cells[1] || "").trim();
+      cards.push({
+        title: cardTitle,
+        paragraphs: bodyCell ? [cleanCardParagraph(bodyCell)] : [],
+      });
+      continue;
+    }
+
+    const subItems: ParsedReleaseSubItem[] = [];
+    const colCount = Math.max(headers.length, cells.length);
+    for (let c = 1; c < colCount; c++) {
+      const cellBody = (cells[c] || "").trim();
+      if (!cellBody) continue;
+      const colHeader = headers[c] || `Column ${c + 1}`;
+      const lowerHdr = colHeader.toLowerCase();
+      const subVariant: VisualBlockVariant | undefined =
+        /sanctuary|recommended|solution|advantage|sovereign|verified/i.test(lowerHdr)
+          ? "tip"
+          : /danger|critical|prohibited|violation/i.test(lowerHdr)
+            ? "danger"
+            : /warning|legacy|risk|limitation/i.test(lowerHdr)
+              ? undefined
+              : undefined;
+      subItems.push({
+        title: colHeader,
+        body: cleanCardParagraph(cellBody),
+        variant: subVariant,
+      });
+    }
+
+    cards.push({
+      title: cardTitle,
+      paragraphs: [],
+      subItems: subItems.length > 0 ? subItems : undefined,
+    });
+  }
+
+  return cards;
+}
+
+function parseBlockquoteIntoCard(quoteLines: string[]): ParsedReleaseCard | null {
+  const stripped = quoteLines
+    .map((l) => l.replace(/^\s*>\s?/, "").trim())
+    .filter(Boolean);
+  if (stripped.length === 0) return null;
+
+  let variant: VisualBlockVariant = "info";
+  let explicitTitle = "";
+
+  const alertMatch = stripped[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+  if (alertMatch) {
+    const kind = alertMatch[1].toUpperCase();
+    variant =
+      kind === "CAUTION"
+        ? "danger"
+        : kind === "WARNING"
+          ? "warning"
+          : kind === "TIP"
+            ? "tip"
+            : "info";
+    explicitTitle = alertMatch[2].trim();
+    stripped.shift();
+  }
+
+  const joined = stripped.join(" ").trim();
+  const leadBoldMatch = !explicitTitle
+    ? joined.match(/^\*\*([^*\n]{2,72}?)\*\*:?\s+([\s\S]+)$/)
+    : null;
+  if (leadBoldMatch) {
+    explicitTitle = leadBoldMatch[1].replace(/:$/, "").trim();
+    const restBody = cleanCardParagraph(leadBoldMatch[2]);
+    if (/^(?:warning|caution|important)\b/i.test(explicitTitle)) variant = "warning";
+    else if (/^(?:critical|danger|hard rule)\b/i.test(explicitTitle)) variant = "danger";
+    else if (/^(?:tip|pro tip)\b/i.test(explicitTitle)) variant = "tip";
+    return {
+      title: explicitTitle,
+      variant,
+      paragraphs: restBody ? [restBody] : [],
+    };
+  }
+
+  const cleanedBody = cleanCardParagraph(joined);
+  if (!cleanedBody && !explicitTitle) return null;
+  return {
+    title: explicitTitle,
+    variant,
+    paragraphs: cleanedBody ? [cleanedBody] : [],
+  };
+}
+
 export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisualPostDoc {
   const embeddedDoc = extractEmbeddedPostBuilderDoc(markdown);
   if (embeddedDoc) {
@@ -1520,18 +1671,21 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
     blocks.push(currentBlock);
   }
 
-  // If introLines itself contains bullet items (e.g. a post with bullets and no ## heading above them),
-  // split introLines at the first bullet into prose intro + a leading section block.
-  const firstIntroBulletIdx = introLines.findIndex((l) =>
-    /^\s{0,1}(?:[*-]|\d+\.)\s+/.test(l)
+  // If introLines itself contains bullet items, tables, or callout blockquotes before any heading,
+  // split introLines at the first structured element into prose intro + a leading section block.
+  const firstIntroStructuredIdx = introLines.findIndex(
+    (l) =>
+      /^\s{0,1}(?:[*-]|\d+\.)\s+/.test(l) ||
+      isMarkdownTableRow(l) ||
+      /^\s*>\s+\S/.test(l)
   );
-  if (firstIntroBulletIdx !== -1) {
-    const bulletPortion = introLines.splice(firstIntroBulletIdx);
+  if (firstIntroStructuredIdx !== -1) {
+    const structuredPortion = introLines.splice(firstIntroStructuredIdx);
     blocks.unshift({
       level: 2,
       title: introTitle || "",
       icon: introIcon,
-      lines: bulletPortion,
+      lines: structuredPortion,
     });
     if (introTitle) introTitle = "";
     if (introIcon) introIcon = undefined;
@@ -1542,7 +1696,12 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
   if (
     blocks.length > 1 &&
     blocks[0].level < blocks[1].level &&
-    !blocks[0].lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l))
+    !blocks[0].lines.some(
+      (l) =>
+        /^\s*(?:[*-]|\d+\.)\s+/.test(l) ||
+        isMarkdownTableRow(l) ||
+        /^\s*>\s+\S/.test(l)
+    )
   ) {
     const firstBlock = blocks.shift()!;
     if (!introTitle && firstBlock.title) {
@@ -1553,10 +1712,17 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
   }
 
   // Group clean leaf editorial subheadings (`### Card Title` + prose paragraphs) under their parent `## Section`
-  // ONLY when the subheading is a true leaf (not followed by deeper `####` child headings and not a peer of bullet-bearing sections).
-  const headingLevelsWithBullets = new Set(
+  // ONLY when the subheading is a true leaf (not followed by deeper `####` child headings and not containing bullets, tables, blockquotes, or code fences).
+  const headingLevelsWithStructuredItems = new Set(
     blocks
-      .filter((b) => b.lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l)))
+      .filter((b) =>
+        b.lines.some(
+          (l) =>
+            /^\s*(?:[*-]|\d+\.)\s+/.test(l) ||
+            isMarkdownTableRow(l) ||
+            /^\s*>\s+\S/.test(l)
+        )
+      )
       .map((b) => b.level)
   );
   const consolidatedBlocks: HeadingBlock[] = [];
@@ -1566,6 +1732,8 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
     const prevSection = consolidatedBlocks[consolidatedBlocks.length - 1];
     const blkHasBullets = blk.lines.some((l) => /^\s*(?:[*-]|\d+\.)\s+/.test(l));
     const blkHasFence = blk.lines.some((l) => /^```/.test(l.trim()));
+    const blkHasTable = blk.lines.some((l) => isMarkdownTableRow(l));
+    const blkHasQuote = blk.lines.some((l) => /^\s*>\s+\S/.test(l));
     const blkHasProse = blk.lines.some((l) => {
       const t = l.trim();
       return Boolean(t) && t !== "---";
@@ -1576,11 +1744,13 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
       prevSection &&
       blk.level > prevSection.level &&
       !hasDeeperChildHeading &&
-      !headingLevelsWithBullets.has(blk.level) &&
+      !headingLevelsWithStructuredItems.has(blk.level) &&
       blk.title &&
       blkHasProse &&
       !blkHasBullets &&
-      !blkHasFence
+      !blkHasFence &&
+      !blkHasTable &&
+      !blkHasQuote
     ) {
       const proseParagraph = blk.lines
         .map((l) => l.trim())
@@ -1600,6 +1770,8 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
     const preBulletProseLines: string[] = [];
     const orderedEntries: Array<
       | { kind: "bullet"; lines: string[] }
+      | { kind: "table"; lines: string[] }
+      | { kind: "quote"; lines: string[] }
       | { kind: "prose"; line: string }
       | { kind: "code"; code: string }
     > = [];
@@ -1636,6 +1808,46 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
         if (joinedCode) {
           orderedEntries.push({ kind: "code", code: joinedCode });
         }
+        continue;
+      }
+
+      // Handle Markdown pipe tables `| Col 1 | Col 2 |` -> structured Visual Cards
+      if (
+        isMarkdownTableRow(trimmed) &&
+        idx + 1 < block.lines.length &&
+        isMarkdownTableRow(block.lines[idx + 1].trim())
+      ) {
+        if (currentBullet) {
+          orderedEntries.push({ kind: "bullet", lines: currentBullet });
+          currentBullet = null;
+        }
+        seenAnyCardItem = true;
+        const tblLines: string[] = [trimmed];
+        idx++;
+        while (idx < block.lines.length && isMarkdownTableRow(block.lines[idx].trim())) {
+          tblLines.push(block.lines[idx].trim());
+          idx++;
+        }
+        idx--;
+        orderedEntries.push({ kind: "table", lines: tblLines });
+        continue;
+      }
+
+      // Handle Markdown callout blockquotes `> ...` -> structured Callout Cards
+      if (/^\s*>\s?/.test(rawLine) && trimmed.replace(/^>\s*/, "").length > 0) {
+        if (currentBullet) {
+          orderedEntries.push({ kind: "bullet", lines: currentBullet });
+          currentBullet = null;
+        }
+        seenAnyCardItem = true;
+        const qLines: string[] = [rawLine];
+        idx++;
+        while (idx < block.lines.length && /^\s*>\s?/.test(block.lines[idx])) {
+          qLines.push(block.lines[idx]);
+          idx++;
+        }
+        idx--;
+        orderedEntries.push({ kind: "quote", lines: qLines });
         continue;
       }
 
@@ -1720,6 +1932,12 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
             parsedCards.push(bc);
           }
         }
+      } else if (entry.kind === "table") {
+        const tableCards = parseMarkdownTableIntoCards(entry.lines);
+        parsedCards.push(...tableCards);
+      } else if (entry.kind === "quote") {
+        const quoteCard = parseBlockquoteIntoCard(entry.lines);
+        if (quoteCard) parsedCards.push(quoteCard);
       } else if (entry.kind === "code") {
         parsedCards.push({
           title: "",

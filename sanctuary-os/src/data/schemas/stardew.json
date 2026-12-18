@@ -234,16 +234,25 @@
       {
         "name": "Saves",
         "path": "Saves"
+      },
+      {
+        "name": "startup_preferences",
+        "path": "startup_preferences"
       }
     ],
     "engine_state_targets": [
       {
-        "name": "Mods",
-        "path": "Mods"
+        "name": "Content",
+        "path": "Content"
       }
     ],
-    "save_airgap_targets": [
+      "save_airgap_targets": [
       "Saves"
     ]
-  }
+  },
+  "creator_recipes": [],
+  "authoring_codecs": [],
+  "table_struct_schemas": [],
+  "texture_audio_profiles": [],
+  "mesh_rig_adapters": []
 }

@@ -3,9 +3,12 @@ import spokeMigV9Raw from "../../../migrations/spoke/0008_compliance_tiers_1_to_
 import spokeMigV10Raw from "../../../migrations/spoke/0009_verified_mason_applications.sql?raw";
 import spokeMigV11Raw from "../../../migrations/spoke/0010_spoke_staff_applications_and_recruiting.sql?raw";
 import spokeMigV12Raw from "../../../migrations/spoke/0011_spoke_database_health_and_self_repair.sql?raw";
+import spokeMigV13Raw from "../../../migrations/spoke/0012_zero_pii_and_statutory_hardening.sql?raw";
+import spokeMigV14Raw from "../../../migrations/spoke/0013_cryptographic_mod_lineage_and_signing_keys.sql?raw";
+import spokeMigV15Raw from "../../../migrations/spoke/0014_spoke_application_readiness_validator.sql?raw";
 import { supabaseAuth, SANCTUARY_CONFIG, getActiveGameClient } from "../supabase";
 
-export const EXPECTED_SPOKE_SCHEMA_VERSION = 12;
+export const EXPECTED_SPOKE_SCHEMA_VERSION = 15;
 
 export interface SpokeHealthSnapshot {
   ok: boolean;
@@ -31,6 +34,38 @@ export interface SpokeHealthSnapshot {
   network_status_seeded: boolean;
   active_gateway_tokens: number;
   applied_migrations: Array<{ version: number; name: string; applied_at?: string }>;
+  checked_at: string;
+}
+
+export interface SpokeApplicationValidationReport {
+  ok: boolean;
+  is_ready: boolean;
+  validator_rpc_installed: boolean;
+  url_available: boolean;
+  is_public_anon_key_only: boolean;
+  external_public_reads_ok: boolean;
+  external_write_protection_ok: boolean;
+  external_internal_isolation_ok: boolean;
+  latency_ms: number;
+  schema_version: number;
+  expected_schema_version: number;
+  required_tables_total: number;
+  present_public_tables: number;
+  present_internal_tables: number;
+  total_rls_policies: number;
+  missing_tables: string[];
+  missing_columns: string[];
+  rls_disabled_tables: string[];
+  tables_without_policies: string[];
+  missing_table_grants: string[];
+  exposed_internal_tables: string[];
+  rls_boundary_issues: string[];
+  missing_functions: string[];
+  missing_storage_buckets: string[];
+  failed_public_reads: string[];
+  network_status_seeded: boolean;
+  uplink_bundle: string;
+  issues: string[];
   checked_at: string;
 }
 
@@ -88,6 +123,25 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
     chunks.push(spokeMigV12Raw);
     steps.push("v12 Database Health & Self-Repair RPCs");
   }
+  if (ver > 0 && ver < 13) {
+    chunks.push(spokeMigV13Raw);
+    steps.push("v13 Zero-PII & Statutory Hardening");
+  }
+  if (
+    ver > 0 &&
+    (ver < 14 || health.missing_tables.includes("public.mason_signing_keys"))
+  ) {
+    chunks.push(spokeMigV14Raw);
+    steps.push("v14 Cryptographic Mod Lineage & Signing Keys");
+  }
+  if (
+    ver > 0 &&
+    (ver < 15 ||
+      health.missing_functions.includes("public.validate_spoke_application_readiness()"))
+  ) {
+    chunks.push(spokeMigV15Raw);
+    steps.push("v15 Pre-Onboarding Database & RLS Readiness Validator");
+  }
 
   // If unexpected core baseline tables or policies are missing, fall back to full idempotent schema.sql
   const autoRepairableTables = new Set([
@@ -96,6 +150,7 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
     "public.donation_event_nonces",
     "public.monthly_donation_ledgers",
     "public.mason_applications",
+    "public.mason_signing_keys",
     "public.spoke_staff_applications",
   ]);
   const hasNonAdditiveMissing =
@@ -297,4 +352,200 @@ export async function completeFounderSpokeDirectConnect(params: {
     throw new Error(res.data.error);
   }
   return res.data;
+}
+
+export function buildApplyingSpokeUpgradeSql(
+  validation?: SpokeApplicationValidationReport | null
+): {
+  mode: "full_bootstrap" | "incremental_upgrade";
+  sql: string;
+} {
+  if (
+    !validation ||
+    validation.present_public_tables < 50 ||
+    validation.missing_tables.length > 3 ||
+    validation.tables_without_policies.length > 0 ||
+    validation.rls_disabled_tables.length > 0
+  ) {
+    return {
+      mode: "full_bootstrap",
+      sql: spokeSchemaRaw,
+    };
+  }
+  const chunks: string[] = [];
+  const ver = Number(validation.schema_version || 0);
+  if (ver > 0 && ver < 13) chunks.push(spokeMigV13Raw);
+  if (ver > 0 && (ver < 14 || validation.missing_tables.includes("public.mason_signing_keys"))) {
+    chunks.push(spokeMigV14Raw);
+  }
+  if (!validation.validator_rpc_installed || ver < 15) {
+    chunks.push(spokeMigV15Raw);
+  }
+  if (chunks.length === 0) {
+    return {
+      mode: "full_bootstrap",
+      sql: spokeSchemaRaw,
+    };
+  }
+  chunks.push("SELECT public.repair_spoke_database_health();");
+  return {
+    mode: "incremental_upgrade",
+    sql: chunks.join("\n\n"),
+  };
+}
+
+export async function validateApplyingSpokeDatabase(params: {
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  gameTitle?: string;
+  schemaId?: string;
+  excludeGameId?: string;
+  sandboxTestMode?: boolean;
+}): Promise<SpokeApplicationValidationReport> {
+  const res: any = await supabaseAuth.functions.invoke("game-gateway", {
+    body: {
+      action: "validate_applying_spoke_database",
+      payload: {
+        supabase_url: params.supabaseUrl.trim(),
+        supabase_anon_key: params.supabaseAnonKey.trim(),
+        game_title: params.gameTitle || undefined,
+        schema_id: params.schemaId || undefined,
+        exclude_game_id: params.excludeGameId || undefined,
+        sandbox_test_mode: params.sandboxTestMode === true ? true : undefined,
+      },
+    },
+  });
+  const errMsg = res?.error?.message || res?.data?.error;
+  if (errMsg) throw new Error(errMsg);
+  if (!res?.data?.validation) {
+    throw new Error("Empty validation response from gateway");
+  }
+  return res.data.validation as SpokeApplicationValidationReport;
+}
+
+export async function submitValidatedPartnerSpokeApplication(params: {
+  gameTitle: string;
+  proposedSchemaId?: string;
+  primaryExtensions: string;
+  leadContact: string;
+  communityUrl?: string;
+  teamSize: string;
+  visionSummary: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  partnersCovenantAccepted: boolean;
+  sandboxTestMode?: boolean;
+}): Promise<{
+  success: boolean;
+  ticket_id?: string;
+  ticket?: any;
+  validation?: SpokeApplicationValidationReport;
+  validation_failed?: boolean;
+  claim_code?: string | null;
+  error?: string;
+}> {
+  const res: any = await supabaseAuth.functions.invoke("game-gateway", {
+    body: {
+      action: "submit_validated_partner_application",
+      payload: {
+        game_title: params.gameTitle.trim(),
+        proposed_schema_id: params.proposedSchemaId || undefined,
+        primary_extensions: params.primaryExtensions.trim(),
+        lead_contact: params.leadContact.trim(),
+        community_url: params.communityUrl?.trim() || "",
+        team_size: params.teamSize,
+        vision_summary: params.visionSummary.trim(),
+        supabase_url: params.supabaseUrl.trim(),
+        supabase_anon_key: params.supabaseAnonKey.trim(),
+        partners_covenant_accepted: params.partnersCovenantAccepted,
+        sandbox_test_mode: params.sandboxTestMode === true ? true : undefined,
+      },
+    },
+  });
+  if (res?.error) throw new Error(res.error.message);
+  if (res?.data?.error && !res?.data?.validation_failed) {
+    throw new Error(res.data.error);
+  }
+  return res.data;
+}
+
+export async function recordKeeperPartnerExternalUserTest(params: {
+  ticketId: string;
+  verified?: boolean;
+  note?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+}) {
+  const res: any = await supabaseAuth.functions.invoke("game-gateway", {
+    body: {
+      action: "keeper_record_partner_external_test",
+      payload: {
+        ticket_id: params.ticketId,
+        verified: params.verified !== false,
+        note: params.note || "",
+        supabase_url: params.supabaseUrl || undefined,
+        supabase_anon_key: params.supabaseAnonKey || undefined,
+      },
+    },
+  });
+  if (res?.error) throw new Error(res.error.message);
+  if (res?.data?.error && !res?.data?.validation_failed) {
+    throw new Error(res.data.error);
+  }
+  return res.data;
+}
+
+export async function updateFounderPartnerOnboardingProgress(params: {
+  ticketId: string;
+  mode?: "revalidate_coordinates" | "update_prelaunch_checklist";
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  masterSchemaConfigured?: boolean;
+  categoriesAndBrandingConfigured?: boolean;
+  moderationTeamReady?: boolean;
+  readyForLiveReview?: boolean;
+  founderReadinessNote?: string;
+}) {
+  const res: any = await supabaseAuth.functions.invoke("game-gateway", {
+    body: {
+      action: "founder_update_partner_onboarding_progress",
+      payload: {
+        ticket_id: params.ticketId,
+        mode: params.mode || "update_prelaunch_checklist",
+        supabase_url: params.supabaseUrl || undefined,
+        supabase_anon_key: params.supabaseAnonKey || undefined,
+        master_schema_configured: params.masterSchemaConfigured,
+        categories_and_branding_configured: params.categoriesAndBrandingConfigured,
+        moderation_team_ready: params.moderationTeamReady,
+        ready_for_live_review: params.readyForLiveReview,
+        founder_readiness_note: params.founderReadinessNote,
+      },
+    },
+  });
+  if (res?.error) throw new Error(res.error.message);
+  if (res?.data?.error && !res?.data?.validation_failed) {
+    throw new Error(res.data.error);
+  }
+  return res.data;
+}
+
+export async function fetchSpokeOnboardingChecklist(gameId: string): Promise<{
+  ticket: any | null;
+  game: any | null;
+}> {
+  const cleanId = String(gameId || "").trim();
+  if (!cleanId) return { ticket: null, game: null };
+  const res: any = await supabaseAuth.functions.invoke("game-gateway", {
+    body: {
+      action: "get_spoke_onboarding_checklist",
+      game_id: cleanId,
+      payload: { game_id: cleanId },
+    },
+  });
+  const errMsg = res?.error?.message || res?.data?.error;
+  if (errMsg) throw new Error(errMsg);
+  return {
+    ticket: res?.data?.ticket || null,
+    game: res?.data?.game || null,
+  };
 }

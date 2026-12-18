@@ -1,9 +1,7 @@
-import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
-import { PanelHeaderButton, PanelHeaderGroup, SidePanel, StatBox } from "../../shared";
-import { SidePanelHeroCard } from "../layouts/ElevatedHubLayout";
+import { PanelHeaderButton, PanelHeaderGroup, SidePanel } from "../../shared";
 import { WorkbenchRawEditor } from "../../workbench/WorkbenchRawEditor";
 import VersionTimeline from "../../shared-components/VersionTimeline";
 
@@ -25,19 +23,30 @@ export function ArtifactIdeDrawer({
   setWbShowTimeline: (val: boolean) => void;
 }) {
   const { t } = useLexicon();
-  const [wordWrap, setWordWrap] = useState<boolean>(true);
 
   if (!cwSelectedFile) return null;
 
-  const detectedLanguage =
-    cwSelectedFile.name.toLowerCase().endsWith(".json") ||
-    (wbEditorState.rawText &&
-      (wbEditorState.rawText.trim().startsWith("{") ||
-        wbEditorState.rawText.trim().startsWith("[")))
-      ? "json"
-      : cwSelectedFile.name.toLowerCase().endsWith(".xml")
-        ? "xml"
-        : "ini";
+  const lowerFileName = cwSelectedFile.name.toLowerCase();
+  const trimmedRaw = (wbEditorState.rawText || "").trimStart();
+  const detectedLanguage = (() => {
+    if (lowerFileName.endsWith(".py")) return "python";
+    if (lowerFileName.endsWith(".lua")) return "lua";
+    if (lowerFileName.endsWith(".ts") || lowerFileName.endsWith(".tsx")) return "typescript";
+    if (lowerFileName.endsWith(".js") || lowerFileName.endsWith(".mjs") || lowerFileName.endsWith(".cjs")) return "javascript";
+    if (lowerFileName.endsWith(".cs")) return "csharp";
+    if (lowerFileName.endsWith(".rs")) return "rust";
+    if (lowerFileName.endsWith(".xml") || trimmedRaw.startsWith("<")) return "xml";
+    if (lowerFileName.endsWith(".json") || trimmedRaw.startsWith("{") || trimmedRaw.startsWith("[")) return "json";
+    if (lowerFileName.endsWith(".yaml") || lowerFileName.endsWith(".yml")) return "yaml";
+    if (lowerFileName.endsWith(".md")) return "markdown";
+    if (lowerFileName.endsWith(".cfg") || lowerFileName.endsWith(".ini") || lowerFileName.endsWith(".conf") || lowerFileName.endsWith(".toml")) return "ini";
+    if (lowerFileName.endsWith(".txt") || lowerFileName.endsWith(".csv") || lowerFileName.endsWith(".tsv")) return "plaintext";
+    return "plaintext";
+  })();
+
+  const showStructuredSyntaxBanner =
+    (detectedLanguage === "json" || detectedLanguage === "ini" || detectedLanguage === "xml") &&
+    wbEditorState.problemsList.length > 0;
 
   return (
     <>
@@ -48,81 +57,52 @@ export function ArtifactIdeDrawer({
         subtitle={cwSelectedFile.name}
         icon={t("icon_code", "code")}
         iconColorClass="theme-text-accent"
+        noScroll
+        backdropZ="z-[64000]"
+        panelZ="z-[64001]"
         isResizable={!wbLayoutState.isFullscreen}
         defaultWidth={wbLayoutState.isFullscreen ? window.innerWidth : 900}
         panelClass={wbLayoutState.isFullscreen ? "!w-full !max-w-[100vw] !border-r-0 !rounded-none" : ""}
         headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t("icon_wrap_text", "wrap_text")}
-              tooltip={t("ide_toggle_word_wrap", "Wrap Text")}
-              isActive={wordWrap}
-              onClick={() => setWordWrap((w) => !w)}
-            />
-            <PanelHeaderButton
-              icon={t("icon_save", "save")}
-              tooltip={wbFileState.isSaving ? t("btn_saving", "Saving...") : t("save", "Save")}
-              variant={hasUnsavedIdeChanges ? "success" : "default"}
-              disabled={!hasUnsavedIdeChanges || wbFileState.isSaving}
-              onClick={() => wbFileState.saveConfig(wbEditorState.rawText, (savedRaw: string) => wbEditorState.syncSavedBaseline(savedRaw))}
-            />
-            <PanelHeaderButton
-              icon={t("icon_history", "history")}
-              tooltip={t("btn_timeline", "Version History")}
-              onClick={() => setWbShowTimeline(true)}
-            />
-            <PanelHeaderButton
-              icon={wbLayoutState.isFullscreen ? "fullscreen_exit" : t("icon_fullscreen", "fullscreen")}
-              tooltip={
-                wbLayoutState.isFullscreen
-                  ? t("btn_exit_fullscreen", "Exit Fullscreen")
-                  : t("btn_fullscreen", "Fullscreen")
-              }
-              onClick={() => wbLayoutState.setIsFullscreen(!wbLayoutState.isFullscreen)}
-            />
-          </PanelHeaderGroup>
+          <>
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t("icon_save", "save")}
+                tooltip={wbFileState.isSaving ? t("btn_saving", "Saving...") : t("save", "Save")}
+                variant={hasUnsavedIdeChanges ? "success" : "default"}
+                disabled={!hasUnsavedIdeChanges || wbFileState.isSaving}
+                onClick={() => wbFileState.saveConfig(wbEditorState.rawText, (savedRaw: string) => wbEditorState.syncSavedBaseline(savedRaw))}
+              />
+            </PanelHeaderGroup>
+            <PanelHeaderGroup overflow>
+              <PanelHeaderButton
+                icon={t("icon_undo", "undo")}
+                tooltip={t("workbench_undo_all_unsaved", "Revert Edits")}
+                variant={hasUnsavedIdeChanges ? "warning" : "default"}
+                disabled={!hasUnsavedIdeChanges}
+                onClick={() => wbEditorState.handleUndoAllUnsaved()}
+              />
+              <PanelHeaderButton
+                icon={t("icon_history", "history")}
+                tooltip={t("btn_timeline", "Version History")}
+                onClick={() => setWbShowTimeline(true)}
+              />
+              <PanelHeaderButton
+                icon={wbLayoutState.isFullscreen ? t("icon_fullscreen_exit", "fullscreen_exit") : t("icon_fullscreen", "fullscreen")}
+                tooltip={
+                  wbLayoutState.isFullscreen
+                    ? t("btn_exit_fullscreen", "Exit Fullscreen")
+                    : t("btn_fullscreen", "Fullscreen")
+                }
+                isActive={wbLayoutState.isFullscreen}
+                onClick={() => wbLayoutState.setIsFullscreen(!wbLayoutState.isFullscreen)}
+              />
+            </PanelHeaderGroup>
+          </>
         }
       >
-        <div className="flex-1 min-h-0 flex flex-col h-full w-full relative gap-3 p-2">
-          <SidePanelHeroCard
-            title={cwSelectedFile.name}
-            subtitle={cwSelectedFile.path}
-            label={t("editor_mode", "Editor Mode")}
-            icon={t("icon_code", "code")}
-            variant={hasUnsavedIdeChanges ? "warning" : "accent"}
-            badges={[
-              {
-                icon: hasUnsavedIdeChanges ? t("icon_edit_note", "edit_note") : t("icon_check_circle", "check_circle"),
-                label: hasUnsavedIdeChanges
-                  ? t("status_unsaved_changes", "Unsaved Changes")
-                  : t("alert_saved", "Saved"),
-                colorClass: hasUnsavedIdeChanges
-                  ? "text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_35%,transparent)]"
-                  : "text-[var(--success)] border-[color-mix(in_srgb,var(--success)_35%,transparent)]",
-              },
-            ]}
-          >
-            <div className="grid grid-cols-2 gap-3 w-full">
-              <StatBox
-                label={t("label_format", "Format")}
-                value={detectedLanguage.toUpperCase()}
-                icon={t("icon_data_object", "data_object")}
-                iconColorClass="text-[var(--accent)]"
-              />
-              <StatBox
-                label={t("syntax_error_title", "Syntax Errors")}
-                value={wbEditorState.problemsList.length}
-                icon={t("icon_bug_report", "bug_report")}
-                iconColorClass={
-                  wbEditorState.problemsList.length > 0
-                    ? "text-[var(--danger)]"
-                    : "text-[var(--success)]"
-                }
-              />
-            </div>
-          </SidePanelHeroCard>
-
-          {wbEditorState.problemsList.length > 0 && (
+        <div className="flex-1 min-h-0 flex flex-col h-full w-full relative gap-3 p-1">
+          {showStructuredSyntaxBanner && (
             <div
               onClick={() => {
                 if (wbEditorState.editorRef && wbEditorState.problemsList[0]) {
@@ -157,7 +137,7 @@ export function ArtifactIdeDrawer({
             </div>
           )}
 
-          <div className="monaco-wrapper relative flex flex-col flex-1 min-w-0 min-h-0 glass-surface rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] overflow-hidden">
+          <div className="monaco-wrapper relative flex flex-col flex-1 min-w-0 min-h-0 glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] overflow-hidden">
             <WorkbenchRawEditor
               value={wbEditorState.rawText}
               onChange={wbEditorState.handleRawChange}
@@ -165,7 +145,8 @@ export function ArtifactIdeDrawer({
               isLight={wbLayoutState.isLight}
               problemsList={wbEditorState.problemsList}
               setProblemsList={wbEditorState.setProblemsList}
-              wordWrap={wordWrap}
+              fileName={cwSelectedFile.name}
+              isDirty={Boolean(hasUnsavedIdeChanges)}
               onEditorMount={(editor) => {
                 wbEditorState.setEditorRef(editor);
               }}

@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { supabaseAuth, getActiveGameClient, findWorkspaceByIdentifier } from "../supabase";
+import {
+  supabaseAuth,
+  getActiveGameClient,
+  spokeOversightFrom,
+  findWorkspaceByIdentifier,
+} from "../supabase";
 import { useLexicon, normalizeAllCapsForThemeCase } from "../LexiconContext";
 import { useStore } from "../store";
 import { SharedIdentityEditor } from "../hub-components/IdentityMatrix";
@@ -272,13 +277,26 @@ export function AuditLogViewer({
     setPage(0);
   }, [effectiveFilter, effectiveScope, effectiveTimeRange, activeWorkspaceId, effectiveIsKeepers]);
 
-  const resolveTargetClient = useCallback(() => {
+  const resolveTargetClient = useCallback((): typeof supabaseAuth | null => {
     if (effectiveIsKeepers) {
       return supabaseAuth;
     }
-    // Non-Keeper views strictly query the active Spoke database
-    return getActiveGameClient();
-  }, [effectiveIsKeepers, activeWorkspaceId]);
+    const rawSpokeClient = getActiveGameClient();
+    if (!rawSpokeClient) return null;
+    if (
+      effectiveViewerScope === "oversight" ||
+      effectiveViewerScope === "wayfinder"
+    ) {
+      return {
+        from: (tbl: string) => spokeOversightFrom(tbl),
+        channel: rawSpokeClient.channel.bind(rawSpokeClient),
+        removeChannel: rawSpokeClient.removeChannel.bind(rawSpokeClient),
+        rpc: rawSpokeClient.rpc.bind(rawSpokeClient),
+      } as unknown as typeof supabaseAuth;
+    }
+    // Public Citizen view queries the Spoke database directly via public RLS
+    return rawSpokeClient;
+  }, [effectiveIsKeepers, effectiveViewerScope, activeWorkspaceId]);
 
   const getTimeCutoffIso = (rangeKey: string): string | null => {
     const now = Date.now();
@@ -458,20 +476,24 @@ export function AuditLogViewer({
       );
 
       if (uncachedActorIds.length > 0) {
+        const spokeProfileCols =
+          effectiveViewerScope === "public"
+            ? "id, username, role"
+            : "id, username, role, is_banned, is_comm_banned, blacklist_reason, comm_blacklist_reason";
         const [{ data: spokeProfs }, { data: authProfs }, { data: spokeMasons }] =
           await Promise.all([
             effectiveIsKeepers
               ? Promise.resolve({ data: [] as any[] })
               : client
                   .from("profiles")
-                  .select(
-                    "id, username, role, is_banned, is_comm_banned, blacklist_reason, comm_blacklist_reason"
-                  )
+                  .select(spokeProfileCols)
                   .in("id", uncachedActorIds),
-            supabaseAuth
-              .from("profiles")
-              .select("id, username, role, is_banned, blacklist_reason")
-              .in("id", uncachedActorIds),
+            effectiveIsKeepers
+              ? supabaseAuth
+                  .from("profiles")
+                  .select("id, username, role, is_banned, blacklist_reason")
+                  .in("id", uncachedActorIds)
+              : Promise.resolve({ data: [] as any[] }),
             effectiveIsKeepers
               ? Promise.resolve({ data: [] as any[] })
               : client

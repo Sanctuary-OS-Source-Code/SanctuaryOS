@@ -1,19 +1,140 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
-import { getExtensionRegex } from "../../shared";
+import { isDesktop } from "../../utils/envUtils";
+import {
+  buildUnifiedRadarBuckets,
+  parseConflictPairNames,
+  RADAR_CACHE_SCHEMA_VERSION,
+} from "../../utils/conflictEngine";
 
-export function parseConflictPairNames(conflict: any): [string, string] {
-  if (conflict && typeof conflict === "object") {
-    const a = String(conflict.mod_a || conflict.modA || "").trim();
-    const b = String(conflict.mod_b || conflict.modB || "").trim();
-    if (a && b) return [a, b];
+export { parseConflictPairNames };
+
+const inFlightPromiseByScope = new Map<string, Promise<any>>();
+const lastAttemptByScope = new Map<string, number>();
+const radarMemoryCacheByScope = new Map<string, any>();
+
+export function computeBlueprintModsFingerprint(targetMods?: any[]): string {
+  if (!Array.isArray(targetMods) || targetMods.length === 0) return "0:";
+  const normalized = targetMods
+    .map((m: any) =>
+      String(typeof m === "string" ? m : m?.name || m?.path || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\\/g, "/")
+    )
+    .filter(Boolean)
+    .sort();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    const s = normalized[i];
+    for (let j = 0; j < s.length; j++) {
+      hash ^= s.charCodeAt(j);
+      hash = Math.imul(hash, 16777619);
+    }
+    hash ^= 59;
+    hash = Math.imul(hash, 16777619);
   }
-  const rawPair = typeof conflict === "string" ? conflict : String(conflict?.mod_pair || "");
-  const parts = rawPair
-    .split(/\s*(?:⚡|⚔️?|\u2694\uFE0F?|::|\bvs\b)\s*/i)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return [parts[0] || rawPair.trim(), parts[1] || ""];
+  return `${normalized.length}:${(hash >>> 0).toString(16)}`;
+}
+
+export interface HydratedRadarScopeSnapshot {
+  hasSnapshot: boolean;
+  isFresh: boolean;
+  fatal: any[];
+  tuning: any[];
+  clone: any[];
+  soft: any[];
+  packages: number;
+  totalClashes: number;
+}
+
+export function readPersistedBlueprintRadarSnapshot(
+  scopeName: string,
+  ignoredPairs: string[] = [],
+  targetMods?: any[]
+): HydratedRadarScopeSnapshot {
+  const empty: HydratedRadarScopeSnapshot = {
+    hasSnapshot: false,
+    isFresh: false,
+    fatal: [],
+    tuning: [],
+    clone: [],
+    soft: [],
+    packages: 0,
+    totalClashes: 0,
+  };
+  if (!scopeName) return empty;
+
+  try {
+    let parsed = radarMemoryCacheByScope.get(scopeName);
+    if (!parsed) {
+      const raw = localStorage.getItem(`sanctuary_radar_cache_${scopeName}`);
+      if (!raw) return empty;
+      parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        radarMemoryCacheByScope.set(scopeName, parsed);
+      }
+    }
+    if (!parsed || typeof parsed !== "object") return empty;
+
+    const ignoredSet = new Set(Array.isArray(ignoredPairs) ? ignoredPairs : []);
+    const rawFatal = Array.isArray(parsed.fatal) ? parsed.fatal : [];
+    const rawTuning = Array.isArray(parsed.tuning) ? parsed.tuning : [];
+    const rawClone = Array.isArray(parsed.clone) ? parsed.clone : [];
+    const rawSoft = Array.isArray(parsed.soft) ? parsed.soft : [];
+
+    const fatal = rawFatal.filter((c: any) => !ignoredSet.has(c?.mod_pair));
+    const tuning = rawTuning.filter((c: any) => !ignoredSet.has(c?.mod_pair));
+    const clone = rawClone.filter((c: any) => !ignoredSet.has(c?.mod_pair));
+    const soft = rawSoft.filter((c: any) => !ignoredSet.has(c?.mod_pair));
+    const totalClashes = fatal.length + tuning.length + clone.length;
+
+    const schemaMatches = parsed.schemaVersion === RADAR_CACHE_SCHEMA_VERSION;
+    const expectedFp = Array.isArray(targetMods)
+      ? computeBlueprintModsFingerprint(targetMods)
+      : null;
+    const fingerprintMatches =
+      !expectedFp || !parsed.modsFingerprint || parsed.modsFingerprint === expectedFp;
+
+    return {
+      hasSnapshot: true,
+      isFresh: Boolean(schemaMatches && fingerprintMatches),
+      fatal,
+      tuning,
+      clone,
+      soft,
+      packages: Number(parsed.packages || 0),
+      totalClashes,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function isBlueprintRadarScanInFlight(scopeName: string): boolean {
+  return Boolean(scopeName && inFlightPromiseByScope.has(scopeName));
+}
+
+export function hasFreshBlueprintRadarCache(
+  scopeName: string,
+  targetMods?: any[]
+): boolean {
+  return readPersistedBlueprintRadarSnapshot(scopeName, [], targetMods).isFresh;
+}
+
+export function ensureBlueprintRadarCacheFresh(
+  scopeName: string,
+  targetMods?: any[]
+): void {
+  if (!scopeName || !isDesktop()) return;
+  if (hasFreshBlueprintRadarCache(scopeName, targetMods)) return;
+  if (inFlightPromiseByScope.has(scopeName)) return;
+  const now = Date.now();
+  const prevAttempt = lastAttemptByScope.get(scopeName) || 0;
+  if (now - prevAttempt < 5000) return;
+
+  lastAttemptByScope.set(scopeName, now);
+  void precomputeBlueprintConflicts(scopeName, targetMods);
 }
 
 export async function precomputeBlueprintConflicts(
@@ -21,6 +142,7 @@ export async function precomputeBlueprintConflicts(
   targetMods?: any[],
   vaultPathOverride?: string
 ): Promise<{
+  schemaVersion: number;
   fatal: any[];
   tuning: any[];
   clone: any[];
@@ -30,141 +152,122 @@ export async function precomputeBlueprintConflicts(
   timestamp: number;
 } | null> {
   if (!scopeName) return null;
-  try {
-    let vaultPath = vaultPathOverride;
-    let config: any = null;
-    if (!vaultPath) {
-      config = await invoke("get_saved_coordinates");
-      vaultPath = config?.vault_path;
-    }
-    if (!vaultPath) return null;
-
-    const state = useStore.getState();
-    const sets = state.playSets || [];
-    const set = sets.find((s: any) => s.name === scopeName);
-    const rawMods = targetMods || set?.mods || [];
-    const targetFiles = rawMods
-      .map((m: any) => (typeof m === "string" ? m : m?.name || m?.path || ""))
-      .filter(Boolean);
-
-    const targetPath = state.modsPath || config?.mods_path || vaultPath;
-    const report = await invoke<any>("run_conflict_radar", {
-      modsPath: targetPath,
-      targetFiles,
-      gameSchema: state.activeGameSchema,
-    });
-
-    const isClone = (modA: string, modB: string) => {
-      if (!modA || !modB) return false;
-      const clean = (s: string) => {
-        const file = s.split(/[\\/]/).pop() || s;
-        const extMatch = file.match(getExtensionRegex(state.activeGameSchema));
-        const ext = extMatch ? extMatch[1].toLowerCase() : "";
-        const cleaned = file
-          .toLowerCase()
-          .replace(/(_v\d+|_alt|_remake|remake|\.[a-zA-Z0-9]+)/g, "")
-          .replace(/[^a-z0-9]/g, "");
-        return cleaned + "_" + ext;
-      };
-      return clean(modA) === clean(modB);
-    };
-
-    const fatal: any[] = [];
-    const tuning: any[] = [];
-    const clone: any[] = [];
-    const soft: any[] = [];
-    let actionableClashes = 0;
-
-    (report?.conflicts || []).forEach((c: any) => {
-      const [modA, modBRaw] = parseConflictPairNames(c);
-      const modB = modBRaw || "Unknown Overlap";
-      const enrichedConflict = { ...c, modA, modB };
-
-      if (isClone(modA, modB)) {
-        clone.push(enrichedConflict);
-        actionableClashes++;
-      } else if (c.severity_rank == 4) {
-        fatal.push(enrichedConflict);
-        actionableClashes++;
-      } else if (c.severity_rank == 3) {
-        tuning.push(enrichedConflict);
-        actionableClashes++;
-      } else {
-        soft.push(enrichedConflict);
-      }
-    });
-
-    if (report?.installed_mods && navigator.onLine && localStorage.getItem("sanctuary_local_only") !== "true") {
-      try {
-        const { supabase } = await import("../../supabase");
-        const { data: hitList, error: dbError } = await supabase.from("logical_conflicts").select(`
-          *,
-          mod_a_rel:mods!logical_conflicts_mod_a_id_fkey(name),
-          mod_b_rel:mods!logical_conflicts_mod_b_id_fkey(name)
-        `);
-        if (hitList && !dbError) {
-          const installedLower = (report.installed_mods || []).map((m: string) => ({
-            orig: m,
-            lower: m ? m.toLowerCase() : "",
-          }));
-          hitList.forEach((hit: any) => {
-            const modAName = hit.mod_a_rel?.name || hit.mod_a;
-            const modBName = hit.mod_b_rel?.name || hit.mod_b;
-            if (!modAName || !modBName) return;
-            const lowerA = String(modAName).toLowerCase();
-            const lowerB = String(modBName).toLowerCase();
-            const actualA = installedLower.find((item: any) => item.lower.includes(lowerA))?.orig;
-            const actualB = installedLower.find((item: any) => item.lower.includes(lowerB))?.orig;
-            if (actualA && actualB) {
-              const ghostPair = `${actualA} 👻 ${actualB}`;
-              actionableClashes++;
-              const ghostConflict = {
-                mod_pair: ghostPair,
-                modA: actualA,
-                modB: actualB,
-                is_ghost: true,
-                resolution_note: hit.resolution_note,
-                severity_rank: hit.severity_rank,
-              };
-              if (Number(hit.severity_rank) === 4) fatal.push(ghostConflict);
-              else if (Number(hit.severity_rank) === 3) tuning.push(ghostConflict);
-            }
-          });
-        }
-      } catch { }
-    }
-
-    const payload = {
-      fatal,
-      tuning,
-      clone,
-      soft,
-      packages: report?.total_packages || 0,
-      totalClashes: actionableClashes,
-      timestamp: Date.now(),
-    };
-
-    try {
-      const ignored: string[] = JSON.parse(localStorage.getItem("sanctuary_ignored_conflicts") || "[]");
-      localStorage.setItem(`sanctuary_radar_cache_${scopeName}`, JSON.stringify(payload));
-      localStorage.setItem(
-        `radar_stats_${scopeName}`,
-        JSON.stringify({
-          fatal: fatal.filter((c) => !ignored.includes(c.mod_pair)).length,
-          tuning: tuning.filter((c) => !ignored.includes(c.mod_pair)).length,
-          clone: clone.filter((c) => !ignored.includes(c.mod_pair)).length,
-          soft: soft.filter((c) => !ignored.includes(c.mod_pair)).length,
-        })
-      );
-      window.dispatchEvent(
-        new CustomEvent("sanctuary-radar-cache-updated", { detail: { scope: scopeName, payload } })
-      );
-    } catch { }
-
-    return payload;
-  } catch (e) {
-    console.warn("Failed to precompute blueprint conflicts:", e);
-    return null;
+  const existingPromise = inFlightPromiseByScope.get(scopeName);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  const runPromise = (async () => {
+    try {
+      let vaultPath = vaultPathOverride;
+      let config: any = null;
+      if (!vaultPath) {
+        config = await invoke("get_saved_coordinates");
+        vaultPath = config?.vault_path;
+      }
+      const state = useStore.getState();
+      const sets = state.playSets || [];
+      const set = sets.find((s: any) => s.name === scopeName);
+      const rawMods = targetMods || set?.mods || [];
+      const mappedTargets = rawMods
+        .map((m: any) => (typeof m === "string" ? m : m?.name || m?.path || ""))
+        .filter(Boolean);
+      const targetFiles = set ? mappedTargets : null;
+
+      const targetPath =
+        state.modsPath ||
+        config?.mods_path ||
+        config?.live_path ||
+        vaultPath ||
+        "";
+      if (!targetPath) return null;
+
+      const report = await invoke<any>("run_conflict_radar", {
+        modsPath: targetPath,
+        targetFiles,
+        hiddenOverrides: set?.hiddenFiles || null,
+        gameSchema: state.activeGameSchema,
+      });
+
+      let logicalHits: any[] | null = null;
+      if (
+        report?.installed_mods &&
+        navigator.onLine &&
+        localStorage.getItem("sanctuary_local_only") !== "true"
+      ) {
+        try {
+          const { supabase } = await import("../../supabase");
+          const { data: hitList, error: dbError } = await supabase
+            .from("logical_conflicts")
+            .select(`
+              *,
+              mod_a_rel:mods!logical_conflicts_mod_a_id_fkey(name),
+              mod_b_rel:mods!logical_conflicts_mod_b_id_fkey(name)
+            `);
+          if (hitList && !dbError) {
+            logicalHits = hitList;
+          }
+        } catch { }
+      }
+
+      const { fatal, tuning, clone, soft } = buildUnifiedRadarBuckets({
+        rawConflicts: report?.conflicts || [],
+        installedMods: report?.installed_mods || [],
+        logicalHits,
+        vaultModList: state.modList || [],
+        activeGameSchema: state.activeGameSchema,
+      });
+
+      const actionableClashes = fatal.length + tuning.length + clone.length;
+
+      const payload = {
+        schemaVersion: RADAR_CACHE_SCHEMA_VERSION,
+        modsFingerprint: computeBlueprintModsFingerprint(rawMods),
+        fatal,
+        tuning,
+        clone,
+        soft,
+        packages: report?.total_packages || 0,
+        totalClashes: actionableClashes,
+        timestamp: Date.now(),
+      };
+
+      radarMemoryCacheByScope.set(scopeName, payload);
+
+      try {
+        const ignored: string[] = JSON.parse(
+          localStorage.getItem("sanctuary_ignored_conflicts") || "[]"
+        );
+        localStorage.setItem(
+          `sanctuary_radar_cache_${scopeName}`,
+          JSON.stringify(payload)
+        );
+        localStorage.setItem(
+          `radar_stats_${scopeName}`,
+          JSON.stringify({
+            fatal: fatal.filter((c) => !ignored.includes(c.mod_pair)).length,
+            tuning: tuning.filter((c) => !ignored.includes(c.mod_pair)).length,
+            clone: clone.filter((c) => !ignored.includes(c.mod_pair)).length,
+            soft: soft.filter((c) => !ignored.includes(c.mod_pair)).length,
+          })
+        );
+        window.dispatchEvent(
+          new CustomEvent("sanctuary-radar-cache-updated", {
+            detail: { scope: scopeName, payload },
+          })
+        );
+      } catch { }
+
+      return payload;
+    } catch (e) {
+      console.warn("Failed to precompute blueprint conflicts:", e);
+      return null;
+    } finally {
+      inFlightPromiseByScope.delete(scopeName);
+    }
+  })();
+
+  inFlightPromiseByScope.set(scopeName, runPromise);
+  return runPromise;
 }
 

@@ -5,6 +5,7 @@ import { readTextFile, writeTextFile, exists, mkdir } from '@tauri-apps/plugin-f
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { useStore, syncMasterSchemas, syncGameDatabases, getSafeSchema } from "../store";
 import { isPlaceholderWorkspaceKey, findMatchingWorkspaceEntry } from "../utils/workspaceConfigMatch";
+import { findExternalWorkspace } from "../utils/externalWorkspaces";
 import {
   supabase,
   supabaseAuth,
@@ -18,7 +19,10 @@ import {
 import { loadDLCMap } from "../shared";
 import { isDesktop } from "../utils/envUtils";
 import { isRootDomain, getSubdomain } from "../utils/routingUtils";
-import { deriveSpokeRelinkCommitmentHash } from "../utils/stagingCrypto";
+import {
+  deriveSpokeRelinkCommitmentHash,
+  recordSpokeRelinkLedgerEntry,
+} from "../utils/stagingCrypto";
 import { loadExceptionRulesFromSpoke } from "../components/KnownExceptionRules";
 import {
   dispatchSanctuaryNotification,
@@ -315,7 +319,12 @@ export function useAppNotificationsAndBoot({
       if (cancelled) return;
       fetchUnread(false);
       if (!interval) {
-        interval = setInterval(() => fetchUnread(false), 30000);
+        interval = setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            return;
+          }
+          fetchUnread(false);
+        }, 90000);
       }
       if (session?.user?.id && navigator.onLine && localStorage.getItem('sanctuary_local_only') !== 'true') {
         if (!realtimeChannel) {
@@ -437,76 +446,89 @@ export function useAppNotificationsAndBoot({
     };
   }, [session?.user?.id, activeWorkspaceId]);
 
+  const bootHydratedPlaysetsWsRef = useRef<string | null>(null);
+
+  const readWorkspacePlaysetsFromStorage = async (targetWsId: string): Promise<any[]> => {
+    let loadedSets: any[] = [];
+    if (!targetWsId) return loadedSets;
+
+    if (isDesktop()) {
+      const filePath = await appDataDir();
+      if (!(await exists(filePath))) {
+        await mkdir(filePath, { recursive: true });
+      }
+      const fullPath = await join(filePath, `sanctuary_${targetWsId}_playsets.json`);
+      const legacySepPath = `${filePath}\\sanctuary_${targetWsId}_playsets.json`;
+      const storageKey = `sanctuary_${targetWsId}_playsets`;
+
+      if (await exists(fullPath)) {
+        const contents = await readTextFile(fullPath);
+        loadedSets = JSON.parse(contents);
+      } else if (fullPath !== legacySepPath && (await exists(legacySepPath))) {
+        const contents = await readTextFile(legacySepPath);
+        loadedSets = JSON.parse(contents);
+        await writeTextFile(fullPath, JSON.stringify(loadedSets));
+      } else {
+        const cached = localStorage.getItem(storageKey);
+        if (cached) {
+          loadedSets = JSON.parse(cached);
+          await writeTextFile(fullPath, JSON.stringify(loadedSets));
+        }
+      }
+
+      try {
+        const rawLocal = localStorage.getItem(storageKey);
+        const localArr = rawLocal ? JSON.parse(rawLocal) : [];
+        const isLocalFolderEntry = (s: any) =>
+          s &&
+          s.id &&
+          (String(s.id).startsWith("f_") || String(s.id).startsWith("local_")) &&
+          Array.isArray(s.items) &&
+          !Array.isArray(s.mods) &&
+          !s.isCollection;
+        const localFoldersFromLs = Array.isArray(localArr) ? localArr.filter(isLocalFolderEntry) : [];
+        const fsFolderIds = new Set(
+          (Array.isArray(loadedSets) ? loadedSets : [])
+            .filter(isLocalFolderEntry)
+            .map((s: any) => String(s.id))
+        );
+        const mergedFolders = [
+          ...(Array.isArray(loadedSets) ? loadedSets : []).filter(isLocalFolderEntry),
+          ...localFoldersFromLs.filter((lf: any) => !fsFolderIds.has(String(lf.id))),
+        ];
+        if (localFoldersFromLs.some((lf: any) => !fsFolderIds.has(String(lf.id)))) {
+          loadedSets = [
+            ...(Array.isArray(loadedSets) ? loadedSets : []),
+            ...localFoldersFromLs.filter((lf: any) => !fsFolderIds.has(String(lf.id))),
+          ];
+        }
+        if (mergedFolders.length > 0) {
+          localStorage.setItem(storageKey, JSON.stringify(mergedFolders));
+        } else {
+          localStorage.removeItem(storageKey);
+        }
+      } catch {}
+    } else {
+      const cached = localStorage.getItem(`sanctuary_${targetWsId}_playsets`);
+      if (cached) {
+        loadedSets = JSON.parse(cached);
+      }
+    }
+
+    return Array.isArray(loadedSets) ? loadedSets : [];
+  };
+
   useEffect(() => {
     if (!activeWorkspaceId) return;
+    if (bootHydratedPlaysetsWsRef.current === activeWorkspaceId) {
+      bootHydratedPlaysetsWsRef.current = null;
+      return;
+    }
 
     let isMounted = true;
     const loadFsPlaysets = async () => {
       try {
-        let loadedSets: any[] = [];
-
-        if (isDesktop()) {
-          const filePath = await appDataDir();
-          if (!(await exists(filePath))) {
-            await mkdir(filePath, { recursive: true });
-          }
-          const fullPath = await join(filePath, `sanctuary_${activeWorkspaceId}_playsets.json`);
-          const legacySepPath = `${filePath}\\sanctuary_${activeWorkspaceId}_playsets.json`;
-          const storageKey = `sanctuary_${activeWorkspaceId}_playsets`;
-
-          if (await exists(fullPath)) {
-            const contents = await readTextFile(fullPath);
-            loadedSets = JSON.parse(contents);
-          } else if (fullPath !== legacySepPath && (await exists(legacySepPath))) {
-            const contents = await readTextFile(legacySepPath);
-            loadedSets = JSON.parse(contents);
-            await writeTextFile(fullPath, JSON.stringify(loadedSets));
-          } else {
-            const cached = localStorage.getItem(storageKey);
-            if (cached) {
-              loadedSets = JSON.parse(cached);
-              await writeTextFile(fullPath, JSON.stringify(loadedSets));
-            }
-          }
-
-          try {
-            const rawLocal = localStorage.getItem(storageKey);
-            const localArr = rawLocal ? JSON.parse(rawLocal) : [];
-            const isLocalFolderEntry = (s: any) =>
-              s &&
-              s.id &&
-              (String(s.id).startsWith("f_") || String(s.id).startsWith("local_")) &&
-              Array.isArray(s.items) &&
-              !Array.isArray(s.mods) &&
-              !s.isCollection;
-            const localFoldersFromLs = Array.isArray(localArr) ? localArr.filter(isLocalFolderEntry) : [];
-            const fsFolderIds = new Set(
-              (Array.isArray(loadedSets) ? loadedSets : [])
-                .filter(isLocalFolderEntry)
-                .map((s: any) => String(s.id))
-            );
-            const mergedFolders = [
-              ...(Array.isArray(loadedSets) ? loadedSets : []).filter(isLocalFolderEntry),
-              ...localFoldersFromLs.filter((lf: any) => !fsFolderIds.has(String(lf.id))),
-            ];
-            if (localFoldersFromLs.some((lf: any) => !fsFolderIds.has(String(lf.id)))) {
-              loadedSets = [
-                ...(Array.isArray(loadedSets) ? loadedSets : []),
-                ...localFoldersFromLs.filter((lf: any) => !fsFolderIds.has(String(lf.id))),
-              ];
-            }
-            if (mergedFolders.length > 0) {
-              localStorage.setItem(storageKey, JSON.stringify(mergedFolders));
-            } else {
-              localStorage.removeItem(storageKey);
-            }
-          } catch {}
-        } else {
-          const cached = localStorage.getItem(`sanctuary_${activeWorkspaceId}_playsets`);
-          if (cached) {
-            loadedSets = JSON.parse(cached);
-          }
-        }
+        const loadedSets = await readWorkspacePlaysetsFromStorage(activeWorkspaceId);
 
         if (isMounted) {
           const store = useStore.getState();
@@ -596,10 +618,11 @@ export function useAppNotificationsAndBoot({
               window.dispatchEvent(new CustomEvent('sanctuary-games-updated'));
             }
           } else {
-            // Root domain on web -> Show Hub
+            // Root domain on web -> Show Hub and sync Hub databases + roles immediately
             useStore.getState().hydrateWorkspaceState("default_workspace");
             useStore.setState({ activeWorkspaceId: "default_workspace" });
             setIsConfigured(false);
+            syncGameDatabases().catch(console.warn);
           }
           return false;
         }
@@ -631,20 +654,52 @@ export function useAppNotificationsAndBoot({
           useStore.getState().setActiveGameSchema(getSafeSchema({}, schemaId));
         }
 
-        const cachePromise = (globalConfig?.active_workspace_id && config?.vault_path)
+        const candidateBootWsId = (() => {
+          let candidate = globalConfig?.active_workspace_id;
+          if (isPlaceholderWorkspaceKey(candidate)) {
+            candidate =
+              localStorage.getItem("sanctuary_pending_workspace_setup") ||
+              localStorage.getItem("sanctuary_last_active_workspace") ||
+              localStorage.getItem("sanctuary_active_workspace");
+          }
+          return !isPlaceholderWorkspaceKey(candidate) ? String(candidate || "").trim() : "";
+        })();
+
+        // Pre-hydrate activeWorkspaceId & cached Spoke coordinates immediately (~5ms into boot)
+        // BEFORE awaiting SQLite `load_master_cache` so CommandCenter mounts cached alerts & Nexus stats on frame 0!
+        if (candidateBootWsId && candidateBootWsId !== "default_workspace") {
+          if (
+            Array.isArray(globalConfig?.workspaces) &&
+            globalConfig.workspaces.length > 0 &&
+            (useStore.getState().workspaces || []).length === 0
+          ) {
+            useStore.setState({ workspaces: globalConfig.workspaces });
+          }
+          useStore.getState().hydrateWorkspaceState(candidateBootWsId);
+          useStore.setState({ activeWorkspaceId: candidateBootWsId });
+        }
+
+        // Never cut off local SQLite master_registry_cache at 1.8s (cold WAL open + 2500+ mod cache read);
+        // use a generous 15s safety ceiling and hydrate FS playsets in parallel so modList + playSets + alerts commit atomically!
+        const cachePromise = config?.vault_path
           ? Promise.race([
               invoke<string>("load_master_cache", { vaultPath: config.vault_path }).catch((e) => {
                 console.error("Failed to load master cache during boot:", e);
                 return null;
               }),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
             ])
           : Promise.resolve(null);
 
-        // Hydrate Game Database URLs (instant from cache when available) in parallel with bounded local master cache read
-        const [, cacheStr] = await Promise.all([
+        const earlyPlaysetsPromise = candidateBootWsId
+          ? readWorkspacePlaysetsFromStorage(candidateBootWsId).catch(() => null)
+          : Promise.resolve(null);
+
+        // Hydrate Game Database URLs (instant from cache when available) in parallel with local master cache & playsets read
+        const [, cacheStr, earlyPlaysets] = await Promise.all([
           syncGameDatabases(globalConfig?.workspaces).catch(console.warn),
           cachePromise,
+          earlyPlaysetsPromise,
         ]);
 
         // Sync master schemas and DLC registry in the background after spoke database URLs are ready
@@ -671,10 +726,15 @@ export function useAppNotificationsAndBoot({
           }
         }
 
+        const bootExtWs = findExternalWorkspace(
+          globalConfig?.active_workspace_id ||
+            localStorage.getItem("sanctuary_last_active_workspace")
+        );
         const hasAllConfiguredPaths = Boolean(
-          config?.live_path?.trim() &&
+          (config?.live_path?.trim() &&
             config?.mods_path?.trim() &&
-            config?.vault_path?.trim()
+            config?.vault_path?.trim()) ||
+            bootExtWs?.enforce_user_only === true
         );
         if (hasAllConfiguredPaths) {
           setPendingWorkspaceSetupId(null);
@@ -724,14 +784,47 @@ export function useAppNotificationsAndBoot({
           localStorage.setItem('sanctuary_last_active_workspace', resolvedWorkspaceId);
         }
 
+        let bootPlaySets: any[] | null =
+          resolvedWorkspaceId && resolvedWorkspaceId === candidateBootWsId && Array.isArray(earlyPlaysets)
+            ? earlyPlaysets
+            : null;
+        if (!bootPlaySets && resolvedWorkspaceId && resolvedWorkspaceId !== "default_workspace") {
+          bootPlaySets = await readWorkspacePlaysetsFromStorage(resolvedWorkspaceId).catch(() => []);
+        }
+
         const cachedNetUpdates = useStore.getState().networkUpdates;
         if (Array.isArray(initialModList) && initialModList.length > 0 && cachedNetUpdates) {
+          const brokenHashes = new Set<string>();
+          const brokenNames = new Set<string>();
+          for (const b of cachedNetUpdates.broken || []) {
+            if (b?.hash) brokenHashes.add(b.hash);
+            if (b?.name) brokenNames.add(b.name);
+          }
+          const obsoleteHashes = new Set<string>();
+          const obsoleteNames = new Set<string>();
+          for (const o of cachedNetUpdates.obsolete || []) {
+            if (o?.hash) obsoleteHashes.add(o.hash);
+            if (o?.name) obsoleteNames.add(o.name);
+          }
+          const updatedByHash = new Map<string, any>();
+          const updatedByName = new Map<string, any>();
+          for (const u of cachedNetUpdates.updated || []) {
+            if (u?.hash) updatedByHash.set(u.hash, u);
+            if (u?.name) updatedByName.set(u.name, u);
+          }
+
           const applyNetState = (item: any) => {
             if (!item) return item;
             let next = item;
-            const isBroken = cachedNetUpdates.broken?.some((b: any) => (b.hash && b.hash === item.hash) || (b.name && b.name === item.name));
-            const isObsolete = cachedNetUpdates.obsolete?.some((b: any) => (b.hash && b.hash === item.hash) || (b.name && b.name === item.name));
-            const upd = cachedNetUpdates.updated?.find((u: any) => (u.hash && u.hash === item.hash) || (u.name && u.name === item.name));
+            const isBroken =
+              (item.hash && brokenHashes.has(item.hash)) ||
+              (item.name && brokenNames.has(item.name));
+            const isObsolete =
+              (item.hash && obsoleteHashes.has(item.hash)) ||
+              (item.name && obsoleteNames.has(item.name));
+            const upd =
+              (item.hash && updatedByHash.get(item.hash)) ||
+              (item.name && updatedByName.get(item.name));
             if (isBroken && next.status !== 'broken') next = { ...next, status: 'broken' };
             else if (isObsolete && next.status !== 'obsolete') next = { ...next, status: 'obsolete' };
             if (upd) {
@@ -751,13 +844,36 @@ export function useAppNotificationsAndBoot({
           initialModList = initialModList.map(applyNetState);
         }
 
-        useStore.setState((state) => ({
-          // Only fallback to local workspaces if syncGameDatabases failed to populate them
-          workspaces: state.workspaces?.length > 0 ? state.workspaces : (globalConfig?.workspaces || []),
-          activeWorkspaceId: resolvedWorkspaceId,
-          modList: initialModList,
-          isGlobalConfigLoaded: true
-        }));
+        if (Array.isArray(bootPlaySets) && resolvedWorkspaceId) {
+          bootHydratedPlaysetsWsRef.current = resolvedWorkspaceId;
+        }
+
+        useStore.setState((state) => {
+          const nextState: Record<string, any> = {
+            // Only fallback to local workspaces if syncGameDatabases failed to populate them
+            workspaces: state.workspaces?.length > 0 ? state.workspaces : (globalConfig?.workspaces || []),
+            activeWorkspaceId: resolvedWorkspaceId,
+            modList: initialModList,
+            isGlobalConfigLoaded: true,
+          };
+          if (Array.isArray(bootPlaySets)) {
+            nextState.playSets = bootPlaySets;
+            nextState.playsetsLoaded = true;
+            if (state.activeSetName) {
+              const foundIdx = bootPlaySets.findIndex((s: any) => s?.name === state.activeSetName);
+              if (foundIdx !== -1) {
+                nextState.activePlaySetIndex = foundIdx;
+              } else if (bootPlaySets.length > 0) {
+                nextState.activeSetName = bootPlaySets[0].name;
+                nextState.activePlaySetIndex = 0;
+              }
+            } else if (bootPlaySets.length > 0) {
+              nextState.activeSetName = bootPlaySets[0].name;
+              nextState.activePlaySetIndex = 0;
+            }
+          }
+          return nextState;
+        });
 
         if (resolvedWorkspaceId && config?.live_path) {
           invoke<string[]>("scan_installed_dlc", {
@@ -787,12 +903,34 @@ export function useAppNotificationsAndBoot({
 
   useEffect(() => {
     async function fetchUserRole() {
-      if (!isGameDatabasesSynced) return;
       if (!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") return;
 
       const extWs = getActiveExternalWorkspace();
       const isExternalMode = Boolean(extWs);
       const airgapActive = isStandaloneOrExternalActive();
+
+      let preResolvedOsRole = "citizen";
+      let didResolveOsRole = false;
+
+      if (!isExternalMode && session?.user?.id) {
+        try {
+          const { data: osData, error: osError } = await supabaseAuth
+            .from("profiles")
+            .select("role")
+            .eq("id", session.user.id)
+            .maybeSingle();
+
+          didResolveOsRole = true;
+          if (!osError && osData?.role) {
+            preResolvedOsRole = osData.role.toLowerCase();
+            setOsRole(preResolvedOsRole);
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      if (!isGameDatabasesSynced) return;
 
       if (isExternalMode) {
         let extUser: any = null;
@@ -808,13 +946,22 @@ export function useAppNotificationsAndBoot({
 
         let newRole = "citizen";
         let newRoleScopes: string[] | null = null;
-        if (extUser) {
+        if (extUser && extWs?.enforce_user_only !== true) {
           try {
             const gameClient = getActiveGameClient();
             if (gameClient) {
+              const extSpokeScope = String(extWs?.supabase_url || extWs?.id || "").trim();
               const relinkCommitmentHash = await deriveSpokeRelinkCommitmentHash(
-                extUser.id
+                extUser.id,
+                { spokeScope: extSpokeScope || undefined }
               ).catch(() => "");
+              if (extSpokeScope) {
+                recordSpokeRelinkLedgerEntry(extUser.id, {
+                  scope: extSpokeScope,
+                  label: extWs?.name || extWs?.id,
+                  workspaceId: extWs?.id,
+                });
+              }
               const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
                 p_token: extToken,
                 p_relink_commitment_hash: relinkCommitmentHash || undefined,
@@ -872,18 +1019,20 @@ export function useAppNotificationsAndBoot({
       }
 
       if (session?.user) {
-        let currentOsRole = "citizen";
-        try {
-          const { data: osData, error: osError } = await supabaseAuth
-            .from("profiles")
-            .select("role")
-            .eq("id", session.user.id)
-            .maybeSingle();
+        let currentOsRole = preResolvedOsRole;
+        if (!didResolveOsRole) {
+          try {
+            const { data: osData, error: osError } = await supabaseAuth
+              .from("profiles")
+              .select("role")
+              .eq("id", session.user.id)
+              .maybeSingle();
 
-          if (!osError && osData && osData.role) {
-            currentOsRole = osData.role.toLowerCase();
-          }
-        } catch (e) { console.error(e); }
+            if (!osError && osData && osData.role) {
+              currentOsRole = osData.role.toLowerCase();
+            }
+          } catch (e) { console.error(e); }
+        }
 
         setOsRole(currentOsRole);
 
@@ -892,9 +1041,26 @@ export function useAppNotificationsAndBoot({
         try {
           const gameClient = getActiveGameClient();
           if (gameClient) {
+            const liveState = useStore.getState();
+            const liveActiveWsId = String(liveState.activeWorkspaceId || "").trim();
+            const liveActiveWs = (liveState.workspaces || []).find(
+              (w: any) =>
+                String(w?.id || "").trim().toLowerCase() === liveActiveWsId.toLowerCase()
+            );
+            const spokeScope = String(
+              liveActiveWs?.supabase_url || liveActiveWs?.id || liveActiveWsId || ""
+            ).trim();
             const relinkCommitmentHash = await deriveSpokeRelinkCommitmentHash(
-              session.user.id
+              session.user.id,
+              { spokeScope: spokeScope || undefined }
             ).catch(() => "");
+            if (spokeScope && spokeScope !== "default_workspace") {
+              recordSpokeRelinkLedgerEntry(session.user.id, {
+                scope: spokeScope,
+                label: liveActiveWs?.name || liveActiveWs?.id || liveActiveWsId,
+                workspaceId: liveActiveWs?.id || liveActiveWsId,
+              });
+            }
             const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
               p_token: session.access_token,
               p_relink_commitment_hash: relinkCommitmentHash || undefined,
@@ -926,6 +1092,19 @@ export function useAppNotificationsAndBoot({
         setOsRole(currentOsRole);
         setUserRole(newRole);
         useStore.getState().setUserRoleScopes(newRoleScopes);
+
+        if (["keeper", "admin", "core_dev"].includes(currentOsRole)) {
+          try {
+            const pendingKeeperAppReturn = sessionStorage.getItem(
+              "sanctuary_return_keeper_partner_app_ticket"
+            );
+            if (pendingKeeperAppReturn) {
+              useStore.getState().setKeepersActiveTab?.("partner_apps");
+              setView("KeepersCore");
+              return;
+            }
+          } catch {}
+        }
 
         const currentState = useStore.getState();
         const currentView = currentState.view;

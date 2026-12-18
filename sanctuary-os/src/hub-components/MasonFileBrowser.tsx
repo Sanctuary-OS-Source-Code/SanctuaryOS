@@ -146,7 +146,7 @@ export default function MasonFileBrowser({
   const gridClass =
     layout === "overview" || layout === "list"
       ? "col-span-full grid grid-cols-1 md:grid-cols-2 gap-6 w-full"
-      : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full pb-16";
+      : "sa-card-grid w-full pb-16";
 
   return (
     <div className={gridClass}>

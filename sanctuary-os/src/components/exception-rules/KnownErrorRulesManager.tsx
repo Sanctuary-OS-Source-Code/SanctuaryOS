@@ -1153,7 +1153,7 @@ export function KnownErrorRulesManager({
             />
           ) : (
             <>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {pagedRules.map((rule) => renderRuleCard(rule))}
               </div>
 
@@ -1209,7 +1209,7 @@ export function KnownErrorRulesManager({
                   title={meta.label}
                 />
 
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-6 w-full relative z-10">
+                <div className="sa-card-grid w-full relative z-10">
                   {/* FIRST CARD: TIER INFO CARD + VIEW ALL BUTTON */}
                   <KnownErrorSectionInfoCard
                     icon={meta.icon}

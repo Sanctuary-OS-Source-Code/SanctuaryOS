@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from './utils/envUtils';
 import { isRootDomain } from './utils/routingUtils';
@@ -27,6 +27,45 @@ export {
 
 export const CORE_LEXICONS_CACHE_KEY = 'sanctuary_cached_core_lexicons_v1';
 const MAX_CORE_LEXICON_CACHE_CHARS = 65_536;
+
+export function areFlatDictionariesEqual(
+  a: Record<string, any> | null | undefined,
+  b: Record<string, any> | null | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function areNestedDictionariesEqual(
+  a: Record<string, Record<string, any>> | null | undefined,
+  b: Record<string, Record<string, any>> | null | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (
+      !Object.prototype.hasOwnProperty.call(b, k) ||
+      !areFlatDictionariesEqual(a[k], b[k])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function extractSparseCoreLexiconDelta(
   dict: Record<string, any> | null | undefined,
@@ -929,8 +968,17 @@ export const LexiconProvider = ({ children }: any) => {
     scanVault();
   }, [wsId]);
 
+  const lastLexiconSyncSigRef = useRef<string>("");
+
   useEffect(() => {
+    const syncSig = `${wsId || 'default'}::${String(osRoleFromStore || 'citizen').toLowerCase()}`;
+    if (lastLexiconSyncSigRef.current === syncSig) return;
+
+    let cancelled = false;
+    let idleId: number | null = null;
+
     const syncMasterLexicons = async () => {
+      if (cancelled) return;
       try {
         if (!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true") return;
 
@@ -950,6 +998,9 @@ export const LexiconProvider = ({ children }: any) => {
           : Promise.resolve({ data: [] as any[], error: null as any });
 
         const [osRes, gameRes] = await Promise.all([osPromise, gamePromise]);
+        if (cancelled) return;
+        lastLexiconSyncSigRef.current = syncSig;
+
         if (osRes.error && osRes.error.code !== '42P01') {
           console.warn("Core Hub lexicons fetch warning:", osRes.error);
         }
@@ -1035,11 +1086,14 @@ export const LexiconProvider = ({ children }: any) => {
                 delete diskPayload[k];
               }
             }
-            await postDevCoreAssetSync({
-              kind: 'core_lexicon',
-              id: row.id,
-              content: diskPayload,
-            });
+            // Only POST 650KB core_lexicon payload to Vite disk sync if at least one key actually differs
+            if (!areFlatDictionariesEqual(diskPayload, localBundled)) {
+              await postDevCoreAssetSync({
+                kind: 'core_lexicon',
+                id: row.id,
+                content: diskPayload,
+              });
+            }
 
             const bundledBase =
               row.id === 'en-default' ? STATIC_BASE_DEFAULT : localBundled;
@@ -1104,18 +1158,19 @@ export const LexiconProvider = ({ children }: any) => {
           } catch { }
         }
 
+        if (cancelled) return;
         setBuiltinOverrides((prev) => {
           const next = {
             ...coreOverridesUpdate,
             ...spokeBuiltinOverrides,
           };
-          return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+          return areNestedDictionariesEqual(prev, next) ? prev : next;
         });
 
         if (Object.keys(cloudUpdates).length > 0) {
           setRegistry((prev: any) => {
             const newReg = { ...prev, ...cloudUpdates };
-            if (JSON.stringify(prev) === JSON.stringify(newReg)) return prev;
+            if (areNestedDictionariesEqual(prev, newReg)) return prev;
             saveRegistryToStorage(wsId, newReg);
             return newReg;
           });
@@ -1149,7 +1204,24 @@ export const LexiconProvider = ({ children }: any) => {
         console.error("Failed to sync master lexicons:", err);
       }
     };
-    syncMasterLexicons();
+
+    // Defer cloud lexicon sync off critical first paint (bundled en-default + cached sparse deltas already render frame 0)
+    const timer = window.setTimeout(() => {
+      const w = window as any;
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(() => syncMasterLexicons(), { timeout: 2000 });
+      } else {
+        syncMasterLexicons();
+      }
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, [wsId, osRoleFromStore]);
 
   const emojiRegex = /[\u{1F300}-\u{1F5FF}\u{1F900}-\u{1F9FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{1F191}-\u{1F251}\u{1F004}\u{1F0CF}\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{3030}\u{2B50}\u{2B55}\u{2934}\u{2935}\u{2B05}\u{2B06}\u{2B07}\u{2B1B}\u{2B1C}\u{2B50}\u{2B55}\u{231A}\u{231B}\u{2328}\u{23CF}\u{23E9}-\u{23F3}\u{23F8}-\u{23FA}\u{24C2}]/u;

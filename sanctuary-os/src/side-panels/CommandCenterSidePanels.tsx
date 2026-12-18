@@ -261,6 +261,100 @@ export function groupUpdateMods(rawList: any[]): any[] {
   return entries.filter((_, idx) => !mergedOut.has(idx));
 }
 
+function extractUpdateModuleContext(primary: any, groupedMods: any[]) {
+  const seen = new Set<string>();
+  const installedFiles: string[] = [];
+  for (const gm of groupedMods) {
+    const rawPath = String(gm?._originalSetName || gm?.name || "").replace(/\\/g, "/").trim();
+    if (!rawPath) continue;
+    const leaf = rawPath.split("/").filter(Boolean).pop() || rawPath;
+    const key = leaf.toLowerCase();
+    if (leaf && !seen.has(key)) {
+      seen.add(key);
+      installedFiles.push(leaf);
+    }
+  }
+  const firstSeg = String(primary?.name || groupedMods[0]?.name || "")
+    .replace(/\\/g, "/")
+    .split("/")[0]
+    ?.trim();
+  const targetFolder = firstSeg && !firstSeg.includes(".") ? firstSeg : null;
+  return { installedFiles, targetFolder };
+}
+
+function isLikelyDirectBinaryPayloadUrl(
+  rawUrl: string | undefined | null,
+  expectedSha256: string | undefined | null,
+  activeGameSchema: any,
+  hasExplicitDownloadField = false
+): boolean {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("nxm://") ||
+    lower.startsWith("curseforge://") ||
+    lower.startsWith("ror2mm://")
+  ) {
+    return true;
+  }
+  if (!lower.startsWith("https://")) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    const pathLow = parsed.pathname.toLowerCase();
+    if (
+      pathLow.endsWith(".json") ||
+      pathLow.endsWith(".html") ||
+      pathLow.endsWith(".htm") ||
+      pathLow.endsWith(".php")
+    ) {
+      return false;
+    }
+    if (
+      host.includes("google.") ||
+      host.endsWith("tumblr.com") ||
+      (host.endsWith("patreon.com") && !pathLow.startsWith("/file"))
+    ) {
+      return false;
+    }
+
+    const containers = Array.isArray(activeGameSchema?.extensions?.archive_containers)
+      ? activeGameSchema.extensions.archive_containers
+      : [];
+    const supported = Array.isArray(activeGameSchema?.extensions?.supported)
+      ? activeGameSchema.extensions.supported
+      : [];
+    const binaryExts = new Set<string>([
+      "zip",
+      "7z",
+      "rar",
+      ...[...containers, ...supported].map((e: any) =>
+        String(e || "").trim().toLowerCase().replace(/^\./, "")
+      ),
+    ]);
+    const leafExt = (pathLow.split(".").pop() || "").trim();
+    if (leafExt && leafExt !== pathLow && binaryExts.has(leafExt)) {
+      return true;
+    }
+    if (
+      pathLow.includes("/releases/download/") ||
+      host === "cdn.modrinth.com" ||
+      host === "edge.forgecdn.net" ||
+      host === "mediafilez.forgecdn.net" ||
+      host === "raw.githubusercontent.com"
+    ) {
+      return true;
+    }
+    if (hasExplicitDownloadField && Boolean(expectedSha256)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: any) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDirectDownloading, setIsDirectDownloading] = useState(false);
@@ -289,8 +383,12 @@ export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: an
   const rawExplicitUrl = String(update.download_url || update.url || "").trim();
   const hasDirectHttpsUrl =
     isDesktop() &&
-    /^https:\/\//i.test(rawExplicitUrl) &&
-    !/\.json(\?.*)?$/i.test(rawExplicitUrl);
+    isLikelyDirectBinaryPayloadUrl(
+      rawExplicitUrl,
+      update.expected_sha256 || update.newSha256,
+      activeGameSchema,
+      Boolean(update.download_url)
+    );
   const directTargetUrl = update.download_url || update.url || resolvedFallbackUrl;
   const modIcon = getModIcon(update, activeGameSchema, t);
 
@@ -386,6 +484,32 @@ export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: an
       )}+${encodeURIComponent(
         cleanSearchName(title || update.name || "", useStore.getState().activeGameSchema)
       )}`;
+    const mStore = useModalStore.getState();
+    const isLockdownActive =
+      typeof document !== "undefined" &&
+      document.body.classList.contains("sa-malware-lockdown");
+    if (isDesktop() && mStore.useInternalBrowser && !isLockdownActive && targetUrl) {
+      const { installedFiles, targetFolder } = extractUpdateModuleContext(update, groupedMods);
+      mStore.startGuidedBrowserQueue([
+        {
+          id: String(update.hash || update.dbId || title || update.name),
+          name: title,
+          author: validCreator ? formatCleanModTitle(validCreator) : undefined,
+          url: targetUrl,
+          hash: update.hash || undefined,
+          installedVersion: cleanInstalledVer || undefined,
+          version: cleanNewVer || cleanInstalledVer || undefined,
+          icon: modIcon,
+          moduleCount: groupedMods.length > 1 ? groupedMods.length : undefined,
+          installedFiles,
+          targetFolder,
+          isUpdate: true,
+          status: "pending",
+        },
+      ]);
+      mStore.setIsSideBrowserOpen(true);
+      return;
+    }
     handleOpenUrl(targetUrl);
   };
 
@@ -455,7 +579,7 @@ export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: an
       {/* Bottom Telemetry & Action Bar */}
       <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className={`relative group/updchip ${VAULT_CHIP_CLASS} font-mono`}>
+          <span className={`no-text-case relative group/updchip ${VAULT_CHIP_CLASS} font-mono`}>
             <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
               {t("icon_new_releases", "new_releases")}
             </span>
@@ -650,124 +774,111 @@ export function UpdatesSidePanel({
     });
   }, [groupedUpdates, searchQuery]);
 
-  const handleStartGuidedUpdateQueue = () => {
-    const guidedItems: {
-      id: string;
-      name: string;
-      author?: string;
-      url: string;
-      hash?: string;
-      installedVersion?: string;
-      version?: string;
-      icon?: string;
-      moduleCount?: number;
-      status: "pending" | "completed" | "skipped";
-    }[] = [];
+  const buildGuidedQueueEntry = (u: any, idx: number, overrideUrl?: string) => {
+    const groupedMods: any[] =
+      Array.isArray(u?._groupedMods) && u._groupedMods.length > 0 ? u._groupedMods : [u];
+    const rawTitle = u?._groupedTitle || formatDisplayName(u?.displayName || u?.name || "");
+    const title = formatCleanModTitle(rawTitle) || rawTitle || "Unknown Artifact";
+    const validCreator = extractValidCreator(u, ...groupedMods);
+    const modIcon = getModIcon(u, activeGameSchema, t);
+    const hasRealVersion = Boolean(
+      u?.version &&
+        String(u.version).trim() !== "" &&
+        !/^(v\.?local|local|unknown)$/i.test(String(u.version).trim())
+    );
+    const cleanInstalledVer = hasRealVersion
+      ? String(u.version).replace(/^v\.?/i, "").trim()
+      : undefined;
+    const cleanNewVer = u?.newVersion
+      ? String(u.newVersion).replace(/^v\.?/i, "").trim()
+      : undefined;
+    const resolvedFallbackUrl = getModFallbackUrl(
+      title || u?.name || "",
+      u?.hash,
+      activeGameSchema,
+      { url: u?.download_url || u?.url }
+    );
+    const targetUrl =
+      overrideUrl ||
+      u?.download_url ||
+      u?.url ||
+      resolvedFallbackUrl ||
+      `https://www.google.com/search?q=${encodeURIComponent(
+        activeGameSchema?.display_name || "Mod"
+      )}+${encodeURIComponent(cleanSearchName(title || u?.name || "", activeGameSchema))}`;
+    const { installedFiles, targetFolder } = extractUpdateModuleContext(u, groupedMods);
+    return {
+      id: String(u?.hash || u?.dbId || `${title}_${idx}`),
+      name: title,
+      author: validCreator ? formatCleanModTitle(validCreator) : undefined,
+      url: targetUrl,
+      hash: u?.hash || undefined,
+      installedVersion: cleanInstalledVer,
+      version: cleanNewVer || cleanInstalledVer || undefined,
+      icon: modIcon,
+      moduleCount: groupedMods.length > 1 ? groupedMods.length : undefined,
+      installedFiles,
+      targetFolder,
+      isUpdate: true,
+      status: "pending" as const,
+    };
+  };
+
+  const handleSmartUpdateAll = async () => {
+    if (isUpdatingAll || filteredUpdates.length === 0) return;
+
+    if (!isDesktop()) {
+      const firstEntry = buildGuidedQueueEntry(filteredUpdates[0], 0);
+      if (firstEntry.url) handleOpenUrl(firstEntry.url);
+      return;
+    }
+
+    const directBatchItems: any[] = [];
+    const browserGuidedItems: ReturnType<typeof buildGuidedQueueEntry>[] = [];
 
     filteredUpdates.forEach((u: any, idx: number) => {
-      const groupedMods: any[] =
-        Array.isArray(u._groupedMods) && u._groupedMods.length > 0
-          ? u._groupedMods
-          : [u];
-      const rawTitle = u._groupedTitle || formatDisplayName(u.displayName || u.name || "");
-      const title = formatCleanModTitle(rawTitle) || rawTitle || "Unknown Artifact";
-      const validCreator = extractValidCreator(u, ...groupedMods);
-      const modIcon = getModIcon(u, activeGameSchema, t);
-
-      const hasRealVersion = Boolean(
-        u.version &&
-          String(u.version).trim() !== "" &&
-          String(u.version).toLowerCase() !== "v.local" &&
-          String(u.version).toLowerCase() !== "vlocal" &&
-          String(u.version).toLowerCase() !== "local" &&
-          String(u.version).toLowerCase() !== "unknown"
-      );
-      const cleanInstalledVer = hasRealVersion
-        ? String(u.version).replace(/^v\.?/i, "").trim()
-        : undefined;
-      const cleanNewVer = u.newVersion
-        ? String(u.newVersion).replace(/^v\.?/i, "").trim()
-        : undefined;
-
-      const resolvedFallbackUrl = getModFallbackUrl(
-        title || u.name || "",
-        u.hash,
+      const entry = buildGuidedQueueEntry(u, idx);
+      const rawExplicitUrl = String(u?.download_url || u?.url || "").trim();
+      const canDirectFetch = isLikelyDirectBinaryPayloadUrl(
+        rawExplicitUrl,
+        u?.expected_sha256 || u?.newSha256,
         activeGameSchema,
-        { url: u.download_url || u.url }
+        Boolean(u?.download_url)
       );
-      const directTargetUrl = u.download_url || u.url || resolvedFallbackUrl;
-      const targetUrl =
-        directTargetUrl ||
-        `https://www.google.com/search?q=${encodeURIComponent(
-          activeGameSchema?.display_name || "Mod"
-        )}+${encodeURIComponent(
-          cleanSearchName(title || u.name || "", activeGameSchema)
-        )}`;
-
-      if (targetUrl) {
-        guidedItems.push({
-          id: String(u.hash || u.dbId || `${title}_${idx}`),
-          name: title,
-          author: validCreator ? formatCleanModTitle(validCreator) : undefined,
-          url: targetUrl,
-          hash: u.hash || undefined,
-          installedVersion: cleanInstalledVer,
-          version: cleanNewVer || cleanInstalledVer || undefined,
-          icon: modIcon,
-          moduleCount: groupedMods.length > 1 ? groupedMods.length : undefined,
-          status: "pending",
+      if (canDirectFetch) {
+        directBatchItems.push({
+          id: entry.id,
+          name: entry.name,
+          download_url: rawExplicitUrl,
+          fallback_url: entry.url,
+          expected_sha256: u?.expected_sha256 || u?.newSha256 || null,
+          target_folder: entry.targetFolder,
+          force_replace: true,
+          fomod_selections: null,
+          hidden_files: null,
+          _guidedFallback: entry,
         });
+      } else {
+        browserGuidedItems.push(entry);
       }
     });
 
-    if (guidedItems.length === 0) return;
-    const mStore = useModalStore.getState();
-    mStore.startGuidedBrowserQueue(guidedItems);
-    mStore.setIsSideBrowserOpen(true);
-    onClose?.();
-  };
-
-  const handleUpdateAllDirect = async () => {
-    if (!isDesktop() || isUpdatingAll || filteredUpdates.length === 0) return;
-
-    const batchItems = filteredUpdates.map((u: any, idx: number) => {
-      const groupedMods: any[] =
-        Array.isArray(u._groupedMods) && u._groupedMods.length > 0 ? u._groupedMods : [u];
-      const rawTitle = u._groupedTitle || formatDisplayName(u.displayName || u.name || "");
-      const title = formatCleanModTitle(rawTitle) || rawTitle || "Unknown";
-      const fallbackUrl =
-        getModFallbackUrl(title || u.name || "", u.hash, activeGameSchema, {
-          url: u.download_url || u.url,
-        }) ||
-        `https://www.google.com/search?q=${encodeURIComponent(
-          activeGameSchema?.display_name || "Mod"
-        )}+${encodeURIComponent(cleanSearchName(title || u.name || "", activeGameSchema))}`;
-      const rawExplicitUrl = String(u.download_url || u.url || "").trim();
-      const firstSeg = String(u.name || groupedMods[0]?.name || "")
-        .replace(/\\/g, "/")
-        .split("/")[0]
-        ?.trim();
-      const targetFolder = firstSeg && !firstSeg.includes(".") ? firstSeg : null;
-
-      return {
-        id: String(u.hash || u.dbId || `${title}_${idx}`),
-        name: title,
-        download_url: rawExplicitUrl || fallbackUrl,
-        fallback_url: fallbackUrl,
-        expected_sha256: u.expected_sha256 || u.newSha256 || null,
-        target_folder: targetFolder,
-        force_replace: true,
-        fomod_selections: null,
-        hidden_files: null,
-        _meta: { u, groupedMods, title },
-      };
-    });
+    // Fast-path: If all updates are creator web pages (0 direct binary archives), open Guided Browser Queue immediately with 0ms delay
+    if (directBatchItems.length === 0) {
+      if (browserGuidedItems.length > 0) {
+        const mStore = useModalStore.getState();
+        mStore.startGuidedBrowserQueue(browserGuidedItems);
+        mStore.setIsSideBrowserOpen(true);
+        onClose?.();
+      }
+      return;
+    }
 
     setIsUpdatingAll(true);
     setUpdateProgress({
       completed: 0,
-      total: batchItems.length,
-      currentName: batchItems[0]?.name || "",
+      total: directBatchItems.length,
+      currentName: directBatchItems[0]?.name || "",
     });
     let unlisten: (() => void) | undefined;
     try {
@@ -778,7 +889,7 @@ export function UpdatesSidePanel({
       }>("blueprint-hydration-progress", (ev) => {
         setUpdateProgress({
           completed: Number(ev.payload?.completed || 0),
-          total: Number(ev.payload?.total || batchItems.length),
+          total: Number(ev.payload?.total || directBatchItems.length),
           currentName: String(ev.payload?.current_name || ""),
         });
       });
@@ -789,7 +900,7 @@ export function UpdatesSidePanel({
         gated_browser_items: { id: string; name: string; url: string; reason: string }[];
         failed_items: { id: string; name: string; reason: string }[];
       }>("hydrate_blueprint_lockfile_batch", {
-        items: batchItems.map(({ _meta, ...payload }) => payload),
+        items: directBatchItems.map(({ _guidedFallback, ...payload }) => payload),
         configDeltas: null,
         concurrency: 4,
       });
@@ -819,28 +930,23 @@ export function UpdatesSidePanel({
           );
       }
 
-      if (Array.isArray(report?.gated_browser_items) && report.gated_browser_items.length > 0) {
-        const metaById = new Map(batchItems.map((it) => [it.id, it._meta]));
-        const guided = report.gated_browser_items.map((g) => {
-          const meta = metaById.get(g.id);
-          const u = meta?.u;
-          const validCreator = u ? extractValidCreator(u, ...(meta?.groupedMods || [u])) : "";
-          return {
-            id: g.id,
-            name: g.name,
-            author: validCreator ? formatCleanModTitle(validCreator) : undefined,
-            url: g.url,
-            hash: u?.hash || undefined,
-            version: u?.newVersion ? String(u.newVersion).replace(/^v\.?/i, "") : undefined,
-            icon: u ? getModIcon(u, activeGameSchema, t) : undefined,
-            moduleCount:
-              meta?.groupedMods && meta.groupedMods.length > 1
-                ? meta.groupedMods.length
-                : undefined,
-            status: "pending" as const,
-          };
-        });
-        mStore.startGuidedBrowserQueue(guided);
+      const fallbackById = new Map(
+        directBatchItems.map((it) => [it.id, it._guidedFallback])
+      );
+      const gatedFromDirect = (report?.gated_browser_items || []).map((g) => {
+        const fb = fallbackById.get(g.id);
+        return fb ? { ...fb, url: g.url || fb.url } : {
+          id: g.id,
+          name: g.name,
+          url: g.url,
+          isUpdate: true,
+          status: "pending" as const,
+        };
+      });
+
+      const combinedGuided = [...gatedFromDirect, ...browserGuidedItems];
+      if (combinedGuided.length > 0) {
+        mStore.startGuidedBrowserQueue(combinedGuided);
         mStore.setIsSideBrowserOpen(true);
         onClose?.();
       }
@@ -863,27 +969,20 @@ export function UpdatesSidePanel({
       iconColorClass="text-[var(--accent)]"
       widthClass="w-[90vw] md:w-[760px]"
       headerActions={
-        filteredUpdates.length > 0 ? (
+        filteredUpdates.length > 0 && isDesktop() ? (
           <PanelHeaderGroup>
-            {isDesktop() && (
-              <PanelHeaderButton
-                icon={isUpdatingAll ? t("icon_progress_activity", "progress_activity") : t("icon_download_for_offline", "download_for_offline")}
-                tooltip={t("btn_update_all", "Update All ({0})").replace(
-                  "{0}",
-                  String(filteredUpdates.length)
-                )}
-                variant="success"
-                onClick={() => void handleUpdateAllDirect()}
-              />
-            )}
             <PanelHeaderButton
-              icon={t("icon_playlist_play", "playlist_play")}
-              tooltip={t(
-                "guided_queue_start_btn",
-                "Guided Batch Update ({0})"
-              ).replace("{0}", String(filteredUpdates.length))}
+              icon={
+                isUpdatingAll
+                  ? t("icon_progress_activity", "progress_activity")
+                  : t("icon_system_update_alt", "system_update_alt")
+              }
+              tooltip={t("btn_update_all", "Update All ({0})").replace(
+                "{0}",
+                String(filteredUpdates.length)
+              )}
               variant="accent"
-              onClick={handleStartGuidedUpdateQueue}
+              onClick={() => void handleSmartUpdateAll()}
             />
           </PanelHeaderGroup>
         ) : undefined
@@ -893,12 +992,15 @@ export function UpdatesSidePanel({
         <SidePanelHeroCard
           icon={t("icon_update", "update")}
           overline={t("updates_modal_title", "Updates")}
-          title={t("updates_summary_desc", "New versions are available for the following {mods} in your active profile.")}
-          description={
+          title={
             groupedUpdates.length > 0
               ? t("updates_det", "{Mod} Updates Detected")
               : t("no_updates", "All Mods Up to Date")
           }
+          description={t(
+            "updates_smart_flow_desc",
+            "Direct releases install automatically; creator-hosted pages open in a guided queue that auto-imports each download."
+          )}
           badge={`${groupedUpdates.length} ${t("term_mods", "Items")}`}
           badgeIcon={t("icon_update", "update")}
           variant={groupedUpdates.length > 0 ? "accent" : "success"}
@@ -919,47 +1021,54 @@ export function UpdatesSidePanel({
               />
             </div>
             {updateProgress && (
-              <div className="flex flex-col gap-1.5 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
-                  <span className="truncate">{updateProgress.currentName || t("loading", "Loading...")}</span>
-                  <span>
-                    {updateProgress.completed} / {updateProgress.total}
+              <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[var(--accent)]">
+                      <span className="material-symbols-outlined !text-[16px] animate-spin">
+                        {t("icon_progress_activity", "progress_activity")}
+                      </span>
+                    </span>
+                    <span className="text-xs font-bold text-[var(--text)] truncate">
+                      {updateProgress.currentName || t("loading", "Loading...")}
+                    </span>
+                  </div>
+                  <span className={`${VAULT_CHIP_CLASS} font-mono shrink-0`}>
+                    <span>
+                      {updateProgress.completed} / {updateProgress.total}
+                    </span>
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text)_12%,transparent)] overflow-hidden">
+                <div className="w-full h-2 rounded-full p-[1.5px] bg-[color-mix(in_srgb,var(--text)_8%,transparent)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] overflow-hidden">
                   <div
-                    className="h-full bg-[var(--accent)] transition-all duration-200"
+                    className="h-full rounded-full bg-gradient-to-r from-[color-mix(in_srgb,var(--accent)_65%,transparent)] to-[var(--accent)] transition-all duration-300"
                     style={{
-                      width: `${Math.round(
-                        (updateProgress.completed / Math.max(1, updateProgress.total)) * 100
+                      width: `${Math.max(
+                        6,
+                        Math.round(
+                          (updateProgress.completed / Math.max(1, updateProgress.total)) * 100
+                        )
                       )}%`,
                     }}
                   />
                 </div>
               </div>
             )}
-            {filteredUpdates.length > 0 && (
-              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto w-full pt-1">
-                {isDesktop() && (
-                  <ActionButton
-                    variant="success"
-                    disabled={isUpdatingAll}
-                    icon={isUpdatingAll ? t("icon_progress_activity", "progress_activity") : t("icon_download_for_offline", "download_for_offline")}
-                    label={t("btn_update_all", "Update All ({0})").replace(
-                      "{0}",
-                      String(filteredUpdates.length)
-                    )}
-                    onClick={() => void handleUpdateAllDirect()}
-                  />
-                )}
+            {filteredUpdates.length > 0 && isDesktop() && (
+              <div className="flex items-center justify-end ml-auto w-full pt-1">
                 <ActionButton
                   variant="accent"
-                  icon={t("icon_playlist_play", "playlist_play")}
-                  label={t(
-                    "guided_queue_start_btn",
-                    "Guided Batch Update ({0})"
-                  ).replace("{0}", String(filteredUpdates.length))}
-                  onClick={handleStartGuidedUpdateQueue}
+                  disabled={isUpdatingAll}
+                  icon={
+                    isUpdatingAll
+                      ? t("icon_progress_activity", "progress_activity")
+                      : t("icon_system_update_alt", "system_update_alt")
+                  }
+                  label={t("btn_update_all", "Update All ({0})").replace(
+                    "{0}",
+                    String(filteredUpdates.length)
+                  )}
+                  onClick={() => void handleSmartUpdateAll()}
                 />
               </div>
             )}

@@ -67,7 +67,7 @@ export function LandingDownloadSection({
             title={t('no_results', 'No matching items found.')}
           />
         ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+        <div className="sa-card-grid w-full">
           {!isDesktop() && showWebCards && (
             <>
               <div className="flex flex-col group cursor-pointer">

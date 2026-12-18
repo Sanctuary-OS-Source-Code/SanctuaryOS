@@ -2,7 +2,7 @@ import nspell from 'nspell';
 
 const CUSTOM_DICT_STORAGE_KEY = 'sanctuary_custom_spell_dict_v1';
 
-class SpellChecker {
+export class SpellChecker {
     private spell: any = null;
     public initialized = false;
     private initializationPromise: Promise<void> | null = null;
@@ -10,27 +10,8 @@ class SpellChecker {
 
     constructor() {
         this.loadCustomWords();
-        const isAutomatedTestEnv =
-            typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.VITEST);
-        const hasHttpOrigin =
-            typeof window !== 'undefined' &&
-            typeof window.location?.origin === 'string' &&
-            /^https?:\/\//i.test(window.location.origin) &&
-            window.location.hostname !== 'localhost';
-        if (
-            typeof window !== 'undefined' &&
-            typeof fetch === 'function' &&
-            !isAutomatedTestEnv &&
-            (hasHttpOrigin || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined' || window.location?.port !== '')
-        ) {
-            const schedule =
-                typeof (window as any).requestIdleCallback === 'function'
-                    ? (cb: () => void) => (window as any).requestIdleCallback(cb, { timeout: 1500 })
-                    : (cb: () => void) => window.setTimeout(cb, 400);
-            schedule(() => {
-                this.initialize().catch(() => {});
-            });
-        }
+        // Lazy-initialized on first context-menu spellcheck request so boot and initial typing
+        // never block the main thread downloading or compiling the Hunspell dictionary.
     }
 
     private loadCustomWords() {

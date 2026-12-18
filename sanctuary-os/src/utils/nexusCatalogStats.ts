@@ -1,8 +1,8 @@
 import { toHighlanderSlotSlug, formatHighlanderSlotLabel } from "../shared";
 import { auditBlueprintsTier0Compliance } from "../side-panels/NexusSidePanels";
 
-export const NEXUS_CACHE_SCHEMA_REV = 6;
-export const NEXUS_CACHE_TTL_MS = 1000 * 60 * 15;
+export const NEXUS_CACHE_SCHEMA_REV = 9;
+export const NEXUS_CACHE_TTL_MS = 1000 * 60 * 30;
 
 export const NEXUS_ELIGIBLE_MOD_STATUSES = [
   "stable",
@@ -18,6 +18,7 @@ export interface NexusCatalogSummary {
   lexicons: number;
   chameleons: number;
   templates: number;
+  creationKits: number;
   total: number;
 }
 
@@ -586,34 +587,252 @@ async function fetchAllOrderedRows(
   return rows;
 }
 
-/**
- * Fetches accurate Tier 0 grouped Nexus catalog counts shared 1:1 between CommandCenter and Nexus.
- */
-export async function fetchNexusTier0CatalogSummary(
-  supabaseClient: any,
-  options: { forceRefresh?: boolean } = {}
-): Promise<NexusCatalogSummary> {
-  const nexusCache =
-    typeof window !== "undefined"
-      ? (window as any).__sanctuaryCache?.nexus
-      : null;
+function getNexusSummaryStorageKey(explicitWorkspaceId?: string | null): string {
+  try {
+    const rawWs = String(
+      explicitWorkspaceId ||
+        (typeof localStorage !== "undefined"
+          ? localStorage.getItem("sanctuary_last_active_workspace") ||
+            localStorage.getItem("sanctuary_active_workspace")
+          : "") ||
+        "default"
+    )
+      .trim()
+      .toLowerCase();
+    return `sanctuary_nexus_summary_v${NEXUS_CACHE_SCHEMA_REV}_${rawWs || "default"}`;
+  } catch {
+    return `sanctuary_nexus_summary_v${NEXUS_CACHE_SCHEMA_REV}_default`;
+  }
+}
+
+function getNexusRecentFeedStorageKey(explicitWorkspaceId?: string | null): string {
+  try {
+    const rawWs = String(
+      explicitWorkspaceId ||
+        (typeof localStorage !== "undefined"
+          ? localStorage.getItem("sanctuary_last_active_workspace") ||
+            localStorage.getItem("sanctuary_active_workspace")
+          : "") ||
+        "default"
+    )
+      .trim()
+      .toLowerCase();
+    return `sanctuary_nexus_recent_v${NEXUS_CACHE_SCHEMA_REV}_${rawWs || "default"}`;
+  } catch {
+    return `sanctuary_nexus_recent_v${NEXUS_CACHE_SCHEMA_REV}_default`;
+  }
+}
+
+export function persistNexusRecentFeed(
+  feed: any[],
+  explicitWorkspaceId?: string | null
+): void {
+  if (!Array.isArray(feed) || feed.length === 0 || typeof localStorage === "undefined") {
+    return;
+  }
+  try {
+    const slimFeed = feed.slice(0, 20).map((item: any) => {
+      if (!item || typeof item !== "object") return item;
+      const copy: any = { ...item };
+      delete copy.folder_structure;
+      if (typeof copy.image_url === "string" && copy.image_url.startsWith("data:") && copy.image_url.length > 4096) {
+        delete copy.image_url;
+      }
+      if (copy.json_data && typeof copy.json_data === "object") {
+        if (copy.feed_type === "chameleon" || copy.asset_type === "chameleon") {
+          const jd = copy.json_data;
+          copy.json_data = {
+            bg: jd.bg,
+            bgGradient: jd.bgGradient,
+            sidebar: jd.sidebar,
+            panelTint: jd.panelTint,
+            accent: jd.accent,
+            text: jd.text,
+            subtext: jd.subtext,
+            radius: jd.radius,
+            glassOpacity: jd.glassOpacity,
+            themeMode: jd.themeMode,
+            previewImage:
+              typeof jd.previewImage === "string" && !jd.previewImage.startsWith("data:")
+                ? jd.previewImage
+                : undefined,
+          };
+        } else {
+          delete copy.json_data;
+        }
+      } else if (typeof copy.json_data === "string" && copy.json_data.length > 2048) {
+        delete copy.json_data;
+      }
+      return copy;
+    });
+    localStorage.setItem(
+      getNexusRecentFeedStorageKey(explicitWorkspaceId),
+      JSON.stringify({ ts: Date.now(), feed: slimFeed })
+    );
+  } catch {}
+}
+
+export function readPersistedNexusRecentFeed(
+  explicitWorkspaceId?: string | null,
+  allowStale = true
+): any[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(getNexusRecentFeedStorageKey(explicitWorkspaceId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.ts === "number" &&
+      (allowStale || Date.now() - parsed.ts < NEXUS_CACHE_TTL_MS) &&
+      Array.isArray(parsed.feed)
+    ) {
+      return parsed.feed.filter(
+        (item: any) => item && item.is_public !== false && item.has_pending_flag !== true
+      );
+    }
+  } catch {}
+  return [];
+}
+
+export function readPersistedNexusCatalogSummary(
+  explicitWorkspaceId?: string | null,
+  allowStale = false
+): NexusCatalogSummary | null {
+  const key = getNexusSummaryStorageKey(explicitWorkspaceId);
+  const storages: Storage[] = [];
+  if (typeof localStorage !== "undefined") storages.push(localStorage);
+  if (typeof sessionStorage !== "undefined") storages.push(sessionStorage);
+
+  for (const st of storages) {
+    try {
+      const raw = st.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.ts === "number" &&
+        (allowStale || Date.now() - parsed.ts < NEXUS_CACHE_TTL_MS) &&
+        parsed.summary &&
+        typeof parsed.summary.total === "number" &&
+        parsed.summary.total > 0
+      ) {
+        return parsed.summary as NexusCatalogSummary;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+export function resolveCachedNexusCatalogSummary(
+  nexusCache: any,
+  nowMs: number
+): NexusCatalogSummary | null {
+  if (!nexusCache || nexusCache.schemaRev !== NEXUS_CACHE_SCHEMA_REV) {
+    return null;
+  }
+
+  // 1. Prefer full hydrated Nexus catalog arrays if fresh
   if (
-    !options.forceRefresh &&
-    nexusCache &&
-    nexusCache.schemaRev === NEXUS_CACHE_SCHEMA_REV &&
-    nexusCache.homeStats &&
     Array.isArray(nexusCache.nexusItems) &&
     Array.isArray(nexusCache.assetResultsMap?.BLUEPRINTS) &&
     nexusCache.lastNexusFetch > 0 &&
-    performance.now() - nexusCache.lastNexusFetch < NEXUS_CACHE_TTL_MS
+    nowMs - nexusCache.lastNexusFetch < NEXUS_CACHE_TTL_MS
   ) {
     const artifacts = nexusCache.nexusItems.length;
     const blueprints = nexusCache.assetResultsMap.BLUEPRINTS.length;
     const lexicons = (nexusCache.assetResultsMap.LEXICONS || []).length;
     const chameleons = (nexusCache.assetResultsMap.CHAMELEONS || []).length;
     const templates = (nexusCache.assetResultsMap.TEMPLATES || []).length;
-    const total = artifacts + blueprints + lexicons + chameleons + templates;
-    return { artifacts, blueprints, lexicons, chameleons, templates, total };
+    const creationKits = (nexusCache.assetResultsMap.CREATION_KITS || []).length;
+    return {
+      artifacts,
+      blueprints,
+      lexicons,
+      chameleons,
+      templates,
+      creationKits,
+      total:
+        artifacts + blueprints + lexicons + chameleons + templates + creationKits,
+    };
+  }
+
+  // 2. Reuse homeStats summary cached by fetchNexusTier0CatalogSummary itself!
+  if (
+    nexusCache.homeStats &&
+    typeof nexusCache.homeStats.artifacts === "number" &&
+    typeof nexusCache.lastSummaryFetch === "number" &&
+    nexusCache.lastSummaryFetch > 0 &&
+    nowMs - nexusCache.lastSummaryFetch < NEXUS_CACHE_TTL_MS
+  ) {
+    const hs = nexusCache.homeStats;
+    const artifacts = hs.artifacts || 0;
+    const blueprints = hs.blueprints || 0;
+    const lexicons = hs.lexicons || 0;
+    const chameleons = hs.chameleons || 0;
+    const templates = hs.templates || 0;
+    const creationKits = hs.creationKits || 0;
+    return {
+      artifacts,
+      blueprints,
+      lexicons,
+      chameleons,
+      templates,
+      creationKits,
+      total:
+        artifacts + blueprints + lexicons + chameleons + templates + creationKits,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Fetches accurate Tier 0 grouped Nexus catalog counts shared 1:1 between CommandCenter and Nexus.
+ */
+export async function fetchNexusTier0CatalogSummary(
+  supabaseClient: any,
+  options: { forceRefresh?: boolean; workspaceId?: string | null } = {}
+): Promise<NexusCatalogSummary> {
+  const nexusCache =
+    typeof window !== "undefined"
+      ? (window as any).__sanctuaryCache?.nexus
+      : null;
+
+  if (!options.forceRefresh) {
+    const memCached = resolveCachedNexusCatalogSummary(
+      nexusCache,
+      performance.now()
+    );
+    if (memCached && memCached.total > 0) {
+      return memCached;
+    }
+
+    const persistedSummary = readPersistedNexusCatalogSummary(
+      options.workspaceId,
+      false
+    );
+    if (persistedSummary) {
+      if (typeof window !== "undefined") {
+        if (!(window as any).__sanctuaryCache)
+          (window as any).__sanctuaryCache = {};
+        if (!(window as any).__sanctuaryCache.nexus)
+          (window as any).__sanctuaryCache.nexus = {};
+        (window as any).__sanctuaryCache.nexus.schemaRev =
+          NEXUS_CACHE_SCHEMA_REV;
+        (window as any).__sanctuaryCache.nexus.homeStats = {
+          artifacts: persistedSummary.artifacts,
+          blueprints: persistedSummary.blueprints,
+          lexicons: persistedSummary.lexicons,
+          chameleons: persistedSummary.chameleons,
+          templates: persistedSummary.templates,
+          creationKits: persistedSummary.creationKits,
+        };
+        (window as any).__sanctuaryCache.nexus.lastSummaryFetch =
+          performance.now();
+      }
+      return persistedSummary;
+    }
   }
 
   if (options.forceRefresh) {
@@ -651,32 +870,35 @@ export async function fetchNexusTier0CatalogSummary(
             .select("id, parent_id, child_id, relationship_type", opts)
             .in("relationship_type", RELATION_TYPES),
         "id"
-      ),
+      ).catch(() => []),
       fetchAllOrderedRows(
         (opts) =>
           supabaseClient
             .from("collections")
             .select("id, name, created_at, compliance_tier, has_pending_flag", opts),
         "id"
-      ),
+      ).catch(() => []),
       fetchAllOrderedRows(
         (opts) =>
           supabaseClient
             .from("collection_members")
             .select("id, set_id, mod_id", opts),
         "id"
-      ),
+      ).catch(() => []),
       fetchAllOrderedRows(
         (opts) =>
           supabaseClient
             .from("blueprints")
-            .select("*", opts)
+            .select(
+              "id, artifacts, is_public, is_market_listed, compliance_tier, has_pending_flag",
+              opts
+            )
             .eq("is_public", true)
             .eq("is_market_listed", true)
             .eq("compliance_tier", 0)
             .eq("has_pending_flag", false),
         "id"
-      ),
+      ).catch(() => []),
       fetchAllOrderedRows(
         (opts) =>
           supabaseClient
@@ -685,7 +907,7 @@ export async function fetchNexusTier0CatalogSummary(
             .eq("has_pending_flag", false)
             .or("is_public.eq.true,is_public.is.null"),
         "id"
-      ),
+      ).catch(() => []),
     ]);
 
     const currentCache =
@@ -719,18 +941,63 @@ export async function fetchNexusTier0CatalogSummary(
 
     let blueprints = eligibleBps.length;
     if (eligibleBps.length > 0) {
-      try {
-        const auditMap = await auditBlueprintsTier0Compliance(
-          supabaseClient,
-          eligibleBps,
-          { autoFlagInDb: false }
-        );
-        blueprints = eligibleBps.filter((b: any) => {
-          const audit = auditMap.get(b.id);
-          return !audit || audit.isCompliant;
-        }).length;
-      } catch {
-        blueprints = eligibleBps.length;
+      const eligibleTier0DnaHashes = new Set<string>();
+      for (const m of allMods || []) {
+        if (!isNexusTier0EligibleMod(m)) continue;
+        if (Array.isArray(m?.mod_versions)) {
+          for (const mv of m.mod_versions) {
+            const h = String(mv?.dna_hash || "").trim();
+            if (h) eligibleTier0DnaHashes.add(h);
+          }
+        }
+      }
+
+      const bpsNeedingRemoteAudit: any[] = [];
+      let fastVerifiedCount = 0;
+      for (const bp of eligibleBps) {
+        const rawArts = Array.isArray(bp?.artifacts) ? bp.artifacts : [];
+        let needsRemote = false;
+        for (const art of rawArts) {
+          const rawName =
+            typeof art === "string" ? art : String(art?.name || art?.path || "");
+          if (
+            !rawName ||
+            rawName.startsWith("FOLDER_") ||
+            rawName.startsWith("SET_") ||
+            rawName.startsWith("LOCAL_SET_")
+          ) {
+            continue;
+          }
+          const h = typeof art === "object" && art?.hash ? String(art.hash).trim() : "";
+          if (!h || !eligibleTier0DnaHashes.has(h)) {
+            needsRemote = true;
+            break;
+          }
+        }
+        if (needsRemote) {
+          bpsNeedingRemoteAudit.push(bp);
+        } else {
+          fastVerifiedCount += 1;
+        }
+      }
+
+      if (bpsNeedingRemoteAudit.length === 0) {
+        blueprints = fastVerifiedCount;
+      } else {
+        try {
+          const auditMap = await auditBlueprintsTier0Compliance(
+            supabaseClient,
+            bpsNeedingRemoteAudit,
+            { autoFlagInDb: false }
+          );
+          const auditedCompliantCount = bpsNeedingRemoteAudit.filter((b: any) => {
+            const audit = auditMap.get(b.id);
+            return !audit || audit.isCompliant;
+          }).length;
+          blueprints = fastVerifiedCount + auditedCompliantCount;
+        } catch {
+          blueprints = eligibleBps.length;
+        }
       }
     }
 
@@ -746,6 +1013,9 @@ export async function fetchNexusTier0CatalogSummary(
     const templates = publicAssets.filter(
       (a: any) => a.asset_type === "workbench_template"
     ).length;
+    const creationKits = publicAssets.filter(
+      (a: any) => a.asset_type === "creation_kit"
+    ).length;
 
     const summary: NexusCatalogSummary = {
       artifacts,
@@ -753,22 +1023,48 @@ export async function fetchNexusTier0CatalogSummary(
       lexicons,
       chameleons,
       templates,
-      total: artifacts + blueprints + lexicons + chameleons + templates,
+      creationKits,
+      total:
+        artifacts +
+        blueprints +
+        lexicons +
+        chameleons +
+        templates +
+        creationKits,
     };
 
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && summary.total > 0) {
       if (!(window as any).__sanctuaryCache)
         (window as any).__sanctuaryCache = {};
       if (!(window as any).__sanctuaryCache.nexus)
         (window as any).__sanctuaryCache.nexus = {};
       (window as any).__sanctuaryCache.nexus.schemaRev = NEXUS_CACHE_SCHEMA_REV;
+      (window as any).__sanctuaryCache.nexus.lastSummaryFetch = performance.now();
       (window as any).__sanctuaryCache.nexus.homeStats = {
         artifacts: summary.artifacts,
         blueprints: summary.blueprints,
         lexicons: summary.lexicons,
         chameleons: summary.chameleons,
         templates: summary.templates,
+        creationKits: summary.creationKits,
       };
+      const storageKey = getNexusSummaryStorageKey(options.workspaceId);
+      const serializedSummary = JSON.stringify({ ts: Date.now(), summary });
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.setItem(storageKey, serializedSummary);
+        } catch {}
+      }
+      if (typeof sessionStorage !== "undefined") {
+        try {
+          sessionStorage.setItem(storageKey, serializedSummary);
+        } catch {}
+      }
+      try {
+        window.dispatchEvent(
+          new CustomEvent("sanctuary-nexus-summary-ready", { detail: summary })
+        );
+      } catch {}
     }
 
     return summary;

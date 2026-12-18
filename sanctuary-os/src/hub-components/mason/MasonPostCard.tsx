@@ -15,8 +15,8 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
   const knownSpokeNames = useKnownHubSpokeNames();
 
   const parsePostContent = (p: any) => {
-    let content = p.content || p.message || '';
-    let description = p.description || '';
+    let content = String(p.content || p.message || '').replace(/<!--[\s\S]*?-->/g, '').trim();
+    let description = String(p.description || '').replace(/<!--[\s\S]*?-->/g, '').trim();
     let imageUrl = p.image_url || '';
     let parsedAudience = p.target_audience || '';
     const imgMatch = content.match(/\[IMG:(.*?)\]/);
@@ -245,7 +245,6 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
       bannerTopRightLabel={formattedDate}
       image={showImage ? imageUrl : undefined}
       icon={!showImage ? (isAlert ? t("icon_warning", "warning") : t("icon_cell_tower", "cell_tower")) : undefined}
-      statusColor={isAlert ? 'border-[color-mix(in_srgb,var(--danger)_30%,transparent)] shadow-[0_0_20px_rgba(239,68,68,0.1)]' : undefined}
       footer={footer}
       actions={actions}
       imageOverlay={imageOverlay}

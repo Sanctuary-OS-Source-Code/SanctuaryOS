@@ -1,32 +1,32 @@
 # Verified Mason Onboarding (`18+` Zero-ID) & Spoke Succession SOP
 
-**Effective Date:** December 9, 2026 | **Document ID:** `SOP-GOV-03 (V1.1)`
+**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-03 (V1.3)`
 
 ---
 
 ## 1. Zero-ID `18+` Verified Mason Onboarding (`Tier 2`)
 
-Sanctuary OS grants **Open Mason Workshop** creator tools (Sandbox, IDE, 3-Tile Studio, Theme Forge, Edge Direct Push) to every Citizen out of the box. Upgrading to **Tier `2` — Verified Mason** unlocks verified public showcase pages, direct Nexus submission fast-lanes, Comm-Link broadcasts, and `0%`-cut Supporter Bridges **without invasive identity harvesting**.
+Sanctuary OS grants **Open Mason Workshop** creator tools (Mod Creation Studio, Community Creation Kits, Virtual Archive Cloner, Spreadsheet/Texture/3D Studios, Theme Forge, Edge Direct Push) to every Citizen out of the box. Upgrading to **Tier `2` — Verified Mason** (`public.mason_applications`) unlocks verified public showcase pages, direct Nexus submission fast-lanes (including Creation Kits and Config Templates), FIDO2-attested Ed25519 Mod Lineage keys (`public.mason_signing_keys`), Comm-Link broadcasts, and `0%`-cut Supporter Bridges **without invasive identity harvesting**.
 
 ### Privacy-First Eligibility & Vetting Steps
 1. **Zero Government ID Collection:** Sanctuary OS **never collects, stores, or transmits passports, driver's licenses, selfies, or KYC documents**.
 2. **Cryptographic `18+` Attestation:** During Verified Mason application, the applicant executes an explicit signed declaration confirming they are at least **18 years of age** (or age of majority in their jurisdiction) and legally competent to publish mods and link independent third-party supporter accounts under [Terms of Service](../Terms%20of%20Service.md).
 3. **Mandatory Hardware-Backed Security (`Zero-Knowledge Seal`):** Applicant binds at least one **WebAuthn FIDO2 Passkey** (Windows Hello, Apple Touch ID, or YubiKey) or **TOTP authenticator** inside the Security Vault drawer before elevated tokens activate.
-4. **Portfolio & Original Authorship Check:** Spoke **Architect** / **Oversight** officers verify at least **two original public or Scout-verified artifacts**, matching creator URLs / `.sanctuary.manifest.sig` Ed25519 keys where applicable, and zero unresolved Tier `5` DMCA strikes, Tier `6` TAKE IT DOWN violations, Tier `7` REPORT Act violations, or Tier `8` Malware incidents.
+4. **Cryptographic Ownership Proof (`public.mason_applications`):** Applicant completes one of three Zero-PII ownership proof channels (`snc_vfy_...` deterministic challenge via Static Edge Manifest / GitHub / Domain HTTPS probe, Public Creator Bio challenge, or SHA-256 Sandbox Artifact DNA binding for brand-new handles), reviewed in 1 click by Spoke **Oversight** / **Wayfinder** officers (`MasonApplicationReviewSidePanel`), with zero unresolved Tier `5` DMCA strikes, Tier `6` TAKE IT DOWN violations, Tier `7` REPORT Act violations, or Tier `8` Malware incidents. Spoke staff clearances (`Architect` & `Oversight`) use the parallel Zero-PII `public.spoke_staff_applications` pipeline with domain-scoped `role_scopes`.
 
 ### `0%`-Cut Creator Economics & Signing Best Practices
 - **Non-Custodial Supporter Links:** Masons connect external Patreon, Ko-fi, GitHub Sponsors, or Stripe/BuyMeACoffee links with **0% Sanctuary cut** (zero payment routing through Keepers Core).
-- **Ed25519 Manifest Signing:** Verified Masons are encouraged to sign release manifests (`sanctuary-manifest.sig`) inside **Mason Studio -> Release Channels** (`Stable` / `Beta` / `Alpha`) so Citizen rigs pin authentic creator keys (TOFU verification).
+- **FIDO2-Attested Ed25519 Mod Lineage (`mason_signing_keys`):** Verified Masons enroll FIDO2-attested Ed25519 rig signing keys (`SANCTUARY-KEY-ATTEST-V1`) inside the 5-Stage Guided Release Studio, sealing immutable `mods.lineage_root_pubkey` & `.sanctuary.provenance.json` release chains across `.sanctuary.manifest.json` and `.sanctuary.catalog.json` feeds.
 
 ---
 
-## 2. Partner Spoke Readiness Checklist
+## 2. 5-Stage Bilateral Partner Spoke Readiness Checklist
 
-Before Keepers Core approves a new community **Partner Spoke** (`sanctuary_games`) application:
-1. **Database Validation (`schema.sql`):** Community supplies a dedicated Supabase project with all **`62` tables**, RLS policies, `schema_migrations`, and minted `spk_gw_*` token passing the `game-gateway` handshake.
-2. **Master Game Schema & Pre-Launch Validation Channels:** Active `sanctuary_schemas` definition (selected from the **27 engine presets** or bespoke JSON) validated cleanly against Keepers Core `default.json` plus populated `public.taxonomy` categories—supporting separated `schema_slot` (`live` Stable vs. role-gated `test` Beta) validation and 4-stage `launch_stage` onboarding (`keepers_only` -> `staff_testing` via `spoke_onboarding_staff` -> `live` public directory).
-3. **Governance Coverage & Scoped Staff Clearances:** Named Founding **Wayfinder (`Tier 5`)** with FIDO2 passkey bound, clear moderation readiness (`Tier 3–4` coverage plan with optional domain-scoped `profiles.role_scopes` and multi-specialist ticket routing), `48h` Tier `5` DMCA & Tier `6` TAKE IT DOWN SLA acceptance (tracked via `spoke_compliance_infractions`), and `0%` platform-fee non-custodial donation alignment.
-4. **Covenant Acceptance:** Founding Wayfinder signs both the [Compliance Protocol](../Compliance%20Protocol.md) and [Partners Agreement](../Partners%20Agreement.md).
+Before Keepers Core promotes a new community **Partner Spoke** (`sanctuary_games`) to the live directory:
+1. **Stage 1 — Live Database & RLS Validation (`schema.sql` `v15`+):** Community runs `schema.sql` (`64` tables: `61` `public` + `3` `sanctuary_internal`) and passes `public.validate_spoke_application_readiness()`—probed live by `game-gateway` strictly via the applying Spoke's public `Publishable / Anon Key` across all 64 tables, evolutionary Zero-PII columns, and `223` non-permissive RLS policies.
+2. **Stage 2 — External `{Citizen}` Test & Dossier Review:** Keepers Core mounts the applying Spoke in user-only mode (**`Connect as {Citizen} (User Mode)`**, zero elevated permissions) to verify external browsing before approving Stage 3 Direct Connect.
+3. **Stage 3 & Stage 4 — Split-Custody Direct Connect & Pre-Launch Workspace Setup:** Founding **Wayfinder (`Tier 5`)** with FIDO2 passkey bound seals their one-time `spk_gw_*` token directly into the Split-Custody Vault (`PartnerDirectConnectSidePanel`), configures the active `sanctuary_schemas` definition (`live` Stable vs. `test` Beta `schema_slot`) and `public.taxonomy` categories, staffs `Tier 3–4` moderation coverage (`48h` Tier `5` DMCA & Tier `6` TAKE IT DOWN SLA acceptance), and signs off Stage 4 Pre-Launch Readiness.
+4. **Stage 5 — Public Hub Launch & Sovereign Read-Only Keeper Audits:** Founding Wayfinder signs both the [Compliance Protocol](../Compliance%20Protocol.md) and [Partners Agreement](../Partners%20Agreement.md). Once live, Wayfinders hold 1-click `repair_spoke_database_health()` control while Keepers Core audits remain strictly read-only (`Warning -> Strike -> Cut the Cord`).
 
 ---
 

@@ -21,6 +21,13 @@ interface SpokeDatabaseHealthCardProps {
   supabaseAnonKey?: string;
   spokeGatewayToken?: string;
   autoRunOnMount?: boolean;
+  /** "keeper" enforces read-only auditing (zero DB patch/repair controls) and escalates via Warning -> Infraction. */
+  viewerMode?: "wayfinder" | "keeper";
+  onIssueGovernanceAction?: (prefill: {
+    severity: "warning" | "strike";
+    title: string;
+    reason: string;
+  }) => void;
   onHealthResult?: (health: SpokeHealthSnapshot) => void;
 }
 
@@ -30,6 +37,8 @@ export function SpokeDatabaseHealthCard({
   supabaseAnonKey,
   spokeGatewayToken,
   autoRunOnMount = true,
+  viewerMode = "wayfinder",
+  onIssueGovernanceAction,
   onHealthResult,
 }: SpokeDatabaseHealthCardProps) {
   const { t } = useLexicon();
@@ -40,38 +49,89 @@ export function SpokeDatabaseHealthCard({
   const [repairing, setRepairing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastRepairs, setLastRepairs] = useState<string[]>([]);
+  const [lastVerifiedBanner, setLastVerifiedBanner] = useState<string | null>(null);
 
+  const isKeeperReadOnly = viewerMode === "keeper";
   const canProbe = Boolean(gameId || (supabaseUrl && (supabaseAnonKey || spokeGatewayToken)));
 
-  const handleInspect = useCallback(async () => {
-    if (!canProbe) return;
-    setInspecting(true);
-    setErrorMsg(null);
-    try {
-      const snap = await inspectSpokeDatabaseHealth({
-        gameId,
-        supabaseUrl,
-        supabaseAnonKey,
-        spokeGatewayToken,
-      });
-      setHealth(snap);
-      onHealthResult?.(snap);
-    } catch (err: any) {
-      setErrorMsg(
-        err?.message ||
-          t("spoke_health_probe_failed", "Unable to query Spoke database health.")
-      );
-    } finally {
-      setInspecting(false);
-    }
-  }, [canProbe, gameId, supabaseUrl, supabaseAnonKey, spokeGatewayToken, onHealthResult, t]);
+  const handleInspect = useCallback(
+    async (isManualClick = false) => {
+      if (!canProbe) {
+        if (isManualClick) {
+          pushStatus(
+            t(
+              "spoke_val_missing_coords",
+              "Spoke Supabase URL & Publishable/Anon Key are required."
+            ),
+            "warning"
+          );
+        }
+        return;
+      }
+      setInspecting(true);
+      setErrorMsg(null);
+      try {
+        const snap = await inspectSpokeDatabaseHealth({
+          gameId,
+          supabaseUrl,
+          supabaseAnonKey,
+          spokeGatewayToken,
+        });
+        setHealth(snap);
+        onHealthResult?.(snap);
+        if (isManualClick) {
+          const issuesFound = countSpokeHealthIssues(snap);
+          const timeStr = new Date().toLocaleTimeString();
+          if (snap.is_healthy) {
+            const okSummary = `${t(
+              "spoke_health_verified_toast",
+              "Spoke database verified healthy"
+            )} (v${snap.schema_version} • ${snap.present_public_tables} ${t(
+              "tables_short",
+              "tables"
+            )} • ${snap.latency_ms} ms)`;
+            setLastVerifiedBanner(`${okSummary} • ${timeStr}`);
+            pushStatus(okSummary, "success");
+          } else {
+            const warnSummary = `${issuesFound} ${t(
+              "spoke_health_issues_detected_toast",
+              "schema or RLS drift item(s) detected on Spoke database."
+            )}`;
+            setLastVerifiedBanner(`${warnSummary} • ${timeStr}`);
+            pushStatus(warnSummary, "warning");
+          }
+        }
+      } catch (err: any) {
+        const msg =
+          err?.message ||
+          t("spoke_health_probe_failed", "Unable to query Spoke database health.");
+        setErrorMsg(msg);
+        if (isManualClick) {
+          pushStatus(msg, "error");
+        }
+      } finally {
+        setInspecting(false);
+      }
+    },
+    [
+      canProbe,
+      gameId,
+      supabaseUrl,
+      supabaseAnonKey,
+      spokeGatewayToken,
+      onHealthResult,
+      pushStatus,
+      t,
+    ]
+  );
 
   useEffect(() => {
     setHealth(null);
     setErrorMsg(null);
     setLastRepairs([]);
-    if (autoRunOnMount && gameId && supabaseUrl) {
-      void handleInspect();
+    setLastVerifiedBanner(null);
+    if (autoRunOnMount && gameId && supabaseUrl && /^https:\/\//i.test(supabaseUrl)) {
+      void handleInspect(false);
     }
   }, [gameId]);
 
@@ -308,7 +368,24 @@ export function SpokeDatabaseHealthCard({
               </div>
             )}
 
-            {lastRepairs.length > 0 && (
+            {lastVerifiedBanner && (
+              <div
+                className={`px-3 py-2 rounded-xl glass-surface border flex items-center gap-2 text-[11px] font-bold ${
+                  health.is_healthy
+                    ? "border-[color-mix(in_srgb,var(--success)_28%,transparent)] text-[var(--success)]"
+                    : "border-[color-mix(in_srgb,var(--warning)_28%,transparent)] text-[var(--warning)]"
+                }`}
+              >
+                <span className="material-symbols-outlined !text-[15px] shrink-0">
+                  {health.is_healthy
+                    ? t("icon_verified", "verified")
+                    : t("icon_warning", "warning")}
+                </span>
+                <span className="truncate">{lastVerifiedBanner}</span>
+              </div>
+            )}
+
+            {lastRepairs.length > 0 && !isKeeperReadOnly && (
               <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--success)_28%,transparent)] flex items-center gap-2 text-[11px] font-bold text-[var(--success)]">
                 <span className="material-symbols-outlined !text-[16px] shrink-0">
                   {t("icon_check_circle", "check_circle")}
@@ -326,11 +403,30 @@ export function SpokeDatabaseHealthCard({
                   "spoke_health_probing_desc",
                   "Auditing Spoke tables, evolutionary columns, Row-Level Security policies, Data API grants, and storage buckets..."
                 )
-              : t(
-                  "spoke_health_idle_desc",
-                  "Run a live health check to verify all 63 Spoke tables, RLS policies, Data API role permissions, and storage buckets—or execute 1-click self-repair."
-                )}
+              : isKeeperReadOnly
+                ? t(
+                    "spoke_health_idle_keeper_desc",
+                    "Run a read-only database & RLS health audit. Partner Spokes own and maintain their own database—if drift is ignored, issue a Warning or Infraction."
+                  )
+                : t(
+                    "spoke_health_idle_desc",
+                    "Run a live health check to verify all Spoke tables, RLS policies, Data API role permissions, and storage buckets—or execute 1-click self-repair."
+                  )}
           </p>
+        )}
+
+        {isKeeperReadOnly && (
+          <div className="px-3 py-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2 text-[11px] text-[var(--subtext)] leading-relaxed">
+            <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0 mt-0.5">
+              {t("icon_gavel", "gavel")}
+            </span>
+            <span>
+              {t(
+                "spoke_health_sovereign_keeper_rule",
+                "Sovereign Spoke Boundary: Keepers Core never patches or modifies a Partner Spoke's database. Wayfinders maintain their own schema under the Partners Agreement; unresolved drift escalates via Warning -> Infraction -> Severance."
+              )}
+            </span>
+          </div>
         )}
 
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full pt-0.5">
@@ -343,53 +439,116 @@ export function SpokeDatabaseHealthCard({
                 : t("spoke_health_btn_verify", "Verify Database Health")
             }
             disabled={!canProbe || inspecting}
-            onClick={handleInspect}
+            onClick={() => void handleInspect(true)}
             className="flex-1 justify-center !px-3.5 !py-2.5"
           />
 
-          {gameId && (!health || health.health_rpc_installed) ? (
-            <ActionButton
-              variant={health && !health.is_healthy ? "accent" : "glass"}
-              icon={repairing ? t("icon_sync", "sync") : t("icon_build_circle", "build_circle")}
-              label={
-                repairing
-                  ? t("spoke_health_repairing_btn", "Repairing Database...")
-                  : t("spoke_health_btn_live_repair", "Run Live Self-Repair")
-              }
-              disabled={repairing || inspecting}
-              onClick={handleLiveRepair}
-              className="flex-1 justify-center !px-3.5 !py-2.5"
-            />
+          {isKeeperReadOnly ? (
+            onIssueGovernanceAction ? (
+              <>
+                <ActionButton
+                  variant={health && !health.is_healthy ? "accent" : "glass"}
+                  icon={t("icon_notification_important", "notification_important")}
+                  label={t("spoke_health_btn_issue_warning", "Issue Health Warning")}
+                  onClick={() => {
+                    const driftLines: string[] = [];
+                    if (health) {
+                      if (health.schema_version < health.expected_schema_version) {
+                        driftLines.push(
+                          `Schema v${health.schema_version} behind required v${health.expected_schema_version}`
+                        );
+                      }
+                      if (health.missing_tables.length > 0) {
+                        driftLines.push(`Missing tables: ${health.missing_tables.join(", ")}`);
+                      }
+                      if (health.rls_disabled_tables.length > 0) {
+                        driftLines.push(`RLS disabled: ${health.rls_disabled_tables.join(", ")}`);
+                      }
+                      if (health.tables_without_policies.length > 0) {
+                        driftLines.push(
+                          `Missing RLS policies: ${health.tables_without_policies.join(", ")}`
+                        );
+                      }
+                    }
+                    onIssueGovernanceAction({
+                      severity: "warning",
+                      title:
+                        health && !health.is_healthy
+                          ? `Spoke Database Schema / RLS Maintenance Required (v${health.schema_version} -> v${health.expected_schema_version})`
+                          : "Spoke Database & Schema Maintenance Advisory",
+                      reason:
+                        driftLines.length > 0
+                          ? `Keepers Core read-only health audit detected database/RLS drift requiring Wayfinder maintenance under the Partners Agreement:\n- ${driftLines.join("\n- ")}\n\nOpen Wayfinder Operations -> Spoke Control -> Spoke Setup & Maintenance to run Upgrade & Self-Repair.`
+                          : "Please verify your Spoke database schema and Row-Level Security policies remain up to date in Wayfinder Operations -> Spoke Control.",
+                    });
+                  }}
+                  className="flex-1 justify-center !px-3.5 !py-2.5"
+                />
+                {health && !health.is_healthy && (
+                  <ActionButton
+                    variant="danger"
+                    icon={t("icon_gavel", "gavel")}
+                    label={t("spoke_health_btn_escalate_strike", "Escalate Strike")}
+                    onClick={() => {
+                      onIssueGovernanceAction({
+                        severity: "strike",
+                        title: `Unresolved Spoke Database / RLS Non-Compliance (v${health.schema_version} / v${health.expected_schema_version})`,
+                        reason:
+                          "Formal Partners Agreement compliance strike for unresolved Spoke database schema or Row-Level Security drift following prior warning.",
+                      });
+                    }}
+                    className="justify-center !px-3.5 !py-2.5 shrink-0"
+                  />
+                )}
+              </>
+            ) : null
           ) : (
-            <ActionButton
-              variant="accent"
-              icon={t("icon_content_copy", "content_copy")}
-              label={t("spoke_health_btn_copy_sql", "Copy Upgrade & Repair SQL")}
-              onClick={handleCopyRepairSql}
-              className="flex-1 justify-center !px-3.5 !py-2.5"
-            />
-          )}
+            <>
+              {gameId && (!health || health.health_rpc_installed) ? (
+                <ActionButton
+                  variant={health && !health.is_healthy ? "accent" : "glass"}
+                  icon={repairing ? t("icon_sync", "sync") : t("icon_build_circle", "build_circle")}
+                  label={
+                    repairing
+                      ? t("spoke_health_repairing_btn", "Repairing Database...")
+                      : t("spoke_health_btn_live_repair", "Run Live Self-Repair")
+                  }
+                  disabled={repairing || inspecting}
+                  onClick={handleLiveRepair}
+                  className="flex-1 justify-center !px-3.5 !py-2.5"
+                />
+              ) : (
+                <ActionButton
+                  variant="accent"
+                  icon={t("icon_content_copy", "content_copy")}
+                  label={t("spoke_health_btn_copy_sql", "Copy Upgrade & Repair SQL")}
+                  onClick={handleCopyRepairSql}
+                  className="flex-1 justify-center !px-3.5 !py-2.5"
+                />
+              )}
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto sm:ml-0">
-            <ActionButton
-              variant="glass"
-              iconOnly
-              icon={t("icon_content_copy", "content_copy")}
-              tooltip={t("spoke_health_btn_copy_sql", "Copy Upgrade & Repair SQL")}
-              tooltipAlign="right"
-              onClick={handleCopyRepairSql}
-            />
-            {sqlEditorUrl && (
-              <ActionButton
-                variant="glass"
-                iconOnly
-                icon={t("icon_open_in_new", "open_in_new")}
-                tooltip={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
-                tooltipAlign="right"
-                onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
-              />
-            )}
-          </div>
+              <div className="flex items-center gap-2 shrink-0 ml-auto sm:ml-0">
+                <ActionButton
+                  variant="glass"
+                  iconOnly
+                  icon={t("icon_content_copy", "content_copy")}
+                  tooltip={t("spoke_health_btn_copy_sql", "Copy Upgrade & Repair SQL")}
+                  tooltipAlign="right"
+                  onClick={handleCopyRepairSql}
+                />
+                {sqlEditorUrl && (
+                  <ActionButton
+                    variant="glass"
+                    iconOnly
+                    icon={t("icon_open_in_new", "open_in_new")}
+                    tooltip={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
+                    tooltipAlign="right"
+                    onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </UniversalGroup>

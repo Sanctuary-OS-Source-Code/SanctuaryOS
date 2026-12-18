@@ -1,9 +1,17 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { SidePanel, formatDisplayName, getModIcon, EmptyState, PanelHeaderGroup, PanelHeaderButton, handleOpenUrl, getModFallbackUrl, HoverTooltip, ActionPill, InlineFilterGroup, SidePanelHeroCard, DashboardStatTile, SidePanelFilterBar, UniversalGroup, VAULT_CHIP_CLASS, isScriptExtension, openModDossier } from "../../shared";
+import { UniversalCard } from "../../components/universal/UniversalCard";
+import { RadarPairPreviewBanner } from "../../shared-components/ConflictCard";
+import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../../shared-components/ContextMenu";
 import { useShallow } from "zustand/react/shallow";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
-import { type MissingDepTarget, type StackedModIssue, cleanModIssueReason, formatVersionBadgeText, evaluateModIssues, extractValidCreator, groupBrokenMods, formatCleanModTitle, formatAddonModuleName } from "./issueEvaluator";
+import { type MissingDepTarget, type StackedModIssue, cleanModIssueReason, formatVersionBadgeText, evaluateModIssues, extractValidCreator, groupBrokenMods, formatCleanModTitle } from "./issueEvaluator";
+import ConflictResolutionSidebar from "../ConflictResolutionSidebar";
+import {
+  describeAgnosticConflictMechanism,
+  sanitizeConflictNote,
+} from "../../utils/conflictEngine";
 
 export function IncompatibleModCard({
   mod,
@@ -16,7 +24,6 @@ export function IncompatibleModCard({
   t,
   activeGameSchema,
 }: any) {
-  const [isExpanded, setIsExpanded] = useState(false);
   const showImages = useStore((state: any) => state.showImages);
   const image =
     showImages &&
@@ -169,10 +176,16 @@ export function IncompatibleModCard({
       const depName = iss.depTarget?.name || iss.detail || t("unknown", "Unknown");
       const whereHint =
         iss.depTarget?.vaultModName && allow_write && toggleInActiveSet
-          ? t("dep_in_vault_equip_hint", "In {Vault} — Click + on card to equip")
+          ? t(
+              "dep_in_vault_open_hint",
+              "Available in {Vault} — open card to resolve missing dependency"
+            )
           : iss.depTarget?.sourceHost
             ? `${t("source", "Source")}: ${iss.depTarget.sourceHost}`
-            : t("dep_click_download_hint", "Click download icon on card to get it");
+            : t(
+                "dep_open_card_download_hint",
+                "Open card to download or resolve missing dependency"
+              );
       return {
         icon: iss.icon || t("icon_extension", "extension"),
         issueLabel: t("badge_missing_dep", "Missing Dependency"),
@@ -236,152 +249,167 @@ export function IncompatibleModCard({
   const primaryIssue = issueRows[0];
   const extraIssues = issueRows.slice(1);
 
+  const openDossierForCard = () => {
+    openModDossier(
+      groupedMods.length > 1
+        ? {
+            ...mod,
+            displayName: title || mod._groupedTitle || mod.displayName || mod.name,
+            isVirtual: true,
+            flavors: groupedMods,
+          }
+        : mod
+    );
+  };
+
+  const subtitleParts: string[] = [];
+  if (validCreator) {
+    subtitleParts.push(formatCleanModTitle(validCreator));
+  } else {
+    subtitleParts.push(fallbackTypeLabel);
+  }
+  if (groupedMods.length > 1) {
+    subtitleParts.push(`${groupedMods.length} ${t("badge_modules_count", "Modules")}`);
+  }
+  if (hasUpdate && cleanNewVer) {
+    subtitleParts.push(`↑ v${cleanNewVer}`);
+  } else if (cleanInstalledVer) {
+    subtitleParts.push(`v${cleanInstalledVer}`);
+  }
+
+  const versionMismatchRow = issueRows.find(
+    (r, idx) => stackedIssues[idx]?.category === "version_mismatch"
+  );
+  const versionMismatchText = versionMismatchRow
+    ? versionMismatchRow.tooltipLines.join(" • ")
+    : undefined;
+
+  const issueDescriptionText =
+    missingDepTargets.length > 0
+      ? `${t("tooltip_required", "Required:")} ${missingDepTargets
+          .map((d) => {
+            const cleanDep = formatCleanModTitle(d.name) || d.name;
+            if (cleanDep.toLowerCase() === title.toLowerCase() && d.vaultModName) {
+              return String(d.vaultModName).split(/[\\/]/).pop() || cleanDep;
+            }
+            return cleanDep;
+          })
+          .join(", ")}`
+      : missingDlcLabels.length > 0
+        ? `${t("tooltip_required", "Required:")} ${missingDlcLabels.join(", ")}`
+        : customStatusReason || versionMismatchText || undefined;
+
+  const combinedTooltipSummary =
+    issueRows.length === 1
+      ? issueRows[0].tooltipLines.join("\n")
+      : issueRows
+          .map((r) =>
+            r.tooltipLines.length > 0
+              ? `${r.issueLabel}: ${r.tooltipLines[0]}${
+                  r.tooltipLines.length > 1 ? `\n${r.tooltipLines.slice(1).join("\n")}` : ""
+                }`
+              : r.issueLabel
+          )
+          .join("\n");
+
+  const issueDescription = issueDescriptionText ? (
+    <span className="relative inline-block w-full cursor-help">
+      <span>{issueDescriptionText}</span>
+      <HoverTooltip
+        title={primaryIssue?.issueLabel || title}
+        subtitle={combinedTooltipSummary || issueDescriptionText}
+        variant={isAmber ? "warning" : "danger"}
+      />
+    </span>
+  ) : undefined;
+
   return (
-    <div
-      onClick={() =>
-        openModDossier(
-          groupedMods.length > 1
-            ? {
-                ...mod,
-                displayName: title || mod._groupedTitle || mod.displayName || mod.name,
-                isVirtual: true,
-                flavors: groupedMods,
+    <UniversalCard
+      layout="vertical-compact"
+      className={effectiveIgnored ? "opacity-55 grayscale-[35%]" : ""}
+      title={title}
+      subtitle={subtitleParts.join(" • ")}
+      description={issueDescription}
+      image={image}
+      icon={modIcon}
+      statusColor={isAmber ? "warning" : "danger"}
+      onClick={openDossierForCard}
+      onContextMenu={(e) => {
+        const items: SanctuaryContextMenuItem[] = [
+          {
+            label: t("btn_inspect", "Inspect {Mod}"),
+            icon: t("icon_open_in_new", "open_in_new"),
+            onClick: openDossierForCard,
+          },
+        ];
+        if (allow_write && toggleInActiveSet && vaultDepsToEquip.length > 0) {
+          items.push({
+            label: `${t("equip", "Equip")}: ${vaultDepsToEquip.map((d) => d.name).join(", ")}`,
+            icon: t("icon_add_link", "add_link"),
+            variant: "success",
+            dividerBefore: true,
+            onClick: () => {
+              vaultDepsToEquip.forEach((d) => {
+                if (d.vaultModName) {
+                  toggleInActiveSet(d.vaultModName, false, false, true);
+                }
+              });
+            },
+          });
+        } else if (missingDepTargets.length > 0 && missingDepTargets[0]?.url) {
+          items.push({
+            label: `${t("btn_get_dependency", "Get Dependency")}: ${missingDepTargets[0].name}`,
+            icon: t("icon_download", "download"),
+            dividerBefore: true,
+            onClick: () => handleOpenUrl(missingDepTargets[0].url),
+          });
+        }
+        if (hasUpdate && cleanNewVer) {
+          items.push({
+            label: `${t("btn_update", "Update")} (v${cleanNewVer})`,
+            icon: t("icon_update", "update"),
+            onClick: () => openModUpdate(),
+          });
+        }
+        if (setIgnoredBroken && ignoredBroken instanceof Set) {
+          items.push({
+            label: effectiveIgnored
+              ? t("bp_restore_alert", "Restore")
+              : t("btn_ignore", "Ignore"),
+            icon: effectiveIgnored
+              ? t("icon_visibility", "visibility")
+              : t("icon_visibility_off", "visibility_off"),
+            dividerBefore: true,
+            onClick: () => {
+              const next = new Set(ignoredBroken);
+              if (effectiveIgnored) {
+                groupedMods.forEach((m) => next.delete(m.name));
+              } else {
+                groupedMods.forEach((m) => next.add(m.name));
               }
-            : mod
-        )
-      }
-      className={`glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex flex-col justify-between gap-2.5 transition-all duration-200 cursor-pointer relative ${
-        isExpanded && groupedMods.length > 1 ? "sm:col-span-2" : ""
-      } ${effectiveIgnored ? "opacity-50 grayscale-[40%]" : ""}`}
-    >
-      {/* Top Tier: Full-Width Icon Well + Clean Title/Creator Identity */}
-      <div className="flex items-start gap-3 min-w-0 w-full">
-        {image ? (
-          <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-            <img src={image} alt={title} className="w-full h-full object-cover" />
-          </div>
-        ) : (
-          <div
-            className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-opacity ${
-              isAmber ? "text-[var(--warning)]" : "text-[var(--danger)]"
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[20px]">{modIcon}</span>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-          <div className="relative group/modtitle flex items-center min-w-0 w-fit max-w-full">
-            <span className="text-sm font-black text-[var(--text)] tracking-tight leading-snug truncate">
-              {title}
-            </span>
-            <HoverTooltip
-              className="z-[100]"
-              onlyWhenTruncated={true}
-              title={title}
-              icon={modIcon}
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--subtext)] min-w-0">
-            {validCreator ? (
-              <span className="truncate opacity-90">
-                {formatCleanModTitle(validCreator)}
-              </span>
-            ) : (
-              <span className="opacity-85 shrink-0">{fallbackTypeLabel}</span>
-            )}
-            {groupedMods.length > 1 && (
-              <>
-                <span className="opacity-40 shrink-0">•</span>
-                <span className="opacity-85 shrink-0">
-                  {groupedMods.length} {t("badge_modules_count", "Modules")}
-                </span>
-              </>
-            )}
-            {hasUpdate && cleanNewVer ? (
-              <>
-                <span className="opacity-40 shrink-0">•</span>
-                <span className="relative group/verinline font-mono text-[10px] font-bold text-[var(--accent)] shrink-0">
-                  ↑ v{cleanNewVer}
-                  <HoverTooltip
-                    className="z-[100]"
-                    title={
-                      cleanInstalledVer
-                        ? `v${cleanInstalledVer} → v${cleanNewVer}`
-                        : `v${cleanNewVer}`
-                    }
-                    icon={t("icon_update", "update")}
-                    variant="accent"
-                  />
-                </span>
-              </>
-            ) : cleanInstalledVer ? (
-              <>
-                <span className="opacity-40 shrink-0">•</span>
-                <span className="font-mono text-[10px] font-bold text-[var(--subtext)] opacity-85 shrink-0">
-                  v{cleanInstalledVer}
-                </span>
-              </>
-            ) : null}
-          </div>
-
-          {missingDepTargets.length > 0 ? (
-            <div className="relative group/depline flex items-center gap-1 text-[10.5px] font-semibold text-[var(--danger)] min-w-0 mt-0.5">
-              <span className="truncate">
-                {t("tooltip_required", "Required:")}{" "}
-                {missingDepTargets.map((d) => d.name).join(", ")}
-                {missingDepTargets[0].sourceHost
-                  ? ` (${missingDepTargets[0].sourceHost})`
-                  : ""}
-              </span>
-              <HoverTooltip
-                className="z-[100]"
-                title={t("badge_missing_dep", "Missing Dependency")}
-                subtitle={missingDepTargets
-                  .map((d) =>
-                    d.sourceHost ? `${d.name} • ${d.sourceHost}` : d.name
-                  )
-                  .join("\n")}
-                icon={t("icon_extension", "extension")}
-                variant="danger"
-              />
-            </div>
-          ) : missingDlcLabels.length > 0 ? (
-            <div className="relative group/dlcline flex items-center gap-1 text-[10.5px] font-semibold text-[var(--danger)] min-w-0 mt-0.5">
-              <span className="truncate">
-                {t("tooltip_required", "Required:")} {missingDlcLabels.join(", ")}
-              </span>
-              <HoverTooltip
-                className="z-[100]"
-                onlyWhenTruncated={true}
-                title={t("missing_dlc", "Missing DLC")}
-                subtitle={missingDlcLabels.join(", ")}
-                icon={t("icon_currency_exchange", "currency_exchange")}
-                variant="danger"
-              />
-            </div>
-          ) : customStatusReason ? (
-            <div className="relative group/reasonline flex items-center gap-1 text-[10.5px] font-medium text-[var(--subtext)] opacity-90 min-w-0 mt-0.5">
-              <span className="truncate">{customStatusReason}</span>
-              <HoverTooltip
-                className="z-[100]"
-                onlyWhenTruncated={true}
-                title={primaryIssue?.issueLabel || t("status", "Status")}
-                subtitle={customStatusReason}
-                icon={primaryIssue?.icon}
-                variant={isAmber ? "warning" : "danger"}
-              />
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Bottom Status & Action Bar: Single Status Badge on Left | Uniform Action Icon Buttons on Right */}
-      <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {primaryIssue && (
-            <span className={`relative group/statusbadge ${VAULT_CHIP_CLASS}`}>
+              setIgnoredBroken(next);
+            },
+          });
+        }
+        if (allow_write && toggleInActiveSet) {
+          items.push({
+            label: t("btn_remove", "{Remove}"),
+            icon: t("icon_remove_circle_outline", "remove_circle_outline"),
+            variant: "danger",
+            dividerBefore: true,
+            onClick: () => {
+              groupedMods.forEach((m) => {
+                toggleInActiveSet(m._originalSetName || m.name, true, true);
+              });
+            },
+          });
+        }
+        openSanctuaryContextMenu(e, items);
+      }}
+      imageOverlay={
+        primaryIssue ? (
+          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 max-w-[82%] pointer-events-auto">
+            <span className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
               <span
                 className={`material-symbols-outlined !text-[12px] shrink-0 ${
                   primaryIssue.type === "amber"
@@ -391,342 +419,94 @@ export function IncompatibleModCard({
               >
                 {primaryIssue.icon}
               </span>
-              <span>{primaryIssue.issueLabel}</span>
+              <span
+                className={`truncate ${
+                  primaryIssue.type === "amber"
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--danger)]"
+                }`}
+              >
+                {primaryIssue.issueLabel}
+              </span>
               {extraIssues.length > 0 && (
-                <span className="opacity-75">+{extraIssues.length}</span>
+                <span className="opacity-80 shrink-0">+{extraIssues.length}</span>
               )}
               <HoverTooltip
-                className="z-[100]"
-                title={primaryIssue.issueLabel}
-                icon={primaryIssue.icon}
-                variant={primaryIssue.type === "amber" ? "warning" : "danger"}
-                content={
-                  <div className="flex flex-col items-start gap-2 min-w-[175px]">
-                    {[primaryIssue, ...extraIssues].map((r, rIdx) => (
-                      <div
-                        key={rIdx}
-                        className="flex flex-col items-start gap-0.5 text-left w-full"
-                      >
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide leading-snug text-[var(--text)]">
-                          <span
-                            className={`material-symbols-outlined !text-[14px] shrink-0 ${
-                              r.type === "amber"
-                                ? "text-[var(--warning)]"
-                                : "text-[var(--danger)]"
-                            }`}
-                          >
-                            {r.icon}
-                          </span>
-                          <span>{r.issueLabel}</span>
-                        </div>
-                        {r.tooltipLines.length > 0 && (
-                          <div className="flex flex-col gap-0.5 pl-5 text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
-                            {r.tooltipLines.map((line, lIdx) => (
-                              <span key={lIdx} className="break-words">
-                                {line}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                title={
+                  extraIssues.length > 0
+                    ? issueRows.map((r) => r.issueLabel).join(" • ")
+                    : primaryIssue.issueLabel
                 }
+                subtitle={combinedTooltipSummary}
+                variant={primaryIssue.type === "amber" ? "warning" : "danger"}
               />
             </span>
-          )}
-        </div>
-
-        {/* Bottom-Right Compact Action Buttons */}
-        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          {groupedMods.length > 1 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsExpanded((prev) => !prev);
-              }}
-              className={`relative group/actionbtn w-7 h-7 rounded-lg glass-surface border flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                isExpanded
-                  ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--accent)]"
-                  : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)]"
-              }`}
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {t("icon_account_tree", "account_tree")}
-              </span>
-              <HoverTooltip
-                className="z-[100] !right-0 !translate-x-0 !left-auto"
-                title={`${groupedMods.length} ${t("badge_modules_count", "Modules")}`}
-                icon={t("icon_account_tree", "account_tree")}
-              />
-            </button>
-          )}
-
-          {allow_write && toggleInActiveSet && vaultDepsToEquip.length > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                vaultDepsToEquip.forEach((d) => {
-                  if (d.vaultModName) {
-                    toggleInActiveSet(d.vaultModName, false, false, true);
-                  }
-                });
-              }}
-              className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--success)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {t("icon_add_link", "add_link")}
-              </span>
-              <HoverTooltip
-                className="z-[100] !right-0 !translate-x-0 !left-auto"
-                title={`${t("equip", "Equip")}: ${vaultDepsToEquip
-                  .map((d) => d.name)
-                  .join(", ")}`}
-                subtitle={t(
-                  "dep_equip_from_vault_sub",
-                  "Already in {Vault} — equip into this {Blueprint}"
-                )}
-                icon={t("icon_add_link", "add_link")}
-                variant="accent"
-              />
-            </button>
-          )}
-
-          {missingDepTargets.length > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                const primaryDep = missingDepTargets[0];
-                if (primaryDep?.url) {
-                  handleOpenUrl(primaryDep.url);
-                }
-              }}
-              className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {missingDepTargets[0].sourceHost
-                  ? t("icon_download", "download")
-                  : t("icon_travel_explore", "travel_explore")}
-              </span>
-              <HoverTooltip
-                className="z-[100] !right-0 !translate-x-0 !left-auto"
-                title={`${t("btn_get_dependency", "Get Dependency")}: ${missingDepTargets
-                  .map((d) => d.name)
-                  .join(", ")}`}
-                subtitle={
-                  missingDepTargets[0].sourceHost
-                    ? `${t("source", "Source")}: ${missingDepTargets[0].sourceHost}`
-                    : t("search_for_dependency", "Find & download required {mod}")
-                }
-                icon={
-                  missingDepTargets[0].sourceHost
-                    ? t("icon_download", "download")
-                    : t("icon_travel_explore", "travel_explore")
-                }
-                variant="accent"
-              />
-            </button>
-          )}
-
-          {hasUpdate && cleanNewVer && (
-            <button
-              type="button"
-              onClick={openModUpdate}
-              className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {t("icon_update", "update")}
-              </span>
-              <HoverTooltip
-                className="z-[100] !right-0 !translate-x-0 !left-auto"
-                title={
-                  cleanInstalledVer
-                    ? `${t("btn_update", "Update")} (v${cleanInstalledVer} → v${cleanNewVer})`
-                    : `${t("btn_update", "Update")} (v${cleanNewVer})`
-                }
-                icon={t("icon_update", "update")}
-                variant="accent"
-              />
-            </button>
-          )}
-
-          {setIgnoredBroken && ignoredBroken instanceof Set && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                const next = new Set(ignoredBroken);
-                if (effectiveIgnored) {
-                  groupedMods.forEach((m) => next.delete(m.name));
-                } else {
-                  groupedMods.forEach((m) => next.add(m.name));
-                }
-                setIgnoredBroken(next);
-              }}
-              className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[15px]">
-                {effectiveIgnored
-                  ? t("icon_visibility", "visibility")
-                  : t("icon_visibility_off", "visibility_off")}
-              </span>
-              <HoverTooltip
-                className="z-[100] !right-0 !translate-x-0 !left-auto"
-                title={
-                  effectiveIgnored
-                    ? t("bp_restore_alert", "Restore")
-                    : t("btn_ignore", "Ignore")
-                }
-                icon={
-                  effectiveIgnored
-                    ? t("icon_visibility", "visibility")
-                    : t("icon_visibility_off", "visibility_off")
-                }
-              />
-            </button>
-          )}
-
-          {allow_write && toggleInActiveSet && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                groupedMods.forEach((m) => {
-                  toggleInActiveSet(m._originalSetName || m.name, true, true);
-                });
-              }}
-              className="relative group/actionbtn h-7 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center gap-1.5 text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[14px]">
-                {t("icon_remove_circle_outline", "remove_circle_outline")}
-              </span>
-              <span>{t("btn_remove", "{Remove}")}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Compact Recessed Linked Modules Drawer */}
-      {isExpanded && groupedMods.length > 1 && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] animate-in fade-in slide-in-from-top-1 duration-200"
-        >
-          <div className="max-h-[196px] overflow-y-auto custom-scrollbar pr-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {groupedMods.map((gm: any, gIdx: number) => {
-              const gmName =
-                formatAddonModuleName(gm, activeGameSchema) ||
-                formatDisplayName(gm.displayName || gm.name);
-              const isScript = isScriptExtension(
-                String(gm?.name || gm?._originalSetName || ""),
-                activeGameSchema
-              );
-              const gmIgnored =
-                ignoredBroken instanceof Set ? ignoredBroken.has(gm.name) : false;
-
-              return (
-                <div
-                  key={`${gm.name || gIdx}-${gIdx}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openModDossier(gm);
-                  }}
-                  className={`glass-surface rounded-lg px-3 py-2 border border-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] flex items-center justify-between gap-2 transition-all cursor-pointer ${
-                    gmIgnored ? "opacity-50 grayscale-[40%]" : ""
-                  }`}
-                >
-                  <div className="relative group/gmtitle flex items-center gap-2 min-w-0 flex-1">
-                    <span className="material-symbols-outlined !text-[14px] text-[var(--accent)] shrink-0">
-                      {isScript
-                        ? t("icon_terminal", "terminal")
-                        : t("icon_deployed_code", "deployed_code")}
-                    </span>
-                    <span className="text-xs font-bold text-[var(--text)] truncate">
-                      {gmName}
-                    </span>
-                    <HoverTooltip
-                      className="z-[100]"
-                      title={gmName}
-                      icon={
-                        isScript
-                          ? t("icon_terminal", "terminal")
-                          : t("icon_deployed_code", "deployed_code")
-                      }
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-semibold text-[var(--subtext)] opacity-70">
-                      {isScript
-                        ? t("type_script", "Script")
-                        : t("type_package", "Module")}
-                    </span>
-
-                    {setIgnoredBroken && ignoredBroken instanceof Set && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const next = new Set(ignoredBroken);
-                          if (gmIgnored) next.delete(gm.name);
-                          else next.add(gm.name);
-                          setIgnoredBroken(next);
-                        }}
-                        className="relative group/gmbtn w-6 h-6 rounded-md hover:bg-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined !text-[13px]">
-                          {gmIgnored
-                            ? t("icon_visibility", "visibility")
-                            : t("icon_visibility_off", "visibility_off")}
-                        </span>
-                        <HoverTooltip
-                          className="z-[100] !right-0 !translate-x-0 !left-auto"
-                          title={
-                            gmIgnored
-                              ? t("bp_restore_alert", "Restore")
-                              : t("btn_ignore", "Ignore")
-                          }
-                          icon={
-                            gmIgnored
-                              ? t("icon_visibility", "visibility")
-                              : t("icon_visibility_off", "visibility_off")
-                          }
-                        />
-                      </button>
-                    )}
-                    {allow_write && toggleInActiveSet && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleInActiveSet(gm._originalSetName || gm.name, true, true);
-                        }}
-                        className="relative group/gmbtn w-6 h-6 rounded-md hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center transition-all cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined !text-[13px]">
-                          {t("icon_remove_circle_outline", "remove_circle_outline")}
-                        </span>
-                        <HoverTooltip
-                          className="z-[100] !right-0 !translate-x-0 !left-auto"
-                          title={t("btn_remove", "{Remove}")}
-                          icon={t("icon_remove_circle_outline", "remove_circle_outline")}
-                          variant="danger"
-                        />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            </div>
           </div>
+        ) : undefined
+      }
+      actions={
+        setIgnoredBroken && ignoredBroken instanceof Set ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = new Set(ignoredBroken);
+              if (effectiveIgnored) {
+                groupedMods.forEach((m) => next.delete(m.name));
+              } else {
+                groupedMods.forEach((m) => next.add(m.name));
+              }
+              setIgnoredBroken(next);
+            }}
+            className="relative group/ignbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
+          >
+            <span className="material-symbols-outlined !text-[14px]">
+              {effectiveIgnored
+                ? t("icon_visibility", "visibility")
+                : t("icon_visibility_off", "visibility_off")}
+            </span>
+            <HoverTooltip
+              className="z-[100] !right-0 !translate-x-0 !left-auto"
+              title={
+                effectiveIgnored
+                  ? t("bp_restore_alert", "Restore")
+                  : t("btn_ignore", "Ignore")
+              }
+            />
+          </button>
+        ) : undefined
+      }
+      footer={
+        <div className="flex items-center justify-between gap-2 w-full">
+          <span className="text-[11px] font-semibold text-[var(--subtext)] truncate">
+            {vaultDepsToEquip.length > 0
+              ? t("dep_status_in_vault_ready", "In {Vault} • Ready to Equip")
+              : missingDepTargets.length > 0
+                ? t("dep_status_download_needed", "Dependency Required")
+                : hasUpdate && cleanNewVer
+                  ? `${t("updates_avail", "Update Ready")} • v${cleanNewVer}`
+                  : groupedMods.length > 1
+                    ? `${groupedMods.length} ${t("badge_modules_count", "Modules")}`
+                    : primaryIssue?.issueLabel || t("action_required", "Action Required")}
+          </span>
+
+          <span className="relative text-[11px] font-bold text-[var(--subtext)] group-hover/card:text-[var(--accent)] flex items-center gap-1 transition-colors shrink-0 ml-auto">
+            <span>
+              {missingDepTargets.length > 0 || (hasUpdate && cleanNewVer)
+                ? t("radar_resolve_short", "Resolve")
+                : t("inspect", "Inspect")}
+            </span>
+            <span className="material-symbols-outlined !text-[14px]">
+              {t("icon_arrow_forward", "arrow_forward")}
+            </span>
+            <HoverTooltip
+              title={`${t("btn_inspect", "Inspect {Mod}")}: ${title}`}
+              subtitle={combinedTooltipSummary}
+            />
+          </span>
         </div>
-      )}
-    </div>
+      }
+    />
   );
 }
 
@@ -740,7 +520,7 @@ export function renderGroupedIncompatibleSections({
   activeGameSchema,
 }: any) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
       {groupedBrokenMods.map((mod: any) => {
         const groupNames: string[] = mod._groupOriginalNames || [mod.name];
         const isGroupIgnored =
@@ -777,6 +557,7 @@ export function ConflictComparisonCard({
   activeGameSchema,
   t,
 }: any) {
+  const [isResolverOpen, setIsResolverOpen] = useState(false);
   const isIgnored = ignoredConflicts instanceof Set ? ignoredConflicts.has(ac.pairId) : false;
   const isTier4 = Number(ac.conflict?.severity_rank) === 4;
 
@@ -793,9 +574,19 @@ export function ConflictComparisonCard({
   const isWinnerA = prefixA.toLowerCase() === "sanctuary";
   const isWinnerB = prefixB.toLowerCase() === "sanctuary";
 
+  const isDuplicateVariant =
+    ac.conflict?.conflict_kind === "duplicate_variant" ||
+    Number(ac.conflict?.severity_rank) === 2;
+  const requiresDisablement =
+    isTier4 ||
+    isDuplicateVariant ||
+    ac.conflict?.is_load_order_soluble === false;
+
   const iconName = isTier4
     ? t("icon_crisis_alert", "crisis_alert")
-    : t("icon_tune", "tune");
+    : isDuplicateVariant
+      ? t("icon_file_copy", "file_copy")
+      : t("icon_tune", "tune");
 
   const imageA =
     showImages &&
@@ -810,74 +601,161 @@ export function ConflictComparisonCard({
       ? ac.modB.image_url || ac.modB.imageUrl
       : undefined;
 
-  const rawNote = String(ac.conflict?.resolution_note || "").trim();
-  const hasMeaningfulNote =
-    rawNote.length > 0 && rawNote.toLowerCase() !== "test";
-  const conflictTitle = hasMeaningfulNote
-    ? rawNote
-    : isTier4
-      ? t("conflict_sev4_desc", "Fatal Collision — Cannot be installed together")
-      : t("conflict_sev3_desc", "Tuning Overlap — Load order override or minor feature overlap");
+  const mechanism = describeAgnosticConflictMechanism(ac.conflict || {}, t);
+  const cleanNote = sanitizeConflictNote(ac.conflict?.resolution_note);
+  const conflictTitle = cleanNote || mechanism.explanation;
+  const conflictBadgeLabel =
+    ac.conflict?.badge_label || mechanism.badgeLabel;
 
-  const severityBadgeClass = VAULT_CHIP_CLASS;
-  const winnerBadgeClass = VAULT_CHIP_CLASS;
-  const loserBadgeClass = `${VAULT_CHIP_CLASS} !text-[var(--subtext)]`;
+  const titleA = formatCleanModTitle(
+    formatDisplayName(ac.modA?.displayName || ac.modA?.name || "")
+  );
+  const titleB = formatCleanModTitle(
+    formatDisplayName(ac.modB?.displayName || ac.modB?.name || "")
+  );
+  const isScriptA = isScriptExtension(
+    String(ac.modA?.name || ac.modA?._originalSetName || ""),
+    activeGameSchema
+  );
+  const isScriptB = isScriptExtension(
+    String(ac.modB?.name || ac.modB?._originalSetName || ""),
+    activeGameSchema
+  );
+  const accentVar = isTier4
+    ? "var(--danger)"
+    : isDuplicateVariant
+      ? "var(--accent)"
+      : "var(--warning)";
+  const chipColorClass = isTier4
+    ? "text-[var(--danger)]"
+    : isDuplicateVariant
+      ? "text-[var(--accent)]"
+      : "text-[var(--warning)]";
 
-  const slots = [
-    { mod: ac.modA, image: imageA, isWinner: isWinnerA, isLoser: isWinnerB },
-    { mod: ac.modB, image: imageB, isWinner: isWinnerB, isLoser: isWinnerA },
-  ];
+  const resolverConflictPayload = {
+    ...ac.conflict,
+    mod_pair: ac.pairId,
+    modA: ac.modA?._originalSetName || ac.modA?.name || ac.conflict?.modA || titleA,
+    modB: ac.modB?._originalSetName || ac.modB?.name || ac.conflict?.modB || titleB,
+  };
 
   return (
-    <div
-      className={`glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)] transition-all flex flex-col gap-3 w-full ${
-        isIgnored ? "opacity-50 grayscale-[40%]" : ""
-      }`}
-    >
-      {/* Compact Header Strip */}
-      <div className="flex items-center justify-between gap-2.5 w-full">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className={severityBadgeClass}>
-            <span
-              className={`material-symbols-outlined !text-[12px] ${
-                isTier4 ? "text-[var(--danger)]" : "text-[var(--warning)]"
-              }`}
-            >
-              {iconName}
-            </span>
-            <span>
-              {isTier4
-                ? t("fatal_conflict", "Fatal Conflict")
-                : t("tier3_conflict", "Tuning Overlap")}
-            </span>
+    <>
+    <UniversalCard
+      layout="vertical-compact"
+      className={isIgnored ? "opacity-55 grayscale-[35%]" : ""}
+      title={
+        <div className="flex flex-col gap-1.5 w-full min-w-0">
+          <div className="text-[13.5px] font-bold text-[var(--text)] leading-snug line-clamp-1">
+            {titleA}
           </div>
-
-          <div className="relative group/conflictnote flex items-center min-w-0 flex-1">
-            <span className="text-xs font-bold text-[var(--subtext)] truncate">
-              {conflictTitle}
+          <div className="flex items-center gap-2 w-full">
+            <span className="px-1.5 py-0.5 rounded-md glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] shrink-0 leading-none">
+              {t("vs", "VS")}
             </span>
-            <HoverTooltip
-              className="z-[100]"
-              title={conflictTitle}
-              icon={iconName}
-            />
+            <div className="h-px flex-1 bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
+          </div>
+          <div className="text-[13.5px] font-bold text-[var(--text)] leading-snug line-clamp-1">
+            {titleB}
           </div>
         </div>
-
-        {setIgnoredConflicts && ignoredConflicts instanceof Set && (
+      }
+      description={
+        <span className="relative inline-block w-full cursor-help">
+          <span>{conflictTitle}</span>
+          <HoverTooltip
+            title={conflictBadgeLabel}
+            subtitle={conflictTitle}
+            variant={isTier4 ? "danger" : "warning"}
+          />
+        </span>
+      }
+      image={imageA || imageB}
+      icon={iconName}
+      statusColor={isTier4 ? "danger" : isDuplicateVariant ? "accent" : "warning"}
+      onClick={() => setIsResolverOpen(true)}
+      onContextMenu={(e) => {
+        const items: SanctuaryContextMenuItem[] = [
+          {
+            label: t("radar_inspect_btn", "Inspect & Resolve"),
+            icon: t("icon_troubleshoot", "troubleshoot"),
+            onClick: () => setIsResolverOpen(true),
+          },
+        ];
+        if (ac.modA) {
+          items.push({
+            label: `${t("btn_inspect", "Inspect {Mod}")}: ${titleA}`,
+            icon: t("icon_open_in_new", "open_in_new"),
+            dividerBefore: true,
+            onClick: () => openModDossier(ac.modA),
+          });
+        }
+        if (ac.modB) {
+          items.push({
+            label: `${t("btn_inspect", "Inspect {Mod}")}: ${titleB}`,
+            icon: t("icon_open_in_new", "open_in_new"),
+            onClick: () => openModDossier(ac.modB),
+          });
+        }
+        if (setIgnoredConflicts && ignoredConflicts instanceof Set) {
+          items.push({
+            label: isIgnored
+              ? t("bp_restore_alert", "Restore Alert")
+              : t("btn_ignore", "Ignore"),
+            icon: isIgnored
+              ? t("icon_visibility", "visibility")
+              : t("icon_visibility_off", "visibility_off"),
+            dividerBefore: items.length > 0,
+            onClick: () => {
+              const next = new Set(ignoredConflicts);
+              if (isIgnored) next.delete(ac.pairId);
+              else next.add(ac.pairId);
+              setIgnoredConflicts(next);
+            },
+          });
+        }
+        openSanctuaryContextMenu(e, items);
+      }}
+      customIcon={
+        <RadarPairPreviewBanner
+          leftIcon={iconName}
+          leftPrimary={t("vs", "VS")}
+          accentColorVar={accentVar}
+          topIcon={isScriptA ? t("icon_code", "code") : t("icon_deployed_code", "deployed_code")}
+          topLabel={titleA}
+          bottomIcon={isScriptB ? t("icon_code", "code") : t("icon_deployed_code", "deployed_code")}
+          bottomLabel={titleB}
+        />
+      }
+      imageOverlay={
+        <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 max-w-[82%] pointer-events-auto">
+          <span className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
+            <span className={`material-symbols-outlined !text-[12px] ${chipColorClass}`}>
+              {iconName}
+            </span>
+            <span className={`truncate ${chipColorClass}`}>{conflictBadgeLabel}</span>
+            <HoverTooltip
+              title={conflictBadgeLabel}
+              subtitle={conflictTitle}
+              variant={isTier4 ? "danger" : "warning"}
+            />
+          </span>
+        </div>
+      }
+      actions={
+        setIgnoredConflicts && ignoredConflicts instanceof Set ? (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              e.preventDefault();
               const next = new Set(ignoredConflicts);
               if (isIgnored) next.delete(ac.pairId);
               else next.add(ac.pairId);
               setIgnoredConflicts(next);
             }}
-            className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer shrink-0"
+            className="relative group/ignbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
           >
-            <span className="material-symbols-outlined !text-[15px]">
+            <span className="material-symbols-outlined !text-[14px]">
               {isIgnored
                 ? t("icon_visibility", "visibility")
                 : t("icon_visibility_off", "visibility_off")}
@@ -889,193 +767,65 @@ export function ConflictComparisonCard({
                   ? t("bp_restore_alert", "Restore Alert")
                   : t("btn_ignore", "Ignore")
               }
-              icon={
-                isIgnored
-                  ? t("icon_visibility", "visibility")
-                  : t("icon_visibility_off", "visibility_off")
-              }
             />
           </button>
-        )}
-      </div>
-
-      {/* Head-to-Head VS Clash Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2.5 w-full">
-        {slots.map((slot, sIdx) => {
-          if (!slot.mod) return null;
-          const mTitle = formatCleanModTitle(
-            formatDisplayName(slot.mod.displayName || slot.mod.name)
-          );
-          const mAuthor = extractValidCreator(slot.mod);
-          const isScript = isScriptExtension(
-            String(slot.mod?.name || slot.mod?._originalSetName || ""),
-            activeGameSchema
-          );
-          const mTypeLabel = isScript
-            ? t("type_script", "Script")
-            : t("type_package", "Module");
-          const mIcon = getModIcon(slot.mod, activeGameSchema, t);
-
-          const cardElement = (
-            <div
-              key={`${ac.pairId}-slot-${sIdx}`}
-              onClick={() => openModDossier(slot.mod)}
-              className={`glass-surface rounded-xl p-3 border transition-all flex flex-col justify-between gap-2.5 min-w-0 cursor-pointer ${
-                slot.isWinner && !isTier4
-                  ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                  : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)]"
-              }`}
-            >
-              {/* Top Tier: Full-Width Icon + Title/Creator Identity */}
-              <div className="flex items-center gap-2.5 min-w-0 w-full">
-                <div className="w-9 h-9 rounded-xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-center shrink-0 overflow-hidden">
-                  {slot.image ? (
-                    <img
-                      src={slot.image}
-                      alt={mTitle}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
-                      {mIcon}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-col min-w-0 flex-1">
-                  <div className="relative group/clashmod flex items-center min-w-0 w-fit max-w-full">
-                    <span className="text-xs font-black text-[var(--text)] truncate">
-                      {mTitle}
-                    </span>
-                    <HoverTooltip
-                      className="z-[100]"
-                      title={mTitle}
-                      icon={mIcon}
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--subtext)] min-w-0">
-                    {mAuthor && (
-                      <>
-                        <span className="truncate">{formatCleanModTitle(mAuthor)}</span>
-                        <span className="opacity-40 shrink-0">•</span>
-                      </>
-                    )}
-                    <span className="shrink-0">{mTypeLabel}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Tier: Type/Status Badge on Left | Action Button on Right */}
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {isScript
-                      ? t("icon_terminal", "terminal")
-                      : t("icon_deployed_code", "deployed_code")}
-                  </span>
-                  <span>{mTypeLabel}</span>
-                </span>
-
-                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                  {isTier4 ? (
-                    allow_write &&
-                    toggleInActiveSet && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleInActiveSet(
-                            slot.mod._originalSetName || slot.mod.name,
-                            true,
-                            true
-                          );
-                        }}
-                        className="relative group/actionbtn h-7 px-2.5 rounded-lg glass-panel border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center gap-1.5 text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer shrink-0"
-                      >
-                        <span className="material-symbols-outlined !text-[14px]">
-                          {t("icon_remove_circle_outline", "remove_circle_outline")}
-                        </span>
-                        <span>{t("btn_remove", "{Remove}")}</span>
-                      </button>
-                    )
-                  ) : Number(ac.conflict?.severity_rank) === 3 ? (
-                    slot.isWinner ? (
-                      <div className={winnerBadgeClass}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                          {t("icon_check_circle", "check_circle")}
-                        </span>
-                        <span>{t("winner", "WINNING {MOD}")}</span>
-                      </div>
-                    ) : slot.isLoser ? (
-                      <div className={loserBadgeClass}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                          {t("icon_block", "block")}
-                        </span>
-                        <span>{t("bp_overridden_by_winner", "Overridden")}</span>
-                      </div>
-                    ) : (
-                      allow_write &&
-                      scopeName &&
-                      applyConflictOverride && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            applyConflictOverride(
-                              slot.mod._originalSetName || slot.mod.name,
-                              ac.pairId,
-                              scopeName
-                            );
-                          }}
-                          className="relative group/actionbtn w-7 h-7 rounded-lg glass-panel border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
-                        >
-                          <span className="material-symbols-outlined !text-[15px]">
-                            {t("icon_check_circle", "check_circle")}
-                          </span>
-                          <HoverTooltip
-                            className="z-[100] !right-0 !translate-x-0 !left-auto"
-                            title={t("bp_select_winning_artifact", "Select Winner")}
-                            icon={t("icon_check_circle", "check_circle")}
-                            variant="accent"
-                          />
-                        </button>
-                      )
-                    )
-                  ) : getPriorityDrop ? (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex items-center gap-2"
-                    >
-                      <div className="w-28">{getPriorityDrop(slot.mod)}</div>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          );
-
-          if (sIdx === 0) {
-            return (
-              <React.Fragment key={`${ac.pairId}-frag-${sIdx}`}>
-                {cardElement}
-                <div className="hidden sm:flex items-center justify-center">
-                  <div
-                    className={`w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${
-                      isTier4 ? "text-[var(--danger)]" : "text-[var(--warning)]"
-                    }`}
-                  >
-                    <span className="material-symbols-outlined !text-[14px]">
-                      {t("icon_bolt", "bolt")}
-                    </span>
-                  </div>
-                </div>
-              </React.Fragment>
-            );
+        ) : undefined
+      }
+      footer={
+        <div
+          className="flex items-center justify-between gap-2 w-full"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="text-[11px] font-semibold text-[var(--subtext)] truncate">
+            {requiresDisablement
+              ? t("radar_footer_keep_one", "Keep One Active")
+              : isWinnerA
+                ? `${t("radar_winner_prefix", "Winner")}: ${titleA}`
+                : isWinnerB
+                  ? `${t("radar_winner_prefix", "Winner")}: ${titleB}`
+                  : t("radar_footer_choose_winner", "Choose Load Winner")}
+          </span>
+          <span className="relative text-[11px] font-bold text-[var(--subtext)] group-hover/card:text-[var(--accent)] flex items-center gap-1 transition-colors shrink-0 ml-auto">
+            <span>{t("radar_resolve_short", "Resolve")}</span>
+            <span className="material-symbols-outlined !text-[14px]">
+              {t("icon_arrow_forward", "arrow_forward")}
+            </span>
+            <HoverTooltip
+              title={t("radar_inspect_btn", "Inspect & Resolve")}
+              subtitle={`${titleA}\n${t("vs", "VS")} ${titleB}`}
+            />
+          </span>
+        </div>
+      }
+    />
+    {isResolverOpen && (
+      <ConflictResolutionSidebar
+        conflict={resolverConflictPayload}
+        loadOrderInfo={{ winner: isWinnerA ? "A" : isWinnerB ? "B" : null }}
+        scanScope={scopeName}
+        onClose={() => setIsResolverOpen(false)}
+        onVault={(modName: string) => {
+          if (toggleInActiveSet) {
+            toggleInActiveSet(modName, true, true);
           }
-
-          return cardElement;
-        })}
-      </div>
-    </div>
+        }}
+        onOverride={(winnerName: string, modPair: string) => {
+          if (applyConflictOverride && scopeName) {
+            applyConflictOverride(winnerName, modPair, scopeName);
+          }
+        }}
+        onIgnore={
+          setIgnoredConflicts && ignoredConflicts instanceof Set
+            ? (modPair: string) => {
+                const next = new Set(ignoredConflicts);
+                next.add(modPair);
+                setIgnoredConflicts(next);
+              }
+            : undefined
+        }
+      />
+    )}
+    </>
   );
 }
 
@@ -1191,7 +941,7 @@ export default function CommandIncompatiblePanel({
       subtitle={t("incompatible_broken", "Incompatible {Mods}")}
       icon={panelIcon}
       iconColorClass={redMods.length > 0 ? "text-[var(--danger)]" : "text-[var(--warning)]"}
-      widthClass="w-[90vw] md:w-[760px]"
+      widthClass="w-[94vw] md:w-[820px] lg:w-[880px]"
       headerActions={
         allow_write && (redMods.length > 0 || amberMods.length > 0) ? (
           <PanelHeaderGroup>

@@ -8,7 +8,15 @@ import {
 } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { executeReportActLockdownAndPreservation } from './reportActActions.ts'
-import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
+import {
+  addUsBusinessDays,
+  enforceHubAssetTakedown,
+  enforceNonModSpokeUgcTakedown,
+  runStatutoryAndRetentionWatchdog,
+  tryOpenWithOfflinePrivateKey,
+  trySealWithOfflinePublicKey,
+} from './statutoryHelpers.ts'
 
 const SHA256_REGEX = /^[0-9a-f]{64}$/i
 const BLUEPRINT_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/
@@ -228,7 +236,18 @@ async function deriveDmcaAesKey(masterKeyBytes: Uint8Array, noticeId: string) {
   )
 }
 
-async function sealLegalContact(contactObj: Record<string, any>, noticeId: string): Promise<string> {
+async function sealLegalContact(
+  contactObj: Record<string, any>,
+  noticeId: string,
+  supabaseAdmin?: any
+): Promise<string> {
+  const offlineSealed = await trySealWithOfflinePublicKey(
+    contactObj,
+    `dmca:${noticeId}`,
+    supabaseAdmin
+  )
+  if (offlineSealed) return offlineSealed
+
   const ring = await resolveDmcaKeyRing()
   const active = ring[0]
   const aesKey = await deriveDmcaAesKey(active.key, noticeId)
@@ -243,8 +262,16 @@ async function sealLegalContact(contactObj: Record<string, any>, noticeId: strin
   return `enc:dmca1:${active.kid}:${bytesToB64Url(iv)}:${bytesToB64Url(new Uint8Array(ctBuf))}`
 }
 
-async function openLegalContact(sealed: string, noticeId: string): Promise<Record<string, any> | null> {
-  if (!sealed || !sealed.startsWith('enc:dmca1:')) return null
+async function openLegalContact(
+  sealed: string,
+  noticeId: string,
+  offlinePrivateKeyJwk?: Record<string, any> | string | null
+): Promise<Record<string, any> | null> {
+  if (!sealed) return null
+  if (sealed.startsWith('enc:asym1:')) {
+    return await tryOpenWithOfflinePrivateKey(sealed, `dmca:${noticeId}`, offlinePrivateKeyJwk)
+  }
+  if (!sealed.startsWith('enc:dmca1:')) return null
   const parts = sealed.split(':')
   if (parts.length !== 5) return null
   const [, , kid, ivB64, ctB64] = parts
@@ -855,9 +882,10 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
   const isStatutoryTakedown = noticeType === 'dmca_takedown' || noticeType === 'take_it_down_ncii'
   const isDmcaSpokeRelay =
     effectiveTargetScope === 'spoke' && (isStatutoryTakedown || noticeType === 'dmca_counter')
+  // 17 U.S.C. § 512(g)(2)(C): 10–14 US business days (not calendar days!), starting ONLY when a counter-notice is filed
   const counterWindowEndsIso =
     noticeType === 'dmca_counter'
-      ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+      ? addUsBusinessDays(new Date(), 12).toISOString()
       : null
   const slaDeadlineAt =
     isStatutoryTakedown && isDmcaSpokeRelay
@@ -882,7 +910,8 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       electronic_signature: electronicSignature || fullLegalName,
       submitted_at: nowIso,
     },
-    noticeId
+    noticeId,
+    supabaseAdmin
   )
 
   const claimantMasked = maskLegalName(fullLegalName || electronicSignature)
@@ -1021,6 +1050,16 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
           await stripHashesFromPublicBlueprints(preSpokeDb, hashTokens)
         }
 
+        // Also soft-hide any matching non-mod hosted Spoke UGC (nexus_assets, themes, Comm-Link posts/comments, Storage images)
+        await enforceNonModSpokeUgcTakedown({
+          spokeDb: preSpokeDb,
+          rawIdentifiers: effectiveTargetIdentifiers,
+          hashTokens,
+          tier: targetSoftHideTier,
+          reason: softHideReason,
+          removeStorageObjects: noticeType === 'take_it_down_ncii',
+        })
+
         if (linkedMason.profile_id) {
           try {
             if (noticeType === 'take_it_down_ncii') {
@@ -1056,30 +1095,17 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     effectiveTargetScope === 'hub' &&
     isStatutoryTakedown
   ) {
-    const hubUuids = effectiveTargetIdentifiers.filter((tok: string) => UUID_REGEX.test(tok))
-    if (hubUuids.length > 0) {
-      try {
-        const { data: hubAssets } = await supabaseAdmin
-          .from('nexus_assets')
-          .select('id, author_id')
-          .in('id', hubUuids)
-        if (Array.isArray(hubAssets) && hubAssets.length > 0) {
-          await supabaseAdmin
-            .from('nexus_assets')
-            .update({ is_public: false, has_pending_flag: false })
-            .in(
-              'id',
-              hubAssets.map((a: any) => a.id)
-            )
-          autoFlagged = true
-          const firstAuthor = hubAssets.find((a: any) => a?.author_id && UUID_REGEX.test(String(a.author_id)))
-          if (firstAuthor?.author_id) {
-            linkedMason.profile_id = String(firstAuthor.author_id)
-          }
-        }
-      } catch {
-        // Hub nexus_assets auto-flag best-effort
-      }
+    try {
+      const hubRes = await enforceHubAssetTakedown({
+        supabaseAdmin,
+        rawIdentifiers: effectiveTargetIdentifiers,
+        tier: noticeType === 'take_it_down_ncii' ? 6 : 5,
+        removeStorageObjects: noticeType === 'take_it_down_ncii',
+      })
+      if (hubRes.affectedCount > 0) autoFlagged = true
+      if (hubRes.firstAuthorId) linkedMason.profile_id = hubRes.firstAuthorId
+    } catch {
+      // Hub asset auto-flag best-effort
     }
   }
 
@@ -1184,7 +1210,8 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       perjury_authority_attested: perjuryAuthorityAttested,
       jurisdiction_attested: jurisdictionAttested,
       forwarding_acknowledged: forwardingAcknowledged,
-      electronic_signature: electronicSignature || fullLegalName,
+      // Zero-PII Column Hardening: full legal signature is stored inside `sealed_legal_contact`, never in plaintext
+      electronic_signature: '[STATUTORY_SIGNATURE_SEALED]',
       submitter_user_id: user?.id || null,
       affected_user_id: linkedMason.profile_id || null,
       relay_status: relayStatus,
@@ -1194,6 +1221,10 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         original_notice_id: parentTakedownNotice?.id || payload?.original_notice_id || null,
         subject: String(payload?.subject || targetTitlesSummary || '').trim().slice(0, 160) || null,
         target_spoke_name: spokeName,
+        claimant_company_or_agent: companyOrAgent || null,
+        claimant_email_domain: replyDomain || null,
+        statutory_signature_verified: true,
+        offline_public_key_sealed: sealedContact.startsWith('enc:asym1:'),
         auto_flagged: autoFlagged,
         auto_hidden_tier1: autoFlagged,
         auto_hidden_tier: autoFlagged ? (noticeType === 'take_it_down_ncii' ? 6 : 5) : null,
@@ -1211,12 +1242,63 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     })
   if (noticeErr) throw noticeErr
 
-  // If this is a § 512(g)(3) counter-notice referencing an active takedown notice, link & start the 10-14d window
+  // If this is a § 512(g)(3) counter-notice referencing an active takedown notice, link & start the 10-14 business-day window
+  // AND promptly dispatch statutory copy of the counter-notice to the original claimant per 17 U.S.C. § 512(g)(2)(B).
   if (noticeType === 'dmca_counter' && parentTakedownNotice?.id) {
     const prevParentMeta =
       typeof parentTakedownNotice.metadata === 'object' && parentTakedownNotice.metadata !== null
         ? parentTakedownNotice.metadata
         : {}
+    let claimantNotifiedAt: string | null = null
+    try {
+      const origClaimant = await openLegalContact(
+        String(parentTakedownNotice.sealed_legal_contact || ''),
+        String(parentTakedownNotice.id)
+      )
+      const origEmail = String(origClaimant?.email || '').trim()
+      if (origEmail && isValidLegalNoticeEmail(origEmail)) {
+        const supabaseUrlEnv = String(Deno.env.get('SUPABASE_URL') || '').trim()
+        const svcKeyEnv = String(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim()
+        if (supabaseUrlEnv && svcKeyEnv) {
+          await fetch(`${supabaseUrlEnv}/functions/v1/keeper-email-dispatch`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${svcKeyEnv}`,
+              apikey: svcKeyEnv,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              mode: 'direct_legal_notice',
+              to_email: origEmail,
+              subject: `[17 U.S.C. § 512(g)(2)(B)] DMCA Counter-Notice Received — Notice #${String(
+                parentTakedownNotice.id
+              ).slice(0, 8)}`,
+              body_text: [
+                `Pursuant to 17 U.S.C. § 512(g)(2)(B), Sanctuary OS Designated DMCA Agent notifies you that a sworn § 512(g)(3) Counter-Notification (#${noticeId.slice(
+                  0,
+                  8
+                )}) has been filed regarding your original Takedown Notice #${String(
+                  parentTakedownNotice.id
+                ).slice(0, 8)} on ${spokeName}.`,
+                '',
+                '--- SWORN § 512(g)(3) COUNTER-NOTIFICATION COPY ---',
+                `Subscriber Legal Name: ${fullLegalName}`,
+                `Physical Address: ${physicalAddress}`,
+                `Telephone: ${phone}`,
+                `Email: ${replyEmail}`,
+                `Electronic Signature: /s/ ${electronicSignature || fullLegalName}`,
+                `Statement Under Penalty of Perjury & Federal District Court Jurisdiction Consent: Confirmed`,
+                `Counter-Notice Statement: ${workDescription}`,
+                '',
+                `STATUTORY NOTICE (17 U.S.C. § 512(g)(2)(C)): Sanctuary OS will restore the removed metadata/material in 10 to 14 US business days (target restoration: ${counterWindowEndsIso}) unless our Designated Agent receives written notice from you that you have filed an action seeking a court order to restrain the subscriber from engaging in infringing activity.`,
+              ].join('\n'),
+            }),
+          }).catch(() => {})
+          claimantNotifiedAt = nowIso
+        }
+      }
+    } catch {}
+
     await supabaseAdmin
       .from('dmca_compliance_notices')
       .update({
@@ -1230,6 +1312,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
           counter_notice_filed_at: nowIso,
           counter_notice_by_user_id: user?.id || null,
           counter_notice_statement: workDescription.slice(0, 1200),
+          claimant_counter_forwarded_at: claimantNotifiedAt,
         },
       })
       .eq('id', parentTakedownNotice.id)
@@ -1561,16 +1644,12 @@ export async function handleListSpokeDmcaNotices(ctx: {
         .from('keeper_system_broadcasts')
         .insert({
           title: broadcastTitle,
+          category: 'Compliance_Internal',
           description: `Hour-36 TAKE IT DOWN Act safeguard scrubbed ${hashTokens.length} SHA-256 hash(es) on ${spokeDisplayName}. Complete triage before Hour 48.`,
-          body: broadcastBody,
-          target_audience: `${spokeDisplayName} Wayfinders`,
-          is_urgent: true,
-          is_active: true,
-          metadata: {
-            dmca_notice_id: row.id,
-            spoke_id: sid,
-            auto_safeguard_36h: true,
-          },
+          message: broadcastBody,
+          target_audience: 'Internal_Pipeline',
+          is_pinned: 'false',
+          is_active: false,
         })
         .select('id')
         .maybeSingle()
@@ -1682,7 +1761,8 @@ export async function handleListSpokeDmcaNotices(ctx: {
             has_pending_flag: Boolean(m.has_pending_flag),
             status: m.status,
             status_reason: m.status_reason || null,
-            image_url: m.image_url || null,
+            image_url: Number(m.compliance_tier || 0) >= 6 ? null : m.image_url || null,
+            image_suppressed_contraband: Number(m.compliance_tier || 0) >= 6,
             category_override: m.category_override || null,
             compatible_versions: m.compatible_versions || null,
             requiredDLC: m.requiredDLC || null,
@@ -1718,7 +1798,8 @@ export async function handleListSpokeDmcaNotices(ctx: {
               has_pending_flag: Boolean(modObj.has_pending_flag),
               status: modObj.status,
               status_reason: modObj.status_reason || null,
-              image_url: modObj.image_url || null,
+              image_url: Number(modObj.compliance_tier || 0) >= 6 ? null : modObj.image_url || null,
+              image_suppressed_contraband: Number(modObj.compliance_tier || 0) >= 6,
               category_override: modObj.category_override || null,
               compatible_versions: modObj.compatible_versions || null,
               requiredDLC: modObj.requiredDLC || null,
@@ -1797,10 +1878,8 @@ export async function handleListSpokeDmcaNotices(ctx: {
 
   const enriched = await Promise.all(
     (rows || []).map(async (row: any) => {
-      const decryptedContact = await openLegalContact(
-        String(row.sealed_legal_contact || ''),
-        String(row.id)
-      )
+      // Zero-Honeypot Queue Load: NEVER mass-decrypt `sealed_legal_contact` on queue listing.
+      // Contact unsealing requires an explicit audited `UNSEAL_LEGAL_CONTACT` action per notice.
       const isOverdue =
         row.target_scope === 'spoke' &&
         row.relay_status === 'SPOKE_PENDING_SLA' &&
@@ -1812,13 +1891,11 @@ export async function handleListSpokeDmcaNotices(ctx: {
         overdueSpokeCounts[key] = (overdueSpokeCounts[key] || 0) + 1
       }
 
-      const rawEmail = String(decryptedContact?.email || '').trim()
-      const atIdx = rawEmail.indexOf('@')
-      const emailDomain = atIdx > 0 ? rawEmail.slice(atIdx + 1).toLowerCase() : ''
+      const emailDomain = String(row.metadata?.claimant_email_domain || '').trim().toLowerCase()
+      const storedOrg = String(row.metadata?.claimant_company_or_agent || '').trim() || null
       const authorityCheckRecommended = Boolean(
-        String(decryptedContact?.company_or_agent || '').trim() &&
-          emailDomain &&
-          CONSUMER_WEBMAIL_DOMAINS.has(emailDomain)
+        row.metadata?.authority_check_recommended ||
+          (storedOrg && emailDomain && CONSUMER_WEBMAIL_DOMAINS.has(emailDomain))
       )
 
       const sid = String(row.target_spoke_id || '').trim()
@@ -1853,21 +1930,28 @@ export async function handleListSpokeDmcaNotices(ctx: {
         }
       }
 
-      const safeContactPayload = isKeeper
-        ? decryptedContact
-        : {
-            company_or_agent: String(decryptedContact?.company_or_agent || '').trim() || null,
-            has_sealed_contact: Boolean(decryptedContact),
-            statutory_signature_verified: Boolean(row.electronic_signature),
-          }
+      const hasSealedEnvelope = Boolean(
+        row.sealed_legal_contact &&
+          !String(row.sealed_legal_contact).startsWith('shredded:')
+      )
+      const safeContactPayload = {
+        company_or_agent: storedOrg,
+        has_sealed_contact: hasSealedEnvelope,
+        requires_offline_private_key: String(row.sealed_legal_contact || '').startsWith('enc:asym1:'),
+        statutory_signature_verified: Boolean(
+          row.metadata?.statutory_signature_verified || row.electronic_signature
+        ),
+      }
 
       return {
         ...row,
         sealed_legal_contact: undefined,
         claimant_name_masked: isKeeper ? row.claimant_name_masked : null,
         reply_email_masked: isKeeper ? row.reply_email_masked : null,
-        electronic_signature: isKeeper ? row.electronic_signature : null,
-        statutory_signature_verified: Boolean(row.electronic_signature),
+        electronic_signature: null,
+        statutory_signature_verified: Boolean(
+          row.metadata?.statutory_signature_verified || row.electronic_signature
+        ),
         decrypted_contact: safeContactPayload,
         is_sla_overdue: Boolean(isOverdue),
         authority_check_recommended: authorityCheckRecommended,
@@ -1911,6 +1995,8 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       'HOLD_VERIFY_AUTHORITY',
       'REJECT_NOTICE',
       'ACCEPT_COUNTER_NOTICE',
+      'RECORD_COURT_ACTION_FILED',
+      'UNSEAL_LEGAL_CONTACT',
       'RESTORE_MATERIAL',
       'NOTIFY_LINKED_MASON',
       'ESCALATE_REPORT_ACT_TIER6',
@@ -1955,13 +2041,48 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     subAction === 'ESCALATE_REPORT_ACT_TIER7' ||
     subAction === 'ESCALATE_REPORT_ACT_TIER6'
 
+  const isNoticeSlaOverdue =
+    Boolean(notice.sla_deadline_at) &&
+    new Date(notice.sla_deadline_at).getTime() < Date.now()
+  const isKeeperAllowedFallback =
+    isKeeper &&
+    (isNoticeSlaOverdue ||
+      subAction === 'RECORD_COURT_ACTION_FILED' ||
+      subAction === 'UNSEAL_LEGAL_CONTACT')
+
+  if (subAction === 'UNSEAL_LEGAL_CONTACT') {
+    if (!isKeeper) {
+      throw new Error('Forbidden: Only Keepers Core may unseal statutory contact custody envelopes.')
+    }
+    const decrypted = await openLegalContact(
+      String(notice.sealed_legal_contact || ''),
+      noticeId,
+      payload?.offline_private_key_jwk || null
+    )
+    await writeSafeAuditLog(supabaseAdmin, {
+      action: 'Audited Statutory Legal Contact Unseal',
+      target_table: 'dmca_compliance_notices',
+      target_name: `#${noticeId.slice(0, 8)}`,
+      actor_id: v_user_id,
+      game_name: 'Core OS',
+      reason: resolutionNotes,
+    })
+    return {
+      ok: true,
+      notice_id: noticeId,
+      decrypted_contact: decrypted,
+      requires_offline_private_key:
+        !decrypted && String(notice.sealed_legal_contact || '').startsWith('enc:asym1:'),
+    }
+  }
+
   if (isSpokeNotice && !isReportActEscalation) {
-    if (callerContext === 'keepers_core') {
+    if (callerContext === 'keepers_core' && !isKeeperAllowedFallback) {
       throw new Error(
-        'Forbidden: Partner Spoke statutory notices are read-only view copies in Keepers Core and can only be triaged by that Spoke’s Wayfinder or Oversight staff.'
+        'Forbidden: Partner Spoke statutory notices are triaged by that Spoke’s Wayfinder or Oversight staff until the 48-hour statutory SLA expires.'
       )
     }
-    if (!isSpokeCompliance || String(notice.target_spoke_id || '') !== String(game?.id || '')) {
+    if (!isKeeperAllowedFallback && (!isSpokeCompliance || String(notice.target_spoke_id || '') !== String(game?.id || ''))) {
       throw new Error('Forbidden: Cross-Spoke DMCA triage denied')
     }
   } else if (isSpokeNotice && isReportActEscalation) {
@@ -2006,7 +2127,8 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   }
 
   const nowIso = new Date().toISOString()
-  const windowEndsIso = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+  // 17 U.S.C. § 512(g)(2)(C): 10 to 14 US federal business days
+  const windowEndsIso = addUsBusinessDays(new Date(), 12).toISOString()
   const { gameDb, game: resolvedGame } = await resolveSpokeClientForNotice(
     supabaseAdmin,
     notice,
@@ -2160,6 +2282,15 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         affectedBlueprintsCount += await stripHashesFromPublicBlueprints(gameDb, hashTokens)
       }
 
+      await enforceNonModSpokeUgcTakedown({
+        spokeDb: gameDb,
+        rawIdentifiers: notice.target_identifiers || [],
+        hashTokens,
+        tier: validatedTier,
+        reason: holdReason,
+        removeStorageObjects: true,
+      })
+
       const linkedInfo = await resolveLinkedMasonAccount(
         gameDb,
         matchedMods,
@@ -2171,65 +2302,90 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       nextLinkedMason = linkedInfo
 
       if (nextAffectedUserId) {
-        const { data: hubProf } = await supabaseAdmin
-          .from('profiles')
-          .select('dmca_strike_count, dmca_strike_log')
-          .eq('id', nextAffectedUserId)
-          .maybeSingle()
-
-        const currentStrikes = Number(hubProf?.dmca_strike_count || 0)
-        const nextStrikes = currentStrikes + 1
-        strikeCountUpdated = nextStrikes
-        publishingRevokedNow = nextStrikes >= 3
-
-        const strikeEntry = {
-          notice_id: noticeId,
-          spoke_id: notice.target_spoke_id,
-          strike_number: nextStrikes,
-          recorded_at: nowIso,
-          notes: resolutionNotes || 'Validated § 512(c)(3) takedown hold',
-        }
-        const prevLog = Array.isArray(hubProf?.dmca_strike_log) ? hubProf.dmca_strike_log : []
-
-        await supabaseAdmin
-          .from('profiles')
-          .update({
-            dmca_strike_count: nextStrikes,
-            cloud_publishing_revoked: publishingRevokedNow,
-            cloud_publishing_revoked_reason: publishingRevokedNow
-              ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
-              : null,
-            dmca_strike_log: [...prevLog, strikeEntry],
-          })
-          .eq('id', nextAffectedUserId)
-
-        await gameDb
-          .from('profiles')
-          .update({
-            dmca_strike_count: nextStrikes,
-            cloud_publishing_revoked: publishingRevokedNow,
-          })
-          .eq('id', nextAffectedUserId)
-
-        if (publishingRevokedNow) {
+        if (isTakeItDownAct) {
+          // 47 U.S.C. § 223a NCII / Deepfake Violation: immediate publishing revocation (never conflated with § 512(i) 3-strike copyright counts)
+          publishingRevokedNow = true
+          await supabaseAdmin
+            .from('profiles')
+            .update({
+              cloud_publishing_revoked: true,
+              cloud_publishing_revoked_reason:
+                'Validated Federal TAKE IT DOWN Act violation (47 U.S.C. § 223a)',
+            })
+            .eq('id', nextAffectedUserId)
+          await gameDb
+            .from('profiles')
+            .update({
+              cloud_publishing_revoked: true,
+            })
+            .eq('id', nextAffectedUserId)
           await gameDb
             .from('masons')
             .update({ is_verified: false })
             .eq('profile_id', nextAffectedUserId)
+        } else {
+          const { data: hubProf } = await supabaseAdmin
+            .from('profiles')
+            .select('dmca_strike_count, dmca_strike_log')
+            .eq('id', nextAffectedUserId)
+            .maybeSingle()
+
+          const currentStrikes = Number(hubProf?.dmca_strike_count || 0)
+          const nextStrikes = currentStrikes + 1
+          strikeCountUpdated = nextStrikes
+          publishingRevokedNow = nextStrikes >= 3
+          if (linkedInfo.is_verified && publishingRevokedNow) {
+            ;(linkedInfo as any).was_verified_before_revocation = true
+          }
+
+          const strikeEntry = {
+            notice_id: noticeId,
+            spoke_id: notice.target_spoke_id,
+            strike_number: nextStrikes,
+            recorded_at: nowIso,
+            notes: resolutionNotes || 'Validated § 512(c)(3) takedown hold',
+          }
+          const prevLog = Array.isArray(hubProf?.dmca_strike_log) ? hubProf.dmca_strike_log : []
+
+          await supabaseAdmin
+            .from('profiles')
+            .update({
+              dmca_strike_count: nextStrikes,
+              cloud_publishing_revoked: publishingRevokedNow,
+              cloud_publishing_revoked_reason: publishingRevokedNow
+                ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
+                : null,
+              dmca_strike_log: [...prevLog, strikeEntry],
+            })
+            .eq('id', nextAffectedUserId)
+
+          await gameDb
+            .from('profiles')
+            .update({
+              dmca_strike_count: nextStrikes,
+              cloud_publishing_revoked: publishingRevokedNow,
+            })
+            .eq('id', nextAffectedUserId)
+
+          if (publishingRevokedNow) {
+            await gameDb
+              .from('masons')
+              .update({ is_verified: false })
+              .eq('profile_id', nextAffectedUserId)
+          }
         }
 
-        const decryptedClaimant = await openLegalContact(
-          String(notice.sealed_legal_contact || ''),
-          noticeId
-        )
+        const decryptedClaimant = !isTakeItDownAct
+          ? await openLegalContact(String(notice.sealed_legal_contact || ''), noticeId)
+          : null
         const claimantIdentityParts = [
           decryptedClaimant?.full_legal_name
             ? `Claimant Legal Name: ${decryptedClaimant.full_legal_name}`
-            : notice.electronic_signature
-              ? `Claimant Legal Name: ${notice.electronic_signature}`
-              : null,
-          decryptedClaimant?.company_or_agent
-            ? `Organization / Agent: ${decryptedClaimant.company_or_agent}`
+            : null,
+          decryptedClaimant?.company_or_agent || notice.metadata?.claimant_company_or_agent
+            ? `Organization / Agent: ${
+                decryptedClaimant?.company_or_agent || notice.metadata?.claimant_company_or_agent
+              }`
             : null,
           decryptedClaimant?.physical_address
             ? `Physical Address: ${decryptedClaimant.physical_address}`
@@ -2243,14 +2399,11 @@ export async function handleExecuteDmcaTriageAction(ctx: {
               user_id: nextAffectedUserId,
               actor_id: v_user_id,
               type: 'take_it_down_validated',
-              title: publishingRevokedNow
-                ? 'TAKE IT DOWN Act Removal & Cloud Publishing Revoked'
-                : `TAKE IT DOWN Act Removal Confirmed (Strike ${nextStrikes}/3)`,
-              message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(0, 8)} has been permanently suppressed (Tier 6) and duplicate SHA-256 hashes scrubbed from public Cloud Blueprints.${
-                publishingRevokedNow
-                  ? '\n\nCloud publishing privileges have been automatically revoked upon reaching 3 strikes.'
-                  : ''
-              }`,
+              title: 'TAKE IT DOWN Act Removal & Cloud Publishing Revoked',
+              message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(
+                0,
+                8
+              )} has been permanently suppressed (Tier 6), duplicate SHA-256 hashes scrubbed, and cloud publishing privileges revoked.`,
             })
           } else {
             await gameDb.from('notifications').insert({
@@ -2259,8 +2412,11 @@ export async function handleExecuteDmcaTriageAction(ctx: {
               type: 'dmca_takedown_notice',
               title: publishingRevokedNow
                 ? 'DMCA Takedown & Cloud Publishing Revoked (§ 512(i))'
-                : `DMCA Takedown Hold Placed (Strike ${nextStrikes}/3)`,
-              message: `Material referenced under DMCA Notice #${noticeId.slice(0, 8)} has been soft-delisted (Tier 5). You have 10–14 business days to file a § 512(g)(3) counter-notice.${
+                : `DMCA Takedown Hold Placed (Strike ${strikeCountUpdated || 1}/3)`,
+              message: `Material referenced under DMCA Notice #${noticeId.slice(
+                0,
+                8
+              )} has been soft-delisted (Tier 5). You may file a sworn 17 U.S.C. § 512(g)(3) counter-notice (triggering a 10–14 US business day restoration clock).${
                 claimantIdentityParts.length > 0
                   ? `\n\nClaimant Contact Disclosure (17 U.S.C. § 512(c)(3)(A)(iv)):\n${claimantIdentityParts.join('\n')}`
                   : ''
@@ -2276,14 +2432,56 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         }
       }
     } else if (!isSpokeNotice) {
-      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
-        UUID_REGEX.test(tok)
-      )
-      if (hubUuids.length > 0) {
-        await supabaseAdmin
-          .from('nexus_assets')
-          .update({ is_public: false, has_pending_flag: false })
-          .in('id', hubUuids)
+      const hubRes = await enforceHubAssetTakedown({
+        supabaseAdmin,
+        rawIdentifiers: notice.target_identifiers || [],
+        tier: validatedTier,
+        removeStorageObjects: true,
+      })
+      affectedModsCount = hubRes.affectedCount
+      if (hubRes.firstAuthorId) {
+        nextAffectedUserId = hubRes.firstAuthorId
+        if (isTakeItDownAct) {
+          publishingRevokedNow = true
+          await supabaseAdmin
+            .from('profiles')
+            .update({
+              cloud_publishing_revoked: true,
+              cloud_publishing_revoked_reason:
+                'Validated Federal TAKE IT DOWN Act violation (47 U.S.C. § 223a)',
+            })
+            .eq('id', nextAffectedUserId)
+        } else {
+          const { data: hubProf } = await supabaseAdmin
+            .from('profiles')
+            .select('dmca_strike_count, dmca_strike_log')
+            .eq('id', nextAffectedUserId)
+            .maybeSingle()
+          const nextStrikes = Number(hubProf?.dmca_strike_count || 0) + 1
+          strikeCountUpdated = nextStrikes
+          publishingRevokedNow = nextStrikes >= 3
+          const prevLog = Array.isArray(hubProf?.dmca_strike_log) ? hubProf.dmca_strike_log : []
+          await supabaseAdmin
+            .from('profiles')
+            .update({
+              dmca_strike_count: nextStrikes,
+              cloud_publishing_revoked: publishingRevokedNow,
+              cloud_publishing_revoked_reason: publishingRevokedNow
+                ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
+                : null,
+              dmca_strike_log: [
+                ...prevLog,
+                {
+                  notice_id: noticeId,
+                  spoke_id: null,
+                  strike_number: nextStrikes,
+                  recorded_at: nowIso,
+                  notes: resolutionNotes || 'Validated Hub § 512(c)(3) takedown',
+                },
+              ],
+            })
+            .eq('id', nextAffectedUserId)
+        }
       }
     }
     nextRelayStatus = isTakeItDownAct ? 'VALIDATED_PERMANENT_SUPPRESSION' : 'VALIDATED_HOLD'
@@ -2358,18 +2556,26 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           // Notification best-effort
         }
       }
+      await enforceNonModSpokeUgcTakedown({
+        spokeDb: gameDb,
+        rawIdentifiers: notice.target_identifiers || [],
+        hashTokens: [],
+        tier: 0,
+        reason: '',
+        restoreToClean: true,
+      })
     } else if (!isSpokeNotice) {
-      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
-        UUID_REGEX.test(tok)
-      )
-      if (hubUuids.length > 0) {
-        await supabaseAdmin
-          .from('nexus_assets')
-          .update({ is_public: true, has_pending_flag: false })
-          .in('id', hubUuids)
-      }
+      await enforceHubAssetTakedown({
+        supabaseAdmin,
+        rawIdentifiers: notice.target_identifiers || [],
+        tier: 0,
+        restoreToClean: true,
+      })
     }
     nextRelayStatus = 'REJECTED_INVALID'
+  } else if (subAction === 'RECORD_COURT_ACTION_FILED') {
+    // 17 U.S.C. § 512(g)(2)(C): Claimant filed an action seeking a court order — freeze restoration indefinitely
+    nextRelayStatus = 'COURT_ACTION_HOLD'
   } else if (subAction === 'ACCEPT_COUNTER_NOTICE') {
     nextRelayStatus = 'COUNTER_NOTICE_PENDING_10_14D'
   } else if (subAction === 'RESTORE_MATERIAL') {
@@ -2453,6 +2659,13 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           })
           .eq('id', affectedUid)
 
+        if (!stillRevoked && notice.metadata?.linked_mason?.was_verified_before_revocation) {
+          await gameDb
+            .from('masons')
+            .update({ is_verified: true })
+            .eq('profile_id', affectedUid)
+        }
+
         try {
           await gameDb.from('notifications').insert({
             user_id: affectedUid,
@@ -2465,16 +2678,21 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           // Notification best-effort
         }
       }
+      await enforceNonModSpokeUgcTakedown({
+        spokeDb: gameDb,
+        rawIdentifiers: notice.target_identifiers || [],
+        hashTokens: [],
+        tier: 0,
+        reason: '',
+        restoreToClean: true,
+      })
     } else if (!isSpokeNotice) {
-      const hubUuids = normalizeTargetIdentifiers(notice.target_identifiers || []).filter((tok) =>
-        UUID_REGEX.test(tok)
-      )
-      if (hubUuids.length > 0) {
-        await supabaseAdmin
-          .from('nexus_assets')
-          .update({ is_public: true, has_pending_flag: false })
-          .in('id', hubUuids)
-      }
+      await enforceHubAssetTakedown({
+        supabaseAdmin,
+        rawIdentifiers: notice.target_identifiers || [],
+        tier: 0,
+        restoreToClean: true,
+      })
     }
     nextRelayStatus = 'RESTORED'
   }
@@ -2489,7 +2707,10 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         ? resolutionNotes ||
           'Paused pending 17 U.S.C. § 512(c)(3)(A)(i)/(vi) claimant authority verification.'
         : resolutionNotes || null,
-    resolved_at: subAction === 'HOLD_VERIFY_AUTHORITY' ? null : nowIso,
+    resolved_at:
+      subAction === 'HOLD_VERIFY_AUTHORITY' || subAction === 'RECORD_COURT_ACTION_FILED'
+        ? null
+        : nowIso,
     updated_at: nowIso,
     metadata: {
       ...prevNoticeMeta,
@@ -2498,21 +2719,24 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         ? { forwarded_to_creator_at: nowIso, mason_notified_at: nowIso }
         : {}),
       ...(subAction === 'HOLD_VERIFY_AUTHORITY' ? { authority_hold_at: nowIso } : {}),
+      ...(subAction === 'RECORD_COURT_ACTION_FILED'
+        ? { court_action_filed: true, court_action_recorded_at: nowIso }
+        : {}),
     },
   }
-  if (
-    (subAction === 'VALIDATE_TAKEDOWN' && String(notice.notice_type || '').toLowerCase() !== 'take_it_down_ncii') ||
-    subAction === 'ACCEPT_COUNTER_NOTICE'
-  ) {
+  if (subAction === 'ACCEPT_COUNTER_NOTICE') {
     noticeUpdate.counter_window_ends_at = windowEndsIso
     noticeUpdate.sla_deadline_at = null
   } else if (
     subAction === 'VALIDATE_TAKEDOWN' ||
+    subAction === 'RECORD_COURT_ACTION_FILED' ||
     subAction === 'RESTORE_MATERIAL' ||
     subAction === 'REJECT_NOTICE'
   ) {
     noticeUpdate.sla_deadline_at = null
-    noticeUpdate.counter_window_ends_at = null
+    if (subAction !== 'VALIDATE_TAKEDOWN' || !notice.counter_window_ends_at) {
+      noticeUpdate.counter_window_ends_at = null
+    }
   }
 
   const { error: updNoticeErr } = await supabaseAdmin
@@ -2655,10 +2879,8 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
     .select(
       'id, name, master_author, mason_id, slug, compliance_tier, has_pending_flag, is_nsfw, status, mod_versions(dna_hash)'
     )
-    .eq('compliance_tier', 0)
-    .eq('has_pending_flag', false)
-    .eq('is_nsfw', false)
-    .in('status', eligibleStatuses)
+    .in('compliance_tier', [0, 1, 2, 3, 4])
+    .in('status', [...eligibleStatuses, 'pending', 'under_review'])
     .order('created_at', { ascending: false })
     .limit(30)
 
@@ -2707,7 +2929,7 @@ export async function handleSearchSpokeDmcaTargets(ctx: {
   ])
 
   const eligibleMods = (modsRows || []).filter((m: any) => {
-    if (!m || Number(m.compliance_tier) !== 0 || m.has_pending_flag === true || m.is_nsfw === true) {
+    if (!m || Number(m.compliance_tier) >= 5) {
       return false
     }
     const rawName = String(m.name || '').trim()
@@ -2920,11 +3142,11 @@ export async function handleListMasonDmcaNotices(ctx: {
       }
     }
 
-    const decryptedContact = await openLegalContact(
-      String(row.sealed_legal_contact || ''),
-      String(row.id)
-    )
-    const companyOrAgent = String(decryptedContact?.company_or_agent || '').trim() || null
+    const isTakeItDown = String(row.notice_type || '').toLowerCase() === 'take_it_down_ncii'
+    // 47 U.S.C. § 223a Victim Privacy Shield: NEVER expose victim org, description, or URLs to the uploader!
+    const companyOrAgent = isTakeItDown
+      ? null
+      : String(row.metadata?.claimant_company_or_agent || '').trim() || null
 
     matchedNotices.push({
       id: row.id,
@@ -2935,12 +3157,14 @@ export async function handleListMasonDmcaNotices(ctx: {
         row.metadata?.target_spoke_name || game.name || game.schema_id || 'Partner Spoke',
       target_identifiers: tokens,
       resolved_targets: matchedTargets,
-      work_description: row.work_description || null,
-      work_url: row.work_url || null,
+      work_description: isTakeItDown
+        ? 'Sealed under Federal TAKE IT DOWN Act victim privacy shield (47 U.S.C. § 223a).'
+        : row.work_description || null,
+      work_url: isTakeItDown ? null : row.work_url || null,
       relay_status: row.relay_status,
       sla_deadline_at: row.sla_deadline_at || null,
-      counter_window_ends_at: row.counter_window_ends_at || null,
-      resolution_notes: row.resolution_notes || null,
+      counter_window_ends_at: isTakeItDown ? null : row.counter_window_ends_at || null,
+      resolution_notes: isTakeItDown ? null : row.resolution_notes || null,
       created_at: row.created_at,
       updated_at: row.updated_at || row.created_at,
       claimant_organization: companyOrAgent,
@@ -3058,9 +3282,12 @@ export async function handleInspectSpokeDmcaTarget(ctx: {
     (String(masonObj?.profile_id || '') === callerUserId ||
       String(modRow.mason_id || '') === callerUserId)
 
-  // Tier 7 Federal REPORT Act contraband is strictly hidden from everyone except Keepers Core
+  // 18 U.S.C. § 2258A Strict Zero Tip-Off: return generic null (indistinguishable from non-existent) instead of an explicit Federal Hold error
   if (tier === 7 && !isKeeper) {
-    throw new Error('Forbidden: Record sealed under Federal Statutory Compliance Hold')
+    return new Response(JSON.stringify({ ok: true, mod: null }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200,
+    })
   }
   if (tier >= 1 && tier <= 6 && !canInspectRestricted && !isLinkedOwner) {
     throw new Error('Forbidden: Restricted compliance clearance required to inspect held record')
@@ -3138,8 +3365,11 @@ export async function handleInspectSpokeDmcaTarget(ctx: {
 
   const sanitizeModOut = (m: any) => {
     const mMason = Array.isArray(m.masons) ? m.masons[0] : m.masons
+    const mTier = Number(m?.compliance_tier || 0)
     return {
       ...m,
+      image_url: mTier >= 6 ? null : m.image_url || null,
+      image_suppressed_contraband: mTier >= 6,
       masons: mMason ? { id: mMason.id, name: mMason.name, is_verified: mMason.is_verified } : null,
     }
   }

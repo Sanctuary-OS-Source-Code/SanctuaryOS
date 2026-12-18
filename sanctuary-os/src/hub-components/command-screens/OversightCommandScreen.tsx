@@ -517,6 +517,11 @@ export function OversightCommandScreen({
             label={t("defcon_title", "Lockdown Override")}
             colorClass={defconLevel === 1 ? "text-[var(--danger)]" : "text-[var(--success)]"}
             onClick={onOpenDefcon}
+            tooltipTitle={t("defcon_title", "Lockdown Override")}
+            tooltipSubtitle={t(
+              "cmd_tile_defcon_hover",
+              "Configure Spoke DEFCON patch alerts, baseline game versions, and {Vault} protection."
+            )}
           />
         )}
         {canCompliance && <DashboardStatTile
@@ -540,6 +545,11 @@ export function OversightCommandScreen({
             }
             setTab("compliance");
           }}
+          tooltipTitle={t("tab_compliance", "Compliance")}
+          tooltipSubtitle={t(
+            "cmd_tile_compliance_hover",
+            "Inspect FCL classification tiers, statutory queues, and pending compliance reviews."
+          )}
         />}
         {canSupport && <DashboardStatTile
           icon={t("icon_local_activity", "local_activity")}
@@ -547,6 +557,14 @@ export function OversightCommandScreen({
           label={t("support_queue", "Support Queue")}
           colorClass={stats.supportTickets > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
           onClick={() => setTab("sanctuary_tickets")}
+          tooltipTitle={t("support_queue", "Support Queue")}
+          tooltipSubtitle={
+            recentSupport[0]?.subject ||
+            t(
+              "cmd_tile_spoke_support_hover",
+              "Review escalated Spoke support dossiers and specialist queues."
+            )
+          }
         />}
         {canMalware && <DashboardStatTile
           icon={t("icon_coronavirus", "coronavirus")}
@@ -557,6 +575,11 @@ export function OversightCommandScreen({
             if (setComplianceFilter) setComplianceFilter("overview");
             setTab("malware_oversight");
           }}
+          tooltipTitle={t("malware_manifests", "Malware & Manifests")}
+          tooltipSubtitle={t(
+            "cmd_tile_malware_hover",
+            "Audit Tier 8 threat signatures, heuristic triggers, and pending manifest submissions."
+          )}
         />}
         {canSupport && <DashboardStatTile
           icon={t("icon_flag", "flag")}
@@ -564,6 +587,14 @@ export function OversightCommandScreen({
           label={t("nexus_reports", "{Nexus} Reports")}
           colorClass={stats.reportQueue > 0 ? "text-[var(--danger)]" : "theme-text-accent"}
           onClick={() => setTab("reports")}
+          tooltipTitle={t("nexus_reports", "{Nexus} Reports")}
+          tooltipSubtitle={
+            recentReports[0]?.reason ||
+            t(
+              "cmd_tile_reports_hover",
+              "Triage open {Citizen} catalog flags and broken metadata reports."
+            )
+          }
         />}
       </CommandScreenStats>
 
@@ -584,7 +615,7 @@ export function OversightCommandScreen({
                 onJump={() => setTab("identities")}
                 jumpTooltip={`${t("identities_and_masons_title", "Identity & {Masons}")} (${pendingMasonApps.length + pendingStaffApps.length})`}
               />
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {pendingMasonApps.slice(0, 2).map((app) => (
                   <MasonApplicationCard
                     key={app.id}
@@ -637,7 +668,7 @@ export function OversightCommandScreen({
               }}
               jumpTooltip={`${t("dmca_tab_label", "DMCA & Legal")} (${stats.dmcaActive || 0})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane={leadDmcaLane}
                 count={leadDmcaCount}
@@ -667,7 +698,7 @@ export function OversightCommandScreen({
               jumpTooltip={`${t("support_queue", "Support Queue")} (${stats.supportTickets})`}
             />
             {recentSupport.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentSupport.map((tk: any) => (
                   <UniversalCard
                     key={tk.id}
@@ -720,7 +751,7 @@ export function OversightCommandScreen({
               jumpTooltip={`${t("malware_manifests", "Malware & Manifests")} (${stats.pendingManifests})`}
             />
             {recentMalware.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentMalware.map((item: any) => {
                   const targetLabel =
                     item.mod_name ||
@@ -787,7 +818,7 @@ export function OversightCommandScreen({
               jumpTooltip={`${t("tab_compliance", "Compliance")} (${stats.complianceFlags})`}
             />
             {recentCompliance.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentCompliance.map((mod: any) => {
                   const isPendingFlag = ["pending", "under_review", "unverified"].includes(
                     String(mod.status || "").toLowerCase()
@@ -873,7 +904,7 @@ export function OversightCommandScreen({
               jumpTooltip={canSupport ? `${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})` : undefined}
             />
             {canSupport && recentReports.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentReports.map((rep: any) => (
                   <UniversalCard
                     key={`${rep.source}-${rep.id}`}
@@ -901,7 +932,7 @@ export function OversightCommandScreen({
               </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {canIdentities && <UniversalCard
                 layout="vertical"
                 icon={t("icon_group", "group")}

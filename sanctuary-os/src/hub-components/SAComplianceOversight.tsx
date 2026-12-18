@@ -1097,7 +1097,7 @@ export default function SAComplianceOversight({
                   '48-hour TAKE IT DOWN notices, overdue DMCA SLAs, Keepers compliance warnings, and pending FCL reviews'
                 )}
               />
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {openInfractions.length > 0 && (
                   <UniversalCard
                     key="spoke_open_infractions"
@@ -1189,7 +1189,7 @@ export default function SAComplianceOversight({
               onJump={() => setFilterStatus('take_it_down')}
               jumpTooltip={t('take_it_down_tab_short', 'Take It Down')}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}
@@ -1249,7 +1249,7 @@ export default function SAComplianceOversight({
               onJump={() => setFilterStatus('dmca')}
               jumpTooltip={t('dmca_short_tab', 'DMCA')}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane="urgent"
                 count={dmcaOnlyLanes.urgent.length}
@@ -1281,7 +1281,7 @@ export default function SAComplianceOversight({
               onJump={() => setFilterStatus('fcl')}
               jumpTooltip={t('fcl_tab_short', 'FCL')}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}
@@ -1380,7 +1380,7 @@ export default function SAComplianceOversight({
 
     return (
       <div className="flex flex-col gap-8 pb-16 w-full">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+        <div className="sa-card-grid w-full">
           <LiquidGlassAlertCard
             isAlertCard={true}
             tintedBorder={true}
@@ -1614,7 +1614,7 @@ export default function SAComplianceOversight({
                   onJump={() => openFclQueueDrawer('pending')}
                   jumpTooltip={`${t('view_all', 'View All')} (${lanePendingMods.length})`}
                 />
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   <LiquidGlassAlertCard
                     isAlertCard={true}
                     tintedBorder={true}
@@ -1672,7 +1672,7 @@ export default function SAComplianceOversight({
                   onJump={() => openFclQueueDrawer('confirmed')}
                   jumpTooltip={`${t('view_all', 'View All')} (${laneConfirmedMods.length})`}
                 />
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   <LiquidGlassAlertCard
                     isAlertCard={true}
                     tintedBorder={true}

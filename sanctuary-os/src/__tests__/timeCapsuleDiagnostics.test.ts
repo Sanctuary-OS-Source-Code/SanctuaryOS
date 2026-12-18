@@ -21,6 +21,7 @@ vi.hoisted(() => {
 
 import {
   analyzeTimeCapsuleBackups,
+  evaluateDefconBackupPlan,
   normalizeCapsuleVersionKey,
 } from "../side-panels/TimeCapsuleOverviewDrawers";
 
@@ -137,5 +138,73 @@ describe("Time Capsule Overview Diagnostics & Duplicate Snapshot Analyzer", () =
     expect(dupNames).not.toContain("Engine_Core--1.129.39.1030--e_latest");
     expect(dupNames).not.toContain("World_State--1.125.0.1000--w_baseline");
     expect(dupNames).not.toContain("Engine_Core--1.126.73.1030--e_baseline");
+    expect(summary.previousEngineVersion).toBe("v.1.126.73.1030");
+  });
+
+  it("evaluates DEFCON backup needs smartly: skips already-indexed builds, runs World-only on save drift, and catches new patch landings", () => {
+    const backups = [
+      { name: "World_State--1.109.0--1700001000", size_mb: 12 },
+      { name: "Engine_Core--1.109.0--1700000500", size_mb: 0 },
+    ];
+
+    // 1. Current patch 1.109.0 was ALREADY backed up when it dropped, and saves have 0 drift -> skip completely!
+    const alreadyDone = evaluateDefconBackupPlan({
+      backupList: backups,
+      currentDiskVer: "1.109.0",
+      source: "active_defcon",
+      backupTarget: 0,
+      hasWorldPath: true,
+      hasEnginePath: true,
+      worldHasLiveDrift: false,
+    });
+    expect(alreadyDone.engineAlreadySealedForBuild).toBe(true);
+    expect(alreadyDone.worldAlreadyCurrentForBuild).toBe(true);
+    expect(alreadyDone.alreadyFullyProtected).toBe(true);
+    expect(alreadyDone.needEngineBackup).toBe(false);
+    expect(alreadyDone.needWorldBackup).toBe(false);
+
+    // 2. Engine 1.109.0 is already indexed, but player saved new gameplay progress -> seal World only, skip Engine!
+    const worldOnly = evaluateDefconBackupPlan({
+      backupList: backups,
+      currentDiskVer: "1.109.0",
+      source: "pending_update",
+      backupTarget: 0,
+      hasWorldPath: true,
+      hasEnginePath: true,
+      worldHasLiveDrift: true,
+    });
+    expect(worldOnly.engineAlreadySealedForBuild).toBe(true);
+    expect(worldOnly.needEngineBackup).toBe(false);
+    expect(worldOnly.needWorldBackup).toBe(true);
+    expect(worldOnly.alreadyFullyProtected).toBe(false);
+
+    // 3. Launcher installs new update 1.110.0 -> prompt/index new patch 1.110.0 so user never has to redownload!
+    const newPatchLanded = evaluateDefconBackupPlan({
+      backupList: backups,
+      currentDiskVer: "1.110.0",
+      source: "local_patch",
+      backupTarget: 0,
+      hasWorldPath: true,
+      hasEnginePath: true,
+      worldHasLiveDrift: null,
+    });
+    expect(newPatchLanded.engineAlreadySealedForBuild).toBe(false);
+    expect(newPatchLanded.needEngineBackup).toBe(true);
+    expect(newPatchLanded.needWorldBackup).toBe(true);
+    expect(newPatchLanded.hasPreviousEngineBuild).toBe(true);
+    expect(newPatchLanded.previousEngineVersionLabel).toBe("v.1.109.0");
+
+    // 4. Silent hotfix (unchanged version string, changed binary RIP fingerprint) forces fresh Engine pointer index
+    const silentHotfix = evaluateDefconBackupPlan({
+      backupList: backups,
+      currentDiskVer: "1.109.0",
+      source: "silent_hotfix",
+      backupTarget: 2,
+      hasWorldPath: true,
+      hasEnginePath: true,
+      worldHasLiveDrift: false,
+    });
+    expect(silentHotfix.engineAlreadySealedForBuild).toBe(false);
+    expect(silentHotfix.needEngineBackup).toBe(true);
   });
 });

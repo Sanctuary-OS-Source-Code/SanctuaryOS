@@ -865,7 +865,7 @@ export function ScoutQueue({ modList = [], setStatus }: { modList?: any[]; setSt
                 className="col-span-full py-16"
               />
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+              <div className="sa-card-grid">
                 {filteredSubmissions.slice(0, visibleCount).map(renderScoutCard)}
               </div>
             )}

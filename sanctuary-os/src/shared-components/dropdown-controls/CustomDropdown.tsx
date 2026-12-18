@@ -90,6 +90,34 @@ export function CustomDropdown({
         )
       : rawSelectedValues;
 
+  const computeTriggerCoords = React.useCallback(() => {
+    if (!btnRef.current) return null;
+    const rect = btnRef.current.getBoundingClientRect();
+    const exactTriggerWidth = Math.max(160, Math.round(rect.width));
+    const minW = matchTriggerWidth
+      ? exactTriggerWidth
+      : menuMinWidth || (iconOnlyTrigger ? 250 : 220);
+    const computed = computeDropdownViewportCoords(rect, {
+      preferredHeight: topSlot ? 360 : 300,
+      minWidth: minW,
+      alignRight: iconOnlyTrigger,
+      gap: 6,
+    });
+    if (matchTriggerWidth) {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+      const clampedWidth = Math.min(exactTriggerWidth, Math.max(160, vw - 24));
+      computed.width = clampedWidth;
+      computed.left = Math.max(
+        12,
+        Math.min(
+          Math.round(rect.left + (rect.width - clampedWidth) / 2),
+          vw - clampedWidth - 12,
+        ),
+      );
+    }
+    return computed;
+  }, [iconOnlyTrigger, menuMinWidth, matchTriggerWidth, Boolean(topSlot)]);
+
   React.useLayoutEffect(() => {
     if (!isOpen) return;
     const updatePosition = (e?: Event) => {
@@ -102,31 +130,17 @@ export function CustomDropdown({
       ) {
         return;
       }
-      if (btnRef.current) {
-        const rect = btnRef.current.getBoundingClientRect();
-        const exactTriggerWidth = Math.max(160, Math.round(rect.width));
-        const minW = matchTriggerWidth
-          ? exactTriggerWidth
-          : menuMinWidth || (iconOnlyTrigger ? 250 : 220);
-        const computed = computeDropdownViewportCoords(rect, {
-          preferredHeight: topSlot ? 360 : 300,
-          minWidth: minW,
-          alignRight: iconOnlyTrigger,
-          gap: 6,
-        });
-        if (matchTriggerWidth) {
-          const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
-          const clampedWidth = Math.min(exactTriggerWidth, Math.max(160, vw - 24));
-          computed.width = clampedWidth;
-          computed.left = Math.max(
-            12,
-            Math.min(
-              Math.round(rect.left + (rect.width - clampedWidth) / 2),
-              vw - clampedWidth - 12,
-            ),
-          );
-        }
-        setCoords(computed);
+      const computed = computeTriggerCoords();
+      if (computed) {
+        setCoords((prev: any) =>
+          prev.top === computed.top &&
+          prev.left === computed.left &&
+          prev.width === computed.width &&
+          prev.maxHeight === computed.maxHeight &&
+          prev.isDropUp === computed.isDropUp
+            ? prev
+            : computed,
+        );
       }
     };
     updatePosition();
@@ -136,7 +150,7 @@ export function CustomDropdown({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [isOpen, iconOnlyTrigger, menuMinWidth, matchTriggerWidth, Boolean(topSlot)]);
+  }, [isOpen, computeTriggerCoords]);
 
   const getSelectedLabel = () => {
     if (displayLabel) return displayLabel;
@@ -236,7 +250,7 @@ export function CustomDropdown({
           <div
             ref={popoverRef}
             onClick={(e) => e.stopPropagation()}
-            className="!fixed pointer-events-auto glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden flex flex-col text-[var(--text)]"
+            className="!fixed pointer-events-auto glass-panel portal-glass-fix sa-dropdown-popover rounded-2xl animate-in fade-in duration-100 overflow-hidden flex flex-col text-[var(--text)]"
             style={{
               zIndex: 100000001,
               top: coords.isDropUp ? "auto" : coords.top,
@@ -491,6 +505,10 @@ export function CustomDropdown({
         data-1p-ignore="true"
         onClick={(e) => {
           e.stopPropagation();
+          if (!isOpen) {
+            const initial = computeTriggerCoords();
+            if (initial) setCoords(initial);
+          }
           setIsOpen(!isOpen);
         }}
         className={`${

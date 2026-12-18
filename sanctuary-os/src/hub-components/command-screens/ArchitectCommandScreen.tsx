@@ -483,6 +483,11 @@ export function ArchitectCommandScreen({
               label={t("scout_queue", "Scout Queue")}
               colorClass={stats.scoutQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
               onClick={() => onNavigate("queue")}
+              tooltipTitle={t("scout_queue", "Scout Queue")}
+              tooltipSubtitle={t(
+                "cmd_tile_scout_queue_hover",
+                "Review unidentified DNA submissions and community metadata matches."
+              )}
             />
           )
         )}
@@ -492,6 +497,11 @@ export function ArchitectCommandScreen({
           label={t("mason_queue", "{Mason} Queue")}
           colorClass={stats.masonQueue > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
           onClick={() => onNavigate("mason_queue")}
+          tooltipTitle={t("mason_queue", "{Mason} Queue")}
+          tooltipSubtitle={t(
+            "cmd_tile_mason_queue_hover",
+            "Verify incoming {Mason} metadata updates, lineage bindings, and catalog submissions."
+          )}
         />}
         {canSupport && <DashboardStatTile
           icon={t("icon_local_activity", "local_activity")}
@@ -499,6 +509,11 @@ export function ArchitectCommandScreen({
           label={t("support_queue", "Support Queue")}
           colorClass={stats.ticketQueue > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}
           onClick={() => onNavigate("support_tickets")}
+          tooltipTitle={t("support_queue", "Support Queue")}
+          tooltipSubtitle={t(
+            "cmd_tile_spoke_support_hover",
+            "Review escalated Spoke support dossiers and specialist queues."
+          )}
         />}
         {canSupport && <DashboardStatTile
           icon={t("icon_flag", "flag")}
@@ -506,6 +521,14 @@ export function ArchitectCommandScreen({
           label={t("nexus_reports", "{Nexus} Reports")}
           colorClass={stats.reportQueue > 0 ? "text-[var(--danger)]" : "theme-text-accent"}
           onClick={() => onNavigate("nexus_reports")}
+          tooltipTitle={t("nexus_reports", "{Nexus} Reports")}
+          tooltipSubtitle={
+            recentReports[0]?.reason ||
+            t(
+              "cmd_tile_reports_hover",
+              "Triage open {Citizen} catalog flags and broken metadata reports."
+            )
+          }
         />}
       </CommandScreenStats>
 
@@ -535,7 +558,7 @@ export function ArchitectCommandScreen({
               jumpTooltip={`${t("support_queue", "Support Queue")} (${stats.ticketQueue})`}
             />
             {recentSupport.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentSupport.map((tk: any) => (
                   <UniversalCard
                     key={tk.id}
@@ -603,7 +626,7 @@ export function ArchitectCommandScreen({
               jumpTooltip={`${t("scout_queue", "Scout Queue")} (${stats.scoutQueue})`}
             />
             {recentScanner.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentScanner.map((item: any) => (
                   <UniversalCard
                     key={item.dna_hash || item.id}
@@ -663,7 +686,7 @@ export function ArchitectCommandScreen({
               jumpTooltip={`${t("mason_queue", "{Mason} Queue")} (${stats.masonQueue})`}
             />
             {recentMasonSubs.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentMasonSubs.map((sub: any) => (
                   <UniversalCard
                     key={sub.id}
@@ -717,7 +740,7 @@ export function ArchitectCommandScreen({
               onJump={() => onNavigate("lab")}
               jumpTooltip={`${t("tab_diagnostics", "Diagnostics")} (${stats.pendingDiagnostics})`}
             />
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {recentDiagnostics.slice(0, 2).map((diag: any) => (
                 <UniversalCard
                   key={diag.id}
@@ -799,7 +822,7 @@ export function ArchitectCommandScreen({
               jumpTooltip={canSupport ? `${t("nexus_reports", "{Nexus} Reports")} (${stats.reportQueue})` : undefined}
             />
             {canSupport && recentReports.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {recentReports.map((rep: any) => (
                   <UniversalCard
                     key={`${rep.source}-${rep.id}`}
@@ -835,7 +858,7 @@ export function ArchitectCommandScreen({
               </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {canRegistry && <UniversalCard
                 layout="vertical"
                 icon={t("icon_inventory_2", "inventory_2")}

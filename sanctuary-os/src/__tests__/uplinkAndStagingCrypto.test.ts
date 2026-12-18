@@ -128,23 +128,77 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     expect(wrongUserOpen).toBeNull();
   });
 
-  it("derives deterministic Spoke Relink tokens and parses SRK1 bundles strictly", async () => {
+  it("derives deterministic per-Spoke isolated Relink tokens (never reusing universal keys across Spokes) and parses SRK1 bundles strictly", async () => {
+    const {
+      normalizeSpokeRelinkScope,
+      recordSpokeRelinkLedgerEntry,
+      readSpokeRelinkLedger,
+    } = await import("../utils/stagingCrypto");
+
     const userId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     const explicitSecret = "0123456789abcdef0123456789abcdef";
 
-    const secret = await deriveSpokeRelinkSecret(userId, explicitSecret);
-    const commitment = await deriveSpokeRelinkCommitmentHash(userId, explicitSecret);
-    expect(secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(commitment).toMatch(/^[0-9a-f]{64}$/);
-    expect(secret).not.toBe(commitment);
+    // Legacy v1 fallback still parses strictly
+    const legacySecret = await deriveSpokeRelinkSecret(userId, explicitSecret);
+    const legacyCommitment = await deriveSpokeRelinkCommitmentHash(userId, explicitSecret);
+    expect(legacySecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(legacyCommitment).toMatch(/^[0-9a-f]{64}$/);
+    expect(legacySecret).not.toBe(legacyCommitment);
 
-    const token = await buildSpokeRelinkToken(userId, explicitSecret);
-    expect(token).toBe(`SRK1.${userId}.${secret}`);
-    expect(parseSpokeRelinkToken(token)).toEqual({
+    // Per-Spoke isolated v2 keys MUST differ across Spokes and differ from legacy v1
+    const spokeASecret = await deriveSpokeRelinkSecret(userId, {
+      spokeScope: "https://Spoke-Alpha.supabase.co/rest/v1/",
+      explicitSecret,
+    });
+    const spokeASecretNorm = await deriveSpokeRelinkSecret(userId, {
+      spokeScope: "https://spoke-alpha.supabase.co",
+      explicitSecret,
+    });
+    const spokeBSecret = await deriveSpokeRelinkSecret(userId, {
+      spokeScope: "https://spoke-beta.supabase.co",
+      explicitSecret,
+    });
+    expect(spokeASecret).toBe(spokeASecretNorm);
+    expect(spokeASecret).not.toBe(spokeBSecret);
+    expect(spokeASecret).not.toBe(legacySecret);
+
+    const spokeACommitment = await deriveSpokeRelinkCommitmentHash(userId, {
+      spokeScope: "https://spoke-alpha.supabase.co",
+      explicitSecret,
+    });
+    const spokeBCommitment = await deriveSpokeRelinkCommitmentHash(userId, {
+      spokeScope: "https://spoke-beta.supabase.co",
+      explicitSecret,
+    });
+    expect(spokeACommitment).not.toBe(spokeBCommitment);
+    expect(normalizeSpokeRelinkScope("https://Spoke-Alpha.supabase.co/path/")).toBe(
+      "https://spoke-alpha.supabase.co"
+    );
+
+    const tokenA = await buildSpokeRelinkToken(userId, {
+      spokeScope: "https://spoke-alpha.supabase.co",
+      explicitSecret,
+    });
+    expect(tokenA).toBe(`SRK1.${userId}.${spokeASecret}`);
+    expect(parseSpokeRelinkToken(tokenA)).toEqual({
       legacyUuid: userId,
-      claimSecret: secret,
+      claimSecret: spokeASecret,
     });
     expect(parseSpokeRelinkToken("SRK1.invalid-uuid.short")).toBeNull();
+
+    // Local Zero-PII Spoke Relink Ledger preserves disconnected Spokes without storing secrets
+    recordSpokeRelinkLedgerEntry(userId, {
+      scope: "https://spoke-alpha.supabase.co/rest/v1",
+      label: "Alpha Community Spoke",
+      workspaceId: "alpha_spoke",
+    });
+    const ledger = readSpokeRelinkLedger(userId);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].scope).toBe("https://spoke-alpha.supabase.co");
+    expect(ledger[0].host).toBe("spoke-alpha.supabase.co");
+    expect(ledger[0].label).toBe("Alpha Community Spoke");
+    expect(JSON.stringify(ledger)).not.toContain(spokeASecret);
+    expect(JSON.stringify(ledger)).not.toContain(explicitSecret);
   });
 
   it("enforces Zero-Tattle Scout Queue privacy with per-hash blind HMAC deduplication and zero submitter_id columns", async () => {

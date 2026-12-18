@@ -8,13 +8,20 @@ let subtitleIntervalId: number | null = null;
 function ensureSubtitleTimer() {
   if (subtitleIntervalId !== null || typeof window === "undefined") return;
   subtitleIntervalId = window.setInterval(() => {
+    if (
+      typeof document !== "undefined" &&
+      (document.visibilityState === "hidden" ||
+        (typeof document.hasFocus === "function" && !document.hasFocus()))
+    ) {
+      return;
+    }
     let next = Math.floor(Math.random() * 12) + 1;
     if (next === currentSubtitleIdx) {
       next = (next % 12) + 1;
     }
     currentSubtitleIdx = next;
     subtitleListeners.forEach((l) => l());
-  }, 15000);
+  }, 20000);
 }
 
 function stopSubtitleTimerIfIdle() {

@@ -1,5 +1,15 @@
 import { formatDisplayName, isVersionMatch, mapDlcCode, getHighestVersion, parseStringArray, cleanSearchName, getModFallbackUrl, isScriptExtension, getExtensionRegex, filterBlueprintModArtifacts, stripPriorityTierPrefix, resolveModHighlanderSlot } from "../../shared";
 import { useStore } from "../../store";
+import {
+  classifyAgnosticConflictKind,
+  describeAgnosticConflictMechanism,
+  isSameModCompanionTwinPair,
+  normalizeExactConflictModKey,
+  parseConflictPairNames,
+  RADAR_CACHE_SCHEMA_VERSION,
+  resolveCanonicalModSuiteKey,
+  sanitizeConflictNote,
+} from "../../utils/conflictEngine";
 
 export interface MissingDepTarget {
   id?: string;
@@ -551,7 +561,7 @@ export function getCachedVaultGroupLookups(allVaultMods: any[]) {
   return res;
 }
 
-export function groupBrokenMods(rawList: any[]): any[] {
+export function groupBrokenMods(rawList: any[], vaultModsOverride?: any[]): any[] {
   if (!Array.isArray(rawList) || rawList.length === 0) return [];
 
   const flatList: any[] = [];
@@ -565,14 +575,15 @@ export function groupBrokenMods(rawList: any[]): any[] {
   }
   if (flatList.length === 0) return [];
 
-  const allVaultMods: any[] = useStore.getState().modList || [];
+  const allVaultMods: any[] = Array.isArray(vaultModsOverride)
+    ? vaultModsOverride
+    : useStore.getState().modList || [];
   const {
     vaultByHash,
     vaultUpdateLookup,
     virtualByFamilyId,
     collectionBySetId,
     parentByDbId,
-    vaultFamilyCounts,
     vaultSetCounts,
   } = getCachedVaultGroupLookups(allVaultMods);
 
@@ -612,14 +623,17 @@ export function groupBrokenMods(rawList: any[]): any[] {
   const grouped = new Map<string, any>();
 
   for (const { rawMod, matchedVault, famIdRaw, setIdRaw } of enrichedItems) {
+    const isFamilyRootItem = Boolean(
+      famIdRaw &&
+        (String(rawMod?.dbId || "").split("@")[0] === famIdRaw ||
+          String(matchedVault?.dbId || "").split("@")[0] === famIdRaw)
+    );
     const hasRealFamily = Boolean(
       famIdRaw &&
         famIdRaw !== "null" &&
         famIdRaw !== "undefined" &&
         !famIdRaw.startsWith("local_") &&
-        (virtualByFamilyId.has(famIdRaw) ||
-          (vaultFamilyCounts.get(famIdRaw) || 0) > 1 ||
-          (listFamilyCounts.get(famIdRaw) || 0) > 1)
+        ((listFamilyCounts.get(famIdRaw) || 0) > 1 || isFamilyRootItem)
     );
     const familyParent = hasRealFamily
       ? virtualByFamilyId.get(famIdRaw) || parentByDbId.get(famIdRaw)
@@ -896,6 +910,8 @@ export function formatCleanModTitle(rawTitle: any): string {
 
   const spaced = trimmed
     .replace(/([\]})])([A-Za-z0-9])/g, "$1 $2")
+    .replace(/([A-Za-z])\.(?=[A-Za-z])/g, "$1 ")
+    .replace(/([A-Za-z])-(?=[A-Za-z]{2,})/g, "$1 ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/_/g, " ")
     .replace(/\s+/g, " ")
@@ -1100,59 +1116,118 @@ export function resolveBlueprintConflicts(
   const ignoredSet = new Set<string>(Array.isArray(ignoredGlobal) ? ignoredGlobal : []);
 
   const byUpperExact = new Map<string, any>();
+  const byExactNormKey = new Map<string, any>();
+  const bySuiteKey = new Map<string, any>();
   const byDbId = new Map<string, any>();
-  const preppedMods: Array<{ em: any; cleanN: string; cleanDisp: string }> = [];
 
   for (let i = 0; i < (activeMods || []).length; i++) {
     const em = activeMods[i];
     if (!em) continue;
     const rawName = String(em.name || em._originalSetName || "");
-    const cleanN = rawName.toUpperCase();
+    const normRawName = rawName.replace(/\\/g, "/");
+    const stripped = stripPriorityTierPrefix(normRawName, schemaToUse).replace(/\\/g, "/");
+    const cleanN = normRawName.toUpperCase();
+    const cleanStripped = stripped.toUpperCase();
     const cleanDisp = String(em.displayName || "").toUpperCase();
-    const emBase = (rawName.split(/[\\/]/).pop() || "").replace(/\.[^/.]+$/, "").toUpperCase();
+    const leaf = (stripped.split("/").pop() || "").toUpperCase();
+    const emBase = leaf.replace(/\.[^/.]+$/, "");
+    const isScript = isScriptExtension(rawName, schemaToUse);
 
     if (cleanN && !byUpperExact.has(cleanN)) byUpperExact.set(cleanN, em);
+    if (cleanStripped && !byUpperExact.has(cleanStripped)) byUpperExact.set(cleanStripped, em);
+    if (leaf && !byUpperExact.has(leaf)) byUpperExact.set(leaf, em);
     if (cleanDisp && !byUpperExact.has(cleanDisp)) byUpperExact.set(cleanDisp, em);
-    if (emBase && !byUpperExact.has(emBase)) byUpperExact.set(emBase, em);
+    if (emBase && (!byUpperExact.has(emBase) || (!isScript && isScriptExtension(String(byUpperExact.get(emBase)?.name || ""), schemaToUse)))) {
+      byUpperExact.set(emBase, em);
+    }
+
+    if (!em.isFallback) {
+      const exKey = normalizeExactConflictModKey(rawName, schemaToUse);
+      if (exKey.length >= 4) {
+        const prev = byExactNormKey.get(exKey);
+        if (!prev || (isScriptExtension(String(prev.name || ""), schemaToUse) && !isScript)) {
+          byExactNormKey.set(exKey, em);
+        }
+      }
+      if (em.displayName) {
+        const dispKey = normalizeExactConflictModKey(String(em.displayName), schemaToUse);
+        if (dispKey.length >= 4 && !byExactNormKey.has(dispKey)) {
+          byExactNormKey.set(dispKey, em);
+        }
+      }
+      const suiteKey = resolveCanonicalModSuiteKey(em, rawName, schemaToUse);
+      if (suiteKey) {
+        const prevSuite = bySuiteKey.get(suiteKey);
+        if (!prevSuite || (isScriptExtension(String(prevSuite.name || ""), schemaToUse) && !isScript)) {
+          bySuiteKey.set(suiteKey, em);
+        }
+      }
+    }
+
     if (em.dbId) {
-      const dbKey = String(em.dbId).split("@")[0].trim();
-      if (dbKey) {
+      const dbKey = String(em.dbId).split("@")[0].trim().toLowerCase();
+      if (dbKey && dbKey !== "null" && dbKey !== "undefined" && !dbKey.startsWith("local_")) {
         const existingDbMod = byDbId.get(dbKey);
         if (
           !existingDbMod ||
-          (isScriptExtension(String(existingDbMod.name || ""), schemaToUse) &&
-            !isScriptExtension(rawName, schemaToUse))
+          (isScriptExtension(String(existingDbMod.name || ""), schemaToUse) && !isScript)
         ) {
           byDbId.set(dbKey, em);
         }
       }
     }
-    if (!em.isFallback) {
-      preppedMods.push({ em, cleanN, cleanDisp });
-    }
   }
 
-  const findMatchingMod = (targetRaw: string) => {
-    const cleanTarget = String(targetRaw || "").trim();
+  const findMatchingMod = (targetRaw: string, preserveExactVariant = false) => {
+    const cleanTarget = String(targetRaw || "").trim().replace(/\\/g, "/");
     if (!cleanTarget) return null;
+    const stripped = stripPriorityTierPrefix(cleanTarget, schemaToUse).replace(/\\/g, "/");
     const upperTarget = cleanTarget.toUpperCase();
-    const baseTarget = (cleanTarget.split(/[\\/]/).pop() || cleanTarget)
-      .replace(/\.[^/.]+$/, "")
-      .toUpperCase();
+    const upperStripped = stripped.toUpperCase();
+    const leafUpper = (stripped.split("/").pop() || stripped).toUpperCase();
+    const baseTarget = leafUpper.replace(/\.[^/.]+$/, "");
 
-    const exact = byUpperExact.get(upperTarget) || (baseTarget ? byUpperExact.get(baseTarget) : undefined);
-    if (exact) return exact;
+    const pathExact =
+      byUpperExact.get(upperTarget) ||
+      byUpperExact.get(upperStripped);
 
-    if (upperTarget.length > 3) {
-      for (let i = 0; i < preppedMods.length; i++) {
-        const { em, cleanN, cleanDisp } = preppedMods[i];
-        if (
-          cleanN.includes(upperTarget) ||
-          cleanDisp.includes(upperTarget) ||
-          (cleanN && upperTarget.includes(cleanN))
-        ) {
-          return em;
-        }
+    if (pathExact) {
+      if (preserveExactVariant) return pathExact;
+      const suiteK = resolveCanonicalModSuiteKey(pathExact, cleanTarget, schemaToUse);
+      return (suiteK && bySuiteKey.get(suiteK)) || pathExact;
+    }
+
+    // For duplicate-variant pairs (e.g. `FolderA/Item.mod` vs `FolderB/Item.mod`), preserve the exact
+    // distinct relative path if the path itself wasn't matched so both sides never collapse to one leaf entry!
+    if (preserveExactVariant && stripped.includes("/")) {
+      const leafTemplate = byUpperExact.get(leafUpper);
+      if (leafTemplate) {
+        return {
+          ...leafTemplate,
+          name: cleanTarget,
+          _originalSetName: cleanTarget,
+        };
+      }
+    }
+
+    const exact =
+      byUpperExact.get(leafUpper) ||
+      (baseTarget ? byUpperExact.get(baseTarget) : undefined);
+
+    if (exact) {
+      if (preserveExactVariant) return exact;
+      const suiteK = resolveCanonicalModSuiteKey(exact, cleanTarget, schemaToUse);
+      return (suiteK && bySuiteKey.get(suiteK)) || exact;
+    }
+
+    if (!preserveExactVariant) {
+      const normKey = normalizeExactConflictModKey(cleanTarget, schemaToUse);
+      if (normKey.length >= 4 && byExactNormKey.has(normKey)) {
+        return byExactNormKey.get(normKey);
+      }
+      const suiteK = resolveCanonicalModSuiteKey(null, cleanTarget, schemaToUse);
+      if (suiteK && bySuiteKey.has(suiteK)) {
+        return bySuiteKey.get(suiteK);
       }
     }
 
@@ -1163,30 +1238,47 @@ export function resolveBlueprintConflicts(
     };
   };
 
-  const makeCanonicalPairKey = (modA: any, modB: any, fallbackA: string, fallbackB: string) => {
-    const idA = (
-      String(modA?.name || modA?._originalSetName || fallbackA)
-        .split(/[\\/]/)
-        .pop() || fallbackA
-    )
-      .replace(/\.[^/.]+$/, "")
-      .toLowerCase()
-      .trim();
-    const idB = (
-      String(modB?.name || modB?._originalSetName || fallbackB)
-        .split(/[\\/]/)
-        .pop() || fallbackB
-    )
-      .replace(/\.[^/.]+$/, "")
-      .toLowerCase()
-      .trim();
-    if (!idA || !idB || idA === idB) return null;
-    return [idA, idB].sort().join("||");
+  const makeCanonicalPairKey = (
+    modA: any,
+    modB: any,
+    fallbackA: string,
+    fallbackB: string,
+    isDuplicateVariant = false
+  ) => {
+    if (isDuplicateVariant) {
+      let fileA = stripPriorityTierPrefix(
+        String(modA?.name || modA?._originalSetName || fallbackA),
+        schemaToUse
+      )
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      let fileB = stripPriorityTierPrefix(
+        String(modB?.name || modB?._originalSetName || fallbackB),
+        schemaToUse
+      )
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      if (fileA === fileB) {
+        fileA = stripPriorityTierPrefix(String(fallbackA || ""), schemaToUse)
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        fileB = stripPriorityTierPrefix(String(fallbackB || ""), schemaToUse)
+          .replace(/\\/g, "/")
+          .toLowerCase();
+      }
+      if (!fileA || !fileB || fileA === fileB) return null;
+      return `dup::${[fileA, fileB].sort().join("||")}`;
+    }
+    const suiteA = resolveCanonicalModSuiteKey(modA, fallbackA, schemaToUse);
+    const suiteB = resolveCanonicalModSuiteKey(modB, fallbackB, schemaToUse);
+    if (!suiteA || !suiteB || suiteA === suiteB) return null;
+    return `suite::${[suiteA, suiteB].sort().join("||")}`;
   };
 
-  const makeDbIdPairKey = (modA: any, modB: any): string | null => {
-    const dbA = modA?.dbId ? String(modA.dbId).split("@")[0].trim() : "";
-    const dbB = modB?.dbId ? String(modB.dbId).split("@")[0].trim() : "";
+  const makeDbIdPairKey = (modA: any, modB: any, isDuplicateVariant = false): string | null => {
+    if (isDuplicateVariant) return null;
+    const dbA = modA?.dbId ? String(modA.dbId).split("@")[0].trim().toLowerCase() : "";
+    const dbB = modB?.dbId ? String(modB.dbId).split("@")[0].trim().toLowerCase() : "";
     if (
       !dbA ||
       !dbB ||
@@ -1208,57 +1300,77 @@ export function resolveBlueprintConflicts(
       const cachedRaw = localStorage.getItem(`sanctuary_radar_cache_${scopeName}`);
       if (cachedRaw) {
         const parsedCache = JSON.parse(cachedRaw);
-        const fatalList = Array.isArray(parsedCache?.fatal) ? parsedCache.fatal : [];
-        const tuningList = Array.isArray(parsedCache?.tuning) ? parsedCache.tuning : [];
-        const cloneList = Array.isArray(parsedCache?.clone) ? parsedCache.clone : [];
+        if (parsedCache && parsedCache.schemaVersion === RADAR_CACHE_SCHEMA_VERSION) {
+          const fatalList = Array.isArray(parsedCache?.fatal) ? parsedCache.fatal : [];
+          const tuningList = Array.isArray(parsedCache?.tuning) ? parsedCache.tuning : [];
+          const cloneList = Array.isArray(parsedCache?.clone) ? parsedCache.clone : [];
 
-        const combined = [
-          ...fatalList.map((c: any) => ({ ...c, severity_rank: 4 })),
-          ...tuningList.map((c: any) => ({ ...c, severity_rank: c.severity_rank || 3 })),
-          ...cloneList.map((c: any) => ({
-            ...c,
-            severity_rank: 3,
-            resolution_note: c.resolution_note || t("tier3_conflict", "Tuning Overlap"),
-          })),
-        ];
+          const combined = [
+            ...fatalList,
+            ...tuningList,
+            ...cloneList,
+          ];
 
-        for (const lc of combined) {
-          const pairParts = String(lc.mod_pair || "").split(
-            /\s+(?:⚔️|ΓÜö∩╕Å|vs|VS|Vs|vS|👻)\s+/
-          );
-          const rawA = String(lc.modA || lc.mod_a || pairParts[0] || "").trim();
-          const rawB = String(
-            lc.modB || lc.mod_b || (pairParts.length > 1 ? pairParts[1] : "") || ""
-          ).trim();
-          const pairId = String(lc.mod_pair || `${rawA} vs ${rawB}`).trim();
-          if (!pairId || !rawA || !rawB) continue;
-          if (ignoredSet.has(pairId)) continue;
+          for (const lc of combined) {
+            const [rawA, rawB] = parseConflictPairNames(lc);
+            const pairId = String(lc.mod_pair || `${rawA} ⚡ ${rawB}`).trim();
+            if (!pairId || !rawA || !rawB) continue;
+            if (
+              ignoredSet.has(pairId) ||
+              ignoredSet.has(`${rawA} ⚡ ${rawB}`) ||
+              ignoredSet.has(`${rawB} ⚡ ${rawA}`) ||
+              ignoredSet.has(`${rawA} vs ${rawB}`) ||
+              ignoredSet.has(`${rawB} vs ${rawA}`)
+            ) {
+              continue;
+            }
 
-          const modAMatch = findMatchingMod(rawA);
-          const modBMatch = findMatchingMod(rawB);
-          if (!modAMatch || !modBMatch) continue;
+            const rawModA = findMatchingMod(rawA, true);
+            const rawModB = findMatchingMod(rawB, true);
+            if (isSameModCompanionTwinPair(rawA, rawB, rawModA, rawModB, schemaToUse)) {
+              continue;
+            }
 
-          const canonicalKey = makeCanonicalPairKey(modAMatch, modBMatch, rawA, rawB);
-          if (!canonicalKey || seenCanonicalPairs.has(canonicalKey)) continue;
-          const dbIdPairKey = makeDbIdPairKey(modAMatch, modBMatch);
-          if (dbIdPairKey && seenDbIdPairs.has(dbIdPairKey)) continue;
+            const classification = classifyAgnosticConflictKind(
+              lc,
+              rawA,
+              rawB,
+              rawModA,
+              rawModB,
+              schemaToUse
+            );
+            const isDupVariant = classification.kind === "duplicate_variant";
+            const modAMatch = findMatchingMod(rawA, isDupVariant);
+            const modBMatch = findMatchingMod(rawB, isDupVariant);
+            if (!modAMatch || !modBMatch) continue;
 
-          seenCanonicalPairs.add(canonicalKey);
-          if (dbIdPairKey) seenDbIdPairs.add(dbIdPairKey);
+            const canonicalKey = makeCanonicalPairKey(modAMatch, modBMatch, rawA, rawB, isDupVariant);
+            if (!canonicalKey || seenCanonicalPairs.has(canonicalKey)) continue;
+            const dbIdPairKey = makeDbIdPairKey(modAMatch, modBMatch, isDupVariant);
+            if (dbIdPairKey && seenDbIdPairs.has(dbIdPairKey)) continue;
 
-          conflicts.push({
-            pairId,
-            modA: modAMatch,
-            modB: modBMatch,
-            conflict: {
-              severity_rank: Number(lc.severity_rank) === 4 ? 4 : 3,
-              resolution_note:
-                lc.resolution_note ||
-                (Number(lc.severity_rank) === 4
-                  ? t("fatal_conflict", "Fatal Conflict")
-                  : t("tier3_conflict", "Tuning Overlap")),
-            },
-          });
+            seenCanonicalPairs.add(canonicalKey);
+            if (dbIdPairKey) seenDbIdPairs.add(dbIdPairKey);
+
+            const enrichedConflict = {
+              ...lc,
+              severity_rank: classification.severityRank,
+              conflict_kind: classification.kind,
+              is_load_order_soluble: classification.isLoadOrderSoluble,
+            };
+            const mech = describeAgnosticConflictMechanism(enrichedConflict, t);
+
+            conflicts.push({
+              pairId,
+              modA: modAMatch,
+              modB: modBMatch,
+              conflict: {
+                ...enrichedConflict,
+                badge_label: mech.badgeLabel,
+                resolution_note: mech.explanation,
+              },
+            });
+          }
         }
       }
     } catch (e) {
@@ -1268,37 +1380,49 @@ export function resolveBlueprintConflicts(
 
   for (const mod of activeMods || []) {
     if (!mod || mod.isFallback || !Array.isArray(mod.conflicts)) continue;
-    const modDbKey = mod.dbId ? String(mod.dbId).split("@")[0].trim() : "";
-    const canonicalMod = (modDbKey && byDbId.get(modDbKey)) || mod;
+    const modDbKey = mod.dbId ? String(mod.dbId).split("@")[0].trim().toLowerCase() : "";
+    const modSuiteKey = resolveCanonicalModSuiteKey(mod, String(mod.name || ""), schemaToUse);
+    const canonicalMod =
+      (modDbKey && byDbId.get(modDbKey)) ||
+      (modSuiteKey && bySuiteKey.get(modSuiteKey)) ||
+      mod;
+
     for (const c of mod.conflicts) {
-      const cleanEnemyId = c.enemy_id ? String(c.enemy_id).split("@")[0].trim() : "";
+      const rawNoteVal = String(c.resolution_note || c.conflict_note || "").trim();
+      if (rawNoteVal && !sanitizeConflictNote(rawNoteVal)) {
+        // Skip QA/test rows whose note is literally "test", "testing", "todo", etc.
+        if (/^(test|testing|test\s*\d*|todo|tbd|wip|asdf|qwer|placeholder|temp)$/i.test(rawNoteVal)) {
+          continue;
+        }
+      }
+      const cleanEnemyId = c.enemy_id ? String(c.enemy_id).split("@")[0].trim().toLowerCase() : "";
       let enemyActive: any = cleanEnemyId ? byDbId.get(cleanEnemyId) : undefined;
       if (enemyActive?.isFallback) enemyActive = undefined;
+
       if (!enemyActive && c.enemy_name) {
-        const targetClean = String(c.enemy_name)
-          .replace(/\.[^/.]+$/i, "")
-          .toUpperCase();
-        enemyActive = byUpperExact.get(targetClean);
-        if (enemyActive?.isFallback) enemyActive = undefined;
-        if (!enemyActive && targetClean) {
-          for (let i = 0; i < preppedMods.length; i++) {
-            const { em, cleanN, cleanDisp } = preppedMods[i];
-            if (cleanN.includes(targetClean) || cleanDisp.includes(targetClean)) {
-              enemyActive = em;
-              break;
-            }
-          }
+        const exactNorm = normalizeExactConflictModKey(String(c.enemy_name), schemaToUse);
+        if (exactNorm.length >= 5) {
+          enemyActive = byExactNormKey.get(exactNorm);
         }
+        if (enemyActive?.isFallback) enemyActive = undefined;
         if (enemyActive?.dbId) {
-          const enemyDbKey = String(enemyActive.dbId).split("@")[0].trim();
+          const enemyDbKey = String(enemyActive.dbId).split("@")[0].trim().toLowerCase();
           enemyActive = (enemyDbKey && byDbId.get(enemyDbKey)) || enemyActive;
         }
       }
+
       if (
         enemyActive &&
         canonicalMod.name &&
         enemyActive.name &&
-        canonicalMod.name !== enemyActive.name
+        canonicalMod.name !== enemyActive.name &&
+        !isSameModCompanionTwinPair(
+          String(canonicalMod.name),
+          String(enemyActive.name),
+          canonicalMod,
+          enemyActive,
+          schemaToUse
+        )
       ) {
         const canonicalKey = makeCanonicalPairKey(
           canonicalMod,
@@ -1317,58 +1441,59 @@ export function resolveBlueprintConflicts(
         if (dbIdPairKey) seenDbIdPairs.add(dbIdPairKey);
 
         const sevRank = Number(c.severity_rank) === 4 ? 4 : 3;
+        const cleanNote = sanitizeConflictNote(c.resolution_note || c.conflict_note);
+        const conflictObj = {
+          severity_rank: sevRank,
+          is_ghost: true,
+          conflict_kind: "incompatible_rule" as const,
+          is_load_order_soluble: sevRank < 4,
+          resolution_note: cleanNote || undefined,
+        };
+        const mech = describeAgnosticConflictMechanism(conflictObj, t);
         conflicts.push({
           pairId,
           modA: canonicalMod,
           modB: enemyActive,
           conflict: {
-            severity_rank: sevRank,
-            resolution_note:
-              c.resolution_note ||
-              (sevRank === 4
-                ? t("fatal_conflict", "Fatal Conflict")
-                : t("tier3_conflict", "Tuning Overlap")),
+            ...conflictObj,
+            badge_label: mech.badgeLabel,
+            resolution_note: mech.explanation,
           },
         });
       }
     }
   }
 
-  // Highlander Exclusive Slot conflict detection across distinct base families
+  // Highlander Exclusive Slot conflict detection across distinct canonical suites
   const slotBuckets = new Map<
     string,
-    { slotName: string; byFamily: Map<string, any> }
+    { slotName: string; bySuite: Map<string, any> }
   >();
   for (let i = 0; i < (activeMods || []).length; i++) {
     const em = activeMods[i];
-    if (!em || em.isVirtual) continue;
+    if (!em || em.isVirtual || em.isFallback) continue;
     const slot = resolveModHighlanderSlot(em);
     if (!slot) continue;
-    const famKey = String(
-      em.baseFamilyId || em.familyId || em.dbId || em.hash || em.name || ""
-    )
-      .split("@")[0]
-      .trim()
-      .toLowerCase();
-    if (!famKey) continue;
+    const rawName = String(em.name || em._originalSetName || "");
+    const suiteKey = resolveCanonicalModSuiteKey(em, rawName, schemaToUse);
+    if (!suiteKey) continue;
     let bucket = slotBuckets.get(slot.key);
     if (!bucket) {
-      bucket = { slotName: slot.name, byFamily: new Map() };
+      bucket = { slotName: slot.name, bySuite: new Map() };
       slotBuckets.set(slot.key, bucket);
     }
-    const existingRep = bucket.byFamily.get(famKey);
-    const rawName = String(em.name || em._originalSetName || "");
+    const existingRep = bucket.bySuite.get(suiteKey);
     if (
       !existingRep ||
       (isScriptExtension(String(existingRep.name || ""), schemaToUse) &&
         !isScriptExtension(rawName, schemaToUse))
     ) {
-      bucket.byFamily.set(famKey, em);
+      bucket.bySuite.set(suiteKey, em);
     }
   }
 
-  slotBuckets.forEach(({ slotName, byFamily }) => {
-    const reps = Array.from(byFamily.values());
+  slotBuckets.forEach(({ slotName, bySuite }) => {
+    const reps = Array.from(bySuite.values());
     if (reps.length < 2) return;
     for (let i = 0; i < reps.length; i++) {
       for (let j = i + 1; j < reps.length; j++) {
@@ -1388,16 +1513,22 @@ export function resolveBlueprintConflicts(
         if (ignoredSet.has(pairId)) continue;
         seenCanonicalPairs.add(canonicalKey);
         if (dbIdPairKey) seenDbIdPairs.add(dbIdPairKey);
+
+        const conflictObj = {
+          severity_rank: 4,
+          conflict_kind: "exclusive_slot" as const,
+          highlander_slot: slotName,
+          is_load_order_soluble: false,
+        };
+        const mech = describeAgnosticConflictMechanism(conflictObj, t);
         conflicts.push({
           pairId,
           modA,
           modB,
           conflict: {
-            severity_rank: 3,
-            resolution_note: t(
-              "highlander_slot_conflict_note",
-              "Highlander Exclusive Slot ({0}): Only one {Mod} from this slot should be active at a time."
-            ).replace("{0}", slotName),
+            ...conflictObj,
+            badge_label: mech.badgeLabel,
+            resolution_note: mech.explanation,
           },
         });
       }

@@ -3,6 +3,7 @@ import { PanelHeaderGroup, PanelHeaderButton, EmptyState } from '../shared';
 import { UniversalCard } from '../components/universal/UniversalCard';
 import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import { CommandScreenSectionHeading } from '../hub-components/SharedCommandScreenLayout';
+import { computePartnerOnboardingModel } from '../utils/partnerOnboardingChecklist';
 
 interface LandingPartnersSectionProps {
   stableVersion: string;
@@ -73,61 +74,101 @@ export function LandingPartnersSection({
         }
       />
 
-      {approvedPartnerTicket && onOpenPartnerDirectConnect && (() => {
-        const meta = approvedPartnerTicket.metadata?.partner_application || {};
-        const isConnected =
-          String(meta.onboarding_status || '').toLowerCase() === 'connected';
-        const spokeTitle =
-          meta.approved_game_name ||
-          meta.game_title ||
-          String(approvedPartnerTicket.title || '').replace(/^\[Partner Spoke\]\s*/i, '');
-        return (
-          <LiquidGlassAlertCard
-            isAlertCard={true}
-            tintedBorder={true}
-            icon={isConnected ? t('icon_verified', 'verified') : t('icon_rocket_launch', 'rocket_launch')}
-            accentVar={isConnected ? 'var(--success)' : 'var(--accent)'}
-            iconColorClass={isConnected ? 'text-[var(--success)]' : 'text-[var(--accent)]'}
-            badgeIcon={t('icon_hub', 'hub')}
-            badgeLabel={
-              isConnected
-                ? t('spoke_app_status_connected', 'Connected')
-                : t('spoke_app_status_awaiting_connect', 'Approved • Direct Connect')
-            }
-            overline={t('spoke_direct_connect_overline', 'Approved Partner Spoke Onboarding')}
-            title={`${spokeTitle} (${meta.approved_schema_id || meta.proposed_schema_id || 'SPOKE'})`}
-            description={
-              isConnected
-                ? t(
-                    'spoke_direct_connect_connected_banner_desc',
-                    'Your Partner Spoke Gateway Token is sealed in the Split-Custody Vault. Inspect database health, rotate credentials, or launch Wayfinder Operations.'
-                  )
-                : t(
-                    'spoke_direct_connect_banner_desc',
-                    'Your Partner Spoke application has been approved by Keepers Core! Complete Direct Connect to verify schema.sql health, seal your one-time spk_gw_... token, and mount your Pre-Launch workspace.'
-                  )
-            }
-            actionLabel={
-              isConnected
-                ? t('spoke_direct_connect_manage_btn', 'Inspect Direct Connect')
-                : t('spoke_direct_connect_open_btn', 'Direct Connect Spoke')
-            }
-            actionIcon={t('icon_link', 'link')}
-            actionVariant="glass"
-            onAction={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
-            onClick={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
-          />
-        );
-      })()}
-
-      {!showGuide && !showApply && !showCovenants ? (
+      {!approvedPartnerTicket && !showGuide && !showApply && !showCovenants ? (
         <EmptyState
           icon={t('icon_handshake', 'handshake')}
           title={t('no_results', 'No matching items found.')}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
-          {/* 3 Compact Cards in a Single Row: [About Guide • Apply • Combined Covenants] */}
+        <div className="sa-card-grid gap-6 w-full">
+          {approvedPartnerTicket && onOpenPartnerDirectConnect && (() => {
+            const meta = approvedPartnerTicket.metadata?.partner_application || {};
+            const model = computePartnerOnboardingModel({ ticket: approvedPartnerTicket });
+            const isLive = model.onboardingStatus === 'live';
+            const isConnected =
+              model.onboardingStatus === 'connected' ||
+              model.onboardingStatus === 'ready_for_live_review' ||
+              isLive;
+            const isAwaitingConnect = model.onboardingStatus === 'approved_awaiting_connect';
+            const spokeTitle =
+              meta.approved_game_name ||
+              meta.game_title ||
+              String(approvedPartnerTicket.title || '').replace(/^\[Partner Spoke\]\s*/i, '');
+            return (
+              <LiquidGlassAlertCard
+                isAlertCard={true}
+                tintedBorder={true}
+                icon={
+                  isLive
+                    ? t('icon_public', 'public')
+                    : isConnected
+                      ? t('icon_verified', 'verified')
+                      : isAwaitingConnect
+                        ? t('icon_rocket_launch', 'rocket_launch')
+                        : t('icon_checklist', 'checklist')
+                }
+                accentVar={
+                  isLive || isConnected
+                    ? 'var(--success)'
+                    : isAwaitingConnect
+                      ? 'var(--accent)'
+                      : 'var(--warning)'
+                }
+                iconColorClass={
+                  isLive || isConnected
+                    ? 'text-[var(--success)]'
+                    : isAwaitingConnect
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--warning)]'
+                }
+                badgeIcon={t('icon_task_alt', 'task_alt')}
+                badgeLabel={`${t('spoke_onboard_stage_short', 'Stage')} ${
+                  model.currentStageNumber
+                }/5 • ${model.completedCount}/${model.totalCount}`}
+                overline={t(
+                  'spoke_onboarding_hub_overline',
+                  'Bilateral Partner Spoke Onboarding Pipeline'
+                )}
+                title={`${spokeTitle} (${meta.approved_schema_id || meta.proposed_schema_id || 'SPOKE'})`}
+                description={
+                  isLive
+                    ? t(
+                        'spoke_onboard_banner_live_desc',
+                        'Onboarding 100% Complete — Your Partner Spoke is live on the global Sanctuary OS Hub switcher! Open your onboarding hub anytime to inspect database health or rotate credentials.'
+                      )
+                    : model.onboardingStatus === 'ready_for_live_review'
+                      ? t(
+                          'spoke_onboard_banner_golive_review_desc',
+                          'Pre-Launch Setup marked complete! Keepers Core has been notified to run the final Go-Live audit and promote your Spoke to Live Public Spoke.'
+                        )
+                      : isConnected
+                        ? t(
+                            'spoke_onboard_banner_prelaunch_desc',
+                            'Stage 4 (Pre-Launch Testing): Your Gateway Token is sealed. Publish your Master Schema, categories, and branding in Wayfinder Operations, then check off Stage 4 in your Onboarding Checklist to request Go-Live.'
+                          )
+                        : isAwaitingConnect
+                          ? t(
+                              'spoke_direct_connect_banner_desc',
+                              'Your Partner Spoke application has been approved by Keepers Core! Complete Direct Connect to verify schema.sql health, seal your one-time spk_gw_... token, and mount your Pre-Launch workspace.'
+                            )
+                          : t(
+                              'spoke_onboard_banner_review_desc',
+                              'Stage 2 (Under Keeper Review): Your Spoke database & RLS passed OS validation. Keepers Core is testing your Spoke externally as a regular {Citizen} (zero special permissions) — open your live checklist to track progress.'
+                            )
+                }
+                actionLabel={
+                  isAwaitingConnect
+                    ? t('spoke_direct_connect_open_btn', 'Direct Connect Spoke')
+                    : t('spoke_onboard_open_checklist_btn', 'Open Onboarding Checklist')
+                }
+                actionIcon={isAwaitingConnect ? t('icon_link', 'link') : t('icon_checklist', 'checklist')}
+                actionVariant="glass"
+                onAction={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
+                onClick={() => onOpenPartnerDirectConnect(approvedPartnerTicket)}
+              />
+            );
+          })()}
+
           {/* Card 1: About Partner Spokes & Setup Guide */}
           {showGuide && (
             <UniversalCard
@@ -295,12 +336,20 @@ export function LandingPartnersSection({
 export function LandingLegalSection({
   searchQuery = '',
   legalFilter = 'ALL',
+  onOpenLegalNoticeFlow,
 }: {
   searchQuery?: string;
   legalFilter?: string;
+  onOpenLegalNoticeFlow?: () => void;
 } = {}) {
   const { t } = useLexicon();
   const q = searchQuery.trim().toLowerCase();
+  const showDmcaAgent =
+    (legalFilter === 'ALL' || legalFilter === 'dmca' || legalFilter === 'compliance') &&
+    (!q ||
+      'dmca designated agent copyright takedown counter notice take it down report act trademark non affiliation'.includes(
+        q
+      ));
   const showEula =
     (legalFilter === 'ALL' || legalFilter === 'eula') &&
     (!q || 'system eula end-user license agreement legal'.includes(q));
@@ -325,15 +374,65 @@ export function LandingLegalSection({
       <CommandScreenSectionHeading
         title={t('landing_legal_tab', 'Legal')}
         icon={t('icon_gavel', 'gavel')}
+        rightSlot={
+          onOpenLegalNoticeFlow ? (
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_policy', 'policy')}
+                tooltip={t(
+                  'landing_open_dmca_report_btn',
+                  'Submit DMCA / Statutory Abuse Notice'
+                )}
+                onClick={onOpenLegalNoticeFlow}
+              />
+            </PanelHeaderGroup>
+          ) : undefined
+        }
       />
 
-      {!showEula && !showTerms && !showPrivacy && !showCompliance ? (
+      {!showDmcaAgent && !showEula && !showTerms && !showPrivacy && !showCompliance ? (
         <EmptyState
           icon={t('icon_gavel', 'gavel')}
           title={t('no_results', 'No matching items found.')}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+        <div className="sa-card-grid gap-6 w-full">
+          {showDmcaAgent && (
+            <LiquidGlassAlertCard
+              isAlertCard={true}
+              tintedBorder={true}
+              icon={t('icon_policy', 'policy')}
+              accentVar="var(--accent)"
+              iconColorClass="text-[var(--accent)]"
+              badgeIcon={t('icon_verified_user', 'verified_user')}
+              badgeLabel={t(
+                'dmca_designated_agent_badge',
+                '17 U.S.C. § 512(c)(2) • 47 U.S.C. § 223a'
+              )}
+              overline={t(
+                'dmca_designated_agent_overline',
+                'Designated DMCA Agent, Statutory Abuse Intake & Non-Affiliation'
+              )}
+              title={t(
+                'dmca_designated_agent_card_title',
+                'Copyright (DMCA), TAKE IT DOWN Act & Publisher Non-Affiliation Notice'
+              )}
+              description={t(
+                'dmca_designated_agent_card_desc',
+                'Sanctuary Foundry operates a non-custodial metadata index and open-source local {mod} manager. Sanctuary OS is an independent software platform and is not affiliated with, endorsed by, or sponsored by any video game publisher or trademark holder. File sworn § 512(c)(3) takedowns, § 512(g)(3) counter-notices, 48-hour TAKE IT DOWN Act removals, or 18 U.S.C. § 2258A reports directly through our statutory intake.'
+              )}
+              actionLabel={
+                onOpenLegalNoticeFlow
+                  ? t('landing_open_dmca_report_btn', 'Submit DMCA / Statutory Abuse Notice')
+                  : undefined
+              }
+              actionIcon={t('icon_gavel', 'gavel')}
+              actionVariant="glass"
+              onAction={onOpenLegalNoticeFlow}
+              onClick={onOpenLegalNoticeFlow}
+            />
+          )}
+
           {showEula && (
             <UniversalCard
               layout="vertical"

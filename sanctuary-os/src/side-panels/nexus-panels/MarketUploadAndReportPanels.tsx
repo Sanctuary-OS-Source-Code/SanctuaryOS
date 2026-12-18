@@ -68,11 +68,15 @@ export function MarketUploadPanel({
         : t("upload_lexicon_title", "Upload {Lexicon}")
       : marketTab === "TEMPLATES"
         ? isEdit
-          ? t("upload_edit_template_title", "Update Template")
-          : t("upload_template_title", "Upload Template")
-        : isEdit
-          ? t("upload_edit_chameleon_title", "Update {Chameleon}")
-          : t("upload_chameleon_title", "Upload {Chameleon}");
+          ? t("upload_edit_template_title", "Update Config Template")
+          : t("upload_template_title", "Upload Config Template")
+        : marketTab === "CREATION_KITS"
+          ? isEdit
+            ? t("upload_edit_kit_title", "Update Creation Kit")
+            : t("upload_kit_title", "Upload Creation Kit")
+          : isEdit
+            ? t("upload_edit_chameleon_title", "Update {Chameleon}")
+            : t("upload_chameleon_title", "Upload {Chameleon}");
 
   const resolvedSubtitle = isFlagged
     ? t("flag_res_subtitle_flagged", "Flagged Item — Review & Resubmit")
@@ -126,8 +130,10 @@ export function MarketUploadPanel({
               marketTab === "LEXICONS"
                 ? t("term_lexicons", "Lexicons")
                 : marketTab === "TEMPLATES"
-                  ? t("tab_templates", "Templates")
-                  : t("term_chameleons", "Chameleons")
+                  ? t("tab_config_templates", "Config Templates")
+                  : marketTab === "CREATION_KITS"
+                    ? t("tab_creation_kits", "Creation Kits")
+                    : t("term_chameleons", "Chameleons")
             }
             title={uploadState.name || resolvedTitle}
             description={resolvedSubtitle}
@@ -144,7 +150,9 @@ export function MarketUploadPanel({
                 ? "lexicon"
                 : marketTab === "TEMPLATES"
                   ? "workbench_template"
-                  : "chameleon"
+                  : marketTab === "CREATION_KITS"
+                    ? "creation_kit"
+                    : "chameleon"
             }
             fileContent={uploadState.fileContent}
             onResubmit={submitUpload}

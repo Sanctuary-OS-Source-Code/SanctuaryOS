@@ -48,6 +48,12 @@ enum PreparedStageTarget {
 }
 
 pub(crate) fn validate_archive_entry_path(raw_name: &str) -> Result<PathBuf, String> {
+    if contains_bidi_spoofing_char(raw_name) {
+        return Err(
+            "Archive rejected: Unicode RTLO / bidirectional filename spoofing character detected."
+                .to_string(),
+        );
+    }
     if raw_name.contains('\0')
         || raw_name.starts_with('/')
         || raw_name.starts_with('\\')
@@ -670,9 +676,9 @@ fn try_extract_rar_with_backend(
                         "RAR rejected: contains unsafe symlink/hardlink entry.".to_string(),
                     ));
                 }
-                if trimmed.contains("..") {
+                if trimmed.contains("..") || contains_bidi_spoofing_char(trimmed) {
                     return Err(RarAttemptError::PolicyViolation(
-                        "RAR rejected: potential path traversal entry.".to_string(),
+                        "RAR rejected: potential path traversal or RTLO spoofing entry.".to_string(),
                     ));
                 }
             }
@@ -732,9 +738,9 @@ fn try_extract_rar_with_backend(
                 if !trimmed.is_empty() {
                     entry_count += 1;
                 }
-                if trimmed.contains("..") {
+                if trimmed.contains("..") || contains_bidi_spoofing_char(trimmed) {
                     return Err(RarAttemptError::PolicyViolation(
-                        "RAR rejected: potential path traversal entry.".to_string(),
+                        "RAR rejected: potential path traversal or RTLO spoofing entry.".to_string(),
                     ));
                 }
             }
@@ -838,7 +844,7 @@ fn try_extract_rar_with_backend(
             }
             let mut c = std::process::Command::new(tool_bin);
             configure_hidden_tool_command(&mut c);
-            c.args(["x", "-y", "-o+", "-p-"])
+            c.args(["x", "-y", "-o+", "-p-", "-snl-"])
                 .arg(archive_path)
                 .arg(&dest_arg);
             c.output()

@@ -12,11 +12,18 @@ import {
 import { UniversalInput, StatBox } from "../components/universal/UniversalLayout";
 import { SpokeDatabaseHealthCard } from "../components/SpokeDatabaseHealthCard";
 import {
+  PartnerOnboardingChecklistCard,
+  SpokeApplicationValidationCard,
+} from "../components/PartnerOnboardingChecklist";
+import {
   completeFounderSpokeDirectConnect,
   getFullSpokeBootstrapSql,
   resolveSupabaseSqlEditorUrl,
+  updateFounderPartnerOnboardingProgress,
+  type SpokeApplicationValidationReport,
   type SpokeHealthSnapshot,
 } from "../utils/spokeHealthClient";
+import { computePartnerOnboardingModel } from "../utils/partnerOnboardingChecklist";
 
 const MINT_SPOKE_TOKEN_SQL = "SELECT public.mint_spoke_gateway_token();";
 
@@ -25,6 +32,8 @@ interface PartnerDirectConnectSidePanelProps {
   onClose: () => void;
   ticket: any | null;
   onConnected?: (game: any) => void;
+  onTicketUpdated?: (ticket: any) => void;
+  onOpenTicketDossier?: (ticket: any) => void;
 }
 
 export function PartnerDirectConnectSidePanel({
@@ -32,28 +41,45 @@ export function PartnerDirectConnectSidePanel({
   onClose,
   ticket,
   onConnected,
+  onTicketUpdated,
+  onOpenTicketDossier,
 }: PartnerDirectConnectSidePanelProps) {
   const { t } = useLexicon();
   const pushStatus = useStore((s: any) => s.pushStatus);
 
-  const pApp = ticket?.metadata?.partner_application || {};
+  const [liveTicket, setLiveTicket] = useState<any | null>(ticket);
+  useEffect(() => {
+    setLiveTicket(ticket);
+  }, [ticket]);
+
+  const pApp = liveTicket?.metadata?.partner_application || {};
   const approvedGameId = String(pApp.approved_game_id || "");
   const approvedGameName = String(
     pApp.approved_game_name ||
       pApp.game_title ||
-      String(ticket?.title || "").replace(/^\[Partner Spoke\]\s*/i, "")
+      String(liveTicket?.title || "").replace(/^\[Partner Spoke\]\s*/i, "")
   ).trim();
-  const approvedSchemaId = String(pApp.approved_schema_id || pApp.proposed_schema_id || "SPOKE");
+  const approvedSchemaId = String(
+    pApp.approved_schema_id || pApp.proposed_schema_id || "SPOKE"
+  );
+
+  const onboardingModel = computePartnerOnboardingModel({ ticket: liveTicket });
+  const isApprovedForDirectConnect = Boolean(approvedGameId);
   const isAlreadyConnected =
-    String(pApp.onboarding_status || "").toLowerCase() === "connected";
+    onboardingModel.onboardingStatus === "connected" ||
+    onboardingModel.onboardingStatus === "ready_for_live_review" ||
+    onboardingModel.onboardingStatus === "live";
 
   const [supabaseUrl, setSupabaseUrl] = useState("");
   const [supabaseAnonKey, setSupabaseAnonKey] = useState("");
   const [spokeGatewayToken, setSpokeGatewayToken] = useState("");
   const [quickPasteInput, setQuickPasteInput] = useState("");
   const [connecting, setConnecting] = useState(false);
+  const [revalidating, setRevalidating] = useState(false);
   const [connectedGame, setConnectedGame] = useState<any | null>(null);
   const [healthSnapshot, setHealthSnapshot] = useState<SpokeHealthSnapshot | null>(null);
+  const [validationSnapshot, setValidationSnapshot] =
+    useState<SpokeApplicationValidationReport | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -65,6 +91,7 @@ export function PartnerDirectConnectSidePanel({
     setConnectError(null);
     setConnectedGame(null);
     setHealthSnapshot(null);
+    setValidationSnapshot(pApp.validation_report || null);
   }, [isOpen, ticket?.id]);
 
   const handleQuickPaste = (raw: string) => {
@@ -80,7 +107,9 @@ export function PartnerDirectConnectSidePanel({
       if (jsonStr.startsWith("{")) {
         const parsed = JSON.parse(jsonStr);
         if (parsed.supabase_url) setSupabaseUrl(String(parsed.supabase_url).trim());
-        if (parsed.supabase_anon_key) setSupabaseAnonKey(String(parsed.supabase_anon_key).trim());
+        if (parsed.supabase_anon_key) {
+          setSupabaseAnonKey(String(parsed.supabase_anon_key).trim());
+        }
         if (parsed.spoke_gateway_token) {
           setSpokeGatewayToken(String(parsed.spoke_gateway_token).trim());
         }
@@ -131,15 +160,65 @@ export function PartnerDirectConnectSidePanel({
     );
   };
 
+  const handleRevalidateCoordinates = async () => {
+    if (!liveTicket?.id || !supabaseUrl.trim() || !supabaseAnonKey.trim()) return;
+    setRevalidating(true);
+    setConnectError(null);
+    try {
+      const res = await updateFounderPartnerOnboardingProgress({
+        ticketId: String(liveTicket.id),
+        mode: "revalidate_coordinates",
+        supabaseUrl: supabaseUrl.trim(),
+        supabaseAnonKey: supabaseAnonKey.trim(),
+      });
+      if (res?.validation) {
+        setValidationSnapshot(res.validation);
+      }
+      if (!res?.success || res?.validation_failed) {
+        setConnectError(
+          res?.error ||
+            t(
+              "spoke_val_failed_err",
+              "Database or RLS validation failed. Review the detected findings below."
+            )
+        );
+        return;
+      }
+      if (res?.ticket) {
+        setLiveTicket(res.ticket);
+        onTicketUpdated?.(res.ticket);
+      }
+      pushStatus(
+        t(
+          "spoke_val_updated_toast",
+          "Spoke coordinates & live RLS validation updated on your onboarding dossier!"
+        ),
+        "success"
+      );
+    } catch (err: any) {
+      setConnectError(
+        err?.message ||
+          t("spoke_val_failed_err", "Database or RLS validation failed.")
+      );
+    } finally {
+      setRevalidating(false);
+    }
+  };
+
   const handleDirectConnect = async () => {
-    if (!approvedGameId || !supabaseUrl.trim() || !supabaseAnonKey.trim() || !spokeGatewayToken.trim()) {
+    if (
+      !approvedGameId ||
+      !supabaseUrl.trim() ||
+      !supabaseAnonKey.trim() ||
+      !spokeGatewayToken.trim()
+    ) {
       return;
     }
     setConnecting(true);
     setConnectError(null);
     try {
       const res = await completeFounderSpokeDirectConnect({
-        ticketId: ticket?.id ? String(ticket.id) : undefined,
+        ticketId: liveTicket?.id ? String(liveTicket.id) : undefined,
         gameId: approvedGameId,
         gameName: approvedGameName,
         supabaseUrl: supabaseUrl.trim(),
@@ -154,7 +233,7 @@ export function PartnerDirectConnectSidePanel({
           res?.error ||
             t(
               "spoke_direct_connect_missing_schema_err",
-              "Your Spoke database has not been initialized with schema.sql yet. Copy and run schema.sql in Step 1, then click Verify & Connect again."
+              "Your Spoke database has not been initialized with schema.sql yet. Copy and run schema.sql, then click Verify & Connect again."
             )
         );
         return;
@@ -206,15 +285,29 @@ export function PartnerDirectConnectSidePanel({
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
-      title={t("spoke_direct_connect_panel_title", "Partner Spoke Direct Connect")}
+      title={t(
+        "spoke_onboarding_hub_panel_title",
+        "Partner Spoke Onboarding & Direct Connect"
+      )}
       subtitle={approvedGameName || approvedSchemaId}
       icon={t("icon_hub", "hub")}
       iconColorClass="text-[var(--accent)]"
-      widthClass="w-[92vw] md:w-[720px]"
+      widthClass="w-[92vw] md:w-[760px]"
       backdropZ="z-[100040]"
       panelZ="z-[100041]"
       headerActions={
         <PanelHeaderGroup>
+          {liveTicket && onOpenTicketDossier && (
+            <PanelHeaderButton
+              icon={t("icon_forum", "forum")}
+              tooltip={t("spoke_onboard_open_dossier_btn", "Open Dossier & Replies")}
+              onClick={() => {
+                const tk = liveTicket;
+                onClose();
+                onOpenTicketDossier(tk);
+              }}
+            />
+          )}
           <PanelHeaderButton
             icon={t("icon_content_copy", "content_copy")}
             tooltip={t("spoke_btn_copy_bootstrap_sql", "Copy Full schema.sql Bootstrap")}
@@ -227,40 +320,55 @@ export function PartnerDirectConnectSidePanel({
               onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
             />
           )}
-          <PanelHeaderButton
-            icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
-            variant="accent"
-            disabled={
-              connecting ||
-              !approvedGameId ||
-              !supabaseUrl.trim() ||
-              !supabaseAnonKey.trim() ||
-              !spokeGatewayToken.trim()
-            }
-            tooltip={t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
-            onClick={handleDirectConnect}
-          />
+          {isApprovedForDirectConnect && (
+            <PanelHeaderButton
+              icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
+              variant="accent"
+              disabled={
+                connecting ||
+                !approvedGameId ||
+                !supabaseUrl.trim() ||
+                !supabaseAnonKey.trim() ||
+                !spokeGatewayToken.trim()
+              }
+              tooltip={t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
+              onClick={handleDirectConnect}
+            />
+          )}
         </PanelHeaderGroup>
       }
     >
       <div className="flex flex-col gap-4 mt-2 pb-8 relative z-10 w-full">
         <SidePanelHeroCard
-          icon={isConnectedNow ? t("icon_verified", "verified") : t("icon_rocket_launch", "rocket_launch")}
-          overline={t("spoke_direct_connect_overline", "Approved Partner Spoke Onboarding")}
+          icon={
+            onboardingModel.onboardingStatus === "live"
+              ? t("icon_public", "public")
+              : isConnectedNow
+                ? t("icon_verified", "verified")
+                : t("icon_handshake", "handshake")
+          }
+          overline={t(
+            "spoke_onboarding_hub_overline",
+            "Bilateral Partner Spoke Onboarding Pipeline"
+          )}
           title={approvedGameName || t("keepers_tab_partner_spokes", "Partner Spokes")}
           description={t(
-            "spoke_direct_connect_hero_desc",
-            "Initialize your community's sovereign Supabase database with schema.sql, then connect your Project URL, Publishable/Anon Key, and one-time spk_gw_... Gateway Token directly into the Split-Custody Vault."
+            "spoke_onboarding_hub_hero_desc",
+            "Track every stage of your Partner Spoke onboarding alongside Keepers Core—from live database & RLS validation and external {Citizen}-mode testing to Split-Custody Direct Connect and Public Hub Go-Live."
           )}
-          badge={
-            isConnectedNow
-              ? t("spoke_app_status_connected", "Connected")
-              : t("launch_stage_staff_testing_short", "Pre-Launch Testing")
-          }
+          badge={`${t("spoke_onboard_stage_short", "Stage")} ${
+            onboardingModel.currentStageNumber
+          }/5 • ${onboardingModel.completedCount}/${onboardingModel.totalCount}`}
           badgeIcon={
-            isConnectedNow ? t("icon_check_circle", "check_circle") : t("icon_science", "science")
+            onboardingModel.onboardingStatus === "live"
+              ? t("icon_verified", "verified")
+              : t("icon_checklist", "checklist")
           }
-          variant={isConnectedNow ? "success" : "accent"}
+          variant={
+            onboardingModel.onboardingStatus === "live" || isConnectedNow
+              ? "success"
+              : "accent"
+          }
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <StatBox
@@ -270,10 +378,30 @@ export function PartnerDirectConnectSidePanel({
               iconColorClass="text-[var(--accent)]"
             />
             <StatBox
-              label={t("spoke_direct_connect_stage_lbl", "Initial Visibility")}
-              value={t("launch_stage_staff_testing_short", "Pre-Launch Testing")}
-              icon={t("icon_science", "science")}
-              iconColorClass="text-[var(--warning)]"
+              label={t("status", "Status")}
+              value={
+                onboardingModel.onboardingStatus === "live"
+                  ? t("launch_stage_live_short", "Live Public Spoke")
+                  : onboardingModel.onboardingStatus === "ready_for_live_review"
+                    ? t("spoke_onboard_status_golive_review", "Awaiting Go-Live Review")
+                    : isConnectedNow
+                      ? t("launch_stage_staff_testing_short", "Pre-Launch Testing")
+                      : isApprovedForDirectConnect
+                        ? t("spoke_app_status_awaiting_connect", "Approved • Direct Connect")
+                        : t("spoke_onboard_status_keeper_review", "Under Keeper Review")
+              }
+              icon={
+                onboardingModel.onboardingStatus === "live"
+                  ? t("icon_public", "public")
+                  : isConnectedNow
+                    ? t("icon_science", "science")
+                    : t("icon_pending_actions", "pending_actions")
+              }
+              iconColorClass={
+                onboardingModel.onboardingStatus === "live"
+                  ? "text-[var(--success)]"
+                  : "text-[var(--warning)]"
+              }
             />
           </div>
         </SidePanelHeroCard>
@@ -294,34 +422,72 @@ export function PartnerDirectConnectSidePanel({
           </div>
         )}
 
-        {/* Step 1: Bootstrap SQL */}
-        <UniversalGroup
-          title={t("spoke_direct_step1_title", "Step 1 • Initialize Spoke Database (schema.sql)")}
-          icon={t("icon_terminal", "terminal")}
-        >
-          <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-            {t(
-              "spoke_direct_step1_desc",
-              "Open your community's Supabase SQL Editor, paste and run Sanctuary's idempotent schema.sql bootstrap script. It initializes all 63 tables, RLS policies, Data API grants, and outputs your one-time spk_gw_... Gateway Token in the query result."
+        {/* Synchronized 5-Stage Bilateral Onboarding Checklist */}
+        <PartnerOnboardingChecklistCard
+          ticket={liveTicket}
+          viewerRole="applicant"
+          onTicketUpdated={(updated) => {
+            setLiveTicket(updated);
+            onTicketUpdated?.(updated);
+            onConnected?.(connectedGame);
+          }}
+        />
+
+        {/* Stage 2 Pre-Approval Coordinate Re-Validation (if Founder needs to update URL/Anon Key or re-run RLS check) */}
+        {!isApprovedForDirectConnect && (
+          <UniversalGroup
+            title={t(
+              "spoke_onboard_preapproval_coords_title",
+              "Validated Public Coordinates & Live RLS Status"
             )}
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
-            <ActionButton
-              variant="glass"
-              icon={t("icon_content_copy", "content_copy")}
-              label={t("spoke_btn_copy_bootstrap_sql", "Copy Full schema.sql Bootstrap")}
-              onClick={handleCopyBootstrapSql}
-              className="w-full justify-center"
-            />
-            {sqlEditorUrl ? (
-              <ActionButton
-                variant="glass"
-                icon={t("icon_open_in_new", "open_in_new")}
-                label={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
-                onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
-                className="w-full justify-center"
+            icon={t("icon_database", "database")}
+          >
+            <div className="flex flex-col gap-3 w-full">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <UniversalInput
+                  label={t("ui_supabase_url", "Supabase Project URL")}
+                  type="text"
+                  value={supabaseUrl}
+                  onChange={setSupabaseUrl}
+                  placeholder={t("ui_supabase_url", "https://xyz.supabase.co")}
+                />
+                <UniversalInput
+                  label={t("ui_supabase_key", "Supabase Publishable / Anon Key")}
+                  type="text"
+                  value={supabaseAnonKey}
+                  onChange={setSupabaseAnonKey}
+                  placeholder={t("ui_supabase_key", "sb_publishable_... or eyJ...")}
+                />
+              </div>
+              <SpokeApplicationValidationCard
+                validation={validationSnapshot}
+                isValidating={revalidating}
+                validationError={connectError}
+                supabaseUrl={supabaseUrl}
+                canValidate={Boolean(supabaseUrl.trim() && supabaseAnonKey.trim())}
+                onValidate={handleRevalidateCoordinates}
+                onCopyBootstrapSql={handleCopyBootstrapSql}
               />
-            ) : (
+            </div>
+          </UniversalGroup>
+        )}
+
+        {/* Stage 3: Split-Custody Direct Connect (Unlocked Once Approved) */}
+        {isApprovedForDirectConnect && (
+          <UniversalGroup
+            title={t(
+              "spoke_direct_step2_title",
+              "Stage 3 • Mint & Seal One-Time spk_gw_... Gateway Token"
+            )}
+            icon={t("icon_sync_lock", "sync_lock")}
+          >
+            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+              {t(
+                "spoke_direct_mint_step_desc",
+                "Run SELECT public.mint_spoke_gateway_token(); in your Spoke's Supabase SQL Editor, then paste your one-time spk_gw_... token below to seal it in the Split-Custody Vault."
+              )}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
               <ActionButton
                 variant="glass"
                 icon={t("icon_vpn_key", "vpn_key")}
@@ -329,83 +495,96 @@ export function PartnerDirectConnectSidePanel({
                 onClick={handleCopyMintTokenSql}
                 className="w-full justify-center"
               />
-            )}
-          </div>
-        </UniversalGroup>
-
-        {/* Step 2: Direct Connect Coordinates */}
-        <UniversalGroup
-          title={t("spoke_direct_step2_title", "Step 2 • Connect Coordinates & Seal Gateway Token")}
-          icon={t("icon_sync_lock", "sync_lock")}
-        >
-          <div className="flex flex-col gap-3 w-full">
-            <UniversalInput
-              label={t("spoke_quick_bundle_label", "Quick-Paste Uplink Bundle / Credentials")}
-              type="text"
-              value={quickPasteInput}
-              onChange={handleQuickPaste}
-              placeholder={t(
-                "spoke_quick_bundle_ph",
-                "Paste a SANCTUARY-UPLINK:// token, JSON bundle, or raw Supabase URL & keys..."
+              {sqlEditorUrl ? (
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_open_in_new", "open_in_new")}
+                  label={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
+                  onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
+                  className="w-full justify-center"
+                />
+              ) : (
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_content_copy", "content_copy")}
+                  label={t("spoke_btn_copy_bootstrap_sql", "Copy Full schema.sql Bootstrap")}
+                  onClick={handleCopyBootstrapSql}
+                  className="w-full justify-center"
+                />
               )}
-            />
-            <UniversalInput
-              label={`${t("ui_supabase_url", "Supabase Project URL")} *`}
-              type="text"
-              value={supabaseUrl}
-              onChange={setSupabaseUrl}
-              placeholder={t("ui_supabase_url", "https://xyz.supabase.co")}
-            />
-            <UniversalInput
-              label={`${t("ui_supabase_key", "Supabase Publishable / Anon Key")} *`}
-              type="text"
-              value={supabaseAnonKey}
-              onChange={setSupabaseAnonKey}
-              placeholder={t("ui_supabase_key", "sb_publishable_... or eyJ...")}
-            />
-            <UniversalInput
-              label={`${t("spoke_gateway_token_label", "Spoke Gateway Token")} *`}
-              type="password"
-              value={spokeGatewayToken}
-              onChange={setSpokeGatewayToken}
-              placeholder={t(
-                "spoke_direct_token_ph",
-                "spk_gw_... (one-time scoped HMAC token from schema.sql or mint_spoke_gateway_token)"
-              )}
-            />
+            </div>
 
-            {connectError && (
-              <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] flex items-start gap-2.5">
-                <span className="material-symbols-outlined !text-[18px] text-[var(--danger)] shrink-0 mt-0.5">
-                  {t("icon_error", "error")}
-                </span>
-                <span className="text-xs font-bold text-[var(--danger)] leading-relaxed">
-                  {connectError}
-                </span>
+            <div className="flex flex-col gap-3 w-full pt-1">
+              <UniversalInput
+                label={t("spoke_quick_bundle_label", "Quick-Paste Uplink Bundle / Credentials")}
+                type="text"
+                value={quickPasteInput}
+                onChange={handleQuickPaste}
+                placeholder={t(
+                  "spoke_quick_bundle_ph",
+                  "Paste a SANCTUARY-UPLINK:// token, JSON bundle, or raw Supabase URL & keys..."
+                )}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <UniversalInput
+                  label={`${t("ui_supabase_url", "Supabase Project URL")} *`}
+                  type="text"
+                  value={supabaseUrl}
+                  onChange={setSupabaseUrl}
+                  placeholder={t("ui_supabase_url", "https://xyz.supabase.co")}
+                />
+                <UniversalInput
+                  label={`${t("ui_supabase_key", "Supabase Publishable / Anon Key")} *`}
+                  type="text"
+                  value={supabaseAnonKey}
+                  onChange={setSupabaseAnonKey}
+                  placeholder={t("ui_supabase_key", "sb_publishable_... or eyJ...")}
+                />
               </div>
-            )}
+              <UniversalInput
+                label={`${t("spoke_gateway_token_label", "Spoke Gateway Token")} *`}
+                type="password"
+                value={spokeGatewayToken}
+                onChange={setSpokeGatewayToken}
+                placeholder={t(
+                  "spoke_direct_token_ph",
+                  "spk_gw_... (one-time scoped HMAC token from schema.sql or mint_spoke_gateway_token)"
+                )}
+              />
 
-            <ActionButton
-              variant="accent"
-              icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
-              disabled={
-                connecting ||
-                !approvedGameId ||
-                !supabaseUrl.trim() ||
-                !supabaseAnonKey.trim() ||
-                !spokeGatewayToken.trim()
-              }
-              onClick={handleDirectConnect}
-              className="w-full justify-center !py-3"
-            >
-              {connecting
-                ? t("spoke_direct_connecting_btn", "Verifying Schema Health & Sealing Token...")
-                : isConnectedNow
-                  ? t("spoke_direct_reconnect_btn", "Rotate & Re-Verify Direct Connection")
-                  : t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
-            </ActionButton>
-          </div>
-        </UniversalGroup>
+              {connectError && (
+                <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] flex items-start gap-2.5">
+                  <span className="material-symbols-outlined !text-[18px] text-[var(--danger)] shrink-0 mt-0.5">
+                    {t("icon_error", "error")}
+                  </span>
+                  <span className="text-xs font-bold text-[var(--danger)] leading-relaxed">
+                    {connectError}
+                  </span>
+                </div>
+              )}
+
+              <ActionButton
+                variant="accent"
+                icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
+                disabled={
+                  connecting ||
+                  !approvedGameId ||
+                  !supabaseUrl.trim() ||
+                  !supabaseAnonKey.trim() ||
+                  !spokeGatewayToken.trim()
+                }
+                onClick={handleDirectConnect}
+                className="w-full justify-center !py-3"
+              >
+                {connecting
+                  ? t("spoke_direct_connecting_btn", "Verifying Schema Health & Sealing Token...")
+                  : isConnectedNow
+                    ? t("spoke_direct_reconnect_btn", "Rotate & Re-Verify Direct Connection")
+                    : t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
+              </ActionButton>
+            </div>
+          </UniversalGroup>
+        )}
 
         {/* Live Health & Launch into Wayfinder Operations */}
         {(isConnectedNow || healthSnapshot) && approvedGameId && (

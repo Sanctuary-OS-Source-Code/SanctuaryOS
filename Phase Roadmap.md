@@ -1,6 +1,6 @@
 # Engineering Phase Roadmap (Phase 16 → Phase 1)
 
-> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.16 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.
+> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.20 Sovereign Creator Toolchain, Deterministic Conflict Radar, CoW Time Capsule & Zero-PII Scale Architecture), down to Phase 1.
 
 ---
 
@@ -24,10 +24,10 @@ Pre-GA public beta stabilization delivering real-game end-to-end soak verificati
 - **Granular Opt-In Cloud Mirroring Controls (Planned):** Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads.
 - **In-Hub Spoke Migrator & 60 FPS Scale Budgets (Planned):** Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets.
 
-## PHASE 14 (V0.6.0-DEV.16) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive
-**Status:** `ACTIVE PHASE` | **Focus:** `Creator Airlock • Quartermaster • Zero-Copy Exodus • Rosetta Protocol • Save Doctor • 27 Presets • Differential VFS`
+## PHASE 14 (V0.6.0-DEV.20) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive
+**Status:** `ACTIVE PHASE` | **Focus:** `Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets`
 
-Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, The Quartermaster guided package wizard, Zero-Copy Exodus MO2/Vortex migration, The Rosetta Protocol modlist translation + lockfile hydration, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (7,300+ strings), Crash Autopsy, Conflict Radar 2.0 (multi-engine binary TOCs + LOOT), Differential Rayon VFS, Million-Citizen Cloud Scale, and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
+Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
 
 - **Creator Airlock (Complete):** Launches external authoring, asset-editing, and modding tools inside a Save-Airgapped {Lab} session with automatic post-exit save restoration—physically isolating primary saves during edits (distinct from the in-app Open {Mason} Workshop).
 - **The Quartermaster (Complete):** Intercepts multi-variant .fomod (ModuleConfig.xml UTF-8/UTF-16LE, <gameDependency>/<fommDependency>) and BAIN archives on drop or download via a Guided Package Installer drawer with 1-click reconfiguration.
@@ -38,7 +38,7 @@ Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, Th
 - **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
 - **Universal Master Schema (27 Presets) (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.
 - **Deck Overdrive (Complete):** Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS {Chameleon} Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.
-- **Code-Switch (8,500+ Keys) (Complete):** Lexicon Engine V2 with automated 8,500+-key Standard English extraction (`8,590` keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
+- **Code-Switch (10,000+ Keys) (Complete):** Lexicon Engine V2 with automated 10,000+-key Standard English extraction (`10,060+` keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
 - **The Highlander Rule (Complete):** Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on {Vault} cards and Dossiers so rival {mods} never vanish silently.
 - **Echo Suppressor (Complete):** Zero-PII AES-256-GCM cross-device notification deduplication and per-Spoke alert muting across Windows, Steam Deck, and Mobile PWA, paired with 7-Domain {Settings} and the Per-Space {Chameleons} & {Lexicons} Matrix.
 - **Crash Autopsy (Complete):** Citizen-facing {Lab} Known Error showcase (Corrupted / Unstable / Unrelated) backed by SQLite <10ms exception correlation, Architect-pinned public.known_exception_rules, and instant crash-log paste decoding.
@@ -195,7 +195,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
   "slug": "phase_roadmap",
   "_schemaVersion": 88,
   "title": "Engineering Phase Roadmap (Phase 16 → Phase 1)",
-  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.16 Multi-Engine Expansion, Differential VFS & Scale Architecture), down to Phase 1.",
+  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.20 Sovereign Creator Toolchain, Deterministic Conflict Radar, CoW Time Capsule & Zero-PII Scale Architecture), down to Phase 1.",
   "tabs": [
     {
       "id": "all",
@@ -294,11 +294,11 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
         {
           "id": "phase_14",
           "icon": "science",
-          "overline": "Phase 14 (V0.6.0-Dev.15) • November 2026 — Active Era",
+          "overline": "Phase 14 (V0.6.0-Dev.20) • November–December 2026 — Active Era",
           "badge": "In Progress",
-          "title": "Universal Multi-Engine Expansion, Patch Fire Drill & Deck Overdrive",
-          "footerMeta": "Creator Airlock • Quartermaster • Zero-Copy Exodus • Rosetta Protocol • Save Doctor • 27 Presets • Differential VFS",
-          "desc": "Major v0.6.0 expansion shipping Creator Airlock external tool save isolation, The Quartermaster guided package wizard, Zero-Copy Exodus MO2/Vortex migration, The Rosetta Protocol modlist translation + lockfile hydration, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (7,300+ strings), Crash Autopsy, Conflict Radar 2.0 (multi-engine binary TOCs + LOOT), Differential Rayon VFS, Million-Citizen Cloud Scale, and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.",
+          "title": "Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive",
+          "footerMeta": "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets",
+          "desc": "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.",
           "status": "active",
           "subCards": [
             {
@@ -376,8 +376,8 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_14_m10",
               "icon": "check_circle",
-              "title": "Code-Switch (8,500+ Keys)",
-              "desc": "Lexicon Engine V2 with automated 8,500+-key Standard English extraction (8,590 keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with Glossary placeholder masking.",
+              "title": "Code-Switch (10,000+ Keys)",
+              "desc": "Lexicon Engine V2 with automated 10,000+-key Standard English extraction (10,060+ keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with Glossary placeholder masking.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -1006,7 +1006,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
       ]
     }
   ],
-  "_bodySig": 1625250652,
+  "_bodySig": 1779382852,
   "isActive": true
 }
 -->

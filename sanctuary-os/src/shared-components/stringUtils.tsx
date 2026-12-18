@@ -1,4 +1,28 @@
 import { getExtensionRegex } from "./modUtils";
+
+/**
+ * Inserts clean word-wrap spaces at dot separators between words (preserving numeric versions like `2.1.5` or `v1.129`)
+ * and splits ultra-long CamelCase compound tokens (15+ chars) so mod filenames never chop mid-word (`StuffP` / `ack`).
+ */
+export const humanizeDisplayTokens = (input: string): string => {
+  if (!input) return "";
+  const dotSeparated = input
+    .replace(/_/g, " ")
+    .replace(/([A-Za-z])\.(?=[A-Za-z])/g, "$1 ")
+    .replace(/([A-Za-z]{2,}\d+)\.(?=[A-Za-z]{2,})/g, "$1 ")
+    .replace(/\]([A-Za-z])/g, "] $1");
+
+  return dotSeparated
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (tok.trim().length < 15) return tok;
+      return tok.replace(/([a-z]{2,})([A-Z][a-z])/g, "$1 $2");
+    })
+    .join("")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+};
+
 export const formatDisplayName = (
   name: string,
   t?: (key: string) => string,
@@ -7,18 +31,26 @@ export const formatDisplayName = (
   if (!name) return t?.("shared_unknown_artifact") || "Unknown Artifact";
   const rawName = String(name).split(/[\\/]/).pop() || "";
 
-  if (schema && schema.extensions && schema.extensions.supported) {
+  if (schema) {
     let cleaned = rawName;
-    for (const ext of schema.extensions.supported) {
-      if (cleaned.toLowerCase().endsWith(ext.toLowerCase())) {
-        cleaned = cleaned.substring(0, cleaned.length - ext.length);
-        break;
+    if (Array.isArray(schema?.extensions?.supported)) {
+      for (const ext of schema.extensions.supported) {
+        if (cleaned.toLowerCase().endsWith(String(ext).toLowerCase())) {
+          cleaned = cleaned.substring(0, cleaned.length - String(ext).length);
+          return humanizeDisplayTokens(cleaned);
+        }
       }
     }
-    return cleaned.replace(/_/g, " ");
+    const extRegex = getExtensionRegex(schema);
+    const strippedBySchema = cleaned.replace(extRegex, "");
+    if (strippedBySchema !== cleaned) {
+      return humanizeDisplayTokens(strippedBySchema);
+    }
   }
 
-  return rawName.replace(/\.[^/.]+$/, "").replace(/_/g, " ");
+  // Only strip trailing lowercase/archive file extension (never strip numeric versions like `.5` or dot-separated TitleCase words like `.Window4`)
+  const strippedFallback = rawName.replace(/\.(?:[a-z][a-z0-9]{1,11}|7z|ZIP|RAR|PAK|DLL|ASI|ESP|ESM|ESL)$/, "");
+  return humanizeDisplayTokens(strippedFallback);
 };
 export const cleanSearchName = (raw: string, schema?: any) => {
   if (!raw) return "";
@@ -96,6 +128,7 @@ export const parseStringArray = (
 export const stripMarkdown = (text: string) => {
   if (!text) return "";
   return text
+    .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/\[IMG:[^\]]+\]\s*/g, "")
     .replace(/^(?:\*\*(?:Alert Type|Dispatch Type|Dispatch Date|Impact|Audience|Severity|Action Required|Action Needed):\*\*[^\r\n]*[\r\n]+)+(?:\s*---+\s*[\r\n]*)?/i, "")
     .replace(/(?:\\?\[ICON:[a-zA-Z0-9_-]+\\?\]\s*)?\\?\[((?:\\?\[ICON:[a-zA-Z0-9_-]+\\?\]|[^\]])+?)\\?\]\(asset:\/\/[^)]+\)/gi, "")
@@ -133,6 +166,7 @@ export const formatOverviewMetric = (
 };
 export const renderTextWithIcons = (text: string) => {
   if (!text || typeof text !== "string") return text;
+  if (!/\[icon:/i.test(text)) return text;
 
   const parts = text.split(/(\\?\[ICON:[a-zA-Z0-9_-]+\\?\])/gi);
   return (

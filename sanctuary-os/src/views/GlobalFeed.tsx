@@ -1,15 +1,38 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useLexicon } from "../LexiconContext";
 import { supabase } from "../supabase";
-import { ViewHeader, CustomDropdown, CustomDatePicker, ActionButton, ActionPill, EmptyState } from "../shared";
+import {
+  ViewHeader,
+  CustomDropdown,
+  CustomDatePicker,
+  ActionButton,
+  ActionPill,
+  EmptyState,
+  VAULT_CHIP_CLASS,
+} from "../shared";
+import { UniversalCard } from "../components/universal/UniversalCard";
 import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import MasonPostCard from "../hub-components/mason/MasonPostCard";
 import MasonPostViewer from "../side-panels/MasonPostViewer";
-import { useStore } from '../store';
+import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
-import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSidebar, DashboardStatTile, CommandScreenQuickLink, CommandScreenSectionHeading, StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
-import MasonRecentPostsSidePanel from "../side-panels/MasonRecentPostsSidePanel";
+import {
+  CommandScreenLayout,
+  CommandScreenBody,
+  CommandScreenMain,
+  CommandScreenSidebar,
+  DashboardStatTile,
+  CommandScreenQuickLink,
+  CommandScreenMetricTile,
+  CommandScreenSectionHeading,
+  StatTileCarousel,
+} from "../hub-components/SharedCommandScreenLayout";
+import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
 import MasonFollowingSidePanel from "../side-panels/MasonFollowingSidePanel";
+import {
+  getSupporterState,
+  toggleLocalFollow,
+} from "../utils/supporter/vaultSync";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 
 if (!(window as any).__sanctuaryCache) {
@@ -18,184 +41,243 @@ if (!(window as any).__sanctuaryCache) {
 if (!(window as any).__sanctuaryCache.globalFeed) {
   (window as any).__sanctuaryCache.globalFeed = {
     posts: null,
-    lastFetch: 0
+    masons: null,
+    followedIds: null,
+    overviewStats: null,
+    lastFetch: 0,
   };
 }
 
-export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?: (id: string, postId?: string) => void }) {
-  const [activeSort, setActiveSort] = useState("NEWEST");
+type CommLinkTab = "OVERVIEW" | "DISCOVER" | "ADVISORIES" | "FOLLOWING" | "CHANNELS";
+type ChronologicalOrder = "NEWEST" | "OLDEST";
+type DispatchCategoryFilter = "ALL" | "ADVISORY" | "RELEASE" | "POLL";
+
+function isOfficialOrPinnedAdvisory(post: any): boolean {
+  if (!post) return false;
+  if (post.mason_id === "system") return true;
+  if (post.is_pinned === true || post.is_pinned === "true") return true;
+  const cat = String(post.category || "").toLowerCase();
+  return (
+    cat.includes("alert") ||
+    cat.includes("advisory") ||
+    cat.includes("urgent") ||
+    cat.includes("official") ||
+    cat.includes("defcon") ||
+    cat.includes("patch")
+  );
+}
+
+export default function GlobalFeed({
+  onOpenMasonProfile,
+}: {
+  onOpenMasonProfile?: (id: string, postId?: string) => void;
+}) {
+  const { t } = useLexicon();
+  const vaultPath = useStore((s) => s.vaultPath);
+  const sessionUserId = useStore((s) => s.session?.user?.id || null);
+
+  const [activeTab, setActiveTab] = useState<CommLinkTab>("OVERVIEW");
+  const [chronoOrder, setChronoOrder] = useState<ChronologicalOrder>("NEWEST");
+  const [categoryFilter, setCategoryFilter] = useState<DispatchCategoryFilter>("ALL");
   const [startDate, setStartDate] = useState<string | null>(null);
   const [endDate, setEndDate] = useState<string | null>(null);
-  const { t } = useLexicon();
-  const [posts, setPosts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedPost, setSelectedPost] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<"OVERVIEW" | "DISCOVER" | "FOLLOWING">("OVERVIEW");
-  const [userId, setUserId] = useState<string | null>(null);
-  const [activeAsset, setActiveAsset] = useState<{ type: string; id: string } | null>(null);
-  const [isPostsOpen, setIsPostsOpen] = useState(false);
-  const [isFollowingPanelOpen, setFollowingPanelOpen] = useState(false);
-  const [overviewStats, setOverviewStats] = useState({ nodes: 0, posts: 0, likes: 0, replies: 0, followingPosts: 0, followingMasons: 0 });
 
-  const [isOffline, setIsOffline] = useState(!navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true");
+  const [allPosts, setAllPosts] = useState<any[]>(() => {
+    const cached = (window as any).__sanctuaryCache?.globalFeed?.posts;
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [directoryMasons, setDirectoryMasons] = useState<any[]>(() => {
+    const cached = (window as any).__sanctuaryCache?.globalFeed?.masons;
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [followedFallbackMap, setFollowedFallbackMap] = useState<
+    Record<string, any>
+  >({});
+  const [followedMasonIds, setFollowedMasonIds] = useState<string[]>(() => {
+    const cached = (window as any).__sanctuaryCache?.globalFeed?.followedIds;
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [verifiedMasonsCount, setVerifiedMasonsCount] = useState<number>(() => {
+    return Number((window as any).__sanctuaryCache?.globalFeed?.overviewStats?.nodes || 0);
+  });
+  const [togglingMasonId, setTogglingMasonId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [userId, setUserId] = useState<string | null>(sessionUserId);
+  const [selectedPost, setSelectedPost] = useState<any>(null);
+  const [activeAsset, setActiveAsset] = useState<{ type: string; id: string } | null>(null);
+  const [isFollowingPanelOpen, setFollowingPanelOpen] = useState(false);
+
+  const [isOffline, setIsOffline] = useState(
+    !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true"
+  );
 
   useEffect(() => {
-    const handleOnline = () => setIsOffline(localStorage.getItem("sanctuary_local_only") === "true");
+    const handleOnline = () =>
+      setIsOffline(localStorage.getItem("sanctuary_local_only") === "true");
     const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
     };
   }, []);
 
-  useEffect(() => {
-    if (isOffline) return;
-      if (activeTab === "OVERVIEW") {
-        const fetchStats = async () => {
-          const CACHE_TTL = 5 * 60 * 1000;
-          const cache = window.__sanctuaryCache?.globalFeed;
-          if (cache?.overviewStats && (performance.now() - cache.lastFetch < CACHE_TTL)) {
-            setOverviewStats(cache.overviewStats);
-            return;
+  const refreshFollowedChannels = useCallback(
+    async (explicitUid?: string | null) => {
+      const uid = explicitUid !== undefined ? explicitUid : userId;
+      const merged = new Set<string>();
+      const fallbacks: Record<string, any> = {};
+
+      try {
+        const localSupporter = await getSupporterState(vaultPath, uid || undefined);
+        for (const f of localSupporter?.follows || []) {
+          if (f?.mason_id) {
+            const idStr = String(f.mason_id);
+            merged.add(idStr);
+            fallbacks[idStr] = {
+              id: idStr,
+              name: f.mason_name || idStr,
+              avatar_url: f.avatar_url || "",
+              is_verified: true,
+            };
           }
-          if (cache?.overviewStats) {
-            setOverviewStats(cache.overviewStats);
-          }
+        }
+      } catch {
+        // ignore local state error
+      }
 
-          const { data: masonData } = userId ? await supabase.from('masons').select('id').eq('profile_id', userId).maybeSingle() : { data: null };
-
-        const [masonsRes, postsRes] = await Promise.all([
-          supabase.from('masons').select('id', { count: 'exact', head: true }),
-          supabase.from('mason_posts').select('id', { count: 'exact', head: true })
-        ]);
-
-        let followingPostsCount = 0;
-        let followingMasonsCount = 0;
-        let myLikesCount = 0;
-        
-        if (userId) {
-          const { data: followData } = await supabase.from('mason_followers').select('mason_id').eq('user_id', userId);
-          const followedIds = followData?.map(f => f.mason_id) || [];
-          followingMasonsCount = followedIds.length;
-
-          if (followedIds.length > 0) {
-            const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-            const { count } = await supabase.from('mason_posts')
-              .select('id', { count: 'exact', head: true })
-              .in('mason_id', followedIds)
-              .gte('created_at', thirtyDaysAgo);
-            followingPostsCount = count || 0;
-          }
-          
-          if (masonData?.id) {
-            const { data: myPosts } = await supabase.from('mason_posts').select('id').eq('mason_id', masonData.id);
-            if (myPosts && myPosts.length > 0) {
-              const postIds = myPosts.map(p => p.id);
-              const likesRes = await supabase.from('mason_post_likes').select('id', { count: 'exact', head: true }).in('post_id', postIds).neq('user_id', userId);
-              myLikesCount = likesRes.count || 0;
+      if (!isOffline && uid) {
+        try {
+          const { data: followData } = await supabase
+            .from("mason_followers")
+            .select("mason_id, masons(*)")
+            .eq("user_id", uid);
+          for (const row of (followData || []) as any[]) {
+            if (row?.mason_id) {
+              const idStr = String(row.mason_id);
+              merged.add(idStr);
+              if (row.masons) {
+                fallbacks[idStr] = row.masons;
+              }
             }
           }
+        } catch {
+          // ignore network follow error
         }
+      }
 
-          const newStats = {
-            nodes: masonsRes.count || 0,
-            posts: postsRes.count || 0,
-            likes: myLikesCount,
-            replies: 0,
-            followingPosts: followingPostsCount,
-            followingMasons: followingMasonsCount
-          };
-          setOverviewStats(newStats);
-          if (window.__sanctuaryCache) {
-            window.__sanctuaryCache.globalFeed.overviewStats = newStats;
-            window.__sanctuaryCache.globalFeed.lastFetch = performance.now();
-          }
-        };
-      fetchStats();
-    }
-  }, [activeTab, userId, isOffline]);
+      const arr = Array.from(merged);
+      setFollowedFallbackMap((prev) => ({ ...prev, ...fallbacks }));
+      setFollowedMasonIds(arr);
+      if ((window as any).__sanctuaryCache?.globalFeed) {
+        (window as any).__sanctuaryCache.globalFeed.followedIds = arr;
+      }
+      return arr;
+    },
+    [isOffline, userId, vaultPath]
+  );
 
   useEffect(() => {
     if (isOffline) return;
-    const fetchPosts = async () => {
-      const CACHE_TTL = 5 * 60 * 1000;
-      const cache = window.__sanctuaryCache?.globalFeed;
-      
-      if (activeTab === "DISCOVER" && cache?.posts && cache.posts.length > 0) {
-        if (performance.now() - cache.lastFetch < CACHE_TTL) {
-          setPosts(cache.posts);
-          setLoading(false);
-          return;
-        }
-        setPosts(cache.posts);
+    let cancelled = false;
+
+    const loadBulletin = async () => {
+      const CACHE_TTL = 4 * 60 * 1000;
+      const cache = (window as any).__sanctuaryCache?.globalFeed;
+      const hasFreshCache =
+        Array.isArray(cache?.posts) &&
+        cache.posts.length > 0 &&
+        Array.isArray(cache?.masons) &&
+        performance.now() - (cache.lastFetch || 0) < CACHE_TTL;
+
+      if (!cache?.posts || cache.posts.length === 0) {
+        setLoading(true);
       }
 
-      if (!cache?.posts || cache.posts.length === 0) setLoading(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      const currentUserId = session?.user?.id || null;
-      setUserId(currentUserId);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const resolvedUid = session?.user?.id || sessionUserId || null;
+        if (!cancelled) setUserId(resolvedUid);
 
-      if (activeTab === "FOLLOWING") {
-        if (!currentUserId) {
-          setPosts([]);
-          setLoading(false);
-          return;
-        }
-        const { data: followData } = await supabase.from('mason_followers').select('mason_id').eq('user_id', currentUserId);
-        const followedIds = followData?.map(f => f.mason_id) || [];
-        if (followedIds.length === 0) {
-          setPosts([]);
-          setLoading(false);
-          return;
-        }
-        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(100);
-        if (error) console.error(error);
-        if (data) setPosts(data);
-      } else if (activeTab === "OVERVIEW") {
-        let followedIds: string[] = [];
-        if (currentUserId) {
-          const { data: followData } = await supabase.from('mason_followers').select('mason_id').eq('user_id', currentUserId);
-          followedIds = followData?.map(f => f.mason_id) || [];
-        }
-        let data, error;
-        if (followedIds.length > 0) {
-          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').in('mason_id', followedIds).order('created_at', { ascending: false }).limit(4));
-        } else {
-          ({ data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(4));
-        }
-        if (error) console.error(error);
-        if (data) setPosts(data);
-      } else {
-        const { data, error } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(100);
-        if (error) {
-          console.error("GlobalFeed Error:", error);
-          useStore.getState().pushStatus("GlobalFeed Error: " + error.message);
-        }
-        if (data) {
-          const visibleData = data.filter((p: any) => p?.has_pending_flag !== true);
-          setPosts(visibleData);
-          if (window.__sanctuaryCache) {
-            window.__sanctuaryCache.globalFeed.posts = visibleData;
-            window.__sanctuaryCache.globalFeed.lastFetch = performance.now();
+        await refreshFollowedChannels(resolvedUid);
+
+        if (hasFreshCache) {
+          if (!cancelled) {
+            setAllPosts(cache.posts);
+            setDirectoryMasons(cache.masons);
+            if (cache.overviewStats?.nodes !== undefined) {
+              setVerifiedMasonsCount(Number(cache.overviewStats.nodes || 0));
+            }
+            setLoading(false);
           }
+          return;
         }
+
+        const [masonsListRes, postsRes] = await Promise.all([
+          supabase
+            .from("masons")
+            .select("*", { count: "exact" })
+            .order("name", { ascending: true })
+            .limit(120),
+          supabase
+            .from("mason_posts")
+            .select("*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)")
+            .order("created_at", { ascending: false })
+            .limit(160),
+        ]);
+
+        if (cancelled) return;
+
+        if (postsRes.error) {
+          console.error("GlobalFeed Error:", postsRes.error);
+        }
+
+        const cleanPosts = (postsRes.data || []).filter(
+          (p: any) => p && p.has_pending_flag !== true && p.is_active !== false
+        );
+        const cleanMasons = Array.isArray(masonsListRes.data)
+          ? masonsListRes.data
+          : [];
+        const nodesCount = Number(masonsListRes.count || cleanMasons.length || 0);
+
+        setAllPosts(cleanPosts);
+        setDirectoryMasons(cleanMasons);
+        setVerifiedMasonsCount(nodesCount);
+
+        if ((window as any).__sanctuaryCache?.globalFeed) {
+          (window as any).__sanctuaryCache.globalFeed.posts = cleanPosts;
+          (window as any).__sanctuaryCache.globalFeed.masons = cleanMasons;
+          (window as any).__sanctuaryCache.globalFeed.overviewStats = {
+            nodes: nodesCount,
+            posts: cleanPosts.length,
+          };
+          (window as any).__sanctuaryCache.globalFeed.lastFetch = performance.now();
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     };
-    fetchPosts();
-  }, [activeTab, isOffline]);
+
+    void loadBulletin();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOffline, sessionUserId, refreshFollowedChannels]);
 
   useEffect(() => {
     const onFlagged = (e: any) => {
       const targetType = String(e?.detail?.targetType || "").toLowerCase();
       const targetId = e?.detail?.targetId;
       if (!targetId || (targetType !== "post" && targetType !== "broadcast")) return;
-      setPosts((prev) => prev.filter((p: any) => String(p?.id) !== String(targetId)));
-      if (window.__sanctuaryCache?.globalFeed?.posts) {
-        window.__sanctuaryCache.globalFeed.posts = window.__sanctuaryCache.globalFeed.posts.filter(
+      setAllPosts((prev) => prev.filter((p: any) => String(p?.id) !== String(targetId)));
+      if ((window as any).__sanctuaryCache?.globalFeed?.posts) {
+        (window as any).__sanctuaryCache.globalFeed.posts = (
+          window as any
+        ).__sanctuaryCache.globalFeed.posts.filter(
           (p: any) => String(p?.id) !== String(targetId)
         );
       }
@@ -204,104 +286,421 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
     return () => window.removeEventListener("sanctuary-content-flagged", onFlagged);
   }, []);
 
-  const filteredPosts = useMemo(() => {
-    return posts.filter(p => {
-      if (p?.has_pending_flag === true) return false;
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const matchTitle = p.title?.toLowerCase().includes(query);
-        const matchContent = p.content?.toLowerCase().includes(query);
-        const matchMasonName = p.masons?.name?.toLowerCase().includes(query) || p.masons?.username?.toLowerCase().includes(query);
-        
-        if (!matchTitle && !matchContent && !matchMasonName) {
-          return false;
-        }
-      }
-      if (startDate || endDate) {
-        const postDate = new Date(p.created_at);
-        postDate.setHours(0, 0, 0, 0);
-        if (startDate) {
-          const sd = new Date(startDate);
-          if (postDate < sd) return false;
-        }
-        if (endDate) {
-          const ed = new Date(endDate);
-          if (postDate > ed) return false;
-        }
-      }
-      return true;
-    }).sort((a, b) => {
-      if (activeSort === "TOP") {
-        const aLikes = a.likes?.[0]?.count || 0;
-        const bLikes = b.likes?.[0]?.count || 0;
-        if (bLikes !== aLikes) return bLikes - aLikes;
-      }
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
-  }, [posts, searchQuery, startDate, endDate, activeSort]);
+  const followedSet = useMemo(
+    () => new Set(followedMasonIds.map((id) => String(id))),
+    [followedMasonIds]
+  );
 
-  const feedVirtual = useVirtualWindow({
-    count: filteredPosts.length,
-    estimateSize: 280,
+  const advisoryPostsAll = useMemo(
+    () => allPosts.filter((p) => isOfficialOrPinnedAdvisory(p)),
+    [allPosts]
+  );
+
+  const followingPostsAll = useMemo(
+    () => allPosts.filter((p) => p?.mason_id && followedSet.has(String(p.mason_id))),
+    [allPosts, followedSet]
+  );
+
+  const allKnownMasonsById = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const [id, entry] of Object.entries(followedFallbackMap)) {
+      map.set(String(id), entry);
+    }
+    for (const p of allPosts) {
+      if (p?.masons?.id) {
+        map.set(String(p.masons.id), p.masons);
+      }
+    }
+    for (const m of directoryMasons) {
+      if (m?.id) {
+        map.set(String(m.id), m);
+      }
+    }
+    return map;
+  }, [allPosts, directoryMasons, followedFallbackMap]);
+
+  const followedMasonsList = useMemo(() => {
+    const items: any[] = [];
+    for (const id of followedSet) {
+      const found = allKnownMasonsById.get(String(id));
+      if (found) items.push(found);
+    }
+    return items.sort((a, b) =>
+      String(a.name || a.username || "").localeCompare(
+        String(b.name || b.username || "")
+      )
+    );
+  }, [allKnownMasonsById, followedSet]);
+
+  const filteredFollowedMasons = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return followedMasonsList;
+    return followedMasonsList.filter((m) => {
+      const name = String(m.name || m.username || "").toLowerCase();
+      const tagline = String(m.tagline || m.bio || "").toLowerCase();
+      return name.includes(q) || tagline.includes(q);
+    });
+  }, [followedMasonsList, searchQuery]);
+
+  const filteredDirectoryMasons = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return directoryMasons;
+    return directoryMasons.filter((m) => {
+      const name = String(m.name || m.username || "").toLowerCase();
+      const tagline = String(m.tagline || m.bio || "").toLowerCase();
+      return name.includes(q) || tagline.includes(q);
+    });
+  }, [directoryMasons, searchQuery]);
+
+  const applyChronologicalFilters = useCallback(
+    (source: any[]) => {
+      const q = searchQuery.trim().toLowerCase();
+      return source
+        .filter((p) => {
+          if (!p || p.has_pending_flag === true) return false;
+          if (categoryFilter === "ADVISORY" && !isOfficialOrPinnedAdvisory(p)) return false;
+          if (categoryFilter === "POLL" && !Boolean(p.poll_data?.question)) {
+            return false;
+          }
+          if (
+            categoryFilter === "RELEASE" &&
+            (isOfficialOrPinnedAdvisory(p) || Boolean(p.poll_data?.question))
+          ) {
+            return false;
+          }
+          if (q) {
+            const matchTitle = String(p.title || "").toLowerCase().includes(q);
+            const matchContent = String(p.content || p.description || "")
+              .toLowerCase()
+              .includes(q);
+            const matchMason =
+              String(p.masons?.name || "").toLowerCase().includes(q) ||
+              String(p.masons?.username || "").toLowerCase().includes(q);
+            if (!matchTitle && !matchContent && !matchMason) return false;
+          }
+          if (startDate || endDate) {
+            const postDate = new Date(p.created_at);
+            postDate.setHours(0, 0, 0, 0);
+            if (startDate && postDate < new Date(startDate)) return false;
+            if (endDate && postDate > new Date(endDate)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const tA = new Date(a.created_at).getTime();
+          const tB = new Date(b.created_at).getTime();
+          return chronoOrder === "OLDEST" ? tA - tB : tB - tA;
+        });
+    },
+    [searchQuery, categoryFilter, startDate, endDate, chronoOrder]
+  );
+
+  const activeTabSourcePosts = useMemo(() => {
+    if (activeTab === "ADVISORIES") return advisoryPostsAll;
+    if (activeTab === "FOLLOWING") return followingPostsAll;
+    return allPosts;
+  }, [activeTab, advisoryPostsAll, followingPostsAll, allPosts]);
+
+  const filteredTabPosts = useMemo(
+    () => applyChronologicalFilters(activeTabSourcePosts),
+    [activeTabSourcePosts, applyChronologicalFilters]
+  );
+
+  const postsVirtual = useVirtualWindow({
+    count:
+      activeTab === "DISCOVER" ||
+      activeTab === "ADVISORIES" ||
+      activeTab === "FOLLOWING"
+        ? filteredTabPosts.length
+        : 0,
+    estimateSize: 310,
     gap: 24,
-    threshold: 60,
   });
-  const visibleFeedPosts = feedVirtual.isVirtualized
-    ? filteredPosts.slice(feedVirtual.startIndex, feedVirtual.endIndex)
-    : filteredPosts;
+
+  const visibleTabPosts = useMemo(
+    () =>
+      filteredTabPosts.slice(postsVirtual.startIndex, postsVirtual.endIndex),
+    [filteredTabPosts, postsVirtual.startIndex, postsVirtual.endIndex]
+  );
+
+  const masonsVirtual = useVirtualWindow({
+    count: activeTab === "CHANNELS" ? filteredDirectoryMasons.length : 0,
+    estimateSize: 270,
+    gap: 24,
+  });
+
+  const visibleDirectoryMasons = useMemo(
+    () =>
+      filteredDirectoryMasons.slice(
+        masonsVirtual.startIndex,
+        masonsVirtual.endIndex
+      ),
+    [filteredDirectoryMasons, masonsVirtual.startIndex, masonsVirtual.endIndex]
+  );
+
+  const handleToggleChannelFollow = async (
+    e: React.MouseEvent,
+    mason: any
+  ) => {
+    e.stopPropagation();
+    const idStr = String(mason?.id || "");
+    if (!idStr || togglingMasonId === idStr) return;
+
+    setTogglingMasonId(idStr);
+    const wasFollowed = followedSet.has(idStr);
+    const targetFollow = !wasFollowed;
+
+    setFollowedMasonIds((prev) => {
+      const next = new Set(prev.map(String));
+      if (targetFollow) next.add(idStr);
+      else next.delete(idStr);
+      const arr = Array.from(next);
+      if ((window as any).__sanctuaryCache?.globalFeed) {
+        (window as any).__sanctuaryCache.globalFeed.followedIds = arr;
+      }
+      return arr;
+    });
+    if (targetFollow) {
+      setFollowedFallbackMap((prev) => ({ ...prev, [idStr]: mason }));
+    }
+
+    try {
+      const localNow = await toggleLocalFollow({
+        masonId: idStr,
+        masonName: mason.name || mason.username || "",
+        avatarUrl: mason.avatar_url || "",
+      });
+      if (localNow !== targetFollow) {
+        await toggleLocalFollow({
+          masonId: idStr,
+          masonName: mason.name || mason.username || "",
+          avatarUrl: mason.avatar_url || "",
+        });
+      }
+
+      if (userId && !isOffline) {
+        if (targetFollow) {
+          await supabase
+            .from("mason_followers")
+            .upsert(
+              { user_id: userId, mason_id: idStr },
+              { onConflict: "user_id,mason_id" }
+            );
+        } else {
+          await supabase
+            .from("mason_followers")
+            .delete()
+            .eq("user_id", userId)
+            .eq("mason_id", idStr);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to toggle Mason channel subscription:", err);
+      void refreshFollowedChannels();
+    } finally {
+      setTogglingMasonId(null);
+    }
+  };
 
   const handleToggleLike = async (e: React.MouseEvent, post: any) => {
     e.stopPropagation();
-    if (!userId) return useStore.getState().pushStatus(t("auto_guest_mode_active_45", "Guest Mode Active"));
+    if (!userId) {
+      return useStore
+        .getState()
+        .pushStatus(t("auto_guest_mode_active_45", "Guest Mode Active"));
+    }
     const session = useStore.getState().session;
 
-    const { error } = await supabase.rpc('secure_upsert_cloud_file', {
-      p_target: 'mason_post_likes',
+    const { error } = await supabase.rpc("secure_upsert_cloud_file", {
+      p_target: "mason_post_likes",
       p_payload: { post_id: post.id, user_id: userId },
-      p_token: session?.access_token
+      p_token: session?.access_token,
     });
-    
+
     let increment = 1;
-    if (error && (JSON.stringify(error).includes('23505') || JSON.stringify(error).includes('duplicate key'))) {
-      const { data: likeData } = await supabase.from('mason_post_likes').select('id').eq('post_id', post.id).eq('user_id', userId).maybeSingle();
+    if (
+      error &&
+      (JSON.stringify(error).includes("23505") ||
+        JSON.stringify(error).includes("duplicate key"))
+    ) {
+      const { data: likeData } = await supabase
+        .from("mason_post_likes")
+        .select("id")
+        .eq("post_id", post.id)
+        .eq("user_id", userId)
+        .maybeSingle();
       if (likeData) {
-        await supabase.rpc('secure_delete_cloud_file', { p_target: 'mason_post_likes', p_id: likeData.id, p_token: session?.access_token });
+        await supabase.rpc("secure_delete_cloud_file", {
+          p_target: "mason_post_likes",
+          p_id: likeData.id,
+          p_token: session?.access_token,
+        });
       }
       increment = -1;
     }
-    setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: [{ count: Math.max(0, (p.likes?.[0]?.count || 0) + increment) }] } : p));
+    setAllPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id
+          ? {
+              ...p,
+              likes: [{ count: Math.max(0, (p.likes?.[0]?.count || 0) + increment) }],
+            }
+          : p
+      )
+    );
   };
 
   const handlePostClick = async (post: any) => {
     setSelectedPost(post);
-    if (localStorage.getItem('sanctuary_local_only') === 'true') return;
+    if (localStorage.getItem("sanctuary_local_only") === "true") return;
     let shouldIncrement = true;
     try {
-      const seenRaw = sessionStorage.getItem('sanctuary_viewed_posts');
+      const seenRaw = sessionStorage.getItem("sanctuary_viewed_posts");
       const seenArr: string[] = seenRaw ? JSON.parse(seenRaw) : [];
       if (seenArr.includes(String(post.id))) {
         shouldIncrement = false;
       } else {
         seenArr.push(String(post.id));
-        sessionStorage.setItem('sanctuary_viewed_posts', JSON.stringify(seenArr.slice(-200)));
+        sessionStorage.setItem(
+          "sanctuary_viewed_posts",
+          JSON.stringify(seenArr.slice(-200))
+        );
       }
     } catch {}
     if (!shouldIncrement) return;
-    supabase.rpc('increment_mason_post_view', { p_post_id: post.id }).then(() => {}, () => {});
-    setPosts(prev => prev.map(p => p.id === post.id ? { ...p, view_count: (Number(p.view_count) || 0) + 1 } : p));
+    supabase.rpc("increment_mason_post_view", { p_post_id: post.id }).then(
+      () => {},
+      () => {}
+    );
+    setAllPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id ? { ...p, view_count: (Number(p.view_count) || 0) + 1 } : p
+      )
+    );
+  };
+
+  const resetFilters = () => {
+    setSearchQuery("");
+    setStartDate(null);
+    setEndDate(null);
+    setChronoOrder("NEWEST");
+    setCategoryFilter("ALL");
+  };
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    Boolean(startDate) ||
+    Boolean(endDate) ||
+    chronoOrder !== "NEWEST" ||
+    categoryFilter !== "ALL";
+
+  const activeTabBreadcrumb = useMemo(() => {
+    if (activeTab === "DISCOVER") return t("tab_discover", "Network Feed");
+    if (activeTab === "ADVISORIES") return t("feed_tab_advisories", "Advisories");
+    if (activeTab === "FOLLOWING") return t("tab_following", "Following");
+    if (activeTab === "CHANNELS") return t("feed_manage_channels_btn", "{Mason} Channels");
+    return undefined;
+  }, [activeTab, t]);
+
+  const renderMasonChannelCard = (mason: any) => {
+    const idStr = String(mason.id);
+    const isFollowed = followedSet.has(idStr);
+    const isBusy = togglingMasonId === idStr;
+
+    return (
+      <UniversalCard
+        key={idStr}
+        layout="vertical"
+        title={
+          mason.name ||
+          mason.username ||
+          t("class_dd_unknown", "Unknown")
+        }
+        subtitle={
+          mason.tagline ||
+          t("verified_mason_badge", "Verified {Mason}")
+        }
+        image={mason.avatar_url || undefined}
+        icon={t("icon_construction", "construction")}
+        onClick={() => {
+          if (onOpenMasonProfile) onOpenMasonProfile(idStr);
+        }}
+        imageOverlay={
+          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-end pointer-events-none">
+            <span
+              className={`${VAULT_CHIP_CLASS} ml-auto px-2 py-0.5 text-[9px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                isFollowed
+                  ? "text-[var(--success)]"
+                  : "text-[var(--accent)]"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[12px]">
+                {isFollowed
+                  ? t("icon_check_circle", "check_circle")
+                  : t("icon_verified", "verified")}
+              </span>
+              <span>
+                {isFollowed
+                  ? t("tab_following", "Following")
+                  : t("verified_mason_badge", "Verified {Mason}")}
+              </span>
+            </span>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between gap-2 w-full pt-1">
+            <span className="text-[10px] font-bold text-[var(--subtext)] truncate">
+              {t("feed_channel_label", "Release Channel")}
+            </span>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={(e) => handleToggleChannelFollow(e, mason)}
+              className={`${VAULT_CHIP_CLASS} ml-auto px-2.5 py-1 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer hover:opacity-90 transition-opacity ${
+                isFollowed
+                  ? "text-[var(--subtext)] hover:text-[var(--danger)]"
+                  : "text-[var(--accent)]"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[13px]">
+                {isFollowed
+                  ? t("icon_person_remove", "person_remove")
+                  : t("icon_person_add", "person_add")}
+              </span>
+              <span>
+                {isFollowed
+                  ? t("btn_unfollow", "Unfollow")
+                  : t("btn_follow", "Follow")}
+              </span>
+            </button>
+          </div>
+        }
+      />
+    );
   };
 
   if (isOffline) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center animate-in fade-in duration-300 gap-6">
-        <span className="material-symbols-outlined !text-[6rem] opacity-20 text-[var(--text)] drop-shadow-lg">{t("icon_wifi_off", "wifi_off")}</span>
-        <h2 className="text-2xl font-black capitalize tracking-[0.2em] opacity-50">{t("offline_mode_title", "Offline Mode")}</h2>
-        <p className="text-xs font-bold capitalize tracking-widest opacity-40 text-center max-w-md">{t("offline_mode_desc", "This module requires a secure network connection. Please restore your connection or disable Local Network Only mode in preferences.")}</p>
+        <span className="material-symbols-outlined !text-[6rem] opacity-20 text-[var(--text)] drop-shadow-lg">
+          {t("icon_wifi_off", "wifi_off")}
+        </span>
+        <h2 className="text-2xl font-black capitalize tracking-[0.2em] opacity-50">
+          {t("offline_mode_title", "Offline Mode")}
+        </h2>
+        <p className="text-xs font-bold capitalize tracking-widest opacity-40 text-center max-w-md">
+          {t(
+            "offline_mode_desc",
+            "This module requires a secure network connection. Please restore your connection or disable Local Network Only mode in preferences."
+          )}
+        </p>
         <button
           onClick={() => window.location.reload()}
-          className="mt-4 px-8 py-4 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] shadow-xl hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] hover:scale-[1.02] active:scale-95 transition-all flex items-center gap-3 text-[10px] font-black capitalize tracking-widest group"
+          className="mt-4 px-8 py-4 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] shadow-xl hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] hover:scale-[1.02] active:scale-95 transition-all flex items-center gap-3 text-[10px] font-black capitalize tracking-widest group cursor-pointer"
         >
-          <span className="material-symbols-outlined !text-lg opacity-60 group-hover:opacity-100 group-hover:rotate-180 transition-all duration-500">{t("icon_refresh", "refresh")}</span>
+          <span className="material-symbols-outlined !text-lg opacity-60 group-hover:opacity-100 group-hover:rotate-180 transition-all duration-500">
+            {t("icon_refresh", "refresh")}
+          </span>
           {t("offline_mode_refresh", "Refresh Connection")}
         </button>
       </div>
@@ -312,219 +711,609 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
     <div className="w-full h-full flex flex-col animate-in fade-in duration-300">
       <ViewHeader
         title={t("feed_title", "Community Feed")}
-        subtitle={t("feed_subtitle", "Platform updates, announcements, and community posts")}
+        subtitle={t(
+          "feed_chronological_clean_sub",
+          "Chronological {Mason} release notes, patch advisories, and followed creator channels"
+        )}
         icon={t("icon_satellite_alt", "satellite_alt")}
         iconColorClass="text-[var(--accent)] border-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
         shape="circle"
-        breadcrumb={activeTab !== "OVERVIEW" ? t(`tab_${activeTab.toLowerCase()}`, activeTab) : undefined}
-        onTitleClick={() => { setActiveTab("OVERVIEW"); setStartDate(null); setEndDate(null); }}
+        breadcrumb={activeTabBreadcrumb}
+        onTitleClick={() => {
+          setActiveTab("OVERVIEW");
+          resetFilters();
+        }}
       >
-        {activeTab !== "OVERVIEW" && (
-          <div className="animate-in slide-in-from-top-4 duration-500 relative z-20 w-full xl:w-auto overflow-hidden">
-            <ActionPill
-              searchQuery={searchQuery || ""}
-              setSearchQuery={setSearchQuery}
-              searchPlaceholder={t("mason_search_placeholder", "Search {dispatches}...") || "Search..."}
-              primaryPopover={{
-                icon: t("icon_tune", "tune"),
-                label: t("filters", "Filters") || "Filters",
-                content: (
-                  <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
-                    <div className="flex flex-col gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">{t("sort_by", "Sort By") || "Sort By"}</span>
-                      <CustomDropdown
-                        flat={true}
-                        variant="pill"
-                        disableTint={true}
-                        value={activeSort}
-                        options={[
-                          { id: "NEWEST", label: t("sort_newest", "Newest") || "Newest" },
-                          { id: "TOP", label: t("sort_top", "Top Rated") || "Top" }
-                        ]}
-                        onChange={(val: any) => setActiveSort(Array.isArray(val) ? val[0] : val)}
-                      />
-                    </div>
-                    
-                    <div className="w-full h-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
-                    
-                    <div className="flex flex-col gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">{t("date_range", "Date Range") || "Date Range"}</span>
-                      <div className="flex flex-col gap-2">
-                        <CustomDatePicker
-                          flat={true}
-                          value={startDate}
-                          onChange={setStartDate}
-                          placeholder={t("filter_start_date", "Start Date") || "Start Date"}
-                        />
-                        <CustomDatePicker
-                          flat={true}
-                          value={endDate}
-                          onChange={setEndDate}
-                          placeholder={t("filter_end_date", "End Date") || "End Date"}
-                        />
-                      </div>
-                    </div>
+        <div className="animate-in slide-in-from-top-4 duration-500 relative z-20 w-full xl:w-auto overflow-hidden">
+          <ActionPill
+            hideSearch={activeTab === "OVERVIEW"}
+            searchQuery={searchQuery || ""}
+            setSearchQuery={setSearchQuery}
+            searchPlaceholder={
+              activeTab === "CHANNELS"
+                ? t("search", "Search")
+                : t("mason_search_placeholder", "Search {dispatches}...")
+            }
+            actions={[
+              {
+                id: "mason-channels",
+                icon: t("icon_groups", "groups"),
+                label: t("feed_manage_channels_btn", "{Mason} Channels"),
+                onClick: () => setActiveTab("CHANNELS"),
+              },
+            ]}
+            primaryPopover={
+              activeTab !== "OVERVIEW" && activeTab !== "CHANNELS"
+                ? {
+                    icon: t("icon_tune", "tune"),
+                    label: t("filters", "Filters"),
+                    content: (
+                      <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
+                        <div className="flex flex-col gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t("feed_filter_order_label", "Chronological Order")}
+                          </span>
+                          <CustomDropdown
+                            flat={true}
+                            variant="pill"
+                            disableTint={true}
+                            value={chronoOrder}
+                            options={[
+                              {
+                                id: "NEWEST",
+                                label: t("sort_newest", "Newest"),
+                              },
+                              {
+                                id: "OLDEST",
+                                label: t("sort_oldest", "Oldest"),
+                              },
+                            ]}
+                            onChange={(val: any) =>
+                              setChronoOrder(
+                                (Array.isArray(val) ? val[0] : val) as ChronologicalOrder
+                              )
+                            }
+                          />
+                        </div>
 
-                    {(startDate || endDate || activeSort !== "NEWEST") && (
-                      <ActionButton 
-                        icon={t("icon_close", "close")} 
-                        label={t("btn_clear", "Clear Filters") || "Clear Filters"} 
-                        onClick={() => { setStartDate(null); setEndDate(null); setActiveSort("NEWEST"); }} 
-                        className="w-full mt-2" 
-                        variant="danger"
-                      />
-                    )}
-                  </div>
-                )
-              }}
-            />
-          </div>
-        )}
-        </ViewHeader>
+                        {activeTab !== "ADVISORIES" && (
+                          <>
+                            <div className="w-full h-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
+                            <div className="flex flex-col gap-2">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                {t("category", "Category")}
+                              </span>
+                              <CustomDropdown
+                                flat={true}
+                                variant="pill"
+                                disableTint={true}
+                                value={categoryFilter}
+                                options={[
+                                  {
+                                    id: "ALL",
+                                    label: t("all", "All"),
+                                  },
+                                  {
+                                    id: "ADVISORY",
+                                    label: t("feed_tab_advisories", "Advisories"),
+                                  },
+                                  {
+                                    id: "RELEASE",
+                                    label: t("feed_cat_releases", "{Mod} Releases & Notes"),
+                                  },
+                                  {
+                                    id: "POLL",
+                                    label: t("poll_badge_active", "Poll"),
+                                  },
+                                ]}
+                                onChange={(val: any) =>
+                                  setCategoryFilter(
+                                    (Array.isArray(val)
+                                      ? val[0]
+                                      : val) as DispatchCategoryFilter
+                                  )
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        <div className="w-full h-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
+
+                        <div className="flex flex-col gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t("date_range", "Date Range")}
+                          </span>
+                          <div className="flex flex-col gap-2">
+                            <CustomDatePicker
+                              flat={true}
+                              value={startDate}
+                              onChange={setStartDate}
+                              placeholder={t("filter_start_date", "Start Date")}
+                            />
+                            <CustomDatePicker
+                              flat={true}
+                              value={endDate}
+                              onChange={setEndDate}
+                              placeholder={t("filter_end_date", "End Date")}
+                            />
+                          </div>
+                        </div>
+
+                        {hasActiveFilters && (
+                          <ActionButton
+                            icon={t("icon_close", "close")}
+                            label={t("btn_clear", "Clear Filters")}
+                            onClick={resetFilters}
+                            className="w-full mt-1"
+                            variant="danger"
+                          />
+                        )}
+                      </div>
+                    ),
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </ViewHeader>
+
       <div className="flex flex-col w-full gap-3 mb-8 md:mb-10 relative z-10 animate-in slide-in-from-top-4 duration-500 shrink-0">
         <StatTileCarousel>
-          <DashboardStatTile variant="tab" icon={t("icon_dashboard", "dashboard")} label={t("tab_overview", "Overview")} number="" onClick={() => { setActiveTab("OVERVIEW"); setStartDate(null); setEndDate(null); }} isActive={activeTab === "OVERVIEW"} />
-          <DashboardStatTile variant="tab" icon={t("icon_explore", "explore")} label={t("tab_discover", "Network Feed")} number={overviewStats.posts} onClick={() => { setActiveTab("DISCOVER"); setStartDate(null); setEndDate(null); }} isActive={activeTab === "DISCOVER"} />
-          <DashboardStatTile variant="tab" icon={t("icon_diversity_1", "diversity_1")} label={t("tab_following", "Subscribed Channels")} number={overviewStats.followingPosts} onClick={() => { setActiveTab("FOLLOWING"); setStartDate(null); setEndDate(null); }} isActive={activeTab === "FOLLOWING"} />
+          <DashboardStatTile
+            variant="tab"
+            icon={t("icon_dashboard", "dashboard")}
+            label={t("tab_overview", "Overview")}
+            number=""
+            onClick={() => {
+              setActiveTab("OVERVIEW");
+              resetFilters();
+            }}
+            isActive={activeTab === "OVERVIEW"}
+          />
+          <DashboardStatTile
+            variant="tab"
+            icon={t("icon_explore", "explore")}
+            label={t("tab_discover", "Network Feed")}
+            number={allPosts.length}
+            onClick={() => {
+              setActiveTab("DISCOVER");
+            }}
+            isActive={activeTab === "DISCOVER"}
+          />
+          <DashboardStatTile
+            variant="tab"
+            icon={t("icon_campaign", "campaign")}
+            label={t("feed_tab_advisories", "Advisories")}
+            number={advisoryPostsAll.length}
+            onClick={() => {
+              setActiveTab("ADVISORIES");
+              setCategoryFilter("ALL");
+            }}
+            isActive={activeTab === "ADVISORIES"}
+          />
+          <DashboardStatTile
+            variant="tab"
+            icon={t("icon_diversity_1", "diversity_1")}
+            label={t("tab_following", "Following")}
+            number={followingPostsAll.length}
+            onClick={() => {
+              setActiveTab("FOLLOWING");
+            }}
+            isActive={activeTab === "FOLLOWING"}
+          />
+          <DashboardStatTile
+            variant="tab"
+            icon={t("icon_groups", "groups")}
+            label={t("feed_manage_channels_btn", "{Mason} Channels")}
+            number={followedMasonIds.length}
+            onClick={() => {
+              setSearchQuery("");
+              setActiveTab("CHANNELS");
+            }}
+            isActive={activeTab === "CHANNELS"}
+          />
         </StatTileCarousel>
       </div>
 
       {activeTab === "OVERVIEW" ? (
-        <div className="flex-1 w-full">
+        <div className="flex-1 w-full pb-12">
           <CommandScreenLayout>
             <CommandScreenBody>
               <CommandScreenMain>
-                <div className="flex flex-col gap-4 w-full">
-                  <CommandScreenSectionHeading
-                    title={t("feed_sub_feed", "Subscription Feed")}
-                    icon={t("icon_diversity_1", "diversity_1")}
-                  />
+                <div className="flex flex-col gap-8 w-full">
+                  {/* Lane 1: Official Advisories & Pinned Bulletins */}
+                  {advisoryPostsAll.length > 0 && (
+                    <div className="flex flex-col gap-4 w-full">
+                      <CommandScreenSectionHeading
+                        title={t(
+                          "feed_lane_advisories_title",
+                          "Official Advisories & Pinned {Dispatches}"
+                        )}
+                        subtitle={t(
+                          "feed_lane_advisories_sub",
+                          "Patch readiness bulletins, urgent workspace alerts, and pinned announcements."
+                        )}
+                        icon={t("icon_campaign", "campaign")}
+                        onJump={() => setActiveTab("ADVISORIES")}
+                      />
+                      <div className="sa-card-grid">
+                        <LiquidGlassAlertCard
+                          icon={t("icon_campaign", "campaign")}
+                          accentVar="var(--warning)"
+                          badgeIcon={t("icon_keep", "keep")}
+                          badgeLabel={`${advisoryPostsAll.length} ${t(
+                            "feed_tab_advisories",
+                            "Advisories"
+                          )}`}
+                          overline={t("feed_tab_advisories", "Advisories")}
+                          title={t(
+                            "feed_advisories_lead_title",
+                            "Workspace & Patch Bulletins"
+                          )}
+                          description={t(
+                            "feed_advisories_lead_desc",
+                            "Review pinned patch notes, DEFCON advisories, and official workspace notices in chronological order."
+                          )}
+                          actionLabel={t("view_all", "View All")}
+                          actionIcon={t("icon_arrow_forward", "arrow_forward")}
+                          onAction={() => setActiveTab("ADVISORIES")}
+                        />
+                        {advisoryPostsAll.slice(0, 3).map((p, idx) => (
+                          <MasonPostCard
+                            key={p.id}
+                            post={p}
+                            index={idx}
+                            onPostClick={handlePostClick}
+                            onToggleLike={handleToggleLike}
+                            onOpenMasonProfile={onOpenMasonProfile}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
-                  {loading ? (
-                    <EmptyState icon={t("icon_sync", "sync")} title={t("loading", "Loading")} className="animate-pulse" />
-                  ) : filteredPosts.length === 0 ? (
-                    <EmptyState
-                      icon={searchQuery.trim() || startDate || endDate ? t("icon_search_off", "search_off") : t("icon_dynamic_feed", "dynamic_feed")}
-                      title={t("no_posts", "No Community Posts Found")}
-                      action={
-                        (searchQuery.trim() || startDate || endDate) ? (
-                          <button
-                            type="button"
-                            onClick={() => { setSearchQuery(""); setStartDate(null); setEndDate(null); }}
-                            className="px-4 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.30))] text-xs font-black tracking-wide text-[var(--text)] hover:text-[var(--accent)] flex items-center gap-2 transition-all cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                              {t("icon_filter_alt_off", "filter_alt_off")}
-                            </span>
-                            <span>{t("btn_clear", "Clear Filters")}</span>
-                          </button>
-                        ) : undefined
-                      }
-                    />
-                  ) : (
-                    <div ref={feedVirtual.containerRef} className="pb-8">
-                      {feedVirtual.topPadding > 0 && (
-                        <div style={{ height: feedVirtual.topPadding }} aria-hidden="true" />
+                  {/* Lane 2: Latest Chronological Dispatches */}
+                  <div className="flex flex-col gap-4 w-full">
+                    <CommandScreenSectionHeading
+                      title={t("feed_recent_digest_title", "Latest Release {Dispatches}")}
+                      subtitle={t(
+                        "feed_recent_clean_sub",
+                        "Chronological Verified {Mason} changelogs and updates with zero algorithmic ranking."
                       )}
-                      <div
-                        ref={feedVirtual.gridRef}
-                        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-6"
-                      >
-                        {visibleFeedPosts.map((p, idx) => {
-                          const actualIndex = (feedVirtual.isVirtualized ? feedVirtual.startIndex : 0) + idx;
-                          return (
+                      icon={t("icon_satellite_alt", "satellite_alt")}
+                      onJump={() => setActiveTab("DISCOVER")}
+                    />
+
+                    {loading ? (
+                      <EmptyState
+                        icon={t("icon_sync", "sync")}
+                        title={t("loading", "Loading")}
+                        className="animate-pulse"
+                      />
+                    ) : allPosts.length === 0 ? (
+                      <EmptyState
+                        icon={t("icon_dynamic_feed", "dynamic_feed")}
+                        title={t("no_posts", "No Community Posts Found")}
+                      />
+                    ) : (
+                      <div className="sa-card-grid">
+                        <LiquidGlassAlertCard
+                          icon={t("icon_satellite_alt", "satellite_alt")}
+                          accentVar="var(--accent)"
+                          badgeIcon={t("icon_schedule", "schedule")}
+                          badgeLabel={`${allPosts.length} ${t("tab_posts", "{Dispatches}")}`}
+                          overline={t("feed_chronological_badge", "Chronological Bulletin")}
+                          title={t("feed_lead_card_title", "Release & Changelog Digest")}
+                          description={t(
+                            "feed_lead_clean_desc",
+                            "Browse Verified {Mason} release notes chronologically or subscribe to specific creator channels."
+                          )}
+                          actionLabel={t("view_all", "View All")}
+                          actionIcon={t("icon_explore", "explore")}
+                          actionVariant="accent"
+                          onAction={() => setActiveTab("DISCOVER")}
+                          secondaryActionIcon={t("icon_groups", "groups")}
+                          secondaryActionTooltip={t(
+                            "feed_manage_channels_btn",
+                            "{Mason} Channels"
+                          )}
+                          onSecondaryAction={() => setActiveTab("CHANNELS")}
+                        />
+                        {(followingPostsAll.length > 0 ? followingPostsAll : allPosts)
+                          .slice(0, 7)
+                          .map((p, idx) => (
                             <MasonPostCard
                               key={p.id}
                               post={p}
-                              index={actualIndex}
+                              index={idx}
                               onPostClick={handlePostClick}
                               onToggleLike={handleToggleLike}
                               onOpenMasonProfile={onOpenMasonProfile}
-                              hidePinBadge={true}
                             />
-                          );
-                        })}
+                          ))}
                       </div>
-                      {feedVirtual.bottomPadding > 0 && (
-                        <div style={{ height: feedVirtual.bottomPadding }} aria-hidden="true" />
-                      )}
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </CommandScreenMain>
 
-              <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_explore", "explore")}>
-                  <CommandScreenQuickLink icon={t("icon_explore", "explore")} title={t("feed_btn_discover", "Discover")} subtitle={`${overviewStats.posts} ${t("tab_posts", "{Dispatches}") || "Posts"}`} onClick={() => { setActiveTab("DISCOVER"); setStartDate(null); setEndDate(null); }} />
-                  <CommandScreenQuickLink
-                    icon={t("icon_contact_support", "contact_support")}
-                    title={t("open_support_ticket_btn", "Open Support Ticket")}
-                    subtitle={t("feed_support_ticket_sub", "Tier 0 Guarded {Mason} Support")}
-                    onClick={() => {
-                      const modalState = useModalStore.getState();
-                      modalState.setSupportPanelStream("community");
-                      modalState.setIsSupportPanelOpen(true);
-                    }}
-                  />
-                  <CommandScreenQuickLink icon={t("icon_diversity_1", "diversity_1")} title={t("feed_stat_following", "Following (Past 30 Days)") || "Following Feed"} subtitle={`${overviewStats.followingPosts} ${t("tab_posts", "{Dispatches}") || "Posts"}`} onClick={() => { setActiveTab("FOLLOWING"); setStartDate(null); setEndDate(null); }} dotColorClass="bg-emerald-500 shadow-md" textColorClass="text-emerald-500" hoverTextColorClass="group-hover:text-emerald-400" iconShadowClass="drop-shadow-md text-emerald-500" iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--success)_30%,transparent)]" />
-                  <CommandScreenQuickLink icon={t("icon_group", "group")} title={t("feed_stat_network", "Your Network") || "Your Network"} subtitle={`${overviewStats.followingMasons} ${t("tab_masons", "Following") || "Following"}`} onClick={() => setFollowingPanelOpen(true)} dotColorClass="bg-purple-500 shadow-md" textColorClass="text-purple-500" hoverTextColorClass="group-hover:text-purple-400" iconShadowClass="drop-shadow-md text-purple-500" iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--accent)_30%,transparent)]" />
+              <CommandScreenSidebar
+                title={t("quick_actions", "Quick Actions")}
+                icon={t("icon_bolt", "bolt")}
+                metrics={
+                  <>
+                    <CommandScreenMetricTile
+                      icon={t("icon_dynamic_feed", "dynamic_feed")}
+                      value={allPosts.length}
+                      label={t("tab_posts", "{Dispatches}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setActiveTab("DISCOVER")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_campaign", "campaign")}
+                      value={advisoryPostsAll.length}
+                      label={t("feed_tab_advisories", "Advisories")}
+                      valueColorClass={
+                        advisoryPostsAll.length > 0
+                          ? "text-[var(--warning)]"
+                          : "theme-text-accent"
+                      }
+                      onClick={() => setActiveTab("ADVISORIES")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_construction", "construction")}
+                      value={verifiedMasonsCount}
+                      label={t("term_masons", "{Masons}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setActiveTab("CHANNELS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_groups", "groups")}
+                      value={followedMasonIds.length}
+                      label={t("feed_stat_network", "Your Network")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setActiveTab("CHANNELS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_diversity_1", "diversity_1")}
+                      value={followingPostsAll.length}
+                      label={t("tab_following", "Following")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => setActiveTab("FOLLOWING")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={
+                        isOffline
+                          ? t("icon_cloud_off", "cloud_off")
+                          : t("icon_cloud_done", "cloud_done")
+                      }
+                      value={
+                        isOffline
+                          ? t("status_standby", "Offline")
+                          : t("online", "Online")
+                      }
+                      label={t("status", "Status")}
+                      valueColorClass={
+                        isOffline ? "text-[var(--warning)]" : "text-[var(--success)]"
+                      }
+                    />
+                  </>
+                }
+              >
+                <CommandScreenQuickLink
+                  icon={t("icon_explore", "explore")}
+                  title={t("tab_discover", "Network Feed")}
+                  subtitle={`${allPosts.length} ${t("tab_posts", "{Dispatches}")}`}
+                  iconColorClass="text-[var(--accent)]"
+                  onClick={() => setActiveTab("DISCOVER")}
+                />
+                <CommandScreenQuickLink
+                  icon={t("icon_campaign", "campaign")}
+                  title={t("feed_tab_advisories", "Advisories")}
+                  subtitle={`${advisoryPostsAll.length} ${t(
+                    "feed_tab_advisories",
+                    "Advisories"
+                  )}`}
+                  iconColorClass="text-[var(--warning)]"
+                  onClick={() => setActiveTab("ADVISORIES")}
+                />
+                <CommandScreenQuickLink
+                  icon={t("icon_groups", "groups")}
+                  title={t("feed_manage_channels_btn", "{Mason} Channels")}
+                  subtitle={`${followedMasonIds.length} ${t("tab_following", "Following")}`}
+                  iconColorClass="text-[var(--success)]"
+                  onClick={() => setActiveTab("CHANNELS")}
+                />
+                <CommandScreenQuickLink
+                  icon={t("icon_contact_support", "contact_support")}
+                  title={t("open_support_ticket_btn", "Open Support Ticket")}
+                  subtitle={t("feed_support_ticket_sub", "Tier 0 Guarded {Mason} Support")}
+                  iconColorClass="text-[var(--accent)]"
+                  onClick={() => {
+                    const modalState = useModalStore.getState();
+                    modalState.setSupportPanelStream("community");
+                    modalState.setIsSupportPanelOpen(true);
+                  }}
+                />
               </CommandScreenSidebar>
             </CommandScreenBody>
           </CommandScreenLayout>
         </div>
+      ) : activeTab === "CHANNELS" ? (
+        /* Dedicated Hub to See & Manage Who You Follow + Browse Verified Masons */
+        <div className="flex-1 flex flex-col gap-8 pr-2 pb-16">
+          <div className="flex flex-col gap-4 w-full">
+            <CommandScreenSectionHeading
+              title={t("network_subtitle", "Followed {Mason} Channels")}
+              subtitle={t(
+                "mason_channels_followed_sub",
+                "Creators you currently follow locally or across devices."
+              )}
+              icon={t("icon_diversity_1", "diversity_1")}
+            />
+            {filteredFollowedMasons.length === 0 ? (
+              <EmptyState
+                icon={t("icon_diversity_1", "diversity_1")}
+                title={
+                  searchQuery.trim()
+                    ? t("feed_no_matching_masons", "No Matching {Masons}")
+                    : t("no_masons_followed", "You aren't following anyone yet.")
+                }
+                subtitle={t(
+                  "feed_follow_directory_hint",
+                  "Select Follow on any Verified {Mason} card below to subscribe to their release notes."
+                )}
+                minHeightClass="min-h-[170px]"
+              />
+            ) : (
+              <div className="sa-card-grid">
+                {filteredFollowedMasons.map((mason) =>
+                  renderMasonChannelCard(mason)
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-4 w-full">
+            <CommandScreenSectionHeading
+              title={t("auth_tour_stage_4_badge", "Verified {Masons}")}
+              subtitle={t(
+                "mason_channels_directory_sub",
+                "Browse all Verified {Mason} release channels in this workspace."
+              )}
+              icon={t("icon_verified", "verified")}
+            />
+            {loading && directoryMasons.length === 0 ? (
+              <EmptyState
+                icon={t("icon_sync", "sync")}
+                title={t("loading", "Loading")}
+                className="animate-pulse"
+              />
+            ) : filteredDirectoryMasons.length === 0 ? (
+              <EmptyState
+                icon={t("icon_groups", "groups")}
+                title={t("feed_no_matching_masons", "No Matching {Masons}")}
+                action={
+                  searchQuery.trim() ? (
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_close", "close")}
+                      label={t("clear", "Clear")}
+                      onClick={() => setSearchQuery("")}
+                    />
+                  ) : undefined
+                }
+              />
+            ) : (
+              <div ref={masonsVirtual.containerRef} className="w-full">
+                {masonsVirtual.topPadding > 0 && (
+                  <div style={{ height: masonsVirtual.topPadding }} />
+                )}
+                <div ref={masonsVirtual.gridRef} className="sa-card-grid">
+                  {visibleDirectoryMasons.map((mason) =>
+                    renderMasonChannelCard(mason)
+                  )}
+                </div>
+                {masonsVirtual.bottomPadding > 0 && (
+                  <div style={{ height: masonsVirtual.bottomPadding }} />
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       ) : (
-        <div className="flex-1 pr-4 pb-32">
+        /* Lazy-Loaded Virtualized Chronological Feed Tabs (Zero Algorithmic Ranking & Zero Pagination Bars) */
+        <div className="flex-1 flex flex-col gap-5 pr-2 pb-16">
           {loading ? (
-            <EmptyState icon={t("icon_sync", "sync")} title={t("loading", "Loading")} className="animate-pulse" />
-          ) : activeTab === "FOLLOWING" && !userId ? (
-            <EmptyState icon={t("icon_lock", "lock")} title={t("login_required", "Login Required To Reply")} />
-          ) : filteredPosts.length === 0 ? (
             <EmptyState
-              icon={searchQuery.trim() || startDate || endDate ? t("icon_search_off", "search_off") : t("icon_dynamic_feed", "dynamic_feed")}
+              icon={t("icon_sync", "sync")}
+              title={t("loading", "Loading")}
+              className="animate-pulse"
+            />
+          ) : activeTab === "FOLLOWING" && followedMasonIds.length === 0 ? (
+            <EmptyState
+              icon={t("icon_diversity_1", "diversity_1")}
+              title={t("no_masons_followed", "You aren't following anyone yet.")}
+              subtitle={t(
+                "feed_follow_channels_empty_sub",
+                "Subscribe to Verified {Mason} release channels locally or in your account to filter updates to creators you use."
+              )}
+              action={
+                <ActionButton
+                  variant="accent"
+                  icon={t("icon_groups", "groups")}
+                  label={t("feed_browse_masons_btn", "Browse Verified {Masons}")}
+                  onClick={() => setActiveTab("CHANNELS")}
+                />
+              }
+            />
+          ) : filteredTabPosts.length === 0 ? (
+            <EmptyState
+              icon={
+                hasActiveFilters
+                  ? t("icon_search_off", "search_off")
+                  : t("icon_dynamic_feed", "dynamic_feed")
+              }
               title={t("no_posts", "No Community Posts Found")}
               action={
-                (searchQuery.trim() || startDate || endDate) ? (
-                  <button
-                    type="button"
-                    onClick={() => { setSearchQuery(""); setStartDate(null); setEndDate(null); }}
-                    className="px-4 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.30))] text-xs font-black tracking-wide text-[var(--text)] hover:text-[var(--accent)] flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                      {t("icon_filter_alt_off", "filter_alt_off")}
-                    </span>
-                    <span>{t("btn_clear", "Clear Filters")}</span>
-                  </button>
+                hasActiveFilters ? (
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_filter_alt_off", "filter_alt_off")}
+                    label={t("btn_clear", "Clear Filters")}
+                    onClick={resetFilters}
+                  />
+                ) : activeTab === "FOLLOWING" ? (
+                  <ActionButton
+                    variant="accent"
+                    icon={t("icon_groups", "groups")}
+                    label={t("feed_manage_channels_btn", "{Mason} Channels")}
+                    onClick={() => setActiveTab("CHANNELS")}
+                  />
                 ) : undefined
               }
             />
           ) : (
-            <div ref={feedVirtual.containerRef}>
-              {feedVirtual.topPadding > 0 && (
-                <div style={{ height: feedVirtual.topPadding }} aria-hidden="true" />
+            <div ref={postsVirtual.containerRef} className="w-full">
+              {postsVirtual.topPadding > 0 && (
+                <div style={{ height: postsVirtual.topPadding }} />
               )}
-              <div
-                ref={feedVirtual.gridRef}
-                className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-6"
-              >
-                {visibleFeedPosts.map((p, idx) => {
-                  const actualIndex = (feedVirtual.isVirtualized ? feedVirtual.startIndex : 0) + idx;
-                  const isCompact = filteredPosts.length >= 3 && actualIndex > 0;
-                  return (
-                    <div key={p.id}>
-                      <MasonPostCard
-                        post={p}
-                        index={actualIndex}
-                        onPostClick={handlePostClick}
-                        onToggleLike={handleToggleLike}
-                        onOpenMasonProfile={onOpenMasonProfile}
-                        isCompact={isCompact}
-                        hidePinBadge={true}
-                      />
-                    </div>
-                  );
-                })}
+              <div ref={postsVirtual.gridRef} className="sa-card-grid">
+                {activeTab === "FOLLOWING" && postsVirtual.startIndex === 0 && (
+                  <LiquidGlassAlertCard
+                    icon={t("icon_groups", "groups")}
+                    accentVar="var(--success)"
+                    badgeIcon={t("icon_diversity_1", "diversity_1")}
+                    badgeLabel={`${followedMasonIds.length} ${t(
+                      "tab_following",
+                      "Following"
+                    )}`}
+                    overline={t("feed_stat_network", "Your Network")}
+                    title={t("feed_manage_channels_btn", "{Mason} Channels")}
+                    description={t(
+                      "feed_following_lead_desc",
+                      "View and manage the Verified {Masons} you follow in chronological order."
+                    )}
+                    actionLabel={t("feed_manage_channels_btn", "{Mason} Channels")}
+                    actionIcon={t("icon_groups", "groups")}
+                    actionVariant="accent"
+                    onAction={() => setActiveTab("CHANNELS")}
+                  />
+                )}
+                {visibleTabPosts.map((p, idx) => (
+                  <MasonPostCard
+                    key={p.id}
+                    post={p}
+                    index={postsVirtual.startIndex + idx}
+                    onPostClick={handlePostClick}
+                    onToggleLike={handleToggleLike}
+                    onOpenMasonProfile={onOpenMasonProfile}
+                  />
+                ))}
               </div>
-              {feedVirtual.bottomPadding > 0 && (
-                <div style={{ height: feedVirtual.bottomPadding }} aria-hidden="true" />
+              {postsVirtual.bottomPadding > 0 && (
+                <div style={{ height: postsVirtual.bottomPadding }} />
               )}
             </div>
           )}
@@ -536,22 +1325,6 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
           assetType={activeAsset.type}
           assetId={activeAsset.id}
           onClose={() => setActiveAsset(null)}
-        />
-      )}
-
-      {isPostsOpen && (
-        <MasonRecentPostsSidePanel
-          isOpen={isPostsOpen}
-          onClose={() => setIsPostsOpen(false)}
-          posts={posts}
-          onPostClick={(post) => {
-            setSelectedPost(post);
-            setIsPostsOpen(false);
-          }}
-          onToggleLike={handleToggleLike}
-          onOpenMasonProfile={(masonId) => {
-            if (onOpenMasonProfile) onOpenMasonProfile(masonId);
-          }}
         />
       )}
 
@@ -570,7 +1343,12 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
           isOpen={isFollowingPanelOpen}
           onClose={() => setFollowingPanelOpen(false)}
           userId={userId}
+          followedMasonIds={followedMasonIds}
+          onFollowedChanged={() => {
+            void refreshFollowedChannels();
+          }}
           onOpenMasonProfile={(masonId) => {
+            setFollowingPanelOpen(false);
             if (onOpenMasonProfile) onOpenMasonProfile(masonId);
           }}
         />
@@ -578,8 +1356,3 @@ export default function GlobalFeed({ onOpenMasonProfile }: { onOpenMasonProfile?
     </div>
   );
 }
-
-
-
-
-

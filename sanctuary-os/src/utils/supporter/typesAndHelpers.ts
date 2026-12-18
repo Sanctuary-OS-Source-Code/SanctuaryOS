@@ -561,6 +561,10 @@ export interface KeepersPipelineConfig {
   dev_published_at?: string;
   dev_release_url?: string;
   has_live_dev_release?: boolean;
+  /** Optional Keeper UI override for public Guide, Legal & Portal version badges (e.g. "0.6.0"). */
+  display_version_override?: string;
+  /** Optional Keeper UI override for public Guide & Legal "Last Synchronized / Updated" date (e.g. "12/17/2026"). */
+  display_date_override?: string;
   monthly_server_goal_cents?: number;
   monthly_server_covered_cents?: number;
   foundry_cost_breakdown?: FoundryCostBreakdown;
@@ -616,8 +620,8 @@ export const DEFAULT_KEEPERS_PIPELINE_CONFIG: KeepersPipelineConfig = {
   support_sender_name: "Sanctuary OS",
   support_reply_to_email: "support@sanctuaryos.net",
   support_email_provider: "RESEND",
-  stable_version: "0.5.8",
-  dev_build_version: "0.5.8-dev.1",
+  stable_version: "0.6.0",
+  dev_build_version: "0.6.0-dev.21",
   dev_build_endpoint: _defaultRelBase ? `${_defaultRelBase}/download/dev-latest/latest.json` : "",
   dev_build_download_url: _defaultRelBase ? `${_defaultRelBase}/tag/dev-latest` : "",
   dev_build_dmg_url: _defaultRelBase ? `${_defaultRelBase}/tag/dev-latest` : "",
@@ -734,29 +738,55 @@ export function isSandboxDonationUrl(_url?: string | null): boolean {
   return false;
 }
 
+const PENDING_DONATION_VOUCHERS_KEY = "sanctuary_blind_donation_vouchers_v1";
+
+function createBlindDonationVoucherCommitment(): string {
+  try {
+    if (typeof window === "undefined" || !window.crypto?.getRandomValues) return "";
+    const preimageBytes = new Uint8Array(24);
+    window.crypto.getRandomValues(preimageBytes);
+    const preimageHex = Array.from(preimageBytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    // Non-reversible local voucher tag stored on-device only; never exposes userId or email to Stripe/Ko-fi
+    const commitmentBytes = new Uint8Array(16);
+    window.crypto.getRandomValues(commitmentBytes);
+    const commitmentId = `bdv1_${Array.from(commitmentBytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")}`;
+    if (typeof localStorage !== "undefined") {
+      const existingRaw = localStorage.getItem(PENDING_DONATION_VOUCHERS_KEY);
+      const list: Array<{ id: string; secret: string; ts: number }> = existingRaw
+        ? JSON.parse(existingRaw)
+        : [];
+      const pruned = (Array.isArray(list) ? list : [])
+        .filter((x) => x && Date.now() - Number(x.ts || 0) < 14 * 24 * 60 * 60 * 1000)
+        .slice(-19);
+      pruned.push({ id: commitmentId, secret: preimageHex, ts: Date.now() });
+      localStorage.setItem(PENDING_DONATION_VOUCHERS_KEY, JSON.stringify(pruned));
+    }
+    return commitmentId;
+  } catch {
+    return "";
+  }
+}
+
 export function buildPartnerCheckoutUrl(
   donationUrl: string,
   userId?: string | null,
-  userEmail?: string | null,
+  _userEmail?: string | null,
 ): string {
   const cleanUrl = (donationUrl || "").trim();
   if (!cleanUrl || isSandboxDonationUrl(cleanUrl)) return cleanUrl;
 
   try {
     const parsed = new URL(cleanUrl);
-    if (userId && userId !== "local_citizen") {
-      // Stripe Payment Links & Checkout automatically attach client_reference_id to webhooks
-      if (!parsed.searchParams.has("client_reference_id")) {
-        parsed.searchParams.set("client_reference_id", userId);
-      }
-    }
-    if (
-      userEmail &&
-      (parsed.hostname.includes("stripe.com") ||
-        parsed.hostname.includes("ko-fi.com"))
-    ) {
-      if (!parsed.searchParams.has("prefilled_email")) {
-        parsed.searchParams.set("prefilled_email", userEmail);
+    // Zero-PII Payment Isolation: NEVER transmit user_id or prefilled_email to third-party Stripe/Ko-fi dashboards.
+    parsed.searchParams.delete("prefilled_email");
+    if (userId && userId !== "local_citizen" && !parsed.searchParams.has("client_reference_id")) {
+      const blindVoucher = createBlindDonationVoucherCommitment();
+      if (blindVoucher) {
+        parsed.searchParams.set("client_reference_id", blindVoucher);
       }
     }
     return parsed.toString();

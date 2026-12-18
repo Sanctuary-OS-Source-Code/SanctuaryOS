@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useRef,
   useMemo,
+  useCallback,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { invoke } from "@tauri-apps/api/core";
@@ -41,6 +42,7 @@ import { fetchMfaSecurityState } from "./utils/passkeyUtils";
 import { useTooltipStore } from "./store/tooltipStore";
 import { useTheme } from "./ThemeContext";
 import { SystemBackground } from "./SystemBackground";
+import { initSanctuaryPowerSleepEngine } from "./utils/powerSleepEngine";
 import { useLabMilestoneNotifications } from "./components/LabVerificationGate";
 
 import { useAppEdgeAndNetworkSync } from "./hooks/useAppEdgeAndNetworkSync";
@@ -48,7 +50,29 @@ import { useAppNotificationsAndBoot } from "./hooks/useAppNotificationsAndBoot";
 import { useAppLabAndWorkbenchActions } from "./hooks/useAppLabAndWorkbenchActions";
 import { AppMainViewportRouter, AppGlobalOverlays } from "./components/app-shell/AppMainViewportRouter";
 
+function useStableCallback<T extends (...args: any[]) => any>(fn: T): T {
+  const ref = useRef<T>(fn);
+  ref.current = fn;
+  return useCallback(((...args: any[]) => ref.current(...args)) as T, []);
+}
+
+function computeModListCacheSignature(vaultPath: string, modList: any[]): string {
+  let hash = 2166136261;
+  for (let i = 0; i < modList.length; i++) {
+    const m = modList[i];
+    if (!m) continue;
+    const token = `${m.hash || m.name || ""}|${m.status || ""}|${m.isLocalOverride ? 1 : 0}|${m.displayName || ""}|${m.version || ""}|${m.isSynced ? 1 : 0}`;
+    for (let j = 0; j < token.length; j++) {
+      hash ^= token.charCodeAt(j);
+      hash = Math.imul(hash, 16777619);
+    }
+  }
+  return `${vaultPath}:${modList.length}:${hash >>> 0}`;
+}
+
 function App() {
+  useEffect(() => initSanctuaryPowerSleepEngine(), []);
+
   if (!window.__sanctuaryCache) {
     window.__sanctuaryCache = {} as any;
   }
@@ -83,10 +107,35 @@ function App() {
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const isGameDatabasesSynced = useStore((state) => state.isGameDatabasesSynced);
   const detectGameVersion = useStore((state) => state.detectGameVersion);
-  const { fetchBackups, restoreGameBackup, deleteBackup, triggerFullEngineBackup, triggerPrePatchSnapshot } = useBackupLogic(() => detectGameVersion());
+  const stableDetectGameVersion = useStableCallback(() => detectGameVersion());
+  const {
+    fetchBackups: rawFetchBackups,
+    restoreGameBackup: rawRestoreGameBackup,
+    deleteBackup: rawDeleteBackup,
+    triggerFullEngineBackup: rawTriggerFullEngineBackup,
+    triggerPrePatchSnapshot: rawTriggerPrePatchSnapshot,
+  } = useBackupLogic(stableDetectGameVersion);
+  const fetchBackups = useStableCallback(rawFetchBackups);
+  const restoreGameBackup = useStableCallback(rawRestoreGameBackup);
+  const deleteBackup = useStableCallback(rawDeleteBackup);
+  const triggerFullEngineBackup = useStableCallback(rawTriggerFullEngineBackup);
+  const triggerPrePatchSnapshot = useStableCallback(rawTriggerPrePatchSnapshot);
+
+  const prevWorkspaceIdRef = useRef<string | null>(activeWorkspaceId || null);
 
   useEffect(() => {
-    // Prevent cache bleeding: clear global caches when switching workspaces
+    const nextWs = activeWorkspaceId || null;
+    if (!nextWs) return;
+    if (!prevWorkspaceIdRef.current) {
+      prevWorkspaceIdRef.current = nextWs;
+      return;
+    }
+    if (prevWorkspaceIdRef.current === nextWs) {
+      return;
+    }
+    prevWorkspaceIdRef.current = nextWs;
+
+    // Prevent cache bleeding: clear global caches only when actually switching workspaces
     if (window.__sanctuaryCache) {
       if (window.__sanctuaryCache!.globalFeed) {
         window.__sanctuaryCache!.globalFeed.lastFetch = 0;
@@ -100,6 +149,7 @@ function App() {
         window.__sanctuaryCache!.nexus.lastHomeFetch = 0;
         window.__sanctuaryCache!.nexus.lastNexusFetch = 0;
         window.__sanctuaryCache!.nexus.lastAssetFetch = 0;
+        (window.__sanctuaryCache!.nexus as any).lastSummaryFetch = 0;
         window.__sanctuaryCache!.nexus.homeStats = null;
         window.__sanctuaryCache!.nexus.recentFeed = [];
         window.__sanctuaryCache!.nexus.nexusItems = null;
@@ -125,10 +175,10 @@ function App() {
       const now = performance.now();
       const cache = window.__sanctuaryCache!;
 
-      // 1. Prefetch Global Feed
+      // 1. Prefetch Global Feed (lightweight warm slice)
       if (now - cache.globalFeed.lastFetch > CACHE_TTL) {
         try {
-          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(100);
+          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(25);
           if (data) {
             cache.globalFeed.posts = data;
             cache.globalFeed.lastFetch = now;
@@ -147,15 +197,24 @@ function App() {
         } catch (e) { }
       }
     };
+    let idleCallbackId: number | null = null;
     const idleTimer = window.setTimeout(() => {
-      prefetchHubs();
-    }, 1200);
+      const w = window as any;
+      if (typeof w.requestIdleCallback === "function") {
+        idleCallbackId = w.requestIdleCallback(() => prefetchHubs(), { timeout: 3000 });
+      } else {
+        prefetchHubs();
+      }
+    }, 5000);
 
     return () => {
       window.clearTimeout(idleTimer);
+      if (idleCallbackId !== null && typeof (window as any).cancelIdleCallback === "function") {
+        (window as any).cancelIdleCallback(idleCallbackId);
+      }
     };
   }, []);
-  const getBackupSignature = (filename: string) => {
+  const getBackupSignature = useStableCallback((filename: string) => {
     const cleanName = filename.replace(".tar.zst", "");
     const isEngine = filename.toLowerCase().includes("engine");
     if (cleanName.includes("--")) {
@@ -183,7 +242,7 @@ function App() {
       timestamp: parts[parts.length - 1] || "0",
       isEngine,
     };
-  };
+  });
   const backupProgress = useStore((state) => state.backupProgress);
   const userRole = useStore((state) => state.userRole);
   const setUserRole = useStore((state) => state.setUserRole);
@@ -194,7 +253,6 @@ function App() {
   const setPlaySets = useStore((state) => state.setPlaySets);
   const activeSetName = useStore((state) => state.activeSetName);
   const setActiveSetName = useStore((state) => state.setActiveSetName);
-  const statusLog = useStore((state) => state.statusLog);
   const setStatus = useStore((state) => state.setStatus);
   const clearStatusLog = useStore((state) => state.clearStatusLog);
   const session = useStore((state) => state.session);
@@ -225,9 +283,17 @@ function App() {
   const runRadarSweepRef = useRef<any>(null);
   const setMalwareAlertRef = useRef<any>(null);
 
-  const { runRadarSweep, fetchVault, malwareAlert, setMalwareAlert } = useRadarLogic((...args: any[]) => checkNetworkUpdatesRef.current?.(...args));
+  const {
+    runRadarSweep: rawRunRadarSweep,
+    fetchVault: rawFetchVault,
+    malwareAlert,
+    setMalwareAlert,
+  } = useRadarLogic((...args: any[]) => checkNetworkUpdatesRef.current?.(...args));
+  const runRadarSweep = useStableCallback(rawRunRadarSweep);
+  const fetchVault = useStableCallback(rawFetchVault);
 
-  const { handleDroppedFiles } = useVaultIntake(runRadarSweep);
+  const { handleDroppedFiles: rawHandleDroppedFiles } = useVaultIntake(runRadarSweep);
+  const handleDroppedFiles = useStableCallback(rawHandleDroppedFiles);
 
 
 
@@ -542,7 +608,7 @@ function App() {
     }
   }, [activeDossier]);
 
-  const saveLocalMetadata = async (extraOverrides?: any) => {
+  const saveLocalMetadata = useStableCallback(async (extraOverrides?: any) => {
     if (!activeDossier) return;
     setStatus(t("status_syncing_metadata", "Syncing metadata to the Network..."));
     try {
@@ -711,9 +777,9 @@ function App() {
       console.error(err);
       setStatus(`Error: ${err.message || err}`);
     }
-  };
+  });
 
-  const resetLocalMetadata = async () => {
+  const resetLocalMetadata = useStableCallback(async () => {
     if (!activeDossier) return;
 
     try {
@@ -753,7 +819,7 @@ function App() {
       console.error(err);
       setStatus(`Error: ${err.message || err}`);
     }
-  };
+  });
 
   useEffect(() => {
     const handleResetAllLocalOverrides = () => {
@@ -767,7 +833,7 @@ function App() {
   const [conflictTarget, setConflictTarget] = useState<any | null>(null);
   const [isLoadingAssociated, setIsLoadingAssociated] = useState(false);
 
-  const askCustom = (
+  const askCustom = useStableCallback((
     message: string,
     isAlert?: boolean,
     confirmText?: string,
@@ -793,7 +859,7 @@ function App() {
         },
       });
     });
-  };
+  });
   const [labConflicts, setLabConflicts] = useState<any[]>([]);
   const [activeMasonProfileId, setActiveMasonProfileId] = useState<
     string | null
@@ -806,7 +872,14 @@ function App() {
   const networkUpdates = useStore((state) => state.networkUpdates);
   const setNetworkUpdates = useStore((state) => state.setNetworkUpdates);
   const tier2Hashes = useStore((state) => state.tier2Hashes);
-  const { uploadBlueprintToCloud, syncBlueprintByCode, massIngestToCloud } = useCloudService(activeMasonProfileId, tier2Hashes);
+  const {
+    uploadBlueprintToCloud: rawUploadBlueprintToCloud,
+    syncBlueprintByCode: rawSyncBlueprintByCode,
+    massIngestToCloud: rawMassIngestToCloud,
+  } = useCloudService(activeMasonProfileId, tier2Hashes);
+  const uploadBlueprintToCloud = useStableCallback(rawUploadBlueprintToCloud);
+  const syncBlueprintByCode = useStableCallback(rawSyncBlueprintByCode);
+  const massIngestToCloud = useStableCallback(rawMassIngestToCloud);
 
   const {
     snapshotModal,
@@ -939,18 +1012,24 @@ function App() {
   );
 
   const {
-    createLocalFolder,
-    executeBulkDraft,
-    executeSnapshot,
-    exportPlaySet,
-    executeRename,
-    confirmRename,
+    createLocalFolder: rawCreateLocalFolder,
+    executeBulkDraft: rawExecuteBulkDraft,
+    executeSnapshot: rawExecuteSnapshot,
+    exportPlaySet: rawExportPlaySet,
+    executeRename: rawExecuteRename,
+    confirmRename: rawConfirmRename,
   } = useAppActions(
     runRadarSweep,
     activeMasonProfileId,
     tier2Hashes,
     fetchBackups,
   );
+  const createLocalFolder = useStableCallback(rawCreateLocalFolder);
+  const executeBulkDraft = useStableCallback(rawExecuteBulkDraft);
+  const executeSnapshot = useStableCallback(rawExecuteSnapshot);
+  const exportPlaySet = useStableCallback(rawExportPlaySet);
+  const executeRename = useStableCallback(rawExecuteRename);
+  const confirmRename = useStableCallback(rawConfirmRename);
 
   runRadarSweepRef.current = runRadarSweep;
   setMalwareAlertRef.current = setMalwareAlert;
@@ -974,13 +1053,27 @@ function App() {
     handleDroppedFilesRef,
   });
   checkNetworkUpdatesRef.current = checkNetworkUpdates;
+  const lastSavedMasterCacheSigRef = useRef<string>("");
   useEffect(() => {
     if (
-      modList.length > 0 &&
-      vaultPath &&
-      modList.some((m: any) => m.isSynced !== undefined)
+      !isDesktop() ||
+      isScanning ||
+      useModalStore.getState().isSilentScanning ||
+      modList.length === 0 ||
+      !vaultPath ||
+      vaultPath === "web" ||
+      !modList.some((m: any) => m.isSynced !== undefined)
     ) {
-      const timer = setTimeout(() => {
+      return;
+    }
+
+    let idleId: number | null = null;
+    const timer = window.setTimeout(() => {
+      const flushCache = () => {
+        if (isScanning || useModalStore.getState().isSilentScanning) return;
+        const sig = computeModListCacheSignature(vaultPath, modList);
+        if (sig === lastSavedMasterCacheSigRef.current) return;
+        lastSavedMasterCacheSigRef.current = sig;
         try {
           const content = JSON.stringify(modList);
           invoke("save_master_cache", {
@@ -990,14 +1083,27 @@ function App() {
         } catch (err) {
           console.error("JSON Stringify Failed for Cache!", err);
         }
-      }, 1500);
-      return () => clearTimeout(timer);
-    }
-  }, [modList, vaultPath]);
+      };
+
+      const w = window as any;
+      if (typeof w.requestIdleCallback === "function") {
+        idleId = w.requestIdleCallback(flushCache, { timeout: 2000 });
+      } else {
+        flushCache();
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof (window as any).cancelIdleCallback === "function") {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
+  }, [modList, vaultPath, isScanning]);
   const anarchyRules = useStore((state) => state.anarchyRules);
   const setAnarchyRules = useStore((state) => state.setAnarchyRules);
   const [masonProfileAboveDossier, setMasonProfileAboveDossier] = useState(true);
-  const handleOpenMasonProfile = async (masonId: string, postId?: string) => {
+  const handleOpenMasonProfile = useStableCallback(async (masonId: string, postId?: string) => {
     if (!masonId) {
       useStore.getState().pushStatus(t("alert_error_mason_profile_missing", "Error: {Mason} Profile ID is missing."), "error");
       return;
@@ -1011,7 +1117,7 @@ function App() {
     setActiveMasonProfileId(masonId);
     setActiveMasonPostId(postId || null);
     setIsMasonProfilePanelOpen(true);
-  };
+  });
 
   useEffect(() => {
     detectGameVersion();
@@ -1160,8 +1266,31 @@ function App() {
       }, 10000);
     }
   }, [activeWorkspaceId]);
-  const { toggleInActiveSet, deletePlaySet, renamePlaySet, importPlaySet, finalizeImport, equipPlaySet } = usePlaySetLogic();
-  const { handleSmartSearch, triggerShelter, restoreMod, purgeMod } = useModActions(openUrl, fetchVault, runRadarSweep, activeSetName, equipPlaySet, setShelterActive);
+  const {
+    toggleInActiveSet: rawToggleInActiveSet,
+    deletePlaySet: rawDeletePlaySet,
+    renamePlaySet: rawRenamePlaySet,
+    importPlaySet: rawImportPlaySet,
+    finalizeImport: rawFinalizeImport,
+    equipPlaySet: rawEquipPlaySet,
+  } = usePlaySetLogic();
+  const toggleInActiveSet = useStableCallback(rawToggleInActiveSet);
+  const deletePlaySet = useStableCallback(rawDeletePlaySet);
+  const renamePlaySet = useStableCallback(rawRenamePlaySet);
+  const importPlaySet = useStableCallback(rawImportPlaySet);
+  const finalizeImport = useStableCallback(rawFinalizeImport);
+  const equipPlaySet = useStableCallback(rawEquipPlaySet);
+
+  const {
+    handleSmartSearch: rawHandleSmartSearch,
+    triggerShelter: rawTriggerShelter,
+    restoreMod: rawRestoreMod,
+    purgeMod: rawPurgeMod,
+  } = useModActions(openUrl, fetchVault, runRadarSweep, activeSetName, equipPlaySet, setShelterActive);
+  const handleSmartSearch = useStableCallback(rawHandleSmartSearch);
+  const triggerShelter = useStableCallback(rawTriggerShelter);
+  const restoreMod = useStableCallback(rawRestoreMod);
+  const purgeMod = useStableCallback(rawPurgeMod);
   useAppNotificationsAndBoot({
     t,
     activeWorkspaceId,
@@ -1189,11 +1318,11 @@ function App() {
     fetchCloudLabQueue,
   });
 
-  async function registerConflict(
+  const registerConflict = useStableCallback(async (
     modAHash: string,
     modBId: string,
     severity: number = 3,
-  ) {
+  ) => {
     setStatus(t("status_conflict_resolving", "Resolving conflict identities..."));
     try {
       const { data: verData, error: verErr } = await supabase
@@ -1219,8 +1348,8 @@ function App() {
       setStatus(`${t("status_conflict_failed", "Conflict Registration Failed:")}${err.message}`);
       alert(`${t("alert_conflict_failed", "Failed to register conflict:")}${err.message}`);
     }
-  }
-  async function designateTwin(primaryHash: string, twinHash: string) {
+  });
+  const designateTwin = useStableCallback(async (primaryHash: string, twinHash: string) => {
     setStatus(t("status_twins_linking", "LINKING TWINS: Forcing permanent connection..."));
     try {
       const { data: verA } = await supabase
@@ -1302,9 +1431,9 @@ function App() {
     } catch (err: any) {
       setStatus(`${t("status_twins_failed", "Twin Link Failed:")}${err.message}`);
     }
-  }
+  });
 
-  async function searchGlobalNetwork() {
+  const searchGlobalNetwork = useStableCallback(async () => {
     if (!globalSearchQuery.trim()) return;
     setIsSearchingCloud(true);
     const { data, error } = await supabase
@@ -1315,14 +1444,14 @@ function App() {
     if (error) setStatus(`${t("status_network_error", "Network Error:")}${error.message}`);
     else if (data) setCloudSearchResults(data);
     setIsSearchingCloud(false);
-  }
-  async function establishBond(
+  });
+  const establishBond = useStableCallback(async (
     parentId: string | null,
     childHash: string,
     isRequired: boolean,
     parentName?: string,
     relType: string = "addon",
-  ) {
+  ) => {
     if (!activeDossier) return;
     try {
       setStatus(t("status_sync_bond", "Syncing Network Bond..."));
@@ -1408,8 +1537,8 @@ function App() {
     } catch (err: any) {
       setStatus(`${t("status_link_failed", "Link Failed:")}${err.message}`);
     }
-  }
-  async function sendToLabQueue(mod: ModData) {
+  });
+  const sendToLabQueue = useStableCallback(async (mod: ModData) => {
     setStatus(`${t("status_uploading_dna", "Uploading Hash:")}${mod.displayName || mod.name}...`);
     try {
       const { data: existingVer, error: searchError } = await supabase
@@ -1483,8 +1612,8 @@ function App() {
         `${t("status_cloud_rejection", "Cloud Rejection:")}${err.message || t("status_unknown_db_failure", "Unknown Database Failure")}`,
       );
     }
-  }
-  function finalizeDraftSet() {
+  });
+  const finalizeDraftSet = useStableCallback(() => {
     const setName = draftSetName.trim();
     if (!setName) {
       setIsDraftingSet(false);
@@ -1503,7 +1632,7 @@ function App() {
     );
     setIsDraftingSet(false);
     setDraftSetName("");
-  }
+  });
   const displayModList = useMemo(
     () => sanitizeVaultModList(modList, activeGameSchema, t),
     [modList, activeGameSchema, t],
@@ -1511,25 +1640,28 @@ function App() {
 
 
 
-  const { handleQuickLaunch } = useLaunchLogic(
+  const { handleQuickLaunch: rawHandleQuickLaunch } = useLaunchLogic(
     askCustom,
     triggerPrePatchSnapshot,
     equipPlaySet,
     triggerFullEngineBackup,
   );
+  const handleQuickLaunch = useStableCallback(rawHandleQuickLaunch);
+  const stableTriggerShelter = triggerShelter;
+  const stableQuickLaunch = handleQuickLaunch;
 
   useDefconRadar(t, askCustom, triggerPrePatchSnapshot, triggerFullEngineBackup);
   useGlobalListeners(fetchBackups, askCustom, t, triggerPrePatchSnapshot, triggerFullEngineBackup, ignoredHashesRef);
   useLabMilestoneNotifications();
 
   const {
-    executeHotSwap,
-    openWorkbench,
-    saveWorkbenchChanges,
-    submitLabReport,
-    concludeTest,
-    runLabSimulation,
-    runProvingRun,
+    executeHotSwap: rawExecuteHotSwap,
+    openWorkbench: rawOpenWorkbench,
+    saveWorkbenchChanges: rawSaveWorkbenchChanges,
+    submitLabReport: rawSubmitLabReport,
+    concludeTest: rawConcludeTest,
+    runLabSimulation: rawRunLabSimulation,
+    runProvingRun: rawRunProvingRun,
   } = useAppLabAndWorkbenchActions({
     t,
     setMetaAllowWriteInput,
@@ -1583,6 +1715,13 @@ function App() {
     toggleInActiveSet,
     displayModList,
   });
+  const executeHotSwap = useStableCallback(rawExecuteHotSwap);
+  const openWorkbench = useStableCallback(rawOpenWorkbench);
+  const saveWorkbenchChanges = useStableCallback(rawSaveWorkbenchChanges);
+  const submitLabReport = useStableCallback(rawSubmitLabReport);
+  const concludeTest = useStableCallback(rawConcludeTest);
+  const runLabSimulation = useStableCallback(rawRunLabSimulation);
+  const runProvingRun = useStableCallback(rawRunProvingRun);
   const {
     searchQuery, setSearchQuery,
     filterStatus, setFilterStatus,
@@ -1661,7 +1800,7 @@ function App() {
           setIsSidebarCollapsed={setIsSidebarCollapsed}
           unreadNotificationCount={unreadNotificationCount}
           setIsNotificationSidebarOpen={setIsNotificationSidebarOpen}
-          onTriggerShelter={triggerShelter}
+          onTriggerShelter={stableTriggerShelter}
         />
 
         <div
@@ -1675,7 +1814,7 @@ function App() {
             isNotificationSidebarOpen={isNotificationSidebarOpen}
             setIsNotificationSidebarOpen={setIsNotificationSidebarOpen}
             unreadNotificationCount={unreadNotificationCount}
-            handleQuickLaunch={handleQuickLaunch}
+            handleQuickLaunch={stableQuickLaunch}
           />
           <AppMainViewportRouter
             currentTheme={currentTheme}
@@ -1696,7 +1835,7 @@ function App() {
             setPlaySets={setPlaySets}
             activeSetName={activeSetName}
             setActiveSetName={setActiveSetName}
-            statusLog={statusLog}
+            statusLog={undefined}
             setStatus={setStatus}
             clearStatusLog={clearStatusLog}
             session={session}

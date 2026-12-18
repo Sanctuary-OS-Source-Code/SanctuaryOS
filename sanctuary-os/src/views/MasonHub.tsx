@@ -4,7 +4,6 @@ import AssetPreviewSidebar from "../side-panels/AssetPreviewSidebar";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
-import { isDesktop } from "../utils/envUtils";
 import MasonNotepadSidePanel from "../side-panels/MasonNotepadSidePanel";
 import CitizenTicketsSidePanel from "../side-panels/CitizenTicketsSidePanel";
 import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEditorSidePanel";
@@ -249,9 +248,7 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
             <VerticalTabButton id="command_center" icon={t("icon_desktop_windows", "desktop_windows") || "desktop_windows"} label={(t("wf_tab_command", "Command") || "Command Center").replace(/^[^\w]*/, "").trim()} activeTab={masonActiveTab} setTab={setMasonActiveTab} />
             <VerticalTabButton id="sandbox" icon={isVerifiedMason ? (t("icon_deployed_code", "deployed_code") || "deployed_code") : (t("icon_handyman", "handyman") || "handyman")} label={(isVerifiedMason ? (t("term_mods", "Mods") || "Mods") : (t("filter_dev", "Sandbox") || "Sandbox")).replace(/^[^\w]*/, "").trim()} activeTab={masonActiveTab === "registry" ? "sandbox" : masonActiveTab} setTab={setMasonActiveTab} />
             <VerticalTabButton id="nexus" icon={t("icon_hub", "hub") || "hub"} label={(t("tab_nexus", "{Nexus}") || "Nexus").replace(/^[^\w]*/, "").trim()} activeTab={masonActiveTab} setTab={setMasonActiveTab} />
-            {isDesktop() && (
-              <VerticalTabButton id="chameleons" icon={t("icon_palette", "palette")} label={(t("tab_aesthetics", "Aesthetics") || "Aesthetics").replace(/^[^\w]*/, "").trim()} activeTab={masonActiveTab} setTab={setMasonActiveTab} />
-            )}
+            <VerticalTabButton id="chameleons" icon={t("icon_palette", "palette")} label={(t("tab_aesthetics", "Aesthetics") || "Aesthetics").replace(/^[^\w]*/, "").trim()} activeTab={masonActiveTab} setTab={setMasonActiveTab} />
 
             {isVerifiedMason && (
               <>
@@ -325,7 +322,7 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
                 handleOpenMasonProfile={handleOpenMasonProfile}
               />
             )}
-            {isDesktop() && masonActiveTab === "chameleons" && (
+            {masonActiveTab === "chameleons" && (
               <MasonChameleons
                 masonProfile={masonProfile}
                 isVerifiedMason={isVerifiedMason}

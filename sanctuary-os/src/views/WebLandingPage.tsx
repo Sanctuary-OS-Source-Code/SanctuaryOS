@@ -85,6 +85,7 @@ import {
 } from '../landing/LandingPartnerGuideDrawer';
 import { LandingApplicationDrawers } from '../landing/LandingApplicationDrawers';
 import { PartnerDirectConnectSidePanel } from '../landing/PartnerDirectConnectSidePanel';
+import type { SpokeApplicationValidationReport } from '../utils/spokeHealthClient';
 import { LandingSupportDrawers } from '../landing/LandingSupportDrawers';
 import {
   DEFAULT_LEGAL_COMPLIANCE_DRAFT,
@@ -219,8 +220,36 @@ export default function WebLandingPage() {
   const [partnerInfraReadiness, setPartnerInfraReadiness] = useState(
     'Ready to Provision Dedicated Supabase Project'
   );
-  const [partnerSupabaseUrl, setPartnerSupabaseUrl] = useState('');
-  const [partnerSupabaseAnonKey, setPartnerSupabaseAnonKey] = useState('');
+  const [partnerSupabaseUrl, setPartnerSupabaseUrlState] = useState('');
+  const [partnerSupabaseAnonKey, setPartnerSupabaseAnonKeyState] = useState('');
+  const [partnerValidationReport, setPartnerValidationReport] =
+    useState<SpokeApplicationValidationReport | null>(null);
+  const [isValidatingPartnerDb, setIsValidatingPartnerDb] = useState(false);
+  const [partnerValidationError, setPartnerValidationError] = useState<
+    string | null
+  >(null);
+  const [isPartnerSandboxSimulation, setIsPartnerSandboxSimulation] =
+    useState(false);
+
+  const setPartnerSupabaseUrl = useCallback((v: string) => {
+    setPartnerSupabaseUrlState((prev) => {
+      if (prev.trim() !== v.trim()) {
+        setPartnerValidationReport(null);
+        setPartnerValidationError(null);
+      }
+      return v;
+    });
+  }, []);
+
+  const setPartnerSupabaseAnonKey = useCallback((v: string) => {
+    setPartnerSupabaseAnonKeyState((prev) => {
+      if (prev.trim() !== v.trim()) {
+        setPartnerValidationReport(null);
+        setPartnerValidationError(null);
+      }
+      return v;
+    });
+  }, []);
   const [partnerVision, setPartnerVision] = useState('');
   const [directConnectTicket, setDirectConnectTicket] = useState<any | null>(null);
   const [activePartnerStep, setActivePartnerStep] = useState(0);
@@ -421,22 +450,41 @@ export default function WebLandingPage() {
 
   const approvedPartnerTicket = useMemo(() => {
     const list = Array.isArray(myPlatformTickets) ? myPlatformTickets : [];
-    const awaiting = list.find((tk: any) => {
+    const partnerTickets = list.filter(
+      (tk: any) =>
+        Boolean(tk?.metadata?.partner_application) &&
+        !['REJECTED', 'CLOSED'].includes(String(tk?.status || '').toUpperCase())
+    );
+    if (partnerTickets.length === 0) return null;
+
+    // Prioritize actionable Direct Connect / Pre-Launch stages, then Pending Review, then Live
+    const awaiting = partnerTickets.find((tk: any) => {
       const pApp = tk?.metadata?.partner_application;
-      if (!pApp?.approved_game_id) return false;
-      const st = String(pApp.onboarding_status || '').toLowerCase();
-      return st === 'approved_awaiting_connect' || String(tk?.status || '').toUpperCase() === 'APPROVED';
+      const st = String(pApp?.onboarding_status || '').toLowerCase();
+      return (
+        st === 'approved_awaiting_connect' ||
+        String(tk?.status || '').toUpperCase() === 'APPROVED'
+      );
     });
     if (awaiting) return awaiting;
-    return (
-      list.find((tk: any) => {
-        const pApp = tk?.metadata?.partner_application;
-        return Boolean(
-          pApp?.approved_game_id &&
-            String(pApp.onboarding_status || '').toLowerCase() === 'connected'
-        );
-      }) || null
-    );
+
+    const preLaunch = partnerTickets.find((tk: any) => {
+      const st = String(
+        tk?.metadata?.partner_application?.onboarding_status || ''
+      ).toLowerCase();
+      return st === 'connected' || st === 'ready_for_live_review';
+    });
+    if (preLaunch) return preLaunch;
+
+    const pendingReview = partnerTickets.find((tk: any) => {
+      const st = String(
+        tk?.metadata?.partner_application?.onboarding_status || ''
+      ).toLowerCase();
+      return !st || st === 'pending_review';
+    });
+    if (pendingReview) return pendingReview;
+
+    return partnerTickets[0];
   }, [myPlatformTickets]);
 
   useEffect(() => {
@@ -466,6 +514,7 @@ export default function WebLandingPage() {
     resetPartnerFlow,
     handleSubmitPlatformFeedback,
     handleSubmitDirectContact,
+    handleValidatePartnerDatabase,
     handleSubmitPartnerApplication,
     resetKeeperFlow,
     handleSubmitKeeperApplication,
@@ -531,6 +580,13 @@ export default function WebLandingPage() {
     setPartnerSupabaseUrl,
     partnerSupabaseAnonKey,
     setPartnerSupabaseAnonKey,
+    partnerValidationReport,
+    setPartnerValidationReport,
+    setIsValidatingPartnerDb,
+    setPartnerValidationError,
+    isPartnerSandboxSimulation,
+    setIsPartnerSandboxSimulation,
+    setDirectConnectTicket,
     setPartnerVision,
     partnerVision,
     setActivePartnerStep,
@@ -1317,11 +1373,10 @@ export default function WebLandingPage() {
     if (activeLandingTab === 'directives') {
       const modules = [
         { id: 'ALL', label: t('filter_all', 'All') },
-        { id: 'guide', label: t('sd_card_guide_badge', 'Citizen Guide') },
-        { id: 'roadmap', label: t('dir_roadmap_tab_value', 'Phase Roadmap') },
-        { id: 'forking', label: t('sd_card_fork_badge', 'Spoke & Fork') },
-        { id: 'architecture', label: t('sd_card_arch_badge', 'Core Engine') },
-        { id: 'protocols', label: t('sd_card_proto_sub', 'Governance') },
+        { id: 'getting_started', label: t('sd_sec_getting_started', 'Getting Started & Migration') },
+        { id: 'spokes', label: t('sd_sec_partner_spokes', 'Partner Spokes & Federation') },
+        { id: 'architecture', label: t('sd_sec_arch_roadmap', 'Architecture & Roadmap') },
+        { id: 'governance', label: t('sd_sec_governance_sops', 'Governance & Legal SOPs') },
       ];
       return (
         <div className="flex flex-col w-[500px] p-4 max-w-[calc(100vw-40px)] text-left">
@@ -1586,7 +1641,7 @@ export default function WebLandingPage() {
                     pinnedIds={pinnedIds}
                     onTogglePin={handleTogglePin}
                     compact={false}
-                    gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6 w-full"
+                    gridClassName="sa-card-grid w-full"
                     emptyIcon={t('icon_keep', 'keep')}
                     emptyTitle={t('ws_overview_no_pinned_title', 'No Pinned Workspaces')}
                     emptySubtitle={t(
@@ -1614,9 +1669,9 @@ export default function WebLandingPage() {
                 />
                 <div className="w-full">
                   <WebNewsFeed
-                    limit={2}
+                    limit={3}
                     onCountChange={setNewsCount}
-                    gridClassName="grid grid-cols-1 md:grid-cols-2 gap-6 w-full"
+                    gridClassName="sa-card-grid w-full"
                     disableFeaturedSpan={true}
                   />
                 </div>
@@ -1645,6 +1700,18 @@ export default function WebLandingPage() {
               title={t('wf_quick_links', 'Quick Links')}
               icon={t('icon_bolt', 'bolt')}
             >
+              {Boolean(session?.user?.id) &&
+                ['keeper', 'core_dev', 'admin'].includes(String(osRole || '').toLowerCase()) && (
+                  <CommandScreenQuickLink
+                    icon={t('icon_admin_panel_settings', 'admin_panel_settings')}
+                    title={t('sidebar_keepers_core', 'Keepers Core')}
+                    subtitle={t('keepers_core_subtitle', 'Core OS Oversight & Infrastructure')}
+                    onClick={() => {
+                      useStore.getState().setKeepersActiveTab?.('command_center');
+                      setView('KeepersCore');
+                    }}
+                  />
+                )}
               <CommandScreenQuickLink
                 icon={t('icon_public', 'public')}
                 title={t('landing_workspaces', 'Active Workspaces')}
@@ -1749,7 +1816,7 @@ export default function WebLandingPage() {
                   onTogglePin={handleTogglePin}
                   compact={true}
                   leadCard={partnerLeadAlertCard}
-                  gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full"
+                  gridClassName="sa-card-grid w-full"
                   emptyIcon={t('icon_sports_esports', 'sports_esports')}
                   emptyTitle={t('no_results', 'No matching items found.')}
                 />
@@ -1775,7 +1842,7 @@ export default function WebLandingPage() {
                   onTogglePin={handleTogglePin}
                   compact={true}
                   leadCard={externalLeadAlertCard}
-                  gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full"
+                  gridClassName="sa-card-grid w-full"
                   emptyIcon={t('icon_hub', 'hub')}
                   emptyTitle={t('ext_none_connected', 'No external standalone communities connected.')}
                 />
@@ -1895,6 +1962,12 @@ export default function WebLandingPage() {
           <LandingLegalSection
             searchQuery={searchQuery}
             legalFilter={legalDocFilter}
+            onOpenLegalNoticeFlow={() => {
+              setContactChannel('Direct Contact - Legal & Compliance');
+              setActiveContactStep(0);
+              setMaxContactStep(0);
+              setIsContactDrawerOpen(true);
+            }}
           />
         )}
 
@@ -2008,6 +2081,56 @@ export default function WebLandingPage() {
           setPartnerSupabaseUrl={setPartnerSupabaseUrl}
           partnerSupabaseAnonKey={partnerSupabaseAnonKey}
           setPartnerSupabaseAnonKey={setPartnerSupabaseAnonKey}
+          partnerValidationReport={partnerValidationReport}
+          isValidatingPartnerDb={isValidatingPartnerDb}
+          partnerValidationError={partnerValidationError}
+          onValidatePartnerDatabase={handleValidatePartnerDatabase}
+          canSimulateTestApplication={osRole === 'keeper'}
+          isSandboxSimulationMode={isPartnerSandboxSimulation}
+          onLoadSandboxTestApplication={() => {
+            const sampleSpoke = (games || []).find(
+              (g: any) =>
+                /^https:\/\//i.test(String(g?.supabase_url || '')) &&
+                Boolean(g?.supabase_anon_key)
+            );
+            setIsPartnerSandboxSimulation(true);
+            if (sampleSpoke) {
+              setPartnerSupabaseUrlState(String(sampleSpoke.supabase_url).trim());
+              setPartnerSupabaseAnonKeyState(
+                String(sampleSpoke.supabase_anon_key).trim()
+              );
+            }
+            if (!partnerGameTitle.trim()) {
+              setPartnerGameTitle('Test Partner Spoke (Sandbox)');
+            }
+            if (!partnerExtensions.trim()) {
+              setPartnerExtensions('.zip, .json, .bin');
+            }
+            if (!partnerLeadContact.trim()) {
+              setPartnerLeadContact(
+                session?.user?.user_metadata?.username
+                  ? `@${session.user.user_metadata.username}`
+                  : '@test_wayfinder'
+              );
+            }
+            if (partnerVision.trim().length < 50) {
+              setPartnerVision(
+                'Sandbox simulation of the Partner Spoke Application pipeline, live v15 64-table & 223-policy Row-Level Security validation, pre-onboarding external Citizen-only preview, and shared 5-stage bilateral onboarding checklist.'
+              );
+            }
+            setReviewedPartnersDoc(true);
+            setReviewedComplianceDoc(true);
+            setPartnerGate4(true);
+            setPartnerValidationReport(null);
+            setPartnerValidationError(null);
+            pushToast(
+              t(
+                'spoke_sandbox_sim_loaded_toast',
+                'Test Spoke sandbox coordinates loaded! Click Validate Spoke Database & RLS to run the live probe.'
+              ),
+              'info'
+            );
+          }}
           partnerVision={partnerVision}
           setPartnerVision={setPartnerVision}
           activePartnerStep={activePartnerStep}
@@ -2076,13 +2199,20 @@ export default function WebLandingPage() {
           }}
         />
 
-        {/* DRAWER 3E: APPROVED PARTNER SPOKE DIRECT CONNECT WIZARD */}
+        {/* DRAWER 3E: PARTNER SPOKE ONBOARDING & DIRECT CONNECT HUB */}
         <PartnerDirectConnectSidePanel
           isOpen={Boolean(directConnectTicket)}
           onClose={() => setDirectConnectTicket(null)}
           ticket={directConnectTicket}
           onConnected={() => {
             fetchMyPlatformTickets();
+          }}
+          onTicketUpdated={(updated) => {
+            setDirectConnectTicket(updated);
+            fetchMyPlatformTickets();
+          }}
+          onOpenTicketDossier={(tk) => {
+            setSelectedMyTicket(tk);
           }}
         />
 
@@ -2189,6 +2319,23 @@ export default function WebLandingPage() {
               </span>
               <span>
                 {t('compliance_protocol_title', 'Compliance Protocol')}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setContactChannel('Direct Contact - Legal & Compliance');
+                setActiveContactStep(0);
+                setMaxContactStep(0);
+                setIsContactDrawerOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] hover:text-[var(--text)] transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="material-symbols-outlined !text-[14px] text-[var(--warning)]">
+                {t('icon_policy', 'policy')}
+              </span>
+              <span>
+                {t('landing_footer_dmca_report', 'DMCA & Report Abuse')}
               </span>
             </button>
           </div>

@@ -95,7 +95,7 @@ export function BlueprintPatchReadinessView({
                 icon={t("icon_published_with_changes", "published_with_changes")}
               />
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6">
+              <div className="sa-card-grid">
                 <PatchReadinessSimulatorInfoCard readiness={readiness} />
 
                 {readiness.blueprintReports.map((rep) => (

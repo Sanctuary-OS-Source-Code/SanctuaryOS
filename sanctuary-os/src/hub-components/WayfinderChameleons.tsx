@@ -1429,7 +1429,7 @@ export function WayfinderChameleons({
       ) : activeTab === "overview" ? (
         renderOverview()
       ) : activeTab === "title_area" && canManageTitleArea ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full pb-16">
+        <div className="sa-card-grid w-full pb-16">
           {(() => {
             const hasTitleDraft = hasIdeCachedDraft("cloud://core-title-area");
 
@@ -1620,7 +1620,7 @@ export function WayfinderChameleons({
           );
         }
         return (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full pb-16">
+          <div className="sa-card-grid w-full pb-16">
             {showThemeLead && renderThemeLeadCard()}
             {filteredThemeEntries.map(([id, theme]: any) => (
               <ThemeCard

@@ -125,7 +125,9 @@ pub async fn initialize_vault_watch(
                             || (!manifest_leaf_lower.is_empty()
                                 && file_name_lower == manifest_leaf_lower)
                             || file_name_lower == crate::utils::SANCTUARY_EDGE_MANIFEST_FILE
+                            || file_name_lower == crate::utils::SANCTUARY_EDGE_MANIFEST_SIG_FILE
                             || file_name_lower == crate::utils::SANCTUARY_EDGE_OVERRIDE_FILE
+                            || file_name_lower == crate::utils::SANCTUARY_EDGE_CATALOG_FILE
                             || lower.ends_with(".tmp_sanctuary_conflict")
                             || lower.contains(".tmp_sanctuary_conflict")
                             || lower.contains(".tmp.")

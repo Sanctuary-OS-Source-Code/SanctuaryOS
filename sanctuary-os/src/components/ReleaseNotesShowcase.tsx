@@ -2048,7 +2048,6 @@ export function ReleaseNotesShowcase({
                         <UniversalCard
                           key={`${entry.channel}-${entry.key}`}
                           layout="vertical"
-                          headerStyle="inline"
                           icon={
                             entry.channel === "dev"
                               ? t("icon_bolt", "bolt")

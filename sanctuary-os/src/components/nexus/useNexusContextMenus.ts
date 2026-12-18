@@ -32,6 +32,7 @@ export function useNexusContextMenus({
   getAssetDisplayVersion,
   isOutdated,
   importTemplate,
+  importCreationKit,
 }: any) {
   const handleNexusModContextMenu = (
     e: React.MouseEvent,
@@ -145,6 +146,7 @@ export function useNexusContextMenus({
     const isLex = tabUpper === "LEXICONS" || tabUpper === "LEXICON";
     const isCham = tabUpper === "CHAMELEONS" || tabUpper === "CHAMELEON";
     const isTmpl = tabUpper === "TEMPLATES" || tabUpper === "TEMPLATE" || tabUpper === "WORKBENCH_TEMPLATE";
+    const isKit = tabUpper === "CREATION_KITS" || tabUpper === "CREATION_KIT";
     const authorName = asset.author || asset.master_author || t("unknown_mason", "Unknown {Mason}");
 
     const items: SanctuaryContextMenuItem[] = [
@@ -158,6 +160,7 @@ export function useNexusContextMenus({
           else if (isLex) setPreviewAsset({ id: asset.id, type: "lexicon" });
           else if (isCham) setPreviewAsset({ id: asset.id, type: "chameleon" });
           else if (isTmpl) setPreviewAsset({ id: asset.id, type: "workbench_template" });
+          else if (isKit) setPreviewAsset({ id: asset.id, type: "creation_kit" });
           else if (onOpenDossier) onOpenDossier({ ...asset, isNexusView: true });
         },
       },
@@ -225,8 +228,14 @@ export function useNexusContextMenus({
           },
         });
       }
-    } else if (isCham || isLex || isTmpl) {
-      const assetTypeKey = isLex ? "lexicon" : isCham ? "chameleon" : "workbench_template";
+    } else if (isCham || isLex || isTmpl || isKit) {
+      const assetTypeKey = isLex
+        ? "lexicon"
+        : isCham
+          ? "chameleon"
+          : isKit
+            ? "creation_kit"
+            : "workbench_template";
       items.push({
         id: "install",
         label: isInstalled(asset)
@@ -257,6 +266,9 @@ export function useNexusContextMenus({
             const versionToSave = getAssetDisplayVersion(asset);
             await importTemplate({ ...parsedData, version: versionToSave });
             setInstalledTemplates((prev: any) => ({ ...prev, [asset.name]: versionToSave }));
+          } else if (isKit) {
+            const versionToSave = getAssetDisplayVersion(asset);
+            await importCreationKit?.({ ...parsedData, version: versionToSave }, asset.name);
           } else {
             importLexicon(
               {

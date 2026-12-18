@@ -1015,7 +1015,7 @@ fn compute_fast_file_head_tail_digest(path: &Path) -> Option<(u64, String)> {
     Some((size, hex_full[..24].to_string()))
 }
 
-fn collect_deployed_engine_relative_map(
+pub(crate) fn collect_deployed_engine_relative_map(
     root_path: &Path,
     vault_path: Option<&str>,
 ) -> (

@@ -1,6 +1,7 @@
 import React from "react";
 import { useLexicon } from "../../LexiconContext";
-import { ActionButton, HoverTooltip, VAULT_CHIP_CLASS } from "../../shared";
+import { HoverTooltip, VAULT_CHIP_CLASS } from "../../shared";
+import { UniversalCard } from "../universal/UniversalCard";
 
 export function LiquidGlassReadinessBar({
   readyCount,
@@ -75,6 +76,7 @@ export interface LiquidGlassAlertCardProps {
   title: string;
   description: string;
   isAlertCard?: boolean;
+  spinIcon?: boolean;
   actionLabel?: string;
   actionIcon?: string;
   actionVariant?: "glass" | "accent" | "warning" | "danger" | "success";
@@ -102,7 +104,7 @@ export function LiquidGlassAlertCard({
   overline,
   title,
   description,
-  isAlertCard = true,
+  spinIcon = false,
   actionLabel,
   actionIcon,
   actionVariant = "glass",
@@ -115,14 +117,13 @@ export function LiquidGlassAlertCard({
   secondaryActionTooltip,
   onSecondaryAction,
   tintedBorder = true,
-  stackActions = false,
   onClick,
   children,
   footer,
 }: LiquidGlassAlertCardProps) {
   const { t } = useLexicon();
 
-  const resolvedActionVariant =
+  const resolvedTone: "danger" | "warning" | "success" | "accent" =
     actionVariant !== "glass"
       ? actionVariant
       : accentVar.includes("--danger")
@@ -133,173 +134,149 @@ export function LiquidGlassAlertCard({
             ? "success"
             : "accent";
 
-  const actionIconColorClass =
-    resolvedActionVariant === "danger"
-      ? "[&_span.material-symbols-outlined]:!text-[var(--danger)]"
-      : resolvedActionVariant === "warning"
-        ? "[&_span.material-symbols-outlined]:!text-[var(--warning)]"
-        : resolvedActionVariant === "success"
-          ? "[&_span.material-symbols-outlined]:!text-[var(--success)]"
-          : "[&_span.material-symbols-outlined]:!text-[var(--accent)]";
+  const hoverTextToneClass =
+    resolvedTone === "danger"
+      ? "group-hover/card:text-[var(--danger)]"
+      : resolvedTone === "warning"
+        ? "group-hover/card:text-[var(--warning)]"
+        : resolvedTone === "success"
+          ? "group-hover/card:text-[var(--success)]"
+          : "group-hover/card:text-[var(--accent)]";
 
-  return (
-    <div
-      onClick={onClick}
-      className={`glass-panel rounded-[var(--radius)] p-5 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3.5 relative overflow-hidden h-full transition-all duration-300 ${
-        onClick
-          ? "cursor-pointer hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-          : ""
-      }`}
-      style={{
-        backgroundColor: `color-mix(in srgb, ${accentVar} ${isAlertCard ? "5%" : "4%"}, transparent)`,
-        ...(tintedBorder
-          ? { borderColor: `color-mix(in srgb, ${accentVar} 24%, transparent)` }
-          : {}),
-      }}
-    >
-      <div
-        className="pointer-events-none absolute inset-0 rounded-[inherit]"
-        style={{
-          background: isAlertCard
-            ? `radial-gradient(115% 85% at 0% 0%, color-mix(in srgb, ${accentVar} 12%, transparent) 0%, color-mix(in srgb, ${accentVar} 4%, transparent) 44%, transparent 74%), radial-gradient(circle at 90% 12%, color-mix(in srgb, ${accentVar} 10%, transparent) 0%, transparent 56%)`
-            : `radial-gradient(circle at 88% 12%, color-mix(in srgb, ${accentVar} 14%, transparent) 0%, transparent 62%)`,
-        }}
-      />
-      <span
-        className={`material-symbols-outlined absolute -right-3 -bottom-4 !text-[84px] ${iconColorClass} ${
-          isAlertCard ? "opacity-[0.055]" : "opacity-[0.04]"
-        } pointer-events-none select-none rotate-[-10deg]`}
-      >
-        {icon}
-      </span>
+  const primaryHandler = onClick || onAction;
+  const hasTopRightActions = Boolean(
+    onIgnore || (secondaryActionIcon && onSecondaryAction && !secondaryActionLabel)
+  );
 
-      <div className="flex items-center justify-between gap-3 relative z-10">
-        <div
-          className={`w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] ${iconColorClass} flex items-center justify-center shrink-0 relative overflow-hidden`}
+  const topRightActions = hasTopRightActions ? (
+    <div className="flex items-center gap-1.5">
+      {secondaryActionIcon && onSecondaryAction && !secondaryActionLabel && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSecondaryAction();
+          }}
+          className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all relative cursor-pointer"
         >
-          {isAlertCard && (
-            <div
-              className="pointer-events-none absolute inset-0 rounded-[inherit]"
-              style={{
-                background: `radial-gradient(circle at 50% 0%, color-mix(in srgb, ${accentVar} 20%, transparent) 0%, transparent 75%)`,
-              }}
-            />
+          <span className="material-symbols-outlined !text-[15px]">
+            {secondaryActionIcon}
+          </span>
+          {secondaryActionTooltip && (
+            <HoverTooltip title={secondaryActionTooltip} />
           )}
-          <span className="material-symbols-outlined !text-[22px] relative z-10">
-            {icon}
-          </span>
-        </div>
-        <span className={`${VAULT_CHIP_CLASS} max-w-[calc(100%-3.5rem)]`}>
-          <span
-            className={`material-symbols-outlined !text-[12px] shrink-0 ${iconColorClass}`}
-          >
-            {badgeIcon || icon}
-          </span>
-          <span className="truncate">{badgeLabel}</span>
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1 relative z-10">
-        <span
-          className={`text-[10px] font-mono font-black uppercase tracking-[0.14em] ${iconColorClass} leading-snug`}
+        </button>
+      )}
+      {onIgnore && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onIgnore();
+          }}
+          className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all relative cursor-pointer"
         >
+          <span className="material-symbols-outlined !text-[15px]">
+            {ignoreIcon || t("icon_visibility_off", "visibility_off")}
+          </span>
+          <HoverTooltip title={ignoreLabel || t("btn_ignore", "Ignore")} />
+        </button>
+      )}
+    </div>
+  ) : undefined;
+
+  const resolvedFooter = footer ? (
+    footer
+  ) : (
+    <div className="flex items-center justify-between gap-2 w-full">
+      {secondaryActionLabel && onSecondaryAction ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSecondaryAction();
+          }}
+          className="text-[10px] font-black capitalize tracking-widest text-[var(--subtext)] hover:text-[var(--text)] transition-colors flex items-center gap-1.5 truncate bg-transparent border-0 p-0 cursor-pointer"
+        >
+          {secondaryActionIcon && (
+            <span className="material-symbols-outlined !text-[13px] opacity-80">
+              {secondaryActionIcon}
+            </span>
+          )}
+          <span className="truncate">{secondaryActionLabel}</span>
+        </button>
+      ) : (
+        <span className="text-[10px] font-black capitalize tracking-widest opacity-65 text-[var(--subtext)] truncate">
           {overline}
         </span>
-        <h3 className="text-[15px] md:text-base font-black text-[var(--text)] tracking-tight leading-snug m-0">
-          {title}
-        </h3>
-      </div>
+      )}
 
-      <p className="text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed m-0 relative z-10">
-        {description}
-      </p>
-
-      {children && <div className="relative z-10">{children}</div>}
-
-      {footer ? (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="pt-3.5 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] relative z-10 w-full"
+      {actionLabel && (onAction || onClick) ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            (onAction || onClick)?.();
+          }}
+          className={`text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-85 group-hover/card:opacity-100 ${hoverTextToneClass} transition-colors flex items-center gap-1 shrink-0 bg-transparent border-0 p-0 cursor-pointer`}
         >
-          {footer}
-        </div>
-      ) : actionLabel && onAction ? (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`pt-3.5 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] relative z-10 w-full ${
-            onIgnore
-              ? "grid grid-cols-2 gap-2.5"
-              : secondaryActionLabel && onSecondaryAction
-                ? stackActions
-                  ? "flex flex-col gap-2"
-                  : "grid grid-cols-2 gap-2.5"
-                : "flex items-center gap-2.5"
-          }`}
+          <span>{actionLabel}</span>
+          <span className="material-symbols-outlined !text-[14px]">
+            {actionIcon || t("icon_arrow_forward", "arrow_forward")}
+          </span>
+        </button>
+      ) : (
+        <span
+          className={`text-[10px] font-black capitalize tracking-widest ${iconColorClass} flex items-center gap-1 shrink-0`}
         >
-          {onIgnore ? (
-            <>
-              <ActionButton
-                variant="glass"
-                icon={ignoreIcon || t("icon_visibility_off", "visibility_off")}
-                label={ignoreLabel || t("btn_ignore", "Ignore")}
-                onClick={onIgnore}
-                className="w-full !px-3 !py-2.5 opacity-75 hover:opacity-100 [&_span.material-symbols-outlined]:!text-[var(--subtext)] hover:[&_span.material-symbols-outlined]:!text-[var(--text)]"
-              />
-              <ActionButton
-                variant="glass"
-                icon={actionIcon}
-                label={actionLabel}
-                onClick={onAction}
-                className={`w-full !px-3 !py-2.5 ${actionIconColorClass}`}
-              />
-            </>
-          ) : secondaryActionLabel && onSecondaryAction ? (
-            <>
-              <ActionButton
-                variant="glass"
-                icon={actionIcon}
-                label={actionLabel}
-                onClick={onAction}
-                className={`w-full !px-3 !py-2.5 ${actionIconColorClass}`}
-              />
-              <ActionButton
-                variant="glass"
-                icon={secondaryActionIcon}
-                label={secondaryActionLabel}
-                onClick={onSecondaryAction}
-                className={`w-full !px-3 !py-2.5 ${actionIconColorClass}`}
-              />
-            </>
-          ) : (
-            <>
-              <div className="flex-1 min-w-0">
-                <ActionButton
-                  variant="glass"
-                  icon={actionIcon}
-                  label={actionLabel}
-                  onClick={onAction}
-                  className={`w-full !px-4 !py-2.5 ${actionIconColorClass}`}
-                />
-              </div>
-              {secondaryActionIcon && onSecondaryAction && (
-                <button
-                  type="button"
-                  onClick={onSecondaryAction}
-                  className="w-10 h-10 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 transition-all relative cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[17px]">
-                    {secondaryActionIcon}
-                  </span>
-                  {secondaryActionTooltip && (
-                    <HoverTooltip title={secondaryActionTooltip} />
-                  )}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      ) : null}
+          <span className="material-symbols-outlined !text-[13px]">
+            {badgeIcon || icon}
+          </span>
+          <span>{badgeLabel}</span>
+        </span>
+      )}
     </div>
   );
-}
 
+  return (
+    <UniversalCard
+      layout="vertical"
+      icon={icon}
+      statusColor={resolvedTone}
+      bannerTopLabel={overline}
+      bannerBottomLabel={badgeLabel}
+      title={title}
+      subtitle={overline}
+      onClick={primaryHandler}
+      actions={topRightActions}
+      className={`h-full ${spinIcon ? "[&_.sa-card-banner_.material-symbols-outlined]:animate-spin" : ""}`}
+      style={
+        tintedBorder
+          ? {
+              borderColor: `color-mix(in srgb, ${accentVar} 24%, rgba(255,255,255,0.14))`,
+            }
+          : undefined
+      }
+      imageOverlay={
+        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[calc(100%-5.5rem)] z-30 pointer-events-none">
+          <span className={VAULT_CHIP_CLASS}>
+            <span
+              className={`material-symbols-outlined !text-[12px] shrink-0 ${iconColorClass}`}
+            >
+              {badgeIcon || icon}
+            </span>
+            <span className="truncate">{badgeLabel}</span>
+          </span>
+        </div>
+      }
+      footer={resolvedFooter}
+    >
+      <div className="flex flex-col gap-3 w-full">
+        <p className="text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-3 m-0">
+          {description}
+        </p>
+        {children}
+      </div>
+    </UniversalCard>
+  );
+}

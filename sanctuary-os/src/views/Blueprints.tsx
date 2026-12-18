@@ -29,6 +29,7 @@ import {
   CommandScreenMain,
   CommandScreenSidebar,
   CommandScreenQuickLink,
+  CommandScreenMetricTile,
   CommandScreenSectionHeading,
   StatTileCarousel,
 } from "../hub-components/SharedCommandScreenLayout";
@@ -54,6 +55,7 @@ import {
   groupBrokenMods,
   resolveBlueprintConflicts,
 } from "../side-panels/CommandIncompatiblePanel";
+import { ensureBlueprintRadarCacheFresh } from "../hooks/playset/conflictPrecomputer";
 import {
   groupBlueprintArtifactsByFamily,
   BlueprintInspectorModCard,
@@ -353,6 +355,15 @@ export default function Blueprints({
       window.removeEventListener("sanctuary-radar-cache-updated", handleRadarCacheUpdate);
   }, []);
 
+  useEffect(() => {
+    if (!isDesktop() || !Array.isArray(playSets) || playSets.length === 0) return;
+    if (!Array.isArray(modList) || modList.length === 0) return;
+    const activeSet = playSets[activePlaySetIndex] || playSets[0];
+    if (activeSet?.name) {
+      ensureBlueprintRadarCacheFresh(activeSet.name, activeSet.mods);
+    }
+  }, [playSets, activePlaySetIndex, modList]);
+
   const getBlueprintAlertCount = (set: any) => {
     const res = { total: 0, tier4: 0, tier3: 0, broken: 0, unstable: 0 };
     if (!set || !set.mods || !Array.isArray(set.mods) || set.mods.length === 0) return res;
@@ -416,7 +427,8 @@ export default function Blueprints({
       set.name,
       activeMods,
       ignoredGlobal,
-      t
+      t,
+      activeGameSchema
     );
     for (const c of resolvedConflicts) {
       if (Number(c.conflict?.severity_rank) === 4) res.tier4++;
@@ -1062,27 +1074,162 @@ export default function Blueprints({
         </StatTileCarousel>
       </div>
 
-      {activeTab === "LANDING" && (
+      {activeTab === "LANDING" && (() => {
+        const activeDeployedSet =
+          (Array.isArray(playSets)
+            ? playSets.find((s: any) => s.name === activeSetName) || playSets[activePlaySetIndex] || playSets[0]
+            : null) || null;
+        const activeSetAlerts = activeDeployedSet
+          ? setComputations[activeDeployedSet.name]?.alertStatus || {
+              total: 0,
+              tier4: 0,
+              tier3: 0,
+              broken: 0,
+              unstable: 0,
+            }
+          : { total: 0, tier4: 0, tier3: 0, broken: 0, unstable: 0 };
+        const activeModCount = activeDeployedSet
+          ? countBlueprintArtifacts(activeDeployedSet.mods, activeGameSchema)
+          : 0;
+        const pendingRigCount = cloudQueuesList.filter((q) => !q.isCompletedLocally).length;
+        const patchHoldActive =
+          patchFireDrillEnabled && patchReadiness.activeBlueprintReport?.verdict === "hold";
+        const hasBlueprintAttention =
+          activeSetAlerts.total > 0 || pendingRigCount > 0 || patchHoldActive;
+
+        const pinnedList = Array.isArray(playSets)
+          ? playSets.filter((s: any) => pinnedBlueprints.includes(s.name))
+          : [];
+        const overviewBlueprintList =
+          pinnedList.length > 0
+            ? pinnedList
+            : Array.isArray(playSets)
+              ? [
+                  ...(activeDeployedSet ? [activeDeployedSet] : []),
+                  ...playSets.filter((s: any) => s.name !== activeDeployedSet?.name),
+                ].slice(0, 3)
+              : [];
+
+        return (
         <div className="flex flex-col w-full animate-in slide-in-from-top-4 duration-500 flex-1 min-h-[400px]">
           <CommandScreenLayout>
             <CommandScreenBody>
               <CommandScreenMain>
-                <div className="flex flex-col gap-6 w-full">
+                <div className="flex flex-col gap-8 w-full">
+                  {hasBlueprintAttention && (
+                    <div className="flex flex-col gap-4 w-full">
+                      <CommandScreenSectionHeading
+                        title={t("needs_attention", "Needs Attention")}
+                        subtitle={t(
+                          "bp_attention_sub",
+                          "Active {Blueprint} alerts, Rig Pipeline payloads, and patch readiness notices."
+                        )}
+                        icon={t("icon_warning_amber", "warning_amber")}
+                        iconColorClass={
+                          activeSetAlerts.tier4 > 0 || activeSetAlerts.broken > 0 || patchHoldActive
+                            ? "text-[var(--danger)]"
+                            : "text-[var(--warning)]"
+                        }
+                      />
+                      <div className="sa-card-grid">
+                        {activeDeployedSet && activeSetAlerts.total > 0 && (
+                          <LiquidGlassAlertCard
+                            icon={
+                              activeSetAlerts.tier4 > 0 || activeSetAlerts.broken > 0
+                                ? t("icon_gpp_bad", "gpp_bad")
+                                : t("icon_gpp_maybe", "gpp_maybe")
+                            }
+                            accentVar={
+                              activeSetAlerts.tier4 > 0 || activeSetAlerts.broken > 0
+                                ? "var(--danger)"
+                                : "var(--warning)"
+                            }
+                            iconColorClass={
+                              activeSetAlerts.tier4 > 0 || activeSetAlerts.broken > 0
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--warning)]"
+                            }
+                            badgeIcon={t("icon_warning", "warning")}
+                            badgeLabel={`${activeSetAlerts.total} • ${t("system_alerts_title", "Alerts")}`}
+                            overline={activeDeployedSet.name}
+                            title={t("bp_title", "{Blueprint} Alerts")}
+                            description={t(
+                              "bp_active_alerts_desc",
+                              "Active {Blueprint} has unresolved collisions or incompatible {mods} awaiting review."
+                            )}
+                            actionIcon={t("icon_troubleshoot", "troubleshoot")}
+                            actionLabel={t("btn_inspect_short", "Inspect")}
+                            onAction={() => {
+                              const idx = playSets.findIndex(
+                                (s: any) => s.name === activeDeployedSet.name
+                              );
+                              if (idx >= 0 && setActivePlaySetIndex) setActivePlaySetIndex(idx);
+                              setIsArchitectOpen(true);
+                            }}
+                          />
+                        )}
+                        {pendingRigCount > 0 && (
+                          <LiquidGlassAlertCard
+                            icon={t("icon_phonelink_ring", "phonelink_ring")}
+                            accentVar="var(--accent)"
+                            iconColorClass="text-[var(--accent)]"
+                            badgeIcon={t("icon_encrypted", "encrypted")}
+                            badgeLabel={`${pendingRigCount}`}
+                            overline={t("tab_personal_pipeline", "Personal Rig Pipeline")}
+                            title={t("staging_active_cloud_title", "Awaiting Desktop Signature")}
+                            description={t(
+                              "bp_rig_pending_desc",
+                              "Encrypted {Blueprint} payload staged from another device is ready to inspect and deploy."
+                            )}
+                            actionIcon={t("icon_draw", "draw")}
+                            actionLabel={t("pipeline_btn_open_sig_queue", "Inspect & Deploy")}
+                            onAction={() => switchTab("PIPELINE")}
+                          />
+                        )}
+                        {patchHoldActive && patchReadiness.activeBlueprintReport && (
+                          <LiquidGlassAlertCard
+                            icon={t("icon_published_with_changes", "published_with_changes")}
+                            accentVar="var(--danger)"
+                            iconColorClass="text-[var(--danger)]"
+                            badgeIcon={t("icon_error", "error")}
+                            badgeLabel={`${patchReadiness.activeBlueprintReport.readinessPercent}%`}
+                            overline={t("patch_sim_tab_title", "Patch Readiness")}
+                            title={t("patch_sim_hold_title", "Hold Game Update")}
+                            description={t(
+                              "patch_sim_hold_short_desc",
+                              "Blocking {mods} in your active {Blueprint} are not yet verified for the incoming patch."
+                            )}
+                            actionIcon={t("icon_visibility", "visibility")}
+                            actionLabel={t("patch_sim_tab_title", "Patch Readiness")}
+                            onAction={() => switchTab("READINESS")}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-4 w-full">
                     <CommandScreenSectionHeading
-                      title={t("pinned_blueprints", "Pinned {Blueprints}")}
-                      icon={t("icon_keep", "keep")}
+                      title={
+                        pinnedList.length > 0
+                          ? t("pinned_blueprints", "Pinned {Blueprints}")
+                          : t("bp_active_and_recent", "Active & Recent {Blueprints}")
+                      }
+                      subtitle={t(
+                        "bp_overview_lane_sub",
+                        "Click any {Blueprint} card to manage alerts, locked saves, uplinks, and {mods}."
+                      )}
+                      icon={pinnedList.length > 0 ? t("icon_keep", "keep") : t("icon_map", "map")}
+                      onJump={() => switchTab("VAULT")}
                     />
 
-                    {pinnedBlueprints.length > 0 ? (
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
-                        {playSets
-                          .filter((s: any) => pinnedBlueprints.includes(s.name))
-                          .map((set: any) => renderVaultCard(set))}
+                    {overviewBlueprintList.length > 0 ? (
+                      <div className="sa-card-grid">
+                        {overviewBlueprintList.map((set: any) => renderVaultCard(set))}
                       </div>
                     ) : (
                       <EmptyState
-                        icon={t("icon_push_pin", "push_pin")}
+                        icon={t("icon_map", "map")}
                         title={t("no_pinned_blueprints", "No Pinned {Blueprints}")}
                         minHeightClass="min-h-[160px]"
                       />
@@ -1094,9 +1241,10 @@ export default function Blueprints({
                       <CommandScreenSectionHeading
                         title={t("tab_personal_pipeline", "Personal Rig Pipeline")}
                         icon={t("icon_phonelink_ring", "phonelink_ring")}
+                        onJump={() => switchTab("PIPELINE")}
                       />
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
-                        {cloudQueuesList.map((qItem, qIdx) =>
+                      <div className="sa-card-grid">
+                        {cloudQueuesList.slice(0, 3).map((qItem, qIdx) =>
                           renderPipelineCard(qItem, qIdx)
                         )}
                       </div>
@@ -1105,7 +1253,66 @@ export default function Blueprints({
                 </div>
               </CommandScreenMain>
 
-              <CommandScreenSidebar title={t("quick_actions", "Quick Actions")} icon={t("icon_bolt", "bolt")}>
+              <CommandScreenSidebar
+                title={t("quick_actions", "Quick Actions")}
+                icon={t("icon_bolt", "bolt")}
+                metrics={
+                  <>
+                    <CommandScreenMetricTile
+                      icon={t("icon_map", "map")}
+                      value={playSets?.length || 0}
+                      label={t("playsets_all", "All Blueprints")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => switchTab("VAULT")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_verified_user", "verified_user")}
+                      value={activeModCount}
+                      label={t("artifacts_linked", "{Mods} Linked")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => {
+                        if (activeDeployedSet) {
+                          setQuickBuilderSetName(activeDeployedSet.name);
+                        }
+                      }}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_keep", "keep")}
+                      value={pinnedBlueprints.length}
+                      label={t("pinned", "Pinned")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => switchTab("VAULT")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_cloud", "cloud")}
+                      value={myCloudBlueprints?.length || 0}
+                      label={t("btn_my_cloud_blueprints", "My Cloud {Blueprints}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => switchTab("NETWORK")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_phonelink_ring", "phonelink_ring")}
+                      value={cloudQueuesList.length}
+                      label={t("tab_personal_pipeline", "Personal Rig Pipeline")}
+                      valueColorClass={pendingRigCount > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
+                      onClick={() => switchTab("PIPELINE")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_warning", "warning")}
+                      value={activeSetAlerts.total}
+                      label={t("system_alerts_title", "Alerts")}
+                      valueColorClass={
+                        activeSetAlerts.tier4 > 0 || activeSetAlerts.broken > 0
+                          ? "text-[var(--danger)]"
+                          : activeSetAlerts.total > 0
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                      }
+                      onClick={() => setIsArchitectOpen(true)}
+                    />
+                  </>
+                }
+              >
                 {Array.isArray(playSets) && playSets.length > 0 && (
                   <CommandScreenQuickLink
                     icon={t("icon_playlist_add_check", "playlist_add_check")}
@@ -1278,7 +1485,8 @@ export default function Blueprints({
             </CommandScreenBody>
           </CommandScreenLayout>
         </div>
-      )}
+        );
+      })()}
 
       {patchFireDrillEnabled && activeTab === "READINESS" && (
         <Suspense fallback={null}>
@@ -1300,7 +1508,7 @@ export default function Blueprints({
             icon={t("icon_map", "map")}
             className="!mb-0"
           />
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-12">
+          <div className="sa-card-grid pb-12">
             {!vaultSearchQuery.trim() && !isDraftingSet && (
               <LiquidGlassAlertCard
                 isAlertCard={true}
@@ -1420,7 +1628,7 @@ export default function Blueprints({
                 }
               />
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+              <div className="sa-card-grid">
                 {cloudQueuesList
                   .map((qItem, qIdx) => ({ qItem, qIdx }))
                   .filter(({ qItem }) => {
@@ -1446,7 +1654,7 @@ export default function Blueprints({
                 title={`${t("pipeline_section_beam_local", "Beam Local {Blueprints} to Pipeline")} (${playSets.length})`}
                 icon={t("icon_devices", "devices")}
               />
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+              <div className="sa-card-grid">
                 {(playSets || [])
                   .filter(
                     (s: any) =>
@@ -1470,7 +1678,7 @@ export default function Blueprints({
             iconColorClass="text-sky-500"
             className="!mb-0"
           />
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 h-full">
+          <div className="sa-card-grid h-full">
             {myCloudBlueprints.length === 0 ? (
               <EmptyState
                 icon={t("icon_cloud_off", "cloud_off")}
@@ -1741,21 +1949,54 @@ export default function Blueprints({
         </Suspense>
       )}
 
-      {isArchitectOpen && (
-        <Suspense fallback={null}>
-          <BlueprintArchitect
-            isOpen={isArchitectOpen}
-            onClose={() => setIsArchitectOpen(false)}
-            playSet={playSets[activePlaySetIndex]}
-            modList={modList}
-            toggleInActiveSet={toggleInActiveSet}
-            allow_write={true}
-            vaultPath={vaultPath}
-            onRefreshMods={onRefreshMods}
-            renamePlaySet={renamePlaySet}
-          />
-        </Suspense>
-      )}
+      {isArchitectOpen && playSets[activePlaySetIndex] && (() => {
+        const currentArchSet = playSets[activePlaySetIndex];
+        return (
+          <Suspense fallback={null}>
+            <BlueprintArchitect
+              isOpen={isArchitectOpen}
+              onClose={() => setIsArchitectOpen(false)}
+              playSet={currentArchSet}
+              modList={modList}
+              toggleInActiveSet={toggleInActiveSet}
+              allow_write={true}
+              vaultPath={vaultPath}
+              onRefreshMods={onRefreshMods}
+              renamePlaySet={renamePlaySet}
+              isDeployed={activeSetName === currentArchSet.name}
+              onEquip={
+                equipPlaySet
+                  ? () => equipPlaySet(currentArchSet.name)
+                  : undefined
+              }
+              onOpenQuickBuilder={() => {
+                setIsArchitectOpen(false);
+                setQuickBuilderSetName(currentArchSet.name);
+              }}
+              isPinned={pinnedBlueprints.includes(currentArchSet.name)}
+              onTogglePin={() => togglePin(currentArchSet.name)}
+              onStageRigQueue={() => handleStageSetToRigQueue(currentArchSet)}
+              onOpenUplink={() => {
+                setIsArchitectOpen(false);
+                handleOpenMatrix(currentArchSet.name);
+              }}
+              onExport={
+                exportPlaySet
+                  ? () => exportPlaySet(currentArchSet.name)
+                  : undefined
+              }
+              onDelete={
+                deletePlaySet
+                  ? () => {
+                      deletePlaySet(currentArchSet.name);
+                      setIsArchitectOpen(false);
+                    }
+                  : undefined
+              }
+            />
+          </Suspense>
+        );
+      })()}
 
       {drawerReadinessBp !== null && (
         <Suspense fallback={null}>

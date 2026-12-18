@@ -2,6 +2,8 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { useStore } from "./store";
 import { fnv1aHashHex } from "./lib/cryptoUtils";
 import { createQuotaResilientAuthStorage } from "./utils/authStorage";
+import { isDesktop } from "./utils/envUtils";
+import { isRootDomain } from "./utils/routingUtils";
 import {
     ExternalWorkspaceRecord,
     findExternalWorkspace,
@@ -516,6 +518,13 @@ export function getActiveExternalWorkspace(): ExternalWorkspaceRecord | null {
     if (isStandaloneFork) return null;
     try {
         const state = useStore.getState();
+        if (
+            (!isDesktop() && isRootDomain()) ||
+            state?.view === "landing" ||
+            state?.view === "KeepersCore"
+        ) {
+            return null;
+        }
         const activeWsId =
             state.activeWorkspaceId ||
             (typeof localStorage !== "undefined"
@@ -2007,20 +2016,30 @@ export async function submitThreatManifestToSpoke(
         const rawArtifactLabel = String(
             item?.artifact_name || item?.displayName || item?.name || item?.filename || 'Unknown'
         ).trim();
-        // Strip directories & scrub any OS user path fragments before sending telemetry to Spoke
+        const { scrubLogUserData } = await import('./utils/logScrubber');
+        // Scrub OS user paths, emails, hostnames, and tokens BEFORE extracting leaf names, and coarsen detected_at to the hour
+        const scrubbedFullLabel = scrubLogUserData(rawArtifactLabel);
         const artifactName =
-            rawArtifactLabel
+            scrubbedFullLabel
                 .split(/[\\/]/)
                 .pop()
-                ?.replace(/[A-Za-z]:\\[Uu]sers\\[^\\\s]+/g, '[REDACTED]')
-                .replace(/\/(?:home|Users)\/[^/\s]+/g, '[REDACTED]')
+                ?.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED]')
                 .trim() || 'Unknown';
+        const scrubbedMatchedEntry = item?.matched_entry
+            ? scrubLogUserData(String(item.matched_entry))
+            : null;
         const rawSig = String(item?.matched_signature || item?.signature || '').trim();
         const cleanSig =
             rawSig && rawSig.toUpperCase() !== 'NO SIGNATURE MATCH'
                 ? rawSig
                 : options?.defaultSignature || 'Known Malware Hash Match';
-        const detectedAt = item?.detected_at || new Date().toISOString();
+        const rawDate = new Date(item?.detected_at || Date.now());
+        if (!Number.isNaN(rawDate.getTime())) {
+            rawDate.setUTCMinutes(0, 0, 0);
+        }
+        const detectedAt = Number.isNaN(rawDate.getTime())
+            ? new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString()
+            : rawDate.toISOString();
 
         // Deduplicate automatic background sweeps per local incident (hashed so local paths never hit localStorage)
         const incidentId = `inc_${fnv1aHashHex(
@@ -2101,7 +2120,7 @@ export async function submitThreatManifestToSpoke(
             file_size_bytes:
                 typeof item?.file_size_bytes === 'number' ? item.file_size_bytes : null,
             file_extension: inferredExt,
-            matched_entry: item?.matched_entry || null,
+            matched_entry: scrubbedMatchedEntry,
             detection_type: detectionType,
             detection_source: detectionSource,
             os_platform: osPlatform,
@@ -2110,32 +2129,15 @@ export async function submitThreatManifestToSpoke(
         let insertedData: any = null;
         let lastError: any = null;
 
-        // 1. Prefer authenticated gateway upsert (uses scoped Spoke Gateway Token and works even before workspace hydration)
+        // Zero-PII Anonymous Routing: ALWAYS submit Threat Manifests via unauthenticated `supabasePublicHub`
+        // so user session JWTs and account UUIDs are never attached to malware telemetry.
         const matchedWs = findWorkspaceByIdentifier(state.workspaces || [], wsId);
         const targetGameId =
             matchedWs?.game_id ||
             matchedWs?.schema_id ||
             wsId;
-        if (state.session?.access_token && !isStandaloneFork) {
-            let rpcRes = await (supabase as any).rpc('secure_upsert_cloud_file', {
-                p_game_id: targetGameId,
-                p_target: 'malware_reports',
-                p_payload: extendedRowPayload,
-            });
-            if (rpcRes?.error) {
-                rpcRes = await (supabase as any).rpc('secure_upsert_cloud_file', {
-                    p_game_id: targetGameId,
-                    p_target: 'malware_reports',
-                    p_payload: baseRowPayload,
-                });
-            }
-            if (!rpcRes?.error && rpcRes?.data) {
-                insertedData = rpcRes.data;
-            } else if (rpcRes?.error) {
-                lastError = rpcRes.error;
-            }
-        } else if (!isStandaloneFork) {
-            const anonGw = await supabaseAuth.functions.invoke('game-gateway', {
+        if (!isStandaloneFork) {
+            const anonGw = await supabasePublicHub.functions.invoke('game-gateway', {
                 body: {
                     game_id: targetGameId,
                     action: 'submit_anonymous_malware_manifest',

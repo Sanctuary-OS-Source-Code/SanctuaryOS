@@ -94,6 +94,7 @@ export function ScoutSidePanels({
   runRadar,
   vaultSingleScript,
   applyOverride,
+  ignoreConflict,
   stripPriorityPrefix,
   undoOverride,
   clearAllOverrides,
@@ -111,6 +112,7 @@ export function ScoutSidePanels({
                     onClose={() => setActiveConflictRes(null)}
                     onVault={vaultSingleScript}
                     onOverride={applyOverride}
+                    onIgnore={ignoreConflict}
                     onUndo={undoOverride}
                     onOpenLoadOrder={(modName) => {
                         const cleanLeaf = stripPriorityPrefix(modName).split(/[\\/]/).pop() || modName;

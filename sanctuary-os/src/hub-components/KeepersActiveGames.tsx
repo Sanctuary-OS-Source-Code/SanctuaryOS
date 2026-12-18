@@ -38,6 +38,11 @@ import { resolveEffectiveLaunchStage } from "../utils/roleScopes";
 import { ActiveGamesSidePanels } from "./active-games/ActiveGamesSidePanels";
 import { fetchSpokeComplianceInfractions } from "../utils/spokeInfractionsClient";
 import { formatCompactSpokeHost } from "../utils/spokeHealthClient";
+import { computePartnerOnboardingModel } from "../utils/partnerOnboardingChecklist";
+import {
+  mountApplyingSpokeExternalUserPreview,
+  RETURN_TO_KEEPER_PARTNER_APP_KEY,
+} from "../utils/externalUserPreview";
 const MINT_SPOKE_TOKEN_SQL = "SELECT public.mint_spoke_gateway_token();";
 
 export default function KeepersActiveGames({
@@ -258,7 +263,56 @@ export default function KeepersActiveGames({
     }
     if (appsData) {
       setPartnerApps(appsData);
+      try {
+        const returnTicketId = sessionStorage.getItem(RETURN_TO_KEEPER_PARTNER_APP_KEY);
+        if (returnTicketId) {
+          sessionStorage.removeItem(RETURN_TO_KEEPER_PARTNER_APP_KEY);
+          setActiveTab("applications");
+          if (returnTicketId !== "OPEN_TAB") {
+            const matchedApp = appsData.find(
+              (a: any) => String(a?.id || "") === returnTicketId
+            );
+            if (matchedApp) {
+              setSelectedPartnerApp(matchedApp);
+            }
+          }
+        }
+      } catch {}
     }
+    try {
+      const openSpokeId = sessionStorage.getItem("sanctuary_open_keeper_spoke_id");
+      if (openSpokeId && data) {
+        sessionStorage.removeItem("sanctuary_open_keeper_spoke_id");
+        const target = data.find((g: any) => String(g.id) === openSpokeId);
+        if (target) {
+          setActiveTab("workspaces");
+          const isKeepersOnlyNode =
+            target.is_keepers_only === true ||
+            resolveEffectiveLaunchStage(target) === "keepers_only";
+          if (isKeepersOnlyNode) {
+            setHandshakeStatus(null);
+            setFormData({
+              id: target.id,
+              name: target.name || "",
+              schema_id: target.schema_id || "",
+              supabase_url: target.supabase_url || "",
+              supabase_anon_key: target.supabase_anon_key || "",
+              spoke_gateway_token: "",
+              icon: target.icon || "",
+              is_active: target.is_active !== false,
+              is_keepers_only: true,
+              founder_identifier: "",
+            });
+            setSidePanelMode("edit");
+          } else {
+            setPartnerGovGame({
+              ...target,
+              ...(credMap[target.id] || {}),
+            });
+          }
+        }
+      }
+    } catch {}
     setLoading(false);
   };
 
@@ -345,7 +399,7 @@ export default function KeepersActiveGames({
 
   const handleVerifyHandshake = async () => {
     if (!formData.supabase_url || (!formData.supabase_anon_key && !formData.spoke_gateway_token && !formData.id)) {
-      alert(t("fill_required_fields", "Please fill all required fields"));
+      pushStatus(t("fill_required_fields", "Please fill all required fields"), "warning");
       return null;
     }
     setVerifyingHandshake(true);
@@ -369,28 +423,38 @@ export default function KeepersActiveGames({
       if (res?.error || data?.error) {
         const errMsg = res?.error?.message || data?.error;
         setHandshakeStatus({ ok: false, message: errMsg });
+        pushStatus(errMsg, "error");
         return { ok: false };
       }
       if (data?.missing_tables && data.missing_tables.length > 0) {
+        const missingMsg = `${t(
+          "spoke_handshake_missing_tables",
+          "Missing tables (run schema.sql on Spoke): "
+        )}${data.missing_tables.join(", ")}`;
         setHandshakeStatus({
           ok: false,
-          message: `${t(
-            "spoke_handshake_missing_tables",
-            "Missing tables (run schema.sql on Spoke): "
-          )}${data.missing_tables.join(", ")}`,
+          message: missingMsg,
           latency: data.latency_ms,
         });
+        pushStatus(missingMsg, "warning");
         return { ok: false };
       }
+      const okMsg = t("spoke_handshake_ok", "Spoke Schema Verified & Ready");
       setHandshakeStatus({
         ok: true,
-        message: t("spoke_handshake_ok", "Spoke Schema Verified & Ready"),
+        message: okMsg,
         latency: data?.latency_ms,
         wayfinder: data?.wayfinder_provisioned,
       });
+      pushStatus(
+        data?.latency_ms ? `${okMsg} (${data.latency_ms} ms)` : okMsg,
+        "success"
+      );
       return { ok: true, data };
     } catch (err: any) {
-      setHandshakeStatus({ ok: false, message: err.message });
+      const msg = err?.message || t("alert_error", "Error");
+      setHandshakeStatus({ ok: false, message: msg });
+      pushStatus(msg, "error");
       return { ok: false };
     } finally {
       setVerifyingHandshake(false);
@@ -1133,35 +1197,56 @@ export default function KeepersActiveGames({
   const renderPartnerAppCard = (app: any) => {
     const meta = app.metadata?.partner_application || {};
     const statusUpper = String(app.status || "NEW").toUpperCase();
-    const onboardingStatus = String(meta.onboarding_status || "").toLowerCase();
-    const isConnected = onboardingStatus === "connected" || statusUpper === "RESOLVED";
-    const isApprovedWaiting =
-      onboardingStatus === "approved_awaiting_connect" || statusUpper === "APPROVED";
+    const linkedGame = meta.approved_game_id
+      ? games.find((g) => String(g.id) === String(meta.approved_game_id))
+      : null;
+    const model = computePartnerOnboardingModel({ ticket: app, linkedGame });
+    const isLive = model.onboardingStatus === "live";
+    const isGoLiveReady = model.onboardingStatus === "ready_for_live_review";
+    const isConnected = model.onboardingStatus === "connected" || isGoLiveReady || isLive;
+    const isApprovedWaiting = model.onboardingStatus === "approved_awaiting_connect";
     const isRejected = statusUpper === "REJECTED";
+    const dbVerified = Boolean(
+      meta.validation_report?.is_ready ||
+        meta.onboarding_checklist?.db_and_rls_validated
+    );
+    const hasPublicCoords = Boolean(meta.supabase_url && meta.supabase_anon_key);
 
-    const badgeMeta = isConnected
+    const badgeMeta = isLive
       ? {
-          icon: t("icon_verified", "verified"),
+          icon: t("icon_public", "public"),
           color: "text-[var(--success)]",
-          label: t("spoke_app_status_connected", "Connected"),
+          label: t("launch_stage_live_short", "Live Public Spoke"),
         }
-      : isApprovedWaiting
+      : isGoLiveReady
         ? {
-            icon: t("icon_link", "link"),
+            icon: t("icon_rocket_launch", "rocket_launch"),
             color: "text-[var(--warning)]",
-            label: t("spoke_app_status_awaiting_connect", "Approved • Direct Connect"),
+            label: t("spoke_onboard_chip_golive_ready", "Ready for Go-Live"),
           }
-        : isRejected
+        : isConnected
           ? {
-              icon: t("icon_cancel", "cancel"),
-              color: "text-[var(--danger)]",
-              label: statusUpper,
+              icon: t("icon_verified", "verified"),
+              color: "text-[var(--success)]",
+              label: t("spoke_app_status_connected", "Connected"),
             }
-          : {
-              icon: t("icon_schedule", "schedule"),
-              color: "text-[var(--accent)]",
-              label: statusUpper,
-            };
+          : isApprovedWaiting
+            ? {
+                icon: t("icon_link", "link"),
+                color: "text-[var(--warning)]",
+                label: t("spoke_app_status_awaiting_connect", "Approved • Direct Connect"),
+              }
+            : isRejected
+              ? {
+                  icon: t("icon_cancel", "cancel"),
+                  color: "text-[var(--danger)]",
+                  label: statusUpper,
+                }
+              : {
+                  icon: t("icon_schedule", "schedule"),
+                  color: "text-[var(--accent)]",
+                  label: `${t("spoke_onboard_stage_short", "Stage")} ${model.currentStageNumber}/5`,
+                };
 
     return (
       <UniversalCard
@@ -1175,6 +1260,31 @@ export default function KeepersActiveGames({
               icon: t("icon_handshake", "handshake"),
               onClick: () => setSelectedPartnerApp(app),
             },
+            ...(hasPublicCoords
+              ? [
+                  {
+                    label: t(
+                      "spoke_preview_connect_user_btn",
+                      "Connect as {Citizen} (User Mode)"
+                    ),
+                    icon: t("icon_person_check", "person_check"),
+                    onClick: () => {
+                      void mountApplyingSpokeExternalUserPreview({
+                        ticketId: String(app.id),
+                        gameTitle:
+                          meta.approved_game_name ||
+                          meta.game_title ||
+                          String(app.title || "").replace(/^\[Partner Spoke\]\s*/i, ""),
+                        schemaId:
+                          meta.approved_schema_id || meta.proposed_schema_id || "SPOKE",
+                        supabaseUrl: String(meta.supabase_url),
+                        supabaseAnonKey: String(meta.supabase_anon_key),
+                        uplinkBundle: meta.uplink_bundle || undefined,
+                      });
+                    },
+                  },
+                ]
+              : []),
             {
               divider: true,
               label: t("copy_title", "Copy Title"),
@@ -1191,9 +1301,15 @@ export default function KeepersActiveGames({
           t("keepers_partner_app_fallback", "Partner Spoke Application")
         }
         subtitle={
-          meta.lead_contact
-            ? maskEmailsInText(meta.lead_contact)
-            : new Date(app.created_at).toLocaleDateString()
+          meta.supabase_url ? (
+            <span className="no-text-case font-mono text-[11px] opacity-80">
+              {formatCompactSpokeHost(meta.supabase_url)}
+            </span>
+          ) : meta.lead_contact ? (
+            maskEmailsInText(meta.lead_contact)
+          ) : (
+            new Date(app.created_at).toLocaleDateString()
+          )
         }
         imageOverlay={
           <div className="absolute top-2.5 left-3 flex flex-nowrap items-center gap-1.5 max-w-[calc(100%-1.5rem)] z-30 pointer-events-none">
@@ -1207,20 +1323,30 @@ export default function KeepersActiveGames({
         }
         badges={
           <>
-            {meta.primary_extensions && (
-              <div className={VAULT_CHIP_CLASS}>
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_extension", "extension")}
-                </span>
-                <span>{meta.primary_extensions}</span>
-              </div>
-            )}
-            {meta.approved_schema_id && (
+            {dbVerified && (
               <div className={VAULT_CHIP_CLASS}>
                 <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                  {t("icon_shield_lock", "shield_lock")}
+                </span>
+                <span className="text-[var(--success)]">
+                  {t("spoke_val_chip_passed", "DB & RLS Verified")}
+                </span>
+              </div>
+            )}
+            {model.externalUserTestVerified && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                  {t("icon_person_check", "person_check")}
+                </span>
+                <span>{t("spoke_preview_chip_verified", "{Citizen} Test Verified")}</span>
+              </div>
+            )}
+            {(meta.approved_schema_id || meta.proposed_schema_id) && (
+              <div className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                   {t("icon_fingerprint", "fingerprint")}
                 </span>
-                <span>{meta.approved_schema_id}</span>
+                <span>{meta.approved_schema_id || meta.proposed_schema_id}</span>
               </div>
             )}
           </>
@@ -1675,7 +1801,7 @@ export default function KeepersActiveGames({
                 );
               }
               return (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <div className="sa-card-grid">
                   {showRegisterLead && renderRegisterGameLeadCard()}
                   {filteredGames.map(renderGameCard)}
                 </div>
@@ -1696,7 +1822,7 @@ export default function KeepersActiveGames({
               className="py-16"
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            <div className="sa-card-grid">
               {partnerApps
                 .filter((app) => {
                   if (!searchQuery.trim()) return true;
@@ -1794,6 +1920,7 @@ export default function KeepersActiveGames({
         t={t}
         pushStatus={pushStatus}
         games={games}
+        partnerApps={partnerApps}
         selectedPartnerApp={selectedPartnerApp}
         setSelectedPartnerApp={setSelectedPartnerApp}
         sidePanelMode={sidePanelMode}

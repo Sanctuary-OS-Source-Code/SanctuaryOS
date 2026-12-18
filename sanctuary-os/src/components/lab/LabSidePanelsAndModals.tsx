@@ -26,6 +26,7 @@ import {
   resolveRealReportMod,
 } from "../../utils/logScrubber";
 import { resolveDefaultRealLogName, parseLabTimestamp } from "./labHelpers";
+import { isLabSessionStrictlyAllKnownTier0 } from "../../utils/masonTelemetryClient";
 
 export function LabSidePanelsAndModals({
   activeLabMod,
@@ -166,14 +167,18 @@ export function LabSidePanelsAndModals({
               ? realLogDisplayContent || ""
               : formattedLabReportText || formatHumanReadableLogText(rawLogData) || "";
 
-          const reportAllInvolvedMods = [
-            resolvedTargetMod,
-            ...(reportStagedDeps || []),
-            ...(reportConflicts || []),
-          ].filter(Boolean);
-          const isReportRestrictedFromCloud =
-            reportAllInvolvedMods.length === 0 ||
-            reportAllInvolvedMods.some((m: any) => !isModKnownCloudTier0ForLabReport(m));
+          const isReportRestrictedFromCloud = !isLabSessionStrictlyAllKnownTier0({
+            primaryMod: resolvedTargetMod,
+            stagedExtras: reportStagedDeps,
+            conflictTarget: resolvedConflictTarget,
+            conflictExtras: resolvedConflictExtras,
+            linkedFiles:
+              selectedReport.linkedFiles ||
+              labSessionStatus?.linked_files ||
+              [],
+            modList,
+            activeGameSchema,
+          });
 
           return (
             <SidePanel
@@ -216,6 +221,10 @@ export function LabSidePanelsAndModals({
                           stagedExtras: reportStagedDeps,
                           conflictTarget: resolvedConflictTarget,
                           conflictExtras: resolvedConflictExtras,
+                          linkedFiles:
+                            selectedReport.linkedFiles ||
+                            labSessionStatus?.linked_files ||
+                            [],
                         });
                         setSubmitCardState(ok ? "done" : "error");
                       }}
@@ -724,27 +733,39 @@ export function LabSidePanelsAndModals({
                         <span>{t("lab_report_pii_scrubbed_badge", "User Data Scrubbed")}</span>
                       </span>
 
-                      <PanelHeaderGroup>
-                        <PanelHeaderButton
-                          icon={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!activeLogTextToCopy) return;
+                          navigator.clipboard?.writeText(activeLogTextToCopy);
+                          setCopiedLogState(true);
+                          setTimeout(() => setCopiedLogState(false), 1800);
+                        }}
+                        className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] transition-colors cursor-pointer`}
+                      >
+                        <span
+                          className={`material-symbols-outlined !text-[12px] ${
                             copiedLogState
-                              ? t("icon_check", "check")
-                              : t("icon_content_copy", "content_copy")
-                          }
-                          label={
+                              ? "text-[var(--success)]"
+                              : "text-[var(--accent)]"
+                          }`}
+                        >
+                          {copiedLogState
+                            ? t("icon_check", "check")
+                            : t("icon_content_copy", "content_copy")}
+                        </span>
+                        <span
+                          className={
                             copiedLogState
-                              ? t("copied", "Copied")
-                              : t("lab_report_copy_btn", "Copy Log")
+                              ? "text-[var(--success)]"
+                              : "text-[var(--text)]"
                           }
-                          variant={copiedLogState ? "success" : "default"}
-                          onClick={() => {
-                            if (!activeLogTextToCopy) return;
-                            navigator.clipboard?.writeText(activeLogTextToCopy);
-                            setCopiedLogState(true);
-                            setTimeout(() => setCopiedLogState(false), 1800);
-                          }}
-                        />
-                      </PanelHeaderGroup>
+                        >
+                          {copiedLogState
+                            ? t("copied", "Copied")
+                            : t("lab_report_copy_btn", "Copy Log")}
+                        </span>
+                      </button>
                     </div>
                   </div>
 

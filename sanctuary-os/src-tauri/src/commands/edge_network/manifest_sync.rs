@@ -229,19 +229,24 @@ pub fn auto_ingest_edge_json(
         Err(_) => return Some((ovr, manifest_opt, true)),
     };
 
-    let existing_row: Option<(String, String, String, String)> = conn
+    let existing_row: Option<(String, String, String, String, String)> = conn
         .query_row(
-            "SELECT COALESCE(manifest_url, ''), COALESCE(target_hash, ''), COALESCE(archive_hashes, '[]'), COALESCE(last_fetched_metadata, '')
+            "SELECT COALESCE(manifest_url, ''), COALESCE(target_hash, ''), COALESCE(archive_hashes, '[]'), COALESCE(last_fetched_metadata, ''), COALESCE(creator_pubkey, '')
              FROM edge_manifests
              WHERE artifact_id = ?1 OR (target_hash != '' AND target_hash = ?2)",
             rusqlite::params![ovr.artifact_id, ovr.target_hash],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .ok();
 
     let mut auto_accepted = true;
-    if let Some((existing_url, existing_target, existing_arch_str, existing_meta)) = existing_row {
-        if !is_placeholder_manifest_url(&existing_url)
+    if let Some((existing_url, existing_target, existing_arch_str, existing_meta, existing_pubkey)) = existing_row {
+        if !existing_pubkey.trim().is_empty() {
+            // Once an artifact's Ed25519 lineage key is pinned, reject any unsigned or foreign-key spoofed archive claiming its artifact_id
+            if ovr.creator_pubkey.as_deref().map(str::trim).unwrap_or("") != existing_pubkey.trim() {
+                return None;
+            }
+        } else if !is_placeholder_manifest_url(&existing_url)
             && !is_placeholder_manifest_url(&ovr.manifest_url)
             && !existing_url.eq_ignore_ascii_case(&ovr.manifest_url)
         {
@@ -272,9 +277,9 @@ pub fn auto_ingest_edge_json(
         let _ = conn.execute(
             "INSERT INTO edge_manifests (
                 artifact_id, mason_id, manifest_url, target_hash, archive_hashes, game_id,
-                last_fetched_hash, last_fetched_metadata, created_at
+                last_fetched_hash, last_fetched_metadata, created_at, creator_pubkey, subscribed_channel
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(artifact_id) DO UPDATE SET
                 mason_id = excluded.mason_id,
                 manifest_url = excluded.manifest_url,
@@ -282,7 +287,8 @@ pub fn auto_ingest_edge_json(
                 archive_hashes = excluded.archive_hashes,
                 game_id = CASE WHEN excluded.game_id != '' THEN excluded.game_id ELSE edge_manifests.game_id END,
                 last_fetched_hash = CASE WHEN excluded.last_fetched_hash != '' THEN excluded.last_fetched_hash ELSE edge_manifests.last_fetched_hash END,
-                last_fetched_metadata = CASE WHEN excluded.last_fetched_metadata != '' THEN excluded.last_fetched_metadata ELSE edge_manifests.last_fetched_metadata END",
+                last_fetched_metadata = CASE WHEN excluded.last_fetched_metadata != '' THEN excluded.last_fetched_metadata ELSE edge_manifests.last_fetched_metadata END,
+                creator_pubkey = CASE WHEN excluded.creator_pubkey IS NOT NULL AND excluded.creator_pubkey != '' THEN excluded.creator_pubkey ELSE edge_manifests.creator_pubkey END",
             rusqlite::params![
                 ovr.artifact_id,
                 ovr.mason_id,
@@ -292,7 +298,9 @@ pub fn auto_ingest_edge_json(
                 ovr.game_id,
                 ovr.last_fetched_hash.clone().unwrap_or_default(),
                 ovr.last_fetched_metadata.clone().unwrap_or_default(),
-                now
+                now,
+                ovr.creator_pubkey.clone().unwrap_or_default(),
+                ovr.subscribed_channel.clone().unwrap_or_else(|| "stable".to_string()),
             ],
         );
     }

@@ -10,12 +10,16 @@ import {
   DashboardStatTile,
   SidePanelFilterBar,
   EmptyState,
+  HoverTooltip,
   SidePanel,
   VAULT_CHIP_CLASS,
-  cleanSearchName,
+  formatDisplayName,
   getModIcon,
 } from "../shared";
+import { UniversalCard } from "../components/universal/UniversalCard";
+import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
 import { SidePanelHeroCard, UniversalGroup } from "../components/layouts/ElevatedHubLayout";
+import { formatCleanModTitle } from "./incompatible-panel/issueEvaluator";
 import {
   VaultCompanionSnapshot,
   resolvePayloadDependencies,
@@ -54,6 +58,7 @@ export default function VaultCompanionRadarSidePanel({
 }) {
   const { t } = useLexicon();
   const activeGameSchema = useStore((state) => state.activeGameSchema);
+  const showImages = useStore((state) => state.showImages);
   const {
     stagingDraftItems,
     setStagingDraftItems,
@@ -489,7 +494,7 @@ export default function VaultCompanionRadarSidePanel({
           : t("staging_radar_empty_title", "No Desktop {Vault} Synced Yet")
       }
       icon={t("icon_radar", "radar")}
-      widthClass="w-full max-w-3xl"
+      widthClass="w-[94vw] md:w-[820px] lg:w-[880px]"
       backdropZ="z-[100000]"
       panelZ="z-[100001]"
     >
@@ -737,7 +742,7 @@ export default function VaultCompanionRadarSidePanel({
                   className="py-6"
                 />
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                   {filteredItems.slice(0, visibleCount).map((art, idx) => {
                     const staged = isSingleModStaged(art);
                     const markedForRemoval = isSingleModRemoved(art);
@@ -749,192 +754,273 @@ export default function VaultCompanionRadarSidePanel({
                       filterMode === "ALERTS" ||
                       (filterMode === "ALL" && inBp && !art.hasUpdate);
 
+                    const rawFormatted = formatDisplayName(art.displayName || art.name);
+                    const cleanTitle =
+                      formatCleanModTitle(rawFormatted) || rawFormatted || art.name;
+                    const knownAuthorRaw = resolveKnownAuthor(art, "");
+                    const cleanAuthor = knownAuthorRaw
+                      ? formatCleanModTitle(knownAuthorRaw)
+                      : t("unknown_mason", "Unknown {Mason}");
+                    const cleanVer = art.version
+                      ? String(art.version).replace(/^v\.?/i, "").trim()
+                      : "";
+                    const hasValidVer =
+                      cleanVer.length > 0 &&
+                      !["local", "unknown", "null"].includes(cleanVer.toLowerCase());
+                    const cleanNewVer = art.newVersion
+                      ? String(art.newVersion).replace(/^v\.?/i, "").trim()
+                      : "";
+
+                    const subtitleParts: string[] = [cleanAuthor];
+                    if (art.moduleCount && art.moduleCount > 1) {
+                      subtitleParts.push(
+                        `${art.moduleCount} ${t("badge_modules_count", "Modules")}`
+                      );
+                    }
+                    if (art.hasUpdate && cleanNewVer) {
+                      subtitleParts.push(
+                        hasValidVer ? `v${cleanVer} → v${cleanNewVer}` : `↑ v${cleanNewVer}`
+                      );
+                    } else if (hasValidVer) {
+                      subtitleParts.push(`v${cleanVer}`);
+                    }
+                    if (filterMode === "ALL" && inBp) {
+                      subtitleParts.push(t("filter_in_blueprint", "In {Blueprint}"));
+                    }
+
+                    const rawReason = String(art.alertReason || art.status_reason || "").trim();
+                    const lowReason = rawReason.toLowerCase();
+                    const alertCat = String(art.alertCategory || "").toLowerCase();
+                    const compatVers = Array.isArray(art.compatibleVersions)
+                      ? art.compatibleVersions.filter(Boolean)
+                      : [];
+                    const liveGameVer = String(snapshot?.gameVersion || "")
+                      .replace(/^v\.?/i, "")
+                      .trim();
+
+                    let chipIcon = t("icon_verified", "verified");
+                    let chipLabel = t("status_stable", "Stable");
+                    let chipColor = "text-[var(--success)]";
+                    let cardStatusColor = "success";
+                    let reasonLine = rawReason;
+                    let tooltipDetail = rawReason;
+
+                    if (art.isBroken) {
+                      cardStatusColor = "danger";
+                      chipColor = "text-[var(--danger)]";
+                      if (
+                        alertCat === "missing_deps" ||
+                        lowReason.startsWith("required:") ||
+                        lowReason.includes("dependency")
+                      ) {
+                        chipIcon = t("icon_extension", "extension");
+                        chipLabel = t("badge_missing_dep", "Missing Dependency");
+                      } else if (
+                        alertCat === "missing_dlc" ||
+                        lowReason.includes("missing dlc")
+                      ) {
+                        chipIcon = t("icon_currency_exchange", "currency_exchange");
+                        chipLabel = t("missing_dlc", "Missing DLC");
+                      } else if (
+                        alertCat === "version_mismatch" ||
+                        lowReason.includes("version mismatch") ||
+                        (compatVers.length > 0 && !rawReason)
+                      ) {
+                        chipIcon = t("icon_sports_esports", "sports_esports");
+                        chipLabel = t("modal_version_mismatch", "Version Mismatch");
+                        if (!reasonLine && compatVers.length > 0) {
+                          reasonLine = liveGameVer
+                            ? `${t("installed", "Installed")}: v${liveGameVer} • ${t("tooltip_required", "Required:")} ${compatVers.join(", ")}`
+                            : `${t("tooltip_required", "Required:")} ${compatVers.join(", ")}`;
+                        }
+                      } else {
+                        chipIcon = t("icon_gpp_bad", "gpp_bad");
+                        chipLabel = t("staging_radar_broken_count", "Broken in Patch");
+                      }
+                      tooltipDetail =
+                        reasonLine ||
+                        (liveGameVer
+                          ? t(
+                              "companion_broken_patch_tooltip",
+                              "Flagged incompatible with synced desktop build v{0}. Click to inspect Dossier or queue removal."
+                            ).replace("{0}", liveGameVer)
+                          : t(
+                              "corrupted_default_tooltip",
+                              "Flagged broken or incompatible. Open {Mod} Metadata to view issue details."
+                            ));
+                    } else if (art.alertType === "alert") {
+                      cardStatusColor = "warning";
+                      chipColor = "text-[var(--warning)]";
+                      chipIcon = t("icon_warning_amber", "warning_amber");
+                      chipLabel = t("label_unstable", "Unstable");
+                      tooltipDetail =
+                        reasonLine ||
+                        t(
+                          "unstable_default_tooltip",
+                          "Reported minor glitches or conditional issues. Click to inspect Dossier."
+                        );
+                    } else if (art.hasUpdate) {
+                      cardStatusColor = "warning";
+                      chipColor = "text-[var(--warning)]";
+                      chipIcon = t("icon_update", "update");
+                      chipLabel = cleanNewVer
+                        ? `${t("btn_update", "Update")} v${cleanNewVer}`
+                        : t("updates_avail", "Update Available");
+                      if (!reasonLine && cleanNewVer) {
+                        reasonLine = hasValidVer
+                          ? `${t("installed", "Installed")}: v${cleanVer} → v${cleanNewVer}`
+                          : `${t("btn_update", "Update")}: v${cleanNewVer}`;
+                      }
+                      tooltipDetail = t(
+                        "companion_stage_update_tooltip",
+                        "Stage this update from Web / Pocket so your desktop rig installs it automatically."
+                      );
+                    } else {
+                      tooltipDetail = t(
+                        "companion_stable_tooltip",
+                        "Verified compatible with your synced desktop {Blueprint}."
+                      );
+                    }
+
+                    const cardImage =
+                      showImages &&
+                      (art.imageUrl || art.image_url) &&
+                      String(art.imageUrl || art.image_url) !== "null"
+                        ? art.imageUrl || art.image_url
+                        : undefined;
+
+                    const openCompanionDossier = () => {
+                      const knownAuthor = resolveKnownAuthor(art, "");
+                      onOpenDossier?.({
+                        ...art,
+                        id: art.dbId || art.hash || art.name,
+                        dbId: art.dbId,
+                        status: art.isBroken ? "broken" : art.status || "stable",
+                        author: knownAuthor || art.author || "",
+                        master_author: knownAuthor || art.author || "",
+                        category_override: art.category || "",
+                        isNexusView: true,
+                      });
+                    };
+
                     return (
-                      <div
+                      <UniversalCard
                         key={`${art.hash || art.name}_${idx}`}
-                        onClick={() => {
-                          const knownAuthor = resolveKnownAuthor(art, "");
-                          onOpenDossier?.({
-                            ...art,
-                            id: art.dbId || art.hash || art.name,
-                            dbId: art.dbId,
-                            status: art.isBroken
-                              ? "broken"
-                              : art.status || "stable",
-                            author: knownAuthor || art.author || "",
-                            master_author: knownAuthor || art.author || "",
-                            category_override: art.category || "",
-                            isNexusView: true,
-                          });
+                        layout="vertical-compact"
+                        isGhosted={markedForRemoval}
+                        title={cleanTitle}
+                        subtitle={subtitleParts.join(" • ")}
+                        description={
+                          reasonLine ? (
+                            <span className="relative inline-block w-full cursor-help">
+                              <span>{reasonLine}</span>
+                              <HoverTooltip
+                                title={chipLabel}
+                                subtitle={tooltipDetail}
+                                variant={
+                                  art.isBroken
+                                    ? "danger"
+                                    : art.alertType === "alert" || art.hasUpdate
+                                      ? "warning"
+                                      : "default"
+                                }
+                              />
+                            </span>
+                          ) : undefined
+                        }
+                        image={cardImage}
+                        icon={getModIcon(art, activeGameSchema, t)}
+                        statusColor={cardStatusColor}
+                        onClick={openCompanionDossier}
+                        onContextMenu={(e) => {
+                          const items: SanctuaryContextMenuItem[] = [
+                            {
+                              label: `${t("btn_inspect", "Inspect {Mod}")}: ${cleanTitle}`,
+                              icon: t("icon_open_in_new", "open_in_new"),
+                              onClick: openCompanionDossier,
+                            },
+                          ];
+                          if (art.hasUpdate || !shouldOfferYeet) {
+                            items.push({
+                              label: staged
+                                ? t("staging_btn_staged", "Staged")
+                                : t("nexus_btn_stage_compact", "Stage to Desktop"),
+                              icon: staged
+                                ? t("icon_playlist_add_check", "playlist_add_check")
+                                : t("icon_playlist_add", "playlist_add"),
+                              dividerBefore: true,
+                              onClick: () => void handleStageSingleMod(art),
+                            });
+                          }
+                          if (shouldOfferYeet) {
+                            items.push({
+                              label: markedForRemoval
+                                ? t("staging_badge_removing", "Queued to {Remove}")
+                                : t("btn_remove", "{Remove}"),
+                              icon: markedForRemoval
+                                ? t("icon_undo", "undo")
+                                : t("icon_remove_circle_outline", "remove_circle_outline"),
+                              variant: "danger",
+                              dividerBefore: true,
+                              onClick: () => handleYeetSingleMod(art),
+                            });
+                          }
+                          openSanctuaryContextMenu(e, items);
                         }}
-                        className={`p-4 rounded-2xl glass-surface border transition-all cursor-pointer flex flex-col justify-between gap-3 group ${
-                          markedForRemoval
-                            ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                            : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                        }`}
-                      >
-                        <div className="flex items-start gap-3 min-w-0 w-full">
-                          <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined !text-[20px]">
-                              {getModIcon(art, activeGameSchema, t)}
+                        imageOverlay={
+                          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 max-w-[84%] pointer-events-auto">
+                            <span className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
+                              <span className={`material-symbols-outlined !text-[12px] shrink-0 ${chipColor}`}>
+                                {chipIcon}
+                              </span>
+                              <span className={`truncate ${chipColor}`}>{chipLabel}</span>
+                              <HoverTooltip
+                                title={chipLabel}
+                                subtitle={tooltipDetail}
+                                variant={
+                                  art.isBroken
+                                    ? "danger"
+                                    : art.alertType === "alert" || art.hasUpdate
+                                      ? "warning"
+                                      : "default"
+                                }
+                              />
                             </span>
                           </div>
-                          <div className="flex flex-col min-w-0 flex-1 gap-0.5">
-                            <span className="text-sm font-black text-[var(--text)] tracking-tight leading-snug group-hover:text-[var(--accent)] transition-colors truncate">
-                              {cleanSearchName(
-                                art.displayName || art.name,
-                                activeGameSchema
-                              )}
+                        }
+                        footer={
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span
+                              className={`text-[11px] font-semibold truncate ${
+                                markedForRemoval
+                                  ? "text-[var(--danger)]"
+                                  : staged
+                                    ? "text-[var(--accent)]"
+                                    : "text-[var(--subtext)]"
+                              }`}
+                            >
+                              {markedForRemoval
+                                ? t("staging_badge_removing", "Queued to {Remove}")
+                                : staged
+                                  ? t("staging_btn_staged", "Staged")
+                                  : art.hasUpdate && cleanNewVer
+                                    ? `${t("updates_avail", "Update Ready")} • v${cleanNewVer}`
+                                    : chipLabel}
                             </span>
-                            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-75 truncate">
-                              {resolveKnownAuthor(
-                                art,
-                                t("unknown_mason", "Unknown {Mason}")
-                              )}
+
+                            <span className="relative text-[11px] font-bold text-[var(--subtext)] group-hover/card:text-[var(--accent)] flex items-center gap-1 transition-colors shrink-0 ml-auto">
+                              <span>{t("inspect", "Inspect")}</span>
+                              <span className="material-symbols-outlined !text-[14px]">
+                                {t("icon_arrow_forward", "arrow_forward")}
+                              </span>
+                              <HoverTooltip
+                                title={`${t("btn_inspect", "Inspect {Mod}")}: ${cleanTitle}`}
+                                subtitle={tooltipDetail}
+                              />
                             </span>
                           </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                            {art.isBroken ? (
-                              <span
-                                className={`${VAULT_CHIP_CLASS} border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--danger)]`}
-                              >
-                                <span className="material-symbols-outlined !text-[12px]">
-                                  {t("icon_warning", "warning")}
-                                </span>
-                                <span>
-                                  {t("staging_radar_broken_count", "Broken in Patch")}
-                                </span>
-                              </span>
-                            ) : art.alertType === "alert" ? (
-                              <span
-                                className={`${VAULT_CHIP_CLASS} border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--warning)]`}
-                              >
-                                <span className="material-symbols-outlined !text-[12px]">
-                                  {t("icon_warning_amber", "warning_amber")}
-                                </span>
-                                <span>{t("status_unstable", "UNSTABLE")}</span>
-                              </span>
-                            ) : art.hasUpdate ? (
-                              <span
-                                className={`${VAULT_CHIP_CLASS} border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--warning)]`}
-                              >
-                                <span className="material-symbols-outlined !text-[12px]">
-                                  {t("icon_update", "update")}
-                                </span>
-                                <span>
-                                  {art.newVersion
-                                    ? `${art.version || "v1.0"} → ${art.newVersion}`
-                                    : t("btn_update", "Update")}
-                                </span>
-                              </span>
-                            ) : (
-                              <span
-                                className={`${VAULT_CHIP_CLASS} border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--success)]`}
-                              >
-                                <span className="material-symbols-outlined !text-[12px]">
-                                  {t("icon_verified", "verified")}
-                                </span>
-                                <span>{t("status_stable", "STABLE")}</span>
-                              </span>
-                            )}
-                            {filterMode === "ALL" && inBp && (
-                              <span
-                                className={`${VAULT_CHIP_CLASS} border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--accent)]`}
-                              >
-                                <span className="material-symbols-outlined !text-[12px]">
-                                  {t("icon_check_circle", "check_circle")}
-                                </span>
-                                <span>
-                                  {t("filter_in_blueprint", "In {Blueprint}")}
-                                </span>
-                              </span>
-                            )}
-                            {!art.hasUpdate && art.version && (
-                              <span className={`${VAULT_CHIP_CLASS} font-mono`}>
-                                <span>{art.version}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <div
-                            className="flex items-center gap-1.5 shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {art.hasUpdate && (
-                              <button
-                                type="button"
-                                onClick={() => handleStageSingleMod(art)}
-                                className={`h-8 px-3 rounded-xl border text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                  staged
-                                    ? "sa-glass-active text-[var(--accent)]"
-                                    : "glass-surface border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                                }`}
-                              >
-                                <span className="material-symbols-outlined !text-[14px]">
-                                  {staged
-                                    ? t("icon_playlist_add_check", "playlist_add_check")
-                                    : t("icon_playlist_add", "playlist_add")}
-                                </span>
-                                <span>
-                                  {staged
-                                    ? t("staging_btn_staged", "Staged")
-                                    : t("nexus_btn_stage_compact", "Stage to Desktop")}
-                                </span>
-                              </button>
-                            )}
-
-                            {shouldOfferYeet ? (
-                              <button
-                                type="button"
-                                onClick={() => handleYeetSingleMod(art)}
-                                className={`h-8 px-3 rounded-xl border text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                  markedForRemoval
-                                    ? "glass-surface border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--danger)]"
-                                    : "glass-surface border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] hover:text-[var(--danger)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                                }`}
-                              >
-                                <span className="material-symbols-outlined !text-[14px]">
-                                  {markedForRemoval
-                                    ? t("icon_undo", "undo")
-                                    : t(
-                                        "icon_remove_circle_outline",
-                                        "remove_circle_outline"
-                                      )}
-                                </span>
-                                <span>
-                                  {markedForRemoval
-                                    ? t("staging_badge_removing", "Queued to {Remove}")
-                                    : t("btn_remove", "{Remove}")}
-                                </span>
-                              </button>
-                            ) : !art.hasUpdate ? (
-                              <button
-                                type="button"
-                                onClick={() => handleStageSingleMod(art)}
-                                className={`h-8 px-3 rounded-xl border text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                  staged
-                                    ? "sa-glass-active text-[var(--accent)]"
-                                    : "glass-surface border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
-                                }`}
-                              >
-                                <span className="material-symbols-outlined !text-[14px]">
-                                  {staged
-                                    ? t("icon_playlist_add_check", "playlist_add_check")
-                                    : t("icon_playlist_add", "playlist_add")}
-                                </span>
-                                <span>
-                                  {staged
-                                    ? t("staging_btn_staged", "Staged")
-                                    : t("nexus_btn_stage_compact", "Stage to Desktop")}
-                                </span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
+                        }
+                      />
                     );
                   })}
 

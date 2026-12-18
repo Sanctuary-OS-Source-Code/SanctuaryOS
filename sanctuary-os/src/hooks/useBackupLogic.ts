@@ -140,7 +140,7 @@ export function useBackupLogic(detectGameVersion: () => void) {
       useStore
         .getState()
         .pushStatus?.(
-          `${t("alert_backup_failed", "Save File Backup Failed:")} ${errText}`,
+          `${t("alert_engine_backup_failed", "Engine Core Snapshot Failed")}: ${errText}`,
           "error"
         );
     } finally {

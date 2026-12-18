@@ -38,6 +38,7 @@ const READ_ACTIONS = new Set([
   'list_spoke_compliance_appeals',
   'get_my_mason_application_state',
   'list_spoke_mason_applications',
+  'list_mason_signing_keys',
   'get_my_spoke_staff_application_state',
   'list_spoke_staff_applications',
   'inspect_spoke_dmca_target',
@@ -55,6 +56,8 @@ const SENSITIVE_PREAUTH_ACTIONS = new Set([
   'start_device_login_handshake',
   'lookup_device_login_handshake',
   'approve_device_login_handshake',
+  'validate_applying_spoke_database',
+  'submit_validated_partner_application',
 ]);
 
 export function resolveRateLimitTier(action: string): RateLimitTier {

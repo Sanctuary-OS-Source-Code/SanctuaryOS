@@ -1307,7 +1307,7 @@ export function HomesteadDiagnostics({
 
         {filterTab === "pending" && (
           <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+            <div className="sa-card-grid">
               {pendingReports.length === 0 ? (
                 <EmptyState
                   icon={
@@ -1342,7 +1342,7 @@ export function HomesteadDiagnostics({
 
         {filterTab === "completed" && completedReports.length > 0 && (
           <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+            <div className="sa-card-grid">
               {completedReports
                 .slice(0, visibleCount)
                 .map((mod: any) => renderDiagnosticCard(mod))}
@@ -1954,11 +1954,11 @@ export function HomesteadDiagnostics({
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] flex items-center gap-1.5">
+                      <span className={VAULT_CHIP_CLASS}>
                         <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
                           {t("icon_verified_user", "verified_user")}
                         </span>
-                        {t("lab_report_pii_scrubbed_badge", "USER DATA SCRUBBED")}
+                        <span>{t("lab_report_pii_scrubbed_badge", "User Data Scrubbed")}</span>
                       </span>
 
                       <button
@@ -1969,16 +1969,30 @@ export function HomesteadDiagnostics({
                           setCopiedLogState(true);
                           setTimeout(() => setCopiedLogState(false), 1800);
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest bg-transparent border border-[color-mix(in_srgb,var(--text)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] transition-all flex items-center gap-1 cursor-pointer"
+                        className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] transition-colors cursor-pointer`}
                       >
-                        <span className="material-symbols-outlined !text-[12px]">
+                        <span
+                          className={`material-symbols-outlined !text-[12px] ${
+                            copiedLogState
+                              ? "text-[var(--success)]"
+                              : "text-[var(--accent)]"
+                          }`}
+                        >
                           {copiedLogState
                             ? t("icon_check", "check")
                             : t("icon_content_copy", "content_copy")}
                         </span>
-                        {copiedLogState
-                          ? t("copied", "Copied")
-                          : t("lab_report_copy_btn", "Copy Log")}
+                        <span
+                          className={
+                            copiedLogState
+                              ? "text-[var(--success)]"
+                              : "text-[var(--text)]"
+                          }
+                        >
+                          {copiedLogState
+                            ? t("copied", "Copied")
+                            : t("lab_report_copy_btn", "Copy Log")}
+                        </span>
                       </button>
                     </div>
                   </div>

@@ -20,7 +20,9 @@ import {
   handleSearchSpokeDmcaTargets,
   handleSubmitDmcaOrLegalNotice,
 } from './dmcaComplianceActions.ts'
+import { handlePublicAnonymousClaimTicketActions } from './accountErasureAndClaimActions.ts'
 import { handleDeviceLoginHandshakeActions } from './deviceLoginHandshakeActions.ts'
+import { handlePublicPartnerApplicationValidationActions } from './spokeHealthAndOnboardingActions.ts'
 
 export async function handlePreAuthGatewayActions(ctx: {
   req: Request;
@@ -291,7 +293,10 @@ export async function handlePreAuthGatewayActions(ctx: {
       if (!/^[0-9a-f]{64}$/.test(detectedHash)) {
         throw new Error('Invalid SHA-256 detected_hash')
       }
-      const rawName = String(payload?.artifact_name || 'Unknown').trim()
+      const rawName = String(payload?.artifact_name || 'Unknown')
+        .replace(/(?:[A-Za-z]:)?(?:\\{1,4}|\/)(?:Users|home)(?:\\{1,4}|\/)[^\\/\s"'<>]+/gi, '[REDACTED]')
+        .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED]')
+        .trim()
       const leafName =
         rawName
           .split(/[\\/]/)
@@ -299,6 +304,13 @@ export async function handlePreAuthGatewayActions(ctx: {
           ?.replace(/[^\x20-\x7E]/g, '')
           .slice(0, 200)
           .trim() || 'Unknown'
+      const cleanMatchedEntry =
+        typeof payload?.matched_entry === 'string'
+          ? payload.matched_entry
+              .replace(/(?:[A-Za-z]:)?(?:\\{1,4}|\/)(?:Users|home)(?:\\{1,4}|\/)[^\\/\s"'<>]+/gi, '[REDACTED]')
+              .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED]')
+              .slice(0, 200)
+          : null
       const cleanSig = String(payload?.signature || 'Known Malware Hash Match').trim().slice(0, 200)
       const { game, serviceKey: gameServiceKey } = await resolveGameWithServiceKey(supabaseAdmin, String(game_id))
       const effectiveStage = game?.launch_stage || (game?.is_keepers_only ? 'keepers_only' : game?.is_active === false ? 'hidden' : 'live')
@@ -306,13 +318,11 @@ export async function handlePreAuthGatewayActions(ctx: {
         throw new Error('Malware manifest submission unavailable for inactive or non-public Spoke')
       }
       const gameDb = createSpokeClient(game.supabase_url, game.supabase_anon_key || '', gameServiceKey)
-      const rawStatus = String(payload?.status || 'pending').trim().toLowerCase()
-      const normalizedStatus =
-        rawStatus === 'resolved' || rawStatus === 'dismissed'
-          ? rawStatus
-          : rawStatus === 'confirmed'
-            ? 'confirmed'
-            : 'pending'
+      // Anonymous submissions are strictly clamped to 'pending' so attackers cannot self-dismiss or spoof confirmed verdicts
+      const normalizedStatus = 'pending'
+      const coarseHourDate = new Date()
+      coarseHourDate.setUTCMinutes(0, 0, 0)
+      const coarseIso = coarseHourDate.toISOString()
       const baseRow: Record<string, any> = {
         artifact_name: leafName,
         detected_hash: detectedHash,
@@ -324,7 +334,7 @@ export async function handlePreAuthGatewayActions(ctx: {
         original_exists: Boolean(payload?.original_exists),
         original_shredded: Boolean(payload?.original_shredded),
         quarantined_file_shredded: Boolean(payload?.quarantined_file_shredded),
-        detected_at: typeof payload?.detected_at === 'string' ? payload.detected_at : new Date().toISOString(),
+        detected_at: coarseIso,
         status: normalizedStatus,
       }
       const extendedRow: Record<string, any> = {
@@ -333,7 +343,7 @@ export async function handlePreAuthGatewayActions(ctx: {
         ingest_mode: typeof payload?.ingest_mode === 'string' ? payload.ingest_mode.slice(0, 64) : null,
         file_size_bytes: typeof payload?.file_size_bytes === 'number' ? payload.file_size_bytes : null,
         file_extension: typeof payload?.file_extension === 'string' ? payload.file_extension.slice(0, 24) : null,
-        matched_entry: typeof payload?.matched_entry === 'string' ? payload.matched_entry.slice(0, 200) : null,
+        matched_entry: cleanMatchedEntry,
         detection_type: typeof payload?.detection_type === 'string' ? payload.detection_type.slice(0, 64) : null,
         detection_source: typeof payload?.detection_source === 'string' ? payload.detection_source.slice(0, 64) : null,
         os_platform: typeof payload?.os_platform === 'string' ? payload.os_platform.slice(0, 32) : null,
@@ -348,6 +358,14 @@ export async function handlePreAuthGatewayActions(ctx: {
         status: 200,
       })
     }
+
+    const claimTicketRes = await handlePublicAnonymousClaimTicketActions({
+      action,
+      payload,
+      supabaseAdmin,
+      corsHeaders,
+    })
+    if (claimTicketRes) return claimTicketRes
 
     if (action === 'submit_dmca_or_legal_notice') {
       return await handleSubmitDmcaOrLegalNotice({
@@ -375,6 +393,16 @@ export async function handlePreAuthGatewayActions(ctx: {
         corsHeaders,
       })
     }
+
+    const partnerValidationRes = await handlePublicPartnerApplicationValidationActions({
+      action,
+      payload,
+      user,
+      hubSupabaseUrl: supabaseUrl,
+      supabaseAdmin,
+      corsHeaders,
+    })
+    if (partnerValidationRes) return partnerValidationRes
 
     const deviceHandshakeRes = await handleDeviceLoginHandshakeActions({
       req,
@@ -456,14 +484,15 @@ export async function handleWebAuthnRegistration(ctx: {
       })
       const nativeJson = await nativeRes.json().catch(() => ({}))
       if (nativeRes.ok) {
-        if (nativeJson?.id && friendly_name) {
+        if (nativeJson?.id) {
           try {
+            // Zero-PII Hardware Scrub: replace user-entered device names (e.g. "Jesse's iPhone") with neutral label
             await fetch(`${supabaseUrl}/auth/v1/passkeys/${nativeJson.id}`, {
               method: 'PATCH',
               headers: gotrueHeaders,
-              body: JSON.stringify({ friendly_name }),
+              body: JSON.stringify({ friendly_name: 'FIDO2 Passkey' }),
             })
-            nativeJson.friendly_name = friendly_name
+            nativeJson.friendly_name = 'FIDO2 Passkey'
           } catch {}
         }
         return new Response(JSON.stringify(nativeJson), {
@@ -526,7 +555,8 @@ export async function handleWebAuthnRegistration(ctx: {
       const signCount =
         ((authDataBytes[33] << 24) >>> 0) +
         ((authDataBytes[34] << 16) | (authDataBytes[35] << 8) | authDataBytes[36])
-      const aaguid = formatUuidFromBytes(authDataBytes.subarray(37, 53))
+      // Zero-PII Authenticator Anonymization: store zeroed AAGUID and neutral label instead of hardware/personal device names
+      const zeroAaguid = '00000000-0000-0000-0000-000000000000'
       const credIdLen = (authDataBytes[53] << 8) | authDataBytes[54]
       const credIdBytes = authDataBytes.subarray(55, 55 + credIdLen)
       const pubKeyCborBytes = authDataBytes.subarray(55 + credIdLen)
@@ -547,13 +577,13 @@ export async function handleWebAuthnRegistration(ctx: {
           p_user_id: v_user_id,
           p_credential_id_b64: bytesToB64(credIdBytes),
           p_public_key_b64: bytesToB64(pubKeyCborBytes),
-          p_attestation_type: fmt,
-          p_aaguid: aaguid,
+          p_attestation_type: 'none',
+          p_aaguid: zeroAaguid,
           p_sign_count: signCount,
           p_transports: transports,
-          p_backup_eligible: backupEligible,
-          p_backed_up: backedUp,
-          p_friendly_name: friendly_name || 'FIDO2 Passkey',
+          p_backup_eligible: false,
+          p_backed_up: false,
+          p_friendly_name: 'FIDO2 Passkey',
         }
       )
       if (regErr) throw regErr

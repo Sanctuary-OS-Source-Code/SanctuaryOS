@@ -754,7 +754,7 @@ export function MasonCollectionBuilder({
     const showEmptyState = (activeTab !== "all" || hasSearch) && filteredSets.length === 0;
     return (
       <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 content-start">
+        <div className="sa-card-grid content-start">
           {showCreateLead && (
             <CollectionCreateLeadCard onCreate={() => setIsForgePanelOpen(true)} />
           )}
@@ -1510,7 +1510,7 @@ export function CollectionForge({ setStatus }: any) {
             const showEmptyState = (filterTab !== "all" || hasSearch) && filteredSets.length === 0;
             return (
               <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 content-start">
+                <div className="sa-card-grid content-start">
                   {showCreateLead && (
                     <CollectionCreateLeadCard onCreate={() => setIsForgePanelOpen(true)} />
                   )}

@@ -56,6 +56,11 @@ import {
   handleWithdrawMasonApplication,
 } from './masonVerificationActions.ts'
 import {
+  handleEnrollMasonSigningKey,
+  handleListMasonSigningKeys,
+  handleRotateOrRevokeMasonSigningKey,
+} from './masonLineageSigningActions.ts'
+import {
   handleGetMySpokeStaffApplicationState,
   handleListSpokeStaffApplications,
   handleReviewSpokeStaffApplication,
@@ -615,6 +620,11 @@ export async function handleSpokeMutationAction(ctx: {
         throw new Error('Forbidden table target')
       }
 
+      if (cleanTable === 'mason_signing_keys') {
+        throw new Error(
+          'Forbidden: Creator Ed25519 signing keys form an immutable lineage audit ledger and can only be revoked via FIDO2 key rotation.'
+        )
+      }
       if (STAFF_ONLY_TABLES.has(cleanTable)) {
         if (!isCallerStaff) {
           throw new Error(`Forbidden: Insufficient permissions to modify ${cleanTable}`)
@@ -629,6 +639,12 @@ export async function handleSpokeMutationAction(ctx: {
         }
       } else if (!CITIZEN_TABLES.has(cleanTable)) {
         throw new Error(`Forbidden: Table ${cleanTable} is not in the allowed gateway registry`)
+      }
+
+      if (cleanTable === 'mason_signing_keys') {
+        throw new Error(
+          'Forbidden: Creator Ed25519 signing keys can only be enrolled or rotated via FIDO2-attested key ceremonies.'
+        )
       }
 
       if (
@@ -915,7 +931,7 @@ export async function handleSpokeMutationAction(ctx: {
             if (row.id) {
               const { data: exMod } = await gameDb
                 .from('mods')
-                .select('mason_id')
+                .select('mason_id, lineage_root_pubkey, genesis_dna_hash')
                 .eq('id', row.id)
                 .maybeSingle()
               if (exMod?.mason_id && !ownedMasons.has(String(exMod.mason_id))) {
@@ -927,6 +943,29 @@ export async function handleSpokeMutationAction(ctx: {
                 if (ownerMason?.profile_id && ownerMason.profile_id !== v_user_id) {
                   throw new Error('Forbidden: Cannot overwrite an artifact owned by another claimed Creator')
                 }
+              }
+              if (exMod?.lineage_root_pubkey) {
+                if (
+                  row.lineage_root_pubkey &&
+                  String(row.lineage_root_pubkey).trim() !== String(exMod.lineage_root_pubkey).trim()
+                ) {
+                  const targetMason = String(exMod.mason_id || row.mason_id || '')
+                  const { data: activeKey } = await gameDb
+                    .from('mason_signing_keys')
+                    .select('id')
+                    .eq('mason_id', targetMason)
+                    .eq('public_key_b64', String(row.lineage_root_pubkey).trim())
+                    .is('revoked_at', null)
+                    .maybeSingle()
+                  if (!activeKey) {
+                    throw new Error(
+                      'Forbidden: Mod lineage_root_pubkey is cryptographically pinned and can only rotate to an active FIDO2-attested signing key.'
+                    )
+                  }
+                }
+              }
+              if (exMod?.genesis_dna_hash && row.genesis_dna_hash && row.genesis_dna_hash !== exMod.genesis_dna_hash) {
+                row.genesis_dna_hash = exMod.genesis_dna_hash
               }
             }
           } else if (
@@ -1198,6 +1237,11 @@ export async function handleSpokeMutationAction(ctx: {
         throw new Error('Forbidden table target')
       }
 
+      if (cleanTable === 'mason_signing_keys') {
+        throw new Error(
+          'Forbidden: Creator Ed25519 signing keys form an immutable lineage audit ledger and can only be revoked via FIDO2 key rotation.'
+        )
+      }
       if (STAFF_ONLY_TABLES.has(cleanTable)) {
         if (!isCallerStaff) {
           throw new Error(`Forbidden: Staff role required to delete from ${cleanTable}`)
@@ -2112,6 +2156,54 @@ export async function handleSpokeMutationAction(ctx: {
         .eq('id', game.id)
       if (stageErr) throw stageErr
 
+      try {
+        const { data: linkedTickets } = await supabaseAdmin
+          .from('keeper_tickets')
+          .select('id, status, metadata')
+          .eq('ticket_type', 'Partner Spoke Application');
+        const nowStageIso = new Date().toISOString();
+        for (const tk of linkedTickets || []) {
+          const pApp = tk?.metadata?.partner_application;
+          if (pApp && String(pApp.approved_game_id || '') === String(game.id)) {
+            const nextOnboardingStatus =
+              requestedStage === 'live'
+                ? 'live'
+                : String(pApp.onboarding_status || '') === 'live'
+                  ? 'connected'
+                  : pApp.onboarding_status || 'connected';
+            const nextMeta = {
+              ...(tk.metadata || {}),
+              partner_application: {
+                ...pApp,
+                onboarding_status: nextOnboardingStatus,
+                current_launch_stage: requestedStage,
+                ...(requestedStage === 'live'
+                  ? {
+                      launched_live_at: pApp.launched_live_at || nowStageIso,
+                      launched_live_by: v_user_id,
+                    }
+                  : {}),
+                onboarding_checklist: {
+                  ...(pApp.onboarding_checklist || {}),
+                  launched_live: requestedStage === 'live',
+                  ...(requestedStage === 'live'
+                    ? { launched_live_at: pApp.onboarding_checklist?.launched_live_at || nowStageIso }
+                    : {}),
+                },
+              },
+            };
+            await supabaseAdmin
+              .from('keeper_tickets')
+              .update({
+                ...(requestedStage === 'live' ? { status: 'RESOLVED' } : {}),
+                metadata: nextMeta,
+                updated_at: nowStageIso,
+              })
+              .eq('id', tk.id);
+          }
+        }
+      } catch {}
+
       const stageAction = requestedStage === 'live'
         ? 'Wayfinder Launched Spoke Publicly (live)'
         : 'Wayfinder Enabled Pre-Launch Staff Testing (staff_testing)'
@@ -2292,7 +2384,7 @@ export async function handleSpokeMutationAction(ctx: {
         callerSpokeProfile,
         hubUsername,
         isCallerBanned,
-        hubCloudPublishingRevoked,
+        hubCloudPublishingRevoked: Boolean(hubCloudPublishingRevoked),
         supabaseAdmin,
       })
       break
@@ -2327,6 +2419,37 @@ export async function handleSpokeMutationAction(ctx: {
       })
       break
     }
+    case 'list_mason_signing_keys': {
+      resultData = await handleListMasonSigningKeys({
+        payload: payload || {},
+        gameDb,
+        v_user_id,
+      })
+      break
+    }
+    case 'enroll_mason_signing_key': {
+      resultData = await handleEnrollMasonSigningKey({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        isCallerBanned,
+        hubCloudPublishingRevoked: Boolean(hubCloudPublishingRevoked),
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'rotate_or_revoke_mason_signing_key': {
+      resultData = await handleRotateOrRevokeMasonSigningKey({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        isCallerBanned,
+        supabaseAdmin,
+      })
+      break
+    }
     case 'get_my_spoke_staff_application_state': {
       resultData = await handleGetMySpokeStaffApplicationState({
         gameDb,
@@ -2347,7 +2470,7 @@ export async function handleSpokeMutationAction(ctx: {
         callerSpokeRole,
         hubUsername,
         isCallerBanned,
-        hubCloudPublishingRevoked,
+        hubCloudPublishingRevoked: Boolean(hubCloudPublishingRevoked),
         supabaseAdmin,
       })
       break

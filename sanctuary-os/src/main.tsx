@@ -1,3 +1,4 @@
+import React from "react";
 import ReactDOM from "react-dom/client";
 import "material-symbols/outlined.css";
 import "material-symbols/rounded.css";
@@ -38,7 +39,12 @@ import { LexiconProvider } from "./LexiconContext";
 import { ThemeProvider } from "./ThemeContext";
 import AuthWrapper from "./AuthWrapper";
 import { initPwaManager } from "./utils/pwaManager";
-import { LabInGameOverlay } from "./components/LabVerificationGate";
+
+const LazyLabInGameOverlay = React.lazy(() =>
+  import("./components/LabVerificationGate").then((m) => ({
+    default: m.LabInGameOverlay,
+  }))
+);
 
 const isLabOverlay =
   typeof window !== "undefined" &&
@@ -61,7 +67,9 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <LexiconProvider>
     <ThemeProvider>
       {isLabOverlay ? (
-        <LabInGameOverlay />
+        <React.Suspense fallback={null}>
+          <LazyLabInGameOverlay />
+        </React.Suspense>
       ) : (
         <AuthWrapper>
           <App />

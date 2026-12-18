@@ -184,6 +184,7 @@ export const STAFF_ONLY_TABLES = new Set([
   'global_network_status',
   'global_security',
   'heuristic_signatures',
+  'malware_reports',
   'known_exception_rules',
   'sanctuary_schemas',
   'sanctuary_lexicons',
@@ -232,9 +233,9 @@ export const CITIZEN_TABLES = new Set([
   'scout_suggestions',
   'notifications',
   'homestead_lab_logs',
-  'malware_reports',
   'citizen_staging_queue',
   'mason_applications',
+  'mason_signing_keys',
   'spoke_staff_applications',
 ]);
 

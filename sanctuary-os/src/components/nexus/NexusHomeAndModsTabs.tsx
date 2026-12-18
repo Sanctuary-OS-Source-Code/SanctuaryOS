@@ -18,12 +18,14 @@ import {
   CommandScreenMain,
   CommandScreenSidebar,
   CommandScreenQuickLink,
+  CommandScreenMetricTile,
 } from "../../hub-components/SharedCommandScreenLayout";
 import {
   DynamicThemePreviewBanner,
   DynamicLexiconPreviewBanner,
   DynamicBlueprintPreviewBanner,
   DynamicTemplatePreviewBanner,
+  DynamicCreationKitPreviewBanner,
   DynamicArtifactPreviewBanner,
 } from "../../chameleon-components/ThemeCard";
 import { useVirtualWindow } from "../../hooks/useVirtualWindow";
@@ -116,9 +118,11 @@ export function NexusHomeAndModsTabs({
                 <div className="flex flex-col gap-4 w-full">
                   <CommandScreenSectionHeading
                     title={t("recent_activity", "Recent Activity")}
+                    subtitle={t("nexus_recent_sub", "Latest verified {mods}, {blueprints}, {chameleons}, and {lexicons} published to {Nexus}.")}
                     icon={t("icon_history", "history")}
+                    onJump={() => setMarketTab("MODS")}
                   />
-                  <div className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-6 w-full">
+                  <div className="sa-card-grid grid-flow-row-dense w-full">
                     {loadingHome ? (
                       <EmptyState
                         icon={t("icon_sync", "sync")}
@@ -155,8 +159,10 @@ export function NexusHomeAndModsTabs({
                           : item.feed_type === 'lexicon'
                             ? t("icon_translate", "translate")
                             : item.feed_type === 'template'
-                              ? t("icon_draw", "draw")
-                              : t("icon_palette", "palette");
+                              ? t("icon_tune", "tune")
+                              : item.feed_type === 'creation_kit'
+                                ? t("icon_architecture", "architecture")
+                                : t("icon_palette", "palette");
 
                       const typeBadgeColor = item.feed_type === 'artifact' ? "text-[var(--subtext)]" : "text-[var(--accent)]";
                       const bannerIcon = item.feed_type === 'artifact'
@@ -166,8 +172,10 @@ export function NexusHomeAndModsTabs({
                           : item.feed_type === 'lexicon'
                             ? t("icon_translate", "translate")
                             : item.feed_type === 'template'
-                              ? t("icon_draw", "draw")
-                              : t("icon_palette", "palette");
+                              ? t("icon_tune", "tune")
+                              : item.feed_type === 'creation_kit'
+                                ? t("icon_architecture", "architecture")
+                                : t("icon_palette", "palette");
 
                       const renderedCard = (
                         <div key={mainKey} className={`relative flex flex-col h-full glass-panel rounded-[var(--radius)] transition-colors duration-300 shadow-xl hover:shadow-2xl cursor-pointer hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] group ${expandedFolder === mainKey ? 'sa-glass-active' : ''}`} onClick={() => {
@@ -181,6 +189,8 @@ export function NexusHomeAndModsTabs({
                             setPreviewAsset({ id: item.id, type: 'chameleon' });
                           } else if (item.feed_type === 'template') {
                             setPreviewAsset({ id: item.id, type: 'workbench_template' });
+                          } else if (item.feed_type === 'creation_kit') {
+                            setPreviewAsset({ id: item.id, type: 'creation_kit' });
                           }
                         }} onContextMenu={(e) => {
                           if (item.feed_type === 'artifact') {
@@ -229,6 +239,10 @@ export function NexusHomeAndModsTabs({
                               <div className="w-full h-full">
                                 <DynamicTemplatePreviewBanner data={item} heightClass="h-full" />
                               </div>
+                            ) : item.feed_type === 'creation_kit' ? (
+                              <div className="w-full h-full">
+                                <DynamicCreationKitPreviewBanner data={item} heightClass="h-full" />
+                              </div>
                             ) : (
                               <div className="w-full h-full">
                                 <DynamicArtifactPreviewBanner
@@ -245,7 +259,7 @@ export function NexusHomeAndModsTabs({
                               {cleanModName(item.name || item.title || item.id).name}
                             </h3>
                             <p className="text-[9px] font-bold text-[var(--subtext)] opacity-60 capitalize tracking-widest truncate mb-2">
-                              BY {item.master_author || item.author || "Citizen"}
+                              {t("by_author", "By")} {item.master_author || item.author || t("term_citizen", "{Citizen}")}
                             </p>
 
                             <div className="flex flex-wrap items-center gap-2 mt-1 mb-3">
@@ -418,7 +432,7 @@ export function NexusHomeAndModsTabs({
                                                 {cleanModName(flavor.name || flavor.id).name}
                                               </h3>
                                               <p className="text-[8px] font-black text-[color-mix(in_srgb,var(--text)_30%,transparent)] capitalize tracking-widest truncate mb-2">
-                                                {flavor.master_author || item.master_author || "Unknown Creator"}{(flavor.latest_version || flavor.version) ? ` • ${flavor.latest_version || flavor.version}` : ""}
+                                                {flavor.master_author || item.master_author || t("unknown_mason", "Unknown {Mason}")}{(flavor.latest_version || flavor.version) ? ` • ${flavor.latest_version || flavor.version}` : ""}
                                               </p>
                                               <div className="flex flex-wrap items-center gap-1.5 mt-1 mb-2">
                                                 <div className={chipClass}>
@@ -426,7 +440,7 @@ export function NexusHomeAndModsTabs({
                                                     {flavorIsScript ? t("icon_terminal", "terminal") : t("icon_deployed_code", "deployed_code")}
                                                   </span>
                                                   <span className="text-[var(--subtext)]">
-                                                    {flavorIsScript ? t("type_script", "Script") : t("type_package", "Module")}
+                                                    {flavorIsScript ? t("type_script", "Script") : t("module", "Module")}
                                                   </span>
                                                 </div>
                                               </div>
@@ -481,57 +495,112 @@ export function NexusHomeAndModsTabs({
                 </div>
               </CommandScreenMain>
 
-              <CommandScreenSidebar title={t("wf_quick_links", "Quick Links")} icon={t("icon_bolt", "bolt")}>
+              <CommandScreenSidebar
+                title={t("quick_actions", "Quick Actions")}
+                icon={t("icon_bolt", "bolt")}
+                metrics={
+                  <>
+                    <CommandScreenMetricTile
+                      icon={t("icon_extension", "extension")}
+                      value={stats.artifacts || 0}
+                      label={t("tab_mods", "{Mods}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("MODS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_map", "map")}
+                      value={stats.blueprints || 0}
+                      label={t("tab_blueprints", "{Blueprints}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("BLUEPRINTS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_palette", "palette")}
+                      value={stats.chameleons || 0}
+                      label={t("term_chameleons", "{Chameleons}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("CHAMELEONS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_translate", "translate")}
+                      value={stats.lexicons || 0}
+                      label={t("term_lexicons", "{Lexicons}")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("LEXICONS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_tune", "tune")}
+                      value={stats.templates || 0}
+                      label={t("tab_config_templates", "Config Templates")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("TEMPLATES")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_architecture", "architecture")}
+                      value={stats.creationKits || 0}
+                      label={t("tab_creation_kits", "Creation Kits")}
+                      valueColorClass="theme-text-accent"
+                      onClick={() => setMarketTab("CREATION_KITS")}
+                    />
+                    <CommandScreenMetricTile
+                      icon={t("icon_auto_awesome", "auto_awesome")}
+                      value={
+                        (stats.artifacts || 0) +
+                        (stats.blueprints || 0) +
+                        (stats.chameleons || 0) +
+                        (stats.lexicons || 0) +
+                        (stats.templates || 0) +
+                        (stats.creationKits || 0)
+                      }
+                      label={t("nexus_total_catalog", "Catalog Total")}
+                      valueColorClass="text-[var(--success)]"
+                      onClick={() => setMarketTab("MODS")}
+                    />
+                  </>
+                }
+              >
                 <div className="flex flex-col gap-4">
                   <CommandScreenQuickLink
                     icon={t("icon_extension", "extension")}
                     title={t("tab_mods", "{Mods}")}
                     subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.artifacts} ${t("tab_mods", "{Mods}")}`}
                     onClick={() => setMarketTab('MODS')}
-                    textColorClass="text-emerald-500"
-                    hoverTextColorClass="group-hover:text-emerald-400"
-                    iconShadowClass="drop-shadow-md text-emerald-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_map", "map")}
                     title={t("tab_blueprints", "{Blueprints}")}
                     subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.blueprints} ${t("tab_blueprints", "{Blueprints}")}`}
                     onClick={() => setMarketTab('BLUEPRINTS')}
-                    textColorClass="text-blue-500"
-                    hoverTextColorClass="group-hover:text-blue-400"
-                    iconShadowClass="drop-shadow-md text-blue-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_translate", "translate")}
-                    title={t("tab_lexicons", "Language")}
-                    subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.lexicons} ${t("tab_lexicons", "Language")}`}
+                    title={t("term_lexicons", "{Lexicons}")}
+                    subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.lexicons} ${t("term_lexicons", "{Lexicons}")}`}
                     onClick={() => setMarketTab('LEXICONS')}
-                    textColorClass="text-purple-500"
-                    hoverTextColorClass="group-hover:text-purple-400"
-                    iconShadowClass="drop-shadow-md text-purple-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_palette", "palette")}
-                    title={t("tab_chameleons", "Chameleons")}
-                    subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.chameleons} ${t("tab_chameleons", "Chameleons")}`}
+                    title={t("term_chameleons", "{Chameleons}")}
+                    subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.chameleons} ${t("term_chameleons", "{Chameleons}")}`}
                     onClick={() => setMarketTab('CHAMELEONS')}
-                    textColorClass="text-rose-500"
-                    hoverTextColorClass="group-hover:text-rose-400"
-                    iconShadowClass="drop-shadow-md text-rose-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
                   <CommandScreenQuickLink
-                    icon={t("icon_draw", "draw")}
-                    title={t("tab_templates", "Templates")}
-                    subtitle={`${t("btn_browse", "Browse")} ${t("filter_all", "All")} ${stats.templates} ${t("tab_templates", "Templates")}`}
+                    icon={t("icon_tune", "tune")}
+                    title={t("tab_config_templates", "Config Templates")}
+                    subtitle={t("nexus_ql_config_templates_sub", "Workbench settings UI for installed {mods}")}
                     onClick={() => setMarketTab('TEMPLATES')}
-                    textColorClass="text-amber-500"
-                    hoverTextColorClass="group-hover:text-amber-400"
-                    iconShadowClass="drop-shadow-md text-amber-500"
-                    iconBorderHoverClass="group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    iconColorClass="text-[var(--accent)]"
+                  />
+                  <CommandScreenQuickLink
+                    icon={t("icon_architecture", "architecture")}
+                    title={t("tab_creation_kits", "Creation Kits")}
+                    subtitle={t("nexus_ql_creation_kits_sub", "Guided visual kits & guardrails for building {mods}")}
+                    onClick={() => setMarketTab('CREATION_KITS')}
+                    iconColorClass="text-[var(--accent)]"
                   />
                 </div>
               </CommandScreenSidebar>
@@ -548,7 +617,7 @@ export function NexusHomeAndModsTabs({
             )}
             <div
               ref={modsVirtual.gridRef}
-              className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-6 mt-6"
+              className="sa-card-grid grid-flow-row-dense mt-6"
             >
               {loadingMods ? (
                 <EmptyState

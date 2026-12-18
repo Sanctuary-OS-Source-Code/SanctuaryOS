@@ -143,6 +143,8 @@ pub struct Conflict {
     pub analyzer_id: String,
     #[serde(default)]
     pub sample_resources: Vec<String>,
+    #[serde(default)]
+    pub overlap_ratio: f64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

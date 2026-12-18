@@ -690,28 +690,32 @@ export function useAppEdgeAndNetworkSync({
           String(m.status || "").toLowerCase() !== "unverified",
       );
       const allDbIds = [...new Set(cloudEligibleMods.map((m) => m.dbId).filter(Boolean))];
-      const queryPromises: Promise<void>[] = [];
-
+      const idBatches: any[][] = [];
       for (let i = 0; i < allDbIds.length; i += BATCH_SIZE) {
-        const batchIds = allDbIds.slice(i, i + BATCH_SIZE);
-        queryPromises.push(
-          Promise.resolve(
-            supabase
+        idBatches.push(allDbIds.slice(i, i + BATCH_SIZE));
+      }
+
+      if (idBatches.length > 0) {
+        let nextBatchIdx = 0;
+        const maxWorkers = Math.min(3, idBatches.length);
+        const workers = Array.from({ length: maxWorkers }, async () => {
+          while (nextBatchIdx < idBatches.length) {
+            const batchIds = idBatches[nextBatchIdx++];
+            const { data, error } = await supabase
               .from("mods")
               .select("id, name, status, compliance_tier, folder_structure, mod_versions(version_label, dna_hash, game_version, download_url)")
               .in("id", batchIds)
               .eq("compliance_tier", 0)
               .order("created_at", { referencedTable: "mod_versions", ascending: false })
-              .limit(1, { referencedTable: "mod_versions" })
-          ).then(({ data, error }) => {
-            if (error) { console.error(error); hasError = true; }
+              .limit(1, { referencedTable: "mod_versions" });
+            if (error) {
+              console.error(error);
+              hasError = true;
+            }
             if (data) cloudData.push(...data);
-          })
-        );
-      }
-
-      if (queryPromises.length > 0) {
-        await Promise.all(queryPromises);
+          }
+        });
+        await Promise.all(workers);
       }
 
       // --- DECENTRALIZED STATIC EDGE MANIFEST POLLING (V2 BATCHED) ---
@@ -871,8 +875,6 @@ export function useAppEdgeAndNetworkSync({
         console.warn("Network check encountered errors and returned no data. Aborting to prevent wiping cached updates.");
         return;
       }
-
-      let debugLog = "";
 
       if (edgeBindings.size > 0 && navigator.onLine && isDesktop() && currentVaultPath) {
         const bindingList = Array.from(edgeBindings.values());
@@ -1124,8 +1126,6 @@ export function useAppEdgeAndNetworkSync({
           const versionMismatch =
             hasBothVersions && cleanLocalVer !== cleanCloudVer;
 
-          debugLog += `Mod: ${primaryMod.name} | anyHashMatch: ${anyHashMatch} | cloudHash: ${latestData.dna_hash} | hashMismatch: ${hashMismatch} | isExactVersionMatch: ${isExactVersionMatch}\n`;
-
           const needsUpdate = !isExactVersionMatch && (hashMismatch || versionMismatch);
 
           if (needsUpdate) {
@@ -1141,21 +1141,42 @@ export function useAppEdgeAndNetworkSync({
         }
       });
 
-      try {
-        localStorage.setItem("network_updates_debug", debugLog);
-      } catch (e) { }
-
       if (networkCheckIdRef.current !== currentCheckId) {
         console.warn("checkNetworkUpdates superseded by a newer sweep. Aborting stale state update.");
         return;
       }
 
       setNetworkUpdates({ broken, obsolete, updated });
+      if (!hasError) {
+        try {
+          const activeWsKey = String(useStore.getState().activeWorkspaceId || "default").trim();
+          localStorage.setItem(`sanctuary_last_net_updates_sync_${activeWsKey}`, String(Date.now()));
+        } catch {}
+      }
 
       let bgLocalOvrMap: Record<string, any> = {};
       try {
         bgLocalOvrMap = JSON.parse(localStorage.getItem("sanctuary_local_overrides") || "{}") || {};
       } catch {}
+
+      const brokenHashSet = new Set<string>();
+      const brokenNameSet = new Set<string>();
+      for (const b of broken) {
+        if (b?.hash) brokenHashSet.add(b.hash);
+        if (b?.name) brokenNameSet.add(b.name);
+      }
+      const obsoleteHashSet = new Set<string>();
+      const obsoleteNameSet = new Set<string>();
+      for (const o of obsolete) {
+        if (o?.hash) obsoleteHashSet.add(o.hash);
+        if (o?.name) obsoleteNameSet.add(o.name);
+      }
+      const updatedByHash = new Map<string, any>();
+      const updatedByName = new Map<string, any>();
+      for (const u of updated) {
+        if (u?.hash) updatedByHash.set(u.hash, u);
+        if (u?.name) updatedByName.set(u.name, u);
+      }
 
       setModList((prevList: any[]) => {
         let changed = false;
@@ -1173,12 +1194,12 @@ export function useAppEdgeAndNetworkSync({
           const edgeStatus = String(edgeEntry?.status || "").toLowerCase().trim();
 
           if (!hasLocalStatusOvr) {
-            if (broken.some(b => (b.hash && b.hash === m.hash) || b.name === m.name)) {
+            if ((m.hash && brokenHashSet.has(m.hash)) || (m.name && brokenNameSet.has(m.name))) {
               if (newMod.status !== 'broken') {
                 newMod.status = 'broken';
                 needsUpdate = true;
               }
-            } else if (obsolete.some(b => (b.hash && b.hash === m.hash) || b.name === m.name)) {
+            } else if ((m.hash && obsoleteHashSet.has(m.hash)) || (m.name && obsoleteNameSet.has(m.name))) {
               if (newMod.status !== 'obsolete') {
                 newMod.status = 'obsolete';
                 needsUpdate = true;
@@ -1220,7 +1241,7 @@ export function useAppEdgeAndNetworkSync({
             }
           }
 
-          const update = updated.find(u => (u.hash && u.hash === m.hash) || u.name === m.name);
+          const update = (m.hash && updatedByHash.get(m.hash)) || (m.name && updatedByName.get(m.name));
           if (update) {
             if (!newMod.hasUpdate || newMod.newVersion !== update.newVersion) {
               newMod.hasUpdate = true;

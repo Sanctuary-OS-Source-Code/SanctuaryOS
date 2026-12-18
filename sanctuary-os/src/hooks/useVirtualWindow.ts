@@ -21,9 +21,9 @@ export interface VirtualWindowOptions {
 
 export interface VirtualWindowResult {
   /** Attach to the outer wrapper around `topPadding`, the list/grid container, and `bottomPadding`. */
-  containerRef: React.RefObject<HTMLDivElement | null>;
+  containerRef: ((node: HTMLDivElement | null) => void) & { current: HTMLDivElement | null };
   /** Attach to the inner CSS Grid or flex list element to auto-detect column count & row stride. */
-  gridRef: React.RefObject<HTMLDivElement | null>;
+  gridRef: ((node: HTMLDivElement | null) => void) & { current: HTMLDivElement | null };
   /** Inclusive start index into `items`. */
   startIndex: number;
   /** Exclusive end index into `items` (`items.slice(startIndex, endIndex)`). */
@@ -83,8 +83,30 @@ export function useVirtualWindow({
   pinnedIndex = null,
   scrollContainerRef,
 }: VirtualWindowOptions): VirtualWindowResult {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const gridRef = useRef<HTMLDivElement | null>(null);
+  const containerElRef = useRef<HTMLDivElement | null>(null);
+  const gridElRef = useRef<HTMLDivElement | null>(null);
+  const [containerNode, setContainerNode] = useState<HTMLDivElement | null>(null);
+  const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null);
+
+  const containerRef = useMemo(() => {
+    const fn = ((node: HTMLDivElement | null) => {
+      containerElRef.current = node;
+      fn.current = node;
+      setContainerNode((prev) => (prev === node ? prev : node));
+    }) as ((node: HTMLDivElement | null) => void) & { current: HTMLDivElement | null };
+    fn.current = containerElRef.current;
+    return fn;
+  }, []);
+
+  const gridRef = useMemo(() => {
+    const fn = ((node: HTMLDivElement | null) => {
+      gridElRef.current = node;
+      fn.current = node;
+      setGridNode((prev) => (prev === node ? prev : node));
+    }) as ((node: HTMLDivElement | null) => void) & { current: HTMLDivElement | null };
+    fn.current = gridElRef.current;
+    return fn;
+  }, []);
 
   const isVirtualized = count > threshold;
   const [resolvedColumns, setResolvedColumns] = useState<number>(() =>
@@ -92,10 +114,14 @@ export function useVirtualWindow({
   );
   const measuredRowHeightRef = useRef<{ cols: number; estimate: number; stride: number } | null>(null);
   const [calibratedStride, setCalibratedStride] = useState<number | null>(null);
-  const [windowRange, setWindowRange] = useState<{ startRow: number; endRow: number }>({
+  const minInitialRows = Math.max(6, overscan * 2 + 4);
+  const [windowRange, setWindowRange] = useState<{ startRow: number; endRow: number }>(() => ({
     startRow: 0,
-    endRow: Math.ceil(Math.min(count, threshold) / Math.max(1, explicitColumns || 1)),
-  });
+    endRow: Math.max(
+      minInitialRows,
+      Math.ceil(Math.min(Math.max(count, threshold), threshold) / Math.max(1, explicitColumns || 1))
+    ),
+  }));
 
   useEffect(() => {
     measuredRowHeightRef.current = null;
@@ -120,17 +146,17 @@ export function useVirtualWindow({
 
   const recompute = useCallback(() => {
     if (!isVirtualized) return;
-    const containerEl = containerRef.current;
+    const containerEl = containerElRef.current;
     if (!containerEl || typeof window === "undefined") return;
 
-    const cols = detectGridColumns(gridRef.current, explicitColumns);
+    const cols = detectGridColumns(gridElRef.current, explicitColumns);
     setResolvedColumns((prev) => (prev === cols ? prev : cols));
 
     const totalRows = Math.max(1, Math.ceil(count / cols));
 
     // Opportunistically calibrate row stride once per column-layout from rendered DOM rows
     // (supporting `display: contents` wrappers around cards via firstElementChild fallback).
-    const gridEl = gridRef.current;
+    const gridEl = gridElRef.current;
     if (
       gridEl &&
       gridEl.children.length >= cols &&
@@ -190,7 +216,7 @@ export function useVirtualWindow({
 
   useEffect(() => {
     if (!isVirtualized || typeof window === "undefined") return;
-    const containerEl = containerRef.current;
+    const containerEl = containerNode || containerElRef.current;
     if (!containerEl) return;
 
     const scrollTarget: HTMLElement | Window =
@@ -206,9 +232,16 @@ export function useVirtualWindow({
     };
 
     recompute();
+    const initialRaf = window.requestAnimationFrame(() => recompute());
+
+    const handleCardSizeChange = () => {
+      measuredRowHeightRef.current = null;
+      scheduleRecompute();
+    };
 
     scrollTarget.addEventListener("scroll", scheduleRecompute, { passive: true });
     window.addEventListener("resize", scheduleRecompute, { passive: true });
+    window.addEventListener("sanctuary_card_size_changed", handleCardSizeChange);
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -217,8 +250,9 @@ export function useVirtualWindow({
         scheduleRecompute();
       });
       ro.observe(containerEl);
-      if (gridRef.current && gridRef.current !== containerEl) {
-        ro.observe(gridRef.current);
+      const gEl = gridNode || gridElRef.current;
+      if (gEl && gEl !== containerEl) {
+        ro.observe(gEl);
       }
       if (scrollTarget !== window && scrollTarget instanceof HTMLElement) {
         ro.observe(scrollTarget);
@@ -226,12 +260,14 @@ export function useVirtualWindow({
     }
 
     return () => {
+      window.cancelAnimationFrame(initialRaf);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       scrollTarget.removeEventListener("scroll", scheduleRecompute);
       window.removeEventListener("resize", scheduleRecompute);
+      window.removeEventListener("sanctuary_card_size_changed", handleCardSizeChange);
       if (ro) ro.disconnect();
     };
-  }, [isVirtualized, recompute, scrollContainerRef]);
+  }, [containerNode, gridNode, isVirtualized, recompute, scrollContainerRef]);
 
   // Re-evaluate immediately when item count changes while virtualized
   useEffect(() => {
@@ -256,7 +292,10 @@ export function useVirtualWindow({
   const cols = Math.max(1, resolvedColumns);
   const totalRows = Math.max(1, Math.ceil(count / cols));
   let clampedStartRow = Math.min(windowRange.startRow, Math.max(0, totalRows - 1));
-  let clampedEndRow = Math.min(totalRows, Math.max(clampedStartRow + 1, windowRange.endRow));
+  let clampedEndRow = Math.min(
+    totalRows,
+    Math.max(clampedStartRow + minInitialRows, windowRange.endRow)
+  );
 
   if (typeof pinnedIndex === "number" && pinnedIndex >= 0 && pinnedIndex < count) {
     const pinnedRow = Math.floor(pinnedIndex / cols);

@@ -792,7 +792,7 @@ export function ArchitectRegistry({
 
   const renderList = () => (
     <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+      <div className="sa-card-grid">
         {visibleCloudMods.length === 0 ? (
           <EmptyState
             icon={searchTerm ? t("icon_search_off", "search_off") : t("icon_inventory_2", "inventory_2")}

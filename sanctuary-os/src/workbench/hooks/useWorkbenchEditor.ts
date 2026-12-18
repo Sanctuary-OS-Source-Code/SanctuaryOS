@@ -64,10 +64,14 @@ export function useWorkbenchEditor() {
             let diskContent = '';
             try {
                diskContent = await readTextFile(selectedFile.path);
-            } catch (e) {
-               if (unsaved[selectedFile.path] === undefined) {
-                  pushStatus(t("alert_error", "Error reading file"), "error");
-                  return;
+            } catch {
+               try {
+                  diskContent = await invoke<string>("read_config_file", { path: selectedFile.path });
+               } catch {
+                  if (unsaved[selectedFile.path] === undefined) {
+                     pushStatus(t("alert_error", "Error reading file"), "error");
+                     return;
+                  }
                }
             }
             savedRawTextRef.current = diskContent;
@@ -102,7 +106,12 @@ export function useWorkbenchEditor() {
             if (!matchesFile) return;
 
             try {
-               const diskContent = await readTextFile(selectedFile.path);
+               let diskContent = '';
+               try {
+                  diskContent = await readTextFile(selectedFile.path);
+               } catch {
+                  diskContent = await invoke<string>("read_config_file", { path: selectedFile.path });
+               }
                savedRawTextRef.current = diskContent;
                setSavedRawText(diskContent);
                const diskParsed = parseConfigContent(diskContent, selectedFile.name);

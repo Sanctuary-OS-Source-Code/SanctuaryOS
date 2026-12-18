@@ -218,7 +218,7 @@ export function StaticPollingGuideSidePanel({
       title: t("edge_guide_step2_title", "Set Your $0 Static Manifest URL"),
       desc: t(
         "edge_guide_step2_desc",
-        "Paste the raw URL where your .sanctuary.manifest.json (single {mod}) or catalog.json (all your {mods} in one file) will live—such as GitHub Raw, Cloudflare Pages, GitLab Raw, or your own website. Sanctuary OS embeds this URL directly into both .sanctuary.manifest.json and .sanctuary.override.json inside your release .zip."
+        "Paste the raw URL where your .sanctuary.manifest.json (single {mod}) or .sanctuary.catalog.json (all your {mods} in one file) will live—such as GitHub Raw, Cloudflare Pages, GitLab Raw, or your own website. Sanctuary OS embeds this URL directly into both .sanctuary.manifest.json and .sanctuary.override.json inside your release .zip."
       ),
       accentClass: "text-[var(--accent)] border-[color-mix(in_srgb,var(--accent)_35%,transparent)]",
     },
@@ -264,7 +264,7 @@ export function StaticPollingGuideSidePanel({
       ),
       desc: t(
         "edge_guide_autopush_desc",
-        "Want Sanctuary OS to push your updated .sanctuary.manifest.json or catalog.json directly from the Sandbox without opening a browser? Select an Auto-Push Provider in Rules & Upload! Your scoped token stays 100% local on your PC, and clicking Export & Auto-Push (.zip) automatically rolls old hashes into previous_hashes, updates your live .sanctuary.manifest.json or merges into catalog.json, stamps the live URL into your release .zip, and triggers update pings for all {Citizens}."
+        "Want Sanctuary OS to push your updated .sanctuary.manifest.json or .sanctuary.catalog.json directly from the Sandbox without opening a browser? Select an Auto-Push Provider in Rules & Upload! Your scoped token stays 100% local on your PC, and clicking Export & Auto-Push (.zip) automatically rolls old hashes into previous_hashes, updates your live .sanctuary.manifest.json or merges into .sanctuary.catalog.json, stamps the live URL into your release .zip, and triggers update pings for all {Citizens}."
       ),
     },
     {
@@ -273,7 +273,7 @@ export function StaticPollingGuideSidePanel({
       title: t("edge_guide_host_github_title", "Option A: GitHub Raw (Free, 2-Minute Setup)"),
       desc: t(
         "edge_guide_host_github_desc",
-        "1. Create a free public GitHub repository (e.g., my-mod-manifests). 2. Upload your exported .sanctuary.manifest.json (or a single catalog.json for all your {mods}). 3. Click the file on GitHub and click 'Raw' to copy the raw.githubusercontent.com URL. 4. Paste that URL into Static Polling Manifest URL before exporting your release .zip."
+        "1. Create a free public GitHub repository (e.g., my-mod-manifests). 2. Upload your exported .sanctuary.manifest.json (or a single .sanctuary.catalog.json for all your {mods}). 3. Click the file on GitHub and click 'Raw' to copy the raw.githubusercontent.com URL. 4. Paste that URL into Static Polling Manifest URL before exporting your release .zip."
       ),
     },
     {
@@ -293,11 +293,11 @@ export function StaticPollingGuideSidePanel({
       badge: t("studio_static_pill_lineage", "Auto Lineage Hashes"),
       title: t(
         "edge_guide_host_catalog_title",
-        "Option C: One Master catalog.json for Your Entire Catalog"
+        "Option C: One Master .sanctuary.catalog.json for Your Entire Catalog"
       ),
       desc: t(
         "edge_guide_host_catalog_desc",
-        "Instead of managing separate .sanctuary.manifest.json URLs for 20+ {mods}, you can point all of your {mods} to a single https://.../catalog.json URL containing an 'artifacts' array. Sanctuary OS automatically matches each installed {mod} inside catalog.json by artifact_id, name, current_hashes, or previous_hashes."
+        "Instead of managing separate .sanctuary.manifest.json URLs for 20+ {mods}, you can point all of your {mods} to a single https://.../.sanctuary.catalog.json URL containing an 'artifacts' array. Sanctuary OS automatically matches each installed {mod} inside .sanctuary.catalog.json by artifact_id, name, current_hashes, or previous_hashes."
       ),
     },
   ];
@@ -570,7 +570,7 @@ export function StaticPollingGuideSidePanel({
             </UniversalGroup>
 
             <UniversalGroup
-              title={t("edge_guide_tpl_catalog_title", "Multi-{Mod} Creator catalog.json Template")}
+              title={t("edge_guide_tpl_catalog_title", "Multi-{Mod} Creator .sanctuary.catalog.json Template")}
               icon={t("icon_library_books", "library_books")}
             >
               <div className="flex flex-col gap-3">
@@ -593,9 +593,9 @@ export function StaticPollingGuideSidePanel({
                     </span>
                     {copiedKey === "catalog"
                       ? t("copied", "Copied!")
-                      : t("edge_guide_btn_copy_catalog", "Copy catalog.json")}
+                      : t("edge_guide_btn_copy_catalog", "Copy .sanctuary.catalog.json")}
                     <HoverTooltip
-                      title={t("edge_guide_btn_copy_catalog", "Copy catalog.json")}
+                      title={t("edge_guide_btn_copy_catalog", "Copy .sanctuary.catalog.json")}
                     />
                   </button>
                 </div>

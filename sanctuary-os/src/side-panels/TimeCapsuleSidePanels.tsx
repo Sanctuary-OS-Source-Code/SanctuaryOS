@@ -1157,10 +1157,15 @@ export function TimeCapsuleSnapshotDossier({
             : activeView === "EXTRACT"
               ? `${currentSig?.version || normalizedBackup}`
               : isBaseline
-                ? t(
-                    "tc_delta_baseline_note",
-                    "Initial Baseline Snapshot (100% Newly Written)"
-                  )
+                ? isEngine
+                  ? t(
+                      "tc_delta_baseline_pointer_note",
+                      "Baseline Pointer Index (0 Extra Bytes Copied)"
+                    )
+                  : t(
+                      "tc_delta_baseline_world_note",
+                      "Initial Baseline World State Snapshot"
+                    )
                 : previousBackupName
                   ? (
                       t("tc_delta_compared_to", "Compared to {PREV}") ||
@@ -1217,9 +1222,13 @@ export function TimeCapsuleSnapshotDossier({
         {/* 2x2 Spacious StatBox Grid */}
         <div className="grid grid-cols-2 gap-3">
           <StatBox
-            icon={t("icon_hard_drive", "hard_drive")}
+            icon={isEngine ? t("icon_link", "link") : t("icon_hard_drive", "hard_drive")}
             iconColorClass="text-[var(--accent)]"
-            label={t("tc_stat_actually_backed_up", "Written to Disk")}
+            label={
+              isEngine
+                ? t("tc_stat_patch_delta_footprint", "Patch Delta Indexed")
+                : t("tc_stat_delta_footprint", "Delta Footprint")
+            }
             value={
               <span className="tabular-nums">
                 {formatStorageBytes(actualWrittenBytes)}
@@ -1229,7 +1238,7 @@ export function TimeCapsuleSnapshotDossier({
           <StatBox
             icon={t("icon_link", "link")}
             iconColorClass="text-[var(--success)]"
-            label={t("tc_stat_deduplicated", "Storage Saved")}
+            label={t("tc_stat_deduplicated", "Shared Pointer Space")}
             value={
               <span className="tabular-nums text-[var(--success)]">
                 {formatStorageBytes(savedBytes)} ({savedPct}%)
@@ -1239,7 +1248,7 @@ export function TimeCapsuleSnapshotDossier({
           <StatBox
             icon={t("icon_inventory_2", "inventory_2")}
             iconColorClass="text-[var(--accent)]"
-            label={t("logical_size", "Snapshot Size")}
+            label={t("logical_size", "Total Build Size")}
             value={
               <span className="tabular-nums">
                 {formatStorageBytes(logicalSize)}
@@ -1254,7 +1263,7 @@ export function TimeCapsuleSnapshotDossier({
               <span className="tabular-nums">
                 {visibleBackupFiles.length.toLocaleString()} (
                 {deltaStats.written.toLocaleString()}{" "}
-                {t("tc_badge_written", "Written")})
+                {t("tc_badge_delta_indexed", "Delta")})
               </span>
             }
           />
@@ -1273,8 +1282,8 @@ export function TimeCapsuleSnapshotDossier({
                   ).replace("{COUNT}", String(selectedPaths.size))
                 : isEngine
                   ? t(
-                      "tc_restore_engine_desc",
-                      "Roll back your game installation binaries and pack data to this Engine Core snapshot."
+                      "tc_swap_engine_pointers_desc",
+                      "Swap your live game folder pointers to this Engine Core build in seconds without redownloading any patch data."
                     )
                   : t(
                       "tc_restore_world_desc",
@@ -1386,11 +1395,16 @@ export function TimeCapsuleSnapshotDossier({
                   {onRestoreBackup && !isPostBackupSummary && (
                     <ActionButton
                       variant="accent"
-                      icon={t("icon_restore", "restore")}
-                      label={t(
-                        "tc_restore_full_title",
-                        "Restore Full Snapshot"
-                      )}
+                      icon={
+                        isEngine
+                          ? t("icon_swap_horiz", "swap_horiz")
+                          : t("icon_restore", "restore")
+                      }
+                      label={
+                        isEngine
+                          ? t("tc_btn_swap_pointers", "Swap Pointers")
+                          : t("tc_restore_full_title", "Restore Full Snapshot")
+                      }
                       onClick={() => setConfirmFullRestore(true)}
                     />
                   )}
@@ -1756,7 +1770,7 @@ export function TimeCapsuleSnapshotDossier({
                     "tc_delta_zero_changes_title",
                     "Zero Changed Files Since Previous Snapshot (100% Deduplicated)"
                   )
-                : t("no_files_found", "No editable {mods} located.")
+                : t("tc_no_matching_files", "No matching files in snapshot.")
             }
           />
         ) : (
@@ -1833,7 +1847,7 @@ export function TimeCapsuleSnapshotDossier({
         extractGroups.length === 0 ? (
           <EmptyState
             icon={t("icon_folder", "folder")}
-            title={t("no_files_found", "No editable {mods} located.")}
+            title={t("tc_no_matching_files", "No matching files in snapshot.")}
           />
         ) : (
           <div className="flex flex-col gap-4 w-full">
@@ -1973,7 +1987,7 @@ export function TimeCapsuleSnapshotDossier({
           title={
             diffCounts.changes === 0 && !searchQuery && !hasActiveFilters
               ? t("everything_identical", "Everything is identical")
-              : t("no_files_found", "No editable {mods} located.")
+              : t("tc_no_matching_files", "No matching files in snapshot.")
           }
         />
       ) : (
@@ -2066,6 +2080,8 @@ export function TimeCapsuleSidePanel({
   config,
   getBackupSignature,
   onRestoreBackup,
+  onRenameBackup,
+  onDeleteBackup,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -2073,15 +2089,25 @@ export function TimeCapsuleSidePanel({
   config: any;
   getBackupSignature?: (name: string) => any;
   onRestoreBackup?: (name: string, isEngine: boolean) => void;
+  onRenameBackup?: (oldName: string, nextName: string) => Promise<void> | void;
+  onDeleteBackup?: (name: string) => void;
 }) {
   const { t } = useLexicon();
   const [location, setLocation] = useState<string>("");
+  const [isRenamingInPanel, setIsRenamingInPanel] = useState(false);
+  const [panelRenameDraft, setPanelRenameDraft] = useState("");
+  const [confirmPanelDelete, setConfirmPanelDelete] = useState(false);
 
   const normalizedBackup = useMemo(
     () =>
       selectedBackup ? selectedBackup.replace(/^Secured:\s*/i, "").trim() : null,
     [selectedBackup]
   );
+
+  useEffect(() => {
+    setIsRenamingInPanel(false);
+    setConfirmPanelDelete(false);
+  }, [normalizedBackup, isOpen]);
 
   const isEngine = Boolean(normalizedBackup?.toLowerCase().includes("engine"));
   const sig = useMemo(() => {
@@ -2129,6 +2155,37 @@ export function TimeCapsuleSidePanel({
     }
   };
 
+  const handleCommitPanelRename = async () => {
+    if (!normalizedBackup || !onRenameBackup) {
+      setIsRenamingInPanel(false);
+      return;
+    }
+    const cleanedAlias = panelRenameDraft
+      .trim()
+      .replace(/--+/g, "-")
+      .replace(/[<>:"/\\|?*]+/g, "")
+      .replace(/\s+/g, "_");
+    if (!cleanedAlias) {
+      setIsRenamingInPanel(false);
+      return;
+    }
+    const archiveSuffixMatch = normalizedBackup.match(/(\.tar\.zst|\.tar|\.zst)$/i);
+    const archiveSuffix = archiveSuffixMatch ? archiveSuffixMatch[0] : "";
+    const baseWithoutExt = archiveSuffix
+      ? normalizedBackup.slice(0, -archiveSuffix.length)
+      : normalizedBackup;
+    let nextName = `${cleanedAlias}${archiveSuffix}`;
+    if (baseWithoutExt.includes("--")) {
+      const segments = baseWithoutExt.split("--");
+      const tail = segments.slice(1).join("--");
+      nextName = `${cleanedAlias}--${tail}${archiveSuffix}`;
+    }
+    setIsRenamingInPanel(false);
+    if (nextName !== normalizedBackup) {
+      await onRenameBackup(normalizedBackup, nextName);
+    }
+  };
+
   return (
     <SidePanel
       isOpen={isOpen}
@@ -2147,17 +2204,87 @@ export function TimeCapsuleSidePanel({
       headerActions={
         normalizedBackup ? (
           <PanelHeaderGroup>
+            {onRenameBackup && (
+              <PanelHeaderButton
+                icon={t("icon_edit", "edit")}
+                tooltip={t("edit", "Edit")}
+                variant={isRenamingInPanel ? "accent" : "default"}
+                onClick={() => {
+                  setConfirmPanelDelete(false);
+                  setPanelRenameDraft(isDefaultAlias ? "" : rawAlias);
+                  setIsRenamingInPanel((prev) => !prev);
+                }}
+              />
+            )}
             <PanelHeaderButton
               icon={t("icon_folder_open", "folder_open")}
               tooltip={t("tc_open_in_explorer", "Open in Explorer")}
               onClick={handleOpenFolder}
               disabled={!location}
             />
+            {onDeleteBackup && (
+              <PanelHeaderButton
+                icon={
+                  confirmPanelDelete
+                    ? t("icon_warning", "warning")
+                    : t("icon_delete", "delete")
+                }
+                tooltip={
+                  confirmPanelDelete
+                    ? t("confirm", "Confirm")
+                    : t("btn_delete", "{Delete}")
+                }
+                variant="danger"
+                onClick={() => {
+                  if (confirmPanelDelete) {
+                    setConfirmPanelDelete(false);
+                    onDeleteBackup(normalizedBackup);
+                  } else {
+                    setIsRenamingInPanel(false);
+                    setConfirmPanelDelete(true);
+                  }
+                }}
+              />
+            )}
           </PanelHeaderGroup>
         ) : undefined
       }
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+        {isRenamingInPanel && normalizedBackup && (
+          <div className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex items-center gap-2.5">
+            <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0">
+              {t("icon_edit", "edit")}
+            </span>
+            <input
+              type="text"
+              autoFocus
+              value={panelRenameDraft}
+              placeholder={sig?.version || title}
+              onChange={(e) => setPanelRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void handleCommitPanelRename();
+                } else if (e.key === "Escape") {
+                  setIsRenamingInPanel(false);
+                }
+              }}
+              className="flex-1 min-w-0 h-9 px-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] focus:border-[var(--accent)] text-xs font-bold text-[var(--text)] bg-transparent outline-none"
+            />
+            <ActionButton
+              variant="glass"
+              icon={t("icon_check", "check")}
+              label={t("save", "Save")}
+              onClick={() => void handleCommitPanelRename()}
+            />
+            <ActionButton
+              variant="glass"
+              icon={t("icon_close", "close")}
+              label={t("cancel", "Cancel")}
+              onClick={() => setIsRenamingInPanel(false)}
+            />
+          </div>
+        )}
         <TimeCapsuleSnapshotDossier
           selectedBackup={normalizedBackup}
           config={config}

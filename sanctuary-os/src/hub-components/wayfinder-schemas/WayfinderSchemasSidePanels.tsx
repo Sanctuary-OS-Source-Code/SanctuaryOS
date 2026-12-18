@@ -37,6 +37,7 @@ import WayfinderSupportSidePanel from "../../side-panels/WayfinderSupportSidePan
 import { WayfinderDonationSetupSidePanel } from "../../side-panels/WayfinderSidePanels";
 import { openSanctuaryCodex } from "../../side-panels/SanctuaryCodexSidePanel";
 import { SpokeDatabaseHealthCard } from "../../components/SpokeDatabaseHealthCard";
+import { PartnerOnboardingChecklistCard } from "../../components/PartnerOnboardingChecklist";
 
 export function WayfinderSchemasSidePanels({
   t,
@@ -162,7 +163,19 @@ export function WayfinderSchemasSidePanels({
   acknowledgingInfractionId = null,
   onRefreshInfractions,
   onAcknowledgeInfraction,
+  spokeOnboardingTicket = null,
+  spokeOnboardingGame = null,
+  onSpokeOnboardingUpdated,
 }: any) {
+  const [spokeSetupSubTab, setSpokeSetupSubTab] = useState<"setup" | "checklist">("setup");
+
+  useEffect(() => {
+    if (activeSpokePanel === "checklist") {
+      setSpokeSetupSubTab("checklist");
+    } else if (activeSpokePanel === "setup") {
+      setSpokeSetupSubTab("setup");
+    }
+  }, [activeSpokePanel]);
   const [infractionFilter, setInfractionFilter] = useState<"all" | "active" | "resolved">("all");
   const [selectedInfraction, setSelectedInfraction] =
     useState<SpokeComplianceInfraction | null>(null);
@@ -253,7 +266,7 @@ export function WayfinderSchemasSidePanels({
   return (
     <>
       <SidePanel
-        isOpen={activeSpokePanel === "setup"}
+        isOpen={activeSpokePanel === "setup" || activeSpokePanel === "checklist"}
         onClose={() => setActiveSpokePanel(null)}
         title={t("wf_card_spoke_setup_title", "Spoke Setup & Maintenance")}
         subtitle={activeWs?.name || activeWs?.schema_id || "SPOKE"}
@@ -310,6 +323,39 @@ export function WayfinderSchemasSidePanels({
               />
             </div>
           </SidePanelHeroCard>
+
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_router", "router")}
+              label={t("spoke_ctrl_tab_config_over", "Node & Handshake")}
+              number={t("wf_card_spoke_setup_short", "Setup & Health")}
+              isActive={spokeSetupSubTab === "setup"}
+              onClick={() => setSpokeSetupSubTab("setup")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_checklist", "checklist")}
+              label={t("spoke_app_tab_checklist_over", "5-Stage Roadmap")}
+              number={t("spoke_app_tab_checklist", "Onboarding Checklist")}
+              isActive={spokeSetupSubTab === "checklist"}
+              onClick={() => setSpokeSetupSubTab("checklist")}
+            />
+          </SidePanelFilterBar>
+
+          {spokeSetupSubTab === "checklist" ? (
+            <PartnerOnboardingChecklistCard
+              ticket={spokeOnboardingTicket}
+              linkedGame={spokeOnboardingGame || activeWs}
+              viewerRole="wayfinder"
+              onTicketUpdated={(updated) => {
+                onSpokeOnboardingUpdated?.(updated);
+              }}
+            />
+          ) : (
+            <>
 
           <SpokeDatabaseHealthCard
             gameId={String(activeWs?.game_id || activeWs?.id || activeWorkspaceId || "")}
@@ -616,6 +662,8 @@ export function WayfinderSchemasSidePanels({
               </ActionButton>
             </div>
           </UniversalGroup>
+            </>
+          )}
         </div>
       </SidePanel>
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { supabase } from "../supabase";
+import { listen } from "@tauri-apps/api/event";
 import {
   ViewHeader,
   HoverTabDrawer,
@@ -19,26 +19,17 @@ import { reconcileRulesWithManualMove } from "../hooks/playset/loadOrderCompiler
 import { useStore } from "../store";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
-import { parseConflictPairNames } from "../hooks/playset/conflictPrecomputer";
+import {
+  parseConflictPairNames,
+  precomputeBlueprintConflicts,
+  readPersistedBlueprintRadarSnapshot,
+} from "../hooks/playset/conflictPrecomputer";
 import { StatTileCarousel } from "../hub-components/SharedCommandScreenLayout";
 
 import { ScoutCommandAndConflictTabs } from "../components/scout/ScoutCommandAndConflictTabs";
 import { ScoutOverridesAndLoadOrderTabs } from "../components/scout/ScoutOverridesAndLoadOrderTabs";
 import { ScoutSidePanels } from "../components/scout/ScoutSidePanels";
 import { isDesktop } from "../utils/envUtils";
-const isCloneConflict = (modA: string, modB: string) => {
-    if (!modA || !modB) return false;
-    const clean = (s: string) => {
-        const file = s.split(/[\\/]/).pop() || s;
-        const extRegex = getExtensionRegex(useStore.getState().activeGameSchema);
-        const extMatch = file.match(extRegex);
-        const ext = extMatch ? extMatch[1].toLowerCase() : '';
-        const withoutExt = file.replace(extRegex, '');
-        const cleaned = withoutExt.toLowerCase().replace(/(_v\d+|_alt|_remake|remake|\.[a-zA-Z0-9]+)/g, '').replace(/[^a-z0-9]/g, '');
-        return cleaned + "_" + ext;
-    };
-    return clean(modA) === clean(modB);
-};
 
 export const ArtifactScout = () => {
     const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
@@ -57,10 +48,14 @@ export const ArtifactScout = () => {
         equipPlaySet,
     } = usePlaySetLogic();
     const [loading, setLoading] = useState(false);
+    const [scanProgress, setScanProgress] = useState<{
+        phase: string;
+        processed: number;
+        total: number;
+        currentFile: string;
+    }>({ phase: "discovering", processed: 0, total: 0, currentFile: "" });
     const [error, setError] = useState<string | null>(null);
-    const [hasScanned, setHasScanned] = useState(false);
     const [showUndoPanel, setShowUndoPanel] = useState(false);
-    const [stats, setStats] = useState({ packages: 0, totalClashes: 0 });
 
     const {
         playSets,
@@ -83,22 +78,41 @@ export const ArtifactScout = () => {
             showImages: s.showImages,
         }))
     );
-    const defaultScope = playSets && playSets.length > 0 ? (playSets[activePlaySetIndex]?.name || playSets[0].name) : "";
-    const [scanScope, setScanScope] = useState(defaultScope);
+    const activePlaySetName =
+        playSets && playSets.length > 0
+            ? playSets[activePlaySetIndex]?.name || playSets[0]?.name || ""
+            : "";
+    const [scanScope, setScanScope] = useState(activePlaySetName);
+    const prevActivePlaySetNameRef = useRef(activePlaySetName);
 
     useEffect(() => {
-        if (!scanScope && playSets && playSets.length > 0) {
-            setScanScope(playSets[activePlaySetIndex]?.name || playSets[0].name);
+        if (!playSets || playSets.length === 0) return;
+        const activeChanged = prevActivePlaySetNameRef.current !== activePlaySetName;
+        prevActivePlaySetNameRef.current = activePlaySetName;
+        if (!scanScope || activeChanged || !playSets.some((s: any) => s.name === scanScope)) {
+            if (activePlaySetName) {
+                setScanScope(activePlaySetName);
+            }
         }
-    }, [playSets, activePlaySetIndex, scanScope]);
+    }, [playSets, activePlaySetName, scanScope]);
 
     const ignoredPairs = useStore((state) => state.ignoredGlobal);
     const setIgnoredPairs = useStore((state) => state.setIgnoredGlobal);
 
-    const [fatalConflicts, setFatalConflicts] = useState<any[]>([]);
-    const [tuningConflicts, setTuningConflicts] = useState<any[]>([]);
-    const [cloneConflicts, setCloneConflicts] = useState<any[]>([]);
-    const [softConflicts, setSoftConflicts] = useState<any[]>([]);
+    const initialCachedSnapshot = useMemo(() => {
+        const initialBp = playSets?.find((s: any) => s.name === activePlaySetName) || playSets?.[0];
+        return readPersistedBlueprintRadarSnapshot(activePlaySetName, ignoredPairs, initialBp?.mods);
+    }, []);
+
+    const [hasScanned, setHasScanned] = useState<boolean>(() => initialCachedSnapshot.hasSnapshot);
+    const [stats, setStats] = useState<{ packages: number; totalClashes: number }>(() => ({
+        packages: initialCachedSnapshot.packages,
+        totalClashes: initialCachedSnapshot.totalClashes,
+    }));
+    const [fatalConflicts, setFatalConflicts] = useState<any[]>(() => initialCachedSnapshot.fatal);
+    const [tuningConflicts, setTuningConflicts] = useState<any[]>(() => initialCachedSnapshot.tuning);
+    const [cloneConflicts, setCloneConflicts] = useState<any[]>(() => initialCachedSnapshot.clone);
+    const [softConflicts, setSoftConflicts] = useState<any[]>(() => initialCachedSnapshot.soft);
 
     const [activeTab, setActiveTab] = useState<string>("COMMAND");
     const [loadOrderDiagnostics, setLoadOrderDiagnostics] = useState<any>(null);
@@ -617,160 +631,135 @@ export const ArtifactScout = () => {
     const [isBulkMode, setIsBulkMode] = useState(false);
     const [activeConflictRes, setActiveConflictRes] = useState<any>(null);
 
-    const hydrateCachedScope = (scopeName: string, currentIgnored: string[] = ignoredPairs): boolean => {
+    const hydrateCachedScope = (
+        scopeName: string,
+        currentIgnored: string[] = ignoredPairs
+    ): boolean => {
         if (!scopeName) return false;
-        try {
-            const raw = localStorage.getItem(`sanctuary_radar_cache_${scopeName}`);
-            if (!raw) return false;
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== "object" || parsed.schemaVersion !== 3) return false;
-            const rawFatal = Array.isArray(parsed.fatal) ? parsed.fatal : [];
-            const rawTuning = Array.isArray(parsed.tuning) ? parsed.tuning : [];
-            const rawClone = Array.isArray(parsed.clone) ? parsed.clone : [];
-            const rawSoft = Array.isArray(parsed.soft) ? parsed.soft : [];
+        const set = playSets.find((s: any) => s.name === scopeName);
+        const snap = readPersistedBlueprintRadarSnapshot(scopeName, currentIgnored, set?.mods);
+        if (!snap.hasSnapshot) return false;
 
-            const fatal = rawFatal.filter((c: any) => !currentIgnored.includes(c.mod_pair));
-            const tuning = rawTuning.filter((c: any) => !currentIgnored.includes(c.mod_pair));
-            const clone = rawClone.filter((c: any) => !currentIgnored.includes(c.mod_pair));
-            const soft = rawSoft.filter((c: any) => !currentIgnored.includes(c.mod_pair));
-            const actionableClashes = fatal.length + tuning.length + clone.length;
-
-            setFatalConflicts(fatal);
-            setTuningConflicts(tuning);
-            setCloneConflicts(clone);
-            setSoftConflicts(soft);
-            setStats({ packages: parsed.packages || 0, totalClashes: actionableClashes });
-            setHasScanned(true);
-            setLoading(false);
-            setError(null);
-            return true;
-        } catch {
-            return false;
-        }
+        setFatalConflicts(snap.fatal);
+        setTuningConflicts(snap.tuning);
+        setCloneConflicts(snap.clone);
+        setSoftConflicts(snap.soft);
+        setStats({ packages: snap.packages, totalClashes: snap.totalClashes });
+        setHasScanned(true);
+        setError(null);
+        return snap.hasSnapshot;
     };
 
-    const runRadar = async (targetScope?: string | any, opts?: { switchTab?: boolean }) => {
-        const resolvedTarget = typeof targetScope === "string" ? targetScope : undefined;
-        const shouldSwitchTab = opts?.switchTab !== false;
-        setIsSidePanelOpen(false);
-        setLoading(true);
-        setError(null);
-        setSelectedForVault([]);
-        setResolvingScript(null);
-        setConfirmMassVault(false);
-        try {
-            const config: any = await invoke("get_saved_coordinates");
-            const storeState = useStore.getState();
-            let targetPath =
-                storeState.modsPath ||
-                config.mods_path ||
-                config.live_path ||
-                config.vault_path ||
-                "";
-            let targetFiles: string[] | null = null;
+    useEffect(() => {
+        if (!isDesktop()) return;
+        let unlistenFn: (() => void) | null = null;
+        let pendingPayload: any = null;
+        let rafHandle = 0;
+        let lastFlushTs = 0;
 
-            const scopeToUse = resolvedTarget || scanScope || (playSets.length > 0 ? playSets[0].name : "");
-            const set = playSets.find((s: any) => s.name === scopeToUse);
-            if (set) {
-                targetFiles = set.mods.map((m: any) => typeof m === 'string' ? m : (m.name || m.path || '')).filter(Boolean);
-            }
-
-            const report = await invoke<any>("run_conflict_radar", {
-                modsPath: targetPath,
-                targetFiles,
-                hiddenOverrides: set?.hiddenFiles || null,
-                gameSchema: activeGameSchema,
+        const flushProgress = () => {
+            rafHandle = 0;
+            if (!pendingPayload) return;
+            const p = pendingPayload;
+            pendingPayload = null;
+            lastFlushTs = performance.now();
+            setScanProgress({
+                phase: String(p.phase || "analyzing"),
+                processed: Number(p.processed || 0),
+                total: Number(p.total || 0),
+                currentFile: String(p.current_file || ""),
             });
+        };
 
-            const rawFatal: any[] = [];
-            const rawTuning: any[] = [];
-            const rawClone: any[] = [];
-            const rawSoft: any[] = [];
-
-            report.conflicts.forEach((c: any) => {
-                const [modA, modBRaw] = parseConflictPairNames(c);
-                const modB = modBRaw || t("unknown_overlap", "Unknown Overlap");
-                const enrichedConflict = { ...c, modA, modB };
-
-                if (isCloneConflict(modA, modB)) { rawClone.push(enrichedConflict); }
-                else if (c.severity_rank == 4) { rawFatal.push(enrichedConflict); }
-                else if (c.severity_rank == 3) { rawTuning.push(enrichedConflict); }
-                else { rawSoft.push(enrichedConflict); }
-            });
-
-            if (report.installed_mods) {
-                const { data: hitList, error: dbError } = await supabase.from('logical_conflicts').select(`
-          *,
-          mod_a_rel:mods!logical_conflicts_mod_a_id_fkey(name),
-          mod_b_rel:mods!logical_conflicts_mod_b_id_fkey(name)
-        `);
-                if (hitList && !dbError) {
-                    hitList.forEach((hit: any) => {
-                        const modAName = hit.mod_a_rel?.name || hit.mod_a;
-                        const modBName = hit.mod_b_rel?.name || hit.mod_b;
-
-                        if (!modAName || !modBName) return;
-
-                        const actualA = report.installed_mods.find((m: string) => m && m.toLowerCase().includes(modAName.toLowerCase()));
-                        const actualB = report.installed_mods.find((m: string) => m && m.toLowerCase().includes(modBName.toLowerCase()));
-
-                        if (actualA && actualB) {
-                            const ghostPair = `${actualA} 👻 ${actualB}`;
-                            const ghostConflict = { mod_pair: ghostPair, modA: actualA, modB: actualB, is_ghost: true, resolution_note: hit.resolution_note, severity_rank: hit.severity_rank };
-                            if (Number(hit.severity_rank) === 4) rawFatal.push(ghostConflict);
-                            else if (Number(hit.severity_rank) === 3) rawTuning.push(ghostConflict);
-                        }
-                    });
+        listen<any>("radar-scan-progress", (event) => {
+            const p = event?.payload;
+            if (!p) return;
+            pendingPayload = p;
+            const now = performance.now();
+            if (p.phase === "complete" || p.phase === "correlating" || now - lastFlushTs >= 90) {
+                if (rafHandle === 0) {
+                    rafHandle = window.requestAnimationFrame(flushProgress);
                 }
             }
+        })
+            .then((fn) => {
+                unlistenFn = fn;
+            })
+            .catch(() => {});
+        return () => {
+            if (rafHandle) window.cancelAnimationFrame(rafHandle);
+            if (unlistenFn) unlistenFn();
+        };
+    }, []);
 
-            const fatal = rawFatal.filter((c: any) => !ignoredPairs.includes(c.mod_pair));
-            const tuning = rawTuning.filter((c: any) => !ignoredPairs.includes(c.mod_pair));
-            const clone = rawClone.filter((c: any) => !ignoredPairs.includes(c.mod_pair));
-            const soft = rawSoft.filter((c: any) => !ignoredPairs.includes(c.mod_pair));
-            const actionableClashes = fatal.length + tuning.length + clone.length;
+    const runRadar = async (
+        targetScope?: string | any,
+        opts?: { switchTab?: boolean; silentRevalidate?: boolean }
+    ) => {
+        const resolvedTarget = typeof targetScope === "string" ? targetScope : undefined;
+        const shouldSwitchTab = opts?.switchTab !== false;
+        const silentRevalidate = Boolean(opts?.silentRevalidate);
+        if (!silentRevalidate) {
+            setIsSidePanelOpen(false);
+            setLoading(true);
+            setScanProgress({ phase: "discovering", processed: 0, total: 0, currentFile: "" });
+            setSelectedForVault([]);
+            setResolvingScript(null);
+            setConfirmMassVault(false);
+        }
+        setError(null);
+        try {
+            const scopeToUse = resolvedTarget || scanScope || (playSets.length > 0 ? playSets[0].name : "");
+            const set = playSets.find((s: any) => s.name === scopeToUse);
 
-            if (scopeToUse) {
-                try {
-                    const cachePayload = {
-                        schemaVersion: 3,
-                        fatal: rawFatal,
-                        tuning: rawTuning,
-                        clone: rawClone,
-                        soft: rawSoft,
-                        packages: report.total_packages,
-                        totalClashes: rawFatal.length + rawTuning.length + rawClone.length,
-                        timestamp: Date.now(),
-                    };
-                    localStorage.setItem(`sanctuary_radar_cache_${scopeToUse}`, JSON.stringify(cachePayload));
-                    localStorage.setItem(`radar_stats_${scopeToUse}`, JSON.stringify({ fatal: fatal.length, tuning: tuning.length, clone: clone.length, soft: soft.length }));
-                    window.dispatchEvent(new CustomEvent("sanctuary-radar-cache-updated", { detail: { scope: scopeToUse, payload: cachePayload } }));
-                } catch {}
+            // Shares the exact in-flight scan promise if CommandCenter / Blueprints already started scanning this scope!
+            const payload = await precomputeBlueprintConflicts(scopeToUse, set?.mods);
+            if (payload) {
+                const fatal = (payload.fatal || []).filter((c: any) => !ignoredPairs.includes(c.mod_pair));
+                const tuning = (payload.tuning || []).filter((c: any) => !ignoredPairs.includes(c.mod_pair));
+                const clone = (payload.clone || []).filter((c: any) => !ignoredPairs.includes(c.mod_pair));
+                const soft = (payload.soft || []).filter((c: any) => !ignoredPairs.includes(c.mod_pair));
+                const actionableClashes = fatal.length + tuning.length + clone.length;
+
+                setStats({ packages: payload.packages || 0, totalClashes: actionableClashes });
+                setFatalConflicts(fatal);
+                setTuningConflicts(tuning);
+                setCloneConflicts(clone);
+                setSoftConflicts(soft);
             }
-
-            setStats({ packages: report.total_packages, totalClashes: actionableClashes });
-            setFatalConflicts(fatal);
-            setTuningConflicts(tuning);
-            setCloneConflicts(clone);
-            setSoftConflicts(soft);
-
         } catch (err) {
-            setError(String(err));
+            if (!silentRevalidate) {
+                setError(String(err));
+            }
         }
         setHasScanned(true);
-        setLoading(false);
-        if (shouldSwitchTab) {
-            setActiveTab("CONFLICTS");
+        if (!silentRevalidate) {
+            setLoading(false);
+            if (shouldSwitchTab) {
+                setActiveTab("CONFLICTS");
+            }
         }
     };
 
     useEffect(() => {
         if (!scanScope) return;
-        const hydrated = hydrateCachedScope(scanScope, ignoredPairs);
-        if (!hydrated) {
-            runRadar(scanScope, { switchTab: false });
+        const set = playSets.find((s: any) => s.name === scanScope);
+        const snap = readPersistedBlueprintRadarSnapshot(scanScope, ignoredPairs, set?.mods);
+        if (snap.hasSnapshot) {
+            setFatalConflicts(snap.fatal);
+            setTuningConflicts(snap.tuning);
+            setCloneConflicts(snap.clone);
+            setSoftConflicts(snap.soft);
+            setStats({ packages: snap.packages, totalClashes: snap.totalClashes });
+            setHasScanned(true);
+            setError(null);
+            if (!snap.isFresh) {
+                void runRadar(scanScope, { switchTab: false, silentRevalidate: true });
+            }
+        } else {
+            void runRadar(scanScope, { switchTab: false });
         }
-    }, [scanScope, ignoredPairs]);
+    }, [scanScope, ignoredPairs, activeBlueprintObj?.mods?.length]);
 
     useEffect(() => {
         const handleCacheUpdated = (e: any) => {
@@ -784,14 +773,26 @@ export const ArtifactScout = () => {
     }, [scanScope, ignoredPairs]);
 
     const ignoreConflict = (modPair: string) => {
-        const updated = [...ignoredPairs, modPair];
+        const updated = Array.from(new Set([...ignoredPairs, modPair]));
         setIgnoredPairs(updated);
         localStorage.setItem("sanctuary_ignored_conflicts", JSON.stringify(updated));
-        setFatalConflicts((prev) => prev.filter((c) => c.mod_pair !== modPair));
-        setTuningConflicts((prev) => prev.filter((c) => c.mod_pair !== modPair));
-        setCloneConflicts((prev) => prev.filter((c) => c.mod_pair !== modPair));
-        setSoftConflicts((prev) => prev.filter((c) => c.mod_pair !== modPair));
-        setStats((prev) => ({ ...prev, totalClashes: prev.totalClashes - 1 }));
+        const nextFatal = fatalConflicts.filter((c) => c.mod_pair !== modPair);
+        const nextTuning = tuningConflicts.filter((c) => c.mod_pair !== modPair);
+        const nextClone = cloneConflicts.filter((c) => c.mod_pair !== modPair);
+        const nextSoft = softConflicts.filter((c) => c.mod_pair !== modPair);
+        setFatalConflicts(nextFatal);
+        setTuningConflicts(nextTuning);
+        setCloneConflicts(nextClone);
+        setSoftConflicts(nextSoft);
+        setStats((prev) => ({
+            ...prev,
+            totalClashes: nextFatal.length + nextTuning.length + nextClone.length,
+        }));
+        window.dispatchEvent(
+            new CustomEvent("sanctuary-radar-cache-updated", {
+                detail: { scope: scanScope },
+            })
+        );
     };
 
     const unignoreConflict = async (modPair: string) => {
@@ -802,6 +803,11 @@ export const ArtifactScout = () => {
         } else {
             localStorage.setItem("sanctuary_ignored_conflicts", JSON.stringify(updated));
         }
+        window.dispatchEvent(
+            new CustomEvent("sanctuary-radar-cache-updated", {
+                detail: { scope: scanScope },
+            })
+        );
     };
 
     const toggleTarget = (selectedMod: string, otherMod: string) => {
@@ -828,11 +834,12 @@ export const ArtifactScout = () => {
                 const updatedSets = [...playSets];
                 const currentSet = updatedSets[playSetIndex];
 
-                currentSet.mods = currentSet.mods.filter((m: string) => {
-                    const cleanM = m.replace(getExtensionRegex(activeGameSchema), "");
+                currentSet.mods = (currentSet.mods || []).filter((m: any) => {
+                    const rawM = typeof m === "string" ? m : String(m?.name || m?.path || "");
+                    const leafM = (rawM.split(/[\\/]/).pop() || rawM).toLowerCase();
                     return !selectedForVault.some((target: string) => {
-                        const cleanTarget = target.replace(getExtensionRegex(activeGameSchema), "");
-                        return cleanM === cleanTarget || cleanM.endsWith(`/${cleanTarget}`) || cleanM.endsWith(`\\${cleanTarget}`);
+                        const leafT = (String(target || "").split(/[\\/]/).pop() || target).toLowerCase();
+                        return rawM.toLowerCase() === String(target || "").toLowerCase() || (leafT && leafM === leafT);
                     });
                 });
 
@@ -845,30 +852,220 @@ export const ArtifactScout = () => {
         } catch (err) { useStore.getState().pushStatus(`Mass Yeet Error: ${err}`); setLoading(false); }
     };
 
-    const vaultSingleScript = async (modName: string) => {
-        try {
-            if (activeConflictRes || modName) {
-                const playSetIndex = playSets.findIndex((p: any) => p.name.toLowerCase() === scanScope.toLowerCase());
-                if (playSetIndex !== -1) {
-                    const updatedSets = [...playSets];
-                    const currentSet = updatedSets[playSetIndex];
-                    const cleanMod = modName.replace(getExtensionRegex(activeGameSchema), "");
-                    currentSet.mods = currentSet.mods.filter((m: string) => {
-                        const cleanM = m.replace(getExtensionRegex(activeGameSchema), "");
-                        return cleanM !== cleanMod && !cleanM.endsWith(`/${cleanMod}`) && !cleanM.endsWith(`\\${cleanMod}`);
-                    });
-                    setPlaySets(updatedSets);
+    const batchVaultMods = async (rawTargets: string[]) => {
+        const targets = Array.from(
+            new Set((rawTargets || []).map((m) => String(m || "").trim()).filter(Boolean))
+        );
+        if (targets.length === 0) return;
 
+        try {
+            const normTargetSet = new Set(
+                targets.map((m) => m.replace(/\\/g, "/").toLowerCase())
+            );
+            const stripTierNorm = (p: string) =>
+                stripPriorityPrefix(p).replace(/\\/g, "/").toLowerCase();
+            const strippedTargetSet = new Set(targets.map(stripTierNorm));
+
+            const playSetIndex = playSets.findIndex(
+                (p: any) => p.name.toLowerCase() === scanScope.toLowerCase()
+            );
+            if (playSetIndex !== -1) {
+                const updatedSets = [...playSets];
+                const currentSet = { ...updatedSets[playSetIndex] };
+                const currentMods: any[] = Array.isArray(currentSet.mods) ? currentSet.mods : [];
+
+                // Check which targets match by exact relative path so sibling duplicate copies in other folders are NEVER removed!
+                const matchedExactTargets = new Set<string>();
+                for (const m of currentMods) {
+                    const rawM = typeof m === "string" ? m : String(m?.name || m?.path || "");
+                    const normM = rawM.replace(/\\/g, "/").toLowerCase();
+                    const strippedM = stripTierNorm(rawM);
+                    if (normTargetSet.has(normM)) matchedExactTargets.add(normM);
+                    if (strippedTargetSet.has(strippedM)) matchedExactTargets.add(strippedM);
                 }
 
-                setFatalConflicts((prev) => prev.filter((c) => c.modA !== modName && c.modB !== modName));
-                setTuningConflicts((prev) => prev.filter((c) => c.modA !== modName && c.modB !== modName));
-                setCloneConflicts((prev) => prev.filter((c) => c.modA !== modName && c.modB !== modName));
-                setSoftConflicts((prev) => prev.filter((c) => c.modA !== modName && c.modB !== modName));
-                setStats((prev: any) => ({ ...prev, totalClashes: Math.max(0, prev.totalClashes - 1) }));
-                setActiveConflictRes(null);
+                const fallbackLeafTargets = new Set<string>();
+                for (const tMod of targets) {
+                    const normT = tMod.replace(/\\/g, "/").toLowerCase();
+                    const strippedT = stripTierNorm(tMod);
+                    if (!matchedExactTargets.has(normT) && !matchedExactTargets.has(strippedT)) {
+                        const leaf = (strippedT.split("/").pop() || strippedT).trim();
+                        if (leaf) fallbackLeafTargets.add(leaf);
+                    }
+                }
+
+                currentSet.mods = currentMods.filter((m: any) => {
+                    const rawM = typeof m === "string" ? m : String(m?.name || m?.path || "");
+                    const normM = rawM.replace(/\\/g, "/").toLowerCase();
+                    const strippedM = stripTierNorm(rawM);
+                    if (normTargetSet.has(normM) || strippedTargetSet.has(strippedM)) {
+                        return false;
+                    }
+                    if (fallbackLeafTargets.size > 0 && !strippedM.includes("/")) {
+                        const leafM = strippedM.split("/").pop() || strippedM;
+                        if (fallbackLeafTargets.has(leafM)) return false;
+                    }
+                    return true;
+                });
+
+                updatedSets[playSetIndex] = currentSet;
+                setPlaySets(updatedSets);
+                if (playSetIndex === activePlaySetIndex && typeof equipPlaySet === "function") {
+                    equipPlaySet(currentSet.name);
+                }
             }
-        } catch (err) { useStore.getState().pushStatus(`Error: ${err}`); }
+
+            const matchesRemoved = (candidate: string) => {
+                const normC = String(candidate || "").replace(/\\/g, "/").toLowerCase();
+                return normTargetSet.has(normC) || strippedTargetSet.has(stripTierNorm(candidate));
+            };
+
+            try {
+                const cachedRaw = localStorage.getItem(`sanctuary_radar_cache_${scanScope}`);
+                if (cachedRaw) {
+                    const parsed = JSON.parse(cachedRaw);
+                    const pruneList = (arr: any[]) =>
+                        Array.isArray(arr)
+                            ? arr.filter(
+                                  (c) => !matchesRemoved(c.modA) && !matchesRemoved(c.modB)
+                              )
+                            : [];
+                    const nextPayload = {
+                        ...parsed,
+                        fatal: pruneList(parsed.fatal),
+                        tuning: pruneList(parsed.tuning),
+                        clone: pruneList(parsed.clone),
+                        soft: pruneList(parsed.soft),
+                    };
+                    nextPayload.totalClashes =
+                        nextPayload.fatal.length +
+                        nextPayload.tuning.length +
+                        nextPayload.clone.length;
+                    localStorage.setItem(
+                        `sanctuary_radar_cache_${scanScope}`,
+                        JSON.stringify(nextPayload)
+                    );
+                    window.dispatchEvent(
+                        new CustomEvent("sanctuary-radar-cache-updated", {
+                            detail: { scope: scanScope, payload: nextPayload },
+                        })
+                    );
+                }
+            } catch {}
+
+            const nextFatal = fatalConflicts.filter(
+                (c) => !matchesRemoved(c.modA) && !matchesRemoved(c.modB)
+            );
+            const nextTuning = tuningConflicts.filter(
+                (c) => !matchesRemoved(c.modA) && !matchesRemoved(c.modB)
+            );
+            const nextClone = cloneConflicts.filter(
+                (c) => !matchesRemoved(c.modA) && !matchesRemoved(c.modB)
+            );
+            const nextSoft = softConflicts.filter(
+                (c) => !matchesRemoved(c.modA) && !matchesRemoved(c.modB)
+            );
+            setFatalConflicts(nextFatal);
+            setTuningConflicts(nextTuning);
+            setCloneConflicts(nextClone);
+            setSoftConflicts(nextSoft);
+            setStats((prev: any) => ({
+                ...prev,
+                totalClashes: nextFatal.length + nextTuning.length + nextClone.length,
+            }));
+            setActiveConflictRes(null);
+            useStore.getState().pushStatus(
+                t(
+                    "radar_batch_standby_toast",
+                    "Moved {0} conflicting {mods} to {Vault} standby."
+                ).replace("{0}", String(targets.length)),
+                "success"
+            );
+        } catch (err) {
+            useStore.getState().pushStatus(`Error: ${err}`);
+        }
+    };
+
+    const vaultSingleScript = async (modName: string) => {
+        if (!modName) return;
+        await batchVaultMods([modName]);
+    };
+
+    const batchIgnoreConflicts = (modPairs: string[]) => {
+        const toAdd = (modPairs || []).filter(Boolean);
+        if (toAdd.length === 0) return;
+        const addSet = new Set(toAdd);
+        const updated = Array.from(new Set([...ignoredPairs, ...toAdd]));
+        setIgnoredPairs(updated);
+        localStorage.setItem("sanctuary_ignored_conflicts", JSON.stringify(updated));
+
+        const nextFatal = fatalConflicts.filter((c) => !addSet.has(c.mod_pair));
+        const nextTuning = tuningConflicts.filter((c) => !addSet.has(c.mod_pair));
+        const nextClone = cloneConflicts.filter((c) => !addSet.has(c.mod_pair));
+        const nextSoft = softConflicts.filter((c) => !addSet.has(c.mod_pair));
+        setFatalConflicts(nextFatal);
+        setTuningConflicts(nextTuning);
+        setCloneConflicts(nextClone);
+        setSoftConflicts(nextSoft);
+        setStats((prev) => ({
+            ...prev,
+            totalClashes: nextFatal.length + nextTuning.length + nextClone.length,
+        }));
+        window.dispatchEvent(
+            new CustomEvent("sanctuary-radar-cache-updated", {
+                detail: { scope: scanScope },
+            })
+        );
+    };
+
+    const batchApplyOverrides = (
+        entries: Array<{ winnerName: string; loserName: string; modPair: string }>
+    ) => {
+        if (!entries || entries.length === 0) return;
+        try {
+            const pairSet = new Set<string>();
+            for (const entry of entries) {
+                if (!entry.winnerName || !entry.modPair) continue;
+                applyConflictOverride(
+                    entry.winnerName,
+                    entry.modPair,
+                    scanScope,
+                    undefined,
+                    entry.loserName
+                );
+                pairSet.add(entry.modPair);
+            }
+            if (pairSet.size === 0) return;
+
+            const updatedIgnored = Array.from(new Set([...ignoredPairs, ...Array.from(pairSet)]));
+            setIgnoredPairs(updatedIgnored);
+            localStorage.setItem("sanctuary_ignored_conflicts", JSON.stringify(updatedIgnored));
+
+            const nextTuning = tuningConflicts.filter((c) => !pairSet.has(c.mod_pair));
+            const nextSoft = softConflicts.filter((c) => !pairSet.has(c.mod_pair));
+            setTuningConflicts(nextTuning);
+            setSoftConflicts(nextSoft);
+            setStats((prev: any) => ({
+                ...prev,
+                totalClashes:
+                    fatalConflicts.length + nextTuning.length + cloneConflicts.length,
+            }));
+            setActiveConflictRes(null);
+            window.dispatchEvent(
+                new CustomEvent("sanctuary-radar-cache-updated", {
+                    detail: { scope: scanScope },
+                })
+            );
+            useStore.getState().pushStatus(
+                t(
+                    "radar_batch_overrides_toast",
+                    "Applied Load Order priority rules across {0} overlaps."
+                ).replace("{0}", String(pairSet.size)),
+                "success"
+            );
+        } catch (err) {
+            useStore.getState().pushStatus(`Error: ${err}`);
+        }
     };
 
     const applyOverride = async (winnerName: string, modPair: string, targetTierFolder?: string, loserName?: string) => {
@@ -877,12 +1074,24 @@ export const ArtifactScout = () => {
                 applyConflictOverride(winnerName, modPair, scanScope, targetTierFolder, loserName);
             }
 
-            const updatedIgnored = [...ignoredPairs, modPair];
+            const updatedIgnored = Array.from(new Set([...ignoredPairs, modPair]));
             setIgnoredPairs(updatedIgnored);
+            localStorage.setItem("sanctuary_ignored_conflicts", JSON.stringify(updatedIgnored));
 
-            setTuningConflicts((prev: any[]) => prev.filter((c: any) => c.mod_pair !== modPair));
-            setStats((prev: any) => ({ ...prev, totalClashes: Math.max(0, prev.totalClashes - 1) }));
+            const nextTuning = tuningConflicts.filter((c: any) => c.mod_pair !== modPair);
+            const nextSoft = softConflicts.filter((c: any) => c.mod_pair !== modPair);
+            setTuningConflicts(nextTuning);
+            setSoftConflicts(nextSoft);
+            setStats((prev: any) => ({
+                ...prev,
+                totalClashes: fatalConflicts.length + nextTuning.length + cloneConflicts.length,
+            }));
             setActiveConflictRes(null);
+            window.dispatchEvent(
+                new CustomEvent("sanctuary-radar-cache-updated", {
+                    detail: { scope: scanScope },
+                })
+            );
         } catch (err) { useStore.getState().pushStatus(`Error: ${err}`); }
     };
 
@@ -1242,10 +1451,6 @@ export const ArtifactScout = () => {
             });
     }, [compiledOrder.items, compiledOrder.priorityTiers, modOverlapMap, loadOrderSearch, activeGameSchema, t]);
 
-    const fatalVirtual = useVirtualWindow({ count: filteredFatal.length, estimateSize: 280, gap: 24, threshold: 60 });
-    const tuningVirtual = useVirtualWindow({ count: filteredTuning.length, estimateSize: 280, gap: 24, threshold: 60 });
-    const cloneVirtual = useVirtualWindow({ count: filteredClone.length, estimateSize: 280, gap: 24, threshold: 60 });
-    const softVirtual = useVirtualWindow({ count: filteredSoft.length, estimateSize: 280, gap: 24, threshold: 60 });
     const queueVirtual = useVirtualWindow({ count: filteredQueue.length, estimateSize: 280, gap: 24, threshold: 60 });
 
     return (
@@ -1299,11 +1504,11 @@ export const ArtifactScout = () => {
                                         <div className="grid grid-cols-1 gap-1">
                                             {[
                                                 { id: null, label: `${t("all", "All")} (${compiledOrder.cycles.length + fatalConflicts.length + tuningConflicts.length + cloneConflicts.length + softConflicts.length})` },
-                                                { id: 5, label: `${t("tier5_short", "Severity 5 • Loops")} (${compiledOrder.cycles.length})` },
-                                                { id: 4, label: `${t("total_severity_4", "Severity 4 • Fatal")} (${fatalConflicts.length})` },
-                                                { id: 3, label: `${t("total_severity_3", "Severity 3 • Tuning")} (${tuningConflicts.length})` },
-                                                { id: 2, label: `${t("total_clones", "Severity 2 • Clones")} (${cloneConflicts.length})` },
-                                                { id: 1, label: `${t("total_soft", "Severity 1 • Visual")} (${softConflicts.length})` },
+                                                { id: 5, label: `${t("conflict_kind_cycle", "Load Rule Loop")} (${compiledOrder.cycles.length})` },
+                                                { id: 4, label: `${t("radar_lane_incompatible", "Incompatible {Mods}")} (${fatalConflicts.length})` },
+                                                { id: 3, label: `${t("radar_lane_load_overlaps", "Load Order Overlaps")} (${tuningConflicts.length})` },
+                                                { id: 2, label: `${t("radar_lane_duplicates", "Duplicate & Extra Copies")} (${cloneConflicts.length})` },
+                                                { id: 1, label: `${t("radar_lane_minor_safe", "Minor Shared Resources")} (${softConflicts.length})` },
                                             ].map((opt) => {
                                                 const active = activeConflictSeverity === opt.id;
                                                 return (
@@ -1531,10 +1736,10 @@ export const ArtifactScout = () => {
                             label={t("conflicts", "Conflicts")}
                             activeTab={activeTab}
                             setTab={setActiveTab}
-                            badge={(fatalConflicts.length + tuningConflicts.length) > 0 ? (fatalConflicts.length + tuningConflicts.length) : null}
-                            activeColorClass={fatalConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger)] shadow-md' : tuningConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)] shadow-md' : undefined}
-                            inactiveColorClass={fatalConflicts.length > 0 ? 'text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] opacity-80 hover:opacity-100' : tuningConflicts.length > 0 ? 'text-[var(--warning)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] opacity-80 hover:opacity-100' : undefined}
-                            badgeColorClass={fatalConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)]' : tuningConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)] text-[var(--warning)]' : undefined}
+                            badge={(fatalConflicts.length + tuningConflicts.length + cloneConflicts.length) > 0 ? (fatalConflicts.length + tuningConflicts.length + cloneConflicts.length) : null}
+                            activeColorClass={fatalConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger)] shadow-md' : (tuningConflicts.length + cloneConflicts.length) > 0 ? 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)] shadow-md' : undefined}
+                            inactiveColorClass={fatalConflicts.length > 0 ? 'text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] opacity-80 hover:opacity-100' : (tuningConflicts.length + cloneConflicts.length) > 0 ? 'text-[var(--warning)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] opacity-80 hover:opacity-100' : undefined}
+                            badgeColorClass={fatalConflicts.length > 0 ? 'bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)]' : (tuningConflicts.length + cloneConflicts.length) > 0 ? 'bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)] text-[var(--warning)]' : undefined}
                         />
                         <VerticalTabButton id="OVERRIDES" icon={t("icon_rule", "rule")} label={t("overrides", "Overrides")} activeTab={activeTab} setTab={setActiveTab} badge={activeScopeOverridesCount > 0 ? activeScopeOverridesCount : null} />
                         <VerticalTabButton
@@ -1554,8 +1759,8 @@ export const ArtifactScout = () => {
                         <DashboardStatTile variant="tab"
                             icon={t("icon_warning", "warning")}
                             label={t("conflicts", "Conflicts")}
-                            number={(fatalConflicts.length + tuningConflicts.length) > 0 ? (fatalConflicts.length + tuningConflicts.length) : 0}
-                            colorClass={fatalConflicts.length > 0 ? 'text-[var(--danger)]' : tuningConflicts.length > 0 ? 'text-[var(--warning)]' : undefined}
+                            number={fatalConflicts.length + tuningConflicts.length + cloneConflicts.length}
+                            colorClass={fatalConflicts.length > 0 ? 'text-[var(--danger)]' : (tuningConflicts.length + cloneConflicts.length) > 0 ? 'text-[var(--warning)]' : undefined}
                             onClick={() => setActiveTab("CONFLICTS")}
                             isActive={activeTab === "CONFLICTS"}
                         />
@@ -1582,6 +1787,7 @@ export const ArtifactScout = () => {
                         t={t}
                         removeLoadOrderRule={removeLoadOrderRule}
                         loading={loading}
+                        scanProgress={scanProgress}
                         error={error}
                         hasScanned={hasScanned}
                         setShowUndoPanel={setShowUndoPanel}
@@ -1616,16 +1822,15 @@ export const ArtifactScout = () => {
                         executeMassVault={executeMassVault}
                         vaultSingleScript={vaultSingleScript}
                         applyOverride={applyOverride}
+                        batchVaultMods={batchVaultMods}
+                        batchIgnoreConflicts={batchIgnoreConflicts}
+                        batchApplyOverrides={batchApplyOverrides}
                         totalOverridesCount={totalOverridesCount}
                         filteredFatal={filteredFatal}
                         filteredTuning={filteredTuning}
                         filteredClone={filteredClone}
                         filteredSoft={filteredSoft}
                         getConflictLoadOrderInfo={getConflictLoadOrderInfo}
-                        fatalVirtual={fatalVirtual}
-                        tuningVirtual={tuningVirtual}
-                        cloneVirtual={cloneVirtual}
-                        softVirtual={softVirtual}
                     />
                     <ScoutOverridesAndLoadOrderTabs
                         isLoadOrderPanelOpen={isLoadOrderPanelOpen}
@@ -1753,6 +1958,7 @@ export const ArtifactScout = () => {
                 runRadar={runRadar}
                 vaultSingleScript={vaultSingleScript}
                 applyOverride={applyOverride}
+                ignoreConflict={ignoreConflict}
                 stripPriorityPrefix={stripPriorityPrefix}
                 undoOverride={undoOverride}
                 clearAllOverrides={clearAllOverrides}

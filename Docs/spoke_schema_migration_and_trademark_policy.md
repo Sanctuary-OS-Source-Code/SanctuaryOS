@@ -1,6 +1,6 @@
 # Spoke Schema Migration Runbook & Fork / Trademark Policy
 
-**Effective Date:** November 18, 2026 | **Document ID:** `SOP-GOV-04 (V1.0)`
+**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-04 (V1.2)`
 
 ---
 
@@ -19,6 +19,13 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 | `7` | `0006_compliance_tiers_0_to_8_take_it_down_split.sql` | Canonical **9-Tier Compliance Matrix (`0–8`)** splitting `Tier 1` DMCA (`17 U.S.C. § 512`) and `Tier 2` Federal TAKE IT DOWN Act (`47 U.S.C. § 223a` 48h NCII/Deepfake removal), shifting FCL to `Tiers 3–6`, REPORT Act to `Tier 7`, and Malware to `Tier 8` (`NOT IN (1, 2, 3, 4, 5, 6, 7)`). |
 | `8` | `0007_zero_tattle_scout_queue_privacy.sql` | Permanently drops `scout_suggestions.submitter_id` in favor of Keepers-Core-keyed per-hash blind HMAC deduplication (`dedup_blind_tag`), updates `relink_spoke_profile_uuid`, and adds DB-level `scrub_anonymous_report_identity` triggers. |
 | `9` | `0008_compliance_tiers_1_to_6_fcl_statutory_reorder.sql` | Reorders Compliance Tiers `1–6` so FCL occupies `Tiers 1–4` (`Explicit`, `Illicit`, `Extreme Violence`, `Taboo`), DMCA Safe Harbor (`17 U.S.C. § 512`) occupies `Tier 5`, and Federal TAKE IT DOWN Act (`47 U.S.C. § 223a`) occupies `Tier 6` (`Tiers 0, 7, 8` unchanged). |
+| `10` | `0009_verified_mason_applications.sql` | Zero-PII Verified Mason application & cryptographic creator ownership pipeline (`public.mason_applications`). |
+| `11` | `0010_spoke_staff_applications_and_recruiting.sql` | Zero-PII Spoke Staff (`Architect` & `Oversight`) applications (`public.spoke_staff_applications`), standing snapshots, and Wayfinder recruiting flags. |
+| `12` | `0011_spoke_database_health_and_self_repair.sql` | Adds `public.inspect_spoke_database_health()` and Wayfinder-governed 1-click `public.repair_spoke_database_health()`. |
+| `13` | `0012_zero_pii_and_statutory_hardening.sql` | Drops `public.profiles.email` & `last_donation_at`, de-links `pwa_push_subscriptions` & `mason_post_views`, adds Blind Donation Vouchers (`bdv1_*`), and locks `get_quarantine_lockdown_hashes()` strictly to **Tier `8` Confirmed Malware ONLY**. |
+| `14` | `0013_cryptographic_mod_lineage_and_signing_keys.sql` | FIDO2-attested Ed25519 rig signing keys (`public.mason_signing_keys`) and immutable genesis mod lineage (`mods.lineage_root_pubkey`). |
+| `15` | `0014_spoke_application_readiness_validator.sql` | Live 64-table / 223-policy public-key RLS application validator (`public.validate_spoke_application_readiness()`). |
+| `16` | `0015_homestead_telemetry_dedup_and_retention.sql` | Homestead `{Lab}` crash `signature_hash` deduplication, `<2 KB` Zero-PII `repro_envelope` loadouts, and non-destructive raw-log slimming (`slim_homestead_raw_telemetry_bloat`). |
 
 ### Zero-Downtime Upgrade Checklist for Wayfinders & Standalone Forks
 1. **Snapshot First:** Create a manual Supabase database backup / point-in-time checkpoint in your Supabase Dashboard before running migrations.

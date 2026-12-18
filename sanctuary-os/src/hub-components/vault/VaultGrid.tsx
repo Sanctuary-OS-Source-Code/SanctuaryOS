@@ -901,7 +901,12 @@ export function VaultGrid(props: any) {
   }, [expandedModEntry, visibleDrawerFlavors, cleanedActiveSet, equippedDisplayMods, dependencyGraph, activeGameSchema, localSets, anarchyRules, ownedDLC, maskedDLC, selectedVersion, checkConflicts]);
 
 
-  const gridLayoutClass = vaultLayout === "list" ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(450px,1fr))]" : vaultLayout === "compact" ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(220px,1fr))]" : "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(350px,1fr))]";
+  const gridLayoutClass =
+    vaultLayout === "list"
+      ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(450px,1fr))] gap-6"
+      : vaultLayout === "compact"
+        ? "grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-5"
+        : "sa-card-grid grid-flow-row-dense";
 
   return (
     <div ref={virtual.containerRef} className="w-full pb-24">
@@ -911,7 +916,7 @@ export function VaultGrid(props: any) {
       <div
         ref={virtual.gridRef}
         id="vault-grid-container"
-        className={`${gridLayoutClass} gap-6 pl-2 pr-6 relative`}
+        className={`${gridLayoutClass} pl-2 pr-6 relative`}
       >
         {sourceMods.length === 0 ? (
           <EmptyState

@@ -653,7 +653,7 @@ export default function KeepersComplianceContactView({
                   "Pending NCMEC CyberTipline capsules, 48-hour TAKE IT DOWN notices, overdue Spoke DMCA SLAs, and open Spoke infractions"
                 )}
               />
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {pendingNcmecRecords.slice(0, 2).map((rec) => (
                   <ReportActPreservationCard
                     key={`attn-ra-${rec.id}`}
@@ -704,7 +704,7 @@ export default function KeepersComplianceContactView({
               onJump={() => setActiveTab("report_act")}
               jumpTooltip={t("report_act_tab_short", "Report Act")}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}
@@ -763,7 +763,7 @@ export default function KeepersComplianceContactView({
               onJump={() => setActiveTab("take_it_down")}
               jumpTooltip={t("take_it_down_tab_short", "Take It Down")}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}
@@ -824,7 +824,7 @@ export default function KeepersComplianceContactView({
               onJump={() => setActiveTab("dmca")}
               jumpTooltip={t("dmca_short_tab", "DMCA")}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <DmcaLaneLeadCard
                 lane="urgent"
                 count={dmcaOnlyLanes.urgent.length}
@@ -869,7 +869,7 @@ export default function KeepersComplianceContactView({
               onJump={() => setActiveTab("infractions")}
               jumpTooltip={t("spoke_infractions_tab_short", "Infractions")}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={openInfractions.length > 0}
                 tintedBorder={true}
@@ -1012,7 +1012,7 @@ export default function KeepersComplianceContactView({
     }
 
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 pb-16 w-full">
+      <div className="sa-card-grid pb-16 w-full">
         <LiquidGlassAlertCard
           isAlertCard={true}
           tintedBorder={true}
@@ -1104,7 +1104,7 @@ export default function KeepersComplianceContactView({
               }
               jumpTooltip={`${t("infraction_lane_warnings_title", "Warnings")} (${warningInfractions.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={openWarningsCount > 0}
                 tintedBorder={true}
@@ -1187,7 +1187,7 @@ export default function KeepersComplianceContactView({
               }
               jumpTooltip={`${t("infraction_lane_strikes_title", "Strikes")} (${strikeInfractions.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={openStrikesCount > 0}
                 tintedBorder={true}
@@ -1279,7 +1279,7 @@ export default function KeepersComplianceContactView({
               }
               jumpTooltip={`${t("infraction_lane_critical_title", "Critical Strikes")} (${criticalInfractions.length})`}
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}

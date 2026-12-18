@@ -51,6 +51,15 @@ export default function BlueprintArchitect({
   onRefreshMods,
   renamePlaySet,
   initialTab,
+  isDeployed,
+  onEquip,
+  onOpenQuickBuilder,
+  isPinned,
+  onTogglePin,
+  onStageRigQueue,
+  onOpenUplink,
+  onExport,
+  onDelete,
 }: any) {
   const { t } = useLexicon();
   const ownedDLC = useStore((state: any) => state.ownedDLC);
@@ -422,32 +431,93 @@ export default function BlueprintArchitect({
       }
       widthClass="w-[90vw] md:w-[760px]"
       headerActions={
-        (isDesktop() && saveLockStatus?.supported) ||
-        (allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0)) ? (
-          <PanelHeaderGroup>
-            {isDesktop() && saveLockStatus?.supported && (
-              <PanelHeaderButton
-                icon={t("icon_lock", "lock")}
-                tooltip={t("bp_save_manage_btn", "Manage Locked Saves")}
-                variant={playSet?.lockSavesToBlueprint ? "accent" : "default"}
-                onClick={() => setIsSaveLockDrawerOpen(true)}
-              />
-            )}
-            {allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) && (
-              <PanelHeaderButton
-                icon={t("icon_remove_circle_outline", "remove_circle_outline")}
-                tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
-                tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
-                variant={groupedRedMods.length > 0 ? "danger" : "warning"}
-                onClick={() => {
-                  [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
-                    toggleInActiveSet(m._originalSetName || m.name, true, true)
-                  );
-                }}
-              />
-            )}
-          </PanelHeaderGroup>
-        ) : undefined
+        <PanelHeaderGroup>
+          {onEquip && (
+            <PanelHeaderButton
+              icon={
+                isDeployed
+                  ? t("icon_verified_user", "verified_user")
+                  : t("icon_play_circle", "play_circle")
+              }
+              tooltip={
+                isDeployed
+                  ? t("btn_deployed", "Deployed")
+                  : t("action_equip", "Equip {Blueprint}")
+              }
+              variant={isDeployed ? "success" : "accent"}
+              onClick={onEquip}
+            />
+          )}
+          {onOpenQuickBuilder && (
+            <PanelHeaderButton
+              icon={t("icon_playlist_add_check", "playlist_add_check")}
+              tooltip={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
+              onClick={onOpenQuickBuilder}
+            />
+          )}
+          {onTogglePin && (
+            <PanelHeaderButton
+              icon={isPinned ? t("icon_keep", "keep") : t("icon_keep_off", "keep_off")}
+              tooltip={
+                isPinned
+                  ? t("action_unpin", "Unpin {Blueprint}")
+                  : t("action_pin", "Pin {Blueprint}")
+              }
+              variant={isPinned ? "accent" : "default"}
+              onClick={onTogglePin}
+            />
+          )}
+          {isDesktop() && saveLockStatus?.supported && (
+            <PanelHeaderButton
+              icon={t("icon_lock", "lock")}
+              tooltip={t("bp_save_manage_btn", "Manage Locked Saves")}
+              variant={playSet?.lockSavesToBlueprint ? "accent" : "default"}
+              onClick={() => setIsSaveLockDrawerOpen(true)}
+            />
+          )}
+          {onStageRigQueue && (
+            <PanelHeaderButton
+              icon={t("icon_devices", "devices")}
+              tooltip={t("action_send_rig_queue", "Send to Rig Queue")}
+              onClick={onStageRigQueue}
+            />
+          )}
+          {onOpenUplink && (
+            <PanelHeaderButton
+              icon={t("icon_cloud", "cloud")}
+              tooltip={t("action_uplink", "Uplink")}
+              onClick={onOpenUplink}
+            />
+          )}
+          {onExport && (
+            <PanelHeaderButton
+              icon={t("icon_upload", "upload")}
+              tooltip={t("action_export", "Export")}
+              onClick={onExport}
+            />
+          )}
+          {allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) && (
+            <PanelHeaderButton
+              icon={t("icon_remove_circle_outline", "remove_circle_outline")}
+              tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
+              tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
+              variant={groupedRedMods.length > 0 ? "danger" : "warning"}
+              onClick={() => {
+                [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
+                  toggleInActiveSet(m._originalSetName || m.name, true, true)
+                );
+              }}
+            />
+          )}
+          {onDelete && (
+            <PanelHeaderButton
+              icon={t("icon_delete", "delete")}
+              tooltip={`${t("purge", "{Delete}")} ${t("term_blueprint", "{Blueprint}")}`}
+              variant="danger"
+              onClick={onDelete}
+            />
+          )}
+        </PanelHeaderGroup>
       }
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
@@ -730,7 +800,7 @@ export default function BlueprintArchitect({
                 title={`${t("bp_load_order_conflicts", "Conflicts Detected")} (${filteredConflicts.length})`}
                 icon={t("icon_crisis_alert", "crisis_alert")}
               >
-                <div className="flex flex-col gap-3 w-full">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                   {filteredConflicts.map((ac: any) => (
                     <ConflictComparisonCard
                       key={ac.pairId}

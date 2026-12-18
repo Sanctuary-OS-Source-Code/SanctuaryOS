@@ -112,7 +112,7 @@ export function HeuristicsReadOnlyList({
           title={t("auto_loading_signatures", "Loading Signatures...")}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        <div className="sa-card-grid">
           {leadCard}
           {filteredSignatures.map(sig => {
             const matchTypeLabel = formatHeuristicMatchType(sig.match_type, t);

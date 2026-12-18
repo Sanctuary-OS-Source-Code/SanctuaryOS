@@ -1,8 +1,10 @@
 #![allow(unused_imports)]
 use crate::utils::{
     atomic_write_bytes, ensure_path_within_roots, ensure_strict_descendant_of_roots,
-    get_vault_mods_lane, get_vault_root_dir, is_mods_dir, is_safe_user_file_path, open_db_conn,
-    SANCTUARY_EDGE_MANIFEST_FILE, SANCTUARY_EDGE_MANIFEST_SIG_FILE, SANCTUARY_EDGE_OVERRIDE_FILE,
+    get_vault_mods_lane, get_vault_root_dir, is_mods_dir, is_safe_user_file_path,
+    is_safe_vault_or_workspace_root, open_db_conn,
+    SANCTUARY_EDGE_CATALOG_FILE, SANCTUARY_EDGE_CATALOG_LEGACY_FILE, SANCTUARY_EDGE_MANIFEST_FILE,
+    SANCTUARY_EDGE_MANIFEST_SIG_FILE, SANCTUARY_EDGE_OVERRIDE_FILE, SANCTUARY_PROVENANCE_FILE,
 };
 use reqwest::Client;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,6 +24,14 @@ pub(super) fn has_parent_dir_component(p: &Path) -> bool {
 }
 
 pub(super) fn should_skip_export_file(rel_path: &Path, target_zip_name: &str) -> bool {
+    if rel_path.components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with(".sanctuary")
+    }) {
+        return true;
+    }
     let fname = rel_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -60,6 +70,47 @@ pub async fn export_edge_release(
     state: tauri::State<'_, crate::state::AppState>,
 ) -> Result<String, String> {
     let game_schema = state.active_schema.lock().unwrap().clone();
+    let res = run_export_edge_release_pipeline(
+        vault_path,
+        sandbox_mod_name,
+        manifest,
+        custom_url,
+        push_config,
+        game_schema,
+    )
+    .await?;
+    Ok(res.release_dir)
+}
+
+#[tauri::command]
+pub async fn export_guided_creator_release(
+    vault_path: String,
+    sandbox_mod_name: String,
+    manifest: EdgeManifest,
+    custom_url: String,
+    push_config: Option<EdgePushConfig>,
+    state: tauri::State<'_, crate::state::AppState>,
+) -> Result<GuidedReleaseResult, String> {
+    let game_schema = state.active_schema.lock().unwrap().clone();
+    run_export_edge_release_pipeline(
+        vault_path,
+        sandbox_mod_name,
+        manifest,
+        custom_url,
+        push_config,
+        game_schema,
+    )
+    .await
+}
+
+async fn run_export_edge_release_pipeline(
+    vault_path: String,
+    sandbox_mod_name: String,
+    manifest: EdgeManifest,
+    custom_url: String,
+    push_config: Option<EdgePushConfig>,
+    game_schema: Option<crate::schema::GameSchema>,
+) -> Result<GuidedReleaseResult, String> {
     let vp_stage = vault_path.clone();
     let manifest_stage = manifest.clone();
     let custom_url_stage = custom_url.clone();
@@ -72,9 +123,10 @@ pub async fn export_edge_release(
         mut sqlite_archive_hashes,
         mut effective_url,
         zip_filename,
+        prior_local_manifest,
     ) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let vault_root = get_vault_root_dir(&vp_stage);
-        if !is_safe_user_file_path(&vault_root) {
+        if !is_safe_vault_or_workspace_root(&vault_root) {
             return Err("Refusing to export release from unsafe Vault path.".to_string());
         }
         let vault_dir = PathBuf::from(&vp_stage);
@@ -336,6 +388,7 @@ pub async fn export_edge_release(
             push_unique_hash(&mut candidate_lineage_hashes, h);
         }
 
+        let mut prior_local_manifest: Option<EdgeManifest> = None;
         let manifest_path = mod_dir.join(SANCTUARY_EDGE_MANIFEST_FILE);
         if manifest_path.exists() {
             if let Ok(old_manifest_str) = fs::read_to_string(&manifest_path) {
@@ -350,6 +403,7 @@ pub async fn export_edge_release(
                     for ph in &old_manifest.previous_hashes {
                         push_unique_hash(&mut candidate_lineage_hashes, ph);
                     }
+                    prior_local_manifest = Some(old_manifest);
                 }
             }
         }
@@ -400,6 +454,9 @@ pub async fn export_edge_release(
                         for ph in &old_db_manifest.previous_hashes {
                             push_unique_hash(&mut candidate_lineage_hashes, ph);
                         }
+                        if prior_local_manifest.is_none() {
+                            prior_local_manifest = Some(old_db_manifest);
+                        }
                     }
                 }
             }
@@ -448,33 +505,251 @@ pub async fn export_edge_release(
             sqlite_archive_hashes,
             effective_url,
             zip_filename,
+            prior_local_manifest,
         ))
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))??;
 
-    // If an Auto-Push provider is configured, push (and merge remote lineage / catalog.json)
-    // BEFORE writing `.sanctuary.manifest.json`, `.sanctuary.override.json`, and the release `.zip`
-    let mut s3_zip_remote_path: Option<(EdgePushConfig, String)> = None;
+    // Pre-resolve predicted manifest URL and S3/R2 download URL when blank/placeholder so the
+    // deterministic release `.zip` embeds accurate metadata before multi-host binary upload
+    if let Some(ref cfg) = push_config {
+        let p = cfg.provider.trim().to_lowercase();
+        let is_catalog = cfg.target_mode.trim().eq_ignore_ascii_case("catalog");
+        let branch = if cfg.branch.trim().is_empty() {
+            "main"
+        } else {
+            cfg.branch.trim()
+        };
+        let default_rel = if is_catalog {
+            resolve_default_catalog_filename(&effective_url).to_string()
+        } else {
+            format!("{}/{}", final_manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
+        };
+        let rel_path = if cfg.remote_path.trim().is_empty() {
+            default_rel
+        } else {
+            cfg.remote_path.trim().trim_start_matches('/').to_string()
+        };
+
+        if is_placeholder_manifest_url(&effective_url) {
+            if p == "github_repo" && cfg.repo_or_project.contains('/') {
+                let slug = cfg
+                    .repo_or_project
+                    .trim()
+                    .trim_start_matches("https://github.com/")
+                    .trim_end_matches(".git")
+                    .trim_matches('/');
+                effective_url = format!("https://raw.githubusercontent.com/{}/{}/{}", slug, branch, rel_path);
+                final_manifest.manifest_url = Some(effective_url.clone());
+            } else if p == "neocities" && !cfg.repo_or_project.trim().is_empty() {
+                let site = cfg
+                    .repo_or_project
+                    .trim()
+                    .trim_start_matches("https://")
+                    .trim_end_matches(".neocities.org")
+                    .trim_matches('/');
+                effective_url = format!("https://{}.neocities.org/{}", site, rel_path);
+                final_manifest.manifest_url = Some(effective_url.clone());
+            } else if p == "s3_r2" && !cfg.public_base_url.trim().is_empty() {
+                effective_url = format!(
+                    "{}/{}",
+                    cfg.public_base_url.trim().trim_end_matches('/'),
+                    rel_path
+                );
+                final_manifest.manifest_url = Some(effective_url.clone());
+            }
+        }
+
+        if p == "s3_r2"
+            && (final_manifest.payload.download_url.trim().is_empty()
+                || is_placeholder_manifest_url(&final_manifest.payload.download_url))
+        {
+            let remote_manifest_key = if cfg.remote_path.trim().is_empty() {
+                format!("{}/{}", final_manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
+            } else {
+                cfg.remote_path.trim().trim_start_matches('/').to_string()
+            };
+            if let Ok(cdn_zip_url) =
+                super::s3_sigv4::resolve_s3_zip_public_url(cfg, &remote_manifest_key, &zip_filename)
+                    .await
+            {
+                final_manifest.payload.download_url = cdn_zip_url;
+            }
+        }
+    }
+
+    // Build deterministic reproducible `.zip` archive with embedded `.sanctuary.provenance.json`,
+    // `.sanctuary.manifest.json`, `.sanctuary.manifest.sig`, and `.sanctuary.override.json`
+    let mod_dir_for_zip = mod_dir.clone();
+    let export_files_for_zip = export_files.clone();
+    let zip_name_for_build = zip_filename.clone();
+    let actual_hash_for_zip = actual_hash.clone();
+    let effective_url_for_zip = effective_url.clone();
+    let sqlite_hashes_for_zip = sqlite_archive_hashes.clone();
+    let prior_for_zip = prior_local_manifest.clone();
+    let mut manifest_for_zip = final_manifest.clone();
+
+    let (zip_path_built, zip_outer_sha256, initial_detached_sig) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(PathBuf, String, String), String> {
+            let active_ch = normalize_release_channel(&manifest_for_zip.artifact.channel).to_string();
+            manifest_for_zip.artifact.channel = active_ch.clone();
+            let mut ch_map = manifest_for_zip.channels.take().unwrap_or_default();
+            ch_map.insert(
+                active_ch,
+                EdgeChannelPointer {
+                    version: manifest_for_zip.artifact.version.clone(),
+                    download_url: manifest_for_zip.payload.download_url.clone(),
+                    sha256: manifest_for_zip.payload.sha256.clone(),
+                    archive_sha256: None,
+                    mirrors: manifest_for_zip.payload.mirrors.clone(),
+                    game_version: manifest_for_zip.artifact.game_version.clone(),
+                    release_date: manifest_for_zip.artifact.release_date.clone(),
+                },
+            );
+            manifest_for_zip.channels = Some(ch_map);
+
+            let (_, prev_sig_hash) =
+                super::manifest_signing::extract_signature_chain_links(prior_for_zip.as_ref());
+            let (_, provenance_str) = super::manifest_signing::build_signed_provenance_envelope(
+                &manifest_for_zip,
+                prev_sig_hash,
+            )?;
+            let detached_sig_str = super::manifest_signing::sign_edge_manifest_chained(
+                &mut manifest_for_zip,
+                prior_for_zip.as_ref(),
+            )?;
+            let signer_pubkey = manifest_for_zip
+                .signature
+                .as_ref()
+                .map(|s| s.public_key_b64.clone())
+                .unwrap_or_default();
+            let manifest_str = serde_json::to_string_pretty(&manifest_for_zip)
+                .map_err(|e| format!("JSON error: {}", e))?;
+
+            let override_data = EdgeOverride {
+                artifact_id: manifest_for_zip.artifact.id.clone(),
+                mason_id: manifest_for_zip.artifact.author.clone(),
+                game_id: manifest_for_zip.artifact.game_id.clone(),
+                manifest_url: effective_url_for_zip,
+                target_hash: actual_hash_for_zip.clone(),
+                archive_hashes: sqlite_hashes_for_zip,
+                last_fetched_hash: Some(actual_hash_for_zip),
+                last_fetched_metadata: Some(manifest_str.clone()),
+                etag: None,
+                last_modified: None,
+                last_polled_at: None,
+                last_http_status: None,
+                creator_pubkey: (!signer_pubkey.is_empty()).then_some(signer_pubkey),
+                subscribed_channel: Some(manifest_for_zip.artifact.channel.clone()),
+            };
+            let override_str = serde_json::to_string_pretty(&override_data)
+                .map_err(|e| format!("JSON error: {}", e))?;
+
+            let zip_path = mod_dir_for_zip.join(&zip_name_for_build);
+            let zip_file = fs::File::create(&zip_path)
+                .map_err(|e| format!("Failed creating release zip {:?}: {}", zip_path, e))?;
+            let mut zip_writer = zip::ZipWriter::new(zip_file);
+            let fixed_dt = zip::DateTime::default();
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .last_modified_time(fixed_dt);
+
+            let mut sorted_rel_files: Vec<(String, PathBuf)> = export_files_for_zip
+                .iter()
+                .filter_map(|fp| {
+                    fp.strip_prefix(&mod_dir_for_zip).ok().map(|rel| {
+                        (
+                            rel.to_string_lossy().replace('\\', "/"),
+                            fp.clone(),
+                        )
+                    })
+                })
+                .filter(|(rel_str, _)| !rel_str.is_empty())
+                .collect();
+            sorted_rel_files.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+
+            let mut added_entries: HashSet<String> = HashSet::new();
+            for (rel_str, file_path) in &sorted_rel_files {
+                if !added_entries.insert(rel_str.to_ascii_lowercase()) {
+                    continue;
+                }
+                if zip_writer.start_file(rel_str, options).is_ok() {
+                    if let Ok(mut f) = fs::File::open(file_path) {
+                        let _ = std::io::copy(&mut f, &mut zip_writer);
+                    }
+                }
+            }
+            for (sidecar_name, sidecar_body) in [
+                (SANCTUARY_PROVENANCE_FILE, provenance_str.as_bytes()),
+                (SANCTUARY_EDGE_MANIFEST_FILE, manifest_str.as_bytes()),
+                (SANCTUARY_EDGE_MANIFEST_SIG_FILE, detached_sig_str.as_bytes()),
+                (SANCTUARY_EDGE_OVERRIDE_FILE, override_str.as_bytes()),
+            ] {
+                if zip_writer.start_file(sidecar_name, options).is_ok() {
+                    let _ = zip_writer.write_all(sidecar_body);
+                }
+            }
+            zip_writer
+                .finish()
+                .map_err(|e| format!("Failed finalizing release zip: {}", e))?;
+
+            let zip_bytes = fs::read(&zip_path)
+                .map_err(|e| format!("Failed reading finalized release zip: {}", e))?;
+            let outer_sha256 = super::manifest_signing::sha256_hex_bytes(&zip_bytes);
+            let prov_disk = mod_dir_for_zip.join(SANCTUARY_PROVENANCE_FILE);
+            let _ = atomic_write_bytes(&prov_disk, provenance_str.as_bytes());
+            Ok((zip_path, outer_sha256, detached_sig_str))
+        })
+        .await
+        .map_err(|e| format!("Zip build join error: {}", e))??;
+
+    final_manifest.payload.archive_sha256 = Some(zip_outer_sha256.clone());
+
+    // Multi-Host Binary Upload + Edge Metadata Push
+    let mut uploaded_mirrors: Vec<String> = final_manifest.payload.mirrors.clone();
     if let Some(ref cfg) = push_config {
         let p = cfg.provider.trim().to_lowercase();
         if !p.is_empty() && p != "manual" && p != "none" {
-            if p == "s3_r2"
-                && (final_manifest.payload.download_url.trim().is_empty()
-                    || is_placeholder_manifest_url(&final_manifest.payload.download_url))
-            {
-                let remote_manifest_key = if cfg.remote_path.trim().is_empty() {
-                    format!("{}/{}", final_manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
-                } else {
-                    cfg.remote_path.trim().trim_start_matches('/').to_string()
-                };
-                if let Ok(cdn_zip_url) =
-                    super::s3_sigv4::resolve_s3_zip_public_url(cfg, &remote_manifest_key, &zip_filename)
-                        .await
+            let should_upload_binary = cfg.upload_binary_release || p == "s3_r2";
+            if should_upload_binary {
+                if let Some(primary_dl_url) = super::binary_hosts::upload_binary_release_to_host(
+                    cfg,
+                    &final_manifest,
+                    &zip_path_built,
+                    &zip_filename,
+                    Some(initial_detached_sig.as_bytes()),
+                    &effective_url,
+                )
+                .await?
                 {
-                    final_manifest.payload.download_url = cdn_zip_url;
+                    final_manifest.payload.download_url = primary_dl_url;
                 }
             }
+
+            for mirror_cfg in &cfg.mirror_targets {
+                let mp = mirror_cfg.provider.trim().to_lowercase();
+                if mp.is_empty() || mp == "manual" || mp == "none" {
+                    continue;
+                }
+                if let Some(mirror_dl) = super::binary_hosts::upload_binary_release_to_host(
+                    mirror_cfg,
+                    &final_manifest,
+                    &zip_path_built,
+                    &zip_filename,
+                    Some(initial_detached_sig.as_bytes()),
+                    &effective_url,
+                )
+                .await?
+                {
+                    if mirror_dl != final_manifest.payload.download_url
+                        && !uploaded_mirrors.iter().any(|m| m == &mirror_dl)
+                    {
+                        uploaded_mirrors.push(mirror_dl);
+                    }
+                }
+            }
+            final_manifest.payload.mirrors = uploaded_mirrors.clone();
 
             let push_res =
                 execute_edge_manifest_push(&mut final_manifest, cfg, &effective_url).await?;
@@ -487,20 +762,24 @@ pub async fn export_edge_release(
                     push_unique_hash(&mut sqlite_archive_hashes, ph);
                 }
             }
-            if p == "s3_r2" {
-                let remote_manifest_key = if cfg.remote_path.trim().is_empty() {
-                    format!("{}/{}", final_manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
-                } else {
-                    cfg.remote_path.trim().trim_start_matches('/').to_string()
-                };
-                s3_zip_remote_path = Some((cfg.clone(), remote_manifest_key));
+
+            // Also push signed manifest / .sanctuary.catalog.json to any configured secondary edge mirrors
+            for mirror_cfg in &cfg.mirror_targets {
+                let mp = mirror_cfg.provider.trim().to_lowercase();
+                if mp.is_empty() || mp == "manual" || mp == "none" {
+                    continue;
+                }
+                let mut mirror_manifest = final_manifest.clone();
+                let _ = execute_edge_manifest_push(&mut mirror_manifest, mirror_cfg, "").await;
             }
         }
     }
 
-    let zip_name_for_s3 = zip_filename.clone();
-    let (out_mod_dir_str, zip_path_for_s3) = tauri::async_runtime::spawn_blocking(move || -> Result<(String, PathBuf), String> {
-        // Ensure active release channel pointer + Ed25519 signature are always embedded locally too
+    let zip_fname_out = zip_filename.clone();
+    let zip_path_out = zip_path_built.to_string_lossy().to_string();
+    let outer_sha_out = zip_outer_sha256.clone();
+
+    let summary = tauri::async_runtime::spawn_blocking(move || -> Result<GuidedReleaseResult, String> {
         let active_ch = normalize_release_channel(&final_manifest.artifact.channel).to_string();
         final_manifest.artifact.channel = active_ch.clone();
         let mut ch_map = final_manifest.channels.take().unwrap_or_default();
@@ -510,17 +789,30 @@ pub async fn export_edge_release(
                 version: final_manifest.artifact.version.clone(),
                 download_url: final_manifest.payload.download_url.clone(),
                 sha256: final_manifest.payload.sha256.clone(),
+                archive_sha256: final_manifest.payload.archive_sha256.clone(),
+                mirrors: final_manifest.payload.mirrors.clone(),
                 game_version: final_manifest.artifact.game_version.clone(),
                 release_date: final_manifest.artifact.release_date.clone(),
             },
         );
         final_manifest.channels = Some(ch_map);
-        let detached_sig_str = super::manifest_signing::sign_edge_manifest(&mut final_manifest)?;
-        let signer_pubkey = final_manifest
-            .signature
-            .as_ref()
-            .map(|s| s.public_key_b64.clone())
-            .unwrap_or_default();
+
+        let detached_sig_str = if final_manifest.signature.is_some() {
+            // Preserve the exact remote-chained signature if execute_edge_manifest_push already signed final_manifest,
+            // or re-sign against prior_local_manifest if channel fields changed
+            super::manifest_signing::sign_edge_manifest_chained(
+                &mut final_manifest,
+                prior_local_manifest.as_ref(),
+            )?
+        } else {
+            super::manifest_signing::sign_edge_manifest_chained(
+                &mut final_manifest,
+                prior_local_manifest.as_ref(),
+            )?
+        };
+        let sig_ref = final_manifest.signature.clone().unwrap_or_default();
+        let signer_pubkey = sig_ref.public_key_b64.clone();
+        let key_fp = sig_ref.key_fingerprint.clone().unwrap_or_default();
 
         let manifest_path = mod_dir.join(SANCTUARY_EDGE_MANIFEST_FILE);
         let sig_path = mod_dir.join(SANCTUARY_EDGE_MANIFEST_SIG_FILE);
@@ -539,7 +831,7 @@ pub async fn export_edge_release(
             artifact_id: final_manifest.artifact.id.clone(),
             mason_id: final_manifest.artifact.author.clone(),
             game_id: final_manifest.artifact.game_id.clone(),
-            manifest_url: effective_url,
+            manifest_url: effective_url.clone(),
             target_hash: actual_hash.clone(),
             archive_hashes: sqlite_archive_hashes,
             last_fetched_hash: Some(actual_hash.clone()),
@@ -551,9 +843,6 @@ pub async fn export_edge_release(
             creator_pubkey: (!signer_pubkey.is_empty()).then_some(signer_pubkey.clone()),
             subscribed_channel: Some(final_manifest.artifact.channel.clone()),
         };
-
-        let override_str = serde_json::to_string_pretty(&override_data)
-            .map_err(|e| format!("JSON error: {}", e))?;
 
         if let Ok(conn_arc) = open_db_conn(&vault_path) {
             if let Ok(conn) = conn_arc.lock() {
@@ -592,67 +881,26 @@ pub async fn export_edge_release(
             }
         }
 
-        // Package ALL preserved mod files (preserving relative subpaths) + `.sanctuary.manifest.json`
-        // + `.sanctuary.manifest.sig` + `.sanctuary.override.json` into the release `.zip` archive
-        let zip_path = mod_dir.join(&zip_filename);
-        let zip_file = fs::File::create(&zip_path)
-            .map_err(|e| format!("Failed creating release zip {:?}: {}", zip_path, e))?;
-        let mut zip_writer = zip::ZipWriter::new(zip_file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-
-        let mut added_entries: HashSet<String> = HashSet::new();
-        for file_path in &export_files {
-            if let Ok(rel) = file_path.strip_prefix(&mod_dir) {
-                let rel_str = rel.to_string_lossy().replace('\\', "/");
-                if rel_str.is_empty() || !added_entries.insert(rel_str.to_lowercase()) {
-                    continue;
-                }
-                if zip_writer.start_file(&rel_str, options).is_ok() {
-                    if let Ok(mut f) = fs::File::open(file_path) {
-                        let _ = std::io::copy(&mut f, &mut zip_writer);
-                    }
-                }
-            }
-        }
-        if zip_writer
-            .start_file(SANCTUARY_EDGE_MANIFEST_FILE, options)
-            .is_ok()
-        {
-            let _ = zip_writer.write_all(manifest_str.as_bytes());
-        }
-        if zip_writer
-            .start_file(SANCTUARY_EDGE_MANIFEST_SIG_FILE, options)
-            .is_ok()
-        {
-            let _ = zip_writer.write_all(detached_sig_str.as_bytes());
-        }
-        if zip_writer
-            .start_file(SANCTUARY_EDGE_OVERRIDE_FILE, options)
-            .is_ok()
-        {
-            let _ = zip_writer.write_all(override_str.as_bytes());
-        }
-        zip_writer
-            .finish()
-            .map_err(|e| format!("Failed finalizing release zip: {}", e))?;
-
-        Ok((mod_dir.to_string_lossy().to_string(), zip_path))
+        Ok(GuidedReleaseResult {
+            release_dir: mod_dir.to_string_lossy().to_string(),
+            zip_path: zip_path_out,
+            zip_filename: zip_fname_out,
+            primary_dna_hash: actual_hash,
+            archive_sha256: outer_sha_out,
+            resolved_manifest_url: effective_url,
+            resolved_download_url: final_manifest.payload.download_url,
+            mirrors: final_manifest.payload.mirrors,
+            signer_pubkey_b64: sig_ref.public_key_b64,
+            key_fingerprint: key_fp,
+            manifest_sig_b64: sig_ref.signature_b64,
+            signed_payload_sha256: sig_ref.signed_payload_sha256,
+            prev_signature_sha256: sig_ref.prev_signature_sha256,
+        })
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))??;
 
-    if let Some((s3_cfg, remote_manifest_key)) = s3_zip_remote_path {
-        let _ = super::s3_sigv4::upload_release_zip_to_s3_r2(
-            &s3_cfg,
-            &zip_path_for_s3,
-            &remote_manifest_key,
-            &zip_name_for_s3,
-        )
-        .await?;
-    }
-
-    Ok(out_mod_dir_str)
+    Ok(summary)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -670,6 +918,27 @@ pub struct EdgePushConfig {
     pub s3_region: String,
     pub s3_access_key_id: String,
     pub public_base_url: String,
+    #[serde(default)]
+    pub upload_binary_release: bool,
+    #[serde(default)]
+    pub mirror_targets: Vec<EdgePushConfig>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct GuidedReleaseResult {
+    pub release_dir: String,
+    pub zip_path: String,
+    pub zip_filename: String,
+    pub primary_dna_hash: String,
+    pub archive_sha256: String,
+    pub resolved_manifest_url: String,
+    pub resolved_download_url: String,
+    pub mirrors: Vec<String>,
+    pub signer_pubkey_b64: String,
+    pub key_fingerprint: String,
+    pub manifest_sig_b64: String,
+    pub signed_payload_sha256: String,
+    pub prev_signature_sha256: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -794,6 +1063,8 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
                     version: old_m.artifact.version.clone(),
                     download_url: old_m.payload.download_url.clone(),
                     sha256: old_m.payload.sha256.clone(),
+                    archive_sha256: old_m.payload.archive_sha256.clone(),
+                    mirrors: old_m.payload.mirrors.clone(),
                     game_version: old_m.artifact.game_version.clone(),
                     release_date: old_m.artifact.release_date.clone(),
                 },
@@ -813,6 +1084,8 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
         version: manifest.artifact.version.clone(),
         download_url: manifest.payload.download_url.clone(),
         sha256: manifest.payload.sha256.clone(),
+        archive_sha256: manifest.payload.archive_sha256.clone(),
+        mirrors: manifest.payload.mirrors.clone(),
         game_version: manifest.artifact.game_version.clone(),
         release_date: manifest.artifact.release_date.clone(),
     };
@@ -853,6 +1126,7 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
             .unwrap_or_default();
 
         let mut matched_idx: Option<usize> = None;
+        let mut prior_remote_manifest: Option<EdgeManifest> = None;
         for (idx, item) in arr.iter().enumerate() {
             if let Ok(old_m) = serde_json::from_value::<EdgeManifest>(item.clone()) {
                 if (!old_m.artifact.id.is_empty()
@@ -864,6 +1138,7 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
                             .eq_ignore_ascii_case(&manifest.artifact.name))
                 {
                     absorb_from_old(&old_m, manifest);
+                    prior_remote_manifest = Some(old_m);
                     matched_idx = Some(idx);
                     break;
                 }
@@ -873,7 +1148,10 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
         let mut ch_map = manifest.channels.take().unwrap_or_default();
         ch_map.insert(active_ch.clone(), active_ptr);
         manifest.channels = Some(ch_map);
-        let _ = super::manifest_signing::sign_edge_manifest(manifest)?;
+        let _ = super::manifest_signing::sign_edge_manifest_chained(
+            manifest,
+            prior_remote_manifest.as_ref(),
+        )?;
 
         let new_entry_val =
             serde_json::to_value(&*manifest).map_err(|e| format!("JSON serialize error: {}", e))?;
@@ -889,17 +1167,40 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
 
         serde_json::to_string_pretty(&catalog_val).map_err(|e| format!("Catalog JSON error: {}", e))
     } else {
+        let mut prior_remote_manifest: Option<EdgeManifest> = None;
         if let Some(raw) = existing_json_str {
             if let Ok(old_m) = serde_json::from_str::<EdgeManifest>(raw) {
                 absorb_from_old(&old_m, manifest);
+                prior_remote_manifest = Some(old_m);
             }
         }
         let mut ch_map = manifest.channels.take().unwrap_or_default();
         ch_map.insert(active_ch, active_ptr);
         manifest.channels = Some(ch_map);
-        let _ = super::manifest_signing::sign_edge_manifest(manifest)?;
+        let _ = super::manifest_signing::sign_edge_manifest_chained(
+            manifest,
+            prior_remote_manifest.as_ref(),
+        )?;
         serde_json::to_string_pretty(manifest).map_err(|e| format!("Manifest JSON error: {}", e))
     }
+}
+
+pub(super) fn resolve_default_catalog_filename(current_url: &str) -> &'static str {
+    let trimmed = current_url
+        .trim()
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/');
+    if let Some(leaf) = trimmed.rsplit('/').next() {
+        if leaf.eq_ignore_ascii_case(SANCTUARY_EDGE_CATALOG_LEGACY_FILE) {
+            return SANCTUARY_EDGE_CATALOG_LEGACY_FILE;
+        }
+    }
+    SANCTUARY_EDGE_CATALOG_FILE
 }
 
 pub async fn execute_edge_manifest_push(
@@ -915,7 +1216,7 @@ pub async fn execute_edge_manifest_push(
         cfg.branch.trim().to_string()
     };
     let default_filename = if is_catalog {
-        "catalog.json".to_string()
+        resolve_default_catalog_filename(current_url).to_string()
     } else {
         format!("{}/{}", manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
     };
@@ -1062,15 +1363,19 @@ pub async fn execute_edge_manifest_push(
                 );
             }
 
-            let gist_filename = if is_catalog {
-                "catalog.json".to_string()
-            } else if !cfg.remote_path.trim().is_empty() {
+            let gist_filename = if !cfg.remote_path.trim().is_empty() {
                 cfg.remote_path
                     .trim()
                     .split('/')
                     .last()
-                    .unwrap_or(SANCTUARY_EDGE_MANIFEST_FILE)
+                    .unwrap_or(if is_catalog {
+                        SANCTUARY_EDGE_CATALOG_FILE
+                    } else {
+                        SANCTUARY_EDGE_MANIFEST_FILE
+                    })
                     .to_string()
+            } else if is_catalog {
+                resolve_default_catalog_filename(current_url).to_string()
             } else {
                 format!("{}{}", manifest.artifact.id, SANCTUARY_EDGE_MANIFEST_FILE)
             };
@@ -1616,7 +1921,7 @@ pub async fn execute_edge_manifest_push(
             let (updated_manifest, push_res) =
                 tauri::async_runtime::spawn_blocking(move || -> Result<(EdgeManifest, EdgePushResult), String> {
                     let dest_root = PathBuf::from(&local_root_str);
-                    if !dest_root.is_absolute() || !is_safe_user_file_path(&dest_root) {
+                    if !dest_root.is_absolute() || !is_safe_vault_or_workspace_root(&dest_root) {
                         return Err(
                             "Refusing to write to unsafe or non-absolute local synced folder."
                                 .to_string(),
@@ -1832,6 +2137,34 @@ mod tests {
         // Clearing with empty string removes entry.
         seal_token_in_map(&mut map, &master_key, "mod_1", "  ").unwrap();
         assert!(!map.contains_key("mod_1"));
+    }
+
+    #[test]
+    fn default_catalog_filename_uses_sanctuary_convention_and_preserves_legacy_urls() {
+        assert_eq!(resolve_default_catalog_filename(""), ".sanctuary.catalog.json");
+        assert_eq!(
+            resolve_default_catalog_filename("https://your-domain.com/.sanctuary.manifest.json"),
+            ".sanctuary.catalog.json"
+        );
+        assert_eq!(
+            resolve_default_catalog_filename(
+                "https://raw.githubusercontent.com/mason/mods/main/.sanctuary.catalog.json"
+            ),
+            ".sanctuary.catalog.json"
+        );
+        // Existing legacy catalog.json URLs remain backward-compatible on re-push.
+        assert_eq!(
+            resolve_default_catalog_filename(
+                "https://raw.githubusercontent.com/mason/mods/main/catalog.json"
+            ),
+            "catalog.json"
+        );
+        assert_eq!(
+            resolve_default_catalog_filename(
+                "https://gist.githubusercontent.com/mason/abc123/raw/catalog.json?cache=1"
+            ),
+            "catalog.json"
+        );
     }
 }
 

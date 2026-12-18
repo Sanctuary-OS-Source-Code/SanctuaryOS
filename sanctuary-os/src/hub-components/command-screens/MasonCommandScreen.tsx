@@ -509,6 +509,11 @@ export function MasonCommandScreen({
             label={t("term_mods", "{Mods}")}
             colorClass={stats.flaggedAssets > 0 ? "text-[var(--warning)]" : "theme-text-accent"}
             onClick={() => onNavigate("sandbox")}
+            tooltipTitle={t("term_mods", "{Mods}")}
+            tooltipSubtitle={t(
+              "cmd_tile_mason_mods_hover",
+              "Open {Mod} Creation Studio, metadata records, and signed release pipelines."
+            )}
           />
         ) : (
           <DashboardStatTile
@@ -518,6 +523,11 @@ export function MasonCommandScreen({
             label={t("filter_dev", "Sandbox")}
             colorClass="theme-text-accent"
             onClick={() => onNavigate("sandbox")}
+            tooltipTitle={t("filter_dev", "Sandbox")}
+            tooltipSubtitle={t(
+              "cmd_tile_sandbox_hover",
+              "Build and test local {mods} inside your personal Sandbox workspace."
+            )}
           />
         )}
 
@@ -536,6 +546,14 @@ export function MasonCommandScreen({
                   onNavigate("bug_reports");
                 }
               }}
+              tooltipTitle={t("open_bug_reports", "Bug Reports")}
+              tooltipSubtitle={
+                recentBugs[0]?.subject ||
+                t(
+                  "cmd_tile_mason_bugs_hover",
+                  "Inspect Tier 0 {Lab} telemetry capsules and reproducible bug reports."
+                )
+              }
             />
             <DashboardStatTile
               key="mason-posts"
@@ -544,6 +562,11 @@ export function MasonCommandScreen({
               label={t("tab_posts", "{Dispatches}")}
               colorClass="theme-text-accent"
               onClick={() => onNavigate("posts")}
+              tooltipTitle={t("tab_posts", "{Dispatches}")}
+              tooltipSubtitle={t(
+                "cmd_tile_mason_posts_hover",
+                "Publish structured release notes, changelogs, and patch advisories."
+              )}
             />
             <DashboardStatTile
               key="mason-nexus"
@@ -552,6 +575,11 @@ export function MasonCommandScreen({
               label={t("nexus_and_aesthetics", "{Nexus} & Aesthetics")}
               colorClass="theme-text-accent"
               onClick={() => onNavigate("nexus")}
+              tooltipTitle={t("nexus_and_aesthetics", "{Nexus} & Aesthetics")}
+              tooltipSubtitle={t(
+                "cmd_tile_mason_nexus_hover",
+                "Manage published {Blueprints}, Creation Kits, Config Templates, {Chameleons}, and {Lexicons}."
+              )}
             />
             <DashboardStatTile
               key="mason-support"
@@ -560,6 +588,11 @@ export function MasonCommandScreen({
               label={t("support_tickets", "Support Tickets")}
               colorClass="theme-text-accent"
               onClick={() => onOpenSupportDesk && onOpenSupportDesk()}
+              tooltipTitle={t("support_tickets", "Support Tickets")}
+              tooltipSubtitle={t(
+                "cmd_tile_support_hover",
+                "View active support threads, diagnostics, and creator help tickets."
+              )}
             />
           </>
         ) : (
@@ -571,6 +604,11 @@ export function MasonCommandScreen({
               label={t("term_blueprints", "{Blueprints}")}
               colorClass="theme-text-accent"
               onClick={() => onNavigate("nexus")}
+              tooltipTitle={t("term_blueprints", "{Blueprints}")}
+              tooltipSubtitle={t(
+                "cmd_tile_citizen_bp_hover",
+                "Share and manage community {Blueprints} published to {Nexus}."
+              )}
             />
             <DashboardStatTile
               key="citizen-chameleons"
@@ -579,6 +617,11 @@ export function MasonCommandScreen({
               label={t("term_chameleons", "{Chameleons}")}
               colorClass="theme-text-accent"
               onClick={() => (isDesktop() ? onNavigate("chameleons") : onNavigate("nexus"))}
+              tooltipTitle={t("term_chameleons", "{Chameleons}")}
+              tooltipSubtitle={t(
+                "cmd_tile_chameleons_hover",
+                "Design and publish custom Liquid Glass {Chameleons} in Theme Forge."
+              )}
             />
             <DashboardStatTile
               key="citizen-lexicons"
@@ -587,6 +630,11 @@ export function MasonCommandScreen({
               label={t("term_lexicons", "{Lexicons}")}
               colorClass="theme-text-accent"
               onClick={() => onNavigate("nexus")}
+              tooltipTitle={t("term_lexicons", "{Lexicons}")}
+              tooltipSubtitle={t(
+                "cmd_tile_lexicons_hover",
+                "Author and share community translations and thematic {Lexicon} packs."
+              )}
             />
             <DashboardStatTile
               key="citizen-support"
@@ -595,6 +643,11 @@ export function MasonCommandScreen({
               label={t("support_tickets", "Support Tickets")}
               colorClass="theme-text-accent"
               onClick={() => onOpenSupportDesk && onOpenSupportDesk()}
+              tooltipTitle={t("support_tickets", "Support Tickets")}
+              tooltipSubtitle={t(
+                "cmd_tile_support_hover",
+                "View active support threads, diagnostics, and creator help tickets."
+              )}
             />
           </>
         )}
@@ -622,7 +675,7 @@ export function MasonCommandScreen({
                   "Prove creator ownership with Zero PII to unlock {Nexus} publishing, Comm-Link {Dispatches}, and public {Mason} profiles"
                 )}
               />
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {(() => {
                   const isPendingApp = myMasonApp?.status === "pending";
                   const isRejectedApp = myMasonApp?.status === "rejected";
@@ -747,7 +800,7 @@ export function MasonCommandScreen({
                   "Inspect compliance flags on your linked {Mods} or submit an appeal directly to Oversight"
                 )}
               />
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {visibleComplianceFlags.map((flagItem) => (
                   <MasonComplianceFlagCard
                     key={flagItem.mod_id}
@@ -778,7 +831,7 @@ export function MasonCommandScreen({
                   "Inspect statutory copyright claims on your {Mods} or file an in-app 17 U.S.C. § 512(g)(3) counter-notice"
                 )}
               />
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+              <div className="sa-card-grid w-full">
                 {visibleDmcaNotices.map((dmcaItem) => (
                   <MasonDmcaClaimCard
                     key={dmcaItem.id}
@@ -814,7 +867,7 @@ export function MasonCommandScreen({
                 jumpTooltip={`${t("open_bug_reports", "Bug Reports")} (${stats.bugs})`}
               />
               {recentBugs.length > 0 ? (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   {recentBugs.map((bug: any) => (
                     <UniversalCard
                       key={bug.id}
@@ -911,7 +964,7 @@ export function MasonCommandScreen({
                 jumpTooltip={`${t("term_mods", "{Mods}")} (${stats.artifacts})`}
               />
               {recentArtifacts.length > 0 ? (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   {recentArtifacts.map((art: any) => {
                     const stLower = String(art.status || "verified").toLowerCase();
                     const isWarn = ["under_review", "pending", "unverified"].includes(stLower);
@@ -1019,7 +1072,7 @@ export function MasonCommandScreen({
                 jumpTooltip={`${t("tab_posts", "{Dispatches}")} (${stats.posts})`}
               />
               {recentPosts.length > 0 ? (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+                <div className="sa-card-grid w-full">
                   {recentPosts.map((postItem: any) => (
                     <UniversalCard
                       key={postItem.id}
@@ -1071,7 +1124,7 @@ export function MasonCommandScreen({
               onJump={() => onNavigate("nexus")}
               jumpTooltip={t("open_nexus_studio", "Open {Nexus} Studio")}
             />
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               <UniversalCard
                 layout="vertical"
                 icon={t("icon_hub", "hub")}
@@ -1224,7 +1277,7 @@ export function MasonCommandScreen({
             </div>
 
             {recentStudioAssets.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full pt-2">
+              <div className="sa-card-grid w-full pt-2">
                 {recentStudioAssets.map((item: any) => (
                   <UniversalCard
                     key={`${item.kind}-${item.id}`}

@@ -1,6 +1,6 @@
 # Sanctuary OS — End-User License Agreement (EULA) & Software Notice
 
-**Effective Date:** November 18, 2026
+**Effective Date:** December 17, 2026
 
 ---
 
@@ -17,7 +17,7 @@ This End-User License Agreement & Software Notice ("EULA") accompanies the **San
 
 Sanctuary OS operates strictly as **local-first technical software, developer tooling, heuristic security middleware, and a creator-to-subscriber release dispatch client**:
 
-1. **No Proprietary Game or Mod Hosting (Not a Storefront or File Host):** Sanctuary OS does **not** host, redistribute, or bundle proprietary game binaries or third-party mod files, and does not sell digital products (**0% platform cut**). All mod archives are acquired by the Citizen directly from the creator's own distribution channels or Static Edge endpoints (`.sanctuary.manifest.json` / `catalog.json` / `.sanctuary.override.json`).
+1. **No Proprietary Game or Mod Hosting (Not a Storefront or File Host):** Sanctuary OS does **not** host, redistribute, or bundle proprietary game binaries or third-party mod files, and does not sell digital products (**0% platform cut**). All mod archives are acquired by the Citizen directly from the creator's own distribution channels or Static Edge endpoints (`.sanctuary.manifest.json` / `.sanctuary.catalog.json` / `.sanctuary.override.json`).
 2. **Symlink Airgap 2.5 & File System Operations:** Sanctuary OS organizes your local files inside an isolated Vault directory and projects active mods into your game's live directory using operating-system symbolic links (`symlink_file` / `symlink_dir`), NTFS junction-safe Vault Lockdowns, secondary `install_routes`, transactional `.sanctuary_deploy_journal.jsonl` / `.sanctuary_routed_links.jsonl` WAL crash recovery, automatic untracked mod rescue, single-active binary deduplication, and root config deduplication (`deduplicate_vault_root_configs`).
 3. **Parallel CoW Time Capsule, Homestead Save Airgap, Save Doctor & Creator Airlock:** While Sanctuary OS provides parallel Copy-on-Write (`CoW`) snapshots (`World State`, `Engine Core`, and `Backups/Mods/` Version History archives), additive save restoration, **Save Doctor** pre-launch manifest checks, externalized Homestead Lab Save-Verify-and-Rewind mirrors (`SanctuarySaveVault` & `Backups/.lab_save_vault`), and **Creator Airlock** external tool save isolation, you remain solely responsible for maintaining independent backups of your save files and system data.
 4. **Platform Classification, Minor Safety & Non-Overridable Verified Mason Hardgates:** Sanctuary OS is **not** a social media network, storefront, or open media host. **Comm-Link** operates strictly as a **Verified Creator Changelog & Release Dispatch Channel** (with zero general Citizen user profiles, zero peer-to-peer DMs, and zero open Citizen social posting), and all cloud **Nexus Asset uploads (minus non-media JSON hash Blueprints)** are strictly locked to `18+` FIDO2-authenticated **Verified Masons** and Spoke Staff—Core OS hardgates that **Partner Spokes cannot override**. Citizens (`13+` or jurisdictional digital-consent minimum) interact strictly within public **Compliance Tier 0** feeds and local-first Vault tooling.
@@ -32,9 +32,9 @@ Sanctuary OS operates strictly as **local-first technical software, developer to
 
 ---
 
-## 4. Dual-Tier Malware Quarantine (Tier 8), Secure Shred & The Nuclear Override
+## 4. Malware Quarantine (Tier 8 ONLY), Secure Shred & The Nuclear Override
 
-1. **Automated Threat Quarantine (Compliance Tier 8 & Confirmed Tier 7 Lockdown):** Sanctuary OS includes **Bytecode Hound v3**, a **Universal Multi-Format Rust Heuristic Scanner** (`> 8 MiB` streaming inspection, `.zip`/`.7z`/`.rar` extraction, Zlib/Zstd decompression, and PE/ELF/Mach-O/LNK verification) and SHA-256 DNA engine. If a file matches a confirmed **Compliance Tier 8 (Malware)** (or confirmed **Tier 7 Lockdown**) signature or critical heuristic rule, Sanctuary OS halts game execution, isolates the file in `Quarantine/`, and locks the interface behind the **Quarantine Lockdown SidePanel** until neutralized.
+1. **Automated Threat Quarantine (Compliance Tier 8 Confirmed Malware ONLY):** Sanctuary OS includes **Bytecode Hound v4**, a **Universal Multi-Format Rust Heuristic Scanner** (full-file overlapped chunk inspection, `.zip`/`.7z`/`.rar` extraction, `.NET` `#US` heap & recursive Base64/Zlib/Gzip decompression, Unicode RTLO anti-spoofing, and PE/ELF/Mach-O/LNK verification) and SHA-256 DNA engine. If a file matches a confirmed **Compliance Tier 8 (Malware)** signature or critical heuristic rule, Sanctuary OS halts game execution, isolates the file in `Quarantine/`, and locks the interface behind the **Quarantine Lockdown SidePanel** until neutralized. (**Compliance Tiers `1–7` never inspect, quarantine, or delete files on your local machine.**)
 2. **Citizen-Signed Secure Shred:** Executing the **Secure Shred** action performs an irreversible single-pass zero-fill overwrite, disk flush, and unlink of the quarantined file from your storage drive. This action is permanent.
 3. **The Bidirectional Nuclear Override & Cloud Network Consequence:** Advanced users who intentionally unlock and toggle the **Nuclear Override** inside System Preferences to bypass local **Tier 8 Malware** lockouts acknowledge and agree that:
    - You assume 100% of the risk of executing unverified or potentially malicious code on your local machine;

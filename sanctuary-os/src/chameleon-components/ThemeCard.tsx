@@ -10,7 +10,6 @@ import {
   filterBlueprintModArtifacts,
 } from '../shared';
 import { useStore } from '../store';
-import { useTooltipStore } from '../store/tooltipStore';
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from '../shared-components/ContextMenu';
 
 export function resolveThemePreviewData(raw: any): any {
@@ -248,6 +247,7 @@ export const DynamicThemePreviewBanner = React.memo(function DynamicThemePreview
   children,
 }: {
   data: any;
+  compact?: boolean;
   heightClass?: string;
   insetTopClass?: string;
   expanded?: boolean;
@@ -756,6 +756,7 @@ export const DynamicLexiconPreviewBanner = React.memo(function DynamicLexiconPre
   children,
 }: {
   data: any;
+  compact?: boolean;
   heightClass?: string;
   children?: React.ReactNode;
 }) {
@@ -872,6 +873,7 @@ export const DynamicBlueprintPreviewBanner = React.memo(function DynamicBlueprin
   children,
 }: {
   data: any;
+  compact?: boolean;
   heightClass?: string;
   countOverride?: number;
   children?: React.ReactNode;
@@ -990,6 +992,7 @@ export function DynamicTemplatePreviewBanner({
   children,
 }: {
   data: any;
+  compact?: boolean;
   heightClass?: string;
   children?: React.ReactNode;
 }) {
@@ -1063,6 +1066,87 @@ export function DynamicTemplatePreviewBanner({
             </div>
             <span className="text-[7px] font-mono font-black text-[var(--warning)] shrink-0">
               75%
+            </span>
+          </div>
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function DynamicCreationKitPreviewBanner({
+  data,
+  heightClass = 'h-32',
+  children,
+}: {
+  data: any;
+  compact?: boolean;
+  heightClass?: string;
+  children?: React.ReactNode;
+}) {
+  const { t } = useLexicon();
+  const parsed = (() => {
+    if (!data) return {};
+    try {
+      const raw =
+        typeof data.json_data === 'string'
+          ? JSON.parse(data.json_data)
+          : data.json_data || data;
+      return Array.isArray(raw) ? raw[0] || {} : raw || {};
+    } catch {
+      return {};
+    }
+  })();
+
+  const fieldCount = Array.isArray(parsed?.fields) ? parsed.fields.length : 0;
+  const outputCount = Array.isArray(parsed?.outputs) ? parsed.outputs.length : 0;
+  const isSpokeDefault = Boolean(data?.is_community_default || parsed?.is_official_rail);
+  const targetExt = String(parsed?.rails?.target_extension || '.json');
+
+  return (
+    <div
+      className={`w-full ${heightClass} relative overflow-hidden select-none transition-transform duration-500 group-hover/card:scale-[1.02] group-hover:scale-[1.02]`}
+      style={{
+        background:
+          'radial-gradient(circle at 82% 22%, color-mix(in srgb, var(--accent) 22%, transparent) 0%, transparent 62%), var(--glass-card-banner-bg)',
+      }}
+    >
+      <div className="absolute inset-x-3 top-[54px] bottom-2.5 flex gap-2 pointer-events-none z-10">
+        {/* Mini Creation Kit Blueprint Tile */}
+        <div className="w-16 h-full rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex flex-col items-center justify-center p-1.5 gap-0.5 shrink-0">
+          <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
+            {t('icon_architecture', 'architecture')}
+          </span>
+          <span className="text-[9px] font-black uppercase tracking-wider text-[var(--text)] leading-none">
+            {t('kit_short_badge', 'KIT')}
+          </span>
+          <span className="text-[7px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate max-w-full">
+            {targetExt}
+          </span>
+        </div>
+
+        {/* Mini Guided Builder + Guardrail Preview */}
+        <div className="flex-1 h-full flex flex-col justify-between gap-1 min-w-0">
+          <div className="px-2 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1.5 flex-1">
+            <span className="text-[8px] font-black uppercase tracking-wider text-[var(--text)] truncate">
+              {isSpokeDefault
+                ? t('active_default', 'Default')
+                : t('kit_community_badge', 'Creation Kit')}
+            </span>
+            <span className="text-[8px] font-mono font-bold text-[var(--accent)] shrink-0">
+              {`${fieldCount} ${t('kit_fields_short', 'Fields')}`}
+            </span>
+          </div>
+
+          <div className="px-2 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-1.5 flex-1">
+            <span className="text-[8px] font-bold text-[var(--subtext)] truncate">
+              {parsed?.rails?.require_creator_namespace !== false
+                ? t('kit_rail_chip_ns', 'Namespace Protected')
+                : t('kit_guided_outputs_lbl', 'Guided Outputs')}
+            </span>
+            <span className="text-[8px] font-mono font-bold text-[var(--success)] shrink-0">
+              {`${outputCount} ${t('kit_outputs_badge', 'Files')}`}
             </span>
           </div>
         </div>
@@ -1383,38 +1467,6 @@ export function DynamicArtifactPreviewBanner({
   );
 }
 
-let cardBtnTooltipTimer: ReturnType<typeof setTimeout> | null = null;
-
-function showCardActionTooltip(
-  e: React.MouseEvent<HTMLElement>,
-  title: string,
-  variant: 'accent' | 'danger' = 'accent'
-) {
-  if (cardBtnTooltipTimer) clearTimeout(cardBtnTooltipTimer);
-  const el = e.currentTarget;
-  cardBtnTooltipTimer = setTimeout(() => {
-    cardBtnTooltipTimer = null;
-    if (!el.isConnected) return;
-    const rect = el.getBoundingClientRect();
-    useTooltipStore.getState().setTooltip({
-      title,
-      variant,
-      x: rect.left + rect.width / 2,
-      y: rect.bottom + 8,
-      align: 'center',
-      vAlign: 'bottom',
-    });
-  }, 260);
-}
-
-function hideCardActionTooltip() {
-  if (cardBtnTooltipTimer) {
-    clearTimeout(cardBtnTooltipTimer);
-    cardBtnTooltipTimer = null;
-  }
-  useTooltipStore.getState().clearTooltip();
-}
-
 export const ThemeCard = React.memo(function ThemeCard({ id, data, theme, isDev = false, isFav = false, isCloud = false, isFlagged = false, flagReason = '', isSelected, activeThemeId, setActiveThemeId, onClick, CORE_THEMES, handleOpenThemeEditor, toggleFavoriteTheme, handleExportTheme, setNewThemeName, setEditingThemeId, editingThemeId, newThemeName, renameTheme, confirmDelete, setConfirmDelete, deleteTheme, onDelete }: any) {
   const { t } = useLexicon();
   const raw = data || theme;
@@ -1653,69 +1705,6 @@ export const ThemeCard = React.memo(function ThemeCard({ id, data, theme, isDev 
                     </span>
                     <span>{t("theme_preview_custom_badge", "Custom Cover")}</span>
                   </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 opacity-90 group-hover/card:opacity-100 transition-opacity pointer-events-auto" onClick={e => e.stopPropagation()}>
-                {!isDev && toggleFavoriteTheme && (
-                  <button
-                    type="button"
-                    onMouseEnter={e => showCardActionTooltip(e, t("favorite", "Favorite"), "accent")}
-                    onMouseLeave={hideCardActionTooltip}
-                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); toggleFavoriteTheme(id, e); }}
-                    className={`relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] cursor-pointer shadow-sm ${isFav ? 'text-[var(--accent)] border-[var(--accent)]' : 'text-[var(--subtext)] hover:text-[var(--text)]'}`}
-                  >
-                    <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ fontVariationSettings: isFav ? "'FILL' 1" : "'FILL' 0" }}>{t("icon_star", "star")}</span>
-                  </button>
-                )}
-                {handleExportTheme && (
-                  <button
-                    type="button"
-                    onMouseEnter={e => showCardActionTooltip(e, t("btn_export", "Export"), "accent")}
-                    onMouseLeave={hideCardActionTooltip}
-                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); handleExportTheme(e, resolvedData, isDev); }}
-                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
-                  >
-                    <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_save", "save")}</span>
-                  </button>
-                )}
-                {(handleOpenThemeEditor || onClick) && (
-                  <button
-                    type="button"
-                    onMouseEnter={e => showCardActionTooltip(e, t("btn_open_theme_forge", "Open Theme Forge"), "accent")}
-                    onMouseLeave={hideCardActionTooltip}
-                    onClick={e => {
-                      hideCardActionTooltip();
-                      e.stopPropagation();
-                      if (handleOpenThemeEditor) handleOpenThemeEditor(e, id, resolvedData);
-                      else if (onClick) onClick();
-                    }}
-                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] theme-text-accent cursor-pointer shadow-sm"
-                  >
-                    <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_tune", "tune")}</span>
-                  </button>
-                )}
-                {setNewThemeName && setEditingThemeId && (
-                  <button
-                    type="button"
-                    onMouseEnter={e => showCardActionTooltip(e, t("edit", "Edit"), "accent")}
-                    onMouseLeave={hideCardActionTooltip}
-                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); setNewThemeName(resolvedData.name); setEditingThemeId(id); }}
-                    className="relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_35%,transparent)] hover:text-[var(--text)] text-[var(--subtext)] cursor-pointer shadow-sm"
-                  >
-                    <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{t("icon_edit", "edit")}</span>
-                  </button>
-                )}
-                {(!CORE_THEMES || !CORE_THEMES[id]) && !isCloud && resolvedDelete && setConfirmDelete && (
-                  <button
-                    type="button"
-                    onMouseEnter={e => showCardActionTooltip(e, t("delete", "Delete"), "danger")}
-                    onClick={e => { hideCardActionTooltip(); e.stopPropagation(); if (confirmDelete === id) { resolvedDelete(id); setConfirmDelete(false); } else setConfirmDelete(id); }}
-                    onMouseLeave={() => { hideCardActionTooltip(); setConfirmDelete(false); }}
-                    className={`relative w-7 h-7 rounded-lg transition-colors glass-surface border border-[color-mix(in_srgb,var(--text)_15%,transparent)] cursor-pointer shadow-sm ${confirmDelete === id ? 'border-[var(--danger)] text-[var(--danger)] scale-105' : 'hover:border-[color-mix(in_srgb,var(--danger)_50%,transparent)] theme-text-danger'}`}
-                  >
-                    <span className="material-symbols-outlined !text-[14px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{confirmDelete === id ? t("icon_warning", "warning") : t("icon_delete", "delete")}</span>
-                  </button>
                 )}
               </div>
             </div>

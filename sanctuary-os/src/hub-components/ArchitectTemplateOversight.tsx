@@ -15,7 +15,7 @@ import {
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
-import { DynamicTemplatePreviewBanner } from "../chameleon-components/ThemeCard";
+import { DynamicTemplatePreviewBanner, DynamicCreationKitPreviewBanner } from "../chameleon-components/ThemeCard";
 import TemplatePreviewer from "../shared-components/TemplatePreviewer";
 import { supabase } from "../supabase";
 import { useStore } from "../store";
@@ -25,10 +25,13 @@ export default function ArchitectTemplateOversight() {
     const incrementCommunityDefaultsRefreshTrigger = useStore(state => state.incrementCommunityDefaultsRefreshTrigger);
     const [trackedFiles, setTrackedFiles] = useState<any[]>([]);
     const [templates, setTemplates] = useState<any[]>([]);
+    const [creationKits, setCreationKits] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(true);
 
     const [selectedFileGroup, setSelectedFileGroup] = useState<string | null>(null);
     const [selectedTemplateForPreview, setSelectedTemplateForPreview] = useState<any | null>(null);
+    const [selectedKitCategory, setSelectedKitCategory] = useState<string | null>(null);
+    const [selectedKitForPreview, setSelectedKitForPreview] = useState<any | null>(null);
 
     const [isAddPanelOpen, setIsAddPanelOpen] = useState(false);
     const [newFileName, setNewFileName] = useState("");
@@ -42,15 +45,16 @@ export default function ArchitectTemplateOversight() {
     const [tmplSearch, setTmplSearch] = useState("");
     const [tmplSort, setTmplSort] = useState<string>("date");
 
-    const [activeFilterTab, setActiveFilterTab] = useState<"overview" | "active" | "flagged">("overview");
+    const [activeFilterTab, setActiveFilterTab] = useState<"overview" | "active" | "creation_kits" | "flagged">("overview");
     const [flaggedTemplateIds, setFlaggedTemplateIds] = useState<string[]>([]);
 
     useEffect(() => {
         const fetchData = async () => {
             setIsLoading(true);
-            const [trackedRes, tmplRes, ticketsRes] = await Promise.all([
+            const [trackedRes, tmplRes, kitsRes, ticketsRes] = await Promise.all([
                 supabaseServices.getTrackedTemplateFiles(),
                 supabaseServices.getWorkbenchTemplates(),
+                supabaseServices.getCreationKits(),
                 supabase.from('sanctuary_tickets').select('metadata').eq('ticket_type', 'TEMPLATE_FLAG').not('status', 'in', '("closed","resolved")')
             ]);
 
@@ -60,11 +64,22 @@ export default function ArchitectTemplateOversight() {
             if (!tmplRes.error && tmplRes.data) {
                 setTemplates(tmplRes.data.map((tmpl: any) => {
                     let parsedJson: any = {};
-                    try { parsedJson = JSON.parse(tmpl.json_data); } catch (e) { }
+                    try { parsedJson = typeof tmpl.json_data === "string" ? JSON.parse(tmpl.json_data) : (tmpl.json_data || {}); } catch (e) { }
                     return {
                         ...tmpl,
                         parsedData: parsedJson,
                         targetFile: parsedJson.target_file || tmpl.name
+                    };
+                }));
+            }
+            if (!kitsRes.error && kitsRes.data) {
+                setCreationKits(kitsRes.data.map((kitRow: any) => {
+                    let parsedJson: any = {};
+                    try { parsedJson = typeof kitRow.json_data === "string" ? JSON.parse(kitRow.json_data) : (kitRow.json_data || {}); } catch (e) { }
+                    return {
+                        ...kitRow,
+                        parsedData: parsedJson,
+                        kitCategory: String(parsedJson?.category || "General").trim() || "General",
                     };
                 }));
             }
@@ -92,7 +107,7 @@ export default function ArchitectTemplateOversight() {
         const res = await supabaseServices.setCommunityDefaultTemplate(tmpl.id, tmpl.targetFile);
         if (res.error) {
             console.error("Failed to set default:", res.error);
-            alert((t("identities_failed_prefix", "Failed to set default:")) + " " + res.error.message);
+            useStore.getState().pushStatus(`${t("identities_failed_prefix", "Failed to set default:")} ${res.error.message}`, "error");
         } else {
             incrementCommunityDefaultsRefreshTrigger();
         }
@@ -100,6 +115,45 @@ export default function ArchitectTemplateOversight() {
         setSelectedTemplateForPreview(null);
         setRefreshTrigger(prev => prev + 1);
     };
+
+    const handleSetDefaultKit = async (kitItem: any) => {
+        setIsSettingDefault(kitItem.id);
+        const res = await supabaseServices.setCommunityDefaultCreationKit(kitItem.id, kitItem.kitCategory);
+        if (res.error) {
+            useStore.getState().pushStatus(`${t("identities_failed_prefix", "Failed to set default:")} ${res.error.message}`, "error");
+        } else {
+            incrementCommunityDefaultsRefreshTrigger();
+            useStore.getState().pushStatus(t("set_spoke_default_kit_toast", "Selected as Active Spoke Default Creation Kit!"), "success");
+        }
+        setIsSettingDefault(null);
+        setSelectedKitForPreview(null);
+        setRefreshTrigger(prev => prev + 1);
+    };
+
+    const kitCategoryGroups = useMemo(() => {
+        const byCat = new Map<string, any[]>();
+        for (const k of creationKits) {
+            if (k.is_public === false) continue;
+            const cat = k.kitCategory || "General";
+            if (!byCat.has(cat)) byCat.set(cat, []);
+            byCat.get(cat)!.push(k);
+        }
+        let groups = Array.from(byCat.entries()).map(([category, items]) => ({
+            category,
+            items,
+            defaultKit: items.find((i) => i.is_community_default) || null,
+            latestAt: items[0]?.created_at || "",
+        }));
+        if (fileSearch) {
+            const q = fileSearch.toLowerCase();
+            groups = groups.filter(
+                (g) =>
+                    g.category.toLowerCase().includes(q) ||
+                    g.items.some((i) => String(i.name || "").toLowerCase().includes(q))
+            );
+        }
+        return groups.sort((a, b) => a.category.localeCompare(b.category));
+    }, [creationKits, fileSearch]);
 
     const processedFiles = useMemo(() => {
         let filtered = trackedFiles;
@@ -170,9 +224,15 @@ export default function ArchitectTemplateOversight() {
         },
         {
             id: "active",
-            label: t("status_active", "Active"),
-            icon: t("icon_description", "description"),
+            label: t("tab_config_templates", "Config Templates"),
+            icon: t("icon_tune", "tune"),
             number: trackedFiles.length.toString(),
+        },
+        {
+            id: "creation_kits",
+            label: t("tab_creation_kits", "Creation Kits"),
+            icon: t("icon_architecture", "architecture"),
+            number: kitCategoryGroups.length.toString(),
         },
         {
             id: "flagged",
@@ -262,6 +322,69 @@ export default function ArchitectTemplateOversight() {
                     <div className="flex justify-between items-center w-full">
                         <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
                             {tf.created_at ? new Date(tf.created_at).toLocaleDateString() : t("status_active", "Active")}
+                        </span>
+                        <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+                            {t("btn_view", "View")} <span className="text-base leading-none">&rarr;</span>
+                        </span>
+                    </div>
+                }
+            />
+        );
+    };
+
+    const renderKitCategoryCard = (grp: { category: string; items: any[]; defaultKit: any | null; latestAt: string }) => {
+        const statusLabel = grp.defaultKit
+            ? t("active_default", "Default")
+            : t("status_active", "Active");
+        const statusIcon = grp.defaultKit
+            ? t("icon_verified", "verified")
+            : t("icon_architecture", "architecture");
+        const statusIconColor = grp.defaultKit
+            ? "text-[var(--success)]"
+            : "text-[var(--accent)]";
+
+        return (
+            <UniversalCard
+                key={`kit_cat_${grp.category}`}
+                onClick={() => { setSelectedKitCategory(grp.category); setSelectedKitForPreview(null); }}
+                layout="vertical"
+                icon={t("icon_architecture", "architecture")}
+                customIcon={
+                    <DynamicCreationKitPreviewBanner
+                        data={grp.defaultKit || grp.items[0] || { name: grp.category }}
+                        heightClass="h-full"
+                    />
+                }
+                title={grp.category}
+                subtitle={
+                    grp.defaultKit
+                        ? `${t("active_default", "Default")}: ${grp.defaultKit.name}`
+                        : `${grp.items.length} ${t("tab_creation_kits", "Creation Kits")} ${t("available", "Available")}`
+                }
+                imageOverlay={
+                    <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                        <div className={VAULT_CHIP_CLASS}>
+                            <span className={`material-symbols-outlined !text-[12px] ${statusIconColor}`}>
+                                {statusIcon}
+                            </span>
+                            <span>{statusLabel}</span>
+                        </div>
+                    </div>
+                }
+                badges={
+                    <div className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_architecture", "architecture")}
+                        </span>
+                        <span>
+                            {grp.items.length} {t("tab_creation_kits", "Creation Kits")}
+                        </span>
+                    </div>
+                }
+                footer={
+                    <div className="flex justify-between items-center w-full">
+                        <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
+                            {grp.latestAt ? new Date(grp.latestAt).toLocaleDateString() : t("status_active", "Active")}
                         </span>
                         <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
                             {t("btn_view", "View")} <span className="text-base leading-none">&rarr;</span>
@@ -367,6 +490,23 @@ export default function ArchitectTemplateOversight() {
                 </HubOverviewSection>
 
                 <HubOverviewSection
+                    icon={t("icon_architecture", "architecture")}
+                    iconColorClass="text-[var(--accent)]"
+                    title={t("tab_creation_kits", "Creation Kits")}
+                    subtitle={t(
+                        "templates_overview_kits_sub",
+                        "Select which community Creation Kits serve as the active Spoke Defaults by category"
+                    )}
+                    onJump={() => setActiveFilterTab("creation_kits")}
+                    jumpTooltip={t("tab_creation_kits", "Creation Kits")}
+                    isEmpty={kitCategoryGroups.length === 0}
+                    emptyIcon={t("icon_architecture", "architecture")}
+                    emptyTitle={t("empty_title_creation_kits", "No Creation Kits Found")}
+                >
+                    {kitCategoryGroups.slice(0, 3).map(renderKitCategoryCard)}
+                </HubOverviewSection>
+
+                <HubOverviewSection
                     icon={t("icon_flag", "flag")}
                     iconColorClass="text-[var(--warning)]"
                     title={t("recent_flagged_files", "Recent Flagged")}
@@ -427,7 +567,17 @@ export default function ArchitectTemplateOversight() {
                         icon={t("icon_sync", "sync")}
                         title={t("intercepting", "Intercepting {Dispatches}...")}
                     />
-                ) : activeFilterTab === 'overview' ? renderLanding() : (
+                ) : activeFilterTab === 'overview' ? renderLanding() : activeFilterTab === 'creation_kits' ? (
+                    <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        {kitCategoryGroups.length === 0 ? (
+                            <EmptyState icon={t("icon_architecture", "architecture")} title={t("empty_title_creation_kits", "No Creation Kits Found")} className="col-span-full py-16" />
+                        ) : (
+                            <div className="sa-card-grid">
+                                {kitCategoryGroups.map(renderKitCategoryCard)}
+                            </div>
+                        )}
+                    </div>
+                ) : (
                     <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
                         {isLoading ? (
                             <EmptyState
@@ -437,7 +587,7 @@ export default function ArchitectTemplateOversight() {
                         ) : (activeFilterTab !== 'active' || Boolean(fileSearch.trim())) && processedFiles.length === 0 ? (
                             <EmptyState icon={t("icon_architecture", "architecture")} title={t("no_tracked_files", "No tracked files")} className="col-span-full py-16" />
                         ) : (
-                            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                            <div className="sa-card-grid">
                                 {activeFilterTab === 'active' && !fileSearch.trim() && renderTrackFileLeadCard()}
                                 {processedFiles.map(renderTrackedFileCard)}
                             </div>
@@ -725,6 +875,166 @@ export default function ArchitectTemplateOversight() {
                             icon={t("icon_visibility", "visibility")}
                         >
                             <TemplatePreviewer templateData={selectedTemplateForPreview.parsedData} compact={false} />
+                        </UniversalGroup>
+                    </div>
+                )}
+            </SidePanel>
+
+            <SidePanel
+                isOpen={!!selectedKitCategory}
+                onClose={() => setSelectedKitCategory(null)}
+                title={selectedKitCategory || t("tab_creation_kits", "Creation Kits")}
+                subtitle={t("manage_community_defaults", "Manage community defaults")}
+                icon={t("icon_architecture", "architecture")}
+                iconColorClass="text-[var(--accent)]"
+                isResizable={false}
+                widthClass="w-full md:w-[900px]"
+            >
+                {(() => {
+                    const catKits = creationKits.filter(
+                        (k) => k.kitCategory === selectedKitCategory && k.is_public !== false
+                    );
+                    const defaultKit = catKits.find((k) => k.is_community_default) || null;
+                    return (
+                        <div className="flex flex-col gap-5 pb-8">
+                            <SidePanelHeroCard
+                                title={selectedKitCategory || t("tab_creation_kits", "Creation Kits")}
+                                subtitle={t("manage_community_defaults", "Manage community defaults")}
+                                label={t("tab_creation_kits", "Creation Kits")}
+                                icon={t("icon_architecture", "architecture")}
+                                variant="accent"
+                            >
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                                    <StatBox
+                                        label={t("available", "Available")}
+                                        value={catKits.length}
+                                        icon={t("icon_architecture", "architecture")}
+                                        iconColorClass="text-[var(--accent)]"
+                                    />
+                                    <StatBox
+                                        label={t("active_default", "Default")}
+                                        value={defaultKit?.name || "--"}
+                                        icon={t("icon_verified", "verified")}
+                                        iconColorClass="text-[var(--success)]"
+                                    />
+                                </div>
+                            </SidePanelHeroCard>
+
+                            <UniversalGroup
+                                title={t("tab_creation_kits", "Creation Kits")}
+                                icon={t("icon_architecture", "architecture")}
+                            >
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-2">
+                                    {catKits.map((kitRow) => (
+                                        <UniversalCard
+                                            key={kitRow.id}
+                                            onClick={() => setSelectedKitForPreview(kitRow)}
+                                            layout="vertical"
+                                            icon={t("icon_architecture", "architecture")}
+                                            customIcon={<DynamicCreationKitPreviewBanner data={kitRow} heightClass="h-full" />}
+                                            title={kitRow.name}
+                                            subtitle={kitRow.description || t("no_desc", "No description provided.")}
+                                            imageOverlay={
+                                                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                                                    <div className={VAULT_CHIP_CLASS}>
+                                                        <span className={`material-symbols-outlined !text-[12px] ${kitRow.is_community_default ? "text-[var(--success)]" : "text-[var(--accent)]"}`}>
+                                                            {kitRow.is_community_default ? t("icon_verified", "verified") : t("icon_architecture", "architecture")}
+                                                        </span>
+                                                        <span>
+                                                            {kitRow.is_community_default ? t("active_default", "Default") : t("status_active", "Active")}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            }
+                                            badges={
+                                                <div className={VAULT_CHIP_CLASS}>
+                                                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                                                        {t("icon_person", "person")}
+                                                    </span>
+                                                    <span>{kitRow.author || t("unknown", "Unknown")}</span>
+                                                </div>
+                                            }
+                                            footer={
+                                                <div className="flex justify-between items-center w-full">
+                                                    <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
+                                                        <span className="material-symbols-outlined !text-[12px] opacity-70">{t("icon_calendar_today", "calendar_today")}</span>
+                                                        {kitRow.created_at ? new Date(kitRow.created_at).toLocaleDateString() : ""}
+                                                    </span>
+                                                    <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+                                                        {t("preview_title", "Preview")} <span className="text-base leading-none">&rarr;</span>
+                                                    </span>
+                                                </div>
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                            </UniversalGroup>
+                        </div>
+                    );
+                })()}
+            </SidePanel>
+
+            <SidePanel
+                isOpen={!!selectedKitForPreview}
+                onClose={() => setSelectedKitForPreview(null)}
+                title={selectedKitForPreview?.name || t("preview_title", "Preview")}
+                subtitle={t("creation_kit_inspector", "Creation Kit Inspector")}
+                icon={t("icon_architecture", "architecture")}
+                iconColorClass="text-[var(--accent)]"
+                isResizable={false}
+                widthClass="w-full md:w-[850px]"
+                backdropZ="z-[45000]"
+                panelZ="z-[45001]"
+                noBackdropDim={true}
+                headerActions={
+                    selectedKitForPreview ? (
+                        <PanelHeaderGroup>
+                            {selectedKitForPreview.is_community_default ? (
+                                <PanelHeaderButton
+                                    icon={t("icon_verified", "verified")}
+                                    variant="success"
+                                    tooltip={t("active_default", "Default")}
+                                    disabled={true}
+                                />
+                            ) : (
+                                <PanelHeaderButton
+                                    icon={t("icon_check", "check")}
+                                    variant="success"
+                                    tooltip={isSettingDefault === selectedKitForPreview.id ? t("setting", "Setting...") : t("set_default", "Set Default")}
+                                    disabled={isSettingDefault === selectedKitForPreview.id}
+                                    onClick={() => handleSetDefaultKit(selectedKitForPreview)}
+                                />
+                            )}
+                        </PanelHeaderGroup>
+                    ) : null
+                }
+            >
+                {selectedKitForPreview && (
+                    <div className="flex flex-col w-full gap-5 pb-8">
+                        <SidePanelHeroCard
+                            title={selectedKitForPreview.name}
+                            subtitle={selectedKitForPreview.description || ""}
+                            label={selectedKitForPreview.kitCategory}
+                            icon={t("icon_architecture", "architecture")}
+                            variant={selectedKitForPreview.is_community_default ? "success" : "accent"}
+                        />
+                        <UniversalGroup
+                            title={`${t("kit_fields_count_lbl", "Form Fields")} (${(selectedKitForPreview.parsedData?.fields || []).length})`}
+                            icon={t("icon_dynamic_form", "dynamic_form")}
+                        >
+                            <div className="flex flex-col gap-2">
+                                {(selectedKitForPreview.parsedData?.fields || []).map((f: any, idx: number) => (
+                                    <div
+                                        key={`${f.id}_${idx}`}
+                                        className="px-3.5 py-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between gap-2"
+                                    >
+                                        <span className="text-xs font-bold text-[var(--text)]">{f.label || f.id}</span>
+                                        <span className={`${VAULT_CHIP_CLASS} ml-auto px-2 py-0.5 text-[9px] font-mono font-bold text-[var(--accent)]`}>
+                                            {f.field_type}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
                         </UniversalGroup>
                     </div>
                 )}

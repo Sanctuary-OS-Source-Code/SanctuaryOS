@@ -154,7 +154,7 @@ export default function CommandConflictsPanel({
       subtitle={t("bp_load_order_conflicts", "Load Order & Tuning Conflicts")}
       icon={headerIcon}
       iconColorClass={headerIconColorClass}
-      widthClass="w-[90vw] md:w-[760px]"
+      widthClass="w-[94vw] md:w-[820px] lg:w-[880px]"
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
         <SidePanelHeroCard
@@ -255,7 +255,7 @@ export default function CommandConflictsPanel({
             title={`${t("bp_load_order_conflicts", "Conflicts Detected")} (${filteredConflicts.length})`}
             icon={headerIcon}
           >
-            <div className="flex flex-col gap-3 w-full">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
               {filteredConflicts.map((ac) => (
                 <ConflictComparisonCard
                   key={ac.pairId}

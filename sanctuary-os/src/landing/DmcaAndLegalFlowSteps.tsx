@@ -188,9 +188,6 @@ export function getLegalComplianceMissingReasons(
   const missing: string[] = [];
 
   if (draft.subType === "privacy_general") {
-    if (replyEmail.trim().length < 3) {
-      missing.push(t("landing_contact_form_reply_to", "Reply Email or Handle"));
-    }
     if (subject.trim().length < 3) {
       missing.push(t("landing_contact_form_subject", "Subject"));
     }

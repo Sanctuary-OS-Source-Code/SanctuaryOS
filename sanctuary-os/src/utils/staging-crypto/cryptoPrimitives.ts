@@ -64,12 +64,159 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 const STAGING_SECRET_STORAGE_PREFIX = "sanctuary_staging_secret_v2_";
+const KEYRING_ENVELOPE_PREFIX = "zkkr1$";
+const KEYRING_WRAP_PBKDF2_ITERATIONS = 210_000;
+const ROLLING_SYNC_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 const inMemoryStagingSecrets = new Map<string, string>();
+const inMemoryWrappingKeys = new Map<string, Promise<CryptoKey>>();
 const inFlightSecretSyncs = new Set<string>();
 const inFlightSecretResolutions = new Map<string, Promise<string>>();
 const syncedKeyringSecrets = new Map<string, string>();
 let keyringTableUnavailable = false;
 const derivedAesKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function isWrappedKeyringEnvelope(val: string): boolean {
+  return typeof val === "string" && val.startsWith(KEYRING_ENVELOPE_PREFIX);
+}
+
+async function deriveLocalKeyringWrappingKey(
+  userId: string,
+  rawSecretInput: string
+): Promise<CryptoKey> {
+  const cleanUid = String(userId || "").trim().toLowerCase();
+  const enc = new TextEncoder();
+  const saltDigest = await window.crypto.subtle.digest(
+    "SHA-256",
+    enc.encode(`SanctuaryOS-ClientOnly-KeyringWrap-v1:${cleanUid}`)
+  );
+  const keyMaterial = await window.crypto.subtle.importKey(
+    "raw",
+    enc.encode(`SanctuaryOS-LocalKeyringPass-v1:${rawSecretInput}`),
+    { name: "PBKDF2" },
+    false,
+    ["deriveKey"]
+  );
+  return window.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: saltDigest,
+      iterations: KEYRING_WRAP_PBKDF2_ITERATIONS,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function wrapSecretForCloudKeyring(
+  userId: string,
+  plainSecret: string,
+  wrapKey: CryptoKey
+): Promise<string> {
+  const cleanUid = String(userId || "").trim().toLowerCase();
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const aad = new TextEncoder().encode(`zkkr1:${cleanUid}`);
+  const pt = new TextEncoder().encode(plainSecret);
+  const ctBuf = await window.crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv: iv as unknown as BufferSource,
+      additionalData: aad as unknown as BufferSource,
+    },
+    wrapKey,
+    pt as unknown as BufferSource
+  );
+  return `${KEYRING_ENVELOPE_PREFIX}${bytesToBase64(iv)}$${bytesToBase64(new Uint8Array(ctBuf))}`;
+}
+
+async function unwrapSecretFromCloudKeyring(
+  userId: string,
+  envelope: string,
+  wrapKey: CryptoKey
+): Promise<string | null> {
+  if (!isWrappedKeyringEnvelope(envelope)) return null;
+  const body = envelope.slice(KEYRING_ENVELOPE_PREFIX.length);
+  const sepIdx = body.indexOf("$");
+  if (sepIdx <= 0) return null;
+  try {
+    const iv = base64ToBytes(body.slice(0, sepIdx));
+    const ct = base64ToBytes(body.slice(sepIdx + 1));
+    const cleanUid = String(userId || "").trim().toLowerCase();
+    const aad = new TextEncoder().encode(`zkkr1:${cleanUid}`);
+    const ptBuf = await window.crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: iv as unknown as BufferSource,
+        additionalData: aad as unknown as BufferSource,
+      },
+      wrapKey,
+      ct as unknown as BufferSource
+    );
+    const decoded = new TextDecoder().decode(ptBuf).trim();
+    return decoded.length >= 32 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Primes the client-only AES-256-GCM wrapping key from the user's raw password or
+ * 256-bit Sovereign Recovery Key (never sent to GoTrue/Supabase) and immediately
+ * seals or migrates `user_encrypted_keyrings` so plaintext secrets never rest in Postgres.
+ */
+export async function primeKeyringWrappingSecret(
+  userId: string,
+  rawPasswordOrSovereignKey: string
+): Promise<void> {
+  const cleanUid = String(userId || "").trim();
+  const cleanPass = String(rawPasswordOrSovereignKey || "").trim();
+  if (!cleanUid || cleanPass.length < 8) return;
+  const keyPromise = deriveLocalKeyringWrappingKey(cleanUid, cleanPass);
+  inMemoryWrappingKeys.set(cleanUid, keyPromise);
+  try {
+    await keyPromise;
+    syncedKeyringSecrets.delete(cleanUid);
+    const resolved = await resolveStagingVaultSecret(cleanUid, undefined, true);
+    if (resolved && resolved.length >= 32) {
+      syncStagingSecretToKeyring(cleanUid, resolved);
+    }
+  } catch {
+    // Non-fatal; local secret cache remains active
+  }
+}
+
+export function clearLocalStagingSecrets(userId?: string): void {
+  if (userId) {
+    inMemoryStagingSecrets.delete(userId);
+    inMemoryWrappingKeys.delete(userId);
+    syncedKeyringSecrets.delete(userId);
+    try {
+      localStorage.removeItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`);
+    } catch {}
+    return;
+  }
+  inMemoryStagingSecrets.clear();
+  inMemoryWrappingKeys.clear();
+  syncedKeyringSecrets.clear();
+  derivedAesKeyCache.clear();
+  try {
+    if (typeof localStorage !== "undefined") {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(STAGING_SECRET_STORAGE_PREFIX)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {}
+}
 
 function generateRandom256BitHex(): string {
   const bytes = new Uint8Array(32);
@@ -180,8 +327,27 @@ export async function resolveStagingVaultSecret(
           typeof (krRow as any).staging_secret_v2 === "string" &&
           (krRow as any).staging_secret_v2.trim().length >= 32
         ) {
-          keyringSecret = (krRow as any).staging_secret_v2.trim();
-          syncedKeyringSecrets.set(userId, keyringSecret);
+          const rawStored = (krRow as any).staging_secret_v2.trim();
+          if (isWrappedKeyringEnvelope(rawStored)) {
+            const wrapKeyPromise = inMemoryWrappingKeys.get(userId);
+            if (wrapKeyPromise) {
+              try {
+                const wrapKey = await wrapKeyPromise;
+                const unwrapped = await unwrapSecretFromCloudKeyring(
+                  userId,
+                  rawStored,
+                  wrapKey
+                );
+                if (unwrapped) {
+                  keyringSecret = unwrapped;
+                  syncedKeyringSecrets.set(userId, unwrapped);
+                }
+              } catch {}
+            }
+          } else {
+            // Legacy plaintext keyring row: read once for seamless continuity and re-seal when wrapping key is primed
+            keyringSecret = rawStored;
+          }
         }
       }
 
@@ -202,8 +368,8 @@ export async function resolveStagingVaultSecret(
       try {
         localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`, cloudSecret);
       } catch {}
-      // Migrate legacy JWT user_metadata secret into isolated RLS table and scrub it from JWT tokens
-      if (legacyJwtSecret || !keyringSecret) {
+      // Seal legacy JWT or legacy plaintext DB secret into a zkkr1$ client-wrapped envelope
+      if (legacyJwtSecret || !keyringSecret || syncedKeyringSecrets.get(userId) !== cloudSecret) {
         syncStagingSecretToKeyring(userId, cloudSecret, Boolean(legacyJwtSecret));
       }
       return cloudSecret;
@@ -211,7 +377,7 @@ export async function resolveStagingVaultSecret(
 
     try {
       const localSecret = (localStorage.getItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`) || "").trim();
-      if (localSecret.length >= 32) {
+      if (localSecret.length >= 32 && !isWrappedKeyringEnvelope(localSecret)) {
         inMemoryStagingSecrets.set(userId, localSecret);
         syncStagingSecretToKeyring(userId, localSecret);
         return localSecret;
@@ -223,7 +389,10 @@ export async function resolveStagingVaultSecret(
     try {
       localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`, generated);
     } catch {}
-    syncStagingSecretToKeyring(userId, generated);
+    // Never overwrite an existing wrapped cloud keyring if this device simply hasn't unlocked it yet
+    if (!syncedKeyringSecrets.has(userId)) {
+      syncStagingSecretToKeyring(userId, generated, false, true);
+    }
     return generated;
   })();
 
@@ -238,9 +407,12 @@ export async function resolveStagingVaultSecret(
 function syncStagingSecretToKeyring(
   userId: string,
   secret: string,
-  scrubLegacyJwtMetadata = false
+  scrubLegacyJwtMetadata = false,
+  skipOverwriteIfExistingWrapped = false
 ): void {
-  if (!userId || !secret || inFlightSecretSyncs.has(userId)) return;
+  if (!userId || !secret || isWrappedKeyringEnvelope(secret) || inFlightSecretSyncs.has(userId)) {
+    return;
+  }
   if (keyringTableUnavailable) return;
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   if (
@@ -249,18 +421,39 @@ function syncStagingSecretToKeyring(
   ) {
     return;
   }
+  const wrapKeyPromise = inMemoryWrappingKeys.get(userId);
+  // Zero-PII Hardgate: NEVER upload plaintext `staging_secret_v2` to Supabase.
+  // Cloud keyring persistence only runs when a client-only wrapping key is primed in memory.
+  if (!wrapKeyPromise && !scrubLegacyJwtMetadata) {
+    return;
+  }
   if (syncedKeyringSecrets.get(userId) === secret && !scrubLegacyJwtMetadata) {
     return;
   }
   inFlightSecretSyncs.add(userId);
   (async () => {
     try {
-      if (syncedKeyringSecrets.get(userId) !== secret) {
+      if (wrapKeyPromise && syncedKeyringSecrets.get(userId) !== secret) {
+        if (skipOverwriteIfExistingWrapped) {
+          const { data: existingRow } = await supabaseAuth
+            .from("user_encrypted_keyrings")
+            .select("staging_secret_v2")
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (
+            existingRow &&
+            isWrappedKeyringEnvelope(String((existingRow as any).staging_secret_v2 || ""))
+          ) {
+            return;
+          }
+        }
+        const wrapKey = await wrapKeyPromise;
+        const sealedEnvelope = await wrapSecretForCloudKeyring(userId, secret, wrapKey);
         const { error: upsertErr } = await supabaseAuth
           .from("user_encrypted_keyrings")
           .upsert({
             user_id: userId,
-            staging_secret_v2: secret,
+            staging_secret_v2: sealedEnvelope,
             updated_at: new Date().toISOString(),
           });
         if (upsertErr) {
@@ -311,20 +504,152 @@ async function sha256HexUtf8(raw: string): Promise<string> {
     .join("");
 }
 
+export interface SpokeRelinkOptions {
+  spokeScope?: string;
+  explicitSecret?: string;
+}
+
+export interface SpokeRelinkLedgerEntry {
+  scope: string;
+  host: string;
+  label: string;
+  workspaceId?: string;
+  lastSyncedAt: string;
+}
+
+const SPOKE_RELINK_LEDGER_PREFIX = "sanctuary_spoke_relink_ledger_v1:";
+
 /**
- * Domain-separated Spoke Relink Claim Secret derived from the user's private
- * `staging_vault_secret_v2` so sharing a Cut-the-Cord relink token with an
- * independent Spoke never reveals the user's Hub staging encryption secret.
+ * Normalizes a Spoke's immutable identity into a canonical domain separator
+ * (preferring the Spoke's lowercase HTTPS origin so renames or Hub detachment
+ * never invalidate the user's isolated per-Spoke relink secret).
+ */
+export function normalizeSpokeRelinkScope(rawScope?: string | null): string {
+  const trimmed = String(rawScope || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}`;
+    } catch {
+      return trimmed.replace(/\/+$/, "").toLowerCase();
+    }
+  }
+  const clean = trimmed.toLowerCase().replace(/^workspace:/, "");
+  return clean ? `workspace:${clean}` : "";
+}
+
+export function extractSpokeRelinkHost(rawScope?: string | null): string {
+  const norm = normalizeSpokeRelinkScope(rawScope);
+  if (!norm) return "";
+  if (norm.startsWith("http://") || norm.startsWith("https://")) {
+    try {
+      return new URL(norm).host.toLowerCase();
+    } catch {
+      return norm.replace(/^https?:\/\//i, "");
+    }
+  }
+  return norm.replace(/^workspace:/, "");
+}
+
+export function readSpokeRelinkLedger(userId: string): SpokeRelinkLedgerEntry[] {
+  const cleanUid = String(userId || "").trim().toLowerCase();
+  if (!cleanUid || typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${SPOKE_RELINK_LEDGER_PREFIX}${cleanUid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.scope === "string" && item.scope.trim().length > 0)
+      .map((item) => ({
+        scope: normalizeSpokeRelinkScope(item.scope),
+        host: String(item.host || extractSpokeRelinkHost(item.scope)),
+        label: String(item.label || item.host || item.workspaceId || item.scope),
+        workspaceId: item.workspaceId ? String(item.workspaceId) : undefined,
+        lastSyncedAt: String(item.lastSyncedAt || new Date().toISOString()),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Records a Zero-PII local directory entry of every Spoke whose relink commitment
+ * has been synced (never storing any secret material) so Citizens & Masons can still
+ * identify and derive an offline Spoke's isolated token even if it leaves the Hub.
+ */
+export function recordSpokeRelinkLedgerEntry(
+  userId: string,
+  entry: { scope: string; label?: string; workspaceId?: string }
+): void {
+  const cleanUid = String(userId || "").trim().toLowerCase();
+  const normScope = normalizeSpokeRelinkScope(entry?.scope);
+  if (!cleanUid || !normScope || typeof localStorage === "undefined") return;
+  try {
+    const existing = readSpokeRelinkLedger(cleanUid);
+    const host = extractSpokeRelinkHost(normScope);
+    const nextEntry: SpokeRelinkLedgerEntry = {
+      scope: normScope,
+      host,
+      label: String(entry.label || "").trim() || host || String(entry.workspaceId || normScope),
+      workspaceId: entry.workspaceId ? String(entry.workspaceId).trim() : undefined,
+      lastSyncedAt: new Date().toISOString(),
+    };
+    const filtered = existing.filter((it) => it.scope !== normScope);
+    const updated = [nextEntry, ...filtered].slice(0, 64);
+    localStorage.setItem(`${SPOKE_RELINK_LEDGER_PREFIX}${cleanUid}`, JSON.stringify(updated));
+  } catch {
+    // Non-fatal in private/quota-limited storage
+  }
+}
+
+function resolveRelinkOptions(
+  arg2?: string | SpokeRelinkOptions,
+  arg3?: string
+): SpokeRelinkOptions {
+  if (arg2 && typeof arg2 === "object") {
+    return {
+      spokeScope: arg2.spokeScope,
+      explicitSecret: arg2.explicitSecret,
+    };
+  }
+  if (typeof arg2 === "string" && arg2.trim()) {
+    const trimmed = arg2.trim();
+    if (/^https?:\/\//i.test(trimmed) || trimmed.toLowerCase().startsWith("workspace:")) {
+      return { spokeScope: trimmed, explicitSecret: arg3 };
+    }
+    return { explicitSecret: trimmed, spokeScope: arg3 };
+  }
+  return { spokeScope: arg3 };
+}
+
+/**
+ * Per-Spoke domain-separated Relink Claim Secret derived from the user's private
+ * `staging_vault_secret_v2` AND the target Spoke's canonical scope (`spokeScope`).
+ * Sharing a Cut-the-Cord token with Spoke A reveals zero information about Spoke B,
+ * Spoke C, or the user's Hub staging encryption secret.
  */
 export async function deriveSpokeRelinkSecret(
   userId: string,
-  explicitSecret?: string
+  optionsOrSecret?: string | SpokeRelinkOptions,
+  spokeScopeOverride?: string
 ): Promise<string> {
   const cleanUid = String(userId || "").trim().toLowerCase();
   if (!cleanUid) {
     throw new Error("Cannot derive Spoke Relink Secret without a System ID.");
   }
+  const { spokeScope, explicitSecret } = resolveRelinkOptions(
+    optionsOrSecret,
+    spokeScopeOverride
+  );
   const masterSecret = await resolveStagingVaultSecret(userId, explicitSecret);
+  const normScope = normalizeSpokeRelinkScope(spokeScope);
+  if (normScope) {
+    return sha256HexUtf8(
+      `sanctuary_spoke_relink_secret_v2:${cleanUid}:${normScope}:${masterSecret}`
+    );
+  }
   return sha256HexUtf8(`sanctuary_spoke_relink_secret_v1:${cleanUid}:${masterSecret}`);
 }
 
@@ -335,19 +660,29 @@ export async function deriveSpokeRelinkSecret(
  */
 export async function deriveSpokeRelinkCommitmentHash(
   userId: string,
-  explicitSecret?: string
+  optionsOrSecret?: string | SpokeRelinkOptions,
+  spokeScopeOverride?: string
 ): Promise<string> {
   const cleanUid = String(userId || "").trim().toLowerCase();
-  const claimSecret = await deriveSpokeRelinkSecret(userId, explicitSecret);
+  const claimSecret = await deriveSpokeRelinkSecret(
+    userId,
+    optionsOrSecret,
+    spokeScopeOverride
+  );
   return sha256HexUtf8(`sanctuary_spoke_relink_v1:${cleanUid}:${claimSecret}`);
 }
 
 export async function buildSpokeRelinkToken(
   userId: string,
-  explicitSecret?: string
+  optionsOrSecret?: string | SpokeRelinkOptions,
+  spokeScopeOverride?: string
 ): Promise<string> {
   const cleanUid = String(userId || "").trim().toLowerCase();
-  const claimSecret = await deriveSpokeRelinkSecret(userId, explicitSecret);
+  const claimSecret = await deriveSpokeRelinkSecret(
+    userId,
+    optionsOrSecret,
+    spokeScopeOverride
+  );
   return `SRK1.${cleanUid}.${claimSecret}`;
 }
 
@@ -421,7 +756,6 @@ export async function pushEncryptedSupporterVault(
       .delete()
       .eq("user_token", supporterToken);
 
-    const tenYearsMs = 10 * 365 * 24 * 60 * 60 * 1000;
     const { error } = await client.from("citizen_staging_queue").insert([
       {
         user_token: supporterToken,
@@ -430,7 +764,7 @@ export async function pushEncryptedSupporterVault(
         iv: bytesToBase64(iv),
         salt: bytesToBase64(salt),
         item_count: 0,
-        expires_at: new Date(Date.now() + tenYearsMs).toISOString(),
+        expires_at: new Date(Date.now() + ROLLING_SYNC_TTL_MS).toISOString(),
       },
     ]);
     if (error) throw error;
@@ -549,7 +883,6 @@ export async function pushEncryptedNotificationSyncState(
     );
 
     const client = supabaseAuth || supabase;
-    const tenYearsMs = 10 * 365 * 24 * 60 * 60 * 1000;
     const { data: insertedRows, error } = await client
       .from("citizen_staging_queue")
       .insert([
@@ -560,7 +893,7 @@ export async function pushEncryptedNotificationSyncState(
           iv: bytesToBase64(iv),
           salt: bytesToBase64(salt),
           item_count: 0,
-          expires_at: new Date(Date.now() + tenYearsMs).toISOString(),
+          expires_at: new Date(Date.now() + ROLLING_SYNC_TTL_MS).toISOString(),
         },
       ])
       .select("id");
@@ -643,6 +976,44 @@ export async function deriveUserStagingToken(
   const digest = await window.crypto.subtle.digest("SHA-256", encoded);
   const hashArray = Array.from(new Uint8Array(digest));
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function derivePushWakeupChannelTokens(
+  userId: string,
+  explicitSecret?: string
+): Promise<{ stagingPushToken: string; companionPushToken: string }> {
+  const secret = await resolveStagingVaultSecret(userId, explicitSecret);
+  const [stagingPushToken, companionPushToken] = await Promise.all([
+    sha256HexUtf8(`sanctuary_push_stage_wakeup_v2:${userId}:${secret}`),
+    sha256HexUtf8(`sanctuary_push_companion_wakeup_v2:${userId}:${secret}`),
+  ]);
+  return { stagingPushToken, companionPushToken };
+}
+
+/**
+ * Computes every blind staging lookup token owned by this Citizen on-device so
+ * 1-Click Account Shredding can purge all E2EE queue rows across Hub and Spokes
+ * before destroying local keys.
+ */
+export async function collectAllCitizenStagingTokens(
+  userId: string,
+  email?: string
+): Promise<string[]> {
+  if (!userId) return [];
+  try {
+    const secret = await resolveStagingVaultSecret(userId);
+    const normEmail = (email || "").trim().toLowerCase();
+    const tokens = await Promise.all([
+      deriveUserStagingToken(userId, normEmail, secret),
+      deriveUserSupporterVaultToken(userId, normEmail, secret),
+      deriveUserNotificationSyncToken(userId, normEmail, secret),
+      sha256HexUtf8(`sanctuary_citizen_companion_v2:${userId}:${normEmail}:${secret}`),
+      sha256HexUtf8(`sanctuary_companion_radar_v1:${userId}:${normEmail}:${secret}`),
+    ]);
+    return Array.from(new Set(tokens.filter((t) => /^[0-9a-f]{64}$/i.test(t))));
+  } catch {
+    return [];
+  }
 }
 
 export async function deriveAesGcmKey(

@@ -1,5 +1,11 @@
+import { useMemo, useState } from "react";
 import { useStore } from "../../store";
 import { isStandaloneFork, isStandaloneOrExternalActive } from "../../supabase";
+import {
+  extractSpokeRelinkHost,
+  normalizeSpokeRelinkScope,
+  readSpokeRelinkLedger,
+} from "../../utils/stagingCrypto";
 import {
   SidePanelTitleInput,
   UniversalGroup,
@@ -7,6 +13,7 @@ import {
 import {
   SidePanel,
   SidePanelFilterBar,
+  SidePanelHeroCard,
   ActionButton,
   DashboardStatTile,
   VAULT_CHIP_CLASS,
@@ -88,10 +95,77 @@ export function CoreSecuritySidePanels({
   updateAuth,
   handleCopySystemId,
   handleCopyRelinkToken,
+  handleExportRelinkBackup,
   handleClaimLegacySpokeProfile,
+  deleteConfirmInput,
+  setDeleteConfirmInput,
+  shreddingAccount,
+  exportingAccountJson,
+  handleShredAccount,
+  handleExportAccountJson,
   activeTabFactors,
   isPasskeyFormOpen,
 }: any) {
+  const workspaces = useStore((s) => s.workspaces);
+  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
+  const [manualSpokeScopeInput, setManualSpokeScopeInput] = useState("");
+
+  const relinkSpokeEntries = useMemo(() => {
+    if (!session?.user?.id) return [];
+    const byScope = new Map<
+      string,
+      {
+        scope: string;
+        host: string;
+        label: string;
+        workspaceId?: string;
+        isActive: boolean;
+        isArchived: boolean;
+      }
+    >();
+
+    const liveWorkspaces = Array.isArray(workspaces) ? workspaces : [];
+    const activeWsLower = String(activeWorkspaceId || "").trim().toLowerCase();
+
+    for (const ws of liveWorkspaces) {
+      const wsId = String(ws?.id || "").trim();
+      const rawUrl = String(ws?.supabase_url || "").trim();
+      // Skip placeholder/sandbox test entries without a real HTTPS Spoke endpoint
+      if (!wsId || wsId === "default_workspace" || !/^https?:\/\//i.test(rawUrl)) continue;
+      const scope = normalizeSpokeRelinkScope(rawUrl);
+      if (!scope) continue;
+      const host = extractSpokeRelinkHost(scope);
+      const isActive = wsId.toLowerCase() === activeWsLower;
+      byScope.set(scope, {
+        scope,
+        host,
+        label: String(ws?.name || wsId),
+        workspaceId: wsId,
+        isActive,
+        isArchived: false,
+      });
+    }
+
+    const ledgerEntries = readSpokeRelinkLedger(session.user.id);
+    for (const item of ledgerEntries) {
+      if (!item.scope || !/^https?:\/\//i.test(item.scope) || byScope.has(item.scope)) continue;
+      byScope.set(item.scope, {
+        scope: item.scope,
+        host: item.host || extractSpokeRelinkHost(item.scope),
+        label: item.label || item.host || item.workspaceId || item.scope,
+        workspaceId: item.workspaceId,
+        isActive: false,
+        isArchived: true,
+      });
+    }
+
+    return Array.from(byScope.values()).sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      if (a.isArchived !== b.isArchived) return a.isArchived ? 1 : -1;
+      return a.label.localeCompare(b.label);
+    });
+  }, [session?.user?.id, workspaces, activeWorkspaceId, activePanel]);
+
   return (
     <>
       <SidePanel
@@ -127,75 +201,48 @@ export function CoreSecuritySidePanels({
               </span>
             }
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+            <div className="grid grid-cols-1 gap-3.5 w-full">
               <SettingsPickerCard
                 title={t("auth_blind_email_badge", "Blinded Email Alias")}
                 subtitle={t(
-                  "auth_blind_email_toggle_desc",
-                  "Deterministically derives a blinded alias on-device (600,000-iteration PBKDF2-HMAC-SHA256) before transmission so no plaintext email is stored in the database."
+                  "auth_mandatory_zero_pii_desc",
+                  "Sanctuary OS never stores personal email addresses. Your login handle is blinded on-device via 600,000-iteration PBKDF2-HMAC-SHA256 before transmission."
                 )}
                 icon={t("icon_visibility_off", "visibility_off")}
-                isSelected={Boolean(blindEmailOnSave)}
+                isSelected={true}
                 tone="success"
                 chipLabel={t("settings_zero_pii_badge", "Zero-PII")}
                 rows={[
                   {
                     label: t("storage", "Server Record"),
                     value: t("auth_blind_short", "Blinded"),
-                    tone: blindEmailOnSave ? "success" : "neutral",
+                    tone: "success",
                   },
                   {
                     label: t("preview", "Preview"),
-                    value:
-                      blindEmailOnSave && blindEmailPreview
-                        ? maskEmailAddress(blindEmailPreview)
-                        : t("auth_pbkdf2_short", "PBKDF2"),
+                    value: blindEmailPreview
+                      ? maskEmailAddress(blindEmailPreview)
+                      : t("auth_pbkdf2_short", "PBKDF2"),
                     mono: true,
                   },
                 ]}
                 onClick={() => setBlindEmailOnSave(true)}
               />
-
-              <SettingsPickerCard
-                title={t("auth_standard_email_mode_title", "Standard Email")}
-                subtitle={t(
-                  "auth_blind_email_plaintext_warn",
-                  "Standard Email Mode: Your plaintext email address will be stored on the authentication server to allow traditional password reset emails."
-                )}
-                icon={t("icon_mail", "mail")}
-                isSelected={!blindEmailOnSave}
-                tone="accent"
-                chipLabel={t("standard", "Standard")}
-                rows={[
-                  {
-                    label: t("storage", "Server Record"),
-                    value: t("email", "Address"),
-                    tone: !blindEmailOnSave ? "accent" : "neutral",
-                  },
-                  {
-                    label: t("recovery", "Reset Links"),
-                    value: t("enabled", "Enabled"),
-                  },
-                ]}
-                onClick={() => setBlindEmailOnSave(false)}
-              />
             </div>
 
-            {blindEmailOnSave && (
-              <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[var(--warning)] flex items-center justify-center shrink-0 mt-0.5">
-                  <span className="material-symbols-outlined !text-[15px]">
-                    {t("icon_warning", "warning")}
-                  </span>
-                </div>
-                <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
-                  {t(
-                    "auth_blind_email_no_recovery_warn",
-                    "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
-                  )}
-                </p>
+            <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[var(--warning)] flex items-center justify-center shrink-0 mt-0.5">
+                <span className="material-symbols-outlined !text-[15px]">
+                  {t("icon_warning", "warning")}
+                </span>
               </div>
-            )}
+              <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {t(
+                  "auth_blind_email_no_recovery_warn",
+                  "Important: Because no plaintext email is stored on the server, automated password reset emails cannot be sent. Keep your password or 256-Bit Sovereign Key saved, or bind a FIDO2 Passkey for recovery."
+                )}
+              </p>
+            </div>
           </UniversalGroup>
 
           <UniversalGroup
@@ -296,8 +343,8 @@ export function CoreSecuritySidePanels({
               </span>
             }
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 flex-1">
+            <div className="flex flex-col gap-3 w-full">
+              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 w-full">
                 {t(
                   "auth_sovereign_key_helper_desc",
                   "Optionally generate a cryptographic 256-bit recovery key directly into the password fields below and copy it to your clipboard."
@@ -309,7 +356,7 @@ export function CoreSecuritySidePanels({
                 variant="glass"
                 icon={t("icon_vpn_key", "vpn_key")}
                 label={t("auth_sovereign_key_btn_generate", "Generate 256-Bit Key & Copy")}
-                className="w-full sm:w-auto shrink-0"
+                className="w-full"
               />
             </div>
 
@@ -406,14 +453,14 @@ export function CoreSecuritySidePanels({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end pt-1">
+              <div className="flex items-center pt-1 w-full">
                 <ActionButton
                   type="submit"
                   disabled={authLoading || passwordInput.length < 8 || !confirmPasswordInput || !currentPasswordInput}
                   variant="primary"
                   icon={t("icon_check", "check")}
                   label={t("btn_update", "Update")}
-                  className="w-full sm:w-auto"
+                  className="w-full"
                 />
               </div>
             </form>
@@ -432,89 +479,163 @@ export function CoreSecuritySidePanels({
         )}
         icon={t("icon_badge", "badge")}
         iconColorClass="theme-text-accent"
-        widthClass="w-[90vw] md:w-[680px]"
+        widthClass="w-[90vw] md:w-[740px]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          <UniversalGroup
-            title={t("auth_user_id_card_badge", "Verified Account Identifier")}
+          <SidePanelHeroCard
             icon={t("icon_fingerprint", "fingerprint")}
+            overline={t("auth_user_id_card_badge", "Verified Account Identifier")}
+            title={
+              <span className="no-text-case font-mono break-all">
+                {session?.user?.id || "—"}
+              </span>
+            }
+            description={t(
+              "auth_user_id_info_desc",
+              "Your System ID uniquely identifies your Sanctuary account across support tickets, cloud backups, and supporter pass verification without exposing your personal email."
+            )}
+            badge={t("settings_zero_pii_badge", "Zero-PII")}
+            badgeIcon={t("icon_verified_user", "verified_user")}
+            variant="accent"
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
-              <UniversalCard
-                layout="vertical-compact"
-                title={t("auth_user_id", "System ID")}
-                subtitle={t(
-                  "auth_user_id_info_desc",
-                  "Your System ID uniquely identifies your Sanctuary account across support tickets, cloud backups, and supporter pass verification without exposing your personal email."
-                )}
+            <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full">
+              <ActionButton
                 onClick={handleCopySystemId}
-                customIcon={
-                  <SettingsTelemetryBanner
-                    compact={true}
-                    icon={t("icon_fingerprint", "fingerprint")}
-                    tone="accent"
-                    rows={[
-                      {
-                        label: "UUID",
-                        value: session?.user?.id || "—",
-                        mono: true,
-                        tone: "accent",
-                      },
-                      {
-                        label: t("action", "Click Card"),
-                        value: t("btn_copy", "Copy"),
-                      },
-                    ]}
-                  />
-                }
-                imageOverlay={
-                  <SettingsBannerOverlay
-                    tone="accent"
-                    statusIcon={t("icon_content_copy", "content_copy")}
-                    statusLabel={t("btn_copy", "Copy")}
-                  />
-                }
+                variant="glass"
+                icon={t("icon_content_copy", "content_copy")}
+                label={`${t("btn_copy", "Copy")} ${t("auth_user_id", "System ID")}`}
+                className="w-full"
               />
-
-              {session?.user?.id && (
-                <UniversalCard
-                  layout="vertical-compact"
-                  title={t("spoke_relink_token_title", "Spoke Relink Token (Cut-the-Cord Proof)")}
-                  subtitle={t(
-                    "spoke_relink_token_desc",
-                    "Pairs your System ID with a domain-separated SHA-256 claim secret (SRK1.<uuid>.<secret>) containing zero PII. If a Spoke ever cuts the cord into a Standalone Fork, paste this token to cryptographically reclaim your {Citizen} profile, {Mason} studio, and {Blueprints} without username hijacking."
-                  )}
-                  onClick={handleCopyRelinkToken}
-                  customIcon={
-                    <SettingsTelemetryBanner
-                      compact={true}
-                      icon={t("icon_verified_user", "verified_user")}
-                      tone="success"
-                      rows={[
-                        {
-                          label: t("format", "Format"),
-                          value: "SRK1.<uuid>.<secret>",
-                          mono: true,
-                          tone: "success",
-                        },
-                        {
-                          label: t("action", "Click Card"),
-                          value: t("btn_copy", "Copy"),
-                        },
-                      ]}
-                    />
-                  }
-                  imageOverlay={
-                    <SettingsBannerOverlay
-                      tone="success"
-                      statusIcon={t("icon_vpn_key", "vpn_key")}
-                      statusLabel={t("settings_zero_pii_badge", "Zero-PII")}
-                    />
-                  }
-                />
-              )}
             </div>
-          </UniversalGroup>
+          </SidePanelHeroCard>
+
+          {session?.user?.id && (
+            <UniversalGroup
+              title={t("spoke_relink_tokens_heading", "Per-Spoke Relink Tokens (Cut-the-Cord Proof)")}
+              icon={t("icon_vpn_key", "vpn_key")}
+              count={relinkSpokeEntries.length}
+              headerAction={
+                relinkSpokeEntries.length > 0 && handleExportRelinkBackup ? (
+                  <button
+                    type="button"
+                    onClick={() => handleExportRelinkBackup(relinkSpokeEntries)}
+                    className={`${VAULT_CHIP_CLASS} cursor-pointer hover:text-[var(--accent)] transition-colors`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                      {t("icon_download", "download")}
+                    </span>
+                    <span>{t("spoke_relink_export_backup", "Export Backup")}</span>
+                  </button>
+                ) : undefined
+              }
+            >
+              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {t(
+                  "spoke_relink_per_spoke_desc",
+                  "Each Spoke receives its own cryptographically isolated SRK1 token derived from its Spoke URL—never a shared universal key. Spokes you have synced stay listed here even if they leave the Hub, so you can reclaim your {Citizen} profile, {Mason} studio, and {Blueprints} offline."
+                )}
+              </p>
+
+              {relinkSpokeEntries.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                  {relinkSpokeEntries.map((entry) => {
+                    const tone = entry.isArchived
+                      ? "warning"
+                      : entry.isActive
+                        ? "accent"
+                        : "success";
+                    const statusLabel = entry.isArchived
+                      ? t("spoke_relink_status_archived", "Archived")
+                      : entry.isActive
+                        ? t("active", "Active")
+                        : t("spoke_relink_status_isolated", "Isolated Key");
+                    const statusIcon = entry.isArchived
+                      ? t("icon_cloud_off", "cloud_off")
+                      : t("icon_verified_user", "verified_user");
+
+                    return (
+                      <UniversalCard
+                        key={entry.scope}
+                        layout="vertical-compact"
+                        title={entry.label}
+                        subtitle={
+                          entry.isArchived
+                            ? t(
+                                "spoke_relink_archived_card_desc",
+                                "Disconnected from Hub directory. Click to copy this Spoke's isolated SRK1 recovery token."
+                              )
+                            : t(
+                                "spoke_relink_live_card_desc",
+                                "Domain-separated SHA-256 key scoped strictly to this Spoke. Click to copy."
+                              )
+                        }
+                        onClick={() => handleCopyRelinkToken(entry.scope, entry.label)}
+                        customIcon={
+                          <SettingsTelemetryBanner
+                            compact={true}
+                            icon={t("icon_vpn_key", "vpn_key")}
+                            tone={tone}
+                            rows={[
+                              {
+                                label: t("spoke_relink_host_label", "Spoke"),
+                                value: entry.host || entry.scope,
+                                mono: true,
+                                tone,
+                              },
+                              {
+                                label: t("action", "Click Card"),
+                                value: t("btn_copy", "Copy"),
+                              },
+                            ]}
+                          />
+                        }
+                        imageOverlay={
+                          <SettingsBannerOverlay
+                            tone={tone}
+                            statusIcon={statusIcon}
+                            statusLabel={statusLabel}
+                          />
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] w-full">
+                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-0.5">
+                  {t(
+                    "spoke_relink_manual_url_label",
+                    "Derive Token for Unlisted or Vanished Spoke URL"
+                  )}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-center gap-2.5 w-full">
+                  <input
+                    type="text"
+                    value={manualSpokeScopeInput}
+                    onChange={(e) => setManualSpokeScopeInput(e.target.value)}
+                    placeholder={t(
+                      "spoke_relink_manual_url_ph",
+                      "https://your-spoke.supabase.co"
+                    )}
+                    className="w-full min-w-0 glass-surface rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold no-text-case text-[var(--text)] placeholder-[var(--subtext)]/60 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-colors"
+                  />
+                  <ActionButton
+                    onClick={() => {
+                      const scope = manualSpokeScopeInput.trim();
+                      if (!scope) return;
+                      handleCopyRelinkToken(scope, extractSpokeRelinkHost(scope) || scope);
+                    }}
+                    disabled={!manualSpokeScopeInput.trim()}
+                    variant="glass"
+                    icon={t("icon_content_copy", "content_copy")}
+                    label={t("btn_copy", "Copy")}
+                    className="w-full sm:w-auto shrink-0"
+                  />
+                </div>
+              </div>
+            </UniversalGroup>
+          )}
 
           {(isStandaloneOrExternalActive() || (isStandaloneFork && session?.user?.id)) && (
             <UniversalGroup
@@ -1337,6 +1458,111 @@ export function CoreSecuritySidePanels({
               </UniversalGroup>
             </>
           )}
+        </div>
+      </SidePanel>
+
+      <SidePanel
+        isOpen={activePanel === "delete_account"}
+        onClose={handleClosePanel}
+        title={t("auth_delete_account_card_title", "{Delete} Sanctuary Account")}
+        subtitle={t(
+          "auth_delete_account_drawer_sub",
+          "Self-service GDPR / CCPA Right to Erasure & Portability across Keepers Core and federated Partner Spokes."
+        )}
+        icon={t("icon_person_remove", "person_remove")}
+        iconColorClass="text-[var(--danger)]"
+        widthClass="w-[90vw] md:w-[680px]"
+      >
+        <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+          <UniversalGroup
+            title={t("auth_export_account_group_title", "Zero-PII Data Portability (JSON Export)")}
+            icon={t("icon_download", "download")}
+          >
+            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+              {t(
+                "auth_export_account_group_desc",
+                "Download a complete JSON snapshot of the minimal pseudonymous account metadata stored on Keepers Core before deleting your account."
+              )}
+            </p>
+            <ActionButton
+              type="button"
+              variant="glass"
+              disabled={Boolean(exportingAccountJson || shreddingAccount)}
+              icon={t("icon_download", "download")}
+              label={
+                exportingAccountJson
+                  ? t("loading", "Loading...")
+                  : t("auth_export_account_btn", "Export Account Metadata (JSON)")
+              }
+              onClick={handleExportAccountJson}
+              className="w-full"
+            />
+          </UniversalGroup>
+
+          <UniversalGroup
+            title={t("auth_shred_account_group_title", "Permanent Network Identity Shredder")}
+            icon={t("icon_delete_forever", "delete_forever")}
+            headerAction={
+              <span className={`${VAULT_CHIP_CLASS} ml-auto`}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--danger)]">
+                  {t("icon_warning", "warning")}
+                </span>
+                <span className="text-[var(--danger)]">
+                  {t("irreversible", "Irreversible")}
+                </span>
+              </span>
+            }
+          >
+            <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] flex flex-col gap-2">
+              <span className="text-xs font-black text-[var(--danger)]">
+                {t(
+                  "auth_shred_account_warn_hdr",
+                  "What is permanently erased:"
+                )}
+              </span>
+              <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {t(
+                  "auth_shred_account_warn_body",
+                  "Deletes your Keepers Core authentication record, FIDO2 Passkeys, wrapped E2EE keyrings, blind-token Rig Staging rows, Web Push subscriptions, and broadcasts an erasure_Tombstone across every connected Partner Spoke. Your local {Vault} files, saves, and offline {Blueprints} on this device are never touched."
+                )}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
+                {t(
+                  "auth_delete_confirm_phrase_label",
+                  'Type "DELETE MY ACCOUNT" to arm erasure'
+                )}
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmInput || ""}
+                onChange={(e) => setDeleteConfirmInput?.(e.target.value)}
+                autoComplete="off"
+                spellCheck="false"
+                placeholder="DELETE MY ACCOUNT"
+                className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--danger)] transition-all"
+              />
+            </div>
+
+            <ActionButton
+              type="button"
+              variant="danger"
+              disabled={
+                Boolean(shreddingAccount) ||
+                String(deleteConfirmInput || "").trim().toUpperCase() !== "DELETE MY ACCOUNT"
+              }
+              icon={t("icon_delete_forever", "delete_forever")}
+              label={
+                shreddingAccount
+                  ? t("loading", "Loading...")
+                  : t("auth_shred_account_confirm_btn", "Shred Account & All Network Traces")
+              }
+              onClick={handleShredAccount}
+              className="w-full"
+            />
+          </UniversalGroup>
         </div>
       </SidePanel>
     </>

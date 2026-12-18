@@ -27,7 +27,14 @@ import {
   LegalDocVersionInfoBlock,
 } from '../components/release-notes/ReleaseMarkdownViewer';
 import { cleanPostBodyForViewer } from '../components/release-notes/releaseMarkdownParser';
-import { getFullSpokeBootstrapSql } from '../utils/spokeHealthClient';
+import {
+  getFullSpokeBootstrapSql,
+  type SpokeApplicationValidationReport,
+} from '../utils/spokeHealthClient';
+import {
+  PartnerOnboardingChecklistCard,
+  SpokeApplicationValidationCard,
+} from '../components/PartnerOnboardingChecklist';
 import { useStore } from '../store';
 
 interface LandingApplicationDrawersProps {
@@ -65,6 +72,13 @@ interface LandingApplicationDrawersProps {
   setPartnerSupabaseUrl?: (v: string) => void;
   partnerSupabaseAnonKey?: string;
   setPartnerSupabaseAnonKey?: (v: string) => void;
+  partnerValidationReport?: SpokeApplicationValidationReport | null;
+  isValidatingPartnerDb?: boolean;
+  partnerValidationError?: string | null;
+  onValidatePartnerDatabase?: () => void;
+  canSimulateTestApplication?: boolean;
+  isSandboxSimulationMode?: boolean;
+  onLoadSandboxTestApplication?: () => void;
   partnerVision: string;
   setPartnerVision: (v: string) => void;
   activePartnerStep: number;
@@ -129,12 +143,12 @@ export function LandingApplicationDrawers({
   resetPartnerFlow,
   isSubmittingPartner,
   handleSubmitPartnerApplication,
-  partnerGate1,
-  setPartnerGate1,
-  partnerGate2,
-  setPartnerGate2,
-  partnerGate3,
-  setPartnerGate3,
+  partnerGate1: _partnerGate1,
+  setPartnerGate1: _setPartnerGate1,
+  partnerGate2: _partnerGate2,
+  setPartnerGate2: _setPartnerGate2,
+  partnerGate3: _partnerGate3,
+  setPartnerGate3: _setPartnerGate3,
   partnerGate4,
   setPartnerGate4,
   reviewedPartnersDoc,
@@ -151,12 +165,19 @@ export function LandingApplicationDrawers({
   setPartnerCommunityUrl,
   partnerTeamSize,
   setPartnerTeamSize,
-  partnerInfraReadiness,
-  setPartnerInfraReadiness,
+  partnerInfraReadiness: _partnerInfraReadiness,
+  setPartnerInfraReadiness: _setPartnerInfraReadiness,
   partnerSupabaseUrl = '',
   setPartnerSupabaseUrl,
   partnerSupabaseAnonKey = '',
   setPartnerSupabaseAnonKey,
+  partnerValidationReport = null,
+  isValidatingPartnerDb = false,
+  partnerValidationError = null,
+  onValidatePartnerDatabase,
+  canSimulateTestApplication = false,
+  isSandboxSimulationMode = false,
+  onLoadSandboxTestApplication,
   partnerVision,
   setPartnerVision,
   activePartnerStep: _activePartnerStep,
@@ -208,18 +229,95 @@ export function LandingApplicationDrawers({
 }: LandingApplicationDrawersProps) {
   const { t } = useLexicon();
 
+  const [quickPasteCoords, setQuickPasteCoords] = React.useState('');
+  const [partnerDrawerTab, setPartnerDrawerTab] = React.useState<
+    'application' | 'checklist'
+  >('application');
+
+  React.useEffect(() => {
+    if (isPartnerDrawerOpen) {
+      setPartnerDrawerTab('application');
+    }
+  }, [isPartnerDrawerOpen]);
+
+  const handleQuickPasteApplicantCoords = (raw: string) => {
+    setQuickPasteCoords(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+
+    try {
+      let jsonStr = trimmed;
+      if (/^sanctuary-uplink:\/\//i.test(trimmed)) {
+        jsonStr = atob(trimmed.replace(/^sanctuary-uplink:\/\//i, '').trim());
+      }
+      if (jsonStr.startsWith('{')) {
+        const parsed = JSON.parse(jsonStr);
+        if (parsed.supabase_url) {
+          setPartnerSupabaseUrl?.(String(parsed.supabase_url).trim());
+        }
+        if (parsed.supabase_anon_key) {
+          setPartnerSupabaseAnonKey?.(String(parsed.supabase_anon_key).trim());
+        }
+        if (parsed.name && !partnerGameTitle.trim()) {
+          setPartnerGameTitle(String(parsed.name).trim());
+        }
+        setQuickPasteCoords('');
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              'spoke_bundle_parsed_toast',
+              'Uplink bundle parsed and fields populated.'
+            ),
+            'success'
+          );
+        return;
+      }
+    } catch {}
+
+    const urlMatch = trimmed.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
+    const keys =
+      trimmed.match(
+        /(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sb_publishable_[A-Za-z0-9_-]+)/g
+      ) || [];
+    if (urlMatch || keys.length > 0) {
+      if (urlMatch) setPartnerSupabaseUrl?.(urlMatch[0]);
+      if (keys[0]) setPartnerSupabaseAnonKey?.(keys[0]);
+      setQuickPasteCoords('');
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            'spoke_bundle_parsed_toast',
+            'Uplink bundle parsed and fields populated.'
+          ),
+          'success'
+        );
+    }
+  };
+
+  const isSpokeDbValidated = Boolean(partnerValidationReport?.is_ready);
+  const isDossierFieldsComplete = Boolean(
+    partnerGameTitle.trim() &&
+      partnerExtensions.trim() &&
+      partnerLeadContact.trim() &&
+      partnerVision.trim().length >= 50
+  );
+
   const partnerMissingReasons: string[] = React.useMemo(() => {
     const missing: string[] = [];
-    if (!partnerGate1 || !partnerGate2 || !partnerGate3) {
-      missing.push(
-        t('landing_partner_missing_readiness', '3 Readiness Commitments')
-      );
-    }
-    if (!partnerGate4) {
+    if (!partnerSupabaseUrl.trim() || !partnerSupabaseAnonKey.trim()) {
       missing.push(
         t(
-          'partner_covenants_title',
-          'Partners Agreement & Compliance Protocol'
+          'spoke_val_missing_coords',
+          'Spoke Supabase URL & Publishable/Anon Key'
+        )
+      );
+    } else if (!isSpokeDbValidated) {
+      missing.push(
+        t(
+          'spoke_val_missing_run',
+          'Live Spoke Database & RLS Validation'
         )
       );
     }
@@ -253,11 +351,19 @@ export function LandingApplicationDrawers({
         )} (${visLen}/50)`
       );
     }
+    if (!partnerGate4) {
+      missing.push(
+        t(
+          'partner_covenants_title',
+          'Partners Agreement & Compliance Protocol'
+        )
+      );
+    }
     return missing;
   }, [
-    partnerGate1,
-    partnerGate2,
-    partnerGate3,
+    partnerSupabaseUrl,
+    partnerSupabaseAnonKey,
+    isSpokeDbValidated,
     partnerGate4,
     partnerGameTitle,
     partnerExtensions,
@@ -453,28 +559,39 @@ export function LandingApplicationDrawers({
           <SidePanelHeroCard
             icon={t('icon_handshake', 'handshake')}
             overline={t(
-              'landing_partner_badge',
-              'Readiness-Gated Dossier • Anti-Spam Verified'
+              'landing_partner_badge_v2',
+              'OS Database & RLS Validated • External {Citizen} Test Enabled'
             )}
             title={t(
               'landing_partner_card_title',
               'Apply to Launch a Partner Game Spoke'
             )}
             description={t(
-              'landing_partner_card_desc',
-              'Represent an established modding community and want to launch an official game workspace on Sanctuary OS? Complete our readiness check and submit your technical dossier to the Keepers.'
+              'landing_partner_card_desc_v2',
+              'Provision your community Supabase project with schema.sql and validate its 64 tables and Row-Level Security policies live. Your public coordinates allow Keepers Core to test your Spoke externally strictly as a regular {Citizen} (zero special permissions) prior to onboarding.'
             )}
-            variant="accent"
+            variant={isSpokeDbValidated ? 'success' : 'accent'}
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
               <StatBox
-                label={t(
-                  'landing_partner_game_title',
-                  'Target Game Title & Engine'
-                )}
-                value={partnerGameTitle.trim() || '--'}
-                icon={t('icon_sports_esports', 'sports_esports')}
-                iconColorClass="text-[var(--accent)]"
+                label={t('spoke_val_hero_stat_lbl', 'Database & RLS Audit')}
+                value={
+                  isSpokeDbValidated
+                    ? `${t('spoke_val_chip_passed', 'DB & RLS Verified')} (v${
+                        partnerValidationReport?.schema_version || 15
+                      })`
+                    : t('spoke_val_stat_required', 'Validation Required')
+                }
+                icon={
+                  isSpokeDbValidated
+                    ? t('icon_verified', 'verified')
+                    : t('icon_database', 'database')
+                }
+                iconColorClass={
+                  isSpokeDbValidated
+                    ? 'text-[var(--success)]'
+                    : 'text-[var(--warning)]'
+                }
               />
               <StatBox
                 label={t('partner_agreement_title', 'Partners Agreement')}
@@ -495,64 +612,269 @@ export function LandingApplicationDrawers({
             </div>
           </SidePanelHeroCard>
 
-          <UniversalGroup
-            title={t(
-              'landing_partner_group_readiness',
-              'Readiness & Spoke Covenants'
-            )}
-            icon={t('icon_gavel', 'gavel')}
-          >
-            <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 no-text-case">
-              {t(
-                'landing_partner_gate_desc',
-                'To prevent spam and clarify what a Partner Spoke is, confirm all three operational requirements below to unlock the application dossier:'
-              )}
-            </p>
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t('icon_edit_document', 'edit_document')}
+              label={t('spoke_app_tab_application_over', 'Step 1–3 Dossier')}
+              number={t('spoke_app_tab_application', 'Application')}
+              isActive={partnerDrawerTab === 'application'}
+              onClick={() => setPartnerDrawerTab('application')}
+            />
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t('icon_checklist', 'checklist')}
+              label={t('spoke_app_tab_checklist_over', '5-Stage Roadmap')}
+              number={t('spoke_app_tab_checklist', 'Onboarding Checklist')}
+              isActive={partnerDrawerTab === 'checklist'}
+              onClick={() => setPartnerDrawerTab('checklist')}
+            />
+          </SidePanelFilterBar>
 
-            <div className="flex flex-col gap-2.5">
-              <SidePanelPillToggle
-                label={t(
-                  'landing_partner_gate_1_title',
-                  'Game Workspace — Not a Personal Creator Badge'
+          {partnerDrawerTab === 'application' ? (
+            <>
+              {/* STEP 1: LIVE SPOKE DATABASE, TABLES & RLS VALIDATOR (REPLACES SELF-ATTESTATION CHECKBOXES) */}
+              <UniversalGroup
+                title={t(
+                  'spoke_app_step1_db_val_title',
+                  'Step 1 • Provision & Validate Spoke Database (Tables & RLS)'
                 )}
-                description={t(
-                  'landing_partner_gate_1_desc',
-                  'I understand that a Partner Spoke is a dedicated Game Workspace (e.g. Skyrim, GTA V, Stardew Valley) governed by community Wayfinders & Architects—not an individual creator verification badge or mod help desk.'
+                icon={t('icon_database', 'database')}
+                headerAction={
+                  canSimulateTestApplication && onLoadSandboxTestApplication ? (
+                    <ActionButton
+                      variant={isSandboxSimulationMode ? 'accent' : 'glass'}
+                      icon={t('icon_science', 'science')}
+                      label={
+                        isSandboxSimulationMode
+                          ? t(
+                              'spoke_sandbox_sim_active_btn',
+                              'Test Spoke Loaded'
+                            )
+                          : t(
+                              'spoke_sandbox_sim_load_btn',
+                              'Load Test Spoke (Sandbox)'
+                            )
+                      }
+                      onClick={onLoadSandboxTestApplication}
+                      className="!px-2.5 !py-1 !text-[10px]"
+                    />
+                  ) : undefined
+                }
+              >
+                <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 no-text-case">
+                  {t(
+                    'spoke_app_step1_db_val_desc',
+                    'Create your community Supabase project, copy and run Full schema.sql Bootstrap in your SQL Editor, then paste your public Project URL and Publishable/Anon Key below. Never paste secret service_role keys or spk_gw_... tokens here—Keepers connect strictly as an external {Citizen} user prior to onboarding.'
+                  )}
+                </p>
+
+                {isSandboxSimulationMode && (
+                  <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] flex items-center gap-2.5 text-xs text-[var(--accent)] font-bold">
+                    <span className="material-symbols-outlined !text-[16px] shrink-0">
+                      {t('icon_science', 'science')}
+                    </span>
+                    <span className="leading-relaxed">
+                      {t(
+                        'spoke_sandbox_sim_banner',
+                        'Keeper Sandbox Simulation Mode Active — Runs the real live v15 table & RLS validator against existing test coordinates (bypassing duplicate-URL locks and submission cooldowns) so you can preview the full application & checklist UX.'
+                      )}
+                    </span>
+                  </div>
                 )}
-                icon={t('icon_dns', 'dns')}
-                checked={partnerGate1}
-                onChange={setPartnerGate1}
+
+            <UniversalInput
+              label={t(
+                'spoke_quick_bundle_label',
+                'Quick-Paste Uplink Bundle / Credentials'
+              )}
+              value={quickPasteCoords}
+              onChange={handleQuickPasteApplicantCoords}
+              placeholder={t(
+                'spoke_app_quick_paste_public_ph',
+                'Optional: paste a SANCTUARY-UPLINK:// public bundle or raw Supabase URL & Publishable/Anon Key...'
+              )}
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <UniversalInput
+                label={`${t('ui_supabase_url', 'Supabase Project URL')} *`}
+                value={partnerSupabaseUrl}
+                onChange={(v) => setPartnerSupabaseUrl?.(v)}
+                placeholder={t('ui_supabase_url', 'https://xyz.supabase.co')}
               />
-              <SidePanelPillToggle
-                label={t(
-                  'landing_partner_gate_2_title',
-                  'Active Moderation & Schema Commitment'
+              <UniversalInput
+                label={`${t(
+                  'ui_supabase_key',
+                  'Supabase Publishable / Anon Key'
+                )} *`}
+                value={partnerSupabaseAnonKey}
+                onChange={(v) => setPartnerSupabaseAnonKey?.(v)}
+                placeholder={t(
+                  'ui_supabase_key',
+                  'sb_publishable_... or eyJ...'
                 )}
-                description={t(
-                  'landing_partner_gate_2_desc',
-                  "We have a committed team (or established community) ready to maintain our game's Master Schema (extensions, install routes, load order) and moderate {Mod} submissions."
-                )}
-                icon={t('icon_groups', 'groups')}
-                checked={partnerGate2}
-                onChange={setPartnerGate2}
-              />
-              <SidePanelPillToggle
-                label={t(
-                  'landing_partner_gate_3_title',
-                  'Anti-Malware & 0% Fee Charter Compliance'
-                )}
-                description={t(
-                  'landing_partner_gate_3_desc',
-                  "Our spoke will uphold Sanctuary OS's cryptographic hash verification, zero-malware tolerance, and non-custodial 0% platform fee policy."
-                )}
-                icon={t('icon_shield', 'shield')}
-                checked={partnerGate3}
-                onChange={setPartnerGate3}
               />
             </div>
 
-            {/* REQUIRED PARTNER SPOKE COVENANTS CONTAINER */}
-            <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3.5 mt-1">
+            <SpokeApplicationValidationCard
+              validation={partnerValidationReport || null}
+              isValidating={isValidatingPartnerDb}
+              validationError={partnerValidationError}
+              supabaseUrl={partnerSupabaseUrl}
+              canValidate={Boolean(
+                partnerSupabaseUrl.trim() && partnerSupabaseAnonKey.trim()
+              )}
+              onValidate={() => onValidatePartnerDatabase?.()}
+              onCopyBootstrapSql={() => {
+                navigator.clipboard.writeText(getFullSpokeBootstrapSql());
+                useStore
+                  .getState()
+                  .pushStatus(
+                    t(
+                      'spoke_bootstrap_sql_copied_toast',
+                      'Full Spoke schema.sql bootstrap script copied to clipboard.'
+                    ),
+                    'success'
+                  );
+              }}
+            />
+          </UniversalGroup>
+
+          {/* STEP 2: GAME WORKSPACE & GOVERNANCE DOSSIER */}
+          <UniversalGroup
+            title={t(
+              'spoke_app_step2_dossier_title',
+              'Step 2 • Game Workspace & Governance Dossier'
+            )}
+            icon={t('icon_sports_esports', 'sports_esports')}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <UniversalInput
+                label={`${t('landing_partner_game_title', 'Target Game Title & Engine')} *`}
+                value={partnerGameTitle}
+                onChange={setPartnerGameTitle}
+                placeholder={t(
+                  'landing_partner_game_title_ph',
+                  'e.g. Fallout 4 (Creation Engine) / Terraria (tModLoader)'
+                )}
+              />
+              <UniversalInput
+                label={`${t('landing_partner_extensions', 'Primary {Mod} File Formats / Extensions')} *`}
+                value={partnerExtensions}
+                onChange={setPartnerExtensions}
+                placeholder={t(
+                  'landing_partner_extensions_ph',
+                  'e.g. .bin, .dat, .dll, .ini, .zip'
+                )}
+              />
+              <UniversalInput
+                label={`${t('landing_partner_lead_contact', 'Lead Wayfinder Handle & Direct Contact (Discord / Email)')} *`}
+                value={partnerLeadContact}
+                onChange={setPartnerLeadContact}
+                placeholder={t(
+                  'landing_partner_lead_contact_ph',
+                  'e.g. @wayfinder (Discord) & lead@community.org'
+                )}
+              />
+              <UniversalInput
+                label={t(
+                  'landing_partner_community_url',
+                  'Existing Community, Forum, or GitHub URL'
+                )}
+                value={partnerCommunityUrl}
+                onChange={setPartnerCommunityUrl}
+                placeholder={t(
+                  'landing_partner_community_url_ph',
+                  'https://discord.gg/... or https://github.com/...'
+                )}
+              />
+            </div>
+
+            <div className="flex flex-col justify-end gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 px-1 leading-tight">
+                {t(
+                  'landing_partner_team_size',
+                  'Active Moderation / Architect Team Size'
+                )}
+              </label>
+              <CustomDropdown
+                disableTint={true}
+                value={partnerTeamSize}
+                onChange={(v: string[]) =>
+                  setPartnerTeamSize(v[0] || '2-3 Moderators / Architects')
+                }
+                options={[
+                  {
+                    id: 'Solo Founder (Recruiting Team)',
+                    label: t(
+                      'landing_partner_team_solo',
+                      'Solo Founder (Recruiting Team)'
+                    ),
+                  },
+                  {
+                    id: '2-3 Moderators / Architects',
+                    label: t(
+                      'landing_partner_team_small',
+                      '2–3 Moderators / Architects'
+                    ),
+                  },
+                  {
+                    id: '4-10 Established Staff',
+                    label: t(
+                      'landing_partner_team_medium',
+                      '4–10 Established Staff'
+                    ),
+                  },
+                  {
+                    id: '10+ Large Community Staff',
+                    label: t(
+                      'landing_partner_team_large',
+                      '10+ Large Community Staff'
+                    ),
+                  },
+                ]}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 leading-tight">
+                  {`${t('landing_partner_vision', 'Workspace Scope, Install Routing & Governance Plan')} *`}
+                </label>
+                <span
+                  className={`text-[10px] font-mono font-bold shrink-0 ${
+                    partnerVision.trim().length >= 50
+                      ? 'text-[var(--success)]'
+                      : 'text-[var(--warning)]'
+                  }`}
+                >
+                  {`${partnerVision.trim().length} / 50+ ${t('landing_partner_min_chars_hint', 'Minimum 50 characters required')}`}
+                </span>
+              </div>
+              <UniversalTextArea
+                value={partnerVision}
+                onChange={setPartnerVision}
+                placeholder={t(
+                  'landing_partner_vision_ph',
+                  'Describe how mods are installed for this game, your existing community or tooling experience, and how your team plans to curate and verify {Mods}...'
+                )}
+                className="min-h-[150px] sm:min-h-[170px]"
+              />
+            </div>
+          </UniversalGroup>
+
+          {/* STEP 3: PARTNERS AGREEMENT & COMPLIANCE PROTOCOL */}
+          <UniversalGroup
+            title={t(
+              'spoke_app_step3_covenants_title',
+              'Step 3 • Partners Agreement & Compliance Protocol'
+            )}
+            icon={t('icon_gavel', 'gavel')}
+          >
+            <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
@@ -722,242 +1044,51 @@ export function LandingApplicationDrawers({
             </div>
           </UniversalGroup>
 
-          <UniversalGroup
-            title={t(
-              'landing_partner_group_game',
-              'Game & Community Profile'
-            )}
-            icon={t('icon_sports_esports', 'sports_esports')}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <UniversalInput
-                label={`${t('landing_partner_game_title', 'Target Game Title & Engine')} *`}
-                value={partnerGameTitle}
-                onChange={setPartnerGameTitle}
-                placeholder={t(
-                  'landing_partner_game_title_ph',
-                  'e.g. Fallout 4 (Creation Engine) / Terraria (tModLoader)'
-                )}
+              <ActionButton
+                variant="primary"
+                className="w-full"
+                icon={
+                  isSubmittingPartner
+                    ? t('icon_sync', 'sync')
+                    : t('icon_rocket_launch', 'rocket_launch')
+                }
+                label={
+                  isSubmittingPartner
+                    ? t('btn_submitting', 'Submitting...')
+                    : t(
+                        'landing_partner_submit_btn',
+                        'Submit Partner Spoke Dossier'
+                      )
+                }
+                onClick={handleSubmitPartnerApplication}
+                disabled={isSubmittingPartner || partnerMissingReasons.length > 0}
+                tooltip={partnerSubmitTooltipTitle}
+                tooltipSubtitle={partnerSubmitTooltipSub}
               />
-              <UniversalInput
-                label={`${t('landing_partner_extensions', 'Primary {Mod} File Formats / Extensions')} *`}
-                value={partnerExtensions}
-                onChange={setPartnerExtensions}
-                placeholder={t(
-                  'landing_partner_extensions_ph',
-                  'e.g. .bin, .dat, .dll, .ini, .zip'
-                )}
+            </>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <PartnerOnboardingChecklistCard
+                viewerRole="applicant"
+                draftState={{
+                  hasValidatedDb: isSpokeDbValidated,
+                  hasAcceptedCovenants: partnerGate4,
+                  hasCompletedDossier: isDossierFieldsComplete,
+                  validationReport: partnerValidationReport,
+                }}
               />
-              <UniversalInput
-                label={`${t('landing_partner_lead_contact', 'Lead Wayfinder Handle & Direct Contact (Discord / Email)')} *`}
-                value={partnerLeadContact}
-                onChange={setPartnerLeadContact}
-                placeholder={t(
-                  'landing_partner_lead_contact_ph',
-                  'e.g. @wayfinder (Discord) & lead@community.org'
-                )}
-              />
-              <UniversalInput
+              <ActionButton
+                variant="glass"
+                className="w-full justify-center"
+                icon={t('icon_arrow_back', 'arrow_back')}
                 label={t(
-                  'landing_partner_community_url',
-                  'Existing Community, Forum, or GitHub URL'
+                  'spoke_app_back_to_application_btn',
+                  'Return to Application Form'
                 )}
-                value={partnerCommunityUrl}
-                onChange={setPartnerCommunityUrl}
-                placeholder={t(
-                  'landing_partner_community_url_ph',
-                  'https://discord.gg/... or https://github.com/...'
-                )}
+                onClick={() => setPartnerDrawerTab('application')}
               />
             </div>
-          </UniversalGroup>
-
-          <UniversalGroup
-            title={t(
-              'landing_partner_group_governance',
-              'Team, Infrastructure & Governance Plan'
-            )}
-            icon={t('icon_architecture', 'architecture')}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="flex flex-col justify-end gap-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 px-1 leading-tight">
-                  {t(
-                    'landing_partner_team_size',
-                    'Active Moderation / Architect Team Size'
-                  )}
-                </label>
-                <CustomDropdown
-                  disableTint={true}
-                  value={partnerTeamSize}
-                  onChange={(v: string[]) =>
-                    setPartnerTeamSize(
-                      v[0] || '2-3 Moderators / Architects'
-                    )
-                  }
-                  options={[
-                    {
-                      id: 'Solo Founder (Recruiting Team)',
-                      label: t(
-                        'landing_partner_team_solo',
-                        'Solo Founder (Recruiting Team)'
-                      ),
-                    },
-                    {
-                      id: '2-3 Moderators / Architects',
-                      label: t(
-                        'landing_partner_team_small',
-                        '2–3 Moderators / Architects'
-                      ),
-                    },
-                    {
-                      id: '4-10 Established Staff',
-                      label: t(
-                        'landing_partner_team_medium',
-                        '4–10 Established Staff'
-                      ),
-                    },
-                    {
-                      id: '10+ Large Community Staff',
-                      label: t(
-                        'landing_partner_team_large',
-                        '10+ Large Community Staff'
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="flex flex-col justify-end gap-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 px-1 leading-tight">
-                  {t(
-                    'landing_partner_infra_ready',
-                    'Supabase Spoke Infrastructure Readiness'
-                  )}
-                </label>
-                <CustomDropdown
-                  disableTint={true}
-                  value={partnerInfraReadiness}
-                  onChange={(v: string[]) =>
-                    setPartnerInfraReadiness(
-                      v[0] || 'Ready to Provision Dedicated Supabase Project'
-                    )
-                  }
-                  options={[
-                    {
-                      id: 'Ready to Provision Dedicated Supabase Project',
-                      label: t(
-                        'landing_partner_infra_ready_yes',
-                        'Ready to Provision Dedicated Supabase Project'
-                      ),
-                    },
-                    {
-                      id: 'Need Keeper Guidance on Uplink Bootstrap',
-                      label: t(
-                        'landing_partner_infra_ready_help',
-                        'Need Keeper Guidance on Uplink Bootstrap'
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75 leading-tight">
-                  {`${t('landing_partner_vision', 'Workspace Scope, Install Routing & Governance Plan')} *`}
-                </label>
-                <span
-                  className={`text-[10px] font-mono font-bold shrink-0 ${
-                    partnerVision.trim().length >= 50
-                      ? 'text-[var(--success)]'
-                      : 'text-[var(--warning)]'
-                  }`}
-                >
-                  {`${partnerVision.trim().length} / 50+ ${t('landing_partner_min_chars_hint', 'Minimum 50 characters required')}`}
-                </span>
-              </div>
-              <UniversalTextArea
-                value={partnerVision}
-                onChange={setPartnerVision}
-                placeholder={t(
-                  'landing_partner_vision_ph',
-                  'Describe how mods are installed for this game, your existing community or tooling experience, and how your team plans to curate and verify {Mods}...'
-                )}
-                className="min-h-[160px] sm:min-h-[180px]"
-              />
-            </div>
-          </UniversalGroup>
-
-          <UniversalGroup
-            title={t(
-              'landing_partner_prestage_group_title',
-              'Optional • Pre-Stage Direct Connect Coordinates'
-            )}
-            icon={t('icon_hub', 'hub')}
-          >
-            <p className="text-xs text-[var(--subtext)] leading-relaxed m-0 no-text-case">
-              {t(
-                'landing_partner_prestage_desc',
-                'Already created your Supabase project? Pre-fill your public Project URL and Publishable/Anon Key here so 1-click Direct Connect is ready immediately upon Keeper approval. Never paste secret keys or spk_gw_... tokens until the encrypted Direct Connect Vault step.'
-              )}
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <UniversalInput
-                label={t('ui_supabase_url', 'Supabase Project URL')}
-                value={partnerSupabaseUrl}
-                onChange={(v) => setPartnerSupabaseUrl?.(v)}
-                placeholder={t('ui_supabase_url', 'https://xyz.supabase.co')}
-              />
-              <UniversalInput
-                label={t('ui_supabase_key', 'Supabase Publishable / Anon Key')}
-                value={partnerSupabaseAnonKey}
-                onChange={(v) => setPartnerSupabaseAnonKey?.(v)}
-                placeholder={t('ui_supabase_key', 'sb_publishable_... or eyJ...')}
-              />
-            </div>
-            <ActionButton
-              variant="glass"
-              icon={t('icon_content_copy', 'content_copy')}
-              label={t('spoke_btn_copy_bootstrap_sql', 'Copy Full schema.sql Bootstrap')}
-              onClick={() => {
-                navigator.clipboard.writeText(getFullSpokeBootstrapSql());
-                useStore
-                  .getState()
-                  .pushStatus(
-                    t(
-                      'spoke_bootstrap_sql_copied_toast',
-                      'Full Spoke schema.sql bootstrap script copied to clipboard.'
-                    ),
-                    'success'
-                  );
-              }}
-              className="w-full justify-center"
-            />
-          </UniversalGroup>
-
-          <ActionButton
-            variant="primary"
-            className="w-full"
-            icon={
-              isSubmittingPartner
-                ? t('icon_sync', 'sync')
-                : t('icon_rocket_launch', 'rocket_launch')
-            }
-            label={
-              isSubmittingPartner
-                ? t('btn_submitting', 'Submitting...')
-                : t(
-                    'landing_partner_submit_btn',
-                    'Submit Partner Spoke Dossier'
-                  )
-            }
-            onClick={handleSubmitPartnerApplication}
-            disabled={isSubmittingPartner || partnerMissingReasons.length > 0}
-            tooltip={partnerSubmitTooltipTitle}
-            tooltipSubtitle={partnerSubmitTooltipSub}
-          />
+          )}
         </div>
       </SidePanel>
 
@@ -1129,6 +1260,7 @@ export function LandingApplicationDrawers({
                 <StructuredReleaseNotesView
                   content={activeBody}
                   hideIntro={true}
+                  tabbedSections={true}
                 />
               ) : (
                 <div className="glass-panel rounded-3xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)]">

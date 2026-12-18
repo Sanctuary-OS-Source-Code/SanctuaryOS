@@ -275,11 +275,12 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
       title: alertTitle,
       description: alertDescription,
       message: finalMessage,
-      category: String(payload?.category || 'Alert').trim() || 'Alert',
-      target_audience: targetAudience,
+      category: String(payload?.category || 'Compliance_Internal').trim() || 'Compliance_Internal',
+      // Confidential Spoke Legal / DMCA Notices MUST stay in Internal_Pipeline so anon users cannot read them and Citizen Web Push never fires
+      target_audience: 'Internal_Pipeline',
       action_required: actionRequired,
-      is_pinned: isUrgent ? 'true' : 'false',
-      is_active: true,
+      is_pinned: 'false',
+      is_active: false,
       author_id: v_user_id,
     })
     .select('*')
@@ -445,11 +446,11 @@ export async function handleKeeperRecordSpokeInfraction(ctx: {
         ]
           .filter((l) => l !== null)
           .join('\n'),
-        category: 'Alert',
-        target_audience: targetAudience,
+        category: 'Compliance_Internal',
+        target_audience: 'Internal_Pipeline',
         action_required: 'Immediate Compliance Remediation Required',
-        is_pinned: severity === 'warning' ? 'false' : 'true',
-        is_active: true,
+        is_pinned: 'false',
+        is_active: false,
         author_id: v_user_id,
       })
       .select('id')

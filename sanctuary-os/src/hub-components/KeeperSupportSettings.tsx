@@ -387,7 +387,7 @@ export default function KeeperSupportSettings({
                     {!(filter === 'ACTIVE' && !searchQuery.trim()) && !loading && filteredCategories.length === 0 ? (
                         <EmptyState icon={t("icon_inventory_2", "inventory_2")} title={t("support_no_cats", "No categories found")} className="py-8" />
                     ) : (
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+                        <div className="sa-card-grid">
                             {filter === 'ACTIVE' && !searchQuery.trim() && renderCategoryLeadCard()}
                             {filteredCategories.map(renderCategoryCard)}
                         </div>

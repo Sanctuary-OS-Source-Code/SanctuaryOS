@@ -204,6 +204,7 @@ export function ArtifactRulesTab({
   onChangeHighlanderSlot,
   onChangeStaticManifestUrl,
   onExportRelease,
+  onOpenGuidedRelease,
   onSyncToNetwork,
   onSaveCloudChanges,
 }: {
@@ -241,6 +242,7 @@ export function ArtifactRulesTab({
   }) => void;
   onChangeStaticManifestUrl: (url: string) => void;
   onExportRelease?: () => void;
+  onOpenGuidedRelease?: () => void;
   onSyncToNetwork?: () => void;
   onSaveCloudChanges?: () => void;
 }) {
@@ -1552,7 +1554,7 @@ export function ArtifactRulesTab({
 
         <div className="flex flex-col gap-1.5">
           <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
-            {t("edge_manifest_url_label", "Static Polling Manifest URL (.sanctuary.manifest.json / catalog.json)")}
+            {t("edge_manifest_url_label", "Static Polling Manifest URL (.sanctuary.manifest.json / .sanctuary.catalog.json)")}
           </label>
           <input
             value={mod.static_manifest_url || ""}
@@ -1649,7 +1651,7 @@ export function ArtifactRulesTab({
                     id: "catalog",
                     label: t(
                       "edge_autopush_mode_catalog",
-                      "Master Creator catalog.json (All {Mods} in 1 File)"
+                      "Master Creator .sanctuary.catalog.json (All {Mods} in 1 File)"
                     ),
                   },
                 ]}
@@ -1694,7 +1696,7 @@ export function ArtifactRulesTab({
                       onChange={(e) => updatePushConfig({ remote_path: e.target.value })}
                       placeholder={
                         pushConfig.target_mode === "catalog"
-                          ? "catalog.json"
+                          ? ".sanctuary.catalog.json"
                           : "my_mod/.sanctuary.manifest.json"
                       }
                       className="h-11 glass-surface rounded-xl px-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)]"
@@ -1730,7 +1732,9 @@ export function ArtifactRulesTab({
                       value={pushConfig.remote_path}
                       onChange={(e) => updatePushConfig({ remote_path: e.target.value })}
                       placeholder={
-                        pushConfig.target_mode === "catalog" ? "catalog.json" : ".sanctuary.manifest.json"
+                        pushConfig.target_mode === "catalog"
+                          ? ".sanctuary.catalog.json"
+                          : ".sanctuary.manifest.json"
                       }
                       className="h-11 glass-surface rounded-xl px-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)]"
                     />
@@ -1760,7 +1764,7 @@ export function ArtifactRulesTab({
                       onChange={(e) => updatePushConfig({ remote_path: e.target.value })}
                       placeholder={
                         pushConfig.target_mode === "catalog"
-                          ? "catalog.json"
+                          ? ".sanctuary.catalog.json"
                           : "manifests/.sanctuary.manifest.json"
                       }
                       className="h-11 glass-surface rounded-xl px-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)]"
@@ -1795,7 +1799,14 @@ export function ArtifactRulesTab({
                     { k: "s3_access_key_id" as const, l: t("edge_autopush_s3_key_id", "Access Key ID"), ph: "AKIA..." },
                     { k: "custom_endpoint" as const, l: t("edge_autopush_endpoint_label", "Custom Endpoint / Host URL"), ph: "https://<account>.r2.cloudflarestorage.com" },
                     { k: "public_base_url" as const, l: t("edge_autopush_public_base_url", "Public CDN Base URL"), ph: "https://cdn.example.com" },
-                    { k: "remote_path" as const, l: t("edge_autopush_path_label", "Remote File Path"), ph: "my_mod/.sanctuary.manifest.json" },
+                    {
+                      k: "remote_path" as const,
+                      l: t("edge_autopush_path_label", "Remote File Path"),
+                      ph:
+                        pushConfig.target_mode === "catalog"
+                          ? ".sanctuary.catalog.json"
+                          : "my_mod/.sanctuary.manifest.json",
+                    },
                   ].map((f) => (
                     <div key={f.k} className="flex flex-col gap-1.5">
                       <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">{f.l}</label>
@@ -1844,7 +1855,7 @@ export function ArtifactRulesTab({
                       onChange={(e) => updatePushConfig({ remote_path: e.target.value })}
                       placeholder={
                         pushConfig.target_mode === "catalog"
-                          ? "catalog.json"
+                          ? ".sanctuary.catalog.json"
                           : "my_mod/.sanctuary.manifest.json"
                       }
                       className="h-11 glass-surface rounded-xl px-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)]"
@@ -1909,6 +1920,19 @@ export function ArtifactRulesTab({
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-3">
+          {onOpenGuidedRelease && (
+            <button
+              type="button"
+              disabled={isCommitting || isPushingManifest}
+              onClick={onOpenGuidedRelease}
+              className="h-11 px-4 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] hover:border-[var(--accent)] disabled:opacity-40 text-[10px] font-black uppercase tracking-widest text-[var(--text)] flex items-center gap-2 transition-all cursor-pointer"
+            >
+              <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
+                {t("icon_rocket_launch", "rocket_launch")}
+              </span>
+              {t("guided_rel_open_btn", "Guided Release & Multi-Host Push")}
+            </button>
+          )}
           {pushConfig.provider !== "manual" && (
             <button
               type="button"

@@ -349,7 +349,7 @@ pub async fn poll_edge_manifests_batch(
         }
     }
 
-    // Resolve each target independently (including multi-mod catalog.json entries) and collect DB writes
+    // Resolve each target independently (including multi-mod .sanctuary.catalog.json / legacy catalog.json entries) and collect DB writes
     enum DbMutation {
         Touch304 {
             artifact_id: String,

@@ -123,7 +123,8 @@ interface ProximityFingerprint {
 
 async function computeProximityFingerprint(
   req: Request,
-  hmacSecret: string
+  hmacSecret: string,
+  handshakeSalt = ''
 ): Promise<ProximityFingerprint> {
   const rawIp =
     req.headers.get('cf-connecting-ip') ||
@@ -131,8 +132,9 @@ async function computeProximityFingerprint(
     (req.headers.get('x-forwarded-for') || '').split(',')[0] ||
     ''
   const norm = normalizeClientSubnet(rawIp)
+  const scopedKey = `${hmacSecret}:${handshakeSalt}`
   const subnetHmac = norm.subnet
-    ? await hmacSha256Hex(hmacSecret, `sanctuary_pair_subnet_v1:${norm.family}:${norm.subnet}`)
+    ? await hmacSha256Hex(scopedKey, `sanctuary_pair_subnet_v2:${norm.family}:${norm.subnet}`)
     : ''
 
   const country = String(req.headers.get('cf-ipcountry') || '')
@@ -144,7 +146,7 @@ async function computeProximityFingerprint(
     .toUpperCase()
   const geoColoHmac =
     country && country !== 'XX' && colo
-      ? await hmacSha256Hex(hmacSecret, `sanctuary_pair_geocolo_v1:${country}:${colo}`)
+      ? await hmacSha256Hex(scopedKey, `sanctuary_pair_geocolo_v2:${country}:${colo}`)
       : ''
 
   return {
@@ -338,7 +340,6 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
     const pollSecretHash = String(payload?.poll_secret_hash || '').trim().toLowerCase()
     const qrSecretHash = String(payload?.qr_secret_hash || '').trim().toLowerCase()
     const handshakeId = String(payload?.handshake_id || '').trim().slice(0, 80)
-    const requestingDevice = String(payload?.requesting_device || 'Companion Rig').trim().slice(0, 80)
     const targetScope = String(payload?.target_scope || 'Sign In').trim().slice(0, 80)
     const pubJwk = payload?.public_key_jwk
 
@@ -357,7 +358,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
       throw new Error('Invalid device login handshake parameters.')
     }
 
-    const requesterFp = await computeProximityFingerprint(req, hmacSecret)
+    const requesterFp = await computeProximityFingerprint(req, hmacSecret, lookupToken)
 
     await supabaseAdmin
       .from('citizen_staging_queue')
@@ -383,7 +384,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
       subnet_hmac: requesterFp.subnetHmac,
       geo_colo_hmac: requesterFp.geoColoHmac,
       is_loopback: requesterFp.isLoopback,
-      requesting_device: requestingDevice,
+      requesting_device: 'Companion Rig',
       target_scope: targetScope,
       created_at: nowMs,
       expires_at: expiresAtMs,
@@ -467,7 +468,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
     }
 
     // 2. Enforce Same-Network Proximity to defeat remote internet QR / 6-digit phishing
-    const approverFp = await computeProximityFingerprint(req, hmacSecret)
+    const approverFp = await computeProximityFingerprint(req, hmacSecret, lookupToken)
     assertSameNetworkProximity(parsed, approverFp)
 
     // 3. Issue dynamic reverse 2-digit confirmation challenge (sent ONLY to physical rig via poll_secret)
@@ -550,7 +551,7 @@ export async function handleDeviceLoginHandshakeActions(ctx: {
     }
 
     // 1. Re-verify Same-Network Proximity at approval time
-    const approverFp = await computeProximityFingerprint(req, hmacSecret)
+    const approverFp = await computeProximityFingerprint(req, hmacSecret, lookupToken)
     assertSameNetworkProximity(pendingMeta, approverFp)
 
     // 2. Verify Reverse 2-Digit Number Match (1-strike immediate shred on wrong guess!)

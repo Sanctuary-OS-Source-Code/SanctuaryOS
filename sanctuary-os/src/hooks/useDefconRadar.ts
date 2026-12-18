@@ -5,7 +5,13 @@ import { tauriBridge } from "../lib/tauri-bridge";
 import { useModalStore } from "../store/modalStore";
 import { useStore } from "../store";
 import { supabase, hasActiveGameDatabase } from "../supabase";
+import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../utils/envUtils";
+import {
+  evaluateDefconBackupPlan,
+  findMatchingWorldSnapshotForBuild,
+  type DefconBackupEvaluationResult,
+} from "../side-panels/TimeCapsuleOverviewDrawers";
 import {
   dispatchSanctuaryNotification,
   getNotificationMode,
@@ -14,7 +20,6 @@ import {
 } from "../utils/notificationHelper";
 
 const MAX_HANDLED_INCIDENTS = 30;
-const RECENT_PREPATCH_BACKUP_WINDOW_MS = 48 * 60 * 60 * 1000;
 const AUDIT_NET_DEDUP_WINDOW_MS = 2 * 60 * 1000;
 
 function normalizeWorkspaceDefconScope(rawWorkspaceId?: string | null): string {
@@ -144,7 +149,10 @@ export function useDefconRadar(
       });
     };
 
-    const runConfiguredDefconBackups = async (config: any) => {
+    const runConfiguredDefconBackups = async (
+      config: any,
+      plan?: DefconBackupEvaluationResult
+    ) => {
       const backupTarget = Number(config?.defcon_backup_target ?? 0);
       const state = useStore.getState();
       const hasWorldPath = Boolean(
@@ -154,29 +162,32 @@ export function useDefconRadar(
       const hasEnginePath = Boolean(config?.live_path && config?.vault_path);
       if (!hasWorldPath && !hasEnginePath) return;
 
+      const runWorld = plan
+        ? plan.needWorldBackup
+        : backupTarget === 1
+          ? hasWorldPath
+          : backupTarget === 2
+            ? !hasEnginePath && hasWorldPath
+            : hasWorldPath;
+      const runEngine = plan
+        ? plan.needEngineBackup
+        : backupTarget === 2
+          ? hasEnginePath
+          : backupTarget === 1
+            ? !hasWorldPath && hasEnginePath
+            : hasEnginePath;
+
+      if (!runWorld && !runEngine) return;
+
       useModalStore.getState().setCompletedBackups([]);
       useModalStore.getState().setIsDefconBackupSession(true);
       setShowDefconAlert(true);
 
-      if (backupTarget === 1) {
-        if (hasWorldPath) {
-          await prePatchSnapshotRef.current(true);
-        } else if (hasEnginePath) {
-          await fullEngineBackupRef.current(true);
-        }
-      } else if (backupTarget === 2) {
-        if (hasEnginePath) {
-          await fullEngineBackupRef.current(true);
-        } else if (hasWorldPath) {
-          await prePatchSnapshotRef.current(true);
-        }
-      } else {
-        if (hasWorldPath) {
-          await prePatchSnapshotRef.current(true);
-        }
-        if (hasEnginePath) {
-          await fullEngineBackupRef.current(true);
-        }
+      if (runWorld) {
+        await prePatchSnapshotRef.current(true);
+      }
+      if (runEngine) {
+        await fullEngineBackupRef.current(true);
       }
 
       if (useModalStore.getState().completedBackups.length === 0) {
@@ -193,6 +204,90 @@ export function useDefconRadar(
       } catch {
         // Ignore storage errors
       }
+    };
+
+    const inspectWorkspaceBackupReadiness = async (
+      config: any,
+      knownDiskVer?: string,
+      source:
+        | "active_defcon"
+        | "missed_defcon"
+        | "local_patch"
+        | "silent_hotfix"
+        | "pending_update" = "active_defcon"
+    ): Promise<{
+      resolvedDiskVer: string;
+      resolvedBuildFp: string;
+      plan: DefconBackupEvaluationResult;
+    }> => {
+      const state = useStore.getState();
+      const docsDir =
+        state.docsPath || config?.docs_path || config?.user_data_path || "";
+      const vaultDir = String(config?.vault_path || "").trim();
+      const hasWorldPath = Boolean(docsDir && vaultDir);
+      const hasEnginePath = Boolean(config?.live_path && vaultDir);
+
+      let resolvedDiskVer = cleanVersionString(
+        knownDiskVer || state.selectedVersion || ""
+      );
+      let resolvedBuildFp = "";
+
+      if (!resolvedDiskVer && config?.live_path) {
+        const rip = await tauriBridge
+          .inspectLocalGameBuildRip(
+            config.live_path,
+            state.activeGameSchema,
+            docsDir,
+            vaultDir
+          )
+          .catch(() => null);
+        if (rip?.game_version) {
+          resolvedDiskVer = cleanVersionString(rip.game_version);
+        }
+        if (rip?.build_fingerprint) {
+          resolvedBuildFp = String(rip.build_fingerprint).trim();
+        }
+      }
+
+      const freshBackups: any[] = vaultDir
+        ? await invoke<any[]>("get_backups", { vaultPath: vaultDir }).catch(
+            () => state.backupList || []
+          )
+        : state.backupList || [];
+
+      let worldHasLiveDrift: boolean | null = null;
+      const matchingWorldName = findMatchingWorldSnapshotForBuild(
+        freshBackups,
+        resolvedDiskVer
+      );
+      if (matchingWorldName && hasWorldPath && vaultDir) {
+        const diffs: any[] | null = await invoke<any[]>("diff_backup", {
+          vaultPath: vaultDir,
+          docsPath: docsDir,
+          backupName: matchingWorldName,
+        }).catch(() => null);
+        if (Array.isArray(diffs)) {
+          worldHasLiveDrift = diffs.some(
+            (d: any) =>
+              !String(d?.path || "")
+                .split("/")
+                .some((p: string) => p.startsWith(".")) &&
+              d?.status !== "Identical"
+          );
+        }
+      }
+
+      const plan = evaluateDefconBackupPlan({
+        backupList: freshBackups,
+        currentDiskVer: resolvedDiskVer,
+        source,
+        backupTarget: Number(config?.defcon_backup_target ?? 0),
+        hasWorldPath,
+        hasEnginePath,
+        worldHasLiveDrift,
+      });
+
+      return { resolvedDiskVer, resolvedBuildFp, plan };
     };
 
     const executeDesktopDefconProtocol = async (opts: {
@@ -238,19 +333,26 @@ export function useDefconRadar(
       // 0 = Lone Wolf (No Alert), 1 = Alert on Open, 2 = Auto Backup on Open
       const agency = Number(config.engine_agency_level ?? 2);
 
+      const { resolvedDiskVer, resolvedBuildFp, plan } =
+        await inspectWorkspaceBackupReadiness(config, currentDiskVer, source);
+      if (cancelled) return;
+
+      const effectiveVer = resolvedDiskVer || currentDiskVer || "";
+      const effectiveFp = currentBuildFp || resolvedBuildFp || "";
+
       const finalizeIncidentState = () => {
         recordHandledIncidents(wsScope, incidentIds);
         try {
-          if (currentDiskVer) {
+          if (effectiveVer) {
             localStorage.setItem(
               `sanctuary_defcon_known_version_${wsScope}`,
-              currentDiskVer
+              effectiveVer
             );
           }
-          if (currentBuildFp) {
+          if (effectiveFp) {
             localStorage.setItem(
               `sanctuary_defcon_known_build_fp_${wsScope}`,
-              currentBuildFp
+              effectiveFp
             );
           }
           const stamp =
@@ -267,6 +369,29 @@ export function useDefconRadar(
         return;
       }
 
+      // Smart Version-Aware Skip: If the current patch was already indexed in Time Capsule
+      // when it first dropped (and saves have zero unindexed drift), never waste the user's time!
+      if (plan.alreadyFullyProtected) {
+        finalizeIncidentState();
+        try {
+          localStorage.setItem(`sanctuary_defcon_backup_done_${wsScope}`, "true");
+          localStorage.setItem("sanctuary_defcon_backup_done", "true");
+        } catch {}
+        useStore.getState().pushStatus?.(
+          tRef
+            .current(
+              "defcon_already_sealed_toast",
+              "DEFCON Shield: Build {0} is already indexed in {Backups}. Let your launcher update normally when the patch lands."
+            )
+            .replace(
+              "{0}",
+              plan.cleanDiskVersionLabel || tRef.current("active", "Active")
+            ),
+          "info"
+        );
+        return;
+      }
+
       dispatchOsOrAppNotification(incidentIds[0]);
 
       if (agency === 1) {
@@ -274,31 +399,53 @@ export function useDefconRadar(
         if (promptOpenForScopeRef.current === wsScope) return;
         promptOpenForScopeRef.current = wsScope;
 
+        const verDisplay =
+          plan.cleanDiskVersionLabel ||
+          (effectiveVer ? `v.${effectiveVer}` : tRef.current("active", "Current"));
+
         const promptMessage =
-          source === "missed_defcon"
-            ? tRef.current(
-                "defcon_prompt_missed_alert",
-                "A DEFCON 1 patch alert was issued while Sanctuary OS was closed.\n\nWould you like to run an emergency backup now?"
-              )
-            : source === "pending_update"
-              ? atRiskFilesCount > 0
-                ? tRef.current(
-                    "defcon_prompt_pending_update_at_risk",
-                    "A pending storefront game update was detected on disk before launch, and deployed {mod} hooks are in its path.\n\nWould you like to run a pre-update {Backups} backup now?"
-                  )
-                : tRef.current(
-                    "defcon_prompt_pending_update",
-                    "A pending storefront game update is queued on disk.\n\nWould you like to run a pre-update {Backups} backup before updating?"
-                  )
-              : source === "silent_hotfix"
-                ? tRef.current(
-                    "defcon_prompt_silent_hotfix",
-                    "A silent game binary hotfix was detected on disk via RIP Build Fingerprinting (unchanged version string).\n\nWould you like to run an emergency backup now?"
-                  )
-                : tRef.current(
-                    "defcon_prompt_patch_detected",
-                    "A game patch has been detected.\n\nWould you like to run an emergency backup now?"
-                  );
+          source === "local_patch"
+            ? tRef
+                .current(
+                  "defcon_prompt_new_patch_landed",
+                  "Update {0} has landed on disk.\n\nIndex {0} pointers in {Backups} now (~9s, zero data copying) so you never have to redownload this patch when swapping versions?"
+                )
+                .replace(/\{0\}/g, verDisplay)
+            : source === "silent_hotfix"
+              ? tRef.current(
+                  "defcon_prompt_silent_hotfix",
+                  "A silent game binary hotfix was detected on disk via RIP Build Fingerprinting (unchanged version string).\n\nIndex the updated pointers in {Backups} now?"
+                )
+              : plan.engineAlreadySealedForBuild && plan.needWorldBackup
+                ? tRef
+                    .current(
+                      "defcon_prompt_world_only_engine_ready",
+                      "DEFCON Patch Alert: Engine Core {0} is already indexed in {Backups}.\n\nSeal your latest World State save progress now before letting your launcher install the update?"
+                    )
+                    .replace("{0}", verDisplay)
+                : source === "missed_defcon"
+                  ? tRef
+                      .current(
+                        "defcon_prompt_missed_alert",
+                        "A DEFCON 1 patch alert was issued while Sanctuary OS was closed.\n\nIndex build {0} in {Backups} now before updating?"
+                      )
+                      .replace("{0}", verDisplay)
+                  : source === "pending_update"
+                    ? atRiskFilesCount > 0
+                      ? tRef.current(
+                          "defcon_prompt_pending_update_at_risk",
+                          "A pending storefront update is staged on disk, and deployed {mod} hooks sit in its path.\n\nIndex your current build in {Backups} first, then let your launcher update normally?"
+                        )
+                      : tRef.current(
+                          "defcon_prompt_pending_update",
+                          "A pending storefront game update is queued on disk.\n\nIndex your current build in {Backups} first, then let your launcher install the update?"
+                        )
+                    : tRef
+                        .current(
+                          "defcon_prompt_patch_detected",
+                          "DEFCON Patch Alert: Index your current build ({0}) pointers in {Backups} now, then let your game launcher update normally?"
+                        )
+                        .replace("{0}", verDisplay);
 
         try {
           const proceed = await askCustomRef.current(
@@ -319,7 +466,7 @@ export function useDefconRadar(
           } catch {}
 
           if (proceed && !cancelled) {
-            await runConfiguredDefconBackups(config);
+            await runConfiguredDefconBackups(config, plan);
           }
         } finally {
           if (promptOpenForScopeRef.current === wsScope) {
@@ -331,7 +478,7 @@ export function useDefconRadar(
 
       // AUTO BACKUP ON DESKTOP OPEN (agency === 2)
       finalizeIncidentState();
-      await runConfiguredDefconBackups(config);
+      await runConfiguredDefconBackups(config, plan);
     };
 
     const evaluateDefconState = async () => {
@@ -403,52 +550,49 @@ export function useDefconRadar(
               } catch {}
             }
 
-            // Ensure Clean Vanilla File Baseline exists locally for offline integrity & external tool output isolation
+            // Ensure Clean Vanilla File Baseline exists locally for offline integrity & external tool output isolation.
+            // Gate the 15,000-file SHA-256 disk walk behind `currentBuildFp` so normal boots do 0 MB/s disk IO
+            // unless the game executable/depot fingerprint actually changed or baseline was never verified.
             if (vaultDir && currentBuildFp && !ripReport?.pending_update?.update_pending) {
-              tauriBridge
-                .captureOrVerifyVanillaBaseline(
-                  config.live_path,
-                  vaultDir,
-                  activeSchema,
-                  docsDir,
-                  false
-                )
-                .catch(() => null);
+              const baselineFpKey = `sanctuary_vanilla_baseline_fp_${wsScope}`;
+              let lastVerifiedBaselineFp: string | null = null;
+              try {
+                lastVerifiedBaselineFp = localStorage.getItem(baselineFpKey);
+              } catch {}
+
+              if (lastVerifiedBaselineFp !== currentBuildFp) {
+                tauriBridge
+                  .captureOrVerifyVanillaBaseline(
+                    config.live_path,
+                    vaultDir,
+                    activeSchema,
+                    docsDir,
+                    false
+                  )
+                  .then((rep) => {
+                    if (rep?.build_fingerprint && rep.status !== "drift_detected") {
+                      try {
+                        localStorage.setItem(baselineFpKey, rep.build_fingerprint);
+                      } catch {}
+                    }
+                  })
+                  .catch(() => null);
+              }
             }
 
-            const lastBackupMs = Number(
-              localStorage.getItem(
-                `sanctuary_defcon_last_backup_at_${wsScope}`
-              ) || 0
-            );
-            const alreadyProtectedPrePatch =
-              lastBackupMs > 0 &&
-              Date.now() - lastBackupMs < RECENT_PREPATCH_BACKUP_WINDOW_MS;
-
+            // Always surface new version landings (`prevKnownVer -> currentDiskVer`) so the user indexes
+            // the new patch pointers right away and never has to redownload the patch when swapping versions!
+            // `evaluateDefconBackupPlan` automatically skips redundant work if `currentDiskVer` was already indexed
+            // (for example, right after swapping pointers back to an already-sealed earlier build!).
             if (
               prevKnownVer &&
               currentDiskVer &&
               prevKnownVer !== currentDiskVer
             ) {
-              if (alreadyProtectedPrePatch) {
-                try {
-                  localStorage.setItem(
-                    `sanctuary_defcon_known_version_${wsScope}`,
-                    currentDiskVer
-                  );
-                  if (currentBuildFp) {
-                    localStorage.setItem(
-                      `sanctuary_defcon_known_build_fp_${wsScope}`,
-                      currentBuildFp
-                    );
-                  }
-                } catch {}
-              } else {
-                const verIncident = `local_ver:${prevKnownVer}->${currentDiskVer}`;
-                if (!handledSet.has(verIncident)) {
-                  pendingIncidentIds.push(verIncident);
-                  primarySource = "local_patch";
-                }
+              const verIncident = `local_ver:${prevKnownVer}->${currentDiskVer}`;
+              if (!handledSet.has(verIncident)) {
+                pendingIncidentIds.push(verIncident);
+                primarySource = "local_patch";
               }
             } else if (
               prevKnownFp &&
@@ -456,24 +600,15 @@ export function useDefconRadar(
               prevKnownFp !== currentBuildFp
             ) {
               // Silent hotfix: game binary/depot changed on disk without updating .exe FileVersion string!
-              if (alreadyProtectedPrePatch) {
-                try {
-                  localStorage.setItem(
-                    `sanctuary_defcon_known_build_fp_${wsScope}`,
-                    currentBuildFp
-                  );
-                } catch {}
-              } else {
-                const fpIncident = `local_hotfix:${prevKnownFp}->${currentBuildFp}`;
-                if (!handledSet.has(fpIncident)) {
-                  pendingIncidentIds.push(fpIncident);
-                  primarySource = "silent_hotfix";
-                }
+              const fpIncident = `local_hotfix:${prevKnownFp}->${currentBuildFp}`;
+              if (!handledSet.has(fpIncident)) {
+                pendingIncidentIds.push(fpIncident);
+                primarySource = "silent_hotfix";
               }
             }
 
-            // Pre-update breakage warning: inspect pending Steam/Epic update on disk BEFORE it overwrites deployed mods
-            if (ripReport?.pending_update?.update_pending && !alreadyProtectedPrePatch) {
+            // Pre-update readiness check: inspect pending Steam/Epic update on disk before it installs
+            if (ripReport?.pending_update?.update_pending) {
               const pu = ripReport.pending_update;
               atRiskFilesCount = Array.isArray(pu.at_risk_deployed_files)
                 ? pu.at_risk_deployed_files.length

@@ -887,7 +887,7 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
         return (
           <>
             {(showLead || filteredPosts.length > 0) && (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-8">
+              <div className="sa-card-grid">
                 {showLead && renderNewDispatchLeadCard()}
                 {postCards}
               </div>

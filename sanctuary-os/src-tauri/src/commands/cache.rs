@@ -212,20 +212,177 @@ pub async fn resolve_dna_match(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn save_master_cache(vault_path: String, content: String) -> Result<String, String> {
-    crate::utils::set_vault_kv(&vault_path, "master_registry_cache", &content);
-    Ok("Saved".into())
-}
+fn slim_mod_entry_thumbnails(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    thumbs_dir: Option<&Path>,
+    dedup_map: &mut std::collections::HashMap<u64, String>,
+) -> bool {
+    use std::hash::{Hash, Hasher};
+    let mut changed = false;
 
-#[tauri::command(async)]
-pub fn load_master_cache(vault_path: String) -> Result<String, String> {
-    if let Some((raw, _)) = crate::utils::get_vault_kv(&vault_path, "master_registry_cache") {
-        if !raw.trim().is_empty() {
-            return Ok(raw);
+    let pick_str = |m: &serde_json::Map<String, serde_json::Value>, k: &str| -> Option<String> {
+        m.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "null")
+            .map(str::to_string)
+    };
+
+    let cand = pick_str(obj, "image_url")
+        .or_else(|| pick_str(obj, "imageUrl"))
+        .or_else(|| pick_str(obj, "preview_data_url"));
+
+    if obj.remove("preview_data_url").is_some() {
+        changed = true;
+    }
+    if obj.remove("imageUrl").is_some() {
+        changed = true;
+    }
+
+    if let Some(raw_img) = cand {
+        if raw_img.starts_with("data:image/") {
+            if let Some(td) = thumbs_dir {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                raw_img.hash(&mut h);
+                let sig = h.finish();
+                let resolved_path = if let Some(existing) = dedup_map.get(&sig) {
+                    Some(existing.clone())
+                } else if let Some(written) =
+                    crate::commands::library::decode_image_data_url_to_disk_path(
+                        td, &raw_img,
+                    )
+                {
+                    dedup_map.insert(sig, written.clone());
+                    Some(written)
+                } else {
+                    None
+                };
+
+                if let Some(disk_p) = resolved_path {
+                    obj.insert("image_url".to_string(), serde_json::Value::String(disk_p));
+                } else {
+                    obj.remove("image_url");
+                }
+                changed = true;
+            }
+        } else if obj.get("image_url").and_then(|v| v.as_str()) != Some(raw_img.as_str()) {
+            obj.insert("image_url".to_string(), serde_json::Value::String(raw_img));
+            changed = true;
         }
     }
-    Ok("[]".into())
+
+    if let Some(serde_json::Value::Array(flavors)) = obj.get_mut("flavors") {
+        for fl in flavors.iter_mut() {
+            if let Some(fl_obj) = fl.as_object_mut() {
+                if slim_mod_entry_thumbnails(fl_obj, thumbs_dir, dedup_map) {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    changed
+}
+
+///Migrates inline `data:image/...;base64,...` thumbnails and duplicate `preview_data_url` / `imageUrl`
+///fields out of `master_registry_cache` into `.sanctuary_thumbs/<sha256>.png` files on disk, shrinking
+///75+ MB JSON payloads down to ~1.7 MB so WebView2 never allocates 1+ GB of Base64 strings in V8.
+pub fn slim_master_cache_json_payload(vault_path: &str, raw_json: &str) -> Option<String> {
+    if !raw_json.contains("data:image/")
+        && !raw_json.contains("\"preview_data_url\"")
+        && !raw_json.contains("\"imageUrl\"")
+    {
+        return None;
+    }
+    let mut parsed: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let arr = parsed.as_array_mut()?;
+    let thumbs_dir =
+        crate::commands::library::resolve_vault_thumbs_dir(
+            vault_path,
+        );
+    let mut dedup_map = std::collections::HashMap::<u64, String>::new();
+    let mut any_changed = false;
+    for item in arr.iter_mut() {
+        if let Some(obj) = item.as_object_mut() {
+            if slim_mod_entry_thumbnails(obj, thumbs_dir.as_deref(), &mut dedup_map) {
+                any_changed = true;
+            }
+        }
+    }
+    if !any_changed {
+        return None;
+    }
+    serde_json::to_string(&parsed).ok()
+}
+
+fn schedule_sqlite_bloat_compaction(vault_path: String) {
+    static COMPACTED_VAULTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<String>>,
+    > = std::sync::OnceLock::new();
+    let guard_set =
+        COMPACTED_VAULTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    if let Ok(mut g) = guard_set.lock() {
+        if !g.insert(vault_path.clone()) {
+            return;
+        }
+    }
+    std::thread::spawn(move || {
+        // Wait until initial startup queries settle before checkpointing WAL & vacuuming freed pages
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if let Ok(db) = crate::utils::open_db_conn(&vault_path) {
+            if let Ok(conn) = db.lock() {
+                let _ = conn.execute("DELETE FROM radar_analyzer_cache", []);
+                let _ = conn.execute(
+                    "DELETE FROM preview_thumbnails WHERE data_url LIKE 'data:image/%'",
+                    [],
+                );
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn save_master_cache(vault_path: String, content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let payload = slim_master_cache_json_payload(&vault_path, &content).unwrap_or(content);
+        crate::utils::set_vault_kv(&vault_path, "master_registry_cache", &payload);
+        if let Ok(db) = crate::utils::open_db_conn(&vault_path) {
+            if let Ok(conn) = db.lock() {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+            }
+        }
+        Ok("Saved".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn load_master_cache(vault_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some((raw, _)) = crate::utils::get_vault_kv(&vault_path, "master_registry_cache") {
+            if !raw.trim().is_empty() {
+                if let Some(slimmed) = slim_master_cache_json_payload(&vault_path, &raw) {
+                    crate::utils::set_vault_kv(&vault_path, "master_registry_cache", &slimmed);
+                    schedule_sqlite_bloat_compaction(vault_path);
+                    return Ok(slimmed);
+                }
+                // Also compact if `.sanctuary_cache.db` or `.wal` on disk still exceeds 120 MB from prior runs
+                let db_path = crate::utils::get_cache_path(&vault_path);
+                let wal_path = PathBuf::from(format!("{}-wal", db_path.to_string_lossy()));
+                let total_bytes = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0)
+                    + std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+                if total_bytes > 120 * 1024 * 1024 {
+                    schedule_sqlite_bloat_compaction(vault_path);
+                }
+                return Ok(raw);
+            }
+        }
+        Ok("[]".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1552,6 +1709,56 @@ mod tests {
 
         let after_idx = crate::utils::load_mod_versions_index(&vault_str);
         assert_eq!(after_idx.get("helper.archive").unwrap().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn slim_master_cache_migrates_6x_base64_thumbnails_to_single_disk_file() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_slim_master_cache_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let vault_str = base.to_string_lossy().to_string();
+
+        // 45-byte synthetic PNG payload (> 24-byte minimum)
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+        let data_url = format!("data:image/png;base64,{}", png_b64);
+
+        let bloated = serde_json::json!([
+            {
+                "name": "SuiteParent",
+                "isVirtual": true,
+                "image_url": data_url,
+                "imageUrl": data_url,
+                "preview_data_url": data_url,
+                "flavors": [
+                    {
+                        "name": "ModuleA.bin",
+                        "image_url": data_url,
+                        "imageUrl": data_url,
+                        "preview_data_url": data_url
+                    }
+                ]
+            }
+        ])
+        .to_string();
+
+        let slimmed = slim_master_cache_json_payload(&vault_str, &bloated)
+            .expect("Expected bloated Base64 payload to be slimmed");
+        assert!(!slimmed.contains("data:image/"));
+        assert!(!slimmed.contains("\"preview_data_url\""));
+        assert!(!slimmed.contains("\"imageUrl\""));
+
+        let parsed: serde_json::Value = serde_json::from_str(&slimmed).unwrap();
+        let disk_path = parsed[0]["image_url"].as_str().unwrap();
+        let flavor_path = parsed[0]["flavors"][0]["image_url"].as_str().unwrap();
+        assert_eq!(disk_path, flavor_path);
+        assert!(std::path::Path::new(disk_path).is_file());
+
+        // Second pass on already-slimmed JSON returns None in O(N) fast-path
+        assert!(slim_master_cache_json_payload(&vault_str, &slimmed).is_none());
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -56,7 +56,16 @@ const SupporterCelebrationSidePanel = lazyWithRetry(() => import("../../side-pan
 const SanctuaryCodexSidePanel = lazyWithRetry(() => import("../../side-panels/SanctuaryCodexSidePanel").then((m) => ({ default: m.SanctuaryCodexSidePanel })));
 const CitizensWorkbench = lazyWithRetry(() => import("../../views/CitizensWorkbench"));
 
-export function AppMainViewportRouter({
+const BootLockdownStatusText = React.memo(function BootLockdownStatusText({
+  fallback,
+}: {
+  fallback: string;
+}) {
+  const status = useStore((s) => s.status);
+  return <span className="truncate">{status || fallback}</span>;
+});
+
+export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
   currentTheme,
   t,
   activeWorkspaceId,
@@ -295,20 +304,137 @@ export function AppMainViewportRouter({
   visibleMods,
   isGlobalConfigLoaded,
 }: any) {
-  React.useEffect(() => {
-    if (!isDesktop() || !isGlobalConfigLoaded) return;
-    const warm = () => {
-      void import("../../views/Blueprints");
-      void import("../../views/SettingsTab");
-    };
-    const w = window as any;
-    if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(warm, { timeout: 1200 });
-      return () => w.cancelIdleCallback?.(id);
+  const ownedNexusHashes = React.useMemo(
+    () => (Array.isArray(modList) ? modList.map((m: any) => m?.hash).filter(Boolean) : []),
+    [modList]
+  );
+
+  const routerRefs = React.useRef<any>({});
+  routerRefs.current = {
+    playSets,
+    modList,
+    activeGameSchema,
+    setMetaNameInput,
+    setMetaAuthorInput,
+    setMetaVersionInput,
+    setMetaDescInput,
+    setMetaImageInput,
+    setMetaAllowWriteInput,
+    setMetaIsPaidInput,
+    setMetaIsEarlyAccessInput,
+    setActiveDossier,
+    setIsEditingMeta,
+    setEditMode,
+    setIsCorrectingMeta,
+    toggleInActiveSet,
+    equipPlaySet,
+    handleQuickLaunch,
+    runRadarSweep,
+    setIsDropzoneOpen,
+    triggerFullEngineBackup,
+    triggerPrePatchSnapshot,
+    setIsNotificationSidebarOpen,
+    setShowDefconAlert,
+    triggerShelter,
+    setIsCitizenTicketsOpen,
+    setView,
+  };
+
+  const handleOpenSupportDesk = React.useCallback(() => {
+    useModalStore.getState().setIsSupportPanelOpen(true);
+  }, []);
+
+  const handleResolveDisplayName = React.useCallback((modName: string) => {
+    if (modName.startsWith("FOLDER ")) {
+      const id = modName.replace("FOLDER ", "");
+      try {
+        const ls = JSON.parse(
+          localStorage.getItem(`sanctuary_${useStore.getState().activeWorkspaceId}_playsets`) ||
+            "[]"
+        ).find((s: any) => s.id === id);
+        if (ls) return ls.name;
+      } catch {}
     }
-    const timer = window.setTimeout(warm, 800);
-    return () => window.clearTimeout(timer);
-  }, [isGlobalConfigLoaded]);
+    const curPlaySets = routerRefs.current.playSets || [];
+    if (modName.startsWith("SET ")) {
+      const id = modName.replace("SET ", "");
+      const ps = curPlaySets.find((s: any) => s.id === id);
+      if (ps) return ps.name;
+    }
+    const curModList = routerRefs.current.modList || [];
+    const found = curModList.find((m: any) => m.name === modName);
+    return found
+      ? found.displayName || found.name
+      : modName.replace(/_/g, " ").replace(/\.[^/.]+$/, "");
+  }, []);
+
+  const handleOpenScoutDossier = React.useCallback((mod: any) => {
+    const r = routerRefs.current;
+    const defaultName =
+      (mod.displayName || mod.name || "")
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(getExtensionRegex(r.activeGameSchema), "")
+        .replace(/_/g, " ") || "";
+    r.setMetaNameInput(defaultName);
+    r.setMetaAuthorInput(mod.author || "");
+    r.setMetaVersionInput(mod.version || "");
+    r.setMetaDescInput(mod.description || "");
+    r.setMetaImageInput(mod.image_url || mod.imageUrl || "");
+    r.setMetaAllowWriteInput(mod.allow_write || false);
+    r.setMetaIsPaidInput(mod.is_paid || false);
+    r.setMetaIsEarlyAccessInput(mod.is_early_access || false);
+    r.setActiveDossier(mod);
+    r.setIsEditingMeta(true);
+    r.setEditMode(true);
+    r.setIsCorrectingMeta(true);
+    useModalStore.getState().setIsSideBrowserOpen(false);
+  }, []);
+
+  const handleCmdInspectMod = React.useCallback((mod: any) => {
+    window.dispatchEvent(new CustomEvent("sanctuary-open-dossier", { detail: mod }));
+  }, []);
+  const handleCmdToggleMod = React.useCallback((mod: any) => {
+    routerRefs.current.toggleInActiveSet(mod.name);
+  }, []);
+  const handleCmdEquipBlueprint = React.useCallback((setName: string) => {
+    routerRefs.current.equipPlaySet(setName);
+  }, []);
+  const handleCmdQuickLaunch = React.useCallback(() => {
+    routerRefs.current.handleQuickLaunch();
+  }, []);
+  const handleCmdRadarSweep = React.useCallback(() => {
+    routerRefs.current.runRadarSweep(true);
+  }, []);
+  const handleCmdOpenDropzone = React.useCallback(() => {
+    routerRefs.current.setIsDropzoneOpen(true);
+  }, []);
+  const handleCmdFullBackup = React.useCallback(() => {
+    routerRefs.current.triggerFullEngineBackup();
+  }, []);
+  const handleCmdPrePatchSnapshot = React.useCallback(() => {
+    routerRefs.current.triggerPrePatchSnapshot();
+  }, []);
+  const handleCmdOpenNotifications = React.useCallback(() => {
+    routerRefs.current.setIsNotificationSidebarOpen(true);
+  }, []);
+  const handleCmdOpenDefcon = React.useCallback(() => {
+    routerRefs.current.setShowDefconAlert(true);
+  }, []);
+  const handleCmdTriggerShelter = React.useCallback((enable: boolean) => {
+    routerRefs.current.triggerShelter(enable);
+  }, []);
+  const handleCmdOpenCitizenTickets = React.useCallback(() => {
+    routerRefs.current.setIsCitizenTicketsOpen(true);
+  }, []);
+  const handleBrowseMods = React.useCallback(() => {
+    routerRefs.current.setView("nexus");
+    useStore.getState().setMarketTab("MODS");
+  }, []);
+  const handleBrowseBlueprints = React.useCallback(() => {
+    routerRefs.current.setView("nexus");
+    useStore.getState().setMarketTab("BLUEPRINTS");
+  }, []);
 
   return (
     <>
@@ -362,6 +488,7 @@ export function AppMainViewportRouter({
                               isScanning={isScanning}
                               runRadarSweep={runRadarSweep}
                               modList={modList}
+                              displayModList={displayModList}
                               quarantineList={quarantineList}
                               isConfigured={isConfigured}
                               modsPath={modsPath}
@@ -377,7 +504,7 @@ export function AppMainViewportRouter({
                               toggleInActiveSet={toggleInActiveSet}
                               setView={setView}
                               setFilterStatus={setFilterStatus}
-                              setIsSupportDeskOpen={() => useModalStore.getState().setIsSupportPanelOpen(true)}
+                              setIsSupportDeskOpen={handleOpenSupportDesk}
                               setIsCitizenTicketsOpen={setIsCitizenTicketsOpen}
                               equipPlaySet={equipPlaySet}
                               onOpenDossier={setActiveDossier}
@@ -389,7 +516,7 @@ export function AppMainViewportRouter({
                       {view === "nexus" && (
                         <Nexus
                           key={activeWorkspaceId || 'no-workspace'}
-                          ownedHashes={modList.map((m: any) => m.hash).filter((h: any) => !!h)}
+                          ownedHashes={ownedNexusHashes}
                           onSetStatus={setStatus}
                           onOpenMasonProfile={handleOpenMasonProfile}
                           onOpenDossier={setActiveDossier}
@@ -466,14 +593,8 @@ export function AppMainViewportRouter({
                             <StagingPayloadEditor
                               onSetStatus={setStatus}
                               onOpenDossier={setActiveDossier}
-                              onBrowseMods={() => {
-                                setView("nexus");
-                                useStore.getState().setMarketTab("MODS");
-                              }}
-                              onBrowseBlueprints={() => {
-                                setView("nexus");
-                                useStore.getState().setMarketTab("BLUEPRINTS");
-                              }}
+                              onBrowseMods={handleBrowseMods}
+                              onBrowseBlueprints={handleBrowseBlueprints}
                             />
                           )}
                         </ErrorBoundary>
@@ -554,8 +675,16 @@ export function AppMainViewportRouter({
                             try {
                               await invoke("rename_backup", { oldName, newName });
                               fetchBackups();
+                              useStore
+                                .getState()
+                                .pushStatus?.(
+                                  t("tc_rename_success_toast", "Snapshot label updated."),
+                                  "success"
+                                );
                             } catch (err) {
-                              alert(err);
+                              useStore
+                                .getState()
+                                .pushStatus?.(String(err), "error");
                             }
                           }}
                           deleteBackup={deleteBackup}
@@ -778,20 +907,7 @@ export function AppMainViewportRouter({
             finalizeImport={finalizeImport}
             setIsDropzoneOpen={setIsDropzoneOpen}
             confirmDialog={confirmDialog}
-            resolveDisplayName={(modName: string) => {
-              if (modName.startsWith("FOLDER ")) {
-                const id = modName.replace("FOLDER ", "");
-                const ls = JSON.parse(localStorage.getItem(`sanctuary_${useStore.getState().activeWorkspaceId}_playsets`) || "[]").find((s: any) => s.id === id);
-                if (ls) return ls.name;
-              }
-              if (modName.startsWith("SET ")) {
-                const id = modName.replace("SET ", "");
-                const ps = playSets.find((s: any) => s.id === id);
-                if (ps) return ps.name;
-              }
-              const found = modList.find((m: any) => m.name === modName);
-              return found ? (found.displayName || found.name) : modName.replace(/_/g, " ").replace(/\.[^/.]+$/, "");
-            }}
+            resolveDisplayName={handleResolveDisplayName}
             setConfirmDialog={setConfirmDialog}
             isBulkMode={isBulkMode}
             openBulk={setBulkModal}
@@ -815,22 +931,7 @@ export function AppMainViewportRouter({
             purgeMod={purgeMod}
             scoutQueue={scoutQueue}
             setScoutQueue={setScoutQueue}
-            onOpenScoutDossier={(mod: any) => {
-              const defaultName = (mod.displayName || mod.name || "").split(/[\\/]/).pop()?.replace(getExtensionRegex(activeGameSchema), '').replace(/_/g, ' ') || "";
-              setMetaNameInput(defaultName);
-              setMetaAuthorInput(mod.author || "");
-              setMetaVersionInput(mod.version || "");
-              setMetaDescInput(mod.description || "");
-              setMetaImageInput(mod.image_url || mod.imageUrl || "");
-              setMetaAllowWriteInput(mod.allow_write || false);
-              setMetaIsPaidInput(mod.is_paid || false);
-              setMetaIsEarlyAccessInput(mod.is_early_access || false);
-              setActiveDossier(mod);
-              setIsEditingMeta(true);
-              setEditMode(true);
-              setIsCorrectingMeta(true);
-              useModalStore.getState().setIsSideBrowserOpen(false);
-            }}
+            onOpenScoutDossier={handleOpenScoutDossier}
             onOpenDossier={setActiveDossier}
             isBackingUp={isBackingUp}
             isRestoring={isRestoring}
@@ -889,43 +990,19 @@ export function AppMainViewportRouter({
             </Suspense>
           </ErrorBoundary>
           <GlobalCommandPalette
-            onInspectMod={(mod) => {
-              window.dispatchEvent(new CustomEvent("sanctuary-open-dossier", { detail: mod }));
-            }}
-            onToggleModInBlueprint={(mod) => {
-              toggleInActiveSet(mod.name);
-            }}
-            onEquipBlueprint={(setName) => {
-              equipPlaySet(setName);
-            }}
-            onQuickLaunch={() => {
-              handleQuickLaunch();
-            }}
-            onRunRadarSweep={() => {
-              runRadarSweep(true);
-            }}
-            onOpenDropzone={() => {
-              setIsDropzoneOpen(true);
-            }}
-            onTriggerFullBackup={() => {
-              triggerFullEngineBackup();
-            }}
-            onTriggerPrePatchSnapshot={() => {
-              triggerPrePatchSnapshot();
-            }}
-            onOpenNotifications={() => {
-              setIsNotificationSidebarOpen(true);
-            }}
+            onInspectMod={handleCmdInspectMod}
+            onToggleModInBlueprint={handleCmdToggleMod}
+            onEquipBlueprint={handleCmdEquipBlueprint}
+            onQuickLaunch={handleCmdQuickLaunch}
+            onRunRadarSweep={handleCmdRadarSweep}
+            onOpenDropzone={handleCmdOpenDropzone}
+            onTriggerFullBackup={handleCmdFullBackup}
+            onTriggerPrePatchSnapshot={handleCmdPrePatchSnapshot}
+            onOpenNotifications={handleCmdOpenNotifications}
             onOpenMasonProfile={handleOpenMasonProfile}
-            onOpenDefcon={() => {
-              setShowDefconAlert(true);
-            }}
-            onTriggerShelter={(enable) => {
-              triggerShelter(enable);
-            }}
-            onOpenCitizenTickets={() => {
-              setIsCitizenTicketsOpen(true);
-            }}
+            onOpenDefcon={handleCmdOpenDefcon}
+            onTriggerShelter={handleCmdTriggerShelter}
+            onOpenCitizenTickets={handleCmdOpenCitizenTickets}
           />
           <DevBuildClearanceGate />
           <ErrorBoundary
@@ -955,16 +1032,15 @@ export function AppMainViewportRouter({
           <PixelSnapper />
     </>
   );
-}
+});
 
-export function AppGlobalOverlays({
+export const AppGlobalOverlays = React.memo(function AppGlobalOverlays({
   view,
   setView,
   isGlobalConfigLoaded,
   t,
   currentTheme,
 }: any) {
-  const status = useStore((s) => s.status);
   return (
     <>
       {!isDesktop() && <MobileBottomNav view={view} setView={setView} />}
@@ -1072,9 +1148,9 @@ export function AppGlobalOverlays({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--subtext)]">
-                      <span className="truncate">
-                        {status || t("workspace_loading", "Loading Workspaces...")}
-                      </span>
+                      <BootLockdownStatusText
+                        fallback={t("workspace_loading", "Loading Workspaces...")}
+                      />
                       <span className="text-[var(--accent)] font-bold shrink-0">
                         {t("active", "Active")}
                       </span>
@@ -1099,7 +1175,7 @@ export function AppGlobalOverlays({
       */}
       {currentTheme.ambientNoise !== false && !isLinuxDesktop() && (
         <div
-          className="fixed inset-0 w-full h-full opacity-[0.45] pointer-events-none z-[9999999] transform-gpu"
+          className="fixed inset-0 w-full h-full opacity-[0.45] pointer-events-none z-[9999999]"
           style={{
             backgroundImage: getStaticNoiseDataUrl() ? `url("${getStaticNoiseDataUrl()}")` : undefined,
             backgroundRepeat: 'repeat',
@@ -1110,4 +1186,4 @@ export function AppGlobalOverlays({
 
     </>
   );
-}
+});

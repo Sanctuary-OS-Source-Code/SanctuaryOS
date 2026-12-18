@@ -45,10 +45,13 @@ pub(super) fn quarantine_detected_threat(
     crate::utils::mark_path_hidden(&q_dir);
 
     let file_size_bytes = fs::metadata(offending_file).map(|m| m.len()).ok();
-    let orig_artifact_name = Path::new(artifact_name)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "quarantined_artifact".to_string());
+    let orig_artifact_name = obscure_username(
+        &Path::new(artifact_name)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "quarantined_artifact".to_string()),
+    );
+    let scrubbed_matched_entry = matched_entry.map(|entry| obscure_username(&entry));
     let safe_q_name = crate::utils::resolve_unique_quarantine_filename(
         &q_dir,
         &reports_dir,
@@ -93,7 +96,7 @@ pub(super) fn quarantine_detected_threat(
         original_exists: orig_still_exists,
         original_shredded: false,
         quarantined_file_shredded: false,
-        detected_at: chrono::Local::now().to_rfc3339(),
+        detected_at: chrono::Utc::now().format("%Y-%m-%dT%H:00:00Z").to_string(),
         source_moved: source_was_moved,
         ingest_mode: Some(if should_move_original {
             "move".to_string()
@@ -102,7 +105,7 @@ pub(super) fn quarantine_detected_threat(
         }),
         file_size_bytes,
         file_extension,
-        matched_entry,
+        matched_entry: scrubbed_matched_entry,
         detection_type: Some(detection_type),
     };
     let manifest_path = reports_dir.join(format!("{}.manifest.json", safe_q_name));
@@ -330,8 +333,7 @@ pub async fn ingest_dropped_file(
             let mut is_malware = !malware_override
                 && !file_hash.is_empty()
                 && malware_hashes_set.contains(&file_hash);
-            let is_verified = !file_hash.is_empty() && tier2_hashes_set.contains(&file_hash);
-            if !malware_override && !is_malware && !is_verified {
+            if !malware_override && !is_malware {
                 if let Some(detail) = check_heuristic_malware_detailed(source, &compiled_sigs) {
                     is_malware = true;
                     matched_sig = detail.signature;
@@ -1474,11 +1476,6 @@ pub async fn import_to_sandbox(
     } else {
         HashSet::new()
     };
-    let tier2_hashes_set: HashSet<String> = if let Ok(v) = sec_state.tier2_hashes.lock() {
-        v.iter().map(|h| h.trim().to_lowercase()).collect()
-    } else {
-        HashSet::new()
-    };
 
     tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
         let vault_root = crate::utils::get_vault_root_dir(&vault_path);
@@ -1497,9 +1494,6 @@ pub async fn import_to_sandbox(
             let file_hash = calculate_hash(target_file).unwrap_or_default().to_lowercase();
             if !file_hash.is_empty() && malware_hashes_set.contains(&file_hash) {
                 return true;
-            }
-            if !file_hash.is_empty() && tier2_hashes_set.contains(&file_hash) {
-                return false;
             }
             check_heuristic_malware_detailed(target_file, &compiled_sigs).is_some()
         };
@@ -1644,24 +1638,62 @@ pub async fn import_to_sandbox(
 
 #[tauri::command]
 pub async fn apply_modpack_binary_patch(
+    sec_state: tauri::State<'_, SecurityState>,
     source_path: String,
     patch_path: String,
     output_path: String,
     expected_sha256: Option<String>,
 ) -> Result<String, String> {
+    let malware_override = sec_state
+        .malware_protocol_overridden
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let malware_hashes_set: HashSet<String> = sec_state
+        .malware_hashes
+        .lock()
+        .map(|m| m.iter().map(|h| h.trim().to_lowercase()).collect())
+        .unwrap_or_default();
+
     tauri::async_runtime::spawn_blocking(move || {
         let coords = get_saved_coordinates();
         let allowed_roots = crate::utils::get_allowed_workspace_roots(&coords);
         if allowed_roots.is_empty() {
             return Err("Blocked: No workspace roots configured for binary patch execution.".into());
         }
-        crate::utils::apply_binary_patch_file(
+        let final_out = Path::new(output_path.trim());
+        let staged_out = final_out.with_extension(format!(
+            "sanctuary_patch_stage_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut stage_roots = allowed_roots.clone();
+        if let Some(par) = final_out.parent() {
+            stage_roots.push(par.to_path_buf());
+        }
+        let actual_sha = crate::utils::apply_binary_patch_file(
             Path::new(source_path.trim()),
             Path::new(patch_path.trim()),
-            Path::new(output_path.trim()),
+            &staged_out,
             expected_sha256.as_deref(),
-            &allowed_roots,
-        )
+            &stage_roots,
+        )?;
+
+        if !malware_override {
+            let heuristic_sigs = get_heuristic_signatures(coords.vault_path).unwrap_or_default();
+            let compiled_sigs = CompiledSignatures::new(&heuristic_sigs);
+            if malware_hashes_set.contains(&actual_sha.to_lowercase())
+                || check_heuristic_malware_detailed(&staged_out, &compiled_sigs).is_some()
+            {
+                let _ = fs::remove_file(&staged_out);
+                return Err("MALWARE: Patched binary triggered Sanctuary Threat Detection and was discarded.".into());
+            }
+        }
+
+        crate::utils::ensure_strict_descendant_of_roots(final_out, &allowed_roots)?;
+        if let Err(e) = fs::rename(&staged_out, final_out) {
+            fs::copy(&staged_out, final_out)
+                .map_err(|ce| format!("Failed committing patched binary ({}): {}", e, ce))?;
+            let _ = fs::remove_file(&staged_out);
+        }
+        Ok(actual_sha)
     })
     .await
     .map_err(|e| e.to_string())?

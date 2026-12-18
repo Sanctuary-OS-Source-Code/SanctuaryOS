@@ -875,7 +875,7 @@ export function GameManagementOversight() {
 
         {activeTab === 'versions' && (
           !versionSearch.trim() || filteredVersions.length > 0 ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {!versionSearch.trim() && renderVersionLeadCard()}
               {filteredVersions.map(renderVersionCard)}
             </div>
@@ -886,7 +886,7 @@ export function GameManagementOversight() {
 
         {activeTab === 'dlc' && (
           (!dlcSearch.trim() && dlcTypeFilter === 'ALL') || filteredDlcs.length > 0 ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {!dlcSearch.trim() && dlcTypeFilter === 'ALL' && renderDlcLeadCard()}
               {filteredDlcs.map(renderDlcCard)}
             </div>
@@ -897,7 +897,7 @@ export function GameManagementOversight() {
 
         {activeTab === 'categories' && (
           !categorySearch.trim() || filteredCategories.length > 0 ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {!categorySearch.trim() && renderCategoryLeadCard()}
               {!categorySearch.trim() && categories.length === 0 && renderSeedCategoriesCard()}
               {filteredCategories.map(renderCategoryCard)}

@@ -1,15 +1,18 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useLexicon } from '../LexiconContext';
 import { useStore } from '../store';
 import { useModalStore } from '../store/modalStore';
 import {
   ActionButton,
+  ActionPill,
+  EmptyState,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
   SidePanelHeroCard,
   UniversalGroup,
+  VAULT_CHIP_CLASS,
 } from '../shared';
 import { isDesktop } from '../utils/envUtils';
 import {
@@ -161,6 +164,120 @@ export default function VaultStorageTab({
     }
   };
 
+  const [overrideRefreshTick, setOverrideRefreshTick] = useState(0);
+  const [overrideSearchQuery, setOverrideSearchQuery] = useState('');
+  const [confirmPurgeAllOverrides, setConfirmPurgeAllOverrides] = useState(false);
+
+  const localOverrideEntries = useMemo(() => {
+    void overrideRefreshTick;
+    let rawMap: Record<string, any> = {};
+    try {
+      rawMap = JSON.parse(localStorage.getItem('sanctuary_local_overrides') || '{}') || {};
+    } catch {
+      rawMap = {};
+    }
+    if (!rawMap || typeof rawMap !== 'object') return [];
+
+    const modsByHash = new Map<string, any>();
+    const modsByName = new Map<string, any>();
+    const safeMods = Array.isArray(modList) ? modList : [];
+    for (const m of safeMods) {
+      if (!m) continue;
+      if (m.hash) modsByHash.set(String(m.hash), m);
+      if (m.name) modsByName.set(String(m.name), m);
+      if (Array.isArray(m.flavors)) {
+        for (const fl of m.flavors) {
+          if (fl?.hash) modsByHash.set(String(fl.hash), fl);
+          if (fl?.name) modsByName.set(String(fl.name), fl);
+        }
+      }
+    }
+
+    return Object.entries(rawMap)
+      .filter(([, val]) => val && typeof val === 'object' && Object.keys(val).length > 0)
+      .map(([key, ovr]: [string, any]) => {
+        const matched = modsByHash.get(key) || modsByName.get(key) || null;
+        const rawTitle =
+          ovr.displayName ||
+          matched?.displayName ||
+          (matched?.name ? String(matched.name).split(/[\\/]/).pop() : '') ||
+          key;
+
+        const fieldBadges: string[] = [];
+        if (ovr.displayName) fieldBadges.push(t('override_field_title', 'Title'));
+        if (ovr.author) fieldBadges.push(`${t('author', 'Author')}: ${ovr.author}`);
+        if (ovr.version) fieldBadges.push(`v${String(ovr.version).replace(/^v\.?/i, '')}`);
+        if (ovr.category_override || ovr.category) {
+          fieldBadges.push(String(ovr.category_override || ovr.category));
+        }
+        if (ovr.url) fieldBadges.push(t('override_field_url', 'URL'));
+        if (ovr.manifest_url) fieldBadges.push(t('override_field_manifest', 'Manifest'));
+        if (ovr.image_url) fieldBadges.push(t('override_field_image', 'Image'));
+        if (ovr.description) fieldBadges.push(t('override_field_description', 'Description'));
+        if (ovr.status) fieldBadges.push(`${t('status', 'Status')}: ${ovr.status}`);
+        if (Array.isArray(ovr.requiredDLC) && ovr.requiredDLC.length > 0) {
+          fieldBadges.push(`DLC (${ovr.requiredDLC.length})`);
+        }
+        if (ovr.is_paid) fieldBadges.push(t('badge_paid', 'Paid'));
+        if (ovr.is_early_access) fieldBadges.push(t('badge_early_access', 'Early Access'));
+        if (fieldBadges.length === 0) {
+          fieldBadges.push(
+            `${Object.keys(ovr).length} ${t('override_fields_generic', 'Fields')}`
+          );
+        }
+
+        const isHashKey = /^[0-9a-f]{24,}$/i.test(key);
+        const displayKey = isHashKey ? `${key.slice(0, 12)}…${key.slice(-6)}` : key;
+
+        return {
+          key,
+          displayKey,
+          title: String(rawTitle),
+          subtitle: matched?.name ? String(matched.name) : displayKey,
+          fieldBadges,
+          searchHaystack: `${rawTitle} ${key} ${matched?.name || ''} ${fieldBadges.join(' ')}`.toLowerCase(),
+        };
+      })
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }, [modList, overrideRefreshTick, resetPanelState.open, t]);
+
+  const filteredLocalOverrides = useMemo(() => {
+    const q = overrideSearchQuery.trim().toLowerCase();
+    if (!q) return localOverrideEntries;
+    return localOverrideEntries.filter((entry) => entry.searchHaystack.includes(q));
+  }, [localOverrideEntries, overrideSearchQuery]);
+
+  const executeDeleteSingleLocalOverride = (overrideKey: string, label: string) => {
+    try {
+      const current = JSON.parse(localStorage.getItem('sanctuary_local_overrides') || '{}') || {};
+      delete current[overrideKey];
+      if (Object.keys(current).length === 0) {
+        localStorage.removeItem('sanctuary_local_overrides');
+      } else {
+        localStorage.setItem('sanctuary_local_overrides', JSON.stringify(current));
+      }
+      const state = useStore.getState();
+      if (Array.isArray(state.modList) && state.modList.length > 0) {
+        state.setModList(
+          state.modList.map((m: any) =>
+            m?.hash === overrideKey || m?.name === overrideKey
+              ? { ...m, isLocalOverride: false }
+              : m
+          )
+        );
+      }
+      setOverrideRefreshTick((n) => n + 1);
+      state.pushStatus(
+        t('local_override_single_removed', 'Removed local override for {0}.').replace('{0}', label),
+        'success'
+      );
+    } catch {
+      useStore
+        .getState()
+        .pushStatus(t('error', 'Failed to remove local override.'), 'error');
+    }
+  };
+
   const executeResetAllLocalOverrides = () => {
     localStorage.removeItem('sanctuary_local_overrides');
     localStorage.removeItem('sanctuary_edge_logic');
@@ -173,7 +290,8 @@ export default function VaultStorageTab({
       );
     }
     window.dispatchEvent(new CustomEvent('sanctuary_reset_all_local_overrides'));
-    setResetPanelState((prev) => ({ ...prev, open: false }));
+    setConfirmPurgeAllOverrides(false);
+    setOverrideRefreshTick((n) => n + 1);
     state.pushStatus(
       t('local_overrides_cleared', 'All local metadata overrides have been cleared.'),
       'success'
@@ -1137,25 +1255,30 @@ export default function VaultStorageTab({
         </SidePanel>
       )}
 
-      {/* RESET ALL LOCAL OVERRIDES SIDEPANEL */}
+      {/* RESET & MANAGE LOCAL OVERRIDES SIDEPANEL */}
       {resetPanelState.mounted && (
         <SidePanel
           isOpen={resetPanelState.open}
-          onClose={() => setResetPanelState((prev) => ({ ...prev, open: false }))}
-          title={t('btn_reset_all_local', 'Reset All Local Overrides')}
+          onClose={() => {
+            setConfirmPurgeAllOverrides(false);
+            setResetPanelState((prev) => ({ ...prev, open: false }));
+          }}
+          title={t('local_overrides_manager_title', 'Local Metadata Overrides')}
           subtitle={t('settings_vault_storage_intake_section', '{Vault} Storage & Intake')}
-          icon={t('icon_delete_forever', 'delete_forever')}
+          icon={t('icon_tune', 'tune')}
           iconColorClass="text-[var(--danger)]"
-          widthClass="w-full md:w-[560px]"
+          widthClass="w-[95vw] md:w-[760px]"
           headerActions={
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t('icon_delete_forever', 'delete_forever')}
-                tooltip={t('confirm_purge', 'Confirm Purge')}
-                variant="danger"
-                onClick={executeResetAllLocalOverrides}
-              />
-            </PanelHeaderGroup>
+            localOverrideEntries.length > 0 ? (
+              <PanelHeaderGroup>
+                <PanelHeaderButton
+                  icon={t('icon_delete_forever', 'delete_forever')}
+                  tooltip={t('btn_reset_all_local', 'Reset All Local Overrides')}
+                  variant="danger"
+                  onClick={() => setConfirmPurgeAllOverrides((prev) => !prev)}
+                />
+              </PanelHeaderGroup>
+            ) : undefined
           }
         >
           <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
@@ -1167,19 +1290,116 @@ export default function VaultStorageTab({
                 'reset_all_local_desc',
                 'Permanently clear all locally saved metadata overrides for all {mods}.'
               )}
-              badge={t('os_label', 'Core OS')}
-              badgeIcon={t('icon_warning', 'warning')}
-              variant="danger"
+              badge={`${localOverrideEntries.length} ${t('saved', 'Saved')}`}
+              badgeIcon={t('icon_edit_note', 'edit_note')}
+              variant={localOverrideEntries.length > 0 ? 'danger' : 'accent'}
             >
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <ActionButton
-                  variant="danger"
-                  icon={t('icon_delete_forever', 'delete_forever')}
-                  label={t('confirm_purge', 'Confirm Purge')}
-                  onClick={executeResetAllLocalOverrides}
-                />
-              </div>
+              {localOverrideEntries.length > 0 && (
+                <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full">
+                  {!confirmPurgeAllOverrides ? (
+                    <ActionButton
+                      variant="danger"
+                      className="w-full"
+                      icon={t('icon_delete_forever', 'delete_forever')}
+                      label={`${t('btn_reset_all_local', 'Reset All Local Overrides')} (${localOverrideEntries.length})`}
+                      onClick={() => setConfirmPurgeAllOverrides(true)}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5 w-full">
+                      <ActionButton
+                        variant="danger"
+                        className="w-full"
+                        icon={t('icon_check', 'check')}
+                        label={`${t('confirm_purge', 'Confirm Purge')} (${localOverrideEntries.length})`}
+                        onClick={executeResetAllLocalOverrides}
+                      />
+                      <ActionButton
+                        variant="glass"
+                        className="w-full"
+                        icon={t('icon_close', 'close')}
+                        label={t('cancel', 'Cancel')}
+                        onClick={() => setConfirmPurgeAllOverrides(false)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </SidePanelHeroCard>
+
+            <UniversalGroup
+              title={t('local_overrides_list_heading', 'Saved Local Overrides')}
+              icon={t('icon_edit_note', 'edit_note')}
+              count={filteredLocalOverrides.length}
+            >
+              {localOverrideEntries.length > 3 && (
+                <ActionPill
+                  searchQuery={overrideSearchQuery}
+                  setSearchQuery={setOverrideSearchQuery}
+                  searchPlaceholder={t(
+                    'local_overrides_search_ph',
+                    'Search overridden {mods}, authors, or hashes...'
+                  )}
+                />
+              )}
+
+              {filteredLocalOverrides.length === 0 ? (
+                <EmptyState
+                  icon={t('icon_check_circle', 'check_circle')}
+                  title={
+                    localOverrideEntries.length === 0
+                      ? t('local_overrides_empty_title', 'No Local Overrides Saved')
+                      : t('no_results', 'No Results Found')
+                  }
+                  subtitle={
+                    localOverrideEntries.length === 0
+                      ? t(
+                          'local_overrides_empty_desc',
+                          'All {mods} are currently using their canonical {Vault} and {Nexus} metadata.'
+                        )
+                      : undefined
+                  }
+                  minHeightClass="min-h-[220px]"
+                />
+              ) : (
+                <div className="flex flex-col gap-2.5 w-full">
+                  {filteredLocalOverrides.map((entry) => (
+                    <div
+                      key={entry.key}
+                      className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] transition-colors flex items-start justify-between gap-3"
+                    >
+                      <div className="flex flex-col gap-2 min-w-0 flex-1">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-xs font-black text-[var(--text)] truncate">
+                            {entry.title}
+                          </span>
+                          <span className="text-[10.5px] font-mono text-[var(--subtext)] opacity-75 no-text-case truncate">
+                            {entry.subtitle}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {entry.fieldBadges.map((badge, idx) => (
+                            <span key={`${entry.key}-b-${idx}`} className={VAULT_CHIP_CLASS}>
+                              <span>{badge}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => executeDeleteSingleLocalOverride(entry.key, entry.title)}
+                        title={t('remove', 'Remove')}
+                        className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined !text-[16px]">
+                          {t('icon_delete', 'delete')}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </UniversalGroup>
           </div>
         </SidePanel>
       )}

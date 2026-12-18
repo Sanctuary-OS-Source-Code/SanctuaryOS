@@ -1195,10 +1195,9 @@ export function ExternalSpokeSetupSidePanel({
         let derivedRelinkToken = relinkToken.trim();
         if (!derivedRelinkToken && session?.user?.id) {
           try {
-            derivedRelinkToken = await buildSpokeRelinkToken(
-              session.user.id,
-              created.supabase_url
-            );
+            derivedRelinkToken = await buildSpokeRelinkToken(session.user.id, {
+              spokeScope: created.supabase_url || created.id,
+            });
           } catch {}
         }
         await authenticateWithExternalSpoke({

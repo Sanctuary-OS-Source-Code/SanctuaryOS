@@ -343,6 +343,24 @@ pub(crate) async fn upload_release_zip_to_s3_r2(
     Ok(format!("{}/{}", target.public_base_url, zip_key))
 }
 
+pub(crate) async fn upload_auxiliary_bytes_to_s3_r2(
+    cfg: &EdgePushConfig,
+    remote_manifest_path: &str,
+    file_name: &str,
+    content_type: &str,
+    body: Vec<u8>,
+) -> Result<String, String> {
+    let target = resolve_s3_target(cfg).await?;
+    let clean_manifest_key = remote_manifest_path.trim().trim_start_matches('/');
+    let obj_key = if let Some((dir, _)) = clean_manifest_key.rsplit_once('/') {
+        format!("{}/{}", dir, file_name)
+    } else {
+        file_name.to_string()
+    };
+    s3_put_bytes(&target, &obj_key, content_type, body, false).await?;
+    Ok(format!("{}/{}", target.public_base_url, obj_key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

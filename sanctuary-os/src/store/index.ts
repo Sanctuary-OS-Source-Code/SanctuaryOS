@@ -50,8 +50,17 @@ import {
   getStoredDateFormat,
   installGlobalDateFormatPatch,
 } from '../utils/dateUtils';
+import {
+  SanctuaryCardSize,
+  CARD_SIZE_STORAGE_KEY,
+  getStoredCardSize,
+  normalizeCardSize,
+  applyCardSizeToDocument,
+  installGlobalCardSizeSync,
+} from '../utils/cardSize';
 
 installGlobalDateFormatPatch();
+installGlobalCardSizeSync();
 
 function translateStoreStatus(key: string, fallback: string): string {
   try {
@@ -161,6 +170,21 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
   if (safe.preview_extractors === undefined && preset.preview_extractors !== undefined) {
     safe.preview_extractors = [...preset.preview_extractors];
   }
+  if (safe.creator_recipes === undefined && preset.creator_recipes !== undefined) {
+    safe.creator_recipes = [...preset.creator_recipes];
+  }
+  if (safe.authoring_codecs === undefined && preset.authoring_codecs !== undefined) {
+    safe.authoring_codecs = [...preset.authoring_codecs];
+  }
+  if (safe.table_struct_schemas === undefined && preset.table_struct_schemas !== undefined) {
+    safe.table_struct_schemas = [...preset.table_struct_schemas];
+  }
+  if (safe.texture_audio_profiles === undefined && preset.texture_audio_profiles !== undefined) {
+    safe.texture_audio_profiles = [...preset.texture_audio_profiles];
+  }
+  if (safe.mesh_rig_adapters === undefined && preset.mesh_rig_adapters !== undefined) {
+    safe.mesh_rig_adapters = [...preset.mesh_rig_adapters];
+  }
   if (safe.exception_correlation === undefined && preset.exception_correlation !== undefined) {
     safe.exception_correlation = { ...preset.exception_correlation };
   }
@@ -216,6 +240,30 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
   }
   if (!Array.isArray(safe.install_routes)) {
     safe.install_routes = [...(preset.install_routes || [])];
+  }
+  if (Array.isArray(preset.conflict_analyzers)) {
+    if (!Array.isArray(safe.conflict_analyzers) || safe.conflict_analyzers.length === 0) {
+      safe.conflict_analyzers = preset.conflict_analyzers.map((a: any) => ({ ...a }));
+    } else {
+      safe.conflict_analyzers = safe.conflict_analyzers.map((sa: any) => {
+        const matchPreset = preset.conflict_analyzers.find(
+          (pa: any) =>
+            (pa.id && sa.id && String(pa.id) === String(sa.id)) ||
+            (pa.type && (sa.type || sa.analyzer_type) && String(pa.type) === String(sa.type || sa.analyzer_type))
+        );
+        if (
+          matchPreset &&
+          Array.isArray(matchPreset.ignored_key_prefixes) &&
+          !Array.isArray(sa.ignored_key_prefixes)
+        ) {
+          return {
+            ...sa,
+            ignored_key_prefixes: [...matchPreset.ignored_key_prefixes],
+          };
+        }
+        return sa;
+      });
+    }
   }
   if (!safe.lab_verification) {
     safe.lab_verification = {
@@ -723,11 +771,13 @@ const purgeBloatedLocalStorage = (aggressive = false) => {
           continue;
         }
       }
+      // Never purge sanctuary_radar_cache_* or *_network_updates — those hold the user's persisted
+      // frame-0 Conflict Radar and Updates/Broken alert memory! Evict replaceable cloud theme/lexicon caches instead.
       if (
         aggressive &&
-        (k.startsWith('sanctuary_radar_cache_') ||
-          k.endsWith('_network_updates') ||
-          k === 'sanctuary_network_updates' ||
+        (k === 'sanctuary_cached_core_themes_v1' ||
+          k === 'sanctuary_cached_spoke_themes_v1' ||
+          k === 'sanctuary_cached_core_lexicons_v1' ||
           k === 'sanctuary_os_status_log_v1')
       ) {
         localStorage.removeItem(k);
@@ -1105,6 +1155,10 @@ const mergeGamesWithLocalWorkspaces = (games: any[], localWorkspaces: any[] = []
       is_external_spoke: true,
       provenance: 'external_standalone',
       founder_identifier: ext.founder_identifier,
+      enforce_user_only: Boolean(ext.enforce_user_only),
+      onboarding_preview_ticket_id: ext.onboarding_preview_ticket_id,
+      onboarding_preview_game_title: ext.onboarding_preview_game_title,
+      previous_workspace_id: ext.previous_workspace_id,
       is_keepers_only: false,
       launch_stage: 'live',
       live_path: existingExt?.live_path,
@@ -1222,6 +1276,8 @@ interface GlobalState {
   setPatchFireDrillEnabled: (enabled: boolean) => void;
   dateFormat: SanctuaryDateFormat;
   setDateFormat: (fmt: SanctuaryDateFormat) => void;
+  cardSize: SanctuaryCardSize;
+  setCardSize: (size: SanctuaryCardSize) => void;
   localOnly: boolean;
   setLocalOnly: (val: boolean) => void;
   marketSearchQuery: string;
@@ -1865,6 +1921,16 @@ export const useStore = create<GlobalState>((set) => ({
     set({ dateFormat: valid });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("sanctuary_date_format_changed", { detail: { dateFormat: valid } }));
+    }
+  },
+  cardSize: getStoredCardSize(),
+  setCardSize: (cardSize) => {
+    const valid = normalizeCardSize(cardSize);
+    safeLocalStorageSetItem(CARD_SIZE_STORAGE_KEY, valid);
+    applyCardSizeToDocument(valid);
+    set({ cardSize: valid });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("sanctuary_card_size_changed", { detail: { cardSize: valid } }));
     }
   },
   localOnly: localStorage.getItem("sanctuary_local_only") === "true",

@@ -49,8 +49,10 @@ export function KeeperReleasePipelineSidePanel({
   const [stripeFeesDollars, setStripeFeesDollars] = useState("0");
   const [carryoverDollars, setCarryoverDollars] = useState("0");
 
-  const [liveStableVer, setLiveStableVer] = useState("0.5.7");
+  const [liveStableVer, setLiveStableVer] = useState("0.6.0");
   const [liveStableDate, setLiveStableDate] = useState("");
+  const [displayVersionOverride, setDisplayVersionOverride] = useState("");
+  const [displayDateOverride, setDisplayDateOverride] = useState("");
   const [liveDevVer, setLiveDevVer] = useState("");
   const [liveDevDate, setLiveDevDate] = useState("");
   const [liveDevNotes, setLiveDevNotes] = useState("");
@@ -98,8 +100,10 @@ export function KeeperReleasePipelineSidePanel({
         setCarryoverDollars(centsToDollarInput(fb.carryover_cents, 0));
       }
 
-      setLiveStableVer(cfg.stable_version || "0.5.7");
+      setLiveStableVer(cfg.stable_version || "0.6.0");
       setLiveStableDate(cfg.stable_published_at || "");
+      setDisplayVersionOverride(cfg.display_version_override || "");
+      setDisplayDateOverride(cfg.display_date_override || "");
       setLiveDevVer(cfg.dev_build_version || "");
       setLiveDevDate(cfg.dev_published_at || "");
       setLiveDevNotes(cfg.dev_build_notes || "");
@@ -214,6 +218,10 @@ export function KeeperReleasePipelineSidePanel({
         keepers_payment_processor: keepersProcessor,
         keepers_donation_url: keepersUrl.trim(),
         support_contact_email: supportEmail.trim() || "support@sanctuaryos.net",
+        display_version_override: displayVersionOverride
+          .trim()
+          .replace(/^v/i, ""),
+        display_date_override: displayDateOverride.trim(),
         monthly_server_goal_cents: previewFoundryGoal.totalOperatingCostCents,
         monthly_server_covered_cents: previewFoundryGoal.netReceivedCents,
         foundry_cost_breakdown: draftFoundryBreakdown,
@@ -272,7 +280,7 @@ export function KeeperReleasePipelineSidePanel({
             "keepers_github_auto_subtitle",
             "Stable and Dev Build versions, installers, and patch notes are pulled automatically from GitHub Releases."
           )}
-          badge={`v${liveStableVer.replace(/^v/i, "")}`}
+          badge={`v${(displayVersionOverride.trim() || basePkgVer || liveStableVer).replace(/^v/i, "")}`}
           variant="accent"
         >
           <div className="grid grid-cols-2 gap-3 w-full">
@@ -325,6 +333,88 @@ export function KeeperReleasePipelineSidePanel({
         </SidePanelFilterBar>
 
         {activeSubTab === "pipeline" && (
+          <div className="flex flex-col gap-4">
+            <UniversalGroup
+              title={t(
+                "keepers_display_version_group_title",
+                "Displayed Guide, Legal & Portal Version Metadata"
+              )}
+              icon={t("icon_tag", "tag")}
+            >
+              <div className="flex flex-col gap-3 w-full">
+                <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                  {t(
+                    "keepers_display_version_group_desc",
+                    "Control the Version Number and Last Synchronized / Updated Date displayed across Partner Spoke Architecture Guides, Covenants, and Web Landing badges. Leave blank to automatically track the newest build version."
+                  )}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                      {t("release_notes_meta_version", "Version Number")}
+                    </label>
+                    <input
+                      type="text"
+                      value={displayVersionOverride}
+                      onChange={(e) => setDisplayVersionOverride(e.target.value)}
+                      placeholder={`v${basePkgVer} (${t("auto", "Auto")})`}
+                      className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                      {t("updated_date", "Last Updated")}
+                    </label>
+                    <input
+                      type="text"
+                      value={displayDateOverride}
+                      onChange={(e) => setDisplayDateOverride(e.target.value)}
+                      placeholder={new Date().toLocaleDateString()}
+                      className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_verified", "verified")}
+                    label={`${t("keepers_use_pkg_ver_btn", "Set Build Version")} (v${basePkgVer})`}
+                    onClick={() => setDisplayVersionOverride(basePkgVer)}
+                    className="!px-3 !py-1.5"
+                  />
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_today", "today")}
+                    label={t("keepers_stamp_today_btn", "Set Today's Date")}
+                    onClick={() =>
+                      setDisplayDateOverride(new Date().toLocaleDateString())
+                    }
+                    className="!px-3 !py-1.5"
+                  />
+                  {(displayVersionOverride || displayDateOverride) && (
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_restart_alt", "restart_alt")}
+                      label={t("reset", "Reset")}
+                      onClick={() => {
+                        setDisplayVersionOverride("");
+                        setDisplayDateOverride("");
+                      }}
+                      className="!px-3 !py-1.5"
+                    />
+                  )}
+                  <ActionButton
+                    variant="accent"
+                    icon={saving ? t("icon_sync", "sync") : t("icon_save", "save")}
+                    label={t("save", "Save")}
+                    disabled={saving}
+                    onClick={handleSave}
+                    className="!px-3.5 !py-1.5 ml-auto"
+                  />
+                </div>
+              </div>
+            </UniversalGroup>
+
           <UniversalGroup
             title={t(
               "keepers_github_auto_title",
@@ -451,6 +541,7 @@ export function KeeperReleasePipelineSidePanel({
               </p>
             </div>
           </UniversalGroup>
+          </div>
         )}
 
         {activeSubTab === "report" && (

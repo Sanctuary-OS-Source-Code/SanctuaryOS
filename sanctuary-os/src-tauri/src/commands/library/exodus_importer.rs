@@ -580,7 +580,31 @@ pub fn run_exodus_import(
         if let Some(parent) = dest_file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        if zero_copy_hardlink && fs::hard_link(src_file, &dest_file).is_ok() {
+        let ext_low = src_file
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let is_code_or_exec = matches!(
+            ext_low.as_str(),
+            "dll"
+                | "exe"
+                | "asi"
+                | "so"
+                | "dylib"
+                | "py"
+                | "pyc"
+                | "pyo"
+                | "lua"
+                | "ps1"
+                | "psm1"
+                | "bat"
+                | "cmd"
+                | "sh"
+                | "js"
+                | "jar"
+        );
+        if zero_copy_hardlink && !is_code_or_exec && fs::hard_link(src_file, &dest_file).is_ok() {
             hardlinked_count += 1;
         } else {
             fs::copy(src_file, &dest_file)

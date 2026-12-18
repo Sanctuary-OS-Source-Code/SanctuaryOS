@@ -59,7 +59,7 @@ function MobileNavItem({
         </span>
       </div>
       <span
-        className="font-black capitalize tracking-[0.14em] truncate relative z-10 flex-1 text-left"
+        className="font-black capitalize tracking-[0.08em] leading-snug line-clamp-2 break-words relative z-10 flex-1 text-left"
         style={{ fontSize: 'var(--fontSizeSidebar, 11px)' }}
       >
         {label}

@@ -16,11 +16,65 @@ import { useState, useEffect, useRef } from "react";
 import { useModalStore } from "../store/modalStore";
 import { notifyOS } from "../utils/notificationHelper";
 import { precomputeBlueprintConflicts } from "./usePlaySetLogic";
+import { ensureBlueprintRadarCacheFresh } from "./playset/conflictPrecomputer";
 import { syncDesktopCompanionRadarSnapshot } from "../utils/stagingCrypto";
 import { resolveComplianceHashTiers, getCachedComplianceHashTiers, normalizeComplianceHash } from "../utils/complianceHashTiers";
 
 import { buildRadarPhysicalMods } from "./radar/radarSweepHelpers";
 const recentlyShreddedSet = new Set<string>();
+
+export const RADAR_CLOUD_SYNC_TTL_MS = 20 * 60 * 1000;
+export const NET_UPDATES_BOOT_SYNC_TTL_MS = 10 * 60 * 1000;
+
+export function canReuseHydratedVaultMasterCache(
+  hydratedModList: any[],
+  scannedLocalMods: any[],
+  lastCloudSyncEpochMs: number,
+  nowMs: number,
+  ttlMs: number = RADAR_CLOUD_SYNC_TTL_MS
+): boolean {
+  if (!Array.isArray(hydratedModList) || hydratedModList.length === 0) return false;
+  if (!Array.isArray(scannedLocalMods) || scannedLocalMods.length === 0) return false;
+  if (!(lastCloudSyncEpochMs > 0) || nowMs - lastCloudSyncEpochMs >= ttlMs) return false;
+
+  let hasSyncedFlag = false;
+  const hydratedPhysicalHashes = new Set<string>();
+  for (let i = 0; i < hydratedModList.length; i++) {
+    const item = hydratedModList[i];
+    if (!item) continue;
+    if (item.isSynced !== undefined) hasSyncedFlag = true;
+    if (!item.isVirtual && item.hash) {
+      hydratedPhysicalHashes.add(String(item.hash));
+    }
+    if (Array.isArray(item.flavors)) {
+      for (let j = 0; j < item.flavors.length; j++) {
+        const fl = item.flavors[j];
+        if (fl?.hash && !fl?.isVirtual) {
+          hydratedPhysicalHashes.add(String(fl.hash));
+        }
+      }
+    }
+  }
+  if (!hasSyncedFlag || hydratedPhysicalHashes.size === 0) return false;
+
+  const scannedHashes = new Set<string>();
+  for (let i = 0; i < scannedLocalMods.length; i++) {
+    const m = scannedLocalMods[i];
+    if (!m?.hash) return false;
+    if (
+      Number(m.compliance_tier) >= 8 ||
+      String(m.status || "").toUpperCase().includes("QUARANTINED") ||
+      String(m.status || "").includes("EVASION")
+    ) {
+      return false;
+    }
+    const h = String(m.hash);
+    if (!hydratedPhysicalHashes.has(h)) return false;
+    scannedHashes.add(h);
+  }
+
+  return scannedHashes.size === hydratedPhysicalHashes.size;
+}
 
 export function markQuarantineFileShredded(filename: string) {
   if (!filename) return;
@@ -238,7 +292,9 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       let currentOwnedDLC = ownedDLC;
       let currentMaskedDLC = maskedDLC;
 
-      // Refresh security definitions from cloud (or localStorage when offline) BEFORE scanning disk so removed Tier 7 flags never quarantine files
+      // Refresh security definitions from cloud (or localStorage when offline) BEFORE scanning disk.
+      // STRICT LOCAL FILE SOVEREIGNTY: Only Tier 8 (Malware) is eligible for local desktop quarantine/shred.
+      // Tiers 1–7 are cloud-visibility/sharing restrictions only and NEVER touch or report local files.
       try {
         const cachedVerified: string[] = JSON.parse(localStorage.getItem("sanctuary_verified_hashes") || "[]");
         if (!isOfflineMode) {
@@ -250,7 +306,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             const { data: malwareData } = await supabase
               .from("mod_versions")
               .select("dna_hash, mods!inner(compliance_tier)")
-              .in("mods.compliance_tier", [7, 8]);
+              .eq("mods.compliance_tier", 8);
             if (malwareData) {
               quarantineHashes = malwareData.map((d: any) => d.dna_hash).filter(Boolean);
             }
@@ -389,13 +445,53 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       });
       const localMods = Array.from(uniqueMap.values()).filter((m: any) => {
         if (
-          Number(m?.compliance_tier) >= 7 ||
+          Number(m?.compliance_tier) >= 8 ||
           String(m?.status || "").toUpperCase() === "QUARANTINED"
         ) {
           return true;
         }
         return !isConfigOrCompanionExtension(m?.name || "", activeGameSchema);
       });
+      // Fast-Path on Silent Boot Sweep: if local disk hashes match the already-hydrated SQLite master_registry_cache
+      // 1:1 and cloud metadata was synced within the last 20 minutes, skip the 180-query Supabase storm and keep
+      // all frame-0 alerts, broken counts, and statuses completely untouched!
+      const activeWsKey = String(useStore.getState().activeWorkspaceId || "default").trim();
+      const radarSyncKey = `sanctuary_last_radar_cloud_sync_${activeWsKey}`;
+      const netSyncKey = `sanctuary_last_net_updates_sync_${activeWsKey}`;
+      const existingHydratedList = useStore.getState().modList;
+      if (isSilent && quickScan && persistentQuarantineItems.length === 0) {
+        const lastRadarCloudSync = Number(localStorage.getItem(radarSyncKey) || 0);
+        if (
+          canReuseHydratedVaultMasterCache(
+            existingHydratedList,
+            localMods,
+            lastRadarCloudSync,
+            Date.now()
+          )
+        ) {
+          useStore.setState({ isGlobalConfigLoaded: true });
+          const lastNetSync = Number(localStorage.getItem(netSyncKey) || 0);
+          const shouldRefreshNetUpdates =
+            !isOfflineMode &&
+            (!(lastNetSync > 0) || Date.now() - lastNetSync >= NET_UPDATES_BOOT_SYNC_TTL_MS);
+          setTimeout(() => {
+            if (shouldRefreshNetUpdates) {
+              checkNetworkUpdates(existingHydratedList, false).catch(() => {});
+            }
+            const stateSnap = useStore.getState();
+            const activeBp =
+              stateSnap.playSets?.[stateSnap.activePlaySetIndex] ||
+              stateSnap.playSets?.find((ps: any) => ps?.name === stateSnap.activeSetName) ||
+              stateSnap.playSets?.[0];
+            const activeBpName = stateSnap.activeSetName || activeBp?.name;
+            if (activeBpName) {
+              ensureBlueprintRadarCacheFresh(activeBpName, activeBp?.mods);
+            }
+          }, 250);
+          return;
+        }
+      }
+
       const initialList = localMods.map((m) => ({
         name: m.name,
         hash: m.hash,
@@ -404,42 +500,46 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         displayName: m.name,
         isSynced: false,
       }));
-      setModList((prev) => {
-        if (prev.length > 0) {
-          const flatPrev = prev.flatMap((p: any) => (Array.isArray(p?.flavors) ? [...p.flavors, p] : [p]));
-          const prevByHash = new Map(
-            flatPrev.filter((p) => p?.hash && !p?.isVirtual).map((p) => [p.hash, p]),
-          );
-          const prevByName = new Map(
-            flatPrev.filter((p) => p?.name && !p?.isVirtual).map((p) => [p.name, p]),
-          );
-          const cachedVirtuals = prev.filter((p) => p.isVirtual);
-          const updatedPhysical = initialList.map((m) => {
-            const existing = prevByHash.get(m.hash) || prevByName.get(m.name);
-            if (existing) {
-              const isSameHash = existing.hash === m.hash;
-              if (isSameHash) {
+      // During a silent background sweep when master_registry_cache already populated modList,
+      // do NOT overwrite modList mid-sweep with "Identifying..." — keep cached alerts & statuses live until finalMasterList commits!
+      if (!isSilent || existingHydratedList.length === 0) {
+        setModList((prev) => {
+          if (prev.length > 0) {
+            const flatPrev = prev.flatMap((p: any) => (Array.isArray(p?.flavors) ? [...p.flavors, p] : [p]));
+            const prevByHash = new Map(
+              flatPrev.filter((p) => p?.hash && !p?.isVirtual).map((p) => [p.hash, p]),
+            );
+            const prevByName = new Map(
+              flatPrev.filter((p) => p?.name && !p?.isVirtual).map((p) => [p.name, p]),
+            );
+            const cachedVirtuals = prev.filter((p) => p.isVirtual);
+            const updatedPhysical = initialList.map((m) => {
+              const existing = prevByHash.get(m.hash) || prevByName.get(m.name);
+              if (existing) {
+                const isSameHash = existing.hash === m.hash;
+                if (isSameHash) {
+                  return {
+                    ...existing,
+                    name: m.name,
+                    hash: m.hash,
+                    displayName: existing.displayName || m.displayName,
+                  };
+                }
                 return {
                   ...existing,
-                  name: m.name,
-                  hash: m.hash,
+                  ...m,
                   displayName: existing.displayName || m.displayName,
+                  status: existing.status && existing.status !== t("status_identifying", "Identifying...") ? existing.status : m.status,
+                  color: existing.color && existing.color !== "var(--text-secondary)" ? existing.color : m.color,
                 };
               }
-              return {
-                ...existing,
-                ...m,
-                displayName: existing.displayName || m.displayName,
-                status: existing.status && existing.status !== t("status_identifying", "Identifying...") ? existing.status : m.status,
-                color: existing.color && existing.color !== "var(--text-secondary)" ? existing.color : m.color,
-              };
-            }
-            return m;
-          });
-          return [...cachedVirtuals, ...updatedPhysical];
-        }
-        return initialList;
-      });
+              return m;
+            });
+            return [...cachedVirtuals, ...updatedPhysical];
+          }
+          return initialList;
+        });
+      }
       await yieldToMain();
       const hashes = [
         ...new Set(
@@ -453,7 +553,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       let restrictedHashTierMap = getCachedComplianceHashTiers();
       const restrictedHashesSet = new Set<string>();
       restrictedHashTierMap.forEach((tier, h) => {
-        if (tier >= 1 && tier <= 5) restrictedHashesSet.add(h);
+        if (tier >= 1 && tier <= 7) restrictedHashesSet.add(h);
       });
       let flavorData: any[] = [],
         flavorGroupNames: Record<string, string> = {},
@@ -462,9 +562,18 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         communityGroupNames: Record<string, string> = {};
 
       const runInBatches = async (items: any[], chunkSize: number, concurrency: number, processor: (chunk: any[]) => Promise<void>) => {
-        const chunks = [];
+        const chunks: any[][] = [];
         for (let i = 0; i < items.length; i += chunkSize) chunks.push(items.slice(i, i + chunkSize));
-        await Promise.all(chunks.map(chunk => processor(chunk)));
+        if (chunks.length === 0) return;
+        const maxWorkers = Math.min(chunks.length, concurrency > 0 ? concurrency : 3);
+        let nextIdx = 0;
+        const workers = Array.from({ length: maxWorkers }, async () => {
+          while (nextIdx < chunks.length) {
+            const idx = nextIdx++;
+            await processor(chunks[idx]);
+          }
+        });
+        await Promise.all(workers);
       };
 
       if (hashes.length > 0 && !isOfflineMode) {
@@ -508,7 +617,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
 
         restrictedHashTierMap = resolvedTierMap;
         resolvedTierMap.forEach((tier, normH) => {
-          if (tier >= 1 && tier <= 6) {
+          if (tier >= 1 && tier <= 7) {
             restrictedHashesSet.add(normH);
           }
         });
@@ -519,8 +628,8 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           const rawHash = row?.dna_hash ? String(row.dna_hash).trim() : "";
           const normHash = normalizeComplianceHash(rawHash);
           const rpcTier = normHash ? restrictedHashTierMap.get(normHash) : undefined;
-          const isTValRestricted = tVal >= 1 && tVal <= 6;
-          const isRpcRestricted = typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 6;
+          const isTValRestricted = tVal >= 1 && tVal <= 7;
+          const isRpcRestricted = typeof rpcTier === "number" && rpcTier >= 1 && rpcTier <= 7;
           if (isTValRestricted || isRpcRestricted) {
             const effTier = isTValRestricted ? tVal : Number(rpcTier);
             if (rawHash) restrictedHashesSet.add(rawHash);
@@ -1760,7 +1869,15 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const activePersistentQuarantine = persistentQuarantineItems.filter(
         (q: any) => q?.name && !recentlyShreddedSet.has(q.name)
       );
-      const detectedMalware = masterList.filter((m: any) => (Number(m.compliance_tier) >= 7 || (typeof m.status === 'string' && m.status.includes("QUARANTINED") && !(Number(m.compliance_tier ?? 0) >= 1 && Number(m.compliance_tier ?? 0) <= 6))) && !m.isVirtual && !m.isLocalOverride);
+      const detectedMalware = masterList.filter(
+        (m: any) =>
+          (Number(m.compliance_tier) === 8 ||
+            (typeof m.status === "string" &&
+              m.status.includes("QUARANTINED") &&
+              !(Number(m.compliance_tier ?? 0) >= 1 && Number(m.compliance_tier ?? 0) <= 7))) &&
+          !m.isVirtual &&
+          !m.isLocalOverride
+      );
       if (detectedMalware.length > 0) {
         const hydratedDetectedMalware = await Promise.all(
           detectedMalware.map(async (m: any) => {
@@ -1940,31 +2057,34 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       await yieldToMain();
       setModList(finalMasterList);
       useStore.setState({ isGlobalConfigLoaded: true });
+      if (!isOfflineMode) {
+        try {
+          localStorage.setItem(radarSyncKey, String(Date.now()));
+        } catch {}
+      }
       if (!isSilent) {
         setScanProgress({ current: 100, total: 100, message: t("status_done", "Done.") });
         setTimeout(() => setScanProgress({ current: 0, total: 100, message: "" }), 2000);
         setStatus(t("status_radar_done", "SCANNER: Loadout Reorganized."));
       }
+      // Note: App.tsx's debounced requestIdleCallback master-cache effect handles single-authority save_master_cache
+      // serialization whenever modList's signature changes — avoiding a duplicate main-thread JSON.stringify here.
       setTimeout(async () => {
-        try {
-          if (config && config.vault_path) {
-            const serialized = JSON.stringify(finalMasterList);
-            await yieldToMain();
-            invoke("save_master_cache", {
-              vaultPath: config.vault_path,
-              content: serialized,
-            }).catch(() => { });
-          }
-        } catch (cacheErr) {
-          console.warn("Cache save failed:", cacheErr);
-        }
         await yieldToMain();
         await checkNetworkUpdates(finalMasterList, !isSilent);
         await yieldToMain();
         const stateSnap = useStore.getState();
-        const activeBpName = stateSnap.activeSetName || stateSnap.playSets?.[stateSnap.activePlaySetIndex]?.name || stateSnap.playSets?.[0]?.name;
+        const activeBp =
+          stateSnap.playSets?.[stateSnap.activePlaySetIndex] ||
+          stateSnap.playSets?.find((ps: any) => ps?.name === stateSnap.activeSetName) ||
+          stateSnap.playSets?.[0];
+        const activeBpName = stateSnap.activeSetName || activeBp?.name;
         if (activeBpName) {
-          precomputeBlueprintConflicts(activeBpName, undefined, config?.vault_path).catch(() => { });
+          if (isSilent) {
+            ensureBlueprintRadarCacheFresh(activeBpName, activeBp?.mods);
+          } else {
+            precomputeBlueprintConflicts(activeBpName, undefined, config?.vault_path).catch(() => { });
+          }
         }
         if (stateSnap.session?.user?.id) {
           syncDesktopCompanionRadarSnapshot(

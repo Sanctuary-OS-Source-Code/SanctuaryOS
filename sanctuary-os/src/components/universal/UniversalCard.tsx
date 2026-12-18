@@ -1,5 +1,6 @@
 import React from "react";
 import { useLexicon } from "../../LexiconContext";
+import { resolveSanctuaryImageSrc } from "../../utils/localThumbnailSrc";
 
 export interface UniversalCardProps {
   layout?: "vertical" | "horizontal" | "compact" | "vertical-compact" | "stat";
@@ -70,10 +71,14 @@ export function UniversalCard({
 }: UniversalCardComponentProps) {
   const { t, td } = useLexicon();
   const [imageError, setImageError] = React.useState(false);
+  const resolvedImageSrc = React.useMemo(() => resolveSanctuaryImageSrc(image), [image]);
+  React.useEffect(() => {
+    setImageError(false);
+  }, [resolvedImageSrc]);
   const resolvedTitle = typeof title === "string" && td ? td(title) : title;
   const resolvedSubtitle = typeof subtitle === "string" && td ? td(subtitle) : subtitle;
   const resolvedDescription = typeof description === "string" && td ? td(description) : description;
-  const hasCoverImage = Boolean(image && !imageError);
+  const hasCoverImage = Boolean(resolvedImageSrc && !imageError);
   const effectiveHeaderStyle: "banner" | "inline" = headerStyle;
 
   // Base classes for the container
@@ -105,8 +110,8 @@ export function UniversalCard({
     case "vertical":
     default:
       layoutClasses = effectiveHeaderStyle === "inline" ? "flex-col overflow-hidden" : "flex-col";
-      imageContainerClasses = effectiveHeaderStyle === "inline" ? "w-full" : "w-full h-32";
-      contentClasses = effectiveHeaderStyle === "inline" ? "flex-col px-5 pb-5 pt-3.5" : "flex-col p-5";
+      imageContainerClasses = effectiveHeaderStyle === "inline" ? "w-full" : "w-full h-32 sa-card-banner";
+      contentClasses = effectiveHeaderStyle === "inline" ? "flex-col px-5 pb-5 pt-3.5 sa-card-body-inline" : "flex-col p-5 sa-card-body";
       break;
   }
 
@@ -131,7 +136,7 @@ export function UniversalCard({
     ? "hover:border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.35))] hover:-translate-y-0.5 transition-[transform,border-color,background-color,opacity] duration-200"
     : "transition-colors duration-200";
 
-  const containerClasses = `glass-panel rounded-[var(--radius)] relative flex group group/card shrink-0 ${activeClasses} ${ghostBorderClasses} ${opacityClasses} ${hoverClasses} ${layoutClasses} ${isInteractive ? 'cursor-pointer' : ''} ${className}`;
+  const containerClasses = `glass-panel rounded-[var(--radius)] relative flex group group/card shrink-0 sa-universal-card ${activeClasses} ${ghostBorderClasses} ${opacityClasses} ${hoverClasses} ${layoutClasses} ${isInteractive ? 'cursor-pointer' : ''} ${className}`;
 
   const renderMedia = () => {
     if (!image && !icon && !customIcon && !imageOverlay) return null;
@@ -142,8 +147,8 @@ export function UniversalCard({
     if (layout === "compact" || layout === "horizontal") {
       return (
         <div className={`relative flex items-center justify-center glass-surface ${imageContainerClasses} ${innerGhostClasses}`}>
-          {(image && !imageError) ? (
-            <img src={image} onError={() => setImageError(true)} className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-300" />
+          {(resolvedImageSrc && !imageError) ? (
+            <img src={resolvedImageSrc} loading="lazy" decoding="async" onError={() => setImageError(true)} className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-300" />
           ) : customIcon ? (
             customIcon
           ) : (
@@ -230,9 +235,11 @@ export function UniversalCard({
             borderTopRightRadius: 'inherit'
           }}
         >
-          {(image && !imageError) ? (
+          {(resolvedImageSrc && !imageError) ? (
             <img
-              src={image}
+              src={resolvedImageSrc}
+              loading="lazy"
+              decoding="async"
               onError={() => setImageError(true)}
               className={`w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700`}
               style={{

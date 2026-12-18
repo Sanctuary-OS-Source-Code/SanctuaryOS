@@ -109,7 +109,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_cloud_done", "cloud_done"),
                   title: g("Edge Pulse & Direct Push"),
                   desc: g(
-                    "6-provider 1-click OS Auto-Push (.sanctuary.manifest.json & catalog.json), concurrent Rust HTTP GET polling with ETag/304 caching & Direct HTTPS CDN downloader, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), optional local DPAPI BYO-API-Key Broker, and static Glass Emails."
+                    "6-provider 1-click OS Auto-Push (.sanctuary.manifest.json & .sanctuary.catalog.json), concurrent Rust HTTP GET polling with ETag/304 caching & Direct HTTPS CDN downloader, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), optional local DPAPI BYO-API-Key Broker, and static Glass Emails."
                   ),
                 },
                 {
@@ -172,7 +172,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_science", "science"),
                   title: g("Groundhog Sandbox & Time Capsule"),
                   desc: g(
-                    "Save-airgapped Creator Airlock external tool runner, Save Doctor per-save mod verification, Crash Autopsy decoding, fullscreen PCM audio chimes, strict opt-in OFF defaults for Lab cloud certificates & Pocket Radar sync, and Copy-on-Write OS hardlink snapshots with additive save restores."
+                    "Save-airgapped Creator Airlock external tool runner, Save Doctor per-save mod verification, Crash Autopsy decoding, fullscreen PCM audio chimes, strict opt-in OFF defaults for Lab cloud certificates & Pocket Radar sync, and zero-copy OS hardlink pointer indexing with instant version pointer swaps and additive save restores."
                   ),
                 },
               ],

@@ -197,19 +197,23 @@ export function BackupRestoreModals({
     : isBusy
       ? isBackingUp
         ? isEngineBackup
-          ? t("overlay_sealing_engine", "Sealing Engine Core")
+          ? t("overlay_indexing_engine_pointers", "Indexing Engine Core Pointers")
           : t("overlay_sealing_world", "Sealing World State")
         : isEngineRestore
-          ? t("overlay_restoring_engine", "Restoring Engine Core")
+          ? t("overlay_swapping_engine_pointers", "Swapping Engine Core Pointers")
           : t("overlay_restoring_world", "Restoring World State")
       : isErrorSummary
         ? lastOpWasRestore
           ? t("status_restore_failure", "Restore Failure:")
               .replace(/:\s*$/, "")
-          : t("alert_backup_failed", "Save File Backup Failed:")
-              .replace(/:\s*$/, "")
+          : isEngineBackup
+            ? t("alert_engine_backup_failed", "Engine Core Snapshot Failed")
+            : t("alert_backup_failed", "Save File Backup Failed:")
+                .replace(/:\s*$/, "")
         : lastOpWasRestore
-          ? t("status_restored", "Restored")
+          ? isEngineRestore
+            ? t("tc_pointers_swapped_title", "Version Pointers Swapped")
+            : t("status_restored", "Restored")
           : t("tc_complete_title", "Snapshot Complete");
 
   const activeSubtitle = isDefconPrompt
@@ -265,8 +269,8 @@ export function BackupRestoreModals({
   const lockDesc = isBackingUp
     ? isEngineBackup
       ? t(
-          "overlay_sealing_engine_desc",
-          "Sanctuary OS is temporarily locked while the Engine Core is sealed."
+          "overlay_indexing_engine_desc",
+          "Sanctuary OS is temporarily locked while computing delta math and writing OS hardlink pointers."
         )
       : t(
           "overlay_sealing_world_desc",
@@ -274,8 +278,8 @@ export function BackupRestoreModals({
         )
     : isEngineRestore
       ? t(
-          "overlay_restoring_engine_desc",
-          "Sanctuary OS is temporarily locked while the Engine Core is restored."
+          "overlay_swapping_engine_desc",
+          "Sanctuary OS is temporarily locked while swapping active Engine Core pointers."
         )
       : t(
           "overlay_restoring_world_desc",
@@ -481,8 +485,8 @@ export function BackupRestoreModals({
 
                 <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                   {t(
-                    "defcon_card_scope_desc",
-                    "Hardlink deduplication copies only modified files since your last snapshot while preserving a complete standalone point-in-time backup."
+                    "defcon_card_pointer_scope_desc",
+                    "Your game files are already on this PC—sealing computes the delta math and writes zero-copy OS hardlink pointers in seconds instead of copying gigabytes of data. Once indexed, let your launcher update normally and index the new version to swap pointers anytime."
                   )}
                 </p>
 
@@ -497,7 +501,7 @@ export function BackupRestoreModals({
                     icon={t("icon_link", "link")}
                     iconColorClass="text-[var(--success)]"
                     label={t("defcon_stat_storage_mode", "Storage Mode")}
-                    value={t("defcon_stat_delta_only", "Changed Files Only")}
+                    value={t("defcon_stat_zero_copy_pointers", "Zero-Copy Hardlink Pointers")}
                   />
                 </div>
               </div>
@@ -692,10 +696,15 @@ export function BackupRestoreModals({
                     {t("icon_verified", "verified")}
                   </span>
                   <span className="text-xs font-bold text-[var(--text)] leading-relaxed">
-                    {t(
-                      "tc_restore_complete_banner",
-                      "Snapshot restored into your active game directory and verified against your {Vault} Save Mirror."
-                    )}
+                    {isEngineRestore
+                      ? t(
+                          "tc_pointer_swap_complete_banner",
+                          "Active game directory pointers swapped to this Engine Core build—zero bytes redownloaded."
+                        )
+                      : t(
+                          "tc_restore_complete_banner",
+                          "Snapshot restored into your active game directory and verified against your {Vault} Save Mirror."
+                        )}
                   </span>
                 </div>
               )}

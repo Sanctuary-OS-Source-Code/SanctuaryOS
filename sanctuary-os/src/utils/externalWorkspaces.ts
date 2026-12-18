@@ -12,6 +12,10 @@ export interface ExternalWorkspaceRecord {
   is_external_spoke: true;
   provenance: "external_standalone";
   founder_identifier?: string;
+  enforce_user_only?: boolean;
+  onboarding_preview_ticket_id?: string;
+  onboarding_preview_game_title?: string;
+  previous_workspace_id?: string;
   provenance_confirmed_at: string;
   added_at: string;
 }
@@ -145,9 +149,34 @@ export function findExternalWorkspace(
   );
 }
 
+export function buildPublicSpokeUplinkBundle(params: {
+  name: string;
+  schemaId: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+}): string {
+  const payload = {
+    name: String(params.name || params.schemaId || "Partner Spoke").trim(),
+    schema_id:
+      String(params.schemaId || "SPOKE")
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]+/g, "") || "SPOKE",
+    supabase_url: String(params.supabaseUrl || "").trim().replace(/\/+$/, ""),
+    supabase_anon_key: String(params.supabaseAnonKey || "").trim(),
+  };
+  return `SANCTUARY-UPLINK://${btoa(JSON.stringify(payload))}`;
+}
+
 export function upsertExternalWorkspaceFromBundle(
   rawBundle: string,
-  opts?: { confirmProvenance?: boolean }
+  opts?: {
+    confirmProvenance?: boolean;
+    enforceUserOnly?: boolean;
+    onboardingPreviewTicketId?: string;
+    onboardingPreviewGameTitle?: string;
+    previousWorkspaceId?: string;
+  }
 ): ExternalWorkspaceRecord | null {
   const parsed = parseExternalUplinkBundle(rawBundle);
   if (!parsed) return null;
@@ -157,9 +186,14 @@ export function upsertExternalWorkspaceFromBundle(
   const prev = existing.find((w) => w.id === id);
   const nowIso = new Date().toISOString();
 
+  const enforceUserOnly =
+    typeof opts?.enforceUserOnly === "boolean"
+      ? opts.enforceUserOnly
+      : Boolean(prev?.enforce_user_only);
+
   const record: ExternalWorkspaceRecord = {
     id,
-    name: parsed.name,
+    name: opts?.onboardingPreviewGameTitle?.trim() || parsed.name,
     schema_id: parsed.schema_id,
     icon: parsed.icon || "dns",
     supabase_url: parsed.supabase_url,
@@ -168,6 +202,24 @@ export function upsertExternalWorkspaceFromBundle(
     is_external_spoke: true,
     provenance: "external_standalone",
     founder_identifier: parsed.founder_identifier || prev?.founder_identifier,
+    ...(enforceUserOnly ? { enforce_user_only: true } : {}),
+    ...(opts?.onboardingPreviewTicketId || prev?.onboarding_preview_ticket_id
+      ? {
+          onboarding_preview_ticket_id:
+            opts?.onboardingPreviewTicketId || prev?.onboarding_preview_ticket_id,
+        }
+      : {}),
+    ...(opts?.onboardingPreviewGameTitle || prev?.onboarding_preview_game_title
+      ? {
+          onboarding_preview_game_title:
+            opts?.onboardingPreviewGameTitle || prev?.onboarding_preview_game_title,
+        }
+      : {}),
+    ...(opts?.previousWorkspaceId || prev?.previous_workspace_id
+      ? {
+          previous_workspace_id: opts?.previousWorkspaceId || prev?.previous_workspace_id,
+        }
+      : {}),
     provenance_confirmed_at: opts?.confirmProvenance
       ? nowIso
       : prev?.provenance_confirmed_at || nowIso,

@@ -17,7 +17,7 @@ All pull requests MUST pass automated checks and strictly adhere to the Sanctuar
 
 ### A. 100% Game-Agnostic & Schema-Driven Kernel
 - **Zero Hardcoded Game Identifiers:** You MUST NOT hardcode game-specific extensions (e.g., `.package`, `.ts4script`, `.esp`, `.pak`, `.archive`), publisher/game directories, launcher Steam/Xbox App IDs, manifest/log filenames (`plugins.txt`, `Resource.cfg`, etc.), or `game_id === "..."` branches inside `src-tauri/`, `src/`, `supabase/functions/`, or `*.sql`.
-- **Master Schema Resolution:** Every path, extension, load-order template, binary header parser, cache cleanup target, exception matcher, and save airgap rule resolves dynamically from the active `GameSchema` (`sanctuary_schemas` / `schema.rs`). Explicit preset catalogs (`src/data/schemas/*.json` and `src/utils/gameArchitecturePresets.ts`) are the **only** permitted locations for per-game preset data.
+- **Master Schema Resolution:** Every path, extension, load-order template, container authoring codec, creation rule, cache cleanup target, exception matcher, and save airgap rule resolves dynamically from the active `GameSchema` (`sanctuary_schemas` / `schema.rs`). Explicit preset catalogs (`src/data/schemas/*.json` and `src/utils/gameArchitecturePresets.ts`) are the **only** permitted locations for per-game preset data.
 
 ### B. Lexicon Engine V2 & Zero Hardcoded UI Strings / Icons
 - **Wrap Every Human-Readable String:** Use `t("canonical_key", "Clean Standard English with {Glossary} tokens")` everywhere in TypeScript/React. Never leave a `t("key")` call without a fallback string.

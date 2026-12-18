@@ -38,7 +38,9 @@ import CreateLexiconSidePanel from "../CreateLexiconSidePanel";
 import {
   useMasonFiles,
   clearIdeCachedDraft,
+  writeWebMasonSandboxFile,
 } from "../../hooks/useMasonFiles";
+import { isDesktop } from "../../utils/envUtils";
 import enDefault from "../../lexicons/en-default.json";
 import {
   deepCountKeys,
@@ -625,8 +627,12 @@ export function MasonChameleons({
     if (activeFileIndex < 0) return;
     const file = openFiles[activeFileIndex];
     try {
-      const normalizedPath = file.path.replace(/\//g, "\\");
-      await invoke("save_file_with_history", { path: normalizedPath, content: file.content });
+      if (file.path.startsWith("web://sandbox/") || !isDesktop()) {
+        writeWebMasonSandboxFile(file.path, file.content);
+      } else {
+        const normalizedPath = file.path.replace(/\//g, "\\");
+        await invoke("save_file_with_history", { path: normalizedPath, content: file.content });
+      }
       clearIdeCachedDraft(file.path);
       const newFiles = [...openFiles];
       newFiles[activeFileIndex].originalContent = file.content;
@@ -1346,7 +1352,7 @@ export function MasonChameleons({
               className="py-12"
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {filteredSynced.map((pt: any) => {
                 const themeData = syncedThemesMap[pt.id] || parseSyncedThemeData(pt);
                 const itemFlag = flags.find((f) => f.asset_id === pt.id);
@@ -1401,7 +1407,7 @@ export function MasonChameleons({
               className="py-12"
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+            <div className="sa-card-grid w-full">
               {!hasSearch && renderThemeLeadCard()}
               {filteredCustom.map(([id, theme]: any) => (
                 <ThemeCard
@@ -1475,7 +1481,7 @@ export function MasonChameleons({
         {syncedLexicons.length === 0 ? (
           <EmptyState icon={t("icon_public", "public")} title={t("registry_no_mods", "No {Mods} Found")} className="py-12" />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+          <div className="sa-card-grid w-full">
             {syncedLexicons
               .filter(
                 (lx) => !searchQuery || (lx.name || "").toLowerCase().includes(searchQuery.toLowerCase())

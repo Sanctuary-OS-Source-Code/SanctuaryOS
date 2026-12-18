@@ -1,12 +1,12 @@
 # Moderation Appeals, False-Positive Quarantine & Remediation SOP
 
-**Effective Date:** December 13, 2026 | **Document ID:** `SOP-GOV-02 (V1.2)`
+**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-02 (V1.3)`
 
 ---
 
 ## 1. Due-Process Commitment
 
-Sanctuary OS restricts automated enforcement strictly to protecting hardware/OS security (**Tier `8` Malware**) and federal child-safety mandates (**Tier `7` REPORT Act**, `18 U.S.C. § 2258A`) while maintaining clean public feeds across **Tiers `1–6`**. Every non-contraband moderation classification, FCL compliance flag (`Tiers 1–4`), DMCA hold (`Tier 5`), heuristic quarantine (`Tier 8`), and account action is appealable through a transparent, auditable workflow.
+Sanctuary OS restricts local file quarantine strictly to protecting hardware/OS security (**Tier `8` Confirmed Malware ONLY**, `public.get_quarantine_lockdown_hashes()`), enforces cloud-index suppression & 1-year encrypted NCMEC preservation for federal child-safety mandates (**Tier `7` REPORT Act**, `18 U.S.C. § 2258A`), and maintains clean public feeds across **Tiers `1–6`** without ever touching or deleting local Citizen files. Every non-contraband moderation classification, FCL compliance flag (`Tiers 1–4`), DMCA hold (`Tier 5`), Bytecode Hound v4 heuristic quarantine (`Tier 8`), and account action is appealable through a transparent, auditable workflow.
 
 ---
 

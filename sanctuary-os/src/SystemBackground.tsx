@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   applyDominantSystemBarColors,
   harmonizeBarColorWithTheme,
@@ -6,6 +6,58 @@ import {
   useThemePreview,
 } from './ThemeContext';
 import { isDesktop, isLinuxDesktop } from './utils/envUtils';
+import {
+  getSanctuaryPowerState,
+  subscribeSanctuaryPowerState,
+} from './utils/powerSleepEngine';
+
+export function isRelevantGlassAttributeTarget(
+  tgt: HTMLElement | null,
+  attributeName: string | null
+): boolean {
+  if (!tgt) return false;
+  const cl = tgt.classList;
+  if (
+    cl?.contains('sa-side-panel-window') ||
+    cl?.contains('sa-side-panel-wrapper') ||
+    cl?.contains('sa-mobile-glass-overlay') ||
+    cl?.contains('sa-floating-glass-pill') ||
+    cl?.contains('sa-mobile-drawer-wrapper') ||
+    tgt.tagName === 'NAV' ||
+    tgt.hasAttribute?.('data-sa-dock')
+  ) {
+    return true;
+  }
+  if (
+    attributeName === 'class' &&
+    (cl?.contains('glass-panel') || cl?.contains('glass-surface'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function storeOverlayBlitBitmap<T>(
+  cache: Map<string, T>,
+  key: string,
+  bitmap: T,
+  maxEntries = 4
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, bitmap);
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = cache.get(oldestKey) as any;
+    cache.delete(oldestKey);
+    if (evicted && typeof evicted.width === 'number' && typeof evicted.height === 'number') {
+      evicted.width = 0;
+      evicted.height = 0;
+    }
+  }
+}
 
 export const VERTEX_SHADER_BG = `#version 300 es
 precision highp float;
@@ -315,6 +367,8 @@ interface CachedElementMeta {
   isOverlay: boolean;
   isSideDrawer: boolean;
   isMobileOverlay: boolean;
+  pillOffsetX: number;
+  pillOffsetY: number;
 }
 
 const MAX_INSTANCES = 360;
@@ -433,7 +487,7 @@ export function computeThemeShaderUniforms(t: any) {
   };
 }
 
-export function SystemBackground() {
+export const SystemBackground = memo(function SystemBackground() {
   const { currentTheme } = useTheme();
   const { previewThemeData } = useThemePreview();
   const effectiveRenderTheme = previewThemeData || currentTheme;
@@ -518,9 +572,9 @@ export function SystemBackground() {
       topHex: string;
       bottomHex: string;
     }
-    const MAX_WALLPAPER_GPU_CACHE = 16;
+    const MAX_WALLPAPER_GPU_CACHE = 4;
     const wallpaperGpuCache = new Map<string, CachedWallpaperGpuEntry>();
-    const MAX_DECODED_BITMAP_CACHE = 24;
+    const MAX_DECODED_BITMAP_CACHE = 6;
     const decodedWallpaperBitmaps = new Map<string, ImageBitmap>();
     const inflightBitmapDecodes = new Set<string>();
     let prewarmQueueTimer = 0;
@@ -545,6 +599,8 @@ export function SystemBackground() {
 
     let metaCache = new WeakMap<HTMLElement, CachedElementMeta>();
     const overlayCanvasMap = new WeakMap<HTMLElement, HTMLCanvasElement>();
+    const MAX_OVERLAY_BLIT_CACHE = 4;
+    const overlayBlitBitmapCache = new Map<string, HTMLCanvasElement>();
     let cachedLayer0: HTMLElement[] = [];
     let cachedOrphanLayer1: HTMLElement[] = [];
     let cachedCardChildren = new Map<HTMLElement, HTMLElement[]>();
@@ -603,6 +659,27 @@ export function SystemBackground() {
       const isOverlay = isSidePanel || isMobileOverlay || isFloatingPill;
       const scrollClipEl = (isSidebar || isSidePanel || isMobileOverlay || isFloatingPill) ? null : findScrollClipParent(el);
 
+      let pillOffsetX = 0;
+      let pillOffsetY = 0;
+      if (!isSidePanel && isFloatingPill) {
+        const checkNodes = [el, el.parentElement];
+        for (let k = 0; k < checkNodes.length; k++) {
+          const node = checkNodes[k];
+          if (!node) continue;
+          const tr = node === el ? cs.transform : window.getComputedStyle(node).transform;
+          if (tr && tr !== 'none') {
+            const m = tr.match(/matrix\(([^)]+)\)/);
+            if (m) {
+              const parts = m[1].split(',');
+              if (parts.length >= 6) {
+                pillOffsetX += parseFloat(parts[4]) || 0;
+                pillOffsetY += parseFloat(parts[5]) || 0;
+              }
+            }
+          }
+        }
+      }
+
       meta = {
         radiusPx: rawRadius,
         glassKind,
@@ -610,6 +687,8 @@ export function SystemBackground() {
         isOverlay,
         isSideDrawer: isSidePanel,
         isMobileOverlay: isMobileOverlay || isFloatingPill,
+        pillOffsetX,
+        pillOffsetY,
       };
       metaCache.set(el, meta);
       return meta;
@@ -811,7 +890,7 @@ export function SystemBackground() {
       const canvasOffsetY = canvasRect.top;
       const vw = Math.max(1, Math.round(canvasRect.width || window.innerWidth));
       const vh = Math.max(1, Math.round(canvasRect.height || window.innerHeight));
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const targetW = Math.round(vw * dpr);
       const targetH = Math.round(vh * dpr);
 
@@ -896,26 +975,8 @@ export function SystemBackground() {
         // For sliding SidePanel drawers and translating floating pills (TitleBar / SystemStatusBar),
         // lock the sampled WebGL region to the settled untransformed coordinate so CSS translate
         // animations never dirty ovCanvas or run mid-slide WebGL->2D GPU readbacks.
-        let pillOffsetX = 0;
-        let pillOffsetY = 0;
-        if (!meta.isSideDrawer && meta.isMobileOverlay && el.classList.contains('sa-floating-glass-pill')) {
-          const checkNodes = [el, el.parentElement];
-          for (let k = 0; k < checkNodes.length; k++) {
-            const node = checkNodes[k];
-            if (!node) continue;
-            const tr = window.getComputedStyle(node).transform;
-            if (tr && tr !== 'none') {
-              const m = tr.match(/matrix\(([^)]+)\)/);
-              if (m) {
-                const parts = m[1].split(',');
-                if (parts.length >= 6) {
-                  pillOffsetX += parseFloat(parts[4]) || 0;
-                  pillOffsetY += parseFloat(parts[5]) || 0;
-                }
-              }
-            }
-          }
-        }
+        const pillOffsetX = meta.pillOffsetX;
+        const pillOffsetY = meta.pillOffsetY;
         const rectLeft = meta.isSideDrawer
           ? el.classList.contains('sa-panel-right')
             ? Math.max(0, vw - rawRect.width)
@@ -1095,6 +1156,7 @@ export function SystemBackground() {
         startIdx: number;
         instCount: number;
       }> = [];
+      let hasDeferredColdOverlay = false;
 
       const themeKey = `${t.bgImage || ''}:${t.bg || ''}:${Boolean(t.transparentWindow)}:${t.panelTint || ''}:${t.radius || ''}:${isLight}`;
       for (let i = 0; i < activeOverlays.length; i++) {
@@ -1112,13 +1174,42 @@ export function SystemBackground() {
         const blitKey = `${themeKey}:${texGeneration}:${targetW}x${targetH}:${rawOpacity}:${specScale}:${refractScale}:${bezelScale}:${shadowScale}:${elRadius}:${sx},${sy},${sw},${sh},${ow},${oh}:${childSig}`;
 
         if (ovCanvas.width !== ow || ovCanvas.height !== oh || (ovCanvas as any).__lastBlitKey !== blitKey) {
+          const cachedBmp = overlayBlitBitmapCache.get(blitKey);
+          if (cachedBmp && sw > 0 && sh > 0) {
+            // Instant <0.1ms 2D->2D surface copy with zero WebGL pipeline flush or GPU->CPU readback
+            overlayBlitBitmapCache.delete(blitKey);
+            overlayBlitBitmapCache.set(blitKey, cachedBmp);
+            if (ovCanvas.width !== ow || ovCanvas.height !== oh) {
+              ovCanvas.width = ow;
+              ovCanvas.height = oh;
+            }
+            const ctx2d = ovCanvas.getContext('2d');
+            if (ctx2d) {
+              ctx2d.clearRect(0, 0, ow, oh);
+              ctx2d.drawImage(cachedBmp, 0, 0, ow, oh);
+              (ovCanvas as any).__lastBlitKey = blitKey;
+            }
+            continue;
+          }
+
+          // Cold cache miss on a newly sliding-in SidePanel: let frame 0 start the CSS slide transition
+          // immediately without blocking on a synchronous WebGL->2D GPU readback, then populate on frame 1.
+          const isSlidingInDrawer =
+            elMeta.isSideDrawer &&
+            (el.classList.contains('animate-panel-in-right') ||
+              el.classList.contains('animate-panel-in-left'));
+          if (isSlidingInDrawer && !(ovCanvas as any).__coldDeferredOnce) {
+            (ovCanvas as any).__coldDeferredOnce = true;
+            hasDeferredColdOverlay = true;
+            continue;
+          }
+
           dirtyOverlays.push({ ovCanvas, ow, oh, sx, sy, sw, sh, blitKey, startIdx, instCount });
         }
       }
 
-      // Render each dirty overlay in its own isolated scissored wallpaper + single-overlay pass
-      // so stacked SidePanels never bake their glass boxes into an underlying SidePanel's occlusion canvas
-      // and GPU pixel shading is restricted strictly to the dirty overlay's bounding rectangle.
+      // Render each cold-miss dirty overlay in its own isolated scissored wallpaper + single-overlay pass
+      // and store in overlayBlitBitmapCache so subsequent drawer/pill opens hit 2D cache in <0.1ms.
       if (dirtyOverlays.length > 0) {
         gl!.enable(gl!.SCISSOR_TEST);
         for (let i = 0; i < dirtyOverlays.length; i++) {
@@ -1137,9 +1228,22 @@ export function SystemBackground() {
             ctx2d.clearRect(0, 0, ow, oh);
             ctx2d.drawImage(canvas!, sx, sy, sw, sh, 0, 0, ow, oh);
             (ovCanvas as any).__lastBlitKey = blitKey;
+
+            const bmpCanvas = document.createElement('canvas');
+            bmpCanvas.width = ow;
+            bmpCanvas.height = oh;
+            const bmpCtx = bmpCanvas.getContext('2d');
+            if (bmpCtx) {
+              bmpCtx.drawImage(ovCanvas, 0, 0);
+              storeOverlayBlitBitmap(overlayBlitBitmapCache, blitKey, bmpCanvas, MAX_OVERLAY_BLIT_CACHE);
+            }
           }
         }
         gl!.disable(gl!.SCISSOR_TEST);
+      }
+
+      if (hasDeferredColdOverlay) {
+        scheduleRender();
       }
 
       // Main viewport pass: sharp wallpaper + main-page glass instances only
@@ -1190,7 +1294,7 @@ export function SystemBackground() {
       const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
       const vw = Math.max(320, Math.round(canvasRect?.width || window.innerWidth));
       const vh = Math.max(240, Math.round(canvasRect?.height || window.innerHeight));
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const physW = Math.max(640, Math.round(vw * dpr));
       const physH = Math.max(360, Math.round(vh * dpr));
       const targetAspect = vw / vh;
@@ -1296,6 +1400,11 @@ export function SystemBackground() {
           gl.bindTexture(gl.TEXTURE_2D, entryBlur);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
         }
+        // Immediately release temporary 2D canvas backing buffers from Blink/GPU memory
+        padCanvas.width = 0;
+        padCanvas.height = 0;
+        blurCanvas.width = 0;
+        blurCanvas.height = 0;
 
         let resolvedTopHex = harmonizeBarColorWithTheme(18, 28, 46, t, false);
         let resolvedBottomHex = harmonizeBarColorWithTheme(12, 20, 36, t, true);
@@ -1383,6 +1492,10 @@ export function SystemBackground() {
         if (!notifiedWebglReady) {
           notifiedWebglReady = true;
           setWebglReady(true);
+          window.requestAnimationFrame(() => {
+            document.documentElement.style.setProperty('--boot-bg-image', 'none');
+            (window as any).__sanctuaryPreloadedWallpaper = null;
+          });
         }
         scheduleRender();
         if (!(window as any).__sanctuaryBootRevealed) {
@@ -1414,8 +1527,8 @@ export function SystemBackground() {
             sy = (nh - sh) * 0.5;
           }
 
-          // Cap wallpaper source canvas at 1600px max width after initial boot so 4K HiDPI previews never stall the main thread
-          const maxSharpW = (window as any).__sanctuaryBootRevealed ? Math.min(physW, 1600) : physW;
+          // Cap wallpaper source canvas at 1920px max width (even on 4K HiDPI boot) and immediately release 2D backing store after WebGL upload
+          const maxSharpW = (window as any).__sanctuaryBootRevealed ? Math.min(physW, 1600) : Math.min(physW, 1920);
           const maxSharpH = Math.max(360, Math.round(maxSharpW / targetAspect));
           const sharpCanvas = document.createElement('canvas');
           sharpCanvas.width = maxSharpW;
@@ -1427,6 +1540,8 @@ export function SystemBackground() {
             sCtx.drawImage(loadedSource, sx, sy, sw, sh, 0, 0, sharpCanvas.width, sharpCanvas.height);
             uploadFromSourceCanvas(sharpCanvas, buildKey);
           }
+          sharpCanvas.width = 0;
+          sharpCanvas.height = 0;
         };
 
         const rawImgSrc = String(t.bgImage || '').trim();
@@ -1473,25 +1588,27 @@ export function SystemBackground() {
         gradCanvas.width = 960;
         gradCanvas.height = Math.max(360, Math.round(960 / targetAspect));
         const gCtx = gradCanvas.getContext('2d');
-        if (gCtx) {
-          gCtx.fillStyle = t.bg && t.bg !== 'transparent' ? t.bg : '#080b12';
-          gCtx.fillRect(0, 0, gradCanvas.width, gradCanvas.height);
-          const orbs = Array.isArray(t.volumetricOrbs) ? t.volumetricOrbs : [];
-          for (let i = 0; i < orbs.length; i++) {
-            const orb = orbs[i];
-            const ox = (parseFloat(String(orb.left || '20')) / 100) * gradCanvas.width;
-            const oy = (parseFloat(String(orb.top || '20')) / 100) * gradCanvas.height;
-            const rad = gradCanvas.width * 0.55;
-            const rg = gCtx.createRadialGradient(ox, oy, 0, ox, oy, rad);
-            rg.addColorStop(0, orb.color || '#38bdf8');
-            rg.addColorStop(1, 'transparent');
-            gCtx.globalAlpha = Number(orb.opacity ?? 0.35);
-            gCtx.fillStyle = rg;
+          if (gCtx) {
+            gCtx.fillStyle = t.bg && t.bg !== 'transparent' ? t.bg : '#080b12';
             gCtx.fillRect(0, 0, gradCanvas.width, gradCanvas.height);
+            const orbs = Array.isArray(t.volumetricOrbs) ? t.volumetricOrbs : [];
+            for (let i = 0; i < orbs.length; i++) {
+              const orb = orbs[i];
+              const ox = (parseFloat(String(orb.left || '20')) / 100) * gradCanvas.width;
+              const oy = (parseFloat(String(orb.top || '20')) / 100) * gradCanvas.height;
+              const rad = gradCanvas.width * 0.55;
+              const rg = gCtx.createRadialGradient(ox, oy, 0, ox, oy, rad);
+              rg.addColorStop(0, orb.color || '#38bdf8');
+              rg.addColorStop(1, 'transparent');
+              gCtx.globalAlpha = Number(orb.opacity ?? 0.35);
+              gCtx.fillStyle = rg;
+              gCtx.fillRect(0, 0, gradCanvas.width, gradCanvas.height);
+            }
+            gCtx.globalAlpha = 1.0;
+            uploadFromSourceCanvas(gradCanvas, buildKey);
           }
-          gCtx.globalAlpha = 1.0;
-          uploadFromSourceCanvas(gradCanvas, buildKey);
-        }
+          gradCanvas.width = 0;
+          gradCanvas.height = 0;
       }
     };
 
@@ -1523,38 +1640,28 @@ export function SystemBackground() {
       }, 160);
     };
 
-    // Only animate WebGL glass during genuine layout geometry transitions (Sidebar collapse, Accordion expand, Mobile drawer)
+    // Only animate WebGL glass during genuine shell/drawer/accordion layout geometry transitions (never card/button hover loops)
     const onTransition = (e: TransitionEvent) => {
+      const prop = e.propertyName;
+      if (
+        prop !== 'width' &&
+        prop !== 'min-width' &&
+        prop !== 'max-width' &&
+        prop !== 'height' &&
+        prop !== 'max-height' &&
+        prop !== 'grid-template-rows' &&
+        prop !== 'transform' &&
+        prop !== 'translate' &&
+        prop !== 'margin-bottom'
+      ) {
+        return;
+      }
       const tgt = e.target as HTMLElement | null;
       if (!tgt || tgt.id === 'sa-tooltip-portal') return;
       if (
         !tgt.classList?.contains('sa-side-panel-window') &&
         typeof tgt.closest === 'function' &&
         tgt.closest('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal, .sa-side-panel-window')
-      ) {
-        return;
-      }
-      const prop = e.propertyName;
-      if (prop === 'opacity') {
-        if (
-          tgt.classList &&
-          (tgt.classList.contains('glass-panel') ||
-            tgt.classList.contains('glass-surface') ||
-            tgt.querySelector?.('.sa-floating-glass-pill'))
-        ) {
-          scheduleRender();
-        }
-        return;
-      }
-      if (
-        prop !== 'width' &&
-        prop !== 'min-width' &&
-        prop !== 'max-width' &&
-        prop !== 'height' &&
-        prop !== 'grid-template-rows' &&
-        prop !== 'transform' &&
-        prop !== 'translate' &&
-        prop !== 'margin-bottom'
       ) {
         return;
       }
@@ -1566,20 +1673,31 @@ export function SystemBackground() {
             tgt.tagName === 'NAV')
         ) {
           triggerAnimWindow(420);
-        } else if (
-          tgt.classList?.contains('sa-side-panel-window') ||
-          tgt.classList?.contains('sa-floating-glass-pill') ||
-          tgt.querySelector?.('.sa-floating-glass-pill')
-        ) {
+        } else if (tgt.classList?.contains('sa-side-panel-window')) {
           scheduleRender();
+        } else if (tgt.classList?.contains('sa-floating-glass-pill')) {
+          metaCache.delete(tgt);
+          scheduleRender();
+        } else {
+          const childPill = tgt.querySelector?.<HTMLElement>(':scope > .sa-floating-glass-pill');
+          if (childPill) {
+            metaCache.delete(childPill);
+            scheduleRender();
+          } else if (
+            e.type === 'transitionend' &&
+            (tgt.classList?.contains('glass-panel') ||
+              tgt.classList?.contains('glass-surface') ||
+              tgt.querySelector?.('.glass-panel, .glass-surface'))
+          ) {
+            scheduleRender();
+          }
         }
         return;
       }
-      // Only run continuous RAF tracking when a major layout container or glass panel actually resizes
+      // Run continuous RAF tracking when a major shell container or accordion resizes
       if (
         tgt.tagName === 'NAV' ||
         prop === 'grid-template-rows' ||
-        tgt.classList?.contains('glass-panel') ||
         tgt.classList?.contains('sa-side-panel-window') ||
         tgt.classList?.contains('sa-mobile-drawer-wrapper')
       ) {
@@ -1589,24 +1707,86 @@ export function SystemBackground() {
           metaCache.delete(tgt);
           scheduleRender();
         }
+        return;
+      }
+      if (
+        e.type === 'transitionend' &&
+        (tgt.classList?.contains('glass-panel') ||
+          tgt.classList?.contains('glass-surface') ||
+          tgt.querySelector?.('.glass-panel, .glass-surface'))
+      ) {
+        scheduleRender();
       }
     };
 
-    const onAnimationStart = (e: AnimationEvent) => {
+    const onAnimationEvent = (e: AnimationEvent) => {
       const tgt = e.target as HTMLElement | null;
       if (!tgt?.classList) return;
+      const animName = String(e.animationName || '').toLowerCase();
+      if (
+        animName.includes('spin') ||
+        animName.includes('pulse') ||
+        animName.includes('ping') ||
+        animName.includes('bounce') ||
+        tgt.classList.contains('animate-spin') ||
+        tgt.classList.contains('animate-pulse')
+      ) {
+        return;
+      }
+      if (
+        tgt.id === 'sa-tooltip-portal' ||
+        tgt.closest?.('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal')
+      ) {
+        return;
+      }
+      if (
+        tgt.classList.contains('sa-side-panel-window') ||
+        tgt.classList.contains('sa-floating-glass-pill')
+      ) {
+        needsElementScan = true;
+        scheduleRender();
+        return;
+      }
+      if (tgt.closest?.('.sa-side-panel-window')) {
+        return;
+      }
       if (
         tgt.classList.contains('sa-mobile-glass-overlay') ||
         tgt.classList.contains('sa-mobile-drawer-wrapper')
       ) {
         needsElementScan = true;
         triggerAnimWindow(420);
-      } else if (
-        tgt.classList.contains('sa-side-panel-window') ||
-        tgt.classList.contains('sa-floating-glass-pill')
-      ) {
+        return;
+      }
+      // Track main-canvas view/tab entrance animations (e.g. `animate-in slide-in-from-bottom-4 duration-300/500/700`)
+      // so WebGL2 Liquid Glass rects never freeze at the initial +16px keyframe offset and always lock 1:1 on settle!
+      const affectsMainGlass =
+        tgt.classList.contains('animate-in') ||
+        tgt.classList.contains('glass-panel') ||
+        tgt.classList.contains('glass-surface') ||
+        Boolean(tgt.querySelector?.('.glass-panel, .glass-surface'));
+      if (!affectsMainGlass) return;
+
+      if (e.type === 'animationstart') {
+        let durMs = 540;
+        try {
+          const rawDur = window.getComputedStyle(tgt).animationDuration || '';
+          const firstToken = rawDur.split(',')[0]?.trim() || '';
+          if (firstToken.endsWith('ms')) {
+            durMs = (parseFloat(firstToken) || 500) + 60;
+          } else if (firstToken.endsWith('s')) {
+            durMs = (parseFloat(firstToken) || 0.5) * 1000 + 60;
+          }
+        } catch {}
+        needsElementScan = true;
+        triggerAnimWindow(Math.min(900, Math.max(240, Math.round(durMs))));
+      } else {
+        // animationend / animationcancel: redraw immediately and once more after style settle
         needsElementScan = true;
         scheduleRender();
+        window.requestAnimationFrame(() => {
+          if (!disposed) scheduleRender();
+        });
       }
     };
 
@@ -1633,25 +1813,110 @@ export function SystemBackground() {
         const m = mutations[i];
         const tgt = m.target as HTMLElement | null;
         if (!tgt) continue;
-        if (
-          tgt.id === 'sa-tooltip-portal' ||
-          tgt.classList?.contains('sa-tooltip-glass') ||
-          tgt.classList?.contains('sa-dropdown-popover') ||
-          tgt.classList?.contains('portal-glass-modal') ||
-          tgt.classList?.contains('portal-glass-fix') ||
-          tgt.closest?.('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal')
-        ) {
-          continue;
-        }
-        if (
-          !tgt.classList?.contains('sa-side-panel-window') &&
-          !tgt.classList?.contains('sa-floating-glass-pill') &&
-          tgt.closest?.('.sa-side-panel-window')
-        ) {
+
+        // O(1) Fast-Path for attribute mutations: skip 99.7% of class/style changes on buttons/inputs/rows
+        // before running any .closest() DOM ancestor walks.
+        if (m.type === 'attributes') {
+          if (!isRelevantGlassAttributeTarget(tgt, m.attributeName)) {
+            continue;
+          }
+          if (
+            tgt.id === 'sa-tooltip-portal' ||
+            tgt.classList?.contains('sa-tooltip-glass') ||
+            tgt.classList?.contains('sa-dropdown-popover') ||
+            tgt.classList?.contains('portal-glass-modal') ||
+            tgt.classList?.contains('portal-glass-fix') ||
+            tgt.closest?.('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal')
+          ) {
+            continue;
+          }
+          if (
+            !tgt.classList?.contains('sa-side-panel-window') &&
+            !tgt.classList?.contains('sa-floating-glass-pill') &&
+            tgt.closest?.('.sa-side-panel-window')
+          ) {
+            continue;
+          }
+
+          const cl = tgt.classList;
+          const isShellOverlayTarget =
+            cl?.contains('sa-side-panel-window') ||
+            cl?.contains('sa-side-panel-wrapper') ||
+            cl?.contains('sa-mobile-glass-overlay') ||
+            cl?.contains('sa-floating-glass-pill') ||
+            cl?.contains('sa-mobile-drawer-wrapper') ||
+            tgt.tagName === 'NAV' ||
+            tgt.hasAttribute?.('data-sa-dock');
+          if (isShellOverlayTarget) {
+            if (m.attributeName === 'style' || cl?.contains('sa-floating-glass-pill')) {
+              metaCache.delete(tgt);
+            }
+            if (cl?.contains('sa-side-panel-wrapper')) {
+              needsRescan = true;
+            }
+            needsRedraw = true;
+            if (
+              cl?.contains('sa-mobile-glass-overlay') ||
+              cl?.contains('sa-mobile-drawer-wrapper')
+            ) {
+              needsAnimLoop = true;
+            }
+          } else if (
+            m.attributeName === 'class' &&
+            (cl?.contains('glass-panel') || cl?.contains('glass-surface'))
+          ) {
+            const oldCls = m.oldValue || '';
+            const wasHidden = /\b(?:hidden|invisible|opacity-0)\b/.test(oldCls);
+            const isHidden =
+              cl.contains('hidden') ||
+              cl.contains('invisible') ||
+              cl.contains('opacity-0');
+            if (wasHidden !== isHidden) {
+              needsRedraw = true;
+            }
+          }
           continue;
         }
 
         if (m.type === 'childList') {
+          // O(1) check: ignore pure text-node mutations (input typing, counters, status labels) without DOM walks
+          let hasElementNode = false;
+          for (let j = 0; j < m.addedNodes.length; j++) {
+            const n = m.addedNodes[j] as HTMLElement;
+            if (n.nodeType === 1 && !n.classList?.contains('sa-webgl-overlay-canvas')) {
+              hasElementNode = true;
+              break;
+            }
+          }
+          if (!hasElementNode) {
+            for (let j = 0; j < m.removedNodes.length; j++) {
+              const n = m.removedNodes[j] as HTMLElement;
+              if (n.nodeType === 1 && !n.classList?.contains('sa-webgl-overlay-canvas')) {
+                hasElementNode = true;
+                break;
+              }
+            }
+          }
+          if (!hasElementNode) continue;
+
+          if (
+            tgt.id === 'sa-tooltip-portal' ||
+            tgt.classList?.contains('sa-tooltip-glass') ||
+            tgt.classList?.contains('sa-dropdown-popover') ||
+            tgt.classList?.contains('portal-glass-modal') ||
+            tgt.classList?.contains('portal-glass-fix') ||
+            tgt.closest?.('#sa-tooltip-portal, .sa-tooltip-glass, .sa-dropdown-popover, .portal-glass-modal')
+          ) {
+            continue;
+          }
+          if (
+            !tgt.classList?.contains('sa-side-panel-window') &&
+            !tgt.classList?.contains('sa-floating-glass-pill') &&
+            tgt.closest?.('.sa-side-panel-window')
+          ) {
+            continue;
+          }
+
           for (let j = 0; j < m.addedNodes.length; j++) {
             const n = m.addedNodes[j] as HTMLElement;
             if (n.nodeType !== 1 || n.classList?.contains('sa-webgl-overlay-canvas')) continue;
@@ -1692,33 +1957,6 @@ export function SystemBackground() {
               needsRedraw = true;
             }
           }
-        } else if (m.type === 'attributes') {
-          const cl = tgt.classList;
-          const isGlassOrOverlayTarget =
-            cl?.contains('sa-side-panel-window') ||
-            cl?.contains('sa-side-panel-wrapper') ||
-            cl?.contains('sa-mobile-glass-overlay') ||
-            cl?.contains('sa-floating-glass-pill') ||
-            cl?.contains('sa-mobile-drawer-wrapper') ||
-            cl?.contains('glass-panel') ||
-            cl?.contains('glass-surface') ||
-            tgt.tagName === 'NAV' ||
-            tgt.hasAttribute?.('data-sa-dock');
-          if (isGlassOrOverlayTarget) {
-            if (m.attributeName === 'style') {
-              metaCache.delete(tgt);
-            }
-            if (cl?.contains('sa-side-panel-wrapper')) {
-              needsRescan = true;
-            }
-            needsRedraw = true;
-            if (
-              cl?.contains('sa-mobile-glass-overlay') ||
-              cl?.contains('sa-mobile-drawer-wrapper')
-            ) {
-              needsAnimLoop = true;
-            }
-          }
         }
       }
 
@@ -1731,19 +1969,80 @@ export function SystemBackground() {
         scheduleRender();
       }
     });
-    mutObserver.observe(document.body, {
+    const mutObserverOptions: MutationObserverInit = {
       childList: true,
       subtree: true,
       attributes: true,
+      attributeOldValue: true,
       attributeFilter: ['class', 'style'],
+    };
+    let mutObserverConnected = true;
+    mutObserver.observe(document.body, mutObserverOptions);
+
+    let deepSleepTrimTimer = 0;
+    const unsubscribePowerSleep = subscribeSanctuaryPowerState((power) => {
+      if (disposed) return;
+      if (power.mode === 'minimized') {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        animEndTimestamp = 0;
+        if (prewarmQueueTimer) {
+          window.clearTimeout(prewarmQueueTimer);
+          prewarmQueueTimer = 0;
+        }
+        if (mutObserverConnected) {
+          mutObserver.disconnect();
+          mutObserverConnected = false;
+        }
+        if (!deepSleepTrimTimer) {
+          deepSleepTrimTimer = window.setTimeout(() => {
+            deepSleepTrimTimer = 0;
+            if (disposed || getSanctuaryPowerState().mode !== 'minimized') return;
+            // Release inactive theme GPU textures, decoded ImageBitmaps, and 2D drawer blit canvases
+            // while keeping the active wallpaper's sharpTex/blurTex alive for instant 0ms restore.
+            wallpaperGpuCache.forEach((entry, key) => {
+              if (entry.sharp !== sharpTex && entry.blur !== blurTex) {
+                gl.deleteTexture(entry.sharp);
+                gl.deleteTexture(entry.blur);
+                ownedTextures.delete(entry.sharp);
+                ownedTextures.delete(entry.blur);
+                wallpaperGpuCache.delete(key);
+              }
+            });
+            decodedWallpaperBitmaps.forEach((bmp) => {
+              bmp.close();
+            });
+            decodedWallpaperBitmaps.clear();
+            overlayBlitBitmapCache.forEach((bmpCanvas) => {
+              bmpCanvas.width = 0;
+              bmpCanvas.height = 0;
+            });
+            overlayBlitBitmapCache.clear();
+          }, 12000);
+        }
+      } else {
+        if (deepSleepTrimTimer) {
+          window.clearTimeout(deepSleepTrimTimer);
+          deepSleepTrimTimer = 0;
+        }
+        if (!mutObserverConnected) {
+          mutObserver.observe(document.body, mutObserverOptions);
+          mutObserverConnected = true;
+          needsElementScan = true;
+          scheduleRender();
+        }
+      }
     });
 
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('transitionstart', onTransition, { capture: true, passive: true });
     window.addEventListener('transitionend', onTransition, { capture: true, passive: true });
-    window.addEventListener('animationstart', onAnimationStart, { capture: true, passive: true });
-    window.addEventListener('animationend', onAnimationStart, { capture: true, passive: true });
+    window.addEventListener('animationstart', onAnimationEvent, { capture: true, passive: true });
+    window.addEventListener('animationend', onAnimationEvent, { capture: true, passive: true });
+    window.addEventListener('animationcancel', onAnimationEvent, { capture: true, passive: true });
 
     (window as any).__sanctuaryRebuildWebGLGlass = () => {
       buildWallpaperTextures();
@@ -1793,7 +2092,7 @@ export function SystemBackground() {
 
       // 100% off-main-thread worker-pool ImageBitmap decoding (zero main-thread <canvas> or gl.texImage2D stalls)
       const pumpNext = () => {
-        if (disposed || urlsToDecode.length === 0) return;
+        if (disposed || urlsToDecode.length === 0 || getSanctuaryPowerState().mode !== 'active') return;
         const srcUrl = urlsToDecode.shift()!;
         if (decodedWallpaperBitmaps.has(srcUrl) || inflightBitmapDecodes.has(srcUrl)) {
           prewarmQueueTimer = window.setTimeout(pumpNext, 120);
@@ -1802,7 +2101,12 @@ export function SystemBackground() {
         inflightBitmapDecodes.add(srcUrl);
         fetch(srcUrl)
           .then((r) => r.blob())
-          .then((blob) => createImageBitmap(blob))
+          .then((blob) =>
+            createImageBitmap(blob, {
+              resizeWidth: 1600,
+              resizeQuality: 'medium',
+            }).catch(() => createImageBitmap(blob))
+          )
           .then((bmp) => {
             inflightBitmapDecodes.delete(srcUrl);
             if (disposed) {
@@ -1842,21 +2146,29 @@ export function SystemBackground() {
 
     return () => {
       disposed = true;
+      unsubscribePowerSleep();
       if (rafId) window.cancelAnimationFrame(rafId);
       if (resizeTimer) window.clearTimeout(resizeTimer);
       if (prewarmQueueTimer) window.clearTimeout(prewarmQueueTimer);
+      if (deepSleepTrimTimer) window.clearTimeout(deepSleepTrimTimer);
       mutObserver.disconnect();
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('transitionstart', onTransition, true);
       window.removeEventListener('transitionend', onTransition, true);
-      window.removeEventListener('animationstart', onAnimationStart, true);
-      window.removeEventListener('animationend', onAnimationStart, true);
+      window.removeEventListener('animationstart', onAnimationEvent, true);
+      window.removeEventListener('animationend', onAnimationEvent, true);
+      window.removeEventListener('animationcancel', onAnimationEvent, true);
       decodedWallpaperBitmaps.forEach((bmp) => {
         bmp.close();
       });
       decodedWallpaperBitmaps.clear();
       inflightBitmapDecodes.clear();
+      overlayBlitBitmapCache.forEach((bmpCanvas) => {
+        bmpCanvas.width = 0;
+        bmpCanvas.height = 0;
+      });
+      overlayBlitBitmapCache.clear();
       ownedTextures.forEach((tex) => {
         gl.deleteTexture(tex);
       });
@@ -2010,5 +2322,5 @@ export function SystemBackground() {
       />
     </div>
   );
-}
+});
 

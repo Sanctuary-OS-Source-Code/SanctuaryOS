@@ -630,7 +630,7 @@ export function useWebDirectiveCatalogs(t: (key: string, fallback: string) => st
             title: t("dir_role_cit_s2_title", "Inherited Open {Mason} Workshop & Static Edge Push"),
             desc: t(
               "dir_role_cit_s2_desc",
-              "Build {mods} in Dev Sandbox, package .sanctuary.manifest.json / catalog.json releases, and 1-click Auto-Push to GitHub, Gist, GitLab/Codeberg, Neocities, or WebDAV."
+              "Build {mods} in Dev Sandbox, package .sanctuary.manifest.json / .sanctuary.catalog.json releases, and 1-click Auto-Push to GitHub, Gist, GitLab/Codeberg, Neocities, or WebDAV."
             ),
           },
           {

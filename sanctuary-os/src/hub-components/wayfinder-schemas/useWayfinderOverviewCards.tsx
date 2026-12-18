@@ -8,6 +8,7 @@ import {
   type SchemaSlot,
 } from "../../utils/schemaChannel";
 import type { SpokeComplianceInfraction } from "../../utils/spokeInfractionsClient";
+import { computePartnerOnboardingModel } from "../../utils/partnerOnboardingChecklist";
 
 export function useWayfinderOverviewCards({
   t,
@@ -41,6 +42,8 @@ export function useWayfinderOverviewCards({
   handleQuickSetSchemaSlot,
   onOpenSchemaChannelsPanel,
   spokeInfractions = [],
+  spokeOnboardingTicket = null,
+  spokeOnboardingGame = null,
 }: any) {
   const renderSpokeSetupCard = () => {
     const rawEndpoint = String(activeWs?.supabase_url || uplinkUrl || "").trim();
@@ -138,6 +141,78 @@ export function useWayfinderOverviewCards({
     );
   };
 
+  const renderSpokeOnboardingCard = () => {
+    const model = computePartnerOnboardingModel({
+      ticket: spokeOnboardingTicket,
+      linkedGame: spokeOnboardingGame || activeWs,
+    });
+    const isComplete = model.onboardingStatus === "live";
+    const chipColor = isComplete
+      ? "text-[var(--success)]"
+      : model.waitingOn === "applicant"
+        ? "text-[var(--warning)]"
+        : "text-[var(--accent)]";
+    const chipIcon = isComplete
+      ? t("icon_verified", "verified")
+      : model.waitingOn === "applicant"
+        ? t("icon_checklist", "checklist")
+        : t("icon_schedule", "schedule");
+    const chipLabel = isComplete
+      ? t("launch_stage_live_short", "Live Public Spoke")
+      : `${t("spoke_onboard_stage_short", "Stage")} ${model.currentStageNumber}/5`;
+
+    return (
+      <UniversalCard
+        key="spoke_op_onboarding_checklist"
+        layout="vertical"
+        onClick={() => setActiveSpokePanel("checklist")}
+        onContextMenu={(e) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t("spoke_app_tab_checklist", "Onboarding Checklist"),
+              icon: t("icon_checklist", "checklist"),
+              onClick: () => setActiveSpokePanel("checklist"),
+            },
+          ]);
+        }}
+        icon={t("icon_checklist", "checklist")}
+        title={t("spoke_app_tab_checklist", "Onboarding Checklist")}
+        subtitle={`${model.completedCount}/${model.totalCount} ${t(
+          "spoke_onboard_milestones_short",
+          "Milestones Verified"
+        )}`}
+        imageOverlay={
+          <div className={VAULT_CHIP_CLASS}>
+            <span className={`material-symbols-outlined !text-[12px] ${chipColor}`}>
+              {chipIcon}
+            </span>
+            <span className={chipColor}>{chipLabel}</span>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 flex items-center gap-1.5 truncate pr-2">
+              <span className="material-symbols-outlined !text-[12px] opacity-70">
+                {t("icon_handshake", "handshake")}
+              </span>
+              {t("spoke_onboard_owner_both", "Both Sides")}
+            </span>
+            <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
+              {t("open", "Open")} <span className="text-base leading-none">&rarr;</span>
+            </span>
+          </div>
+        }
+      >
+        <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
+          {t(
+            "wf_card_spoke_onboarding_desc",
+            "Track your shared 5-stage bilateral onboarding checklist with Keepers Core, sign off Pre-Launch workspace readiness, and request Go-Live review."
+          )}
+        </p>
+      </UniversalCard>
+    );
+  };
+
   const renderSpokeSeverCard = () => (
     <UniversalCard
       key="spoke_op_sever"
@@ -146,7 +221,7 @@ export function useWayfinderOverviewCards({
       onContextMenu={(e) => {
         openSanctuaryContextMenu(e, [
           {
-            label: t("btn_inspect", "Inspect"),
+            label: t("open", "Open"),
             icon: t("icon_link_off", "link_off"),
             danger: true,
             onClick: () => setActiveSpokePanel("sever"),
@@ -174,7 +249,7 @@ export function useWayfinderOverviewCards({
             {t("wf_sever_tokens_purged_short", "Tokens Purged")}
           </span>
           <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--danger)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0">
-            {t("btn_inspect", "Inspect")} <span className="text-base leading-none">&rarr;</span>
+            {t("open", "Open")} <span className="text-base leading-none">&rarr;</span>
           </span>
         </div>
       }
@@ -241,7 +316,7 @@ export function useWayfinderOverviewCards({
         onContextMenu={(e) => {
           openSanctuaryContextMenu(e, [
             {
-              label: t("btn_inspect", "Inspect"),
+              label: t("open", "Open"),
               icon: t("icon_gavel", "gavel"),
               onClick: () => setActiveSpokePanel("infractions"),
             },
@@ -282,7 +357,7 @@ export function useWayfinderOverviewCards({
                     : "group-hover:text-[var(--accent)]"
               } uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0`}
             >
-              {t("btn_inspect", "Inspect")} <span className="text-base leading-none">&rarr;</span>
+              {t("open", "Open")} <span className="text-base leading-none">&rarr;</span>
             </span>
           </div>
         }
@@ -909,6 +984,7 @@ export function useWayfinderOverviewCards({
 
   return {
     renderSpokeSetupCard,
+    renderSpokeOnboardingCard,
     renderSpokeSeverCard,
     renderSpokeInfractionsCard,
     renderForkingHelpCard,

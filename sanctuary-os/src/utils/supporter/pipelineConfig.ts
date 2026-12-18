@@ -491,10 +491,18 @@ export async function getKeepersPipelineConfig(
         }
       }
 
-      // Live GitHub Releases always take precedence for version numbers, asset URLs, and release notes
+      // Live GitHub Releases update live asset URLs & release notes while preserving Keeper display overrides
+      const preservedDisplayVer = cached.display_version_override;
+      const preservedDisplayDate = cached.display_date_override;
       cached = {
         ...cached,
         ...ghReleases,
+        ...(preservedDisplayVer !== undefined
+          ? { display_version_override: preservedDisplayVer }
+          : {}),
+        ...(preservedDisplayDate !== undefined
+          ? { display_date_override: preservedDisplayDate }
+          : {}),
       };
 
       try {
@@ -593,6 +601,12 @@ export async function saveKeepersPipelineConfig(
     // Saved locally even if cloud table blocks or is offline
   }
 
+  lastPipelineConfigFetch = { ts: Date.now(), data: next };
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("sanctuary-pipeline-config-updated", { detail: next })
+    );
+  }
   return next;
 }
 

@@ -825,7 +825,7 @@ export function KeepersDispatchEditor({ authorId, authorProfileId, isSidePanel, 
             {!showLead && filteredPosts.length === 0 ? (
               <EmptyState icon={t("icon_cell_tower", "cell_tower")} title={t("no_transmissions", "No {Dispatches} Found")} className="col-span-full py-16" />
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-8">
+              <div className="sa-card-grid">
                 {showLead && renderNewDispatchLeadCard()}
                 {filteredPosts.map(renderPostCard)}
               </div>

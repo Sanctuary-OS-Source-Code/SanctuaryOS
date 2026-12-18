@@ -13,6 +13,9 @@ import {
   PanelHeaderGroup,
   PanelHeaderButton,
   ActionButton,
+  ActionPill,
+  ViewHeader,
+  VAULT_CHIP_CLASS,
   compareVersions
 } from "../shared";
 import { useState, useEffect } from "react";
@@ -26,7 +29,6 @@ import { exists } from "@tauri-apps/plugin-fs";
 import * as importFs from "@tauri-apps/plugin-fs";
 import { loadInstalledTemplatesVersionMap } from "../utils/localTemplateInspector";
 import { MarketBlueprintPanel } from "../side-panels/NexusSidePanels";
-import MasonProfileHeader from "../hub-components/mason/MasonProfileHeader";
 import MasonProfileOverview from "../hub-components/mason/MasonProfileOverview";
 import MasonProfileCommLink from "../hub-components/mason/MasonProfileCommLink";
 import MasonProfileArtifacts from "../hub-components/mason/MasonProfileArtifacts";
@@ -549,6 +551,23 @@ export default function MasonProfile({
     }
   };
 
+  const activeSidePanelTabLabel =
+    activeView === "MODS"
+      ? t("term_mods", "{Mods}")
+      : activeView === "BLUEPRINTS"
+        ? t("playsets_title", "{Blueprints}")
+        : activeView === "LEXICONS"
+          ? t("tab_lexicons", "{Lexicons}")
+          : activeView === "CHAMELEONS"
+            ? t("chameleon", "{Chameleon}")
+            : activeView === "TEMPLATES"
+              ? t("ql_templates", "Templates")
+              : activeView === "CREATION_KITS"
+                ? t("creation_kits_tab", "Creation Kits")
+                : activeView === "COMM-LINK"
+                  ? t("tab_commlink", "Comm-Link")
+                  : t("tab_overview", "Overview");
+
   const wrapIfSidePanel = (node: React.ReactNode) => {
     if (!isSidePanel) return <>{node}</>;
     return (
@@ -556,84 +575,45 @@ export default function MasonProfile({
         isOpen={Boolean(isOpen)}
         onClose={onClose || (() => {})}
         title={mason?.name || t("mason", "{Mason}")}
-        subtitle={`${followerCount} ${t("followers", "Followers")} • ${t("tab_overview", "Overview")}`}
+        subtitle={`${followerCount} ${t("followers", "Followers")} • ${activeSidePanelTabLabel}`}
         icon={t("icon_person", "person")}
         iconColorClass="text-[var(--accent)]"
-        widthClass="w-[95vw] md:w-[920px]"
+        widthClass="w-[95vw] md:w-[980px]"
         backdropZ={backdropZ}
         panelZ={panelZ}
         headerActions={
-          <PanelHeaderGroup>
-            {isOwner && (
+          <>
+            <PanelHeaderGroup>
               <PanelHeaderButton
-                icon={t("icon_push_pin", "push_pin")}
-                tooltip={t("panel_pin_details", "Feature Assignment")}
-                onClick={() => setIsPinPanelOpen(true)}
+                icon={
+                  masonAlerts[masonId]
+                    ? t("icon_notifications_active", "notifications_active")
+                    : t("icon_notifications_off", "notifications_off")
+                }
+                tooltip={t("profile_notify", "Notifications")}
+                onClick={toggleMasonAlert}
+                active={Boolean(masonAlerts[masonId])}
               />
+            </PanelHeaderGroup>
+            {(isOwner || Boolean(onOpenFullProfile)) && (
+              <PanelHeaderGroup overflow>
+                {isOwner && (
+                  <PanelHeaderButton
+                    icon={t("icon_push_pin", "push_pin")}
+                    label={t("panel_pin_details", "Feature Assignment")}
+                    onClick={() => setIsPinPanelOpen(true)}
+                  />
+                )}
+                {onOpenFullProfile && (
+                  <PanelHeaderButton
+                    icon={t("icon_open_in_full", "open_in_full")}
+                    label={t("btn_view_profile", "View Profile")}
+                    onClick={onOpenFullProfile}
+                  />
+                )}
+              </PanelHeaderGroup>
             )}
-            <PanelHeaderButton
-              icon={
-                masonAlerts[masonId]
-                  ? t("icon_notifications_active", "notifications_active")
-                  : t("icon_notifications_off", "notifications_off")
-              }
-              tooltip={t("profile_notify", "Notifications")}
-              onClick={toggleMasonAlert}
-              active={Boolean(masonAlerts[masonId])}
-            />
-            {mason?.patreon_url && (
-              <PanelHeaderButton
-                icon={t("icon_favorite", "favorite")}
-                tooltip={t("link_patreon", "Patreon")}
-                onClick={() => handleOpenUrl(mason.patreon_url)}
-              />
-            )}
-            {mason?.website_url && (
-              <PanelHeaderButton
-                icon={t("icon_public", "public")}
-                tooltip={t("link_website", "Website")}
-                onClick={() => handleOpenUrl(mason.website_url)}
-              />
-            )}
-            {mason?.discord_url && (
-              <PanelHeaderButton
-                icon={t("icon_chat", "chat")}
-                tooltip={t("link_discord", "Discord")}
-                onClick={() => handleOpenUrl(mason.discord_url)}
-              />
-            )}
-            <PanelHeaderButton
-              icon={
-                localSupporterPass
-                  ? t("icon_verified", "verified")
-                  : t("icon_volunteer_activism", "volunteer_activism")
-              }
-              tooltip={
-                localSupporterPass
-                  ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
-                  : t("supporter_btn_support_creator", "Support")
-              }
-              variant={localSupporterPass ? "success" : "warning"}
-              onClick={() => setIsSupportDrawerOpen(true)}
-            />
-            <PanelHeaderButton
-              icon={
-                isFollowing
-                  ? t("icon_check_circle", "check_circle")
-                  : t("icon_person_add", "person_add")
-              }
-              tooltip={isFollowing ? t("following", "Following") : t("btn_follow", "Follow")}
-              variant={isFollowing ? "success" : "accent"}
-              onClick={toggleFollow}
-            />
-            {onOpenFullProfile && (
-              <PanelHeaderButton
-                icon={t("icon_open_in_full", "open_in_full")}
-                tooltip={t("btn_view_profile", "View Profile")}
-                onClick={onOpenFullProfile}
-              />
-            )}
-          </PanelHeaderGroup>
+          </>
         }
       >
         {node}
@@ -742,7 +722,7 @@ export default function MasonProfile({
         ? t("ui_search_lexicons", "Search {Lexicons}...")
         : activeView === "CHAMELEONS"
           ? t("ui_search_chameleons", "Search {Chameleons}...")
-          : activeView === "TEMPLATES"
+          : activeView === "TEMPLATES" || activeView === "CREATION_KITS"
             ? t("search_tmpl", "Search templates...")
             : activeView === "BLUEPRINTS"
               ? t("search_blueprints", "Search {Blueprints}...")
@@ -942,11 +922,11 @@ export default function MasonProfile({
 
   return wrapIfSidePanel(
     <div
-      className={`flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700 w-full ${
+      className={
         isSidePanel
-          ? "pb-16 pt-1 px-1"
-          : "min-h-full pb-36 pt-0 md:pt-4 px-0 md:px-6 max-w-[1600px] mx-auto"
-      }`}
+          ? "flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700 w-full pb-16 pt-1 px-1"
+          : "flex flex-col gap-0 animate-in fade-in slide-in-from-bottom-4 duration-700 pb-32 w-full relative z-10 pr-4"
+      }
     >
       {isSidePanel ? (
         <div className="flex flex-col gap-5 w-full">
@@ -966,22 +946,124 @@ export default function MasonProfile({
             badge={`${followerCount} ${t("followers", "Followers")}`}
             badgeIcon={t("icon_group", "group")}
             variant="accent"
-          />
+          >
+            {(mason?.website_url ||
+              mason?.discord_url ||
+              mason?.patreon_url ||
+              mason?.donation_url ||
+              isOwner) && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 w-full">
+                {mason?.website_url && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenUrl(mason.website_url)}
+                    className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer transition-colors`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                      {t("icon_public", "public")}
+                    </span>
+                    <span>{t("link_website", "Website")}</span>
+                  </button>
+                )}
+                {mason?.discord_url && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenUrl(mason.discord_url)}
+                    className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer transition-colors`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                      {t("icon_chat", "chat")}
+                    </span>
+                    <span>{t("link_discord", "Discord")}</span>
+                  </button>
+                )}
+                {mason?.patreon_url && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenUrl(mason.patreon_url)}
+                    className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer transition-colors`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--warning)]">
+                      {t("icon_favorite", "favorite")}
+                    </span>
+                    <span>{t("link_patreon", "Patreon")}</span>
+                  </button>
+                )}
+                {mason?.donation_url &&
+                  mason.donation_url !== mason.patreon_url && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenUrl(mason.donation_url)}
+                      className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer transition-colors`}
+                    >
+                      <span className="material-symbols-outlined !text-[13px] text-[var(--success)]">
+                        {t("icon_payments", "payments")}
+                      </span>
+                      <span>{t("donate", "Donate")}</span>
+                    </button>
+                  )}
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setIsPinPanelOpen(true)}
+                    className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer transition-colors ml-auto`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                      {t("icon_push_pin", "push_pin")}
+                    </span>
+                    <span>{t("panel_pin_details", "Feature Assignment")}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
-          {(!mason.is_verified || !mason.profile_id) && Boolean(userId) && (
-            <ActionButton
-              variant="accent"
-              className="w-full"
-              icon={t("icon_verified_user", "verified_user")}
-              label={t("mason_claim_profile_btn", "Claim {Mason} Profile")}
-              onClick={() => setIsClaimDrawerOpen(true)}
-            />
-          )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 w-full">
+              <ActionButton
+                variant={isFollowing ? "success" : "accent"}
+                className="w-full"
+                icon={
+                  isFollowing
+                    ? t("icon_check_circle", "check_circle")
+                    : t("icon_person_add", "person_add")
+                }
+                label={
+                  isFollowing
+                    ? t("following", "Following")
+                    : t("btn_follow", "Follow")
+                }
+                onClick={toggleFollow}
+              />
+              <ActionButton
+                variant={localSupporterPass ? "success" : "glass"}
+                className="w-full"
+                icon={
+                  localSupporterPass
+                    ? t("icon_verified", "verified")
+                    : t("icon_volunteer_activism", "volunteer_activism")
+                }
+                label={
+                  localSupporterPass
+                    ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
+                    : t("supporter_btn_support_creator", "Support")
+                }
+                onClick={() => setIsSupportDrawerOpen(true)}
+              />
+            </div>
 
-          <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-3">
+            {(!mason.is_verified || !mason.profile_id) && Boolean(userId) && (
+              <ActionButton
+                variant="warning"
+                className="w-full"
+                icon={t("icon_verified_user", "verified_user")}
+                label={t("mason_claim_profile_btn", "Claim {Mason} Profile")}
+                onClick={() => setIsClaimDrawerOpen(true)}
+              />
+            )}
+          </SidePanelHeroCard>
+
+          <SidePanelFilterBar>
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_dashboard", "dashboard")}
               label={t("tab_overview", "Overview")}
               value={mods.length + marketAssets.length}
@@ -994,7 +1076,6 @@ export default function MasonProfile({
             />
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_account_balance", "account_balance")}
               label={t("term_mods", "Artifacts")}
               value={mods.length}
@@ -1005,22 +1086,100 @@ export default function MasonProfile({
                 setModSearch("");
               }}
             />
+            {(activeView === "BLUEPRINTS" ||
+              marketAssets.some((a: any) => a.asset_type === "blueprint")) && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_map", "map")}
+                label={t("playsets_title", "{Blueprints}")}
+                value={
+                  marketAssets.filter((a: any) => a.asset_type === "blueprint")
+                    .length
+                }
+                isActive={activeView === "BLUEPRINTS"}
+                onClick={() => {
+                  setActiveView("BLUEPRINTS");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+              />
+            )}
+            {marketAssets.some((a: any) => a.asset_type === "chameleon") && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_palette", "palette")}
+                label={t("chameleon", "{Chameleon}")}
+                value={
+                  marketAssets.filter((a: any) => a.asset_type === "chameleon")
+                    .length
+                }
+                isActive={activeView === "CHAMELEONS"}
+                onClick={() => {
+                  setActiveView("CHAMELEONS");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+              />
+            )}
+            {marketAssets.some((a: any) => a.asset_type === "lexicon") && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_translate", "translate")}
+                label={t("tab_lexicons", "{Lexicons}")}
+                value={
+                  marketAssets.filter((a: any) => a.asset_type === "lexicon")
+                    .length
+                }
+                isActive={activeView === "LEXICONS"}
+                onClick={() => {
+                  setActiveView("LEXICONS");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+              />
+            )}
+            {marketAssets.some(
+              (a: any) => a.asset_type === "workbench_template"
+            ) && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_draw", "draw")}
+                label={t("ql_templates", "Templates")}
+                value={
+                  marketAssets.filter(
+                    (a: any) => a.asset_type === "workbench_template"
+                  ).length
+                }
+                isActive={activeView === "TEMPLATES"}
+                onClick={() => {
+                  setActiveView("TEMPLATES");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+              />
+            )}
+            {marketAssets.some(
+              (a: any) => a.asset_type === "creation_kit"
+            ) && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_construction", "construction")}
+                label={t("creation_kits_tab", "Creation Kits")}
+                value={
+                  marketAssets.filter(
+                    (a: any) => a.asset_type === "creation_kit"
+                  ).length
+                }
+                isActive={activeView === "CREATION_KITS"}
+                onClick={() => {
+                  setActiveView("CREATION_KITS");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+              />
+            )}
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
-              icon={t("icon_map", "map")}
-              label={t("playsets_title", "{Blueprints}")}
-              value={marketAssets.filter((a: any) => a.asset_type === "blueprint").length}
-              isActive={activeView === "BLUEPRINTS"}
-              onClick={() => {
-                setActiveView("BLUEPRINTS");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
               icon={t("icon_satellite_alt", "satellite_alt")}
               label={t("tab_commlink", "Comm-Link")}
               value={posts.length}
@@ -1032,6 +1191,16 @@ export default function MasonProfile({
               }}
             />
           </SidePanelFilterBar>
+
+          {activeView !== "OVERVIEW" && (
+            <ActionPill
+              className="!max-w-none !w-full"
+              searchQuery={modSearch}
+              setSearchQuery={setModSearch}
+              searchPlaceholder={subViewSearchPlaceholder}
+              primaryPopover={subViewPrimaryPopover}
+            />
+          )}
 
           {activeView === "OVERVIEW" ? (
             <MasonProfileOverview
@@ -1061,7 +1230,13 @@ export default function MasonProfile({
               isSidePanel={true}
               t={t}
             />
-          ) : activeView === "BLUEPRINTS" ? (
+          ) : [
+              "BLUEPRINTS",
+              "LEXICONS",
+              "CHAMELEONS",
+              "TEMPLATES",
+              "CREATION_KITS",
+            ].includes(activeView) ? (
             <MasonProfileAssets
               activeView={activeView}
               marketAssets={marketAssets}
@@ -1093,122 +1268,229 @@ export default function MasonProfile({
               modSearch={modSearch}
               handlePostClick={handlePostClick}
               handleToggleLike={handleToggleLike}
+              isSidePanel={true}
               t={t}
             />
           )}
         </div>
       ) : (
         <>
-          <MasonProfileHeader
-            mason={mason}
-            masonId={masonId}
-            followerCount={followerCount}
-            isFollowing={isFollowing}
-            isVerifiedSupporter={!!localSupporterPass}
-            onOpenSupportModal={() => setIsSupportDrawerOpen(true)}
-            onClaimMasonProfile={
-              (!mason.is_verified || !mason.profile_id) && Boolean(userId)
-                ? () => setIsClaimDrawerOpen(true)
-                : undefined
+          <ViewHeader
+            title={mason.name}
+            subtitle={
+              mason.is_verified
+                ? `${t("verified_mason", "Verified {Mason}")} • ${followerCount} ${t("followers", "Followers")}`
+                : `${t("unlinked_catalog_mason", "Unlinked Catalog {Mason}")} • ${followerCount} ${t("followers", "Followers")}`
             }
-            masonAlerts={masonAlerts}
-            toggleFollow={toggleFollow}
-            toggleMasonAlert={toggleMasonAlert}
-            activeView={activeView}
-            setActiveView={setActiveView}
-            isOwner={isOwner}
-            onEditShowcase={() => setIsPinPanelOpen(true)}
-            searchQuery={modSearch}
-            setSearchQuery={setModSearch}
-            searchPlaceholder={subViewSearchPlaceholder}
-            primaryPopover={subViewPrimaryPopover}
-            t={t}
-          />
+            icon={
+              mason.avatar_url ? (
+                <img
+                  src={mason.avatar_url}
+                  alt={mason.name}
+                  className="w-full h-full object-cover rounded-xl"
+                />
+              ) : (
+                t("icon_construction", "construction")
+              )
+            }
+            iconColorClass="text-[var(--accent)]"
+            breadcrumb={
+              activeView !== "OVERVIEW" ? activeSidePanelTabLabel : undefined
+            }
+            onTitleClick={() => {
+              setActiveView("OVERVIEW");
+              setModCategory("ALL");
+              setModSearch("");
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <ActionPill
+                searchQuery={modSearch}
+                setSearchQuery={setModSearch}
+                hideSearch={activeView === "OVERVIEW"}
+                searchPlaceholder={subViewSearchPlaceholder}
+                primaryPopover={subViewPrimaryPopover}
+                actions={[
+                  {
+                    id: "mason_follow_pill",
+                    icon: isFollowing
+                      ? t("icon_check_circle", "check_circle")
+                      : t("icon_person_add", "person_add"),
+                    label: (isFollowing
+                      ? t("following", "Following")
+                      : t("btn_follow", "Follow")) as string,
+                    onClick: toggleFollow,
+                    activeClassName: isFollowing
+                      ? "text-[var(--success)]"
+                      : "text-[var(--accent)]",
+                  },
+                  {
+                    id: "mason_support_pill",
+                    icon: localSupporterPass
+                      ? t("icon_verified", "verified")
+                      : t("icon_volunteer_activism", "volunteer_activism"),
+                    label: (localSupporterPass
+                      ? t("supporter_badge_verified_patron", "VERIFIED SUPPORTER")
+                      : t("supporter_btn_support_creator", "Support")) as string,
+                    onClick: () => setIsSupportDrawerOpen(true),
+                    activeClassName: localSupporterPass
+                      ? "text-[var(--success)]"
+                      : "text-[var(--warning)]",
+                  },
+                  {
+                    id: "mason_notify_pill",
+                    icon: masonAlerts[masonId]
+                      ? t("icon_notifications_active", "notifications_active")
+                      : t("icon_notifications_off", "notifications_off"),
+                    label: t("profile_notify", "Notifications") as string,
+                    onClick: toggleMasonAlert,
+                    activeClassName: masonAlerts[masonId]
+                      ? "text-[var(--accent)]"
+                      : undefined,
+                  },
+                ]}
+              />
+            </div>
+          </ViewHeader>
 
-          <StatTileCarousel>
-            <DashboardStatTile
-              icon={t("icon_dashboard", "dashboard")}
-              number={mods.length + marketAssets.length}
-              label={t("tab_overview", "Overview")}
-              colorClass="text-[var(--accent)]"
-              onClick={() => {
-                setActiveView("OVERVIEW");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "OVERVIEW"}
-            />
-            <DashboardStatTile
-              icon={t("icon_account_balance", "account_balance")}
-              number={mods.length}
-              label={t("term_mods", "Artifacts")}
-              colorClass="text-teal-500"
-              onClick={() => {
-                setActiveView("MODS");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "MODS"}
-            />
-            <DashboardStatTile
-              icon={t("icon_map", "map")}
-              number={marketAssets.filter((a: any) => a.asset_type === "blueprint").length}
-              label={t("playsets_title", "{Blueprints}")}
-              colorClass="text-blue-500"
-              onClick={() => {
-                setActiveView("BLUEPRINTS");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "BLUEPRINTS"}
-            />
-            <DashboardStatTile
-              icon={t("icon_translate", "translate")}
-              number={marketAssets.filter((a: any) => a.asset_type === "lexicon").length}
-              label={t("tab_lexicons", "Lexicons")}
-              colorClass="text-indigo-500"
-              onClick={() => {
-                setActiveView("LEXICONS");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "LEXICONS"}
-            />
-            <DashboardStatTile
-              icon={t("icon_palette", "palette")}
-              number={marketAssets.filter((a: any) => a.asset_type === "chameleon").length}
-              label={t("chameleon", "Chameleon")}
-              colorClass="text-purple-500"
-              onClick={() => {
-                setActiveView("CHAMELEONS");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "CHAMELEONS"}
-            />
-            <DashboardStatTile
-              icon={t("icon_draw", "draw")}
-              number={
-                marketAssets.filter((a: any) => a.asset_type === "workbench_template").length
-              }
-              label={t("ql_templates", "Templates")}
-              colorClass="text-pink-500"
-              onClick={() => {
-                setActiveView("TEMPLATES");
-                setModCategory("ALL");
-                setModSearch("");
-              }}
-              variant="tab"
-              isActive={activeView === "TEMPLATES"}
-            />
-          </StatTileCarousel>
+          <div className="flex flex-col w-full gap-3 mb-8 md:mb-10">
+            <StatTileCarousel>
+              <DashboardStatTile
+                icon={t("icon_dashboard", "dashboard")}
+                number=""
+                label={t("tab_overview", "Overview")}
+                onClick={() => {
+                  setActiveView("OVERVIEW");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+                variant="tab"
+                isActive={activeView === "OVERVIEW"}
+              />
+              <DashboardStatTile
+                icon={t("icon_deployed_code", "deployed_code")}
+                number={mods.length}
+                label={t("term_mods", "{Mods}")}
+                onClick={() => {
+                  setActiveView("MODS");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+                variant="tab"
+                isActive={activeView === "MODS"}
+              />
+              {(activeView === "BLUEPRINTS" ||
+                marketAssets.some((a: any) => a.asset_type === "blueprint")) && (
+                <DashboardStatTile
+                  icon={t("icon_map", "map")}
+                  number={
+                    marketAssets.filter((a: any) => a.asset_type === "blueprint")
+                      .length
+                  }
+                  label={t("playsets_title", "{Blueprints}")}
+                  onClick={() => {
+                    setActiveView("BLUEPRINTS");
+                    setModCategory("ALL");
+                    setModSearch("");
+                  }}
+                  variant="tab"
+                  isActive={activeView === "BLUEPRINTS"}
+                />
+              )}
+              {(activeView === "CHAMELEONS" ||
+                marketAssets.some((a: any) => a.asset_type === "chameleon")) && (
+                <DashboardStatTile
+                  icon={t("icon_palette", "palette")}
+                  number={
+                    marketAssets.filter((a: any) => a.asset_type === "chameleon")
+                      .length
+                  }
+                  label={t("chameleon", "{Chameleon}")}
+                  onClick={() => {
+                    setActiveView("CHAMELEONS");
+                    setModCategory("ALL");
+                    setModSearch("");
+                  }}
+                  variant="tab"
+                  isActive={activeView === "CHAMELEONS"}
+                />
+              )}
+              {(activeView === "LEXICONS" ||
+                marketAssets.some((a: any) => a.asset_type === "lexicon")) && (
+                <DashboardStatTile
+                  icon={t("icon_translate", "translate")}
+                  number={
+                    marketAssets.filter((a: any) => a.asset_type === "lexicon")
+                      .length
+                  }
+                  label={t("tab_lexicons", "{Lexicons}")}
+                  onClick={() => {
+                    setActiveView("LEXICONS");
+                    setModCategory("ALL");
+                    setModSearch("");
+                  }}
+                  variant="tab"
+                  isActive={activeView === "LEXICONS"}
+                />
+              )}
+              {(activeView === "TEMPLATES" ||
+                marketAssets.some(
+                  (a: any) => a.asset_type === "workbench_template"
+                )) && (
+                <DashboardStatTile
+                  icon={t("icon_draw", "draw")}
+                  number={
+                    marketAssets.filter(
+                      (a: any) => a.asset_type === "workbench_template"
+                    ).length
+                  }
+                  label={t("ql_templates", "Templates")}
+                  onClick={() => {
+                    setActiveView("TEMPLATES");
+                    setModCategory("ALL");
+                    setModSearch("");
+                  }}
+                  variant="tab"
+                  isActive={activeView === "TEMPLATES"}
+                />
+              )}
+              {(activeView === "CREATION_KITS" ||
+                marketAssets.some(
+                  (a: any) => a.asset_type === "creation_kit"
+                )) && (
+                <DashboardStatTile
+                  icon={t("icon_construction", "construction")}
+                  number={
+                    marketAssets.filter(
+                      (a: any) => a.asset_type === "creation_kit"
+                    ).length
+                  }
+                  label={t("creation_kits_tab", "Creation Kits")}
+                  onClick={() => {
+                    setActiveView("CREATION_KITS");
+                    setModCategory("ALL");
+                    setModSearch("");
+                  }}
+                  variant="tab"
+                  isActive={activeView === "CREATION_KITS"}
+                />
+              )}
+              <DashboardStatTile
+                icon={t("icon_satellite_alt", "satellite_alt")}
+                number={posts.length}
+                label={t("tab_commlink", "Comm-Link")}
+                onClick={() => {
+                  setActiveView("COMM-LINK");
+                  setModCategory("ALL");
+                  setModSearch("");
+                }}
+                variant="tab"
+                isActive={activeView === "COMM-LINK"}
+              />
+            </StatTileCarousel>
+          </div>
 
-          <div className="flex-1 flex flex-col min-h-0 w-full mt-2">
+          <div className="flex-1 flex flex-col min-h-0 w-full">
             {activeView === "OVERVIEW" ? (
               <MasonProfileOverview
                 posts={posts}
@@ -1220,6 +1502,11 @@ export default function MasonProfile({
                 isFollowing={isFollowing}
                 isVerifiedSupporter={!!localSupporterPass}
                 onOpenSupportModal={() => setIsSupportDrawerOpen(true)}
+                onClaimMasonProfile={
+                  (!mason.is_verified || !mason.profile_id) && Boolean(userId)
+                    ? () => setIsClaimDrawerOpen(true)
+                    : undefined
+                }
                 masonAlerts={masonAlerts}
                 toggleFollow={toggleFollow}
                 toggleMasonAlert={toggleMasonAlert}
@@ -1238,57 +1525,62 @@ export default function MasonProfile({
                 t={t}
               />
             ) : (
-              <div className="flex flex-col gap-6 h-full w-full">
-                <div className="flex-1 overflow-y-auto custom-scrollbar content-start pb-32">
-                  {activeView === "COMM-LINK" && (
-                    <MasonProfileCommLink
-                      posts={posts}
-                      modSearch={modSearch}
-                      handlePostClick={handlePostClick}
-                      handleToggleLike={handleToggleLike}
-                      t={t}
-                    />
-                  )}
-                  {activeView === "MODS" && (
-                    <MasonProfileArtifacts
-                      filteredMods={filteredMods}
-                      onModClick={onModClick}
-                      mason={mason}
-                      activeGameSchema={activeGameSchema}
-                      isOwner={isOwner}
-                      handlePin={handlePin}
-                      isSidePanel={false}
-                      t={t}
-                    />
-                  )}
-                  {["BLUEPRINTS", "LEXICONS", "CHAMELEONS", "TEMPLATES"].includes(activeView) && (
-                    <MasonProfileAssets
-                      activeView={activeView}
-                      marketAssets={marketAssets}
-                      modSearch={modSearch}
-                      modCategory={modCategory}
-                      hidePaid={hidePaid}
-                      hideEarlyAccess={hideEarlyAccess}
-                      mason={mason}
-                      setSelectedBlueprint={setSelectedBlueprint}
-                      setActiveAsset={setActiveAsset}
-                      isInstalled={isInstalled}
-                      isOutdated={isOutdated}
-                      importLexicon={importLexicon}
-                      importTheme={importTheme}
-                      vaultPath={vaultPath}
-                      exists={exists}
-                      importFs={importFs}
-                      setInstalledTemplates={setInstalledTemplates}
-                      getAssetDisplayVersion={getAssetDisplayVersion}
-                      useStore={useStore}
-                      isOwner={isOwner}
-                      handlePin={handlePin}
-                      isSidePanel={false}
-                      t={t}
-                    />
-                  )}
-                </div>
+              <div className="flex flex-col gap-6 w-full">
+                {activeView === "COMM-LINK" && (
+                  <MasonProfileCommLink
+                    posts={posts}
+                    modSearch={modSearch}
+                    handlePostClick={handlePostClick}
+                    handleToggleLike={handleToggleLike}
+                    isSidePanel={false}
+                    t={t}
+                  />
+                )}
+                {activeView === "MODS" && (
+                  <MasonProfileArtifacts
+                    filteredMods={filteredMods}
+                    onModClick={onModClick}
+                    mason={mason}
+                    activeGameSchema={activeGameSchema}
+                    isOwner={isOwner}
+                    handlePin={handlePin}
+                    isSidePanel={false}
+                    t={t}
+                  />
+                )}
+                {[
+                  "BLUEPRINTS",
+                  "LEXICONS",
+                  "CHAMELEONS",
+                  "TEMPLATES",
+                  "CREATION_KITS",
+                ].includes(activeView) && (
+                  <MasonProfileAssets
+                    activeView={activeView}
+                    marketAssets={marketAssets}
+                    modSearch={modSearch}
+                    modCategory={modCategory}
+                    hidePaid={hidePaid}
+                    hideEarlyAccess={hideEarlyAccess}
+                    mason={mason}
+                    setSelectedBlueprint={setSelectedBlueprint}
+                    setActiveAsset={setActiveAsset}
+                    isInstalled={isInstalled}
+                    isOutdated={isOutdated}
+                    importLexicon={importLexicon}
+                    importTheme={importTheme}
+                    vaultPath={vaultPath}
+                    exists={exists}
+                    importFs={importFs}
+                    setInstalledTemplates={setInstalledTemplates}
+                    getAssetDisplayVersion={getAssetDisplayVersion}
+                    useStore={useStore}
+                    isOwner={isOwner}
+                    handlePin={handlePin}
+                    isSidePanel={false}
+                    t={t}
+                  />
+                )}
               </div>
             )}
           </div>

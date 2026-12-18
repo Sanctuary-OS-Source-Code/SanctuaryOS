@@ -30,6 +30,9 @@ use super::path_security::*;
 pub const SANCTUARY_EDGE_MANIFEST_FILE: &str = ".sanctuary.manifest.json";
 pub const SANCTUARY_EDGE_MANIFEST_SIG_FILE: &str = ".sanctuary.manifest.sig";
 pub const SANCTUARY_EDGE_OVERRIDE_FILE: &str = ".sanctuary.override.json";
+pub const SANCTUARY_EDGE_CATALOG_FILE: &str = ".sanctuary.catalog.json";
+pub const SANCTUARY_EDGE_CATALOG_LEGACY_FILE: &str = "catalog.json";
+pub const SANCTUARY_PROVENANCE_FILE: &str = ".sanctuary.provenance.json";
 
 pub const MAX_ARCHIVE_ENTRY_BYTES: u64 = 32 * 1024 * 1024 * 1024; // 32 GiB per file
 pub const MAX_ARCHIVE_TOTAL_BYTES: u64 = 64 * 1024 * 1024 * 1024; // 64 GiB total archive

@@ -21,6 +21,16 @@ import {
   cycleActiveViewTab,
 } from "./hotkeysAndSpatialNav";
 
+export function shouldRunGamepadPollingLoop(
+  hasConnectedWebGamepad: boolean,
+  hasConnectedNativeGamepad: boolean,
+  isRecordingPadBinding: boolean
+): boolean {
+  return Boolean(
+    hasConnectedWebGamepad || hasConnectedNativeGamepad || isRecordingPadBinding
+  );
+}
+
 export function useCommandPaletteGamepad({
   isOpen,
   setIsOpen,
@@ -71,6 +81,8 @@ export function useCommandPaletteGamepad({
   const prevPadButtonsRef = useRef<boolean[]>([]);
   const lastStickMoveRef = useRef<number>(0);
   const chordCaptureRef = useRef<number[]>([]);
+  const hasWebGamepadRef = useRef<boolean>(false);
+  const syncGamepadPollingRef = useRef<(() => void) | null>(null);
   const nativePadRef = useRef<{
     connected: boolean;
     id: string;
@@ -123,6 +135,7 @@ export function useCommandPaletteGamepad({
 
   useEffect(() => {
     chordCaptureRef.current = [];
+    syncGamepadPollingRef.current?.();
   }, [recordingPadField]);
 
   useEffect(() => {
@@ -772,6 +785,117 @@ export function useCommandPaletteGamepad({
     let unlistenNativeScroll: (() => void) | null = null;
     let unlistenNativePointer: (() => void) | null = null;
 
+    const probeConnectedWebGamepad = (): Gamepad | null => {
+      if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+        return null;
+      }
+      try {
+        const pads = navigator.getGamepads();
+        return Array.from(pads || []).find((p): p is Gamepad => Boolean(p && p.connected)) || null;
+      } catch {
+        return null;
+      }
+    };
+
+    hasWebGamepadRef.current = Boolean(probeConnectedWebGamepad());
+    let pollIntervalId: number | null = null;
+
+    const pollGamepadTick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+
+      const webPad =
+        hasWebGamepadRef.current || Boolean(padStateRef.current.recordingPadField)
+          ? probeConnectedWebGamepad()
+          : null;
+      hasWebGamepadRef.current = Boolean(webPad);
+
+      const nativePad = nativePadRef.current;
+      const webPadHasActiveInput = Boolean(
+        webPad &&
+          (webPad.buttons.some((b) => Boolean(b?.pressed)) ||
+            webPad.axes.some((a) => Math.abs(a) > 0.16))
+      );
+
+      // On Linux / Steam Deck, WebKitGTK can expose an idle stub Gamepad object that never updates
+      // under Gamescope; never allow an idle webPad to mask an active Rust nativePad stream.
+      if (webPad && (!nativePad?.connected || webPadHasActiveInput)) {
+        processGamepadFrame(
+          webPad.id,
+          webPad.buttons.map((b) => Boolean(b?.pressed)),
+          webPad.axes
+        );
+        return;
+      }
+
+      if (nativePad && nativePad.connected) {
+        const hasHeldInput =
+          (nativePad.buttons && nativePad.buttons.some(Boolean)) ||
+          (nativePad.axes && nativePad.axes.some((a) => Math.abs(a) > 0.16));
+        if (hasHeldInput) {
+          processGamepadFrame(
+            nativePad.id || "Steam Deck Controller",
+            nativePad.buttons || [],
+            nativePad.axes || [0, 0, 0, 0]
+          );
+        }
+        return;
+      }
+
+      if (!isLinuxDesktop() && padStateRef.current.connectedGamepadName !== null) {
+        setConnectedGamepadName(null);
+      }
+      prevPadButtonsRef.current = [];
+      activeStickAxesRef.current = { lx: 0, ly: 0, rx: 0, ry: 0 };
+
+      if (
+        !shouldRunGamepadPollingLoop(
+          hasWebGamepadRef.current,
+          Boolean(nativePadRef.current?.connected),
+          Boolean(padStateRef.current.recordingPadField)
+        ) &&
+        pollIntervalId !== null
+      ) {
+        window.clearInterval(pollIntervalId);
+        pollIntervalId = null;
+      }
+    };
+
+    const syncPollingState = () => {
+      const shouldPoll = shouldRunGamepadPollingLoop(
+        hasWebGamepadRef.current,
+        Boolean(nativePadRef.current?.connected),
+        Boolean(padStateRef.current.recordingPadField)
+      );
+      if (shouldPoll && pollIntervalId === null) {
+        pollIntervalId = window.setInterval(pollGamepadTick, 45);
+      } else if (!shouldPoll && pollIntervalId !== null) {
+        window.clearInterval(pollIntervalId);
+        pollIntervalId = null;
+      }
+    };
+    syncGamepadPollingRef.current = syncPollingState;
+
+    const handleGamepadConnected = (event: GamepadEvent) => {
+      hasWebGamepadRef.current = true;
+      if (event?.gamepad?.id) {
+        setConnectedGamepadName(event.gamepad.id);
+      }
+      syncPollingState();
+    };
+
+    const handleGamepadDisconnected = () => {
+      hasWebGamepadRef.current = Boolean(probeConnectedWebGamepad());
+      if (!hasWebGamepadRef.current && !nativePadRef.current?.connected && !isLinuxDesktop()) {
+        setConnectedGamepadName(null);
+      }
+      syncPollingState();
+    };
+
+    window.addEventListener("gamepadconnected", handleGamepadConnected);
+    window.addEventListener("gamepaddisconnected", handleGamepadDisconnected);
+
     if (isDesktop()) {
       listen<{ deltaY?: number; deltaX?: number }>("sanctuary-native-scroll", (event) => {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -827,11 +951,13 @@ export function useCommandPaletteGamepad({
           } else if (isLinuxDesktop()) {
             setConnectedGamepadName("Steam Deck Controller");
           }
+          syncPollingState();
         })
         .catch(() => {
           if (isLinuxDesktop()) {
             setConnectedGamepadName("Steam Deck Controller");
           }
+          syncPollingState();
         });
 
       listen<{
@@ -843,6 +969,7 @@ export function useCommandPaletteGamepad({
       }>("sanctuary-native-gamepad", (event) => {
         const snap = event.payload;
         nativePadRef.current = snap;
+        syncPollingState();
         if (snap && snap.connected) {
           processGamepadFrame(
             snap.id || "Steam Deck Controller",
@@ -861,59 +988,15 @@ export function useCommandPaletteGamepad({
         .catch(() => {});
     }
 
-    const interval = window.setInterval(() => {
-      let webPad: Gamepad | null = null;
-      if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
-        try {
-          const pads = navigator.getGamepads();
-          webPad =
-            Array.from(pads || []).find((p): p is Gamepad => Boolean(p && p.connected)) || null;
-        } catch {
-          webPad = null;
-        }
-      }
-
-      const nativePad = nativePadRef.current;
-      const webPadHasActiveInput = Boolean(
-        webPad &&
-          (webPad.buttons.some((b) => Boolean(b?.pressed)) ||
-            webPad.axes.some((a) => Math.abs(a) > 0.16))
-      );
-
-      // On Linux / Steam Deck, WebKitGTK can expose an idle stub Gamepad object that never updates
-      // under Gamescope; never allow an idle webPad to mask an active Rust nativePad stream.
-      if (webPad && (!nativePad?.connected || webPadHasActiveInput)) {
-        processGamepadFrame(
-          webPad.id,
-          webPad.buttons.map((b) => Boolean(b?.pressed)),
-          webPad.axes
-        );
-        return;
-      }
-
-      if (nativePad && nativePad.connected) {
-        const hasHeldInput =
-          (nativePad.buttons && nativePad.buttons.some(Boolean)) ||
-          (nativePad.axes && nativePad.axes.some((a) => Math.abs(a) > 0.16));
-        if (hasHeldInput) {
-          processGamepadFrame(
-            nativePad.id || "Steam Deck Controller",
-            nativePad.buttons || [],
-            nativePad.axes || [0, 0, 0, 0]
-          );
-        }
-        return;
-      }
-
-      if (!isLinuxDesktop() && padStateRef.current.connectedGamepadName !== null) {
-        setConnectedGamepadName(null);
-      }
-      prevPadButtonsRef.current = [];
-      activeStickAxesRef.current = { lx: 0, ly: 0, rx: 0, ry: 0 };
-    }, 45);
+    syncPollingState();
 
     return () => {
-      window.clearInterval(interval);
+      syncGamepadPollingRef.current = null;
+      if (pollIntervalId !== null) {
+        window.clearInterval(pollIntervalId);
+      }
+      window.removeEventListener("gamepadconnected", handleGamepadConnected);
+      window.removeEventListener("gamepaddisconnected", handleGamepadDisconnected);
       window.removeEventListener("mousemove", onRealMouseMove);
       window.removeEventListener("touchstart", onRealTouchStart);
       if (stickRafIdRef.current !== null) {

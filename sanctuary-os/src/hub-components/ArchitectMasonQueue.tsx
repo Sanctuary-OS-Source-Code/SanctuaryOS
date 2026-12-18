@@ -412,7 +412,7 @@ export function MasonQueue({ modList = [], setStatus }: { modList?: any[], setSt
           <EmptyState icon={t("icon_account_balance", "account_balance")} title={t("no_pending_masons", "No Pending {Mason} Submissions")} className="col-span-full py-16" />
         ) : (
           <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
+            <div className="sa-card-grid">
               {filteredSubmissions.slice(0, visibleCount).map((mod: any) => (
                 <ArtifactCard key={mod.id} mod={mod} onClick={() => handleSelect(mod)} masonsList={masonsList} overrideActionLabel={t("btn_view", "View")} />
               ))}

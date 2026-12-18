@@ -798,10 +798,10 @@ export function WebProtocolsView({
           },
           {
             icon: t("icon_history", "history"),
-            title: t("sd_proto_d3_r7_title", "Time Capsule (World & Engine Lanes)"),
+            title: t("sd_proto_d3_r7_title", "Time Capsule (Zero-Copy Pointer Swaps)"),
             desc: t(
               "sd_proto_d3_r7_desc",
-              "Rayon CoW OS hardlink snapshots with explicit .delta_manifest.json lane isolation, storage-cap pruning, and strictly additive World-lane save restoration."
+              "Rayon delta-math & zero-copy OS hardlink pointer indexing for instant Engine Core version pointer swaps without redownloading patches, paired with strictly additive World-lane save restoration."
             ),
           },
           {
@@ -879,7 +879,7 @@ export function WebProtocolsView({
               "sd_proto_d4_r7_title",
               "DEFCON 1 Pre-Patch Shield & Bidirectional Nuclear Override"
             ),
-            desc: t("sd_proto_d4_r7_desc", "Monitors global_network_status to seal saves before breaking patches; 5-click System Preferences Nuclear Override toggles offline airgap mode bidirectionally without permanent lockouts."),
+            desc: t("sd_proto_d4_r7_desc", "Smart version-aware DEFCON shield skips already-indexed builds, lets launchers update normally, and prompts post-update pointer indexing; 5-click System Preferences Nuclear Override toggles offline airgap mode bidirectionally."),
           },
           {
             icon: t("icon_gavel", "gavel"),

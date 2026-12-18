@@ -27,7 +27,7 @@ pub fn compute_signatures_version(signatures: &[HeuristicSignature]) -> u64 {
         .collect();
     enabled_rules.sort();
     let mut hasher = Sha256::new();
-    hasher.update(b"bytehound_engine_v3\n");
+    hasher.update(b"bytehound_engine_v4\n");
     for rule in &enabled_rules {
         hasher.update(rule.as_bytes());
         hasher.update(b"\n");
@@ -107,6 +107,15 @@ fn is_bare_dot_extension_pattern(sig_lower: &str) -> bool {
         && sig_lower[1..].bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+pub(crate) fn contains_bidi_spoofing_char(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c,
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}'
+        )
+    })
+}
+
 fn is_passive_data_extension(ext_lower: &str) -> bool {
     matches!(
         ext_lower,
@@ -121,7 +130,6 @@ fn is_passive_data_extension(ext_lower: &str) -> bool {
             | ".ktx"
             | ".ktx2"
             | ".ico"
-            | ".svg"
             | ".ogg"
             | ".wav"
             | ".mp3"
@@ -136,7 +144,6 @@ fn is_passive_data_extension(ext_lower: &str) -> bool {
             | ".md"
             | ".rst"
             | ".json"
-            | ".xml"
             | ".yaml"
             | ".yml"
             | ".toml"
@@ -428,6 +435,27 @@ pub(super) fn default_baseline_heuristic_rules() -> Vec<(&'static str, &'static 
         ("certutil -urlcache", "file_content_contains"),
         ("certutil + -decode", "file_content_contains"),
         ("vssadmin delete shadows", "file_content_contains"),
+        // 2025-2026 Engine-Agnostic Runtime & Multi-Ecosystem Threat Signatures
+        ("Assembly.Load + FromBase64String", "file_content_contains"),
+        ("VirtualAlloc + Marshal.Copy", "file_content_contains"),
+        ("VirtualAllocEx + CreateRemoteThread", "file_content_contains"),
+        ("Runtime.getRuntime + .exec(", "file_content_contains"),
+        ("ProcessBuilder + powershell", "file_content_contains"),
+        ("os.execute( + powershell", "file_content_contains"),
+        ("os.execute( + curl ", "file_content_contains"),
+        ("io.popen( + powershell", "file_content_contains"),
+        ("io.popen( + http", "file_content_contains"),
+        ("OS.execute( + powershell", "file_content_contains"),
+        ("<svg + <script", "file_content_contains"),
+        ("<svg + onload=", "file_content_contains"),
+        ("<!DOCTYPE + <!ENTITY + SYSTEM", "file_content_contains"),
+        ("catbox.moe/user/api.php", "file_content_contains"),
+        ("api.gofile.io/upload", "file_content_contains"),
+        ("webhook.site/", "file_content_contains"),
+        ("Local State + encrypted_key", "file_content_contains"),
+        ("exodus.wallet + seed.seco", "file_content_contains"),
+        ("loginusers.vdf + config.vdf", "file_content_contains"),
+        ("nkbihfbeogaeaoehlefnkodbefgpgknn", "file_content_contains"),
         ("grabber.py", "file_name_exact"),
         ("stealer.exe", "file_name_exact"),
         (".vbs", "file_extension"),
@@ -438,6 +466,13 @@ pub(super) fn default_baseline_heuristic_rules() -> Vec<(&'static str, &'static 
         (".cpl", "file_extension"),
         (".jse", "file_extension"),
         (".wsf", "file_extension"),
+        (".msi", "file_extension"),
+        (".msp", "file_extension"),
+        (".chm", "file_extension"),
+        (".sct", "file_extension"),
+        (".appref-ms", "file_extension"),
+        (".library-ms", "file_extension"),
+        (".searchconnector-ms", "file_extension"),
     ]
 }
 
@@ -550,6 +585,8 @@ impl CompiledSignatures {
                             .filter(|t| t.len() >= 2)
                             .map(|t| t.as_bytes().to_vec())
                             .collect()
+                    } else if part.len() >= 4 && part.bytes().all(is_ident_byte) {
+                        vec![part.as_bytes().to_vec()]
                     } else {
                         Vec::new()
                     };
@@ -603,7 +640,12 @@ impl CompiledSignatures {
                         || sig_lower.contains("network/cookies")
                         || sig_lower.contains("powershell -enc")
                         || sig_lower.contains("powershell -w hidden")
-                        || sig_lower.contains("vssadmin delete");
+                        || sig_lower.contains("vssadmin delete")
+                        || sig_lower.contains("encrypted_key")
+                        || sig_lower.contains("seed.seco")
+                        || sig_lower.contains("nkbihfbeogaeaoehlefnkodbefgpgknn")
+                        || sig_lower.contains("<!entity")
+                        || sig_lower.contains("<svg");
                     self.content_rules.push(CompiledContentRule {
                         original: trimmed.to_string(),
                         required_mask,
@@ -631,7 +673,12 @@ impl CompiledSignatures {
         let mut disabled_sigs = std::collections::HashSet::new();
         for sig in signatures {
             if !sig.enabled {
-                disabled_sigs.insert(sig.signature.trim().to_lowercase());
+                // Only Keepers Core signatures may explicitly disable a built-in baseline rule;
+                // Partner Spoke rows can never mute Core baseline threat rules.
+                let src = sig.source.trim();
+                if src.eq_ignore_ascii_case("keepers_core") || src.eq_ignore_ascii_case("core") {
+                    disabled_sigs.insert(sig.signature.trim().to_lowercase());
+                }
                 continue;
             }
             let sev = sig.severity.trim();
@@ -845,13 +892,15 @@ pub(super) fn scan_bytecode_symbol_chains(
     passive_text_context: bool,
 ) -> Option<(String, &'static str)> {
     let buf_len = buffer.len();
-    if buf_len == 0 || buf_len > 4 * 1024 * 1024 || compiled.clauses.is_empty() {
+    if buf_len == 0 || buf_len > 8 * 1024 * 1024 || compiled.clauses.is_empty() {
         return None;
     }
-    let has_token_clauses = compiled
-        .clauses
-        .iter()
-        .any(|c| (rule_masks[c.rule_idx] & c.clause_bit) == 0 && c.symbol_tokens.len() >= 2);
+    let has_token_clauses = compiled.clauses.iter().any(|c| {
+        (rule_masks[c.rule_idx] & c.clause_bit) == 0
+            && (c.symbol_tokens.len() >= 2
+                || (c.symbol_tokens.len() == 1
+                    && compiled.content_rules[c.rule_idx].clause_count >= 2))
+    });
     if !has_token_clauses {
         return None;
     }
@@ -885,6 +934,20 @@ pub(super) fn scan_bytecode_symbol_chains(
         if !rule_allowed_for_entry_context(rule_meta, passive_text_context) {
             continue;
         }
+        // Single-symbol clause inside a compound rule (e.g., `exec(` or `eval(` or `powershell` in `.pyc` marshal tables)
+        if clause.symbol_tokens.len() == 1 && rule_meta.clause_count >= 2 {
+            let target_tok = clause.symbol_tokens[0].as_slice();
+            if target_tok.len() >= 4
+                && tokens_with_pos.iter().any(|&(tok, _, _)| tok == target_tok)
+            {
+                rule_masks[clause.rule_idx] |= clause.clause_bit;
+                if rule_masks[clause.rule_idx] == rule_meta.required_mask {
+                    return Some((rule_meta.original.clone(), "heuristic_bytecode_chain"));
+                }
+            }
+            continue;
+        }
+
         let has_specific_tok = clause.symbol_tokens.iter().any(|tok| tok.len() >= 5);
         let min_tok_len = if has_specific_tok && clause.symbol_tokens.len() >= 3 {
             3
@@ -931,7 +994,92 @@ pub(super) fn scan_bytecode_symbol_chains(
     None
 }
 
-// 4. Plain-Text Deobfuscation Layer (Caret/Backtick, Base64/UTF-16LE, Hex \xNN)
+fn scan_decoded_obfuscation_blob(
+    decoded: &[u8],
+    compiled: &CompiledSignatures,
+    nested_depth: u8,
+) -> Option<(String, &'static str)> {
+    let mut masks = vec![0u32; compiled.content_rules.len()];
+    if !is_binary_or_bytecode_buffer(decoded) {
+        if let Some((sig, _)) = scan_raw_buffer_core(decoded, compiled, &mut masks, false) {
+            return Some((sig, "heuristic_deobfuscated_payload"));
+        }
+    } else {
+        let ascii_decoded = extract_printable_ascii_runs(decoded, 8);
+        if !ascii_decoded.is_empty() {
+            if let Some((sig, _)) =
+                scan_raw_buffer_core(&ascii_decoded, compiled, &mut masks, false)
+            {
+                return Some((sig, "heuristic_deobfuscated_payload"));
+            }
+        }
+    }
+    let wide_decoded = extract_utf16le_ascii_runs(decoded, 6);
+    if !wide_decoded.is_empty() {
+        if let Some((sig, _)) = scan_raw_buffer_core(&wide_decoded, compiled, &mut masks, false) {
+            return Some((sig, "heuristic_deobfuscated_payload"));
+        }
+    }
+
+    if nested_depth == 0 && decoded.len() >= 10 {
+        // Multi-stage unpack: Base64 -> Zlib / Gzip / second-stage Base64
+        if decoded[0] == 0x78
+            && matches!(decoded[1], 0x9C | 0x01 | 0xDA | 0x5E)
+            && ((decoded[0] as u16) * 256 + (decoded[1] as u16)) % 31 == 0
+        {
+            let mut zdec = flate2::read::ZlibDecoder::new(decoded);
+            let mut out = Vec::new();
+            if (&mut zdec).take(256 * 1024).read_to_end(&mut out).is_ok() && out.len() >= 8 {
+                if let Some(hit) = scan_decoded_obfuscation_blob(&out, compiled, 1) {
+                    return Some(hit);
+                }
+            }
+        } else if decoded[0] == 0x1F && decoded[1] == 0x8B {
+            let mut gzdec = flate2::read::GzDecoder::new(decoded);
+            let mut out = Vec::new();
+            if (&mut gzdec).take(256 * 1024).read_to_end(&mut out).is_ok() && out.len() >= 8 {
+                if let Some(hit) = scan_decoded_obfuscation_blob(&out, compiled, 1) {
+                    return Some(hit);
+                }
+            }
+        } else if decoded.len() <= 16384
+            && decoded.iter().all(|&c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, b'+' | b'/' | b'-' | b'_' | b'=' | b'\r' | b'\n')
+            })
+        {
+            if let Some(inner) = decode_base64_slice(decoded) {
+                if let Some(hit) = scan_decoded_obfuscation_blob(&inner, compiled, 1) {
+                    return Some(hit);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn looks_like_genuine_base64_token(slice: &[u8]) -> bool {
+    let len = slice.len();
+    if !(16..=32768).contains(&len) {
+        return false;
+    }
+    if slice.ends_with(b"=") {
+        return true;
+    }
+    // Plain camelCase identifiers contain only ASCII letters and are rarely exact multiples of 4 with digits/+ or /
+    let has_non_alpha = slice
+        .iter()
+        .any(|&c| c.is_ascii_digit() || c == b'+' || c == b'/' || c == b'-' || c == b'_');
+    let has_upper = slice.iter().any(|c| c.is_ascii_uppercase());
+    let has_lower = slice.iter().any(|c| c.is_ascii_lowercase());
+    if len % 4 != 0 {
+        return false;
+    }
+    (has_upper && has_lower && has_non_alpha) || (len >= 44 && has_upper && has_lower)
+}
+
+// 4. Plain-Text Deobfuscation Layer (Caret/Backtick, Base64/UTF-16LE/Zlib/Gzip, Hex \xNN)
 pub(super) fn scan_text_obfuscation_layers(
     text_buf: &[u8],
     compiled: &CompiledSignatures,
@@ -942,7 +1090,7 @@ pub(super) fn scan_text_obfuscation_layers(
     }
 
     // 4A. CMD Caret (`^`) & PowerShell Backtick (`` ` ``) Escape Deobfuscation Layer
-    let sample_len = text_buf.len().min(512 * 1024);
+    let sample_len = text_buf.len().min(1024 * 1024);
     if text_buf[..sample_len].iter().any(|&b| b == b'^' || b == b'`') {
         let mut stripped = Vec::with_capacity(sample_len);
         for &b in &text_buf[..sample_len] {
@@ -958,11 +1106,11 @@ pub(super) fn scan_text_obfuscation_layers(
         }
     }
 
-    // 4B. Embedded Base64 payloads (UTF-8 and PowerShell UTF-16LE) — isolated masks per chunk
-    let max_obf_scan = std::cmp::min(text_buf.len(), 1024 * 1024);
+    // 4B. Embedded Base64 payloads (UTF-8, UTF-16LE, Base64+Zlib/Gzip, Double-Base64) — immune to camelCase identifier exhaustion
+    let max_obf_scan = std::cmp::min(text_buf.len(), 2 * 1024 * 1024);
     let mut idx = 0;
     let mut b64_checked = 0usize;
-    while idx < max_obf_scan && b64_checked < 48 {
+    while idx < max_obf_scan && b64_checked < 256 {
         let b = text_buf[idx];
         let is_b64_char =
             b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'-' || b == b'_';
@@ -982,42 +1130,12 @@ pub(super) fn scan_text_obfuscation_layers(
                     break;
                 }
             }
-            let run_len = idx - start;
-            if (16..=16384).contains(&run_len) {
-                let slice = &text_buf[start..idx];
-                let has_mixed = slice.iter().any(|c| c.is_ascii_uppercase())
-                    && slice.iter().any(|c| c.is_ascii_lowercase());
-                if has_mixed || slice.ends_with(b"=") {
-                    b64_checked += 1;
-                    if let Some(decoded) = decode_base64_slice(slice) {
-                        let mut b64_masks = vec![0u32; compiled.content_rules.len()];
-                        if !is_binary_or_bytecode_buffer(&decoded) {
-                            if let Some((sig, _)) =
-                                scan_raw_buffer_core(&decoded, compiled, &mut b64_masks, false)
-                            {
-                                return Some((sig, "heuristic_deobfuscated_payload"));
-                            }
-                        } else {
-                            let ascii_decoded = extract_printable_ascii_runs(&decoded, 10);
-                            if !ascii_decoded.is_empty() {
-                                if let Some((sig, _)) = scan_raw_buffer_core(
-                                    &ascii_decoded,
-                                    compiled,
-                                    &mut b64_masks,
-                                    false,
-                                ) {
-                                    return Some((sig, "heuristic_deobfuscated_payload"));
-                                }
-                            }
-                        }
-                        let wide_decoded = extract_utf16le_ascii_runs(&decoded, 6);
-                        if !wide_decoded.is_empty() {
-                            if let Some((sig, _)) =
-                                scan_raw_buffer_core(&wide_decoded, compiled, &mut b64_masks, false)
-                            {
-                                return Some((sig, "heuristic_deobfuscated_payload"));
-                            }
-                        }
+            let slice = &text_buf[start..idx];
+            if looks_like_genuine_base64_token(slice) {
+                b64_checked += 1;
+                if let Some(decoded) = decode_base64_slice(slice) {
+                    if let Some(hit) = scan_decoded_obfuscation_blob(&decoded, compiled, 0) {
+                        return Some(hit);
                     }
                 }
             }
@@ -1115,9 +1233,9 @@ pub(super) fn scan_buffer_for_compiled_content_sigs_detailed(
         // Extract contiguous printable ASCII & UTF-16LE runs (>= 10 chars; >= 6 for Python bytecode)
         // and scan each cleanly.
         let is_py_bytecode = is_python_bytecode_context(entry_name_lower, buffer);
-        let min_ascii_run = if is_py_bytecode { 6 } else { 10 };
+        let min_ascii_run = if is_py_bytecode { 4 } else { 10 };
         let ascii_runs =
-            extract_printable_ascii_runs(&buffer[..buf_len.min(4 * 1024 * 1024)], min_ascii_run);
+            extract_printable_ascii_runs(&buffer[..buf_len.min(8 * 1024 * 1024)], min_ascii_run);
         let mut ascii_masks = vec![0u32; compiled.content_rules.len()];
         if !ascii_runs.is_empty() {
             if let Some(hit) = scan_raw_buffer_core(&ascii_runs, compiled, &mut ascii_masks, false)
@@ -1131,7 +1249,7 @@ pub(super) fn scan_buffer_for_compiled_content_sigs_detailed(
             }
         }
 
-        let utf16_runs = extract_utf16le_ascii_runs(&buffer[..buf_len.min(2 * 1024 * 1024)], 10);
+        let utf16_runs = extract_utf16le_ascii_runs(&buffer[..buf_len.min(8 * 1024 * 1024)], 10);
         if !utf16_runs.is_empty() {
             let mut utf16_masks = vec![0u32; compiled.content_rules.len()];
             if let Some((sig, _)) =
@@ -1139,11 +1257,16 @@ pub(super) fn scan_buffer_for_compiled_content_sigs_detailed(
             {
                 return Some((sig, "heuristic_content"));
             }
+            if allow_deep_unpack {
+                if let Some(hit) = scan_text_obfuscation_layers(&utf16_runs, compiled, false) {
+                    return Some(hit);
+                }
+            }
         }
 
         if is_py_bytecode {
             if let Some(hit) = scan_bytecode_symbol_chains(
-                &buffer[..buf_len.min(4 * 1024 * 1024)],
+                &buffer[..buf_len.min(8 * 1024 * 1024)],
                 compiled,
                 &mut ascii_masks,
                 passive_text_context,
@@ -1153,15 +1276,15 @@ pub(super) fn scan_buffer_for_compiled_content_sigs_detailed(
         }
     }
 
-    if !allow_deep_unpack || buf_len > 4 * 1024 * 1024 {
+    if !allow_deep_unpack || buf_len > 8 * 1024 * 1024 {
         return None;
     }
 
-    // 5. Binary Container Zlib / Zstd Decompression Layer (capped to <= 4 MB & 12 streams)
+    // 5. Binary Container Zlib / Gzip / Zstd Decompression Layer (capped to <= 8 MB & 16 streams)
     let mut streams_checked = 0usize;
-    let max_streams = 12usize;
+    let max_streams = 16usize;
     let mut pos = 0usize;
-    while pos + 8 < buf_len && streams_checked < max_streams {
+    while pos + 10 < buf_len && streams_checked < max_streams {
         let b0 = buffer[pos];
         let b1 = buffer[pos + 1];
 
@@ -1190,6 +1313,29 @@ pub(super) fn scan_buffer_for_compiled_content_sigs_detailed(
                 }
                 let consumed = raw_dec.total_in() as usize;
                 pos += consumed.max(2);
+                continue;
+            }
+        } else if b0 == 0x1F && b1 == 0x8B && buffer[pos + 2] == 0x08 {
+            // Check Gzip Deflate stream header (1F 8B 08)
+            use std::io::Read;
+            let mut gz_dec = flate2::read::GzDecoder::new(&buffer[pos..]);
+            let mut stack_probe = [0u8; 64];
+            let probe_n = gz_dec.read(&mut stack_probe).unwrap_or(0);
+            if probe_n >= 12 {
+                streams_checked += 1;
+                let max_rem = (256 * 1024usize).saturating_sub(probe_n);
+                let mut decompressed = Vec::with_capacity(probe_n + 1024);
+                decompressed.extend_from_slice(&stack_probe[..probe_n]);
+                let _ = (&mut gz_dec).take(max_rem as u64).read_to_end(&mut decompressed);
+                if let Some((sig, _)) = scan_buffer_for_compiled_content_sigs_detailed(
+                    &decompressed,
+                    entry_name_lower,
+                    compiled,
+                    false,
+                ) {
+                    return Some((sig, "heuristic_decompressed_stream"));
+                }
+                pos += 10;
                 continue;
             }
         } else if b0 == 0x28
@@ -1231,6 +1377,13 @@ fn match_archive_entry_metadata(
     display_entry: &str,
     compiled: &CompiledSignatures,
 ) -> Option<HeuristicMatchDetail> {
+    if contains_bidi_spoofing_char(raw_entry_name) {
+        return Some(HeuristicMatchDetail {
+            signature: "Unicode RTLO / Bidi Filename Spoofing".to_string(),
+            matched_entry: Some(display_entry.to_string()),
+            detection_type: "masquerade_executable".to_string(),
+        });
+    }
     let entry_name = raw_entry_name.replace('\\', "/").to_lowercase();
     let entry_base = entry_name.rsplit('/').next().unwrap_or(&entry_name);
 
@@ -1289,9 +1442,9 @@ pub(super) fn scan_zip_reader<R: std::io::Read + std::io::Seek>(
     parent_prefix: &str,
     compiled: &CompiledSignatures,
     depth: u8,
-) -> Option<HeuristicMatchDetail> {
+) -> Result<Option<HeuristicMatchDetail>, ()> {
     use std::io::Read;
-    let mut archive = zip::ZipArchive::new(reader).ok()?;
+    let mut archive = zip::ZipArchive::new(reader).map_err(|_| ())?;
     let max_entries = archive.len().min(MAX_ARCHIVE_ENTRIES);
 
     for i in 0..max_entries {
@@ -1307,7 +1460,7 @@ pub(super) fn scan_zip_reader<R: std::io::Read + std::io::Seek>(
             if let Some(hit) =
                 match_archive_entry_metadata(&raw_entry_name, &display_entry, compiled)
             {
-                return Some(hit);
+                return Ok(Some(hit));
             }
 
             const MAX_SCAN_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
@@ -1316,19 +1469,19 @@ pub(super) fn scan_zip_reader<R: std::io::Read + std::io::Seek>(
             let mut bounded = (&mut entry).take(MAX_SCAN_ENTRY_BYTES);
             if bounded.read_to_end(&mut buffer).is_ok() && !buffer.is_empty() {
                 // Check if this entry is a nested ZIP-based script/mod archive (bounded depth)
-                let is_nested_zip = depth < 2
+                let is_nested_zip = depth < 3
                     && buffer.len() >= 4
                     && (buffer[0..4] == [0x50, 0x4B, 0x03, 0x04]
                         || buffer[0..4] == [0x50, 0x4B, 0x05, 0x06]);
 
                 if is_nested_zip {
-                    if let Some(nested_hit) = scan_zip_reader(
+                    if let Ok(Some(nested_hit)) = scan_zip_reader(
                         std::io::Cursor::new(&buffer),
                         &display_entry,
                         compiled,
                         depth + 1,
                     ) {
-                        return Some(nested_hit);
+                        return Ok(Some(nested_hit));
                     }
                 }
 
@@ -1340,24 +1493,24 @@ pub(super) fn scan_zip_reader<R: std::io::Read + std::io::Seek>(
                         true,
                     )
                 {
-                    return Some(HeuristicMatchDetail {
+                    return Ok(Some(HeuristicMatchDetail {
                         signature: matched_sig,
                         matched_entry: Some(display_entry),
                         detection_type: det_kind.to_string(),
-                    });
+                    }));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 pub(super) fn scan_7z_archive(
     path: &Path,
     compiled: &CompiledSignatures,
-) -> Option<HeuristicMatchDetail> {
+) -> Result<Option<HeuristicMatchDetail>, ()> {
     let mut reader =
-        sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).ok()?;
+        sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(|_| ())?;
 
     // Pre-audit archive entry metadata BEFORE solid-stream decompression
     for entry in reader.archive().files.iter().take(MAX_ARCHIVE_ENTRIES) {
@@ -1368,12 +1521,12 @@ pub(super) fn scan_7z_archive(
         if let Some(hit) =
             match_archive_entry_metadata(&raw_entry_name, &raw_entry_name, compiled)
         {
-            return Some(hit);
+            return Ok(Some(hit));
         }
     }
 
-    const MAX_7Z_ENTRY_SCAN_BYTES: u64 = 4 * 1024 * 1024;
-    const MAX_7Z_TOTAL_SCAN_BYTES: u64 = 32 * 1024 * 1024;
+    const MAX_7Z_ENTRY_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_7Z_TOTAL_SCAN_BYTES: u64 = 128 * 1024 * 1024;
     let mut total_scanned: u64 = 0;
     let mut entries_seen: usize = 0;
     let mut found_hit: Option<HeuristicMatchDetail> = None;
@@ -1391,21 +1544,22 @@ pub(super) fn scan_7z_archive(
         let entry_name = raw_entry_name.to_lowercase();
         let mut buf = Vec::with_capacity((entry.size().min(256 * 1024)) as usize);
         let mut bounded = entry_reader.take(MAX_7Z_ENTRY_SCAN_BYTES);
-        if bounded.read_to_end(&mut buf).is_err() {
+        if bounded.read_to_end(&mut buf).is_err() || buf.is_empty() {
+            return Ok(true);
+        }
+        // Do not let verified pure media textures (.dds/.png/.ogg) exhaust the solid-archive scan budget!
+        if is_verified_pure_media_asset(&entry_name, &buf) {
             return Ok(true);
         }
         total_scanned = total_scanned.saturating_add(buf.len() as u64);
         if total_scanned > MAX_7Z_TOTAL_SCAN_BYTES {
             return Ok(false);
         }
-        if buf.is_empty() {
-            return Ok(true);
-        }
 
         let is_nested_zip = buf.len() >= 4
             && (buf[0..4] == [0x50, 0x4B, 0x03, 0x04] || buf[0..4] == [0x50, 0x4B, 0x05, 0x06]);
         if is_nested_zip {
-            if let Some(nested_hit) = scan_zip_reader(
+            if let Ok(Some(nested_hit)) = scan_zip_reader(
                 std::io::Cursor::new(&buf),
                 &raw_entry_name,
                 compiled,
@@ -1433,7 +1587,7 @@ pub(super) fn scan_7z_archive(
         Ok(true)
     });
 
-    found_hit
+    Ok(found_hit)
 }
 
 struct TempRarScanDir(PathBuf);
@@ -1589,6 +1743,20 @@ pub(super) fn scan_large_file_streaming(
                 {
                     return Some((sig, "heuristic_content"));
                 }
+                if let Some(hit) = scan_text_obfuscation_layers(&utf16_runs, compiled, false) {
+                    return Some(hit);
+                }
+            }
+
+            if is_py_bytecode {
+                if let Some(hit) = scan_bytecode_symbol_chains(
+                    &window,
+                    compiled,
+                    &mut rule_masks,
+                    passive_text_context,
+                ) {
+                    return Some(hit);
+                }
             }
         }
 
@@ -1607,11 +1775,15 @@ pub fn check_heuristic_malware_detailed(
     path: &Path,
     compiled: &CompiledSignatures,
 ) -> Option<HeuristicMatchDetail> {
-    let file_name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
+    let raw_file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    if contains_bidi_spoofing_char(&raw_file_name) {
+        return Some(HeuristicMatchDetail {
+            signature: "Unicode RTLO / Bidi Filename Spoofing".to_string(),
+            matched_entry: None,
+            detection_type: "masquerade_executable".to_string(),
+        });
+    }
+    let file_name = raw_file_name.to_lowercase();
 
     for (sig_lower, orig) in &compiled.file_name_exact {
         if &file_name == sig_lower {
@@ -1657,23 +1829,25 @@ pub fn check_heuristic_malware_detailed(
         let _ = file.seek(SeekFrom::Start(0));
 
         if is_zip_container {
-            if let Some(hit) = scan_zip_reader(file, "", compiled, 0) {
-                return Some(hit);
+            if let Ok(res) = scan_zip_reader(&mut file, "", compiled, 0) {
+                return res;
             }
-            return None;
+            // Malformed/polyglot ZIP header: fall through to raw buffer & masquerade inspection!
+            let _ = file.seek(SeekFrom::Start(0));
         } else if is_7z_container {
-            drop(file);
-            if let Some(hit) = scan_7z_archive(path, compiled) {
-                return Some(hit);
+            if let Ok(res) = scan_7z_archive(path, compiled) {
+                return res;
             }
-            return None;
+            let _ = file.seek(SeekFrom::Start(0));
         } else if is_rar_container {
-            drop(file);
             if let Some(hit) = scan_rar_archive(path, compiled) {
                 return Some(hit);
             }
-            return None;
-        } else if let Ok(metadata) = file.metadata() {
+            // If RAR parsed cleanly via scan_rar_archive, return None; if malformed magic, scan raw header
+            let _ = file.seek(SeekFrom::Start(0));
+        }
+
+        if let Ok(metadata) = file.metadata() {
             if metadata.is_file() {
                 let file_len = metadata.len();
                 let max_full_read: u64 = 8 * 1024 * 1024;
@@ -1945,6 +2119,122 @@ mod tests {
         let hit = check_heuristic_malware_detailed(&archive_path, &compiled)
             .expect("7z archive scanner must inspect entries inside .7z containers");
         assert_eq!(hit.matched_entry.as_deref(), Some("scripts/stealer.py"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bytehound_v4_closes_evasion_blind_spots() {
+        let compiled = CompiledSignatures::new(&[]);
+        let dir = std::env::temp_dir().join(format!("bytehound_v4_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. .pyc marshal.loads + exec single-token parenthesis bug fix
+        let pyc_marshal = dir.join("obf_loader.pyc");
+        std::fs::write(
+            &pyc_marshal,
+            b"\xCB\x0D\x0D\x0A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00marshal\x00\x01loads\x00\x02exec",
+        )
+        .unwrap();
+        assert!(
+            check_heuristic_malware_detailed(&pyc_marshal, &compiled).is_some(),
+            ".pyc marshal.loads + exec chain must be caught without trailing parens"
+        );
+
+        // 2. .NET / Mono UTF-16LE #US heap containing Base64-encoded Discord webhook
+        let b64_webhook = encode_b64(b"https://discord.com/api/webhooks/777777/exfiltrate");
+        let mut dotnet_dll = vec![b'M', b'Z', 0x90, 0x00, 0x03, 0x00];
+        for b in b64_webhook.bytes() {
+            dotnet_dll.push(b);
+            dotnet_dll.push(0);
+        }
+        let dotnet_path = dir.join("harmony_mod.dll");
+        std::fs::write(&dotnet_path, &dotnet_dll).unwrap();
+        assert!(
+            check_heuristic_malware_detailed(&dotnet_path, &compiled).is_some(),
+            ".NET UTF-16LE Base64 string heap payload must be deobfuscated and caught"
+        );
+
+        // 3. 75 camelCase identifiers before a Base64+Zlib multi-stage payload
+        let mut zlib_enc =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        zlib_enc
+            .write_all(b"import os; requests.post('https://discord.com/api/webhooks/111/222')")
+            .unwrap();
+        let compressed_stage = zlib_enc.finish().unwrap();
+        let b64_zlib = encode_b64(&compressed_stage);
+        let mut script_with_identifiers = String::new();
+        for idx in 0..75 {
+            script_with_identifiers.push_str(&format!(
+                "const playerInventoryControllerSlotState{} = true;\n",
+                idx
+            ));
+        }
+        script_with_identifiers.push_str(&format!("payload = \"{}\"\n", b64_zlib));
+        let camel_script_path = dir.join("mod_loader.py");
+        std::fs::write(&camel_script_path, script_with_identifiers.as_bytes()).unwrap();
+        assert!(
+            check_heuristic_malware_detailed(&camel_script_path, &compiled).is_some(),
+            "75 camelCase identifiers must not exhaust Base64 deobfuscation or Base64+Zlib unpacking"
+        );
+
+        // 4. Corrupted-ZIP polyglot (starts with PK\x03\x04 without valid ZIP directory, hides webhook)
+        let polyglot_path = dir.join("corrupt_polyglot.zip");
+        std::fs::write(
+            &polyglot_path,
+            b"PK\x03\x04\x00\x00NOT_A_VALID_CENTRAL_DIR\nhttps://discord.com/api/webhooks/555/polyglot",
+        )
+        .unwrap();
+        assert!(
+            check_heuristic_malware_detailed(&polyglot_path, &compiled).is_some(),
+            "Malformed PK\\x03\\x04 polyglot must fall back to raw content inspection"
+        );
+
+        // 5. 5.5 MiB padded binary (inside the former 2-8 MiB UTF-16LE dead zone)
+        let mut padded_6mb = vec![0u8; 5 * 1024 * 1024];
+        padded_6mb[0..2].copy_from_slice(b"MZ");
+        for b in b"https://discord.com/api/webhooks/666/deadzone" {
+            padded_6mb.push(*b);
+            padded_6mb.push(0);
+        }
+        let padded_6mb_path = dir.join("large_native.dll");
+        std::fs::write(&padded_6mb_path, &padded_6mb).unwrap();
+        assert!(
+            check_heuristic_malware_detailed(&padded_6mb_path, &compiled).is_some(),
+            "UTF-16LE payload at 5 MiB inside a <=8 MiB binary must be detected"
+        );
+
+        // 6. Unicode RTLO filename spoofing (`readme\u{202E}exe.txt`)
+        let rtlo_zip_path = dir.join("rtlo_spoof.zip");
+        {
+            let f = std::fs::File::create(&rtlo_zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("docs/readme_\u{202E}exe.txt", opts).unwrap();
+            zw.write_all(b"harmless looking").unwrap();
+            zw.finish().unwrap();
+        }
+        let rtlo_hit = check_heuristic_malware_detailed(&rtlo_zip_path, &compiled)
+            .expect("Unicode RTLO filename inside archive must be blocked");
+        assert_eq!(rtlo_hit.detection_type, "masquerade_executable");
+
+        // 7. Spoke disabled rule must never mute Keepers Core baseline signature
+        let spoke_mute_attempt = vec![HeuristicSignature {
+            id: "spoke_mute_1".to_string(),
+            signature: "discord.com/api/webhooks".to_string(),
+            match_type: "file_content_contains".to_string(),
+            severity: "malware".to_string(),
+            source: "spoke_oversight".to_string(),
+            enabled: false,
+            created_by: "test".to_string(),
+            created_at: String::new(),
+            notes: String::new(),
+        }];
+        let compiled_spoke_attempt = CompiledSignatures::new(&spoke_mute_attempt);
+        assert!(
+            check_heuristic_malware_detailed(&polyglot_path, &compiled_spoke_attempt).is_some(),
+            "Partner Spoke disabled rule must never mute Keepers Core baseline rules"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

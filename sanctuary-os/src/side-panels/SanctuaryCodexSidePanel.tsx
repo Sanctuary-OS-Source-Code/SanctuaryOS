@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import {
+  ActionPill,
+  DashboardStatTile,
   EmptyState,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
+  SidePanelFilterBar,
   SidePanelHeroCard,
   UniversalGroup,
   VAULT_CHIP_CLASS,
@@ -46,8 +49,18 @@ import {
 } from "./SchemaLexiconGuideSidePanel";
 import { StaticPollingGuideSidePanel } from "./StaticPollingGuideSidePanel";
 import { WorkbenchTemplateGuide } from "../workbench/WorkbenchTemplateGuide";
+import rawDmcaSop from "../../../Docs/dmca_and_ownership_dispute_sop.md?raw";
+import rawAppealsSop from "../../../Docs/moderation_appeals_and_remediation_sop.md?raw";
+import rawMasonGovernanceSop from "../../../Docs/verified_mason_and_spoke_governance_sop.md?raw";
+import rawSpokeMigrationSop from "../../../Docs/spoke_schema_migration_and_trademark_policy.md?raw";
 
-export type SanctuaryCodexDomain = "guides" | "protocols" | "legal";
+export type SanctuaryCodexDomain =
+  | "guides"
+  | "studios"
+  | "protocols"
+  | "legal"
+  | "sops"
+  | "all";
 
 export type SanctuaryCodexGuideDoc =
   | "citizen_guide"
@@ -59,6 +72,12 @@ export type SanctuaryCodexGuideDoc =
   | "forking"
   | "protocols";
 
+export type SanctuaryCodexSopDoc =
+  | "sop_dmca"
+  | "sop_appeals"
+  | "sop_mason_governance"
+  | "sop_spoke_migration";
+
 export type SanctuaryCodexDocId =
   | "citizen_guide"
   | "forking"
@@ -67,11 +86,12 @@ export type SanctuaryCodexDocId =
   | "static_polling"
   | "workbench"
   | "protocols"
-  | LegalDocCategory;
+  | LegalDocCategory
+  | SanctuaryCodexSopDoc;
 
 export interface OpenSanctuaryCodexOptions {
   domain?: SanctuaryCodexDomain;
-  doc?: SanctuaryCodexGuideDoc | LegalDocCategory | string;
+  doc?: SanctuaryCodexGuideDoc | LegalDocCategory | SanctuaryCodexSopDoc | string;
   studioMode?: StudioGuideMode;
   forkTab?: ForkTabId;
   direct?: boolean;
@@ -100,6 +120,28 @@ const LEGAL_DOC_MAP: Record<string, LegalDocCategory> = {
   partners_agreement: "PartnersAgreement",
 };
 
+const SOP_BUNDLED_MAP: Record<
+  SanctuaryCodexSopDoc,
+  { fallbackTitle: string; content: string }
+> = {
+  sop_dmca: {
+    fallbackTitle: "DMCA, TAKE IT DOWN & REPORT Act SOP",
+    content: rawDmcaSop,
+  },
+  sop_appeals: {
+    fallbackTitle: "Moderation Appeals & Remediation SOP",
+    content: rawAppealsSop,
+  },
+  sop_mason_governance: {
+    fallbackTitle: "Verified Mason & Spoke Governance SOP",
+    content: rawMasonGovernanceSop,
+  },
+  sop_spoke_migration: {
+    fallbackTitle: "Spoke Schema Migration & Trademark Policy",
+    content: rawSpokeMigrationSop,
+  },
+};
+
 function resolveCodexDocId(
   options: OpenSanctuaryCodexOptions
 ): SanctuaryCodexDocId | null {
@@ -125,6 +167,15 @@ function resolveCodexDocId(
     return rawDoc;
   }
 
+  if (
+    lowerDoc === "sop_dmca" ||
+    lowerDoc === "sop_appeals" ||
+    lowerDoc === "sop_mason_governance" ||
+    lowerDoc === "sop_spoke_migration"
+  ) {
+    return lowerDoc as SanctuaryCodexSopDoc;
+  }
+
   if (lowerDoc === "protocols") return "protocols";
   if (lowerDoc === "citizen_guide") return "citizen_guide";
   if (lowerDoc === "forking") return "forking";
@@ -143,7 +194,9 @@ function resolveCodexDocId(
   return null;
 }
 
-function isLegalDocId(docId: SanctuaryCodexDocId | null): docId is LegalDocCategory {
+function isLegalDocId(
+  docId: SanctuaryCodexDocId | null
+): docId is LegalDocCategory {
   return (
     docId === "EULA" ||
     docId === "Terms" ||
@@ -153,9 +206,22 @@ function isLegalDocId(docId: SanctuaryCodexDocId | null): docId is LegalDocCateg
   );
 }
 
+function isSopDocId(
+  docId: SanctuaryCodexDocId | null
+): docId is SanctuaryCodexSopDoc {
+  return (
+    docId === "sop_dmca" ||
+    docId === "sop_appeals" ||
+    docId === "sop_mason_governance" ||
+    docId === "sop_spoke_migration"
+  );
+}
+
+type CodexTabFilter = "walkthroughs" | "studios" | "legal" | "sops" | "all";
+
 interface CodexDirectoryEntry {
   id: SanctuaryCodexDocId;
-  group: "guides" | "legal";
+  group: Exclude<CodexTabFilter, "all">;
   icon: string;
   title: string;
   subtitle: string;
@@ -165,12 +231,20 @@ interface CodexDirectoryEntry {
   statusColor?: "accent" | "success" | "warning";
 }
 
+const COMPACT_DIRECTORY_GRID_STYLE = {
+  "--sa-card-banner-h": "82px",
+  "--sa-card-pad": "0.85rem",
+} as React.CSSProperties;
+
 export function SanctuaryCodexSidePanel() {
   const { t, td } = useLexicon();
   const pushStatus = useStore((s) => s.pushStatus);
   const { stableVersion } = useStableReleaseMeta();
 
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false);
+  const [directoryTab, setDirectoryTab] =
+    useState<CodexTabFilter>("walkthroughs");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedDoc, setSelectedDoc] = useState<SanctuaryCodexDocId | null>(
     null
   );
@@ -230,14 +304,26 @@ export function SanctuaryCodexSidePanel() {
           | OpenSanctuaryCodexOptions
           | undefined) || {};
       setViewMode("ui");
+      setSearchQuery("");
 
       if (detail.forkTab) {
         setForkTab(detail.forkTab);
       }
 
+      if (detail.domain === "legal") {
+        setDirectoryTab("legal");
+      } else if (detail.domain === "studios") {
+        setDirectoryTab("studios");
+      } else if (detail.domain === "sops") {
+        setDirectoryTab("sops");
+      } else if (detail.domain === "all") {
+        setDirectoryTab("all");
+      } else {
+        setDirectoryTab("walkthroughs");
+      }
+
       const resolvedDoc = resolveCodexDocId(detail);
       if (resolvedDoc) {
-        // Contextual `?` buttons or direct legal links open ONLY that 1 focused document panel
         if (detail.direct !== false) {
           setSelectedDoc(resolvedDoc);
           return;
@@ -247,7 +333,6 @@ export function SanctuaryCodexSidePanel() {
         return;
       }
 
-      // Opening `Guides & Legal` from any Hub / Settings header opens the clean 2-column card directory
       setSelectedDoc(null);
       setIsDirectoryOpen(true);
     };
@@ -343,7 +428,7 @@ export function SanctuaryCodexSidePanel() {
     () => [
       {
         id: "citizen_guide",
-        group: "guides",
+        group: "walkthroughs",
         icon: t("icon_explore", "explore"),
         title: t("codex_doc_citizen_guide", "{Citizen} Guide"),
         subtitle: t(
@@ -351,16 +436,33 @@ export function SanctuaryCodexSidePanel() {
           "OS Walkthrough • Core Modules • Clearance Tiers"
         ),
         description: t(
-          "codex_card_citizen_desc",
-          "Step-by-step interactive walkthrough of {Vault} management, Conflict Radar, {Lab} testing, {Blueprints}, and role clearances."
+          "codex_card_citizen_v2_desc",
+          "Interactive walkthrough of {Vault} symlinks, Deterministic Conflict Radar, CoW {Backups}, {Lab} airgaps, and {Blueprints}."
         ),
         chipLabel: t("codex_chip_walkthrough", "Walkthrough"),
         bannerLabel: t("codex_domain_guides", "Guides"),
         statusColor: "accent",
       },
       {
+        id: "protocols",
+        group: "walkthroughs",
+        icon: t("icon_policy", "policy"),
+        title: t("codex_domain_protocols", "Protocols"),
+        subtitle: t(
+          "codex_domain_protocols_over",
+          "Clearances & Safety Tiers"
+        ),
+        description: t(
+          "codex_card_protocols_v2_desc",
+          "6-tier FIDO2 clearance matrix, Compliance Tiers 0–8, Bytecode Hound v4 Tier 8 Malware Lockdown, and Zero-PII boundaries."
+        ),
+        chipLabel: t("codex_domain_protocols", "Protocols"),
+        bannerLabel: t("codex_domain_protocols_over", "Clearances & Safety Tiers"),
+        statusColor: "warning",
+      },
+      {
         id: "forking",
-        group: "guides",
+        group: "walkthroughs",
         icon: t("icon_call_split", "call_split"),
         title: t("codex_doc_forking_sql", "Forking & Spoke SQL"),
         subtitle: t(
@@ -368,8 +470,8 @@ export function SanctuaryCodexSidePanel() {
           "Spoke Provisioning • schema.sql • Standalone Airgap"
         ),
         description: t(
-          "codex_card_forking_desc",
-          "Provision a community-owned Partner Spoke database, copy turnkey schema.sql migrations, or run a standalone fork."
+          "codex_card_forking_v2_desc",
+          "5-stage Partner Spoke onboarding, 64-table schema.sql v15 live RLS validator, and zero-conflict sanctuary.fork.json forks."
         ),
         chipLabel: t("codex_chip_sql", "SQL & Setup"),
         bannerLabel: t("wf_tab_spoke_node", "Spoke Node"),
@@ -377,16 +479,16 @@ export function SanctuaryCodexSidePanel() {
       },
       {
         id: "schema_guide",
-        group: "guides",
+        group: "studios",
         icon: t("icon_data_object", "data_object"),
         title: t("schema_guide_title", "Master Schema Studio Guide"),
         subtitle: t(
-          "codex_card_schema_sub",
-          "Paths • Extensions • Install Routes • Load Order"
+          "codex_card_schema_v2_sub",
+          "5-Tab Studio • Paths • Routes • Creation Rules"
         ),
         description: t(
-          "codex_card_schema_desc",
-          "Field-by-field reference for configuring game executables, install routes, binary parsers, load-order compilers, and {Lab} airgaps."
+          "codex_card_schema_v2_desc",
+          "Field-by-field reference for paths, install routes, load-order compilers, {Lab} airgaps, CoW {Backups}, and Creation Rules."
         ),
         chipLabel: t("tab_schemas", "Master Schemas"),
         bannerLabel: t("schema_guide_btn", "Schema Guide"),
@@ -394,7 +496,7 @@ export function SanctuaryCodexSidePanel() {
       },
       {
         id: "lexicon_guide",
-        group: "guides",
+        group: "studios",
         icon: t("icon_translate", "translate"),
         title: t(
           "lexicon_guide_title",
@@ -405,8 +507,8 @@ export function SanctuaryCodexSidePanel() {
           "21 Core Glossary Tokens • Sparse Overrides • Icon Swaps"
         ),
         description: t(
-          "codex_card_lexicon_desc",
-          "Complete reference for Dynamic Glossary Tokens, sparse override dictionaries, batch find-and-replace, and themed Material icon overrides."
+          "codex_card_lexicon_v2_desc",
+          "Reference for the 10,000+-key baseline, 21 Dynamic Glossary Tokens, sparse override packs, auto-translate, and icon swaps."
         ),
         chipLabel: t("lexicon_guide_tab_tokens_val", "21 Tokens"),
         bannerLabel: t("lexicon_guide_btn", "{Lexicon} Guide"),
@@ -414,16 +516,16 @@ export function SanctuaryCodexSidePanel() {
       },
       {
         id: "static_polling",
-        group: "guides",
+        group: "studios",
         icon: t("icon_rocket_launch", "rocket_launch"),
         title: t("codex_doc_static_hosting", "{Mason} Static Hosting"),
         subtitle: t(
-          "codex_card_static_sub",
-          "GitHub & Cloudflare Edge Manifests • Zero-Lock-In"
+          "codex_card_static_v2_sub",
+          ".sanctuary.catalog.json • Ed25519 Lineage • Multi-Host"
         ),
         description: t(
-          "codex_card_static_desc",
-          "Host your own {Mod} release manifests on GitHub Pages, Cloudflare, or any static HTTPS endpoint with automatic SHA-256 polling."
+          "codex_card_static_v2_desc",
+          "Publish FIDO2-attested Ed25519 signed releases and .sanctuary.catalog.json feeds across GitHub, R2/S3, GitLab, Codeberg, or WebDAV."
         ),
         chipLabel: t("term_mason", "{Mason}"),
         bannerLabel: t("codex_doc_static_hosting", "{Mason} Static Hosting"),
@@ -431,37 +533,20 @@ export function SanctuaryCodexSidePanel() {
       },
       {
         id: "workbench",
-        group: "guides",
+        group: "studios",
         icon: t("icon_tune", "tune"),
-        title: t("codex_doc_workbench_templates", "Workbench Templates"),
+        title: t("codex_doc_workbench_kits", "Config Templates & Creation Kits"),
         subtitle: t(
-          "codex_card_workbench_sub",
-          "Declarative Config UI • Sliders, Toggles & Presets"
+          "codex_card_workbench_v2_sub",
+          "Workbench Sliders • Two-Tier Community Creation Kits"
         ),
         description: t(
-          "codex_card_workbench_desc",
-          "Build visual configuration templates so {Citizens} can tune INI, JSON, TOML, YAML, or CFG settings safely inside Workbench."
+          "codex_card_workbench_v2_desc",
+          "Author visual INI/JSON/TOML/YAML Config Templates for Workbench alongside guided Community Creation Kits for {Mason} Studio."
         ),
         chipLabel: t("codex_chip_reference", "Reference"),
         bannerLabel: t("codex_doc_workbench_templates", "Workbench Templates"),
         statusColor: "accent",
-      },
-      {
-        id: "protocols",
-        group: "guides",
-        icon: t("icon_policy", "policy"),
-        title: t("codex_domain_protocols", "Protocols"),
-        subtitle: t(
-          "codex_domain_protocols_over",
-          "Clearances & Safety Tiers"
-        ),
-        description: t(
-          "codex_card_protocols_desc",
-          "Inspect the 6-tier FIDO2 clearance hierarchy, cryptographic DNA verification tiers, malware quarantine rules, and governance boundaries."
-        ),
-        chipLabel: t("codex_domain_protocols", "Protocols"),
-        bannerLabel: t("codex_domain_protocols_over", "Clearances & Safety Tiers"),
-        statusColor: "warning",
       },
       {
         id: "EULA",
@@ -501,8 +586,8 @@ export function SanctuaryCodexSidePanel() {
           "Zero-Knowledge SSO • Local-First Telemetry"
         ),
         description: t(
-          "codex_card_privacy_desc",
-          "Details what minimal account metadata lives on Keepers Core, sealed statutory compliance encryption, and zero-tracking local operation."
+          "codex_card_privacy_v2_desc",
+          "Mandatory zk-* blinded aliases, client-wrapped keyrings, de-linked push, blind vouchers, and zero local file telemetry."
         ),
         chipLabel: `v${stableVersion}`,
         bannerLabel: t("codex_domain_legal", "Legal & Covenants"),
@@ -514,12 +599,12 @@ export function SanctuaryCodexSidePanel() {
         icon: t("icon_verified_user", "verified_user"),
         title: t("compliance_protocol_title", "Compliance Protocol"),
         subtitle: t(
-          "codex_card_compliance_sub",
-          "17 U.S.C. § 512 Safe Harbor • 48h Triage SLA"
+          "codex_card_compliance_v2_sub",
+          "Tiers 0–8 • 48h Statutory SLAs • Tier 8 Only Quarantine"
         ),
         description: t(
-          "codex_card_compliance_desc",
-          "Statutory DMCA takedown intake, {Mason} notification and § 512(g)(3) counter-notice restoration clock, and repeat-infringer policy."
+          "codex_card_compliance_v2_desc",
+          "Monotonic 9-tier matrix (T1–T4 FCL, T5 DMCA, T6 TAKE IT DOWN 48h, T7 REPORT Act 1-Yr Vault, T8 Malware Lockdown)."
         ),
         chipLabel: t("dmca_sla_48h_badge", "48h SLA"),
         bannerLabel: t("codex_domain_legal", "Legal & Covenants"),
@@ -542,18 +627,105 @@ export function SanctuaryCodexSidePanel() {
         bannerLabel: t("codex_domain_legal", "Legal & Covenants"),
         statusColor: "accent",
       },
+      {
+        id: "sop_dmca",
+        group: "sops",
+        icon: t("icon_balance", "balance"),
+        title: t(
+          "codex_sop_dmca_title",
+          "DMCA, TAKE IT DOWN & REPORT Act SOP"
+        ),
+        subtitle: "SOP-GOV-01 • § 512 / § 223a / § 2258A",
+        description: t(
+          "codex_sop_dmca_desc",
+          "Operational procedures for 48h takedowns, Hour-36 NCII watchdog, 12-business-day counter-notices, and offline-key PII sealing."
+        ),
+        chipLabel: "SOP-01",
+        bannerLabel: t("codex_tab_sops", "Governance SOPs"),
+        statusColor: "warning",
+      },
+      {
+        id: "sop_appeals",
+        group: "sops",
+        icon: t("icon_rate_review", "rate_review"),
+        title: t(
+          "codex_sop_appeals_title",
+          "Moderation Appeals & Remediation SOP"
+        ),
+        subtitle: "SOP-GOV-02 • Due Process & False-Positive Relief",
+        description: t(
+          "codex_sop_appeals_desc",
+          "SLAs and escalation ladder for FCL Tier 1–4 classifications, Bytecode Hound v4 false positives, and role/account appeals."
+        ),
+        chipLabel: "SOP-02",
+        bannerLabel: t("codex_tab_sops", "Governance SOPs"),
+        statusColor: "accent",
+      },
+      {
+        id: "sop_mason_governance",
+        group: "sops",
+        icon: t("icon_verified", "verified"),
+        title: t(
+          "codex_sop_mason_title",
+          "Verified {Mason} & Spoke Governance SOP"
+        ),
+        subtitle: "SOP-GOV-03 • Zero-PII Verification & Succession",
+        description: t(
+          "codex_sop_mason_desc",
+          "Zero-ID 18+ FIDO2 {Mason} & Spoke staff verification, 5-stage Partner Spoke readiness, and Wayfinder succession protocol."
+        ),
+        chipLabel: "SOP-03",
+        bannerLabel: t("codex_tab_sops", "Governance SOPs"),
+        statusColor: "success",
+      },
+      {
+        id: "sop_spoke_migration",
+        group: "sops",
+        icon: t("icon_database", "database"),
+        title: t(
+          "codex_sop_migration_title",
+          "Spoke Schema Migration & Trademark Policy"
+        ),
+        subtitle: "SOP-GOV-04 • Migrations v1–v15 & GPLv3 Forks",
+        description: t(
+          "codex_sop_migration_desc",
+          "Incremental Spoke SQL migration runbook (v1–v15), live 1-click self-repair, and open-source fork branding boundaries."
+        ),
+        chipLabel: "SOP-04",
+        bannerLabel: t("codex_tab_sops", "Governance SOPs"),
+        statusColor: "accent",
+      },
     ],
     [stableVersion, t]
   );
 
-  const guideCards = useMemo(
-    () => directoryEntries.filter((entry) => entry.group === "guides"),
-    [directoryEntries]
-  );
-  const legalCards = useMemo(
-    () => directoryEntries.filter((entry) => entry.group === "legal"),
-    [directoryEntries]
-  );
+  const tabCounts = useMemo(() => {
+    return {
+      walkthroughs: directoryEntries.filter((e) => e.group === "walkthroughs")
+        .length,
+      studios: directoryEntries.filter((e) => e.group === "studios").length,
+      legal: directoryEntries.filter((e) => e.group === "legal").length,
+      sops: directoryEntries.filter((e) => e.group === "sops").length,
+      all: directoryEntries.length,
+    };
+  }, [directoryEntries]);
+
+  const filteredDirectoryEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const base =
+      q || directoryTab === "all"
+        ? directoryEntries
+        : directoryEntries.filter((entry) => entry.group === directoryTab);
+
+    if (!q) return base;
+    return base.filter(
+      (entry) =>
+        entry.title.toLowerCase().includes(q) ||
+        entry.subtitle.toLowerCase().includes(q) ||
+        entry.description.toLowerCase().includes(q) ||
+        entry.chipLabel.toLowerCase().includes(q)
+    );
+  }, [directoryEntries, directoryTab, searchQuery]);
 
   const activeEntry = useMemo(
     () =>
@@ -574,8 +746,18 @@ export function SanctuaryCodexSidePanel() {
     };
   }, [legalMap, selectedDoc]);
 
+  const activeSopRecord = useMemo(() => {
+    if (!isSopDocId(selectedDoc)) return null;
+    const sop = SOP_BUNDLED_MAP[selectedDoc];
+    return {
+      title: activeEntry?.title || sop.fallbackTitle,
+      content: sop.content,
+    };
+  }, [activeEntry?.title, selectedDoc]);
+
   const supportsRawDocToggle =
     isLegalDocId(selectedDoc) ||
+    isSopDocId(selectedDoc) ||
     selectedDoc === "protocols" ||
     selectedDoc === "citizen_guide" ||
     selectedDoc === "forking";
@@ -591,6 +773,14 @@ export function SanctuaryCodexSidePanel() {
     );
   };
 
+  const renderGroupLabel = (group: CodexDirectoryEntry["group"]) => {
+    if (group === "legal") return t("codex_domain_legal", "Legal & Covenants");
+    if (group === "sops") return t("codex_tab_sops", "Governance SOPs");
+    if (group === "studios")
+      return t("codex_tab_studios", "Creator & Studios");
+    return t("codex_tab_walkthroughs", "Walkthroughs");
+  };
+
   const renderDirectoryCard = (entry: CodexDirectoryEntry) => {
     const chipColorClass =
       entry.statusColor === "warning"
@@ -603,6 +793,7 @@ export function SanctuaryCodexSidePanel() {
       <UniversalCard
         key={entry.id}
         layout="vertical-compact"
+        className="w-full h-full"
         icon={entry.icon}
         title={entry.title}
         subtitle={entry.subtitle}
@@ -623,20 +814,18 @@ export function SanctuaryCodexSidePanel() {
           </span>
         }
         description={
-          <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed m-0">
+          <p className="text-[10.5px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-snug m-0">
             {entry.description}
           </p>
         }
         footer={
           <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[10px] font-bold text-[var(--subtext)] opacity-70 truncate">
-              {entry.group === "legal"
-                ? t("codex_domain_legal", "Legal & Covenants")
-                : t("codex_domain_guides_over", "Walkthroughs & Reference")}
+            <span className="text-[9.5px] font-bold text-[var(--subtext)] opacity-70 truncate">
+              {renderGroupLabel(entry.group)}
             </span>
-            <span className="text-[10px] font-black text-[var(--text)] group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0">
+            <span className="text-[9.5px] font-black text-[var(--text)] group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0">
               <span>{t("open", "Open")}</span>
-              <span className="material-symbols-outlined !text-sm">
+              <span className="material-symbols-outlined !text-[13px]">
                 {t("icon_arrow_forward", "arrow_forward")}
               </span>
             </span>
@@ -646,9 +835,33 @@ export function SanctuaryCodexSidePanel() {
     );
   };
 
+  const activeGroupTitle = useMemo(() => {
+    if (searchQuery.trim()) {
+      return t("search", "Search");
+    }
+    if (directoryTab === "studios")
+      return t("codex_tab_studios", "Creator & Studios");
+    if (directoryTab === "legal")
+      return t("codex_domain_legal", "Legal & Covenants");
+    if (directoryTab === "sops")
+      return t("codex_tab_sops", "Governance SOPs");
+    if (directoryTab === "all") return t("all", "All");
+    return t("codex_domain_guides_over", "Walkthroughs & Reference");
+  }, [directoryTab, searchQuery, t]);
+
+  const activeGroupIcon = useMemo(() => {
+    if (searchQuery.trim()) return t("icon_search", "search");
+    if (directoryTab === "studios")
+      return t("icon_construction", "construction");
+    if (directoryTab === "legal") return t("icon_gavel", "gavel");
+    if (directoryTab === "sops") return t("icon_fact_check", "fact_check");
+    if (directoryTab === "all") return t("icon_apps", "apps");
+    return t("icon_menu_book", "menu_book");
+  }, [directoryTab, searchQuery, t]);
+
   return (
     <>
-      {/* PANEL 1: CLEAN 2-COLUMN CARD DIRECTORY (ZERO TABS, ZERO PILLS) */}
+      {/* PANEL 1: TABBED COMPACT 3-COLUMN DIRECTORY */}
       <SidePanel
         isOpen={isDirectoryOpen}
         onClose={() => {
@@ -662,29 +875,94 @@ export function SanctuaryCodexSidePanel() {
         )}
         icon={t("icon_menu_book", "menu_book")}
         iconColorClass="text-[var(--accent)]"
-        widthClass="w-[95vw] md:w-[860px] lg:w-[960px]"
+        widthClass="w-[95vw] md:w-[920px] lg:w-[1040px]"
         backdropZ="z-[72000]"
         panelZ="z-[72001]"
       >
-        <div className="flex flex-col gap-6 pb-10 w-full">
-          <UniversalGroup
-            title={t("codex_domain_guides_over", "Walkthroughs & Reference")}
-            icon={t("icon_menu_book", "menu_book")}
-            count={guideCards.length}
-          >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-              {guideCards.map(renderDirectoryCard)}
-            </div>
-          </UniversalGroup>
+        <div className="flex flex-col gap-4 pb-10 w-full">
+          <SidePanelFilterBar>
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_explore", "explore")}
+              label={t("codex_tab_walkthroughs", "Walkthroughs")}
+              number={tabCounts.walkthroughs}
+              isActive={directoryTab === "walkthroughs" && !searchQuery.trim()}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("walkthroughs");
+              }}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_construction", "construction")}
+              label={t("codex_tab_studios", "Creator & Studios")}
+              number={tabCounts.studios}
+              isActive={directoryTab === "studios" && !searchQuery.trim()}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("studios");
+              }}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_gavel", "gavel")}
+              label={t("codex_domain_legal", "Legal & Covenants")}
+              number={tabCounts.legal}
+              isActive={directoryTab === "legal" && !searchQuery.trim()}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("legal");
+              }}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_fact_check", "fact_check")}
+              label={t("codex_tab_sops", "Governance SOPs")}
+              number={tabCounts.sops}
+              isActive={directoryTab === "sops" && !searchQuery.trim()}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("sops");
+              }}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_apps", "apps")}
+              label={t("all", "All")}
+              number={tabCounts.all}
+              isActive={directoryTab === "all" || Boolean(searchQuery.trim())}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("all");
+              }}
+            />
+          </SidePanelFilterBar>
+
+          <ActionPill
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            searchPlaceholder={t("search", "Search")}
+          />
 
           <UniversalGroup
-            title={t("codex_domain_legal", "Legal & Covenants")}
-            icon={t("icon_gavel", "gavel")}
-            count={legalCards.length}
+            title={activeGroupTitle}
+            icon={activeGroupIcon}
+            count={filteredDirectoryEntries.length}
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-              {legalCards.map(renderDirectoryCard)}
-            </div>
+            {filteredDirectoryEntries.length === 0 ? (
+              <EmptyState
+                icon={t("icon_search_off", "search_off")}
+                title={t("codex_no_matching_docs", "No Matching Guides Found")}
+                minHeightClass="min-h-[180px]"
+              />
+            ) : (
+              <div
+                style={COMPACT_DIRECTORY_GRID_STYLE}
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 w-full"
+              >
+                {filteredDirectoryEntries.map(renderDirectoryCard)}
+              </div>
+            )}
           </UniversalGroup>
         </div>
       </SidePanel>
@@ -695,6 +973,7 @@ export function SanctuaryCodexSidePanel() {
         onClose={() => setSelectedDoc(null)}
         title={
           activeLegalRecord?.title ||
+          activeSopRecord?.title ||
           activeEntry?.title ||
           t("codex_panel_title", "Guides & Legal")
         }
@@ -707,7 +986,7 @@ export function SanctuaryCodexSidePanel() {
         }
         icon={activeEntry?.icon || t("icon_menu_book", "menu_book")}
         iconColorClass="text-[var(--accent)]"
-        widthClass="w-[95vw] md:w-[880px] lg:w-[980px]"
+        widthClass="w-[95vw] md:w-[920px] lg:w-[1040px]"
         backdropZ="z-[73000]"
         panelZ="z-[73001]"
         headerActions={
@@ -772,11 +1051,11 @@ export function SanctuaryCodexSidePanel() {
                 customGuideSchema={customGuideSchema}
               />
             ) : (
-              <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <MarkdownRenderer
-                  content={stripDirectiveBuilderComment(rawCitizenGuideMd)}
-                />
-              </div>
+              <StructuredReleaseNotesView
+                content={stripDirectiveBuilderComment(rawCitizenGuideMd)}
+                hideIntro={true}
+                tabbedSections={true}
+              />
             ))}
 
           {selectedDoc === "forking" &&
@@ -791,25 +1070,25 @@ export function SanctuaryCodexSidePanel() {
                 customForkSchema={customForkSchema}
               />
             ) : (
-              <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <MarkdownRenderer
-                  content={stripDirectiveBuilderComment(rawForkingMd)}
-                />
-              </div>
+              <StructuredReleaseNotesView
+                content={stripDirectiveBuilderComment(rawForkingMd)}
+                hideIntro={true}
+                tabbedSections={true}
+              />
             ))}
 
           {(selectedDoc === "schema_guide" ||
             selectedDoc === "lexicon_guide") && (
-              <SchemaLexiconGuideSidePanel
-                isOpen={true}
-                onClose={() => setSelectedDoc(null)}
-                initialMode={
-                  selectedDoc === "lexicon_guide" ? "lexicon" : "schema"
-                }
-                embedded={true}
-                hideModeSwitcher={true}
-              />
-            )}
+            <SchemaLexiconGuideSidePanel
+              isOpen={true}
+              onClose={() => setSelectedDoc(null)}
+              initialMode={
+                selectedDoc === "lexicon_guide" ? "lexicon" : "schema"
+              }
+              embedded={true}
+              hideModeSwitcher={true}
+            />
+          )}
 
           {selectedDoc === "static_polling" && (
             <StaticPollingGuideSidePanel
@@ -846,11 +1125,11 @@ export function SanctuaryCodexSidePanel() {
                 customProtoSchema={customProtoSchema}
               />
             ) : (
-              <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <MarkdownRenderer
-                  content={stripDirectiveBuilderComment(rawProtocolsMd)}
-                />
-              </div>
+              <StructuredReleaseNotesView
+                content={stripDirectiveBuilderComment(rawProtocolsMd)}
+                hideIntro={true}
+                tabbedSections={true}
+              />
             ))}
 
           {isLegalDocId(selectedDoc) && activeLegalRecord && (
@@ -880,12 +1159,43 @@ export function SanctuaryCodexSidePanel() {
                 <StructuredReleaseNotesView
                   content={activeLegalRecord.content || ""}
                   hideIntro={true}
+                  tabbedSections={true}
                 />
               ) : (
                 <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
                   <MarkdownRenderer
                     content={cleanPostBodyForViewer(
                       activeLegalRecord.content || ""
+                    )}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {isSopDocId(selectedDoc) && activeSopRecord && (
+            <>
+              <SidePanelHeroCard
+                icon={activeEntry?.icon || t("icon_fact_check", "fact_check")}
+                overline={`${activeEntry?.chipLabel || "SOP"} • ${t("codex_tab_sops", "Governance SOPs")}`}
+                title={activeSopRecord.title}
+                description={activeEntry?.description || ""}
+                variant="accent"
+              >
+                <LegalDocVersionInfoBlock content={activeSopRecord.content} />
+              </SidePanelHeroCard>
+
+              {viewMode === "ui" ? (
+                <StructuredReleaseNotesView
+                  content={activeSopRecord.content || ""}
+                  hideIntro={true}
+                  tabbedSections={true}
+                />
+              ) : (
+                <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                  <MarkdownRenderer
+                    content={cleanPostBodyForViewer(
+                      activeSopRecord.content || ""
                     )}
                   />
                 </div>

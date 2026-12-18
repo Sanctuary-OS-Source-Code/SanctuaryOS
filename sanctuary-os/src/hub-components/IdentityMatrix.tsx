@@ -2641,7 +2641,7 @@ export function IdentityMatrix({
           );
         });
         return (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
+          <div className="sa-card-grid pb-16">
             {filteredApps.length === 0 ? (
               <EmptyState
                 icon={t("icon_verified_user", "verified_user")}
@@ -2666,7 +2666,7 @@ export function IdentityMatrix({
         return matchesTab && matchesProfileFilters(p);
       });
       return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 pb-16">
+        <div className="sa-card-grid pb-16">
           {keepersFiltered.length === 0 ? (
             <EmptyState
               icon={t("ui_icon_person_off", "person_off")}

@@ -83,6 +83,13 @@ const SPOKE_BROADCAST_ROLES = new Set([
   "mason",
 ]);
 
+async function sha256HexUtf8(raw: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 function timingSafeEqualString(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
   const enc = new TextEncoder();
@@ -383,21 +390,24 @@ serve(async (req: Request) => {
     let batchDeliveries: Array<{ sub: any; payload: Record<string, any> }> | null = null;
     if (pushType === "user_notification_batch") {
       const items = Array.isArray(body.items) ? body.items.slice(0, 1000) : [];
-      const itemByUser = new Map<string, any>();
+      const itemByUserHash = new Map<string, any>();
+      const itemByUserId = new Map<string, any>();
       for (const rawItem of items) {
         const uid = String(rawItem?.user_id || "").trim();
-        if (uid && !itemByUser.has(uid)) {
-          itemByUser.set(uid, rawItem);
+        if (uid && !itemByUserId.has(uid)) {
+          itemByUserId.set(uid, rawItem);
+          const uHash = await sha256HexUtf8(`sanctuary_push_user_v1:${uid}`);
+          itemByUserHash.set(uHash, rawItem);
         }
       }
-      const userIds = Array.from(itemByUser.keys());
+      const userHashes = Array.from(itemByUserHash.keys());
       const fetchedSubs: any[] = [];
-      for (let i = 0; i < userIds.length; i += 200) {
-        const chunk = userIds.slice(i, i + 200);
+      for (let i = 0; i < userHashes.length; i += 200) {
+        const chunk = userHashes.slice(i, i + 200);
         const { data } = await supabase
           .from("pwa_push_subscriptions")
           .select("*")
-          .in("user_id", chunk);
+          .in("user_hash", chunk);
         if (Array.isArray(data)) {
           fetchedSubs.push(...data);
         }
@@ -405,7 +415,9 @@ serve(async (req: Request) => {
       urgency = "high";
       batchDeliveries = [];
       for (const sub of fetchedSubs) {
-        const item = itemByUser.get(String(sub?.user_id || ""));
+        const item =
+          itemByUserHash.get(String(sub?.user_hash || "")) ||
+          itemByUserId.get(String(sub?.user_id || ""));
         if (!item) continue;
         const category = mapNotifTypeToCategory(item.notif_type);
         if (!shouldSendForCategory(sub.prefs, category, targetSpoke || "global")) {
@@ -549,10 +561,11 @@ serve(async (req: Request) => {
       }
 
       const category = mapNotifTypeToCategory(body.notif_type);
+      const userHash = await sha256HexUtf8(`sanctuary_push_user_v1:${userId}`);
       const { data } = await supabase
         .from("pwa_push_subscriptions")
         .select("*")
-        .eq("user_id", userId);
+        .eq("user_hash", userHash);
 
       subscriptions = (data || []).filter((sub: any) =>
         shouldSendForCategory(sub.prefs, category, targetSpoke || "global")
@@ -570,6 +583,18 @@ serve(async (req: Request) => {
         },
       };
     } else if (pushType === "broadcast") {
+      const rawAudience = String(body.target_audience || "").trim().toLowerCase();
+      if (
+        rawAudience.includes("wayfinder") ||
+        rawAudience.includes("internal_pipeline") ||
+        rawAudience.includes("oversight") ||
+        rawAudience.includes("keeper")
+      ) {
+        return new Response(
+          JSON.stringify({ sent: 0, reason: "restricted_internal_audience_suppressed" }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
       const spokeId = targetSpoke || "global";
       const category = mapNotifTypeToCategory(body.broadcast_type);
       const pagedSubs: any[] = [];

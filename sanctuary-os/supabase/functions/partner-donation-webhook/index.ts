@@ -177,7 +177,6 @@ Deno.serve(async (req: Request) => {
     }
 
     let userId = "";
-    let email = "";
     let amountCents = 0;
     let txNonce = "";
 
@@ -225,7 +224,6 @@ Deno.serve(async (req: Request) => {
           },
         );
       }
-      email = String(kofi.email || "").trim();
       amountCents = Math.max(0, Math.round(parseFloat(kofi.amount || "0") * 100));
       txNonce = `kofi_${kofiId}`;
     } else {
@@ -288,8 +286,6 @@ Deno.serve(async (req: Request) => {
             .trim()
             .toLowerCase();
         }
-        email =
-          session.customer_details?.email || session.customer_email || "";
 
         // Strictly credit only the actual paid amount (`session.amount_total`), never pre-discount subtotals or $0 coupons
         amountCents = Math.max(0, Math.floor(Number(session.amount_total || 0)));
@@ -305,11 +301,6 @@ Deno.serve(async (req: Request) => {
           obj.metadata?.sanctuary_user_id ||
           obj.metadata?.client_reference_id ||
           "";
-        email =
-          obj.receipt_email ||
-          obj.billing_details?.email ||
-          obj.metadata?.email ||
-          "";
         amountCents = Math.max(
           0,
           Math.floor(Number(obj.amount_received ?? obj.amount ?? 0)),
@@ -318,7 +309,6 @@ Deno.serve(async (req: Request) => {
         txNonce = objId ? `stripe_${objId}` : "";
       } else {
         userId = String(body.user_id || body.client_reference_id || "").trim();
-        email = String(body.email || "").trim();
         amountCents = Math.max(
           0,
           Math.floor(
@@ -357,15 +347,21 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    if (!userId && email) {
-      const { data: userLookup } = await supabase
-        .from("profiles")
-        .select("id")
-        .ilike("email", email)
-        .maybeSingle();
-      if (userLookup?.id) {
-        userId = userLookup.id;
-      }
+    // Blind raw Stripe/Ko-fi transaction IDs via SHA-256 before writing to public monthly ledgers
+    const txHashDigest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`sanctuary-ledger-tx-v1:${txNonce}`),
+    );
+    const blindedTxNonce = `txh1_${Array.from(new Uint8Array(txHashDigest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")}`;
+
+    // Never match donor emails against profiles and ignore non-UUID blind voucher commitments (`bdv1_*`) for direct UUID correlation
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const originalUserRef = userId.trim();
+    const isBlindVoucher = /^bdv1_[0-9a-f]{16,64}$/i.test(originalUserRef);
+    if (!UUID_RE.test(userId)) {
+      userId = "";
     }
 
     const now = new Date();
@@ -388,7 +384,7 @@ Deno.serve(async (req: Request) => {
           p_target_id: normTarget,
           p_amount_cents: amountCents,
           p_fee_cents: estTxFeeCents,
-          p_tx_nonce: txNonce,
+          p_tx_nonce: blindedTxNonce,
         },
       );
       ledgerResult = ledgerData;
@@ -397,13 +393,30 @@ Deno.serve(async (req: Request) => {
     }
 
     let rpcResult: any = null;
-    if (userId) {
+    if (isBlindVoucher) {
+      // Record unlinkable blind voucher credit for anonymous client-side redemption without user_id storage
+      try {
+        await supabase.from("donation_blind_vouchers").upsert(
+          {
+            voucher_code: originalUserRef,
+            target_id: normTarget,
+            amount_cents: amountCents,
+            months_unlocked: Math.floor(amountCents / 500),
+            tx_hash: blindedTxNonce,
+            expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+          },
+          { onConflict: "voucher_code", ignoreDuplicates: true },
+        );
+      } catch {
+        // Non-fatal before migration is applied
+      }
+    } else if (userId) {
       const { data, error } = await supabase.rpc(
         "register_partner_donation_event",
         {
           p_user_id: userId,
           p_amount_cents: amountCents,
-          p_tx_nonce: txNonce,
+          p_tx_nonce: blindedTxNonce,
         },
       );
       if (error) {

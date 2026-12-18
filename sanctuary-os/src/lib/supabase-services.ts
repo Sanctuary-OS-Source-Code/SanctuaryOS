@@ -29,6 +29,47 @@ export const supabaseServices = {
       .select("*")
       .eq("asset_type", "workbench_template")
       .order("created_at", { ascending: false }),
+  getCreationKits: () =>
+    supabase
+      .from("nexus_assets")
+      .select("*")
+      .eq("asset_type", "creation_kit")
+      .order("created_at", { ascending: false }),
+  setCommunityDefaultCreationKit: async (id: string, category: string) => {
+    const normCat = String(category || "General").trim().toLowerCase();
+    const { data } = await supabase
+      .from("nexus_assets")
+      .select("id, json_data")
+      .eq("asset_type", "creation_kit")
+      .eq("is_community_default", true);
+    if (data) {
+      for (const item of data) {
+        try {
+          const parsed =
+            typeof item.json_data === "string"
+              ? JSON.parse(item.json_data)
+              : item.json_data || {};
+          const itemCat = String(parsed?.category || "General").trim().toLowerCase();
+          if (itemCat === normCat && item.id !== id) {
+            await supabase
+              .from("nexus_assets")
+              .update({ is_community_default: false })
+              .eq("id", item.id);
+          }
+        } catch {}
+      }
+    }
+    return supabase
+      .from("nexus_assets")
+      .update({ is_community_default: true })
+      .eq("id", id);
+  },
+  unsetCommunityDefaultAsset: async (id: string) => {
+    return supabase
+      .from("nexus_assets")
+      .update({ is_community_default: false })
+      .eq("id", id);
+  },
   setCommunityDefaultTemplate: async (id: string, targetFile: string) => {
     const { data } = await supabase
       .from("nexus_assets")

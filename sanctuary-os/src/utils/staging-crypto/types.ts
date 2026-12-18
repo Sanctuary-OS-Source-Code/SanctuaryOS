@@ -75,7 +75,10 @@ export interface VaultCompanionArtifact {
   compatibleVersions?: string[];
   isScript?: boolean;
   alertType?: "critical" | "alert";
+  alertCategory?: string;
   alertReason?: string;
+  imageUrl?: string;
+  moduleCount?: number;
 }
 
 export interface VaultCompanionDesktopBlueprint {

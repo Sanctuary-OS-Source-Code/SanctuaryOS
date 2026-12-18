@@ -76,16 +76,15 @@ export function scrubLogUserData(rawText?: string | null): string {
     `<$1>${REDACTED_TOKEN}</$1>`
   );
 
-  // 3. Scrub Windows, macOS, Linux, SteamOS, and Proton file paths containing the Username
-  // Matches C:\Users\<Username>\, C:\\Users\\<Username>\\, C:/Users/<Username>/, /Users/<Username>/, \Users\<Username>\, drive_c/users/<Username>/
+  // 3. Scrub Windows, macOS, Linux, SteamOS, WSL, URL-encoded, and JSON-escaped file paths containing the Username
   text = text.replace(
-    /((?:[A-Za-z]:|drive_c)?(?:\\{1,2}|\/)Users(?:\\{1,2}|\/))(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&]+)((?:\\{1,2}|\/)?)/gi,
+    /((?:[A-Za-z]:|drive_c)?(?:\\{1,4}|\/|%5[cC]|%2[fF])Users(?:\\{1,4}|\/|%5[cC]|%2[fF]))(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&%]+)((?:\\{1,4}|\/|%5[cC]|%2[fF])?)/gi,
     `$1${REDACTED_TOKEN}$3`
   );
 
-  // Matches Linux /home/<Username>/ and /var/home/<Username>/
+  // Matches Linux /home/<Username>/ and /var/home/<Username>/ (including JSON-escaped or URL-encoded slashes)
   text = text.replace(
-    /((?:^|[\s"'=(])(?:\/var)?\/home\/)(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&]+)(\/?)/gi,
+    /((?:^|[\s"'=(])(?:\/var)?(?:\/|%2[fF])home(?:\/|%2[fF]))(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&%]+)((?:\/|%2[fF])?)/gi,
     `$1${REDACTED_TOKEN}$3`
   );
 
@@ -101,10 +100,22 @@ export function scrubLogUserData(rawText?: string | null): string {
     `$1${REDACTED_TOKEN}$3`
   );
 
-  // Matches OneDrive - <Personal/Org Name>
+  // Matches OneDrive - <Personal/Org Name>, Dropbox (<Personal/Team Name>), Nextcloud (<Name>), GoogleDrive-<Account>, and macOS /Volumes/<DriveName>
   text = text.replace(
     /(OneDrive\s*-\s*)(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&]+)/gi,
     `$1${REDACTED_TOKEN}`
+  );
+  text = text.replace(
+    /((?:Dropbox|Nextcloud)\s*\()(?!\[REDACTED BY SANCTUARY\])([^)\r\n"'<>]+)(\))/gi,
+    `$1${REDACTED_TOKEN}$3`
+  );
+  text = text.replace(
+    /(GoogleDrive-)(?!\[REDACTED BY SANCTUARY\])([^\\/\r\n"'<>|&\s]+)/gi,
+    `$1${REDACTED_TOKEN}`
+  );
+  text = text.replace(
+    /((?:^|[\s"'=(])\/Volumes\/)(?!\[REDACTED BY SANCTUARY\]|Macintosh HD(?:\/|$))([^\\/\r\n"'<>|&]+)(\/)/gi,
+    `$1${REDACTED_TOKEN}$3`
   );
 
   // Matches Windows UNC machine shares \\<HostName>\<Share> (excluding \\?\, \\.\, \\localhost\, \\Users\)
@@ -133,8 +144,34 @@ export function scrubLogUserData(rawText?: string | null): string {
     REDACTED_TOKEN
   );
 
-  // 5. Scrub Windows Security Identifiers (SIDs)
+  // 5. Scrub Windows Security Identifiers (SIDs), Valve SteamID64 / Steam3 / userdata paths, Launcher CLI auth flags, and raw JWT / API / URL tokens
   text = text.replace(/\bS-1-5-21(?:-\d+){3,}\b/g, REDACTED_TOKEN);
+  text = text.replace(/\b7656119\d{10}\b/g, REDACTED_TOKEN);
+  text = text.replace(/\[U:1:\d+\]/g, REDACTED_TOKEN);
+  text = text.replace(
+    /((?:\\{1,4}|\/)userdata(?:\\{1,4}|\/))\d{4,12}((?:\\{1,4}|\/))/gi,
+    `$1${REDACTED_TOKEN}$2`
+  );
+  text = text.replace(
+    /(-(?:epicuserid|epicusername|AUTH_LOGIN|AUTH_PASSWORD|epicportal| accessToken)|--(?:accessToken|uuid|sessionId))(\s*[:=]|\s+)(?!\[REDACTED BY SANCTUARY\])([^\s"'<>]+)/gi,
+    `$1$2${REDACTED_TOKEN}`
+  );
+  text = text.replace(
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    REDACTED_TOKEN
+  );
+  text = text.replace(
+    /\b(?:gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|glpat-[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{16,}|spk_gw_[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    REDACTED_TOKEN
+  );
+  text = text.replace(
+    /(\bAuthorization\s*:\s*Bearer\s+)(?!\[REDACTED BY SANCTUARY\])([^\s"'<>]+)/gi,
+    `$1${REDACTED_TOKEN}`
+  );
+  text = text.replace(
+    /([?&](?:token|access_token|refresh_token|api_key|apikey|auth_token|sig|signature|X-Amz-Signature|X-Amz-Credential)=)(?!\[REDACTED)([^&\s"'<>]+)/gi,
+    `$1${REDACTED_TOKEN}`
+  );
 
   // 6. Scrub email addresses in logs
   text = text.replace(
@@ -160,9 +197,9 @@ export function scrubLogUserData(rawText?: string | null): string {
     }
   );
 
-  // 9. Scrub IPv6 addresses (standard 8-group or compressed :: notation with hex groups)
+  // 9. Scrub IPv6 addresses (full 8-group, all RFC-4291 compressed :: multi-group variants, and %zone suffixes)
   text = text.replace(
-    /\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}\b/g,
+    /\b(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|:(?::[0-9a-fA-F]{1,4}){1,7})(?:%[0-9A-Za-z._-]+)?\b/g,
     REDACTED_TOKEN
   );
 

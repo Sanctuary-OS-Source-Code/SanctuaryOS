@@ -22,7 +22,7 @@ interface SchemaLexiconGuideSidePanelProps {
   hideModeSwitcher?: boolean;
 }
 
-type SchemaGuideTab = "identity_paths" | "routing_ext" | "load_lab" | "rules_capsule";
+type SchemaGuideTab = "identity_paths" | "routing_ext" | "load_lab" | "rules_capsule" | "creation_rules";
 type LexiconGuideTab = "tokens" | "fields" | "tools" | "cheatsheet";
 
 interface FieldDocItem {
@@ -513,13 +513,13 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
       example: 'tier_1 ("Sanctuary", Priority 1000)',
     },
     {
-      label: t("schema_studio_sec_conflict_analyzers", "Conflict Radar Analyzers"),
-      jsonKey: "conflict_analyzers[]",
+      label: t("schema_studio_sec_conflict_analyzers", "Deterministic Conflict Radar & Archive Codecs"),
+      jsonKey: "conflict_analyzers[] / exclusive_slots",
       desc: t(
-        "schema_doc_conflict_analyzers_desc",
-        "Pluggable resource collision analyzers: binary_chunk_index (magic_bytes, endian, header/count/table offsets, entry/key size, bitmask header), archive_member, virtual_fs_path, and json_xml_key."
+        "schema_doc_conflict_deterministic_desc",
+        "Conflict Radar runs 100% deterministically with zero binary/XML guesswork (Authoritative Exclusive Slots, .sanctuary.manifest.json rules, exact physical/VFS file path overwrites, and SHA-256 / multi-version duplicates), while conflict_analyzers power Virtual Archive Explorer & Vanilla Cloner codecs."
       ),
-      example: '"type": "binary_chunk_index", "key_size": 16, "endian": "le"',
+      example: '"type": "binary_chunk_index" (Studio Cloner) • Exclusive Slots (Radar)',
     },
     {
       label: t("schema_studio_sec_lab_verification", "{Lab} Governance, Focus, Save & Hotkey Rules"),
@@ -552,20 +552,20 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
       example: 'Starts With: "crash_report" + Ends With: ".log" | Exact: "engine_error.log"',
     },
     {
-      label: t("schema_studio_tc_world_targets", "World State {Backups} Targets"),
+      label: t("schema_studio_tc_world_targets", "World State {Backups} Targets (Strict CoW)"),
       jsonKey: "time_capsule.world_state_targets",
       desc: t(
-        "schema_doc_tc_world_desc",
-        "User data folders and settings files (relative to user_data_dir) archived during World State {Backups} snapshots."
+        "schema_doc_tc_world_v2_desc",
+        "User data folders and save targets (including wildcard * SteamID paths) sealed via strict Copy-on-Write (CoW) physical inode separation and additive restoration."
       ),
-      example: '["saves", "profiles", "settings.ini", "user_prefs.json"]',
+      example: '["saves", "profiles/*", "settings.ini"]',
     },
     {
-      label: t("schema_studio_tc_engine_targets", "Engine State {Backups} Targets"),
+      label: t("schema_studio_tc_engine_targets", "Engine Core {Backups} Targets (Zero-Copy Pointers)"),
       jsonKey: "time_capsule.engine_state_targets",
       desc: t(
-        "schema_doc_tc_engine_desc",
-        "Core game binary folders (relative to the game installation root) archived during Engine State {Backups} snapshots."
+        "schema_doc_tc_engine_v2_desc",
+        "Core game binary and DLC folders indexed via delta math and zero-copy OS hardlink pointers—disentangled from {mods}/saves via LaneBoundaryRules for ~9s patch indexing and instant version pointer swaps."
       ),
       example: '["bin", "Data"]',
     },
@@ -577,6 +577,45 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
         "Folders listed in Save Airgap Targets are automatically snapshotted before a {Lab} sandbox test begins and restored the moment verification finishes, guaranteeing zero save corruption during {Mod} testing."
       ),
       example: '["saves", "profiles"]',
+    },
+  ];
+
+  const schemaCreationRulesFields: FieldDocItem[] = [
+    {
+      label: t("schema_creation_rails_depth_title", "Global Folder & Nesting Ceilings"),
+      jsonKey: "constraints.max_folder_depth / max_depth_by_extension",
+      desc: t(
+        "schema_doc_creation_depth_desc",
+        "Hard Spoke-wide folder nesting ceilings enforced automatically during {Vault} intake, Pre-Flight Doctor checks, and Community Creation Kit compilation (e.g. limiting script extensions to 1 subfolder deep)."
+      ),
+      example: '"max_folder_depth": 5, "max_depth_by_extension": { ".ts4script": 1 }',
+    },
+    {
+      label: t("schema_creation_rails_codecs_title", "Container & Binary Authoring Codecs"),
+      jsonKey: "authoring_codecs[]",
+      desc: t(
+        "schema_doc_creation_codecs_desc",
+        "Declarative bidirectional container packers (binary_chunk_index & zip_container) powering Virtual Archive Explorer, 2-hop Vanilla Asset Cloning, and 1-click Sandbox compilation."
+      ),
+      example: '"format": "binary_chunk_index", "compression": "zlib"',
+    },
+    {
+      label: t("schema_creation_rails_media_title", "GPU Texture, PBR & Audio Loop Profiles"),
+      jsonKey: "texture_audio_profiles / mesh_rig_adapters",
+      desc: t(
+        "schema_doc_creation_media_desc",
+        "Configures pure-Rust DDS (BC1–BC5/RGBA8) & KTX2 mipmap/normal-map expectations, WAV/OGG seamless loop tags, and Khronos glTF 2.0 (.glb) ⇄ engine binary 3D mesh/LOD adapters."
+      ),
+      example: '"gpu_format": "BC3_DXT5", "require_mipmaps": true',
+    },
+    {
+      label: t("schema_creation_rails_tables_title", "Structured Table & Binary Struct Schemas"),
+      jsonKey: "table_struct_schemas[]",
+      desc: t(
+        "schema_doc_creation_tables_desc",
+        "Fixed-stride binary struct, XML tuning, JSON, INI, and CSV/TSV descriptors enabling lossless visual spreadsheet editing and non-destructive Sparse Row Deltas in {Mason} Studio."
+      ),
+      example: '"format": "fixed_binary_struct", "row_stride": 64',
     },
   ];
 
@@ -681,8 +720,8 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
       label: t("lex_doc_search_filter_title", "Unified Global Search & Category Pills"),
       jsonKey: "All • Customized • Untranslated",
       desc: t(
-        "lex_doc_search_filter_desc",
-        "Search all 5,600+ interface strings at once across every section, filter by section pills (Navigation, {Vault}, {Blueprints}, {Lab}, etc.), or switch between All, Customized, and Untranslated."
+        "lex_doc_search_filter_v2_desc",
+        "Search all 10,000+ interface strings at once across every section, filter by section pills (Navigation, {Vault}, {Blueprints}, {Lab}, etc.), or switch between All, Customized, and Untranslated."
       ),
       example: "Instant global search without collapsed accordions",
     },
@@ -776,8 +815,8 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
           description={
             isSchema
               ? t(
-                  "schema_guide_hero_desc",
-                  "Complete field-by-field reference for every setting across all 4 Master Schema Studio tabs — covering Windows & macOS paths, Vanilla Isolation safeguards, Dynamic Config Watcher extensions, custom Install Routes, Load Order compilation, and Homestead Save Airgap."
+                  "schema_guide_hero_v2_desc",
+                  "Complete field-by-field reference for every setting across all 5 Master Schema Studio tabs — covering Windows, macOS & Linux/SteamOS paths, Vanilla Isolation safeguards, Install Routes, Deterministic Conflict Radar, CoW {Backups}, and global Spoke Creation Rules."
                 )
               : t(
                   "lexicon_guide_hero_desc",
@@ -793,12 +832,11 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
           variant={isSchema ? "accent" : "success"}
         />
 
-        {/* 4-Tile Navigation Grid (Matches the exact 4 tabs of each Studio) */}
+        {/* 5-Tile Navigation Carousel (Matches all 5 tabs of Master Schema Visual Studio) */}
         {isSchema ? (
-          <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-3">
+          <SidePanelFilterBar>
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_badge", "badge")}
               label={t("schema_studio_tab_identity", "Identity & Paths")}
               value={`${schemaIdentityFields.length + schemaPathsFields.length + schemaSafeguardsVersionFields.length} ${t("fields", "Fields")}`}
@@ -807,7 +845,6 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
             />
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_alt_route", "alt_route")}
               label={t("schema_studio_tab_routes", "Extensions & Routes")}
               value={`${schemaExtensionsFields.length + schemaInstallRouteFields.length} ${t("fields", "Fields")}`}
@@ -816,7 +853,6 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
             />
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_low_priority", "low_priority")}
               label={t("schema_studio_tab_load_lab", "Load Order, Radar & {Lab}")}
               value={`${schemaLoadOrderFields.length} ${t("fields", "Fields")}`}
@@ -825,12 +861,19 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
             />
             <DashboardStatTile
               variant="filter"
-              className="!w-full"
               icon={t("icon_history", "history")}
               label={t("schema_studio_tab_logs_backups", "Logs & {Backups}")}
               value={`${schemaLogsBackupsFields.length} ${t("fields", "Fields")}`}
               isActive={schemaTab === "rules_capsule"}
               onClick={() => setSchemaTab("rules_capsule")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_architecture", "architecture")}
+              label={t("schema_studio_tab_creation_rules", "Creation Rules")}
+              value={`${schemaCreationRulesFields.length} ${t("fields", "Fields")}`}
+              isActive={schemaTab === "creation_rules"}
+              onClick={() => setSchemaTab("creation_rules")}
             />
           </SidePanelFilterBar>
         ) : (
@@ -938,6 +981,17 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
               icon={t("icon_bug_report", "bug_report")}
             >
               <FieldReferenceGrid items={schemaLogsBackupsFields} />
+            </UniversalGroup>
+          </div>
+        )}
+
+        {isSchema && schemaTab === "creation_rules" && (
+          <div className="flex flex-col gap-5 animate-in fade-in duration-200">
+            <UniversalGroup
+              title={t("schema_studio_tab_creation_rules", "Creation Rules")}
+              icon={t("icon_architecture", "architecture")}
+            >
+              <FieldReferenceGrid items={schemaCreationRulesFields} />
             </UniversalGroup>
           </div>
         )}

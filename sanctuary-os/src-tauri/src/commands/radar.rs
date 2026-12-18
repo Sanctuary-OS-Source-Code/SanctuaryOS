@@ -7,15 +7,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tauri::Emitter;
 use walkdir::WalkDir;
 
 const MAX_RADAR_FILES: usize = 50_000;
+#[cfg_attr(not(test), allow(dead_code))]
 const MAX_ARCHIVE_MEMBERS: usize = 8_192;
+#[cfg_attr(not(test), allow(dead_code))]
 const MAX_BINARY_INDEX_ENTRIES: u64 = 65_536;
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compute_analyzer_sig(analyzer: &SchemaConflictAnalyzer) -> String {
     let serialized = serde_json::to_vec(analyzer).unwrap_or_default();
-    let digest = Sha256::digest(&serialized);
+    let mut hasher = Sha256::new();
+    hasher.update(b"radar_analyzer_v4:");
+    hasher.update(&serialized);
+    let digest = hasher.finalize();
     hex::encode(&digest[..12])
 }
 
@@ -25,15 +33,19 @@ struct ActiveRadarFile<'a> {
     rel_norm: &'a str,
     mod_owner: String,
     opt_vpath: Option<String>,
+    is_standalone_artifact: bool,
     ext_lower: String,
 }
 
+#[allow(dead_code)]
 struct RadarFileEval {
     mod_owner: String,
+    full_path: PathBuf,
     file_mtime: u64,
     file_size: u64,
     route_key: Option<String>,
     vfs_key: Option<String>,
+    standalone_leaf_key: Option<String>,
     archive_keys: Vec<String>,
     binary_hits: Vec<(String, Vec<String>)>,
     json_hits: Vec<(String, String, Vec<String>)>,
@@ -42,6 +54,137 @@ struct RadarFileEval {
     cache_hits_count: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+fn has_zip_container_magic(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut hdr = [0u8; 4];
+    if f.read_exact(&mut hdr).is_err() {
+        return false;
+    }
+    hdr == [b'P', b'K', 0x03, 0x04]
+}
+
+fn is_per_mod_private_package_meta_vpath(vpath_lower: &str) -> bool {
+    matches!(
+        vpath_lower,
+        "manifest.json"
+            | "mod.json"
+            | "info.json"
+            | "modinfo.json"
+            | "config.json"
+            | "meta.lsx"
+            | "about/about.xml"
+            | "about/publishedfileid.txt"
+            | "about/preview.png"
+            | "preview.png"
+            | "icon.png"
+            | "pack.mcmeta"
+            | "fabric.mod.json"
+            | "quilt.mod.json"
+            | "meta-inf/mods.toml"
+            | "meta-inf/neoforge.mods.toml"
+    )
+}
+
+fn compute_file_sha256_bounded(path: &Path) -> Option<String> {
+    let mut f = File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    let mut hasher = Sha256::new();
+    hasher.update(file_len.to_le_bytes());
+
+    // Fast O(1) bounded identity hash: full read up to 256 KB; otherwise 64 KB head + 64 KB middle + 64 KB tail
+    const WINDOW: u64 = 64 * 1024;
+    if file_len <= WINDOW * 4 {
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+    } else {
+        let mut buf = vec![0u8; WINDOW as usize];
+        for offset in [0u64, (file_len / 2).saturating_sub(WINDOW / 2), file_len.saturating_sub(WINDOW)] {
+            f.seek(SeekFrom::Start(offset)).ok()?;
+            f.read_exact(&mut buf).ok()?;
+            hasher.update(&buf);
+        }
+    }
+    Some(hex::encode(hasher.finalize()))
+}
+
+struct DeterministicRadarFileEval {
+    mod_owner: String,
+    full_path: PathBuf,
+    file_size: u64,
+    route_key: Option<String>,
+    vfs_key: Option<String>,
+    standalone_leaf_key: Option<String>,
+}
+
+fn evaluate_deterministic_radar_file(
+    item: &ActiveRadarFile<'_>,
+    install_routes: &[crate::schema::SchemaInstallRoute],
+    live_root: &Path,
+    docs_root: &Path,
+    mods_dir: &Path,
+    vfs_ext_filter: &Option<HashSet<String>>,
+) -> DeterministicRadarFileEval {
+    let full_path = item.full_path;
+    let rel_norm = item.rel_norm;
+    let ext_lower = &item.ext_lower;
+
+    let file_size = std::fs::metadata(full_path).map(|m| m.len()).unwrap_or(0);
+
+    let mut route_key = None;
+    if !install_routes.is_empty() {
+        if let Some((routed_dest, _, _, _)) = crate::commands::deployment::resolve_route_for_file(
+            full_path,
+            rel_norm,
+            install_routes,
+            live_root,
+            docs_root,
+            mods_dir,
+        ) {
+            let rk = routed_dest.to_string_lossy().replace('\\', "/").to_lowercase();
+            if !rk.is_empty() {
+                route_key = Some(rk);
+            }
+        }
+    }
+
+    let mut vfs_key = None;
+    let mut standalone_leaf_key = None;
+    if let Some(ref vpath) = item.opt_vpath {
+        if item.is_standalone_artifact {
+            if !vpath.is_empty() && !is_per_mod_private_package_meta_vpath(vpath) {
+                standalone_leaf_key = Some(vpath.clone());
+            }
+        } else {
+            let include_vfs = match vfs_ext_filter {
+                Some(allowed) => allowed.contains(ext_lower),
+                None => true,
+            };
+            if include_vfs && !vpath.is_empty() && !is_per_mod_private_package_meta_vpath(vpath) {
+                vfs_key = Some(vpath.clone());
+            }
+        }
+    }
+
+    DeterministicRadarFileEval {
+        mod_owner: item.mod_owner.clone(),
+        full_path: full_path.clone(),
+        file_size,
+        route_key,
+        vfs_key,
+        standalone_leaf_key,
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn evaluate_single_radar_file(
     item: &ActiveRadarFile<'_>,
     install_routes: &[crate::schema::SchemaInstallRoute],
@@ -91,13 +234,20 @@ fn evaluate_single_radar_file(
     }
 
     let mut vfs_key = None;
+    let mut standalone_leaf_key = None;
     if let Some(ref vpath) = item.opt_vpath {
-        let include_vfs = match vfs_ext_filter {
-            Some(allowed) => allowed.contains(ext_lower),
-            None => true,
-        };
-        if include_vfs && !vpath.is_empty() {
-            vfs_key = Some(vpath.clone());
+        if item.is_standalone_artifact {
+            if !vpath.is_empty() && !is_per_mod_private_package_meta_vpath(vpath) {
+                standalone_leaf_key = Some(vpath.clone());
+            }
+        } else {
+            let include_vfs = match vfs_ext_filter {
+                Some(allowed) => allowed.contains(ext_lower),
+                None => true,
+            };
+            if include_vfs && !vpath.is_empty() && !is_per_mod_private_package_meta_vpath(vpath) {
+                vfs_key = Some(vpath.clone());
+            }
         }
     }
 
@@ -105,8 +255,10 @@ fn evaluate_single_radar_file(
     let mut cache_hits_count = 0usize;
 
     let mut archive_keys = Vec::new();
-    if archive_exts.contains(ext_lower) {
-        let arch_sig = format!("__archive_member__:{}", manifest_lower);
+    let should_probe_zip =
+        archive_exts.contains(ext_lower) || (file_size >= 22 && has_zip_container_magic(full_path));
+    if should_probe_zip {
+        let arch_sig = format!("__archive_member_v4__:{}", manifest_lower);
         if let Some(cached) = existing_cache.get(&(norm_fp.clone(), arch_sig.clone())) {
             if cached.mtime == mtime_secs && cached.file_size == file_size {
                 archive_keys = cached.keys.clone();
@@ -215,10 +367,12 @@ fn evaluate_single_radar_file(
 
     RadarFileEval {
         mod_owner: item.mod_owner.clone(),
+        full_path: full_path.clone(),
         file_mtime: mtime_secs,
         file_size,
         route_key,
         vfs_key,
+        standalone_leaf_key,
         archive_keys,
         binary_hits,
         json_hits,
@@ -230,6 +384,8 @@ fn evaluate_single_radar_file(
 fn is_non_conflicting_doc_or_meta_file(file_name_lower: &str, manifest_lower: &str) -> bool {
     if file_name_lower == SANCTUARY_EDGE_MANIFEST_FILE
         || file_name_lower == SANCTUARY_EDGE_OVERRIDE_FILE
+        || file_name_lower == crate::utils::SANCTUARY_EDGE_CATALOG_FILE
+        || file_name_lower == crate::utils::SANCTUARY_EDGE_MANIFEST_SIG_FILE
         || file_name_lower == ".sanctuary_deployed_links.json"
         || file_name_lower == ".sanctuary_hidden.json"
         || (!manifest_lower.is_empty() && file_name_lower == manifest_lower)
@@ -407,6 +563,24 @@ fn extract_binary_chunk_keys(path: &Path, analyzer: &SchemaConflictAnalyzer) -> 
         return Vec::new();
     }
 
+    let ignored_prefixes: Vec<Vec<u8>> = analyzer
+        .ignored_key_prefixes
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|raw| {
+            let trimmed = raw
+                .trim()
+                .trim_start_matches("0x")
+                .trim_start_matches("0X");
+            if trimmed.is_empty() {
+                None
+            } else {
+                hex::decode(trimmed).ok().filter(|v| !v.is_empty())
+            }
+        })
+        .collect();
+
     if analyzer.bitmask_constant_header == Some(true) && key_size % 4 == 0 {
         if table_offset.saturating_add(4) > file_len {
             return Vec::new();
@@ -418,20 +592,32 @@ fn extract_binary_chunk_keys(path: &Path, analyzer: &SchemaConflictAnalyzer) -> 
         }
         let flags = read_u32_endian(&u32_buf, big_endian);
         let key_slots = key_size / 4;
+        let total_entry_slots = ((entry_size as usize) / 4).max(key_slots).min(32);
         let mut const_slots: Vec<Option<[u8; 4]>> = vec![None; key_slots];
         let mut const_count: u64 = 0;
-        for slot in 0..key_slots.min(8) {
+        for slot in 0..total_entry_slots {
             if (flags & (1u32 << slot)) != 0 {
                 if file.read_exact(&mut u32_buf).is_err() {
                     return Vec::new();
                 }
-                const_slots[slot] = Some(u32_buf);
+                if slot < key_slots {
+                    const_slots[slot] = Some(u32_buf);
+                }
                 const_count += 1;
             }
         }
         let dynamic_entry_size = match entry_size.checked_sub(const_count * 4) {
-            Some(sz) if sz >= (key_size as u64).saturating_sub(const_count * 4) && sz > 0 => sz,
-            _ => return Vec::new(),
+            Some(sz) => {
+                let dynamic_key_bytes = (key_slots
+                    .saturating_sub(const_slots.iter().filter(|s| s.is_some()).count())
+                    * 4) as u64;
+                if sz >= dynamic_key_bytes && sz > 0 {
+                    sz
+                } else {
+                    return Vec::new();
+                }
+            }
+            None => return Vec::new(),
         };
         let entries_start = table_offset.saturating_add(4 + const_count * 4);
         let total_dynamic_bytes = match bounded_count.checked_mul(dynamic_entry_size) {
@@ -462,7 +648,9 @@ fn extract_binary_chunk_keys(path: &Path, analyzer: &SchemaConflictAnalyzer) -> 
                     cursor += 4;
                 }
             }
-            if full_key.iter().all(|&b| b == 0) {
+            if is_null_or_file_local_binary_key(&full_key)
+                || ignored_prefixes.iter().any(|pfx| full_key.starts_with(pfx))
+            {
                 continue;
             }
             keys.push(hex::encode(&full_key));
@@ -489,7 +677,9 @@ fn extract_binary_chunk_keys(path: &Path, analyzer: &SchemaConflictAnalyzer) -> 
             break;
         }
         let key_slice = &entry_buf[..key_size];
-        if key_slice.iter().all(|&b| b == 0) {
+        if is_null_or_file_local_binary_key(key_slice)
+            || ignored_prefixes.iter().any(|pfx| key_slice.starts_with(pfx))
+        {
             continue;
         }
         keys.push(hex::encode(key_slice));
@@ -498,6 +688,91 @@ fn extract_binary_chunk_keys(path: &Path, analyzer: &SchemaConflictAnalyzer) -> 
     keys
 }
 
+/// Skips all-zero keys as well as per-container internal directory / symbol-table entries
+/// where a multi-field binary key (12+ bytes, e.g. `[Type:4][Group:4][Instance:8]`) has a
+/// zero 64-bit trailing Instance ID (`0x0000000000000000`), which exists locally inside
+/// every independent package container and does not address a shared global game record.
+fn is_null_or_file_local_binary_key(key: &[u8]) -> bool {
+    if key.is_empty() || key.iter().all(|&b| b == 0) {
+        return true;
+    }
+    if key.len() >= 12 && key[key.len() - 8..].iter().all(|&b| b == 0) {
+        return true;
+    }
+    false
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn is_common_vendored_or_doc_archive_member(norm_vpath: &str, base: &str) -> bool {
+    if norm_vpath.starts_with("__pycache__/")
+        || norm_vpath.contains("/__pycache__/")
+        || norm_vpath.contains(".dist-info/")
+        || norm_vpath.contains(".egg-info/")
+        || norm_vpath.starts_with("__macosx/")
+        || norm_vpath.contains("/__macosx/")
+    {
+        return true;
+    }
+
+    // Documentation, notice files (e.g. `_do_not_unzip_.txt`), shortcuts, and preview images
+    // bundled inside script/mod ZIP containers are never executable code collisions.
+    let ext = Path::new(base)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    if matches!(
+        ext,
+        "txt"
+            | "md"
+            | "rtf"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "url"
+            | "lnk"
+            | "htm"
+            | "html"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "svg"
+            | "log"
+            | "bak"
+    ) {
+        return true;
+    }
+
+    if base.contains("do_not_unzip")
+        || base.contains("donotunzip")
+        || base.starts_with("readme")
+        || base.starts_with("license")
+        || base.starts_with("changelog")
+        || base.starts_with("credits")
+    {
+        return true;
+    }
+
+    matches!(
+        base,
+        "injector.py"
+            | "injector.pyc"
+            | "util_injector.py"
+            | "util_injector.pyc"
+            | "event_testing.pyc"
+            | "six.py"
+            | "six.pyc"
+            | "typing_extensions.py"
+            | "typing_extensions.pyc"
+            | "xmltodict.py"
+            | "xmltodict.pyc"
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn extract_archive_member_keys(path: &Path, manifest_lower: &str) -> Vec<String> {
     let file = match File::open(path) {
         Ok(f) => f,
@@ -523,11 +798,18 @@ fn extract_archive_member_keys(path: &Path, manifest_lower: &str) -> Vec<String>
             .replace('\\', "/")
             .trim_matches('/')
             .to_lowercase();
-        if norm.is_empty() || norm == "meta-inf/manifest.mf" {
+        if norm.is_empty()
+            || norm == "meta-inf/manifest.mf"
+            || is_per_mod_private_package_meta_vpath(&norm)
+        {
             continue;
         }
         let base = norm.rsplit('/').next().unwrap_or(&norm);
-        if is_non_conflicting_doc_or_meta_file(base, manifest_lower) {
+        if base == "__init__.py"
+            || base == "__init__.pyc"
+            || is_common_vendored_or_doc_archive_member(&norm, base)
+            || is_non_conflicting_doc_or_meta_file(base, manifest_lower)
+        {
             continue;
         }
         members.push(norm);
@@ -535,6 +817,7 @@ fn extract_archive_member_keys(path: &Path, manifest_lower: &str) -> Vec<String>
     members
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn extract_json_top_level_keys(path: &Path) -> Vec<String> {
     let meta = match std::fs::metadata(path) {
         Ok(m) if m.len() <= 2 * 1024 * 1024 => m,
@@ -553,10 +836,37 @@ fn extract_json_top_level_keys(path: &Path) -> Vec<String> {
     Vec::new()
 }
 
-fn resolve_mod_owner_and_virtual_path(
+fn dir_has_package_manifest_descriptor(dir: &Path) -> bool {
+    const MARKERS: &[&str] = &[
+        "manifest.json",
+        "mod.json",
+        "info.json",
+        "modinfo.json",
+        "meta.lsx",
+        ".sanctuary_mod.json",
+        ".sanctuary_hidden.json",
+    ];
+    for m in MARKERS {
+        if dir.join(m).is_file() {
+            return true;
+        }
+    }
+    if dir.join("About").join("About.xml").is_file()
+        || dir.join("about").join("about.xml").is_file()
+    {
+        return true;
+    }
+    false
+}
+
+fn resolve_mod_owner_and_virtual_path_smart(
+    scan_root: Option<&Path>,
     rel_path: &Path,
     tier_folders_lower: &HashSet<String>,
-) -> (String, Option<String>) {
+    standalone_artifact_exts: &HashSet<String>,
+    target_filter_lower: Option<&HashSet<String>>,
+    folder_package_cache: &mut HashMap<String, bool>,
+) -> (String, Option<String>, bool) {
     let components: Vec<String> = rel_path
         .components()
         .filter_map(|c| match c {
@@ -566,7 +876,7 @@ fn resolve_mod_owner_and_virtual_path(
         .collect();
 
     if components.is_empty() {
-        return (String::new(), None);
+        return (String::new(), None, false);
     }
 
     let start_idx = if components.len() >= 2
@@ -579,20 +889,71 @@ fn resolve_mod_owner_and_virtual_path(
 
     let remaining = &components[start_idx..];
     if remaining.is_empty() {
-        return (components[0].clone(), None);
+        return (components[0].clone(), None, false);
     }
 
     if remaining.len() == 1 {
-        // Loose file directly inside mods_dir or inside a priority tier folder
         let owner = components.join("/");
         let vpath = remaining[0].to_lowercase();
-        (owner, Some(vpath))
-    } else {
-        // Folder-wrapped mod: owner is [Tier/]ModFolder, virtual path is subpath beneath ModFolder
-        let owner = components[..=start_idx].join("/");
-        let vpath = remaining[1..].join("/").to_lowercase();
-        (owner, Some(vpath))
+        let ext_low = Path::new(&remaining[0])
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .unwrap_or_default();
+        let is_standalone = !ext_low.is_empty() && standalone_artifact_exts.contains(&ext_low);
+        return (owner, Some(vpath), is_standalone);
     }
+
+    let top_folder_rel = components[..=start_idx].join("/");
+    let top_folder_low = top_folder_rel.to_lowercase();
+    let full_rel_norm = components.join("/");
+    let full_rel_low = full_rel_norm.to_lowercase();
+    let leaf_name = remaining.last().cloned().unwrap_or_default();
+    let leaf_low = leaf_name.to_lowercase();
+    let ext_low = Path::new(&leaf_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+
+    // Check whether `top_folder_rel` is an actual packaged/VFS mod folder vs a user category/creator folder
+    let is_workshop = remaining[0].starts_with("[Workshop:");
+    let explicitly_targeted_as_file = target_filter_lower.map_or(false, |tf| {
+        (tf.contains(&full_rel_low) || tf.contains(&leaf_low)) && !tf.contains(&top_folder_low)
+    });
+    let explicitly_targeted_as_folder = target_filter_lower
+        .map_or(false, |tf| tf.contains(&top_folder_low) && !tf.contains(&full_rel_low));
+
+    let has_package_descriptor = *folder_package_cache
+        .entry(top_folder_low)
+        .or_insert_with(|| {
+            if is_workshop {
+                return true;
+            }
+            if let Some(root) = scan_root {
+                dir_has_package_manifest_descriptor(&root.join(&top_folder_rel))
+            } else {
+                false
+            }
+        });
+
+    let is_standalone_artifact =
+        !ext_low.is_empty() && standalone_artifact_exts.contains(&ext_low);
+
+    // If the file is a standalone self-contained mod/script/container artifact organized inside a
+    // user category or creator folder (with no mod-package manifest in that folder), keep each
+    // artifact as its own distinct `mod_owner` so unrelated mods by the same creator never fuse!
+    if !is_workshop
+        && !has_package_descriptor
+        && !explicitly_targeted_as_folder
+        && (is_standalone_artifact || explicitly_targeted_as_file)
+    {
+        return (full_rel_norm, Some(leaf_low), true);
+    }
+
+    // Folder-wrapped / VFS-staged mod: owner is [Tier/]ModFolder, virtual path is subpath beneath ModFolder
+    let vpath = remaining[1..].join("/").to_lowercase();
+    (top_folder_rel, Some(vpath), false)
 }
 
 #[derive(Default)]
@@ -645,18 +1006,31 @@ fn record_resource_collisions(
 
 #[tauri::command]
 pub async fn run_conflict_radar(
+    app: tauri::AppHandle,
     mods_path: String,
     target_files: Option<Vec<String>>,
     hidden_overrides: Option<HashMap<String, Vec<String>>>,
+    game_schema: Option<crate::schema::GameSchema>,
     state: tauri::State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let game_schema = state
-        .active_schema
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let game_schema = game_schema.or_else(|| {
+        state
+            .active_schema
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    });
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _ = app.emit(
+            "radar-scan-progress",
+            serde_json::json!({
+                "phase": "discovering",
+                "processed": 0,
+                "total": 0,
+                "current_file": ""
+            }),
+        );
         let saved_coords = crate::commands::state_ops::get_saved_coordinates();
         let mods_dir = Path::new(&mods_path);
         let vault_mods_lane = if !saved_coords.vault_path.trim().is_empty() {
@@ -723,10 +1097,15 @@ pub async fn run_conflict_radar(
 
         let mut discovered_files: Vec<(PathBuf, PathBuf, String)> = Vec::new();
         let mut seen_rel_norm: HashSet<String> = HashSet::new();
+        let mut primary_canonical_paths: HashSet<PathBuf> = HashSet::new();
+        let mut primary_leaf_names: HashSet<String> = HashSet::new();
 
         let scan_root_for_radar = |scan_root: &Path,
+                                   is_vault_projection: bool,
                                    discovered: &mut Vec<(PathBuf, PathBuf, String)>,
-                                   seen_rel: &mut HashSet<String>| {
+                                   seen_rel: &mut HashSet<String>,
+                                   primary_canons: &mut HashSet<PathBuf>,
+                                   primary_leaves: &mut HashSet<String>| {
             if !scan_root.exists() {
                 return;
             }
@@ -768,11 +1147,32 @@ pub async fn run_conflict_radar(
                     continue;
                 }
 
+                // Never double-count a file from `<Vault>/Mods` when its deployed symlink or filename
+                // was already discovered in `mods_dir` (prevents pitting deployed symlinks against their own Vault source files!).
+                let canon_target = std::fs::canonicalize(&full_path).ok();
+                if is_vault_projection {
+                    if primary_leaves.contains(&file_name_lower) {
+                        continue;
+                    }
+                    if let Some(ref cpath) = canon_target {
+                        if primary_canons.contains(cpath) {
+                            continue;
+                        }
+                    }
+                }
+
                 let rel_norm = rel_path.to_string_lossy().replace('\\', "/");
                 let rel_low = rel_norm.to_lowercase();
                 if let (Some(targets), Some(targets_low)) = (&target_filter, &target_filter_lower) {
-                    let (owner, _) =
-                        resolve_mod_owner_and_virtual_path(&rel_path, &tier_folders_lower);
+                    let mut dummy_pkg_cache = HashMap::new();
+                    let (owner, ..) = resolve_mod_owner_and_virtual_path_smart(
+                        Some(scan_root),
+                        &rel_path,
+                        &tier_folders_lower,
+                        &supported_exts,
+                        Some(targets_low),
+                        &mut dummy_pkg_cache,
+                    );
                     let owner_low = owner.to_lowercase();
                     let mut matched = targets.contains(&rel_norm)
                         || targets_low.contains(&rel_low)
@@ -797,24 +1197,51 @@ pub async fn run_conflict_radar(
                 }
 
                 if seen_rel.insert(rel_low) {
+                    if !is_vault_projection {
+                        primary_leaves.insert(file_name_lower);
+                        if let Some(cpath) = canon_target {
+                            primary_canons.insert(cpath);
+                        }
+                    }
                     discovered.push((full_path, rel_path, rel_norm));
                 }
             }
         };
 
-        scan_root_for_radar(mods_dir, &mut discovered_files, &mut seen_rel_norm);
+        scan_root_for_radar(
+            mods_dir,
+            false,
+            &mut discovered_files,
+            &mut seen_rel_norm,
+            &mut primary_canonical_paths,
+            &mut primary_leaf_names,
+        );
 
-        // Vault Blueprint Projection: when Blueprint targets aren't deployed in live mods_dir, project directly from <Vault>/Mods
+        // Vault Blueprint Projection: when Blueprint targets aren't deployed in live mods_dir, project ONLY missing items from <Vault>/Mods
         if let Some(tf) = &target_filter {
             if !tf.is_empty()
                 && vault_mods_lane.exists()
                 && vault_mods_lane != mods_dir
                 && discovered_files.len() < tf.len()
             {
-                scan_root_for_radar(&vault_mods_lane, &mut discovered_files, &mut seen_rel_norm);
+                scan_root_for_radar(
+                    &vault_mods_lane,
+                    true,
+                    &mut discovered_files,
+                    &mut seen_rel_norm,
+                    &mut primary_canonical_paths,
+                    &mut primary_leaf_names,
+                );
             }
         } else if discovered_files.is_empty() && vault_mods_lane.exists() && vault_mods_lane != mods_dir {
-            scan_root_for_radar(&vault_mods_lane, &mut discovered_files, &mut seen_rel_norm);
+            scan_root_for_radar(
+                &vault_mods_lane,
+                false,
+                &mut discovered_files,
+                &mut seen_rel_norm,
+                &mut primary_canonical_paths,
+                &mut primary_leaf_names,
+            );
         }
 
         // Steam Workshop Read-Only Coexistence: discover subscribed Workshop directories without copying
@@ -1015,16 +1442,44 @@ pub async fn run_conflict_radar(
 
         let mut vfs_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut route_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut archive_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut binary_owners_by_analyzer: HashMap<String, BTreeMap<String, BTreeSet<String>>> =
-            HashMap::new();
-        let mut json_key_owners_by_analyzer: HashMap<String, BTreeMap<String, BTreeSet<String>>> =
-            HashMap::new();
 
+        let mut standalone_artifact_exts: HashSet<String> = supported_exts.clone();
+        standalone_artifact_exts.extend(archive_exts.iter().cloned());
+        for a in &configured_analyzers {
+            if matches!(
+                a.analyzer_type.as_str(),
+                "binary_chunk_index" | "container_toc" | "chunked_record_stream" | "archive_member"
+            ) {
+                for ext in &a.extensions {
+                    let clean = ext.trim_start_matches('.').to_lowercase();
+                    if !clean.is_empty() {
+                        standalone_artifact_exts.insert(clean);
+                    }
+                }
+            }
+        }
+        // Generic structured text formats (.json, .xml, .ini, .cfg, .toml, .txt) are often inner files inside
+        // folder-packaged mods rather than standalone single-file mod containers unless explicitly targeted.
+        for text_ext in ["json", "xml", "ini", "cfg", "toml", "yaml", "yml", "txt"] {
+            standalone_artifact_exts.remove(text_ext);
+        }
+
+        let mut folder_package_cache: HashMap<String, bool> = HashMap::new();
         let mut active_files: Vec<ActiveRadarFile<'_>> = Vec::with_capacity(discovered_files.len());
         for (full_path, rel_path, rel_norm) in &discovered_files {
-            let (mod_owner, opt_vpath) =
-                resolve_mod_owner_and_virtual_path(rel_path, &tier_folders_lower);
+            let scan_parent = full_path
+                .to_str()
+                .and_then(|s| s.strip_suffix(rel_path.to_str().unwrap_or("")))
+                .map(Path::new);
+            let (mod_owner, opt_vpath, is_standalone_artifact) =
+                resolve_mod_owner_and_virtual_path_smart(
+                    scan_parent.or(Some(mods_dir)),
+                    rel_path,
+                    &tier_folders_lower,
+                    &standalone_artifact_exts,
+                    target_filter_lower.as_ref(),
+                    &mut folder_package_cache,
+                );
             if mod_owner.is_empty() {
                 continue;
             }
@@ -1076,57 +1531,79 @@ pub async fn run_conflict_radar(
                 rel_norm: rel_norm.as_str(),
                 mod_owner,
                 opt_vpath,
+                is_standalone_artifact,
                 ext_lower,
             });
         }
 
-        let cache_root = if !saved_coords.vault_path.trim().is_empty() {
-            saved_coords.vault_path.clone()
-        } else {
-            mods_dir.to_string_lossy().to_string()
-        };
-        let existing_cache = if !cache_root.trim().is_empty() && Path::new(&cache_root).exists() {
-            crate::utils::load_radar_analyzer_cache_map(&cache_root)
-        } else {
-            HashMap::new()
-        };
-        let analyzer_sigs: Vec<String> = configured_analyzers
-            .iter()
-            .map(compute_analyzer_sig)
-            .collect();
+        let total_active = active_files.len();
+        let _ = app.emit(
+            "radar-scan-progress",
+            serde_json::json!({
+                "phase": "analyzing",
+                "processed": 0,
+                "total": total_active,
+                "current_file": ""
+            }),
+        );
+        let processed_counter = AtomicUsize::new(0);
+        let emit_step = (total_active / 25).clamp(24, 96);
 
-        // Parse cache-miss containers, binary chunk tables, TOCs, and JSON selectors in parallel via Rayon
-        let evaluated: Vec<RadarFileEval> = active_files
+        // 100% Deterministic, Zero-Guesswork Radar Evaluation:
+        // Inspects ONLY exact physical/routed target file overwrites, exact VFS relative path collisions,
+        // exact duplicate standalone filenames, and byte-identical SHA-256 content clones (zero binary chunk guesswork).
+        let evaluated: Vec<DeterministicRadarFileEval> = active_files
             .par_iter()
             .map(|item| {
-                evaluate_single_radar_file(
+                let res = evaluate_deterministic_radar_file(
                     item,
                     &install_routes,
                     &live_root,
                     &docs_root,
                     mods_dir,
                     &vfs_ext_filter,
-                    &archive_exts,
-                    &manifest_lower,
-                    &configured_analyzers,
-                    &analyzer_sigs,
-                    &existing_cache,
-                )
+                );
+                let done = processed_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if done == total_active || done % emit_step == 0 {
+                    let cur_leaf = item
+                        .rel_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let _ = app.emit(
+                        "radar-scan-progress",
+                        serde_json::json!({
+                            "phase": "analyzing",
+                            "processed": done,
+                            "total": total_active,
+                            "current_file": cur_leaf
+                        }),
+                    );
+                }
+                res
             })
             .collect();
 
-        let mut cache_misses_batch: Vec<(String, String, u64, u64, Vec<String>)> = Vec::new();
-        let mut sig_hasher = Sha256::new();
-        for a_sig in &analyzer_sigs {
-            sig_hasher.update(a_sig.as_bytes());
-            sig_hasher.update(b";");
-        }
+        let _ = app.emit(
+            "radar-scan-progress",
+            serde_json::json!({
+                "phase": "correlating",
+                "processed": total_active,
+                "total": total_active,
+                "current_file": ""
+            }),
+        );
+
+        let mut files_by_exact_size: HashMap<u64, Vec<(String, PathBuf)>> = HashMap::new();
+        let mut duplicate_hash_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut duplicate_filename_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
         for ev in evaluated {
-            sig_hasher.update(ev.mod_owner.as_bytes());
-            sig_hasher.update(ev.file_mtime.to_le_bytes());
-            sig_hasher.update(ev.file_size.to_le_bytes());
-            if !ev.cache_misses.is_empty() {
-                cache_misses_batch.extend(ev.cache_misses);
+            if ev.file_size > 32 && ev.file_size <= 512 * 1024 * 1024 {
+                files_by_exact_size
+                    .entry(ev.file_size)
+                    .or_default()
+                    .push((ev.mod_owner.clone(), ev.full_path.clone()));
             }
             if let Some(rk) = ev.route_key {
                 route_owners
@@ -1140,43 +1617,33 @@ pub async fn run_conflict_radar(
                     .or_default()
                     .insert(ev.mod_owner.clone());
             }
-            for member in ev.archive_keys {
-                archive_owners
-                    .entry(member)
+            if let Some(slk) = ev.standalone_leaf_key {
+                duplicate_filename_owners
+                    .entry(slk)
                     .or_default()
                     .insert(ev.mod_owner.clone());
             }
-            for (analyzer_id, keys) in ev.binary_hits {
-                let bucket = binary_owners_by_analyzer
-                    .entry(analyzer_id)
-                    .or_default();
-                for key in keys {
-                    bucket.entry(key).or_default().insert(ev.mod_owner.clone());
-                }
-            }
-            for (analyzer_id, vprefix, keys) in ev.json_hits {
-                let bucket = json_key_owners_by_analyzer
-                    .entry(analyzer_id)
-                    .or_default();
-                for key in keys {
-                    let formatted = if vprefix.is_empty() {
-                        key
-                    } else {
-                        format!("{}#{}", vprefix, key)
-                    };
-                    bucket
-                        .entry(formatted)
-                        .or_default()
-                        .insert(ev.mod_owner.clone());
-                }
-            }
         }
 
-        if !cache_misses_batch.is_empty()
-            && !cache_root.trim().is_empty()
-            && Path::new(&cache_root).exists()
-        {
-            crate::utils::save_radar_analyzer_cache_batch(&cache_root, &cache_misses_batch);
+        // Universal Exact-Content Duplicate Detection (0 format parsers needed: hashes ONLY same-size candidates across distinct owners)
+        for (sz, group) in files_by_exact_size {
+            if group.len() < 2 {
+                continue;
+            }
+            let distinct_owners: HashSet<&str> = group.iter().map(|(o, _)| o.as_str()).collect();
+            if distinct_owners.len() < 2 {
+                continue;
+            }
+            for (owner, fpath) in group {
+                if let Some(digest) = compute_file_sha256_bounded(&fpath) {
+                    let fname = fpath
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| format!("{}B", sz));
+                    let key = format!("sha256:{}:{}", &digest[..16], fname);
+                    duplicate_hash_owners.entry(key).or_default().insert(owner);
+                }
+            }
         }
 
         let mut pair_map: BTreeMap<(String, String), PairCollisionAccumulator> = BTreeMap::new();
@@ -1184,7 +1651,7 @@ pub async fn run_conflict_radar(
             &route_owners,
             "routed_destination_overwrite",
             "install_routes",
-            true,
+            false,
             true,
             &fatal_exts,
             &mut pair_map,
@@ -1198,54 +1665,50 @@ pub async fn run_conflict_radar(
             &fatal_exts,
             &mut pair_map,
         );
+        let empty_fatal_exts: HashSet<String> = HashSet::new();
         record_resource_collisions(
-            &archive_owners,
-            "archive_member",
-            "archive_member",
+            &duplicate_hash_owners,
+            "exact_content_duplicate",
+            "sha256_identity",
             false,
             false,
-            &fatal_exts,
+            &empty_fatal_exts,
             &mut pair_map,
         );
-        for (analyzer_id, bucket) in &binary_owners_by_analyzer {
-            record_resource_collisions(
-                bucket,
-                "binary_chunk_index",
-                analyzer_id,
-                true,
-                false,
-                &fatal_exts,
-                &mut pair_map,
-            );
-        }
-        for (analyzer_id, bucket) in &json_key_owners_by_analyzer {
-            record_resource_collisions(
-                bucket,
-                "json_xml_key",
-                analyzer_id,
-                false,
-                false,
-                &fatal_exts,
-                &mut pair_map,
-            );
-        }
+        record_resource_collisions(
+            &duplicate_filename_owners,
+            "duplicate_filename",
+            "duplicate_filename",
+            false,
+            false,
+            &empty_fatal_exts,
+            &mut pair_map,
+        );
 
         let mut conflicts: Vec<Conflict> = pair_map
             .into_iter()
             .map(|((mod_a, mod_b), acc)| {
                 let shared_assets = acc.resources.len();
+                let is_exact_dup = acc.conflict_types.contains("exact_content_duplicate");
+                let is_dup_filename = acc.conflict_types.contains("duplicate_filename");
+                let overlap_ratio = if is_exact_dup || is_dup_filename {
+                    1.0
+                } else {
+                    0.0
+                };
+
                 let severity_rank = if acc.has_fatal_collision {
                     4
-                } else if shared_assets >= 10
-                    || (acc.has_binary_collision && shared_assets >= 3)
-                {
-                    3
-                } else if shared_assets >= 3 || acc.has_binary_collision {
+                } else if is_exact_dup || is_dup_filename {
                     2
                 } else {
-                    1
+                    3
                 };
-                let conflict_type = if acc.conflict_types.len() == 1 {
+                let conflict_type = if is_exact_dup {
+                    "exact_content_duplicate".to_string()
+                } else if is_dup_filename {
+                    "duplicate_filename".to_string()
+                } else if acc.conflict_types.len() == 1 {
                     acc.conflict_types.into_iter().next().unwrap_or_default()
                 } else {
                     acc.conflict_types
@@ -1270,6 +1733,7 @@ pub async fn run_conflict_radar(
                     conflict_type,
                     analyzer_id,
                     sample_resources,
+                    overlap_ratio,
                 }
             })
             .collect();
@@ -1281,54 +1745,15 @@ pub async fn run_conflict_radar(
                 .then_with(|| a.mod_pair.cmp(&b.mod_pair))
         });
 
-        // Persist canonical resource keys into `.sanctuary_cache.db` for <10ms crash autopsy correlation
-        // Skip SQLite DELETE+INSERT rewrite completely when active files & analyzer signatures are unchanged
-        let chunk_index_sig = hex::encode(&sig_hasher.finalize()[..16]);
-        let index_already_current = cache_misses_batch.is_empty()
-            && !saved_coords.vault_path.trim().is_empty()
-            && crate::utils::get_vault_kv(&saved_coords.vault_path, "radar_chunk_index_sig")
-                .map(|(stored, _)| stored == chunk_index_sig)
-                .unwrap_or(false);
-
-        if !saved_coords.vault_path.trim().is_empty() && !index_already_current {
-            let mut chunk_rows: Vec<(String, String)> = Vec::new();
-            let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
-            let mut push_canon_token = |tok: &str, owners: &BTreeSet<String>| {
-                let low = tok.trim().to_ascii_lowercase();
-                if low.len() < 4 {
-                    return;
-                }
-                for owner in owners {
-                    if seen_pairs.insert((low.clone(), owner.clone())) {
-                        chunk_rows.push((low.clone(), owner.clone()));
-                    }
-                }
-            };
-            for (_, bucket) in &binary_owners_by_analyzer {
-                for (key, owners) in bucket {
-                    push_canon_token(key, owners);
-                }
-            }
-            for (vpath, owners) in &vfs_owners {
-                push_canon_token(vpath, owners);
-            }
-            for (member, owners) in &archive_owners {
-                push_canon_token(member, owners);
-            }
-            for (_, bucket) in &json_key_owners_by_analyzer {
-                for (key, owners) in bucket {
-                    push_canon_token(key, owners);
-                }
-            }
-            if !chunk_rows.is_empty() {
-                crate::utils::replace_radar_chunk_index(&saved_coords.vault_path, &chunk_rows);
-                crate::utils::set_vault_kv(
-                    &saved_coords.vault_path,
-                    "radar_chunk_index_sig",
-                    &chunk_index_sig,
-                );
-            }
-        }
+        let _ = app.emit(
+            "radar-scan-progress",
+            serde_json::json!({
+                "phase": "complete",
+                "processed": total_active,
+                "total": total_active,
+                "current_file": ""
+            }),
+        );
 
         Ok(serde_json::json!({
             "total_packages": installed_files.len(),
@@ -1375,6 +1800,7 @@ mod tests {
             rel_norm: "JsonMod/tuning.json",
             mod_owner: "JsonMod".to_string(),
             opt_vpath: Some("tuning.json".to_string()),
+            is_standalone_artifact: false,
             ext_lower: "json".to_string(),
         };
 
@@ -1435,6 +1861,145 @@ mod tests {
         assert_eq!(ev3.cache_hits_count, 0);
         assert_eq!(ev3.cache_misses.len(), 1);
         assert_eq!(ev3.json_hits[0].2.len(), 3);
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_zero_instance_binary_keys_are_ignored() {
+        // Non-zero Type (0x0166038C), Group = 0, 64-bit Instance = 0 -> per-container internal directory record
+        let local_namemap_key: [u8; 16] = [
+            0x8C, 0x03, 0x66, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        assert!(is_null_or_file_local_binary_key(&local_namemap_key));
+
+        // Real shared tuning/asset record with non-zero 64-bit Instance ID -> MUST NOT be skipped
+        let real_record_key: [u8; 16] = [
+            0x8C, 0x03, 0x66, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x42, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+        ];
+        assert!(!is_null_or_file_local_binary_key(&real_record_key));
+    }
+
+    #[test]
+    fn test_standalone_artifacts_use_duplicate_filename_instead_of_vfs_collision() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_radar_standalone_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let creator_dir = base.join("CreatorSubfolder");
+        let pkg_mod_dir = base.join("PackagedVfsMod");
+        std::fs::create_dir_all(&creator_dir).unwrap();
+        std::fs::create_dir_all(&pkg_mod_dir).unwrap();
+        std::fs::write(pkg_mod_dir.join("manifest.json"), br#"{"name":"Packaged"}"#).unwrap();
+
+        let standalone_file = creator_dir.join("Window4.modpkg");
+        std::fs::write(&standalone_file, b"binary_payload").unwrap();
+        let packaged_asset = pkg_mod_dir.join("hook.dll");
+        std::fs::write(&packaged_asset, b"dll_payload").unwrap();
+
+        let mut standalone_exts = HashSet::new();
+        standalone_exts.insert("modpkg".to_string());
+        let tier_folders = HashSet::new();
+        let mut cache = HashMap::new();
+
+        let (owner_standalone, vpath_standalone, is_standalone) =
+            resolve_mod_owner_and_virtual_path_smart(
+                Some(&base),
+                Path::new("CreatorSubfolder/Window4.modpkg"),
+                &tier_folders,
+                &standalone_exts,
+                None,
+                &mut cache,
+            );
+        assert_eq!(owner_standalone, "CreatorSubfolder/Window4.modpkg");
+        assert_eq!(vpath_standalone.as_deref(), Some("window4.modpkg"));
+        assert!(is_standalone);
+
+        let (owner_pkg, vpath_pkg, is_pkg_standalone) =
+            resolve_mod_owner_and_virtual_path_smart(
+                Some(&base),
+                Path::new("PackagedVfsMod/hook.dll"),
+                &tier_folders,
+                &standalone_exts,
+                None,
+                &mut cache,
+            );
+        assert_eq!(owner_pkg, "PackagedVfsMod");
+        assert_eq!(vpath_pkg.as_deref(), Some("hook.dll"));
+        assert!(!is_pkg_standalone);
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_bitmask_constant_header_handles_non_key_slots_and_ignored_prefixes() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_radar_bitmask_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let pkg_path = base.join("sample.modpkg");
+
+        // Build synthetic DBPF-style container:
+        // Header: magic 0x44425046 at 0, count = 2 at offset 36, index_offset = 96 at offset 64
+        let mut buf = vec![0u8; 96];
+        buf[0..4].copy_from_slice(&[0x44, 0x42, 0x50, 0x46]);
+        buf[36..40].copy_from_slice(&2u32.to_le_bytes());
+        buf[64..68].copy_from_slice(&96u32.to_le_bytes());
+
+        // Index table at offset 96 with flags = (1 << 1) | (1 << 7) = 0x82:
+        // Slot 1 (Group, inside key) is constant = 0x00000000
+        // Slot 7 (Compressed flag, OUTSIDE key_size=16, inside entry_size=32!) is constant = 0x00015A42
+        // Dynamic entry size = 32 - 2*4 = 24 bytes ([Type:4][InstHi:4][InstLo:4][Offset:4][FileSize:4][MemSize:4])
+        buf.extend_from_slice(&0x0000_0082u32.to_le_bytes());
+        buf.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // const slot 1 (Group)
+        buf.extend_from_slice(&0x0001_5A42u32.to_le_bytes()); // const slot 7 (Compressed)
+
+        // Entry 0: Additive STBL Type [DA, 57, 05, 22] -> MUST be skipped by ignored_key_prefixes!
+        buf.extend_from_slice(&[0xDA, 0x57, 0x05, 0x22]); // Type
+        buf.extend_from_slice(&0x0011_2233u32.to_le_bytes()); // InstHi
+        buf.extend_from_slice(&0x4455_6677u32.to_le_bytes()); // InstLo
+        buf.extend_from_slice(&[0u8; 12]); // Offset, FileSize, MemSize
+
+        // Entry 1: Real Gameplay Tuning Type [22, FA, 97, EB] -> MUST be extracted accurately without 4-byte drift!
+        buf.extend_from_slice(&[0x22, 0xFA, 0x97, 0xEB]); // Type
+        buf.extend_from_slice(&0xAABB_CCDDu32.to_le_bytes()); // InstHi
+        buf.extend_from_slice(&0x1122_3344u32.to_le_bytes()); // InstLo
+        buf.extend_from_slice(&[0u8; 12]); // Offset, FileSize, MemSize
+
+        std::fs::write(&pkg_path, &buf).unwrap();
+
+        let analyzer = SchemaConflictAnalyzer {
+            id: "binary_index_table".into(),
+            analyzer_type: "binary_chunk_index".into(),
+            extensions: vec![".modpkg".into()],
+            magic_bytes: Some("0x44425046".into()),
+            header_offset: Some(0),
+            index_count_offset: Some(36),
+            index_offset_pos: Some(64),
+            entry_size: Some(32),
+            key_size: Some(16),
+            endian: Some("le".into()),
+            bitmask_constant_header: Some(true),
+            ignored_key_prefixes: Some(vec!["da570522".into()]),
+            ..Default::default()
+        };
+
+        let keys = extract_binary_chunk_keys(&pkg_path, &analyzer);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0], "22fa97eb00000000ddccbbaa44332211");
+
+        // Also verify `_do_not_unzip_.txt` inside script archives is excluded
+        assert!(is_common_vendored_or_doc_archive_member(
+            "_do_not_unzip_.txt",
+            "_do_not_unzip_.txt"
+        ));
+        assert!(!is_common_vendored_or_doc_archive_member(
+            "mc_career/mc_career.pyc",
+            "mc_career.pyc"
+        ));
 
         let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
     }

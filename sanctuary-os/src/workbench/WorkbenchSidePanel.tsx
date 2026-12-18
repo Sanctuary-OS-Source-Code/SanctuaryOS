@@ -328,17 +328,8 @@ export function WorkbenchSidePanel({
                   </PanelHeaderGroup>
                )}
 
-               {/* 2. Primary Actions (Timeline | Save | Publish | Overflow Menu) */}
+               {/* 2. Primary Commit Actions (Save + Optional Publish) */}
                <PanelHeaderGroup>
-                  <PanelHeaderButton
-                     icon={t("icon_history", "history")}
-                     tooltip={t("btn_timeline", "Version Timeline")}
-                     onClick={() => {
-                        if (setTimelineInitialSelection) setTimelineInitialSelection('latest');
-                        setShowTimeline(true);
-                     }}
-                  />
-
                   {editorState.problemsList.length > 0 && hasUnsavedChanges ? (
                      layoutState.confirmSaveWithErrors ? (
                         <>
@@ -378,6 +369,35 @@ export function WorkbenchSidePanel({
                      />
                   )}
 
+                  {isTemplateMode && canPublishNexusAssets && (
+                     <PanelHeaderButton
+                        icon={t("icon_cloud_upload", "cloud_upload")}
+                        tooltip={
+                           (!session || localStorage.getItem("sanctuary_blacklisted") === "true")
+                              ? (localStorage.getItem("sanctuary_blacklisted") === "true"
+                                 ? t("alert_comm_banned", "Community access restricted")
+                                 : t("alert_guest_mode", "Sign in required"))
+                              : (editorState.problemsList.length > 0
+                                 ? t("err_publish_blocks", "Fix syntax errors before publishing")
+                                 : t("btn_publish", "Publish"))
+                        }
+                        variant="accent"
+                        disabled={editorState.problemsList.length > 0 || !session || localStorage.getItem("sanctuary_blacklisted") === "true"}
+                        onClick={() => setIsPushModalOpen(true)}
+                     />
+                  )}
+               </PanelHeaderGroup>
+
+               {/* 3. Top-Level Sibling Overflow Menu (Timeline, Export, Revert, Preview, Fullscreen) */}
+               <PanelHeaderGroup overflow>
+                  <PanelHeaderButton
+                     icon={t("icon_history", "history")}
+                     tooltip={t("btn_timeline", "Version Timeline")}
+                     onClick={() => {
+                        if (setTimelineInitialSelection) setTimelineInitialSelection('latest');
+                        setShowTimeline(true);
+                     }}
+                  />
                   {isTemplateMode && (
                      <PanelHeaderButton
                         icon={t("icon_download", "download")}
@@ -401,83 +421,62 @@ export function WorkbenchSidePanel({
                         }}
                      />
                   )}
-
-                  {isTemplateMode && canPublishNexusAssets && (
+                  <PanelHeaderButton
+                     icon={t("icon_undo", "undo")}
+                     tooltip={t("workbench_undo_all_unsaved", "Revert Edits")}
+                     variant={hasUnsavedChanges ? "warning" : "default"}
+                     disabled={!hasUnsavedChanges}
+                     onClick={() => editorState.handleUndoAllUnsaved()}
+                  />
+                  {!isTemplateMode && (
                      <PanelHeaderButton
-                        icon={t("icon_cloud_upload", "cloud_upload")}
-                        tooltip={
-                           (!session || localStorage.getItem("sanctuary_blacklisted") === "true")
-                              ? (localStorage.getItem("sanctuary_blacklisted") === "true"
-                                 ? t("alert_comm_banned", "Community access restricted")
-                                 : t("alert_guest_mode", "Sign in required"))
-                              : (editorState.problemsList.length > 0
-                                 ? t("err_publish_blocks", "Fix syntax errors before publishing")
-                                 : t("btn_publish", "Publish"))
-                        }
-                        variant="accent"
-                        disabled={editorState.problemsList.length > 0 || !session || localStorage.getItem("sanctuary_blacklisted") === "true"}
-                        onClick={() => setIsPushModalOpen(true)}
+                        icon={t("icon_restart_alt", "restart_alt")}
+                        tooltip={t("workbench_reset_all_modified", "Reset Modified")}
+                        disabled={modifiedCount === 0}
+                        onClick={handleResetAllModified}
                      />
                   )}
-
-                  <PanelHeaderGroup overflow>
-                     <PanelHeaderButton
-                        icon={t("icon_undo", "undo")}
-                        tooltip={t("workbench_undo_all_unsaved", "Revert Edits")}
-                        variant={hasUnsavedChanges ? "warning" : "default"}
-                        disabled={!hasUnsavedChanges}
-                        onClick={() => editorState.handleUndoAllUnsaved()}
-                     />
-                     {!isTemplateMode && (
+                  {isTemplateMode && (
+                     <>
                         <PanelHeaderButton
-                           icon={t("icon_restart_alt", "restart_alt")}
-                           tooltip={t("workbench_reset_all_modified", "Reset Modified")}
-                           disabled={modifiedCount === 0}
-                           onClick={handleResetAllModified}
+                           icon={t("icon_visibility", "visibility")}
+                           tooltip={t("preview", "Preview")}
+                           isActive={previewMode === 'preview'}
+                           onClick={() => setPreviewMode('preview')}
                         />
-                     )}
-                     {isTemplateMode && (
-                        <>
-                           <PanelHeaderButton
-                              icon={t("icon_visibility", "visibility")}
-                              tooltip={t("preview", "Preview")}
-                              isActive={previewMode === 'preview'}
-                              onClick={() => setPreviewMode('preview')}
-                           />
-                           <PanelHeaderButton
-                              icon={t("icon_description", "description")}
-                              tooltip={t("tab_file", "Target File")}
-                              isActive={previewMode === 'file'}
-                              onClick={() => setPreviewMode('file')}
-                           />
-                           <PanelHeaderButton
-                              icon={t("icon_visibility_off", "visibility_off")}
-                              tooltip={t("tab_off", "Hide Preview")}
-                              isActive={previewMode === 'off'}
-                              onClick={() => setPreviewMode('off')}
-                           />
-                           <PanelHeaderButton
-                              icon={t("icon_help", "help")}
-                              tooltip={t("btn_info", "Template Guide")}
-                              onClick={() => openSanctuaryCodex({ domain: "guides", doc: "workbench" })}
-                           />
-                        </>
-                     )}
-                     {((!isTemplateMode && activeTab === 'dual') || (isTemplateMode && authorTab === 'raw' && (previewMode === 'preview' || previewMode === 'file'))) && (
                         <PanelHeaderButton
-                           icon={layoutState.isScrollLocked ? t("icon_lock", "lock") : t("icon_lock_open", "lock_open")}
-                           tooltip={t("sync_scroll", "Sync Scroll")}
-                           isActive={layoutState.isScrollLocked}
-                           onClick={() => layoutState.setIsScrollLocked(!layoutState.isScrollLocked)}
+                           icon={t("icon_description", "description")}
+                           tooltip={t("tab_file", "Target File")}
+                           isActive={previewMode === 'file'}
+                           onClick={() => setPreviewMode('file')}
                         />
-                     )}
+                        <PanelHeaderButton
+                           icon={t("icon_visibility_off", "visibility_off")}
+                           tooltip={t("tab_off", "Hide Preview")}
+                           isActive={previewMode === 'off'}
+                           onClick={() => setPreviewMode('off')}
+                        />
+                        <PanelHeaderButton
+                           icon={t("icon_help", "help")}
+                           tooltip={t("btn_info", "Template Guide")}
+                           onClick={() => openSanctuaryCodex({ domain: "guides", doc: "workbench" })}
+                        />
+                     </>
+                  )}
+                  {((!isTemplateMode && activeTab === 'dual') || (isTemplateMode && authorTab === 'raw' && (previewMode === 'preview' || previewMode === 'file'))) && (
                      <PanelHeaderButton
-                        icon={layoutState.isFullscreen ? t("icon_fullscreen_exit", "fullscreen_exit") : t("icon_fullscreen", "fullscreen")}
-                        tooltip={layoutState.isFullscreen ? t("btn_exit_fullscreen", "Exit Fullscreen") : t("btn_fullscreen", "Fullscreen")}
-                        isActive={layoutState.isFullscreen}
-                        onClick={() => layoutState.setIsFullscreen(!layoutState.isFullscreen)}
+                        icon={layoutState.isScrollLocked ? t("icon_lock", "lock") : t("icon_lock_open", "lock_open")}
+                        tooltip={t("sync_scroll", "Sync Scroll")}
+                        isActive={layoutState.isScrollLocked}
+                        onClick={() => layoutState.setIsScrollLocked(!layoutState.isScrollLocked)}
                      />
-                  </PanelHeaderGroup>
+                  )}
+                  <PanelHeaderButton
+                     icon={layoutState.isFullscreen ? t("icon_fullscreen_exit", "fullscreen_exit") : t("icon_fullscreen", "fullscreen")}
+                     tooltip={layoutState.isFullscreen ? t("btn_exit_fullscreen", "Exit Fullscreen") : t("btn_fullscreen", "Fullscreen")}
+                     isActive={layoutState.isFullscreen}
+                     onClick={() => layoutState.setIsFullscreen(!layoutState.isFullscreen)}
+                  />
                </PanelHeaderGroup>
             </>
          }
@@ -826,6 +825,7 @@ export function WorkbenchSidePanel({
                            setProblemsList={editorState.setProblemsList}
                            isResizingPreview={layoutState.isResizingPreview}
                            fileName={selectedFile?.name}
+                           isDirty={Boolean(hasUnsavedChanges)}
                            showSyncScroll={activeTab === 'dual'}
                            isScrollLocked={layoutState.isScrollLocked}
                            onToggleScrollLock={() => layoutState.setIsScrollLocked(!layoutState.isScrollLocked)}
@@ -902,18 +902,16 @@ export function WorkbenchSidePanel({
                            </div>
                         ) : (
                            <>
-                              <div className="shrink-0 flex items-center justify-center z-10 w-full overflow-visible flex-wrap pb-3 pt-1">
-                                 <div className="glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] rounded-full px-4 py-1.5 shadow-lg flex items-center gap-2">
-                                    <WorkbenchTemplateTools
-                                       parsedData={editorState.parsedData}
-                                       rawText={editorState.rawText}
-                                       setRawText={(val) => editorState.handleRawChange(val, true)}
-                                       files={files}
-                                       t={t}
-                                       handleInsertSnippet={editorState.handleInsertSnippet}
-                                       handleAutoMap={editorState.handleAutoMap}
-                                    />
-                                 </div>
+                              <div className="shrink-0 w-full pb-2.5">
+                                 <WorkbenchTemplateTools
+                                    parsedData={editorState.parsedData}
+                                    rawText={editorState.rawText}
+                                    setRawText={(val) => editorState.handleRawChange(val, true)}
+                                    files={files}
+                                    t={t}
+                                    handleInsertSnippet={editorState.handleInsertSnippet}
+                                    handleAutoMap={editorState.handleAutoMap}
+                                 />
                               </div>
 
                               <div className="monaco-wrapper flex-1 relative w-full min-w-0 min-h-0 glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
@@ -926,6 +924,7 @@ export function WorkbenchSidePanel({
                                     setProblemsList={editorState.setProblemsList}
                                     isResizingPreview={layoutState.isResizingPreview}
                                     fileName={selectedFile?.name}
+                                    isDirty={Boolean(hasUnsavedChanges)}
                                     showSyncScroll={previewMode === 'preview' || previewMode === 'file'}
                                     isScrollLocked={layoutState.isScrollLocked}
                                     onToggleScrollLock={() => layoutState.setIsScrollLocked(!layoutState.isScrollLocked)}

@@ -192,6 +192,22 @@ pub(crate) async fn resolve_brokered_download_url(
             .send()
             .await
             .map_err(|_| "DIRECT_DOWNLOAD_HTML_GATE".to_string())?;
+        // Honor Nexus Mods API rate-limit headers (X-RL-Hourly-Remaining / X-RL-Daily-Remaining)
+        let hourly_rem = resp
+            .headers()
+            .get("x-rl-hourly-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(100);
+        let daily_rem = resp
+            .headers()
+            .get("x-rl-daily-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(100);
+        if resp.status().as_u16() == 429 || (hourly_rem <= 0 && daily_rem <= 0) {
+            return Err("DIRECT_DOWNLOAD_HTML_GATE".to_string());
+        }
         if !resp.status().is_success() {
             return Err("DIRECT_DOWNLOAD_HTML_GATE".to_string());
         }
@@ -223,9 +239,45 @@ pub(crate) async fn resolve_brokered_download_url(
     if let Some(host) = parsed.host_str() {
         let host_low = host.to_ascii_lowercase();
         if host_low == "api.curseforge.com" {
-            if let Some(cf_key) = load_unsealed_provider_key("curseforge") {
-                extra_headers.push(("x-api-key".to_string(), cf_key));
+            let Some(cf_key) = load_unsealed_provider_key("curseforge") else {
+                return Err("DIRECT_DOWNLOAD_HTML_GATE".to_string());
+            };
+            // Respect CurseForge Third-Party API ToS: if endpoint resolves mod/file JSON with allowModDistribution == false,
+            // route user to official browser page via DIRECT_DOWNLOAD_HTML_GATE instead of direct binary pull.
+            if parsed.path().starts_with("/v1/mods/") {
+                let probe_url = validate_safe_https_url(trimmed).await?;
+                if let Ok(resp) = get_http_client()
+                    .get(probe_url)
+                    .header("User-Agent", EDGE_USER_AGENT)
+                    .header("x-api-key", &cf_key)
+                    .header("Accept", "application/json")
+                    .send()
+                    .await
+                {
+                    if let Ok(bytes) = read_bounded_response_bytes(resp).await {
+                        if let Ok(json_val) = parse_bounded_json(&bytes) {
+                            let data_obj = json_val.get("data").unwrap_or(&json_val);
+                            if data_obj.get("allowModDistribution").and_then(|v| v.as_bool())
+                                == Some(false)
+                            {
+                                return Err("DIRECT_DOWNLOAD_HTML_GATE".to_string());
+                            }
+                            if let Some(dl_url) = data_obj
+                                .get("downloadUrl")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| s.starts_with("https://"))
+                            {
+                                return Ok((dl_url.to_string(), Vec::new()));
+                            }
+                            if data_obj.get("downloadUrl").is_some_and(|v| v.is_null()) {
+                                return Err("DIRECT_DOWNLOAD_HTML_GATE".to_string());
+                            }
+                        }
+                    }
+                }
             }
+            extra_headers.push(("x-api-key".to_string(), cf_key));
         } else if host_low == "api.modrinth.com" || host_low == "cdn.modrinth.com" {
             if let Some(mr_key) = load_unsealed_provider_key("modrinth") {
                 extra_headers.push(("Authorization".to_string(), mr_key));

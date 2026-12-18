@@ -341,6 +341,108 @@ export function DirectivesEditorSidePanel({
               }}
             />
 
+            {editingRecordKind === "legal" && (() => {
+              const docVerMatch = (content || "").match(
+                /\*\*(Document Version|Version):\*\*\s*([^\n\r|]+)/i
+              );
+              const docDateMatch = (content || "").match(
+                /\*\*(Effective Date|Last Updated|Last Synchronized):\*\*\s*([^\n\r|]+)/i
+              );
+              const currentDocVer = docVerMatch?.[2]?.trim() || "";
+              const currentDocDate = docDateMatch?.[2]?.trim() || "";
+
+              const applyLegalHeaderField = (
+                kind: "version" | "date",
+                nextVal: string
+              ) => {
+                let nextMd = String(content || "");
+                const cleanVal = nextVal.trim();
+                if (kind === "version") {
+                  if (/\*\*(?:Document Version|Version):\*\*\s*[^\n\r|]+/i.test(nextMd)) {
+                    nextMd = nextMd.replace(
+                      /(\*\*(?:Document Version|Version):\*\*\s*)([^\n\r|]+)/i,
+                      `$1${cleanVal || "v0.6.0"} `
+                    );
+                  } else {
+                    nextMd = `**Document Version:** ${cleanVal || "v0.6.0"}\n\n${nextMd}`;
+                  }
+                } else {
+                  if (
+                    /\*\*(?:Effective Date|Last Updated|Last Synchronized):\*\*\s*[^\n\r|]+/i.test(
+                      nextMd
+                    )
+                  ) {
+                    nextMd = nextMd.replace(
+                      /(\*\*(?:Effective Date|Last Updated|Last Synchronized):\*\*\s*)([^\n\r|]+)/i,
+                      `$1${cleanVal || new Date().toLocaleDateString()} `
+                    );
+                  } else {
+                    nextMd = `**Last Updated:** ${cleanVal || new Date().toLocaleDateString()}\n\n${nextMd}`;
+                  }
+                }
+                setContent(nextMd);
+                setIsDirty(true);
+                if (editor && editorMode === "wysiwyg") {
+                  editor.commands.setContent(nextMd);
+                }
+              };
+
+              return (
+                <UniversalGroup
+                  title={t(
+                    "legal_doc_version_meta_group",
+                    "Document Version & Effective Date"
+                  )}
+                  icon={t("icon_tag", "tag")}
+                  headerAction={
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_today", "today")}
+                      label={t("keepers_stamp_today_btn", "Set Today's Date")}
+                      onClick={() =>
+                        applyLegalHeaderField(
+                          "date",
+                          new Date().toLocaleDateString()
+                        )
+                      }
+                      className="!px-2.5 !py-1 !text-[10px]"
+                    />
+                  }
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                        {t("release_notes_meta_version", "Version Number")}
+                      </label>
+                      <input
+                        type="text"
+                        value={currentDocVer}
+                        onChange={(e) =>
+                          applyLegalHeaderField("version", e.target.value)
+                        }
+                        placeholder="v0.6.0"
+                        className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                        {t("updated_date", "Last Updated")}
+                      </label>
+                      <input
+                        type="text"
+                        value={currentDocDate}
+                        onChange={(e) =>
+                          applyLegalHeaderField("date", e.target.value)
+                        }
+                        placeholder={new Date().toLocaleDateString()}
+                        className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                  </div>
+                </UniversalGroup>
+              );
+            })()}
+
             {activeCanonicalMeta && (
               <PostEditorModeTiles
                 mode={editorMode}

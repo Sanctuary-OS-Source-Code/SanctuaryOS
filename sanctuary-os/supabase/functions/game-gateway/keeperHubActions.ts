@@ -35,6 +35,7 @@ import {
 } from './reportActActions.ts'
 import { runSpokeDatabaseHealthProbe } from './spokeHealthAndOnboardingActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
+import { runStatutoryAndRetentionWatchdog } from './statutoryHelpers.ts'
 
 export async function handleKeeperHubActions(ctx: {
   action: string;
@@ -47,6 +48,47 @@ export async function handleKeeperHubActions(ctx: {
   corsHeaders: Record<string, string>;
 }): Promise<Response | null> {
   const { action, payload, game_id, v_user_id, hubRole, hubIsBanned, supabaseAdmin, corsHeaders } = ctx;
+
+    if (action === 'run_statutory_and_retention_watchdog') {
+      if (hubRole !== 'keeper' || hubIsBanned) {
+        throw new Error('Forbidden: Only Keepers Core may invoke forced statutory watchdog sweeps.')
+      }
+      const res = await runStatutoryAndRetentionWatchdog(supabaseAdmin, { force: true })
+      return new Response(JSON.stringify({ ok: true, ...res }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
+
+    if (action === 'keeper_set_statutory_offline_public_key') {
+      if (hubRole !== 'keeper' || hubIsBanned) {
+        throw new Error('Forbidden: Only Keepers Core may configure the offline statutory public key.')
+      }
+      const pubJwkStr =
+        typeof payload?.public_key_jwk === 'string'
+          ? payload.public_key_jwk.trim()
+          : JSON.stringify(payload?.public_key_jwk || {})
+      const parsed = JSON.parse(pubJwkStr)
+      if (parsed?.kty !== 'EC' || parsed?.crv !== 'P-256' || !parsed?.x || !parsed?.y || parsed?.d) {
+        throw new Error('Expected a P-256 public key JWK (without private parameter "d").')
+      }
+      await supabaseAdmin.rpc('internal_set_runtime_secret', {
+        p_key: 'STATUTORY_OFFLINE_PUBLIC_KEY_JWK',
+        p_value: JSON.stringify({ kty: 'EC', crv: 'P-256', x: parsed.x, y: parsed.y }),
+      })
+      await writeSafeAuditLog(supabaseAdmin, {
+        action: 'Configured Offline Statutory Public Sealing Key (P-256)',
+        target_table: 'runtime_secrets',
+        target_name: 'STATUTORY_OFFLINE_PUBLIC_KEY_JWK',
+        actor_id: v_user_id,
+        game_name: 'Core OS',
+        reason: 'Activated asymmetric offline-private-key encryption for statutory compliance envelopes',
+      })
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }
 
     if (action === 'keeper_upsert_game') {
       if (hubRole !== 'keeper' || hubIsBanned) {
@@ -590,6 +632,55 @@ export async function handleKeeperHubActions(ctx: {
         .select('id, name, schema_id, is_active, is_keepers_only, launch_stage')
         .single()
       if (updErr) throw updErr
+
+      // Synchronize linked Partner Spoke Application onboarding checklist so both sides stay on the same page
+      try {
+        const { data: linkedTickets } = await supabaseAdmin
+          .from('keeper_tickets')
+          .select('id, status, metadata')
+          .eq('ticket_type', 'Partner Spoke Application');
+        const nowStageIso = new Date().toISOString();
+        for (const tk of linkedTickets || []) {
+          const pApp = tk?.metadata?.partner_application;
+          if (pApp && String(pApp.approved_game_id || '') === targetId) {
+            const nextOnboardingStatus =
+              requestedStage === 'live'
+                ? 'live'
+                : String(pApp.onboarding_status || '') === 'live'
+                  ? 'connected'
+                  : pApp.onboarding_status || 'connected';
+            const nextMeta = {
+              ...(tk.metadata || {}),
+              partner_application: {
+                ...pApp,
+                onboarding_status: nextOnboardingStatus,
+                current_launch_stage: requestedStage,
+                ...(requestedStage === 'live'
+                  ? {
+                      launched_live_at: pApp.launched_live_at || nowStageIso,
+                      launched_live_by: v_user_id,
+                    }
+                  : {}),
+                onboarding_checklist: {
+                  ...(pApp.onboarding_checklist || {}),
+                  launched_live: requestedStage === 'live',
+                  ...(requestedStage === 'live'
+                    ? { launched_live_at: pApp.onboarding_checklist?.launched_live_at || nowStageIso }
+                    : {}),
+                },
+              },
+            };
+            await supabaseAdmin
+              .from('keeper_tickets')
+              .update({
+                ...(requestedStage === 'live' ? { status: 'RESOLVED' } : {}),
+                metadata: nextMeta,
+                updated_at: nowStageIso,
+              })
+              .eq('id', tk.id);
+          }
+        }
+      } catch {}
 
       let spokeStageDb: any = null
       try {

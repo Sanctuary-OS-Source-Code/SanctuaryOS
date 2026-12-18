@@ -8,6 +8,11 @@ import {
   getCloudSessionCleanMods,
   checkAndPromptSymlinkCloudSyncConsent,
 } from "../utils/cloudSyncGuard";
+import {
+  evaluateDefconBackupPlan,
+  findMatchingWorldSnapshotForBuild,
+  type DefconBackupEvaluationResult,
+} from "../side-panels/TimeCapsuleOverviewDrawers";
 
 export function useLaunchLogic(
   askCustom: (
@@ -30,7 +35,10 @@ export function useLaunchLogic(
   const setStatus = useStore((s) => s.setStatus);
   const { t } = useLexicon();
 
-  const runEmergencyBackupByPreference = async (config: any) => {
+  const runEmergencyBackupByPreference = async (
+    config: any,
+    plan?: DefconBackupEvaluationResult
+  ) => {
     const backupTarget = Number(config?.defcon_backup_target ?? 0);
     const state = useStore.getState();
     const hasWorldPath = Boolean(
@@ -39,22 +47,34 @@ export function useLaunchLogic(
     );
     const hasEnginePath = Boolean(config?.live_path && config?.vault_path);
 
+    const runWorld = plan
+      ? plan.needWorldBackup
+      : backupTarget === 1
+        ? hasWorldPath
+        : backupTarget === 2
+          ? !hasEnginePath && hasWorldPath
+          : hasWorldPath;
+    const runEngine = plan
+      ? Boolean(plan.needEngineBackup && triggerFullEngineBackup)
+      : Boolean(
+          triggerFullEngineBackup &&
+            (backupTarget === 2
+              ? hasEnginePath
+              : backupTarget === 1
+                ? !hasWorldPath && hasEnginePath
+                : hasEnginePath)
+        );
+
+    if (!runWorld && !runEngine) return;
+
     useModalStore.getState().setCompletedBackups([]);
     useModalStore.getState().setIsDefconBackupSession(true);
 
-    if (backupTarget === 1) {
-      if (hasWorldPath) await triggerPrePatchSnapshot(true);
-    } else if (backupTarget === 2) {
-      if (hasEnginePath && triggerFullEngineBackup) {
-        await triggerFullEngineBackup(true);
-      } else if (hasWorldPath) {
-        await triggerPrePatchSnapshot(true);
-      }
-    } else {
-      if (hasWorldPath) await triggerPrePatchSnapshot(true);
-      if (hasEnginePath && triggerFullEngineBackup) {
-        await triggerFullEngineBackup(true);
-      }
+    if (runWorld) {
+      await triggerPrePatchSnapshot(true);
+    }
+    if (runEngine && triggerFullEngineBackup) {
+      await triggerFullEngineBackup(true);
     }
   };
 
@@ -110,63 +130,120 @@ export function useLaunchLogic(
         localStorage.getItem(`sanctuary_defcon_intercept_shown_${wsScope}`) ||
         localStorage.getItem("sanctuary_defcon_intercept_shown");
 
-      if (agency === 0) {
-        // Lone Wolf: no alert on launch either
-      } else if (agency === 1) {
-        if (!hasBackedUp && !interceptShown) {
-          const confirmAlert = await askCustom(
-            t(
-              "defcon_prompt_intercept_launch",
-              "A Game Patch is Active.\n\nWould you like to run an emergency backup before launching?"
-            ),
-            false,
-            t("defcon_btn_backup_launch", "Backup & Launch"),
-            t("defcon_btn_launch_danger", "Launch (Danger)"),
-            true,
-            t("tile_global_alert", "Global Alert")
-          );
-          try {
-            localStorage.setItem(
-              `sanctuary_defcon_intercept_shown_${wsScope}`,
-              "true"
+      if (agency !== 0 && !hasBackedUp) {
+        const vaultDir = String(config?.vault_path || "").trim();
+        const docsDir = String(
+          storeState.docsPath ||
+            config?.docs_path ||
+            config?.user_data_path ||
+            ""
+        ).trim();
+        const hasWorldPath = Boolean(docsDir && vaultDir);
+        const hasEnginePath = Boolean(config?.live_path && vaultDir);
+        const freshBackups: any[] = vaultDir
+          ? await invoke<any[]>("get_backups", { vaultPath: vaultDir }).catch(
+              () => storeState.backupList || []
+            )
+          : storeState.backupList || [];
+        const liveVer = String(storeState.selectedVersion || "").trim();
+        let worldHasLiveDrift: boolean | null = null;
+        const matchingWorld = findMatchingWorldSnapshotForBuild(
+          freshBackups,
+          liveVer
+        );
+        if (matchingWorld && hasWorldPath && vaultDir) {
+          const diffs: any[] | null = await invoke<any[]>("diff_backup", {
+            vaultPath: vaultDir,
+            docsPath: docsDir,
+            backupName: matchingWorld,
+          }).catch(() => null);
+          if (Array.isArray(diffs)) {
+            worldHasLiveDrift = diffs.some(
+              (d: any) =>
+                !String(d?.path || "")
+                  .split("/")
+                  .some((p: string) => p.startsWith(".")) &&
+                d?.status !== "Identical"
             );
-            localStorage.setItem("sanctuary_defcon_intercept_shown", "true");
-          } catch {}
-
-          if (confirmAlert) {
-            setStatus(
-              t(
-                "status_executing_prepatch_snapshot",
-                "Creating save snapshot..."
-              )
-            );
-            await runEmergencyBackupByPreference(config);
-            try {
-              localStorage.setItem(
-                `sanctuary_defcon_backup_done_${wsScope}`,
-                "true"
-              );
-              localStorage.setItem("sanctuary_defcon_backup_done", "true");
-            } catch {}
-          } else {
-            const proceedAnyway = await askCustom(
-              t(
-                "defcon_prompt_confirm_danger",
-                "Are you sure you want to proceed WITHOUT a backup?"
-              ),
-              false,
-              t("defcon_btn_launch_danger", "Launch (Danger)"),
-              t("cancel", "Cancel"),
-              true,
-              t("urgent_alert", "Urgent Alert")
-            );
-            if (!proceedAnyway) return;
           }
         }
-      } else {
-        // Auto Backup (agency === 2): ensure emergency backup ran before launching
-        if (!hasBackedUp) {
-          await runEmergencyBackupByPreference(config);
+        const plan = evaluateDefconBackupPlan({
+          backupList: freshBackups,
+          currentDiskVer: liveVer,
+          source: "launch_check",
+          backupTarget: Number(config?.defcon_backup_target ?? 0),
+          hasWorldPath,
+          hasEnginePath,
+          worldHasLiveDrift,
+        });
+
+        if (plan.alreadyFullyProtected) {
+          try {
+            localStorage.setItem(
+              `sanctuary_defcon_backup_done_${wsScope}`,
+              "true"
+            );
+            localStorage.setItem("sanctuary_defcon_backup_done", "true");
+          } catch {}
+        } else if (agency === 1) {
+          if (!interceptShown) {
+            const confirmAlert = await askCustom(
+              plan.engineAlreadySealedForBuild && plan.needWorldBackup
+                ? t(
+                    "defcon_prompt_launch_world_only",
+                    "DEFCON Patch Alert Active: Engine Core is already indexed.\n\nSeal your latest World State save progress before launching?"
+                  )
+                : t(
+                    "defcon_prompt_intercept_launch",
+                    "A Game Patch Alert is Active.\n\nIndex your current build in {Backups} before launching?"
+                  ),
+              false,
+              t("defcon_btn_backup_launch", "Backup & Launch"),
+              t("defcon_btn_launch_danger", "Launch (Danger)"),
+              true,
+              t("tile_global_alert", "Global Alert")
+            );
+            try {
+              localStorage.setItem(
+                `sanctuary_defcon_intercept_shown_${wsScope}`,
+                "true"
+              );
+              localStorage.setItem("sanctuary_defcon_intercept_shown", "true");
+            } catch {}
+
+            if (confirmAlert) {
+              setStatus(
+                t(
+                  "status_executing_prepatch_snapshot",
+                  "Creating save snapshot..."
+                )
+              );
+              await runEmergencyBackupByPreference(config, plan);
+              try {
+                localStorage.setItem(
+                  `sanctuary_defcon_backup_done_${wsScope}`,
+                  "true"
+                );
+                localStorage.setItem("sanctuary_defcon_backup_done", "true");
+              } catch {}
+            } else {
+              const proceedAnyway = await askCustom(
+                t(
+                  "defcon_prompt_confirm_danger",
+                  "Are you sure you want to proceed WITHOUT indexing a snapshot?"
+                ),
+                false,
+                t("defcon_btn_launch_danger", "Launch (Danger)"),
+                t("cancel", "Cancel"),
+                true,
+                t("urgent_alert", "Urgent Alert")
+              );
+              if (!proceedAnyway) return;
+            }
+          }
+        } else {
+          // Auto Backup (agency === 2): only run missing lanes
+          await runEmergencyBackupByPreference(config, plan);
           try {
             localStorage.setItem(
               `sanctuary_defcon_backup_done_${wsScope}`,

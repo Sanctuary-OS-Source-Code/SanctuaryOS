@@ -1,7 +1,6 @@
 import { useLexicon, normalizeAllCapsForThemeCase } from '../LexiconContext';
 import {
   SidePanel,
-  ActionButton,
   PanelHeaderGroup,
   PanelHeaderButton,
   SidePanelHeroCard,
@@ -9,6 +8,7 @@ import {
 } from '../shared';
 import { isDesktop } from '../utils/envUtils';
 import { UniversalCard } from '../components/universal/UniversalCard';
+import { LiquidGlassAlertCard } from '../components/BlueprintPatchReadiness';
 import {
   KeepersPipelineConfig,
   getMonthlyServerGoalStatus,
@@ -96,183 +96,55 @@ export function LandingDonationsSection({
         }
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+      <div className="sa-card-grid w-full">
         {/* Leading Section Alert Card: Pending Web Checkout OR 100% Direct Support Advisory */}
         {!isDesktop() && pendingWebCheckout ? (
-          <div className="glass-panel rounded-[var(--radius)] p-5 flex flex-col gap-3.5 relative overflow-hidden bg-[color-mix(in_srgb,var(--warning)_4%,transparent)] border-[color-mix(in_srgb,var(--warning)_22%,transparent)] h-full">
-            <div
-              className="pointer-events-none absolute inset-0 rounded-[inherit]"
-              style={{
-                background:
-                  'radial-gradient(circle at 88% 12%, color-mix(in srgb, var(--warning) 14%, transparent) 0%, transparent 62%)',
-              }}
-            />
-            <span className="material-symbols-outlined absolute -right-3 -bottom-4 !text-[84px] text-[var(--warning)] opacity-[0.04] pointer-events-none select-none rotate-[-10deg]">
-              {t('icon_bolt', 'bolt')}
-            </span>
-
-            {/* Row 1: Warning Icon Box on Left + Status Chip on Right */}
-            <div className="flex items-center justify-between gap-3 relative z-10">
-              <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--warning)] flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined !text-[22px] animate-pulse">
-                  {t('icon_bolt', 'bolt')}
-                </span>
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t('icon_warning', 'warning')}
-                </span>
-                <span>{t('status', 'Status')}</span>
-              </span>
-            </div>
-
-            {/* Row 2: Full-Width Overline + Title (Never Truncated) */}
-            <div className="flex flex-col gap-1 relative z-10">
-              <span className="text-[10px] font-mono font-black uppercase tracking-[0.14em] text-[var(--warning)] leading-snug">
-                {t(
-                  'landing_banner_support_os_top',
-                  '$5 = +30 Days Dev Builds'
-                )}
-              </span>
-              <h3 className="text-base font-black text-[var(--text)] tracking-tight leading-snug m-0">
-                {t(
-                  'supporter_web_pending_title',
-                  'Checkout Opened in Browser Tab'
-                )}
-              </h3>
-            </div>
-
-            {/* Row 3: Recessed Warning Callout Strip */}
-            <div className="px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_24%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,transparent)] flex items-center gap-2 relative z-10">
-              <span className="material-symbols-outlined !text-[15px] text-[var(--warning)] shrink-0">
-                {t('icon_verified', 'verified')}
-              </span>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--warning)] leading-snug">
-                {t(
-                  'supporter_liability_title',
-                  '100% Non-Custodial • 0% Platform Fee'
-                )}
-              </span>
-            </div>
-
-            {/* Row 4: Body Notice */}
-            <p className="text-[11px] text-[var(--subtext)] opacity-90 leading-relaxed m-0 relative z-10">
-              {hasUserSession
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t('icon_bolt', 'bolt')}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
+            badgeIcon={t('icon_warning', 'warning')}
+            badgeLabel={t('status', 'Status')}
+            overline={t('landing_banner_support_os_top', '$5 = +30 Days Dev Builds')}
+            title={t('supporter_web_pending_title', 'Checkout Opened in Browser Tab')}
+            description={
+              hasUserSession
                 ? t(
                     'supporter_web_pending_desc',
-                    'Every $5 contribution adds +30 days of Global Dev Build access. Once completed, your account syncs automatically via webhook or you can verify your Stripe checkout receipt below.'
+                    'Every $5 contribution adds +30 days of Global Dev Build access. Once completed, your account syncs automatically via webhook or you can verify your Stripe checkout receipt.'
                   )
                 : t(
                     'supporter_auth_required_for_dev_builds',
                     'Please sign in to your Sanctuary OS account first so your donation automatically stacks +30 days of Global Dev Builds per $5.'
-                  )}
-            </p>
-
-            {/* Row 5: Action Footer */}
-            <div className="pt-3 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 relative z-10">
-              {hasUserSession ? (
-                <ActionButton
-                  variant="primary"
-                  icon={t('icon_verified', 'verified')}
-                  label={t(
-                    'supporter_web_verify_btn',
-                    'Verify Completed Donation (+30 Days / $5)'
-                  )}
-                  onClick={onOpenVerifyDrawer}
-                  className="w-full justify-center"
-                />
-              ) : (
-                <ActionButton
-                  variant="primary"
-                  icon={t('icon_key', 'key')}
-                  label={t('sidebar_authenticate', 'Authenticate')}
-                  onClick={onNavigateAuth}
-                  className="w-full justify-center"
-                />
-              )}
-            </div>
-          </div>
+                  )
+            }
+            actionLabel={
+              hasUserSession
+                ? t('supporter_web_verify_btn_short', 'Verify Donation')
+                : t('sidebar_authenticate', 'Authenticate')
+            }
+            actionIcon={hasUserSession ? t('icon_verified', 'verified') : t('icon_key', 'key')}
+            onAction={hasUserSession ? onOpenVerifyDrawer : onNavigateAuth}
+            onClick={hasUserSession ? onOpenVerifyDrawer : onNavigateAuth}
+          />
         ) : (
-          <div className="glass-panel rounded-[var(--radius)] p-5 flex flex-col gap-3.5 relative overflow-hidden bg-[color-mix(in_srgb,var(--warning)_4%,transparent)] border-[color-mix(in_srgb,var(--warning)_22%,transparent)] h-full">
-            <div
-              className="pointer-events-none absolute inset-0 rounded-[inherit]"
-              style={{
-                background:
-                  'radial-gradient(circle at 88% 12%, color-mix(in srgb, var(--warning) 14%, transparent) 0%, transparent 62%)',
-              }}
-            />
-            <span className="material-symbols-outlined absolute -right-3 -bottom-4 !text-[84px] text-[var(--warning)] opacity-[0.04] pointer-events-none select-none rotate-[-10deg]">
-              {t('icon_gpp_maybe', 'gpp_maybe')}
-            </span>
-
-            {/* Row 1: Warning Icon Box on Left + Status Chip on Right */}
-            <div className="flex items-center justify-between gap-3 relative z-10">
-              <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--warning)] flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined !text-[22px]">
-                  {t('icon_warning', 'warning')}
-                </span>
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider shrink-0">
-                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                  {t('icon_verified', 'verified')}
-                </span>
-                <span>{t('supporter_rate_badge', '$5 = +30 Days')}</span>
-              </span>
-            </div>
-
-            {/* Row 2: Full-Width Overline + Title (Never Truncated) */}
-            <div className="flex flex-col gap-1 relative z-10">
-              <span className="text-[10px] font-mono font-black uppercase tracking-[0.14em] text-[var(--warning)] leading-snug">
-                {t(
-                  'landing_banner_support_partner_top',
-                  '100% Direct To Community'
-                )}
-              </span>
-              <h3 className="text-base font-black text-[var(--text)] tracking-tight leading-snug m-0">
-                {t(
-                  'supporter_liability_title',
-                  '100% Non-Custodial • 0% Platform Fee'
-                )}
-              </h3>
-            </div>
-
-            {/* Row 3: Recessed Warning Callout Strip */}
-            <div className="px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_24%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,transparent)] flex items-center gap-2 relative z-10">
-              <span className="material-symbols-outlined !text-[15px] text-[var(--warning)] shrink-0">
-                {t('icon_bolt', 'bolt')}
-              </span>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--warning)] leading-snug">
-                {t(
-                  'landing_support_card_badge',
-                  '0% Platform Fee • +30 Days Dev Builds Per $5'
-                )}
-              </span>
-            </div>
-
-            {/* Row 4: Body Notice */}
-            <p className="text-[11px] text-[var(--subtext)] opacity-90 leading-relaxed m-0 relative z-10">
-              {t(
-                'supporter_combined_partner_notice',
-                "Partner Communities run their own payment processors and receive 100% of your donation (0% platform fee, no chargebacks covered by Sanctuary OS). Payment webhooks automatically credit your account with +30 days per $5. If a community isn't listed yet, its Wayfinders can link their payment processor in Wayfinder Operations."
-              )}
-            </p>
-
-            {/* Row 5: Footer Row */}
-            <div className="pt-3 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-[9px] font-mono font-bold text-[var(--subtext)] opacity-75 uppercase tracking-widest relative z-10">
-              <span>
-                {t(
-                  'supporter_zero_fee_badge',
-                  '0% Platform Fee • Non-Custodial'
-                )}
-              </span>
-              <span className="flex items-center gap-1 text-[var(--warning)] shrink-0">
-                <span className="material-symbols-outlined !text-[13px]">
-                  {t('icon_volunteer_activism', 'volunteer_activism')}
-                </span>
-                <span>{t('supporter_rate_badge', '$5 = +30 Days')}</span>
-              </span>
-            </div>
-          </div>
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t('icon_volunteer_activism', 'volunteer_activism')}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
+            badgeIcon={t('icon_verified', 'verified')}
+            badgeLabel={t('supporter_rate_badge', '$5 = +30 Days')}
+            overline={t('landing_banner_support_partner_top', '100% Direct To Community')}
+            title={t('supporter_liability_title', '100% Non-Custodial • 0% Platform Fee')}
+            description={t(
+              'supporter_combined_partner_notice',
+              "Partner Communities run their own payment processors and receive 100% of your donation (0% platform fee, no chargebacks covered by Sanctuary OS). Payment webhooks automatically credit your account with +30 days per $5. If a community isn't listed yet, its Wayfinders can link their payment processor in Wayfinder Operations."
+            )}
+          />
         )}
 
         {showCoreOsCard && (

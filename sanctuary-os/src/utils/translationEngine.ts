@@ -177,6 +177,10 @@ function matchWordCasing(source: string, replacement: string): string {
  * Adapts domain nouns (Vault/Library/Stashi, Blueprint/Play Set/Modpack, Mason/Creator/Maker,
  * Citizen/User/Simmer, Comm-Link/Community Feed, etc.) while protecting code blocks, URLs, and icons.
  */
+const PLAIN_GLOSSARY_FAST_RE =
+  /\b(?:Comm-Link|Time\s+Capsule|Homestead|The\s+Nexus|Blueprints?|Masons?|Citizens?|Transmissions?|Vault)\b/i;
+const SANCTUARY_GLOSSARY_FAST_RE = /\b(?:Play\s+Sets?|Modpacks?)\b/i;
+
 export function applyThematicGlossaryToProse(
   rawText: string,
   dictionary: Record<string, any>,
@@ -186,6 +190,14 @@ export function applyThematicGlossaryToProse(
 
   // First interpolate any explicit {Mod}, {Vault}, {Blueprint} tokens
   let text = interpolateGlossaryTokens(rawText, dictionary, activeLang);
+
+  const isSanctuary = activeLang === 'en-sanctuary';
+  const usePlainTerms = !isSanctuary;
+  if (usePlainTerms) {
+    if (!PLAIN_GLOSSARY_FAST_RE.test(text)) return text;
+  } else {
+    if (!SANCTUARY_GLOSSARY_FAST_RE.test(text)) return text;
+  }
 
   // Protect code blocks, inline code, markdown links, asset links, and [ICON:...]/[IMG:...] tags
   const protectedSegments: string[] = [];
@@ -209,9 +221,6 @@ export function applyThematicGlossaryToProse(
     }
     return fallback;
   };
-
-  const isSanctuary = activeLang === 'en-sanctuary';
-  const usePlainTerms = !isSanctuary;
 
   const termVault = resolveTerm('term_vault', usePlainTerms ? 'Library' : 'Vault');
   const termBlueprint = resolveTerm('term_blueprint', usePlainTerms ? 'Play Set' : 'Blueprint');

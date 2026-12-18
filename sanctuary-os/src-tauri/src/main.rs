@@ -14,6 +14,7 @@ mod watchers;
 use crate::commands::backups::*;
 use crate::commands::cache::*;
 use crate::commands::config::*;
+use crate::commands::creator_studio::*;
 use crate::commands::deployment::*;
 use crate::load_order_engine::*;
 use crate::loot_rules::*;
@@ -48,9 +49,54 @@ fn sync_security_definitions(
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn set_windows_webview2_power_mode(win: &tauri::WebviewWindow, suspend: bool, low_memory: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows_core::Interface;
+
+    let _ = win.with_webview(move |wv| unsafe {
+        let controller = wv.controller();
+        if !suspend {
+            let _ = controller.SetIsVisible(true);
+        }
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let target_level = if low_memory {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = core19.SetMemoryUsageTargetLevel(target_level);
+            }
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                if suspend {
+                    let _ = controller.SetIsVisible(false);
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core3.TrySuspend(&handler);
+                } else {
+                    let mut is_suspended = false.into();
+                    let _ = core3.IsSuspended(&mut is_suspended);
+                    if is_suspended.as_bool() {
+                        let _ = core3.Resume();
+                    }
+                }
+            }
+        }
+    });
+}
+
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
+    #[cfg(target_os = "windows")]
+    if let Some(wv_win) = app.get_webview_window("main") {
+        set_windows_webview2_power_mode(&wv_win, false, false);
+    }
+    if let Some(win) = app.get_window("main") {
+        let _ = win.unminimize();
         let _ = win.show();
         #[cfg(target_os = "linux")]
         {
@@ -119,6 +165,18 @@ fn dispatch_runtime_deep_links(app: &tauri::AppHandle, items: Vec<String>) {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        // Prevent Edge WebView2 from spawning an idle ~100 MB Spare Renderer process and unused Office/PDF/Translate UI extensions,
+        // while enabling native Windows occlusion & intensive background timer throttling so minimized/covered windows drop to 0% GPU/CPU.
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--enable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-features=SpareRendererForSitePerProcess,msWebOOUI,msPdfOOUI,TranslateUI --renderer-process-limit=4",
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     {
         // Silence atk-bridge DBus signature warnings on SteamOS / KDE Plasma
@@ -295,6 +353,107 @@ fn main() {
                         }
                     }
                 }
+
+                // Native Window Power & Minimized Deep-Sleep Coordinator:
+                // Emits live focus/minimize telemetry to pause WebGL2/CSS GPU animations in the background,
+                // hides embedded child browser surfaces while minimized, and trims native working-set pages after 15s minimized.
+                let power_win = win.clone();
+                let power_app = app.handle().clone();
+                let last_packed_power = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(255));
+                let minimize_seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                win.on_window_event(move |event| {
+                    match event {
+                        tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_) => {
+                            let is_min = power_win.is_minimized().unwrap_or(false);
+                            let is_foc = !is_min && power_win.is_focused().unwrap_or(false);
+                            let packed: u8 = (if is_min { 2 } else { 0 }) | (if is_foc { 1 } else { 0 });
+                            let prev = last_packed_power.swap(packed, std::sync::atomic::Ordering::SeqCst);
+                            if prev == packed {
+                                return;
+                            }
+                            let _ = power_app.emit(
+                                "sanctuary-window-power-state",
+                                serde_json::json!({
+                                    "minimized": is_min,
+                                    "focused": is_foc,
+                                }),
+                            );
+
+                            let seq = minimize_seq
+                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                .wrapping_add(1);
+                            if is_min {
+                                // Park any child browser webviews while the main shell is minimized so embedded pages stop GPU compositing
+                                for (label, wv) in power_app.webviews() {
+                                    if label.starts_with("side-browser-tab-") {
+                                        let _ = wv.hide();
+                                    }
+                                }
+                                #[cfg(target_os = "windows")]
+                                {
+                                    let seq_check = minimize_seq.clone();
+                                    let win_check = power_win.clone();
+                                    let app_check = power_app.clone();
+                                    std::thread::spawn(move || {
+                                        std::thread::sleep(std::time::Duration::from_secs(4));
+                                        if seq_check.load(std::sync::atomic::Ordering::SeqCst) != seq
+                                            || !win_check.is_minimized().unwrap_or(false)
+                                        {
+                                            return;
+                                        }
+                                        let busy_deploying = app_check
+                                            .try_state::<AppState>()
+                                            .map(|st| {
+                                                st.is_deploying
+                                                    .load(std::sync::atomic::Ordering::SeqCst)
+                                            })
+                                            .unwrap_or(false);
+                                        if !busy_deploying {
+                                            set_windows_webview2_power_mode(&win_check, true, true);
+                                        }
+                                        std::thread::sleep(std::time::Duration::from_secs(3));
+                                        if seq_check.load(std::sync::atomic::Ordering::SeqCst) == seq
+                                            && win_check.is_minimized().unwrap_or(false)
+                                        {
+                                            unsafe {
+                                                let proc = windows::Win32::System::Threading::GetCurrentProcess();
+                                                let _ = windows::Win32::System::ProcessStatus::K32EmptyWorkingSet(proc);
+                                            }
+                                        }
+                                    });
+                                }
+                                #[cfg(not(target_os = "windows"))]
+                                {
+                                    let _ = seq;
+                                }
+                            } else {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    // Immediately wake WebView2 if returning from minimized, and return to NORMAL memory target when focused
+                                    set_windows_webview2_power_mode(&power_win, false, !is_foc);
+                                    if !is_foc {
+                                        let seq_check = minimize_seq.clone();
+                                        let win_check = power_win.clone();
+                                        std::thread::spawn(move || {
+                                            std::thread::sleep(std::time::Duration::from_secs(10));
+                                            if seq_check.load(std::sync::atomic::Ordering::SeqCst) == seq
+                                                && !win_check.is_focused().unwrap_or(true)
+                                                && !win_check.is_minimized().unwrap_or(false)
+                                            {
+                                                set_windows_webview2_power_mode(&win_check, false, true);
+                                            }
+                                        });
+                                    }
+                                }
+                                #[cfg(not(target_os = "windows"))]
+                                {
+                                    let _ = seq;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                });
             }
             let handle = app.handle().clone();
             start_linux_gamepad_poller(handle.clone());
@@ -467,6 +626,7 @@ fn main() {
             check_symlink_permissions,
             get_system_info,
             webview_eval,
+            webview_navigate,
             webview_url,
             get_heuristic_signatures,
             save_heuristic_signatures,
@@ -494,11 +654,51 @@ fn main() {
             poll_edge_manifests_batch,
             get_all_edge_manifests,
             export_edge_release,
+            export_guided_creator_release,
+            inspect_sandbox_release_preflight,
+            autofix_sandbox_release_preflight,
             push_static_edge_manifest,
             get_edge_push_token,
             set_edge_push_token,
             set_edge_subscribed_channel,
             get_mason_signing_public_key,
+            get_mason_signing_key_info,
+            sign_mason_key_attestation,
+            rotate_local_mason_signing_key,
+            compute_creator_resource_hashes,
+            list_guided_creator_recipes,
+            scaffold_guided_creator_recipe,
+            get_sandbox_project_coach_state,
+            update_sandbox_project_coach_state,
+            list_vanilla_and_sandbox_containers,
+            inspect_virtual_container_entries,
+            preview_virtual_container_entry,
+            clone_virtual_entries_to_sandbox,
+            list_sandbox_workspace_source_files,
+            compile_sandbox_container_project,
+            inspect_structured_table_file,
+            save_structured_table_edits,
+            inspect_creator_texture_file,
+            compile_creator_texture_output,
+            pack_pbr_channel_maps,
+            inspect_creator_audio_loop,
+            write_creator_audio_loop_points,
+            inspect_creator_3d_mesh,
+            export_mesh_to_blender_glb,
+            compile_3d_mesh_target,
+            load_sandbox_swatch_studio_state,
+            save_sandbox_swatch_and_thumbnail,
+            load_sandbox_modular_installer,
+            compile_sandbox_modular_installer,
+            list_local_and_schema_creation_kits,
+            save_local_creation_kit,
+            preview_creation_kit_outputs,
+            compile_creation_kit_to_sandbox,
+            load_sandbox_kit_project_state,
+            get_mason_telemetry_rig_vault,
+            sync_mason_telemetry_to_rig,
+            configure_and_purge_mason_telemetry_rig,
+            set_mason_telemetry_capsule_pin,
             get_byo_api_key_status,
             set_byo_api_key,
             clear_byo_api_key,

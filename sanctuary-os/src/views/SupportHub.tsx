@@ -29,6 +29,10 @@ import { readTextFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ArtifactResolutionSidePanel from "../side-panels/ArtifactResolutionSidePanel";
 import TicketLogViewer from "../side-panels/TicketLogViewer";
+import {
+  buildMasonTelemetrySignatureAndEnvelope,
+  isModStrictlyKnownCatalogTier0,
+} from "../utils/masonTelemetryClient";
 import { UniversalInput, UniversalTextArea, UniversalToggle, SidePanelHeroCard, StatBox } from "../components/universal/UniversalLayout";
 import {
   getSupporterState,
@@ -645,14 +649,14 @@ export default function SupportHub({
                     supporter_provider: activeMasonSupporters[0].provider,
                   }
                 : {}),
-              ...(spokeSupporterPass
+              ...(!submitAnonymously && spokeSupporterPass
                 ? {
                     is_spoke_supporter: true,
                     spoke_supporter_id: spokeSupporterPass.spoke_id,
                     spoke_supporter_name: spokeSupporterPass.spoke_name,
                   }
                 : {}),
-              ...(isPatronUser
+              ...(!submitAnonymously && isPatronUser
                 ? {
                     is_foundry_patron: true,
                     patron_months: patronMonths,
@@ -948,6 +952,49 @@ export default function SupportHub({
       const primaryMasonPass =
         targetMatchedMasonPass || matchedSupporterPass || activeMasonSupporters[0] || null;
 
+      let ticketReproMeta: {
+        signature_hash?: string;
+        exception_headline?: string;
+        repro_envelope?: any;
+      } = {};
+      if (
+        activeCategory?.requires_target_mod &&
+        selectedTargetLocal &&
+        isModStrictlyKnownCatalogTier0(selectedTargetLocal)
+      ) {
+        try {
+          const equippedNames = new Set<string>(
+            Array.isArray(currentSet?.mods)
+              ? currentSet.mods.map((n: any) => String(n || "").toLowerCase())
+              : []
+          );
+          const knownTier0Peers = (storeState.modList || [])
+            .filter(
+              (m: any) =>
+                m &&
+                m.hash !== selectedTargetLocal.hash &&
+                isModStrictlyKnownCatalogTier0(m) &&
+                equippedNames.has(String(m.name || "").toLowerCase())
+            )
+            .slice(0, 12);
+
+          const built = await buildMasonTelemetrySignatureAndEnvelope({
+            targetMod: selectedTargetLocal,
+            dependencies: includeLoadoutDiagnostics ? knownTier0Peers : [],
+            gameVersion: storeState.selectedVersion || "Local",
+            rawLogText: scrubbedFinalLogs || description || title || "",
+            modList: storeState.modList || [],
+          });
+          ticketReproMeta = {
+            signature_hash: built.signatureHash,
+            exception_headline: built.exceptionHeadline,
+            repro_envelope: built.reproEnvelope,
+          };
+        } catch {
+          // Best-effort Zero-PII repro envelope capture
+        }
+      }
+
       const { error: insertErr } = await supabase.from('sanctuary_tickets').insert([{
         author_id: submitAnonymously ? null : user.id,
         ticket_type: activeTab,
@@ -966,6 +1013,7 @@ export default function SupportHub({
           target_user_id: activeCategory?.requires_target_user ? (targetUserId || null) : null,
           logs: scrubbedFinalLogs,
           custom_fields: scrubbedCustomFields,
+          ...ticketReproMeta,
           ...(!submitAnonymously && primaryMasonPass ? {
             expedited_support: true,
             priority_ticket: true,
@@ -1023,6 +1071,8 @@ export default function SupportHub({
         icon={t("icon_support_agent", "support_agent")}
         iconColorClass="text-[var(--danger)]"
         widthClass="w-[90vw] md:w-[760px]"
+        backdropZ="z-[56000]"
+        panelZ="z-[56001]"
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
           <SidePanelHeroCard
@@ -1047,6 +1097,8 @@ export default function SupportHub({
         icon={t("icon_support_agent", "support_agent")}
         iconColorClass="text-[var(--accent)]"
         widthClass="w-[90vw] md:w-[760px]"
+        backdropZ="z-[56000]"
+        panelZ="z-[56001]"
       >
         <div className="flex-1 w-full h-full min-h-[500px]">
           <LoadingScreen title={t("support_loading_cats", "Connecting to Support Network")} subtitle={t("loading", "Loading...")} icon="wifi_tethering" />
@@ -1168,6 +1220,8 @@ export default function SupportHub({
         icon={t("icon_support_agent", "support_agent")}
         iconColorClass="text-[var(--accent)]"
         widthClass="w-[92vw] md:w-[760px]"
+        backdropZ="z-[56000]"
+        panelZ="z-[56001]"
         headerActions={
           !showDraftPrompt ? (
             <PanelHeaderGroup>

@@ -70,6 +70,7 @@ import {
 import { useDirectivesBuilderActions } from "./directives-editor/useDirectivesBuilderActions";
 import { useDirectivesCardRenderers } from "./directives-editor/DirectivesHubCards";
 import { DirectivesEditorSidePanel } from "./directives-editor/DirectivesEditorSidePanel";
+import { KeeperReleasePipelineSidePanel } from "../side-panels/WayfinderSidePanels";
 
 let cachedDirectiveCards: any[] | null = null;
 let cachedNewsPosts: any[] | null = null;
@@ -208,6 +209,7 @@ export default function KeepersWebDirectivesEditor({
     id: string;
   } | null>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [isVersionPanelOpen, setIsVersionPanelOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
 
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -2033,6 +2035,12 @@ export default function KeepersWebDirectivesEditor({
       }
       actions={[
         {
+          id: "version_metadata",
+          icon: t("icon_tag", "tag"),
+          label: t("keepers_version_meta_btn", "Version & Sync Dates"),
+          onClick: () => setIsVersionPanelOpen(true),
+        },
+        {
           id: "refresh_hub",
           icon: t("icon_sync", "sync"),
           label: t("dir_sync_btn_refresh_hub", "Refresh from Hub"),
@@ -2210,7 +2218,7 @@ export default function KeepersWebDirectivesEditor({
             icon={t("icon_newspaper", "newspaper")}
             iconColorClass="text-[var(--accent)]"
             title={t("sidebar_sanctuary_news", "Sanctuary Foundry News")}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+            gridClassName="sa-card-grid"
           >
             {!searchTerm.trim() && filterCategory === "All" && (
               <LiquidGlassAlertCard
@@ -2256,7 +2264,7 @@ export default function KeepersWebDirectivesEditor({
               className="col-span-full py-16"
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="sa-card-grid">
               {filteredDirectives.map(renderCanonicalDirectiveCard)}
             </div>
           )}
@@ -2264,7 +2272,7 @@ export default function KeepersWebDirectivesEditor({
       )}
 
       {activeViewTab === "legal" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="sa-card-grid">
           {filteredLegalDefs.map(renderLegalCard)}
         </div>
       )}
@@ -2355,6 +2363,10 @@ export default function KeepersWebDirectivesEditor({
         activeBuilderTab={activeBuilderTab}
         safeSelectedCardIdx={safeSelectedCardIdx}
         activeBuilderCard={activeBuilderCard}
+      />
+      <KeeperReleasePipelineSidePanel
+        isOpen={isVersionPanelOpen}
+        onClose={() => setIsVersionPanelOpen(false)}
       />
     </>
   );

@@ -1,9 +1,14 @@
 import React from "react";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
-import { formatDisplayName, getExtensionRegex, HoverTooltip, openModDossier, VAULT_CHIP_CLASS } from "../shared";
+import { formatDisplayName, getExtensionRegex, HoverTooltip, isScriptExtension, openModDossier, VAULT_CHIP_CLASS } from "../shared";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "./ContextMenu";
+import {
+  classifyAgnosticConflictKind,
+  describeAgnosticConflictMechanism,
+  extractConflictFolderDisambiguator,
+} from "../utils/conflictEngine";
 
 export interface ConflictLoadOrderInfo {
   elevatedTierA?: string;
@@ -84,12 +89,12 @@ export function RadarPairPreviewBanner({
           <div className="flex items-stretch gap-1 flex-1 min-h-0">
             <div className="flex-1 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-1.5 min-w-0">
               <span
-                className="material-symbols-outlined !text-[10px] shrink-0"
+                className="material-symbols-outlined !text-[10px] opacity-90 shrink-0"
                 style={{ color: accentColorVar }}
               >
                 {topIcon || t("icon_deployed_code", "deployed_code")}
               </span>
-              <span className="text-[7.5px] font-black uppercase tracking-wider text-[var(--text)] opacity-95 truncate">
+              <span className="text-[7.5px] font-bold uppercase tracking-wider text-[var(--text)] opacity-90 truncate">
                 {topLabel}
               </span>
             </div>
@@ -111,15 +116,15 @@ export function RadarPairPreviewBanner({
             )}
           </div>
 
-          {/* Row 2: Bottom (2nd Mod / Overridden Mod) */}
+          {/* Row 2: Bottom (2nd Peer Mod — identical visual weight so neither looks pre-favored) */}
           <div className="flex-1 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-1.5 min-w-0">
             <span
-              className="material-symbols-outlined !text-[10px] opacity-80 shrink-0"
+              className="material-symbols-outlined !text-[10px] opacity-90 shrink-0"
               style={{ color: accentColorVar }}
             >
               {bottomIcon || t("icon_deployed_code", "deployed_code")}
             </span>
-            <span className="text-[7.5px] font-bold uppercase tracking-wider text-[var(--text)] opacity-85 truncate">
+            <span className="text-[7.5px] font-bold uppercase tracking-wider text-[var(--text)] opacity-90 truncate">
               {bottomLabel}
             </span>
           </div>
@@ -135,6 +140,7 @@ interface ConflictCardProps {
   isSelected?: boolean;
   isSelectedA?: boolean;
   isSelectedB?: boolean;
+  quickResolveMode?: boolean;
   loadOrderInfo?: ConflictLoadOrderInfo;
   onKeepA?: () => void;
   onKeepB?: () => void;
@@ -145,17 +151,6 @@ interface ConflictCardProps {
   onIgnore?: () => void;
   onClick?: () => void;
 }
-
-const extractType = (name: string) => {
-  const upper = String(name).toUpperCase();
-  const activeGameSchema = useStore.getState().activeGameSchema;
-  if (activeGameSchema?.extensions?.labels) {
-    for (const [ext, label] of Object.entries(activeGameSchema.extensions.labels)) {
-      if (upper.includes(`[${label}]`) || upper.endsWith(ext.toUpperCase())) return label;
-    }
-  }
-  return "PACKAGE";
-};
 
 const cleanModName = (name: string) => {
   let cleaned = formatDisplayName(String(name).split("/").pop()?.split("\\").pop() || name);
@@ -193,27 +188,43 @@ function ConflictCardInner({
   const { t } = useLexicon();
   const modList = useStore((state: any) => state.modList);
   const showImages = useStore((state: any) => state.showImages);
+  const activeGameSchema = useStore((state: any) => state.activeGameSchema);
 
-  let label = "";
-  let defaultAlertDesc = "";
+  const classification = classifyAgnosticConflictKind(
+    conflict,
+    String(conflict?.modA || ""),
+    String(conflict?.modB || ""),
+    undefined,
+    undefined,
+    activeGameSchema
+  );
+  const mechanism = describeAgnosticConflictMechanism(
+    {
+      ...conflict,
+      conflict_kind: conflict?.conflict_kind || classification.kind,
+      severity_rank: tier || classification.severityRank,
+    },
+    t
+  );
+
+  const isDupTier = tier === 2 || classification.kind === "duplicate_variant";
+  const isExactDup = String(conflict?.conflict_type || "")
+    .toLowerCase()
+    .includes("exact_content_duplicate");
+
+  let statusChipLabel = "";
   if (tier >= 5) {
-    label = t("tier5_title", "Severity 5 • Critical Loop");
-    defaultAlertDesc = t(
-      "lo_cycle_desc",
-      "Two or more {mods} are locked in an infinite load-order loop. Break one rule below to restore topological sorting."
-    );
+    statusChipLabel = t("conflict_kind_cycle", "Load Rule Loop");
   } else if (tier === 4) {
-    label = t("tier4_title", "Severity 4 Collisions")?.replace("dY>` ", "") || t("fatal", "Fatal");
-    defaultAlertDesc = t("tier4_desc", "Core Python or Binary overlaps detected. Overrides impossible.");
+    statusChipLabel = t("radar_chip_incompatible", "Incompatible");
+  } else if (isDupTier) {
+    statusChipLabel = isExactDup
+      ? t("conflict_kind_exact_dup", "Exact Duplicate")
+      : t("radar_chip_extra_copy", "Duplicate / Variant");
   } else if (tier === 3) {
-    label = t("tier3_title", "Severity 3 Collisions");
-    defaultAlertDesc = t("tier3_desc", "XML / SimData overlaps detected. Neutralize via Override.");
-  } else if (tier === 2) {
-    label = t("tier2_title", "Severity 2 Collisions");
-    defaultAlertDesc = t("identical_assets", "Identical asset signatures. Purge redundant files.");
+    statusChipLabel = t("radar_chip_pick_winner", "Pick Load Winner");
   } else {
-    label = t("tier1_title", "Severity 1 Collisions");
-    defaultAlertDesc = t("safe_textures", "Usually safe textures or low-impact overrides");
+    statusChipLabel = t("radar_chip_safe_overlap", "Safe Overlap");
   }
 
   const tColor =
@@ -221,7 +232,7 @@ function ConflictCardInner({
       ? "text-[var(--danger)]"
       : tier === 3
         ? "text-[var(--warning)]"
-        : tier === 2
+        : isDupTier
           ? "text-[var(--accent)]"
           : "text-[var(--subtext)]";
 
@@ -232,28 +243,33 @@ function ConflictCardInner({
         ? "var(--warning)"
         : "var(--accent)";
 
-  const calloutBorderClass = "border-[color-mix(in_srgb,var(--text)_12%,transparent)]";
-
   const severityIcon =
     tier >= 5
       ? t("icon_sync_problem", "sync_problem")
       : tier === 4
         ? t("icon_crisis_alert", "crisis_alert")
-        : tier === 3
-          ? t("icon_tune", "tune")
-          : tier === 2
-            ? t("icon_file_copy", "file_copy")
-            : t("icon_palette", "palette");
+        : isDupTier
+          ? t("icon_file_copy", "file_copy")
+          : tier === 3
+            ? t("icon_tune", "tune")
+            : t("icon_check_circle", "check_circle");
 
-  const isLoadOrderGoverned = tier === 3 || tier === 1;
+  const isLoadOrderGoverned =
+    conflict?.is_load_order_soluble !== undefined
+      ? Boolean(conflict.is_load_order_soluble)
+      : classification.isLoadOrderSoluble;
   const winnerSide = loadOrderInfo?.winner || null;
 
   const cleanA = cleanModName(conflict.modA);
   const cleanB = cleanModName(conflict.modB);
-  const typeA = String(extractType(conflict.modA));
-  const typeB = String(extractType(conflict.modB));
-  const isScriptA = typeA.toUpperCase().includes("SCRIPT");
-  const isScriptB = typeB.toUpperCase().includes("SCRIPT");
+  const folderHintA = extractConflictFolderDisambiguator(String(conflict.modA || ""), activeGameSchema);
+  const folderHintB = extractConflictFolderDisambiguator(String(conflict.modB || ""), activeGameSchema);
+  const showFolderDisambiguator =
+    cleanA.toLowerCase() === cleanB.toLowerCase() &&
+    (Boolean(folderHintA) || Boolean(folderHintB)) &&
+    folderHintA.toLowerCase() !== folderHintB.toLowerCase();
+  const isScriptA = isScriptExtension(String(conflict.modA || ""), activeGameSchema);
+  const isScriptB = isScriptExtension(String(conflict.modB || ""), activeGameSchema);
 
   const leafA = String(conflict.modA || "").split(/[\\/]/).pop()?.toLowerCase() || "";
   const leafB = String(conflict.modB || "").split(/[\\/]/).pop()?.toLowerCase() || "";
@@ -282,33 +298,40 @@ function ConflictCardInner({
       ? vaultModA.image_url || vaultModA.image
       : undefined;
 
-  // Suggested Winner for the 4th Box (Top Right). If not set, no 4th box is rendered!
-  const recommendedWinnerLabel = (() => {
-    const suggestedWord = t("radar_suggested", "Suggested");
-    if (conflict.recommended_winner) {
-      const recClean = cleanModName(conflict.recommended_winner);
-      return recClean.toLowerCase() === cleanA.toLowerCase()
-        ? suggestedWord
-        : `${suggestedWord}: ${recClean}`;
-    }
-    if (winnerSide === "A") return suggestedWord;
-    if (winnerSide === "B") return `${suggestedWord}: ${cleanB}`;
-    if (loadOrderInfo?.elevatedTierA && !loadOrderInfo?.elevatedTierB) {
-      return suggestedWord;
-    }
-    if (loadOrderInfo?.elevatedTierB && !loadOrderInfo?.elevatedTierA) {
-      return `${suggestedWord}: ${cleanB}`;
-    }
-    return undefined;
-  })();
+  const displayTitleA = showFolderDisambiguator
+    ? `${cleanA} (${folderHintA || t("lo_root_directory", "Root")})`
+    : cleanA;
+  const displayTitleB = showFolderDisambiguator
+    ? `${cleanB} (${folderHintB || t("lo_root_directory", "Root")})`
+    : cleanB;
 
   const sharedCount = Number(conflict.shared_assets || 0);
-  const alertMessage = String(conflict.resolution_note || "").trim() || defaultAlertDesc;
-  const hasBadges = sharedCount > 0;
+  const overlapPct =
+    typeof conflict?.overlap_ratio === "number" &&
+    conflict.overlap_ratio > 0 &&
+    !isDupTier
+      ? `${Math.round(conflict.overlap_ratio * 100)}%`
+      : "";
+
+  const summaryBadgeText = (() => {
+    if (conflict?.highlander_slot) {
+      return `${t("highlander_exclusive_slot", "Exclusive Slot")}: ${conflict.highlander_slot}`;
+    }
+    if (isDupTier) {
+      return isExactDup
+        ? t("radar_badge_identical_copy", "Identical File Copy")
+        : t("radar_badge_multi_version", "Multiple Versions / Variants");
+    }
+    if (sharedCount > 0) {
+      const base = `${sharedCount} ${t("radar_overlapping_records", "Overlapping Settings")}`;
+      return overlapPct ? `${base} (${overlapPct})` : base;
+    }
+    return mechanism.badgeLabel;
+  })();
 
   return (
     <UniversalCard
-      layout="vertical"
+      layout="vertical-compact"
       isActive={isSelected}
       onClick={onClick}
       onContextMenu={(e) => {
@@ -405,22 +428,17 @@ function ConflictCardInner({
       }}
       title={
         <div className="flex flex-col gap-1.5 w-full min-w-0">
-          <div className="text-[14px] md:text-[15px] font-black text-[var(--text)] leading-snug line-clamp-2 break-words">
-            {cleanA}
+          <div className="text-[13.5px] font-bold text-[var(--text)] leading-snug line-clamp-1">
+            {displayTitleA}
           </div>
-          <div className="flex items-center gap-2 py-0.5 w-full">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] shadow-[var(--glass-card-icon-shadow)] shrink-0">
-              <span className={`material-symbols-outlined !text-[11px] ${tColor}`}>
-                {t("icon_bolt", "bolt")}
-              </span>
-              <span className="text-[9px] font-mono font-black uppercase tracking-[0.16em] text-[var(--text)]">
-                {t("vs", "VS")}
-              </span>
+          <div className="flex items-center gap-2 w-full">
+            <span className="px-1.5 py-0.5 rounded-md glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] shrink-0 leading-none">
+              {t("vs", "VS")}
             </span>
-            <div className="h-[1px] flex-1 bg-gradient-to-r from-[color-mix(in_srgb,var(--text)_14%,transparent)] to-transparent" />
+            <div className="h-px flex-1 bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
           </div>
-          <div className="text-[14px] md:text-[15px] font-black text-[var(--text)] leading-snug line-clamp-2 break-words">
-            {cleanB}
+          <div className="text-[13.5px] font-bold text-[var(--text)] leading-snug line-clamp-1">
+            {displayTitleB}
           </div>
         </div>
       }
@@ -429,177 +447,81 @@ function ConflictCardInner({
       customIcon={
         <RadarPairPreviewBanner
           leftIcon={severityIcon}
-          leftPrimary={`#${tier}`}
-          leftSecondary={t("severity", "Severity").slice(0, 3)}
+          leftPrimary={t("vs", "VS")}
           accentColorVar={bannerAccentVar}
           topIcon={isScriptA ? t("icon_code", "code") : t("icon_deployed_code", "deployed_code")}
-          topLabel={cleanA}
-          topRightLabel={recommendedWinnerLabel}
-          topRightIcon={t("icon_lightbulb", "lightbulb")}
+          topLabel={showFolderDisambiguator ? `${folderHintA || t("lo_root_directory", "Root")} / ${cleanA}` : cleanA}
           bottomIcon={isScriptB ? t("icon_code", "code") : t("icon_deployed_code", "deployed_code")}
-          bottomLabel={cleanB}
+          bottomLabel={showFolderDisambiguator ? `${folderHintB || t("lo_root_directory", "Root")} / ${cleanB}` : cleanB}
         />
       }
       imageOverlay={
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[82%] z-30 pointer-events-none">
-          <div className={VAULT_CHIP_CLASS}>
-            <span className={`material-symbols-outlined !text-[12px] ${tColor}`}>
-              {severityIcon}
-            </span>
-            <span>{label}</span>
-          </div>
-          {isLoadOrderGoverned && winnerSide && (
-            <div className={VAULT_CHIP_CLASS}>
+        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 max-w-[85%] z-30 pointer-events-auto">
+          {isLoadOrderGoverned && winnerSide ? (
+            <div className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
               <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
                 {t("icon_verified", "verified")}
               </span>
-              <span>
-                {winnerSide === "A"
-                  ? t("lo_badge_wins_override", "Wins Override")
-                  : t("lo_badge_overridden", "Overridden")}
+              <span className="text-[var(--success)] truncate max-w-[180px]">
+                {`${t("radar_winner_prefix", "Winner")}: ${winnerSide === "A" ? cleanA : cleanB}`}
               </span>
+              <HoverTooltip
+                title={t("lo_status_loads_later_wins", "Loads Later • Wins Override")}
+                subtitle={mechanism.explanation}
+              />
+            </div>
+          ) : (
+            <div className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
+              <span className={`material-symbols-outlined !text-[12px] ${tColor}`}>
+                {severityIcon}
+              </span>
+              <span className={tier >= 3 || isDupTier ? tColor : ""}>{statusChipLabel}</span>
+              <HoverTooltip
+                title={statusChipLabel}
+                subtitle={mechanism.explanation}
+                variant={tier >= 4 ? "danger" : tier === 3 ? "warning" : "default"}
+              />
             </div>
           )}
         </div>
       }
-      actions={
-        onIgnore ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onIgnore();
-            }}
-            className="group/igbtn relative w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] hover:border-[var(--accent)] transition-all flex items-center justify-center cursor-pointer"
-          >
-            <span className="material-symbols-outlined !text-[14px]">
-              {t("icon_visibility_off", "visibility_off")}
-            </span>
-            <HoverTooltip title={t("ignore_tooltip", "Ignore this conflict")} />
-          </button>
-        ) : undefined
-      }
       badges={
-        hasBadges ? (
-          <div className={VAULT_CHIP_CLASS}>
+        summaryBadgeText ? (
+          <div className={`${VAULT_CHIP_CLASS} relative cursor-help`}>
             <span className={`material-symbols-outlined !text-[12px] ${tColor}`}>
-              {t("icon_layers", "layers")}
+              {isDupTier ? t("icon_content_copy", "content_copy") : t("icon_layers", "layers")}
             </span>
-            <span>
-              {sharedCount} {t("radar_shared_resources", "Shared Resources")}
-            </span>
+            <span className="truncate">{summaryBadgeText}</span>
+            <HoverTooltip
+              title={summaryBadgeText}
+              subtitle={mechanism.explanation}
+              variant={tier >= 4 ? "danger" : tier === 3 ? "warning" : "default"}
+              onlyWhenTruncated={false}
+            />
           </div>
         ) : undefined
       }
       footer={
-        <div
-          className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => openModDossier(vaultModA || conflict.modA)}
-              className="group/dosA relative h-7 px-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center gap-1 text-[9px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[13px]">
-                {t("icon_open_in_new", "open_in_new")}
-              </span>
-              <span>A</span>
-              <HoverTooltip
-                title={`${t("btn_inspect", "Inspect {Mod}")}: ${cleanA}`}
-                className="z-[200]"
-              />
-            </button>
-            <button
-              type="button"
-              onClick={() => openModDossier(vaultModB || conflict.modB)}
-              className="group/dosB relative h-7 px-2 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center gap-1 text-[9px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined !text-[13px]">
-                {t("icon_open_in_new", "open_in_new")}
-              </span>
-              <span>B</span>
-              <HoverTooltip
-                title={`${t("btn_inspect", "Inspect {Mod}")}: ${cleanB}`}
-                className="z-[200]"
-              />
-            </button>
-          </div>
+        <div className="flex items-center justify-between w-full gap-2 text-xs text-[var(--subtext)] font-bold">
+          <span className="text-[11px] font-semibold text-[var(--subtext)] truncate">
+            {isLoadOrderGoverned
+              ? t("radar_footer_choose_winner", "Choose Load Winner")
+              : isDupTier
+                ? t("radar_footer_remove_extra", "Keep One Copy")
+                : t("radar_footer_keep_one", "Keep One Active")}
+          </span>
 
           {onClick && (
-            <button
-              type="button"
-              onClick={() => onClick()}
-              className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-wider transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
-            >
-              <span>{t("radar_inspect_btn", "Inspect & Resolve")}</span>
-              <span className="text-base leading-none">&rarr;</span>
-            </button>
+            <span className="text-[11px] font-bold text-[var(--subtext)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+              <span>{t("radar_resolve_short", "Resolve")}</span>
+              <span className="material-symbols-outlined !text-[14px] leading-none">
+                {t("icon_arrow_forward", "arrow_forward")}
+              </span>
+            </span>
           )}
         </div>
       }
-    >
-      <div className="flex flex-col gap-2 w-full">
-        {/* In-Card Alert Summary Box (Aligned icon + message, no redundant mod name) */}
-        <div
-          className={`rounded-xl px-3 py-2.5 glass-surface border ${calloutBorderClass} flex flex-col gap-2`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className={`w-7 h-7 rounded-lg glass-surface border ${calloutBorderClass} flex items-center justify-center shrink-0`}
-            >
-              <span className={`material-symbols-outlined !text-[14px] ${tColor}`}>
-                {severityIcon}
-              </span>
-            </div>
-            <div className="text-[11px] font-semibold text-[var(--text)] opacity-90 leading-snug break-words min-w-0 flex-1">
-              {alertMessage}
-            </div>
-          </div>
-
-          {(onKeepA || onKeepB) && (
-            <div
-              className="grid grid-cols-2 gap-1.5 pt-1"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {onKeepA && (
-                <button
-                  type="button"
-                  onClick={onKeepA}
-                  className={`h-7 px-2 rounded-lg glass-surface border text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                    isSelectedA
-                      ? "border-[var(--accent)] text-[var(--accent)]"
-                      : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  <span className="material-symbols-outlined !text-[12px]">
-                    {isSelectedA ? t("icon_check_circle", "check_circle") : t("icon_radio_button_unchecked", "radio_button_unchecked")}
-                  </span>
-                  <span className="truncate">{t("enemy_a", "{Mod} A")}</span>
-                </button>
-              )}
-              {onKeepB && (
-                <button
-                  type="button"
-                  onClick={onKeepB}
-                  className={`h-7 px-2 rounded-lg glass-surface border text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                    isSelectedB
-                      ? "border-[var(--accent)] text-[var(--accent)]"
-                      : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  <span className="material-symbols-outlined !text-[12px]">
-                    {isSelectedB ? t("icon_check_circle", "check_circle") : t("icon_radio_button_unchecked", "radio_button_unchecked")}
-                  </span>
-                  <span className="truncate">{t("enemy_b", "{Mod} B")}</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </UniversalCard>
+    />
   );
 }
 

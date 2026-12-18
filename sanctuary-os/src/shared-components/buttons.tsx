@@ -112,7 +112,7 @@ export function ActionButton({
           </span>
         )}
         {!iconOnly && (
-          <span className="relative z-10 flex items-center gap-2 min-w-0">
+          <span className="relative z-10 flex items-center justify-center text-center leading-tight gap-2 min-w-0">
             {label}
             {children}
           </span>
@@ -192,7 +192,9 @@ export function PanelHeaderButton({
   tooltipAlign = "center",
   tooltipVariant,
   className = "",
+  overflow = false,
 }: any) {
+  if (overflow) return null;
   const resolvedVariant = isDestructive ? "danger" : isAccent ? "accent" : variant;
   const resolvedActive = Boolean(isActive || active);
   let colorClass =

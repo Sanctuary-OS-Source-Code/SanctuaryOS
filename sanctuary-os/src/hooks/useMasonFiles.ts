@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useStore } from "../store";
+import { isDesktop } from "../utils/envUtils";
 import { fnv1aHashHex } from "../lib/cryptoUtils";
 import {
   DEFAULT_SCHEMA_CACHE_KEY,
@@ -48,6 +49,35 @@ function getActiveEnDefaultTemplate(): Record<string, any> {
     }
   } catch { }
   return enDefault as Record<string, any>;
+}
+
+const WEB_MASON_SANDBOX_KEY = "sanctuary_web_mason_sandbox_v1";
+
+export function readWebMasonSandboxMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(WEB_MASON_SANDBOX_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeWebMasonSandboxFile(virtualPath: string, content: string): void {
+  try {
+    const map = readWebMasonSandboxMap();
+    map[virtualPath] = content;
+    localStorage.setItem(WEB_MASON_SANDBOX_KEY, JSON.stringify(map));
+  } catch { }
+}
+
+export function deleteWebMasonSandboxFile(virtualPath: string): void {
+  try {
+    const map = readWebMasonSandboxMap();
+    delete map[virtualPath];
+    localStorage.setItem(WEB_MASON_SANDBOX_KEY, JSON.stringify(map));
+  } catch { }
 }
 
 function resolveMasonSandboxDir(rawVaultPath: string): string {
@@ -582,7 +612,41 @@ export function useMasonFiles({
       return;
     }
 
-    if (!vaultPath) return;
+    if (!isDesktop() || !vaultPath) {
+      const webMap = readWebMasonSandboxMap();
+      const foundWebFiles: any[] = [];
+      for (const [vPath, rawContent] of Object.entries(webMap)) {
+        const entryName = vPath.split("/").pop() || vPath;
+        const n = entryName.toLowerCase();
+        let displayName = entryName.replace(/\.[^/.]+$/, "");
+        let language = "";
+        let community = "Web Draft";
+        let author = "";
+        if (n.endsWith(".json")) {
+          try {
+            const parsed = JSON.parse(rawContent);
+            displayName = parsed?._meta_name || displayName;
+            language = resolveLanguageLabel(
+              parsed?._meta_lang || entryName.split("-")[0] || "en"
+            );
+            community = parsed?._meta_badge || "Web Pack";
+            author = parsed?._meta_author || "";
+          } catch { }
+        }
+        foundWebFiles.push({
+          name: entryName,
+          path: vPath,
+          displayName,
+          language,
+          community,
+          author,
+          isOfficialCore: false,
+        });
+      }
+      foundWebFiles.sort((a, b) => a.name.localeCompare(b.name));
+      setFiles(foundWebFiles);
+      return;
+    }
     setIsScanning(true);
     try {
       const sandboxDir = resolveMasonSandboxDir(vaultPath);
@@ -834,6 +898,9 @@ export function useMasonFiles({
         } else {
           canonicalContent = '{\n  "schema_version": 1\n}';
         }
+      } else if (file.path.startsWith("web://sandbox/") || !isDesktop()) {
+        const webMap = readWebMasonSandboxMap();
+        canonicalContent = webMap[file.path] ?? "{}";
       } else {
         canonicalContent = await readTextFile(file.path);
       }
@@ -960,6 +1027,8 @@ export function useMasonFiles({
           const { error } = await client.from(internalCloudTarget).delete().eq("id", fileId);
           if (error) throw error;
         }
+      } else if (path.startsWith("web://sandbox/") || !isDesktop()) {
+        deleteWebMasonSandboxFile(path);
       } else {
         await remove(path);
       }
@@ -1040,12 +1109,22 @@ export function useMasonFiles({
       }
 
       const newName = renameInput.trim() + currentExt;
+      const isWebVirtual = oldPath.startsWith("web://sandbox/") || !isDesktop();
       const lastSlash = Math.max(oldPath.lastIndexOf("/"), oldPath.lastIndexOf("\\"));
-      const newPath = oldPath.substring(0, lastSlash) + "/" + newName;
+      const newPath = isWebVirtual
+        ? `web://sandbox/${newName}`
+        : oldPath.substring(0, lastSlash) + "/" + newName;
 
-      const content = await readTextFile(oldPath);
-      await writeTextFile(newPath, content);
-      await remove(oldPath);
+      if (isWebVirtual) {
+        const webMap = readWebMasonSandboxMap();
+        const content = webMap[oldPath] ?? "{}";
+        writeWebMasonSandboxFile(newPath, content);
+        deleteWebMasonSandboxFile(oldPath);
+      } else {
+        const content = await readTextFile(oldPath);
+        await writeTextFile(newPath, content);
+        await remove(oldPath);
+      }
 
       clearIdeCachedDraft(oldPath);
       setRenamingFile(null);
@@ -1180,8 +1259,8 @@ export function useMasonFiles({
         openFile({ name: fileId + ".json", path: "cloud://" + fileId });
         return;
       }
-      if (!vaultPath) return;
-      const sandboxDir = resolveMasonSandboxDir(vaultPath);
+      const useWebVirtual = !isDesktop() || !vaultPath;
+      const sandboxDir = useWebVirtual ? "web://sandbox" : resolveMasonSandboxDir(vaultPath!);
       const baseName = lexiconOptions
         ? lexiconOptions.fileId.trim().replace(/\.json$/i, "")
         : createMode === "lexicon"
@@ -1194,7 +1273,12 @@ export function useMasonFiles({
           : "." + createFileExt;
       const newName = baseName + ext;
       const newPath = `${sandboxDir}/${newName}`;
-      if (await exists(newPath)) {
+      if (useWebVirtual) {
+        if (readWebMasonSandboxMap()[newPath] !== undefined) {
+          pushStatus(t("alert_error", "Error saving:"), "error");
+          return;
+        }
+      } else if (await exists(newPath)) {
         pushStatus(t("alert_error", "Error saving:"), "error");
         return;
       }
@@ -1210,7 +1294,11 @@ export function useMasonFiles({
         initialContent = JSON.stringify(localDict, null, 2);
       }
 
-      await writeTextFile(newPath, initialContent);
+      if (useWebVirtual) {
+        writeWebMasonSandboxFile(newPath, initialContent);
+      } else {
+        await writeTextFile(newPath, initialContent);
+      }
       setIsCreatePanelOpen(false);
       setCreateFileName("");
       fetchFiles();
