@@ -313,12 +313,10 @@ export async function syncPublishedToLocalFallbackIfSafe(params: {
 }> {
   const pubContent = params.publishedContent || "";
   const pubHash = hashNormalizedDoc(pubContent);
-  const bundledHash = hashNormalizedDoc(params.bundledBaseline || "");
   const localContent = params.localSnapshot?.content ?? params.bundledBaseline ?? "";
   const localHash = hashNormalizedDoc(localContent);
 
   const ledger = readJsonStorage<SyncHashLedger>(DOC_SYNC_HASHES_KEY, {});
-  const lastSynced = ledger[params.slug]?.lastSyncedPublishedHash;
 
   // Treat docs as synced when raw hashes match OR their human-authored markdown body matches
   // (ignoring trailing SANCTUARY_DIRECTIVE_BUILDER_JSON metadata comments or header whitespace)
@@ -343,10 +341,12 @@ export async function syncPublishedToLocalFallbackIfSafe(params: {
     return { localState: "synced", localContent };
   }
 
-  const canWriteDownstream =
-    params.forceOverwriteLocal === true ||
-    (!lastSynced && localHash === bundledHash) ||
-    (Boolean(lastSynced) && localHash === lastSynced);
+  // NEVER auto-overwrite local git-tracked `.md` files on background page loads.
+  // In Vite dev mode, `bundledBaseline` (`?raw`) mirrors live disk content, so
+  // `localHash === bundledHash` is true even after local edits — auto-writing
+  // stale cloud text would clobber `changelog.md` and other workspace docs.
+  // Only write downstream when the user explicitly requests a pull/overwrite.
+  const canWriteDownstream = params.forceOverwriteLocal === true;
 
   if (canWriteDownstream && pubContent.trim().length > 50) {
     const wroteOk = await writeLocalDirectiveFile(params.slug, pubContent);
@@ -361,7 +361,7 @@ export async function syncPublishedToLocalFallbackIfSafe(params: {
     return { localState: "unavailable", localContent };
   }
 
-  // Local `.md` file has unimported workspace modifications — protect it from overwrite
+  // Local `.md` file differs from cloud — always protect it from background overwrite
   return { localState: "local_ahead", localContent };
 }
 

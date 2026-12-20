@@ -516,6 +516,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.CUSTOM_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
           REF_NAME: ${{ github.ref_name }}

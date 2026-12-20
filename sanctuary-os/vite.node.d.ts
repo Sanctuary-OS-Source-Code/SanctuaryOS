@@ -30,11 +30,13 @@ declare module "path" {
   export function resolve(...paths: string[]): string;
   export function join(...paths: string[]): string;
   export function dirname(p: string): string;
+  export function normalize(p: string): string;
   export const sep: string;
   const pathDefault: {
     resolve: typeof resolve;
     join: typeof join;
     dirname: typeof dirname;
+    normalize: typeof normalize;
     sep: string;
   };
   export default pathDefault;
