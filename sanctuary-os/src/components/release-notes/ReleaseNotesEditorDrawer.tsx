@@ -214,68 +214,72 @@ export default function ReleaseNotesEditorDrawer({
               }`
         }
         headerActions={
-          <PanelHeaderGroup>
-            {editorDocType === "post" && (
+          <>
+            <PanelHeaderGroup>
               <PanelHeaderButton
-                onClick={handleStartNewVersionDraft}
-                disabled={isSaving || isPublishing}
-                tooltip={t(
-                  "release_notes_archive_new_version_btn",
-                  "Archive Current & Start New Version"
-                )}
-                icon={t("icon_inventory_2", "inventory_2")}
-                variant="default"
+                onClick={() => handleSaveKeepersPost(false)}
+                disabled={
+                  isSaving ||
+                  !draftBody.trim() ||
+                  (editorDocType === "post" && !draftTitle.trim())
+                }
+                tooltip={
+                  isSaving
+                    ? t("btn_saving", "Saving...")
+                    : t("dir_btn_save_sync_staged", "Save Shared Draft")
+                }
+                icon={isSaving ? t("icon_sync", "sync") : t("icon_save", "save")}
+                variant={isDirty ? "warning" : "default"}
               />
-            )}
-            {(isDesktop() || import.meta.env.DEV) &&
-              Boolean(
-                localMdBySlot[`${editorChannel}:${editorDocType}`]?.localContent
-              ) && (
+              <PanelHeaderButton
+                onClick={() => handleSaveKeepersPost(true)}
+                disabled={
+                  isSaving ||
+                  !draftBody.trim() ||
+                  (editorDocType === "post" && !draftTitle.trim())
+                }
+                tooltip={
+                  isSaving
+                    ? t("btn_saving", "Saving...")
+                    : t("dir_btn_publish_live", "Update / Publish to {Citizens}")
+                }
+                icon={isSaving ? t("icon_sync", "sync") : t("icon_publish", "publish")}
+                variant="accent"
+                className={isSaving ? "animate-pulse" : ""}
+              />
+            </PanelHeaderGroup>
+            <PanelHeaderGroup overflow>
+              {editorDocType === "post" && (
                 <PanelHeaderButton
-                  onClick={handleImportLocalReleaseMd}
+                  onClick={handleStartNewVersionDraft}
                   disabled={isSaving || isPublishing}
-                  tooltip={t("keeper_local_md_import_btn", "Import .md to Draft")}
-                  icon={t("icon_upload_file", "upload_file")}
-                  variant={
-                    localMdBySlot[`${editorChannel}:${editorDocType}`]
-                      ?.hasLocalChanges
-                      ? "warning"
-                      : "default"
-                  }
+                  tooltip={t(
+                    "release_notes_archive_new_version_btn",
+                    "Archive Current & Start New Version"
+                  )}
+                  icon={t("icon_inventory_2", "inventory_2")}
+                  variant="default"
                 />
               )}
-            <PanelHeaderButton
-              onClick={() => handleSaveKeepersPost(false)}
-              disabled={
-                isSaving ||
-                !draftBody.trim() ||
-                (editorDocType === "post" && !draftTitle.trim())
-              }
-              tooltip={
-                isSaving
-                  ? t("btn_saving", "Saving...")
-                  : t("dir_btn_save_sync_staged", "Save Shared Draft")
-              }
-              icon={isSaving ? t("icon_sync", "sync") : t("icon_save", "save")}
-              variant={isDirty ? "warning" : "default"}
-            />
-            <PanelHeaderButton
-              onClick={() => handleSaveKeepersPost(true)}
-              disabled={
-                isSaving ||
-                !draftBody.trim() ||
-                (editorDocType === "post" && !draftTitle.trim())
-              }
-              tooltip={
-                isSaving
-                  ? t("btn_saving", "Saving...")
-                  : t("dir_btn_publish_live", "Update / Publish to {Citizens}")
-              }
-              icon={isSaving ? t("icon_sync", "sync") : t("icon_publish", "publish")}
-              variant="accent"
-              className={isSaving ? "animate-pulse" : ""}
-            />
-          </PanelHeaderGroup>
+              {(isDesktop() || import.meta.env.DEV) &&
+                Boolean(
+                  localMdBySlot[`${editorChannel}:${editorDocType}`]?.localContent
+                ) && (
+                  <PanelHeaderButton
+                    onClick={handleImportLocalReleaseMd}
+                    disabled={isSaving || isPublishing}
+                    tooltip={t("keeper_local_md_import_btn", "Import .md to Draft")}
+                    icon={t("icon_upload_file", "upload_file")}
+                    variant={
+                      localMdBySlot[`${editorChannel}:${editorDocType}`]
+                        ?.hasLocalChanges
+                        ? "warning"
+                        : "default"
+                    }
+                  />
+                )}
+            </PanelHeaderGroup>
+          </>
         }
       >
         <div

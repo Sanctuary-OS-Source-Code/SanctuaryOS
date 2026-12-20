@@ -1,6 +1,6 @@
 # Moderation Appeals, False-Positive Quarantine & Remediation SOP
 
-**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-02 (V1.3)`
+**Effective Date:** December 20, 2026 | **Document ID:** `SOP-GOV-02 (V1.4)`
 
 ---
 
@@ -15,7 +15,7 @@ Sanctuary OS restricts local file quarantine strictly to protecting hardware/OS 
 | Classification / Action | Authority Owner | Target SLA | Remediation Path |
 | --- | --- | --- | --- |
 | **Architect Registry Rejection (`Tier 0`)** | Spoke **Architect -> Oversight** | **72 hours** | Fix missing dependencies, metadata, or submit passing `_lab_cert_proof`. |
-| **FCL Compliance Tiers `1–4` Classification** (`Explicit`, `Illicit`, `Extreme Violence`, `Taboo`) | Spoke **Oversight -> Wayfinder** (`MasonComplianceAppealSidePanel`) | **5 business days** | Linked Mason files in-app Compliance Appeal from **Mason Workshop**; Oversight executes 1-click **Approve & Clear (`T0`)**, **Adjust Tier**, or **Uphold Current Tier** (with Edge Pulse `T1–T4` self-hosting preserved). |
+| **FCL Compliance Tiers `1–4` Classification** (`Explicit`, `Illicit`, `Extreme Violence`, `Taboo`) | Spoke **Oversight -> Wayfinder** (`MasonComplianceAppealSidePanel`) | **5 business days** | Unsworn Citizen FCL flags against already-published verified Tier-0 mods queue in `public.content_flags` without delisting the mod until Oversight review; if classified `T1–T4`, Linked Mason files in-app Compliance Appeal from **Mason Workshop** for 1-click **Approve & Clear (`T0`)**, **Adjust Tier**, or **Uphold Current Tier** (with Edge Pulse `T1–T4` self-hosting preserved). |
 | **DMCA Copyright Hold (`Tier 5`)** | Spoke **Oversight / Wayfinder** (`MasonDmcaDisputeSidePanel`) | **`10–14` business days** (`§ 512(g)`) | Linked Mason files sworn in-app `17 U.S.C. § 512(g)(3)` Counter-Notice under [DMCA & Ownership Dispute SOP](./dmca_and_ownership_dispute_sop.md). |
 | **Federal TAKE IT DOWN Act Hold (`Tier 6`)** | **Keepers Core / Spoke Wayfinder** | **48 hours** (intake) / **5 business days** (hash collision check) | Non-counter-noticeable under `47 U.S.C. § 223a` (victim PII stays sealed); narrow technical review available only if an unrelated clean binary collided or was misidentified by URL. |
 | **Bytecode Hound False Positive (`Tier 8 Malware`)** | Spoke **Oversight** (Spoke rule) OR **Keepers Core** (Core rule / SHA-256 blacklist) | **48 hours** | Supply clean SHA-256 + matched rule ID (or file in-app `false_positive_malware` appeal); refine terminal extension / regex signature and lift block. |
@@ -46,7 +46,7 @@ Appeals follow a strict upward ladder so no moderator judges their own contested
 3. **Tier 5 — Wayfinder Sovereign Determination:** Final authority for all Spoke-level moderation, role revocations (gated by the mandatory Demotion & Revocation Safeguard), and `is_comm_banned` appeals.
 4. **Tier 6 — Keepers Core Escalation:** Intervenes **only** when (a) a global `keeper_heuristic_signatures` or Core SHA-256 blacklist entry caused the false positive, (b) a Keepers Core account action is appealed, or (c) a Partner Spoke breaches statutory/contractual SLAs (such as overdue Tier `5` DMCA or Hour-36 Tier `6` TAKE IT DOWN enforcement) in [Partners Agreement](../Partners%20Agreement.md).
 
-*Recusal Rule:* Whenever possible, contested appeals are reviewed by a different officer at the same or higher clearance tier than the original actioning moderator. All state changes append an immutable record to `audit_logs`.
+*Recusal Rule:* Whenever possible, contested appeals are reviewed by a different officer at the same or higher clearance tier than the original actioning moderator. All state changes append an immutable record to `audit_logs` (with cross-domain `writeDualAuditLog` calls nullifying `actor_id` on mirror rows so Hub and Spoke `audit_logs` cannot be timestamp-joined).
 
 ---
 

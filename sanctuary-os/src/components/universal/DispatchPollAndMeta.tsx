@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { supabase, supabaseAuth } from "../../supabase";
+import { supabase, supabaseAuth, getCachedSpokeProfileId } from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { renderTextWithIcons } from "../../shared-components/stringUtils";
@@ -542,7 +542,7 @@ export function DispatchPollViewer({ post, userId = null }: { post: any; userId?
       const client = isHubBroadcast ? supabaseAuth : supabase;
       const { data, error } = await client
         .from(votesTable)
-        .select("*")
+        .select(isHubBroadcast ? "id, broadcast_id, poll_id, option_id, user_id" : "*")
         .eq("broadcast_id", post.id);
       if (!error && data) {
         setVotes(data);
@@ -563,12 +563,19 @@ export function DispatchPollViewer({ post, userId = null }: { post: any; userId?
 
   const pollId = pollData.id || "default";
   const pollVotes = votes.filter((v) => (v.poll_id || "default") === pollId);
-  const myVotes = userId ? pollVotes.filter((v) => v.user_id === userId) : [];
+  const rawViewerId = userId && userId !== "keeper" ? userId : useStore.getState().session?.user?.id || null;
+  const effectiveMatchUid =
+    !isHubBroadcast && rawViewerId
+      ? getCachedSpokeProfileId(rawViewerId) || rawViewerId
+      : rawViewerId;
+  const myVotes = effectiveMatchUid
+    ? pollVotes.filter((v) => v.user_id === effectiveMatchUid || v.user_id === rawViewerId)
+    : [];
   const myVotedOptionIds = new Set(myVotes.map((v) => v.option_id));
   const totalVotes = pollVotes.length;
 
   const handleToggleVote = async (optionId: string) => {
-    const effectiveUserId = userId && userId !== "keeper" ? userId : useStore.getState().session?.user?.id || null;
+    const effectiveUserId = rawViewerId;
     if (!effectiveUserId) {
       useStore.getState().pushStatus(t("poll_err_login_required", "Please sign in to vote in this poll."), "error");
       return;
@@ -577,7 +584,9 @@ export function DispatchPollViewer({ post, userId = null }: { post: any; userId?
     setSubmittingOptionId(optionId);
     const sessionToken = useStore.getState().session?.access_token || "";
     const existingVoteForOption = pollVotes.find(
-      (v) => v.user_id === effectiveUserId && v.option_id === optionId
+      (v) =>
+        (v.user_id === effectiveMatchUid || v.user_id === effectiveUserId) &&
+        v.option_id === optionId
     );
 
     try {

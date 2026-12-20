@@ -112,6 +112,8 @@ interface ModalState {
   setIsSystemStatusOpen: (val: boolean | ((prev: boolean) => boolean)) => void;
   isQueuesPanelOpen: boolean;
   setIsQueuesPanelOpen: (val: boolean | ((prev: boolean) => boolean)) => void;
+  isDlcManagerOpen: boolean;
+  setIsDlcManagerOpen: (val: boolean | ((prev: boolean) => boolean)) => void;
   isCloudSyncGuardOpen: boolean;
   setIsCloudSyncGuardOpen: (val: boolean | ((prev: boolean) => boolean)) => void;
   cloudSyncGuardContext: {
@@ -192,6 +194,21 @@ interface ModalState {
     status: "pending" | "completed" | "skipped";
   }[];
   guidedBrowserIndex: number;
+  pendingGuidedBrowserQueue: {
+    id: string;
+    name: string;
+    author?: string;
+    url: string;
+    hash?: string;
+    installedVersion?: string;
+    version?: string;
+    icon?: string;
+    moduleCount?: number;
+    installedFiles?: string[];
+    targetFolder?: string | null;
+    isUpdate?: boolean;
+    status: "pending" | "completed" | "skipped";
+  }[];
   startGuidedBrowserQueue: (
     items: {
       id: string;
@@ -209,6 +226,25 @@ interface ModalState {
       status?: "pending" | "completed" | "skipped";
     }[]
   ) => void;
+  enqueueOrStartGuidedBrowserQueue: (
+    items: {
+      id: string;
+      name: string;
+      author?: string;
+      url: string;
+      hash?: string;
+      installedVersion?: string;
+      version?: string;
+      icon?: string;
+      moduleCount?: number;
+      installedFiles?: string[];
+      targetFolder?: string | null;
+      isUpdate?: boolean;
+      status?: "pending" | "completed" | "skipped";
+    }[],
+    options?: { deferForIntercept?: boolean }
+  ) => void;
+  flushPendingGuidedBrowserQueue: () => boolean;
   advanceGuidedBrowserQueue: (markCurrentAs?: "completed" | "skipped") => {
     done: boolean;
     nextItem?: any;
@@ -507,6 +543,8 @@ export const useModalStore = create<ModalState>((set, get) => ({
   setIsSystemStatusOpen: (isSystemStatusOpen) => set((state) => ({ isSystemStatusOpen: typeof isSystemStatusOpen === 'function' ? isSystemStatusOpen(state.isSystemStatusOpen) : isSystemStatusOpen })),
   isQueuesPanelOpen: false,
   setIsQueuesPanelOpen: (isQueuesPanelOpen) => set((state) => ({ isQueuesPanelOpen: typeof isQueuesPanelOpen === 'function' ? isQueuesPanelOpen(state.isQueuesPanelOpen) : isQueuesPanelOpen })),
+  isDlcManagerOpen: false,
+  setIsDlcManagerOpen: (isDlcManagerOpen) => set((state) => ({ isDlcManagerOpen: typeof isDlcManagerOpen === 'function' ? isDlcManagerOpen(state.isDlcManagerOpen) : isDlcManagerOpen })),
   isCloudSyncGuardOpen: false,
   setIsCloudSyncGuardOpen: (isCloudSyncGuardOpen) =>
     set((state) => ({
@@ -1253,6 +1291,7 @@ export const useModalStore = create<ModalState>((set, get) => ({
 
   guidedBrowserQueue: [],
   guidedBrowserIndex: 0,
+  pendingGuidedBrowserQueue: [],
   startGuidedBrowserQueue: (items) => {
     const sanitizeQueueName = (rawName: any, fallbackUrl: string) => {
       const s =
@@ -1362,6 +1401,57 @@ export const useModalStore = create<ModalState>((set, get) => ({
     });
   },
   clearGuidedBrowserQueue: () => set({ guidedBrowserQueue: [], guidedBrowserIndex: 0 }),
+  enqueueOrStartGuidedBrowserQueue: (items, options) => {
+    const valid = (items || [])
+      .filter((it) => it && typeof it.url === "string" && it.url.trim() !== "")
+      .map((it) => ({
+        ...it,
+        status: it.status || ("pending" as const),
+      }));
+    if (valid.length === 0) return;
+
+    const state = get();
+    const shouldDefer =
+      Boolean(options?.deferForIntercept) ||
+      (state.dnaMatchQueue && state.dnaMatchQueue.length > 0) ||
+      (state.installerWizardQueue && state.installerWizardQueue.length > 0);
+
+    if (shouldDefer) {
+      const existingIds = new Set(
+        (state.pendingGuidedBrowserQueue || []).map((q) => q.id)
+      );
+      const merged = [
+        ...(state.pendingGuidedBrowserQueue || []),
+        ...valid.filter((v) => !existingIds.has(v.id)),
+      ];
+      set({ pendingGuidedBrowserQueue: merged });
+
+      // Safety fallback if Tauri emitted 0 intercept items (e.g. byte-identical archive already in Vault)
+      setTimeout(() => {
+        const latest = get();
+        if (
+          latest.pendingGuidedBrowserQueue.length > 0 &&
+          latest.dnaMatchQueue.length === 0 &&
+          latest.installerWizardQueue.length === 0
+        ) {
+          latest.flushPendingGuidedBrowserQueue();
+        }
+      }, 450);
+      return;
+    }
+
+    get().startGuidedBrowserQueue(valid);
+    get().setIsSideBrowserOpen(true);
+  },
+  flushPendingGuidedBrowserQueue: () => {
+    const state = get();
+    const pending = state.pendingGuidedBrowserQueue || [];
+    if (pending.length === 0) return false;
+    set({ pendingGuidedBrowserQueue: [] });
+    get().startGuidedBrowserQueue(pending);
+    get().setIsSideBrowserOpen(true);
+    return true;
+  },
   pendingPasskeyHandshakes: [],
   setPendingPasskeyHandshakes: (pendingPasskeyHandshakes) => set({ pendingPasskeyHandshakes }),
   isPasskeyHandshakePanelOpen: false,

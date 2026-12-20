@@ -15,7 +15,6 @@ import { ElevatedPasskeyGate } from "../components/ElevatedPasskeyGate";
 import { getCachedMasonProfile, setCachedMasonProfile } from "../utils/hubCommandCache";
 
 const MasonPostViewer = React.lazy(() => import("../side-panels/MasonPostViewer"));
-const MasonBugReports = React.lazy(() => import("../hub-components/mason/MasonBugReports"));
 const MasonCollectionBuilder = React.lazy(() =>
   import("../hub-components/SharedCollections").then((m) => ({ default: m.MasonCollectionBuilder }))
 );
@@ -30,6 +29,9 @@ const MasonNexus = React.lazy(() =>
 );
 const MasonChameleons = React.lazy(() =>
   import("../hub-components/mason/MasonChameleons").then((m) => ({ default: m.MasonChameleons }))
+);
+const MasonBugReports = React.lazy(
+  () => import("../hub-components/mason/MasonBugReports")
 );
 
 const VERIFIED_ONLY_TABS = ["collections", "posts", "bug_reports"];
@@ -63,6 +65,24 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
   useEffect(() => {
     if (sandboxMod) setMasonActiveTab("sandbox");
   }, [sandboxMod]);
+
+  useEffect(() => {
+    const handleTourMasonPanel = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail || {};
+      const { panel, open } = detail;
+      if (panel === "mason_notepad") {
+        setIsNotepadOpen(Boolean(open));
+      } else if (panel === "mason_settings") {
+        setIsSettingsOpen(Boolean(open));
+      } else if (panel === "mason_apply") {
+        setIsApplyMasonOpen(Boolean(open));
+      }
+    };
+    window.addEventListener("sanctuary-tour-mason-panel", handleTourMasonPanel);
+    return () => {
+      window.removeEventListener("sanctuary-tour-mason-panel", handleTourMasonPanel);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -297,20 +317,28 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
                 vaultPath={vaultPath}
                 initialActiveModId={registryTargetMod}
                 onClearActiveMod={() => setRegistryTargetMod(null)}
-                initialViewTab={masonActiveTab === "registry" ? "nexus" : "overview"}
-              />
-            )}
-            {isVerifiedMason && masonActiveTab === "collections" && (
-              <MasonCollectionBuilder masonId={masonProfile.id} masonName={masonProfile.name} />
-            )}
-            {isVerifiedMason && masonActiveTab === "bug_reports" && (
-              <MasonBugReports
-                masonId={masonProfile?.id}
+                initialViewTab={
+                  masonActiveTab === "registry" ? "registry" : "overview"
+                }
                 onEditMetadata={(hash) => {
                   setMetadataEditorInitialId(hash);
                   setIsMetadataEditorOpen(true);
                 }}
               />
+            )}
+            {isVerifiedMason && masonActiveTab === "bug_reports" && (
+              <MasonBugReports
+                masonId={masonProfile.id}
+                masonProfileId={masonProfile.profile_id}
+                masonName={masonProfile.name}
+                onEditMetadata={(hash) => {
+                  setMetadataEditorInitialId(hash);
+                  setIsMetadataEditorOpen(true);
+                }}
+              />
+            )}
+            {isVerifiedMason && masonActiveTab === "collections" && (
+              <MasonCollectionBuilder masonId={masonProfile.id} masonName={masonProfile.name} />
             )}
             {masonActiveTab === "nexus" && (
               <MasonNexus masonProfile={masonProfile} isVerifiedMason={isVerifiedMason} />

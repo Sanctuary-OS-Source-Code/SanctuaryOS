@@ -1416,6 +1416,7 @@ export function DashboardStatTile({
       data-sa-stat-tile={variant || "stat"}
       data-sa-active={resolvedActive ? "true" : undefined}
       data-sa-clickable={onClick && !disabled ? "true" : undefined}
+      data-sa-tile-label={typeof resolvedLabel === "string" ? resolvedLabel : undefined}
       onClick={disabled ? undefined : onClick}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

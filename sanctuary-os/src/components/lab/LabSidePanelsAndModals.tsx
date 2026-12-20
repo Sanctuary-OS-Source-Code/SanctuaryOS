@@ -1,9 +1,11 @@
+import { useEffect, useState } from "react";
 import {
   SidePanel,
   getModIcon,
   PanelHeaderGroup,
   PanelHeaderButton,
   ActionButton,
+  ActionPill,
   SidePanelFilterBar,
   StatBox,
   HoverTooltip,
@@ -84,6 +86,16 @@ export function LabSidePanelsAndModals({
   isModKnownCloudTier0ForLabReport,
   crashAutopsy,
 }: any) {
+  const [reportLoadoutDrawer, setReportLoadoutDrawer] = useState<
+    "deps" | "conflicts" | null
+  >(null);
+  const [reportLoadoutSearch, setReportLoadoutSearch] = useState("");
+
+  useEffect(() => {
+    setReportLoadoutDrawer(null);
+    setReportLoadoutSearch("");
+  }, [selectedReport?.id, selectedReport?.time, selectedReport?.mod]);
+
   return (
     <>
       {selectedReport &&
@@ -474,199 +486,298 @@ export function LabSidePanelsAndModals({
                   </button>
                 )}
 
-                {/* Dependencies & Conflicts Loaded for Test — Command Center Alerts Panel Card Layout */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <UniversalGroup
-                    title={`${t("lab_report_deps_loaded_title", "Dependencies Loaded for Test")} (${reportStagedDeps.length})`}
-                    icon={t("icon_extension", "extension")}
+                {/* Dependencies & Conflicts Summary Boxes (Click to open dedicated card-grid SidePanel) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                  <button
+                    type="button"
+                    disabled={reportStagedDeps.length === 0}
+                    onClick={() => {
+                      if (reportStagedDeps.length === 0) return;
+                      setReportLoadoutSearch("");
+                      setReportLoadoutDrawer("deps");
+                    }}
+                    className={`glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between gap-3 text-left transition-all duration-200 ${
+                      reportStagedDeps.length > 0
+                        ? "hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer group"
+                        : "opacity-75 cursor-default"
+                    }`}
                   >
-                    {reportStagedDeps.length > 0 ? (
-                      <div className="flex flex-col gap-3">
-                        {reportStagedDeps.map((m: any) => {
-                          const depTitle = getCleanModBaseName(m);
-                          const depExt = getModExtensionLabel(m, activeGameSchema, modList, reportStagedDeps);
-                          const depVer = getModVersionLabel(m, modList, reportStagedDeps);
-                          const depIcon = getModIcon(m, activeGameSchema, t);
-                          return (
-                            <div
-                              key={m.hash || m.name}
-                              onClick={() => onOpenDossier?.(m)}
-                              className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex flex-col justify-between gap-2.5 transition-all duration-200 cursor-pointer relative"
-                            >
-                              <div className="flex items-start gap-3 min-w-0 w-full">
-                                <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
-                                  <span className="material-symbols-outlined !text-[20px]">
-                                    {depIcon}
-                                  </span>
-                                </div>
-                                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                                  <div className="relative group/modtitle flex items-center min-w-0 w-fit max-w-full">
-                                    <span className="text-sm font-black text-[var(--text)] tracking-tight leading-snug truncate">
-                                      {depTitle}
-                                    </span>
-                                    <HoverTooltip
-                                      className="z-[100]"
-                                      onlyWhenTruncated={true}
-                                      title={depTitle}
-                                      icon={depIcon}
-                                    />
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--subtext)] min-w-0 flex-wrap">
-                                    {m.author && String(m.author).toLowerCase() !== "unknown" ? (
-                                      <span className="truncate opacity-90">{m.author}</span>
-                                    ) : (
-                                      <span className="opacity-85 shrink-0">{depExt}</span>
-                                    )}
-                                    <span className="opacity-40 shrink-0">&bull;</span>
-                                    <span className="font-mono text-[10px] font-bold text-[var(--subtext)] opacity-85 shrink-0">
-                                      v{depVer}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span className="material-symbols-outlined !text-[12px] shrink-0 text-[var(--accent)]">
-                                    {t("icon_extension", "extension")}
-                                  </span>
-                                  <span>{depExt}</span>
-                                </span>
-
-                                {onOpenDossier && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenDossier(m);
-                                    }}
-                                    aria-label={t("inspect", "Inspect")}
-                                    className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0 ml-auto"
-                                  >
-                                    <span className="material-symbols-outlined !text-[15px]">
-                                      {t("icon_deployed_code", "deployed_code")}
-                                    </span>
-                                    <HoverTooltip
-                                      className="z-[100] !right-0 !translate-x-0 !left-auto"
-                                      title={t("inspect", "Inspect")}
-                                      icon={t("icon_deployed_code", "deployed_code")}
-                                    />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="w-full rounded-xl px-3.5 py-3 bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-dashed border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[var(--subtext)] opacity-70">
-                          {t("lab_report_none_loaded", "None Loaded")}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
+                        <span className="material-symbols-outlined !text-[20px]">
+                          {t("icon_extension", "extension")}
                         </span>
                       </div>
-                    )}
-                  </UniversalGroup>
-
-                  <UniversalGroup
-                    title={`${t("lab_report_conflicts_loaded_title", "Conflicts Loaded for Test")} (${reportConflicts.length})`}
-                    icon={t("icon_warning", "warning")}
-                  >
-                    {reportConflicts.length > 0 ? (
-                      <div className="flex flex-col gap-3">
-                        {reportConflicts.map((m: any, cIdx: number) => {
-                          const isPrimaryConflict = resolvedConflictTarget && m === resolvedConflictTarget;
-                          const cTitle = getCleanModBaseName(m);
-                          const cExt = getModExtensionLabel(m, activeGameSchema, modList);
-                          const cVer = getModVersionLabel(m, modList);
-                          const cIcon = getModIcon(m, activeGameSchema, t);
-                          return (
-                            <div
-                              key={`${m.hash || m.name}_${cIdx}`}
-                              onClick={() => onOpenDossier?.(m)}
-                              className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex flex-col justify-between gap-2.5 transition-all duration-200 cursor-pointer relative"
-                            >
-                              <div className="flex items-start gap-3 min-w-0 w-full">
-                                <div
-                                  className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${
-                                    isPrimaryConflict ? "text-[var(--danger)]" : "text-[var(--warning)]"
-                                  }`}
-                                >
-                                  <span className="material-symbols-outlined !text-[20px]">
-                                    {cIcon}
-                                  </span>
-                                </div>
-                                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                                  <div className="relative group/modtitle flex items-center min-w-0 w-fit max-w-full">
-                                    <span className="text-sm font-black text-[var(--text)] tracking-tight leading-snug truncate">
-                                      {cTitle}
-                                    </span>
-                                    <HoverTooltip
-                                      className="z-[100]"
-                                      onlyWhenTruncated={true}
-                                      title={cTitle}
-                                      icon={cIcon}
-                                    />
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--subtext)] min-w-0 flex-wrap">
-                                    {m.author && String(m.author).toLowerCase() !== "unknown" ? (
-                                      <span className="truncate opacity-90">{m.author}</span>
-                                    ) : (
-                                      <span className="opacity-85 shrink-0">{cExt}</span>
-                                    )}
-                                    <span className="opacity-40 shrink-0">&bull;</span>
-                                    <span className="font-mono text-[10px] font-bold text-[var(--subtext)] opacity-85 shrink-0">
-                                      v{cVer}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span
-                                    className={`material-symbols-outlined !text-[12px] shrink-0 ${
-                                      isPrimaryConflict ? "text-[var(--danger)]" : "text-[var(--warning)]"
-                                    }`}
-                                  >
-                                    {t("icon_warning", "warning")}
-                                  </span>
-                                  <span>{cExt}</span>
-                                </span>
-
-                                {onOpenDossier && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenDossier(m);
-                                    }}
-                                    aria-label={t("inspect", "Inspect")}
-                                    className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0 ml-auto"
-                                  >
-                                    <span className="material-symbols-outlined !text-[15px]">
-                                      {t("icon_deployed_code", "deployed_code")}
-                                    </span>
-                                    <HoverTooltip
-                                      className="z-[100] !right-0 !translate-x-0 !left-auto"
-                                      title={t("inspect", "Inspect")}
-                                      icon={t("icon_deployed_code", "deployed_code")}
-                                    />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[11px] font-bold text-[var(--subtext)] truncate">
+                          {t("lab_report_deps_loaded_title", "Dependencies Loaded for Test")}
+                        </span>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-xl font-black text-[var(--text)] tracking-tight leading-tight">
+                            {reportStagedDeps.length}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--subtext)] opacity-80 truncate">
+                            {reportStagedDeps.length > 0
+                              ? t("view_all", "View All")
+                              : t("lab_report_none_loaded", "None Loaded")}
+                          </span>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="w-full rounded-xl px-3.5 py-3 bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-dashed border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[var(--subtext)] opacity-70">
-                          {t("lab_report_none_loaded", "None Loaded")}
+                    </div>
+                    {reportStagedDeps.length > 0 && (
+                      <span className="material-symbols-outlined !text-[18px] text-[var(--subtext)] group-hover:text-[var(--text)] group-hover:translate-x-0.5 transition-all shrink-0">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={reportConflicts.length === 0}
+                    onClick={() => {
+                      if (reportConflicts.length === 0) return;
+                      setReportLoadoutSearch("");
+                      setReportLoadoutDrawer("conflicts");
+                    }}
+                    className={`glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between gap-3 text-left transition-all duration-200 ${
+                      reportConflicts.length > 0
+                        ? "hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] cursor-pointer group"
+                        : "opacity-75 cursor-default"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${
+                          reportConflicts.length > 0
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--subtext)]"
+                        }`}
+                      >
+                        <span className="material-symbols-outlined !text-[20px]">
+                          {t("icon_warning", "warning")}
                         </span>
                       </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[11px] font-bold text-[var(--subtext)] truncate">
+                          {t("lab_report_conflicts_loaded_title", "Conflicts Loaded for Test")}
+                        </span>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-xl font-black text-[var(--text)] tracking-tight leading-tight">
+                            {reportConflicts.length}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--subtext)] opacity-80 truncate">
+                            {reportConflicts.length > 0
+                              ? t("view_all", "View All")
+                              : t("lab_report_none_loaded", "None Loaded")}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    {reportConflicts.length > 0 && (
+                      <span className="material-symbols-outlined !text-[18px] text-[var(--subtext)] group-hover:text-[var(--text)] group-hover:translate-x-0.5 transition-all shrink-0">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
                     )}
-                  </UniversalGroup>
+                  </button>
                 </div>
+
+                {/* Dedicated Card-Grid SidePanel for Loaded Dependencies / Conflicts */}
+                {reportLoadoutDrawer && (() => {
+                  const isConflictDrawer = reportLoadoutDrawer === "conflicts";
+                  const activeItems = isConflictDrawer ? reportConflicts : reportStagedDeps;
+                  const q = reportLoadoutSearch.trim().toLowerCase();
+                  const filteredItems = q
+                    ? activeItems.filter((m: any) => {
+                        const title = getCleanModBaseName(m).toLowerCase();
+                        const author = String(m.author || "").toLowerCase();
+                        const ext = getModExtensionLabel(
+                          m,
+                          activeGameSchema,
+                          modList,
+                          isConflictDrawer ? undefined : reportStagedDeps
+                        ).toLowerCase();
+                        return title.includes(q) || author.includes(q) || ext.includes(q);
+                      })
+                    : activeItems;
+
+                  return (
+                    <SidePanel
+                      isOpen={true}
+                      onClose={() => setReportLoadoutDrawer(null)}
+                      title={
+                        isConflictDrawer
+                          ? t("lab_report_conflicts_loaded_title", "Conflicts Loaded for Test")
+                          : t("lab_report_deps_loaded_title", "Dependencies Loaded for Test")
+                      }
+                      subtitle={`Lab_Report_${reportNum} • ${getCleanModBaseName(resolvedTargetMod)}`}
+                      icon={
+                        isConflictDrawer
+                          ? t("icon_warning", "warning")
+                          : t("icon_extension", "extension")
+                      }
+                      iconColorClass={
+                        isConflictDrawer ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                      }
+                      widthClass="w-[90vw] md:w-[760px]"
+                    >
+                      <div className="flex flex-col gap-3.5 mt-2 w-full pb-8">
+                        <SidePanelFilterBar className="grid-cols-2 gap-3 w-full">
+                          <DashboardStatTile
+                            variant="filter"
+                            className="!w-full"
+                            icon={
+                              <span className="material-symbols-outlined">
+                                {t("icon_extension", "extension")}
+                              </span>
+                            }
+                            label={t("section_deps_title", "Dependencies")}
+                            number={reportStagedDeps.length.toString()}
+                            isActive={reportLoadoutDrawer === "deps"}
+                            onClick={() => {
+                              setReportLoadoutSearch("");
+                              setReportLoadoutDrawer("deps");
+                            }}
+                          />
+                          <DashboardStatTile
+                            variant="filter"
+                            className="!w-full"
+                            icon={
+                              <span className="material-symbols-outlined">
+                                {t("icon_warning", "warning")}
+                              </span>
+                            }
+                            label={t("conflicts", "Conflicts")}
+                            number={reportConflicts.length.toString()}
+                            isActive={reportLoadoutDrawer === "conflicts"}
+                            onClick={() => {
+                              setReportLoadoutSearch("");
+                              setReportLoadoutDrawer("conflicts");
+                            }}
+                          />
+                        </SidePanelFilterBar>
+
+                        {activeItems.length > 0 && (
+                          <ActionPill
+                            searchQuery={reportLoadoutSearch}
+                            setSearchQuery={setReportLoadoutSearch}
+                            searchPlaceholder={t("search_ph", "Search {mods}...")}
+                          />
+                        )}
+
+                        {filteredItems.length > 0 ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                            {filteredItems.map((m: any, idx: number) => {
+                              const isPrimaryConflict =
+                                isConflictDrawer &&
+                                resolvedConflictTarget &&
+                                m === resolvedConflictTarget;
+                              const itemTitle = getCleanModBaseName(m);
+                              const itemExt = getModExtensionLabel(
+                                m,
+                                activeGameSchema,
+                                modList,
+                                isConflictDrawer ? undefined : reportStagedDeps
+                              );
+                              const itemVer = getModVersionLabel(
+                                m,
+                                modList,
+                                isConflictDrawer ? undefined : reportStagedDeps
+                              );
+                              const itemIcon = getModIcon(m, activeGameSchema, t);
+                              const iconToneClass = isConflictDrawer
+                                ? isPrimaryConflict
+                                  ? "text-[var(--danger)]"
+                                  : "text-[var(--warning)]"
+                                : "text-[var(--accent)]";
+                              return (
+                                <div
+                                  key={`${m.hash || m.name}_${idx}`}
+                                  onClick={() => onOpenDossier?.(m)}
+                                  className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex flex-col justify-between gap-2.5 transition-all duration-200 cursor-pointer relative"
+                                >
+                                  <div className="flex items-start gap-3 min-w-0 w-full">
+                                    <div
+                                      className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${iconToneClass}`}
+                                    >
+                                      <span className="material-symbols-outlined !text-[20px]">
+                                        {itemIcon}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                                      <div className="relative group/modtitle flex items-center min-w-0 w-fit max-w-full">
+                                        <span className="text-sm font-black text-[var(--text)] tracking-tight leading-snug truncate">
+                                          {itemTitle}
+                                        </span>
+                                        <HoverTooltip
+                                          className="z-[100]"
+                                          onlyWhenTruncated={true}
+                                          title={itemTitle}
+                                          icon={itemIcon}
+                                        />
+                                      </div>
+                                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--subtext)] min-w-0 flex-wrap">
+                                        {m.author &&
+                                        String(m.author).toLowerCase() !== "unknown" ? (
+                                          <span className="truncate opacity-90">{m.author}</span>
+                                        ) : (
+                                          <span className="opacity-85 shrink-0">{itemExt}</span>
+                                        )}
+                                        <span className="opacity-40 shrink-0">&bull;</span>
+                                        <span className="font-mono text-[10px] font-bold text-[var(--subtext)] opacity-85 shrink-0">
+                                          v{itemVer}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
+                                    <span className={VAULT_CHIP_CLASS}>
+                                      <span
+                                        className={`material-symbols-outlined !text-[12px] shrink-0 ${iconToneClass}`}
+                                      >
+                                        {isConflictDrawer
+                                          ? t("icon_warning", "warning")
+                                          : t("icon_extension", "extension")}
+                                      </span>
+                                      <span>{itemExt}</span>
+                                    </span>
+
+                                    {onOpenDossier && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenDossier(m);
+                                        }}
+                                        aria-label={t("inspect", "Inspect")}
+                                        className="relative group/actionbtn w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer shrink-0 ml-auto"
+                                      >
+                                        <span className="material-symbols-outlined !text-[15px]">
+                                          {t("icon_deployed_code", "deployed_code")}
+                                        </span>
+                                        <HoverTooltip
+                                          className="z-[100] !right-0 !translate-x-0 !left-auto"
+                                          title={t("inspect", "Inspect")}
+                                          icon={t("icon_deployed_code", "deployed_code")}
+                                        />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="w-full rounded-xl px-4 py-6 bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-dashed border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-center">
+                            <span className="text-xs font-semibold text-[var(--subtext)] opacity-75">
+                              {t("lab_report_none_loaded", "None Loaded")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </SidePanel>
+                  );
+                })()}
 
                 {/* Community Known Error Diagnosis & Spoke Rules */}
                 {(isError || rawLogData) && (

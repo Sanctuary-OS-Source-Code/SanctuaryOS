@@ -1301,10 +1301,15 @@ pub async fn capture_window_screenshot(
                 fn DeleteObject(ho: isize) -> i32;
             }
 
-            let window = app_handle
-                .get_webview_window("main")
-                .ok_or_else(|| "Main application window not found.".to_string())?;
-            let hwnd_raw = window.hwnd().map_err(|e| e.to_string())?;
+            let hwnd_raw = if let Some(win) = app_handle.get_window("main") {
+                win.hwnd().map_err(|e| e.to_string())?
+            } else if let Some(wv_win) = app_handle.get_webview_window("main") {
+                wv_win.hwnd().map_err(|e| e.to_string())?
+            } else if let Some((_, win)) = app_handle.windows().into_iter().next() {
+                win.hwnd().map_err(|e| e.to_string())?
+            } else {
+                return Err("Main application window not found.".to_string());
+            };
             let hwnd = hwnd_raw.0 as isize;
 
             unsafe {

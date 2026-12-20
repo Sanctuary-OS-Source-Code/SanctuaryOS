@@ -196,17 +196,26 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
   return syncInFlight;
 }
 
+let vapidNotConfiguredForSession = false;
+
 export async function triggerPwaWebPush(
   payload: Record<string, any>
 ): Promise<void> {
+  if (vapidNotConfiguredForSession) return;
   try {
     const excludeEndpoint = getLocalPushEndpoint();
-    await supabaseAuth.functions.invoke("pwa-web-push", {
+    const { data, error } = await supabaseAuth.functions.invoke("pwa-web-push", {
       body: {
         ...payload,
         ...(excludeEndpoint ? { exclude_endpoint: excludeEndpoint } : {}),
       },
     });
+    if (
+      data?.reason === "vapid_not_configured" ||
+      String(error?.message || "").includes("503")
+    ) {
+      vapidNotConfiguredForSession = true;
+    }
   } catch {
     // Non-blocking background push trigger
   }

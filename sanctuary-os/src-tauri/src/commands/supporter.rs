@@ -55,6 +55,28 @@ fn now_secs() -> i64 {
         .as_secs() as i64
 }
 
+const UTC_DAY_SECS: i64 = 86_400;
+
+fn coarsen_to_utc_day_start(ts: i64) -> i64 {
+    if ts <= 0 {
+        0
+    } else {
+        (ts / UTC_DAY_SECS) * UTC_DAY_SECS
+    }
+}
+
+fn coarsen_to_utc_day_end(ts: i64) -> i64 {
+    if ts <= 0 {
+        0
+    } else {
+        ((ts / UTC_DAY_SECS) + 1) * UTC_DAY_SECS - 1
+    }
+}
+
+fn quantize_entitlement_cents(cents: i64) -> i64 {
+    if cents > 0 { 500 } else { 0 }
+}
+
 fn hash_redacted_token_fingerprint(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"sanctuary-os-supporter-token-redacted-v2:");
@@ -116,18 +138,21 @@ pub async fn get_local_supporter_state(
              ORDER BY verified_at DESC",
         ) {
             if let Ok(iter) = stmt.query_map(rusqlite::params![now], |row| {
+                let raw_cents: i64 = row.get(4).unwrap_or(500);
+                let raw_verified: i64 = row.get(9)?;
+                let raw_expires: i64 = row.get(10)?;
                 Ok(LocalMasonSupporter {
                     mason_id: row.get(0)?,
                     mason_name: row.get(1)?,
                     provider: row.get(2)?,
                     tier_name: row.get(3)?,
-                    pledge_cents: row.get(4).unwrap_or(500),
+                    pledge_cents: quantize_entitlement_cents(raw_cents),
                     patreon_campaign_id: row.get(5)?,
                     cryptographic_pass: row.get(6)?,
                     expedited_support: row.get::<_, i64>(7).unwrap_or(1) != 0,
                     early_access: row.get::<_, i64>(8).unwrap_or(1) != 0,
-                    verified_at: row.get(9)?,
-                    expires_at: row.get(10)?,
+                    verified_at: coarsen_to_utc_day_start(raw_verified),
+                    expires_at: coarsen_to_utc_day_end(raw_expires),
                 })
             }) {
                 for s in iter.flatten() {
@@ -149,13 +174,15 @@ pub async fn get_local_supporter_state(
                  WHERE user_id = ?1",
                 rusqlite::params![effective_uid],
                 |row| {
+                    let raw_until: i64 = row.get(1)?;
+                    let raw_updated: i64 = row.get(5)?;
                     Ok(LocalDevBuildStatus {
                         user_id: row.get(0)?,
-                        dev_build_until: row.get(1)?,
-                        donation_credit_cents: row.get(2)?,
+                        dev_build_until: coarsen_to_utc_day_end(raw_until),
+                        donation_credit_cents: 0,
                         total_months_unlocked: row.get(3)?,
                         channel_enabled: row.get::<_, i64>(4).unwrap_or(0) != 0,
-                        updated_at: row.get(5)?,
+                        updated_at: coarsen_to_utc_day_start(raw_updated),
                     })
                 },
             )
@@ -165,7 +192,7 @@ pub async fn get_local_supporter_state(
                 donation_credit_cents: 0,
                 total_months_unlocked: 0,
                 channel_enabled: false,
-                updated_at: now,
+                updated_at: coarsen_to_utc_day_start(now),
             });
 
         Ok(LocalSupporterStatePayload {
@@ -328,15 +355,14 @@ pub async fn sync_mason_supporter_bridge(
         }
     }
 
-    let resolved_pledge_cents = verified_pledge_cents.ok_or_else(|| {
+    let raw_pledge_cents = verified_pledge_cents.ok_or_else(|| {
         "No active paid Patreon membership was found for this creator campaign.".to_string()
     })?;
+    let resolved_pledge_cents = quantize_entitlement_cents(raw_pledge_cents);
 
+    // Zero-PII Amount Quantization: never persist exact dollar amounts that could fingerprint a supporter tier
     let resolved_tier = if tier_name.trim().is_empty() {
-        format!(
-            "Active Patron (${:.2}/mo)",
-            (resolved_pledge_cents as f64) / 100.0
-        )
+        "Active Supporter".to_string()
     } else {
         tier_name.trim().to_string()
     };
@@ -349,7 +375,8 @@ pub async fn sync_mason_supporter_bridge(
 
     tauri::async_runtime::spawn_blocking(move || -> Result<LocalMasonSupporter, String> {
         let now = now_secs();
-        let expires_at = now + (30 * 86400);
+        let verified_day = coarsen_to_utc_day_start(now);
+        let expires_at = coarsen_to_utc_day_end(now + (30 * UTC_DAY_SECS));
         let effective_id = if mason_id.trim().is_empty() {
             mason_name.trim().to_lowercase().replace(' ', "_")
         } else {
@@ -372,7 +399,7 @@ pub async fn sync_mason_supporter_bridge(
             .lock()
             .map_err(|_| "Failed to lock Vault database connection.".to_string())?;
 
-        // Persist ONLY the one-way SHA-256 fingerprint — NEVER store plaintext OAuth tokens in SQLite!
+        // Persist ONLY the one-way SHA-256 fingerprint and UTC-day coarsened timestamps!
         conn.execute(
             "INSERT OR REPLACE INTO local_mason_supporters (
                 mason_id, mason_name, provider, tier_name, pledge_cents,
@@ -388,7 +415,7 @@ pub async fn sync_mason_supporter_bridge(
                 patreon_campaign_id.trim(),
                 token_fingerprint,
                 pass_hash,
-                now,
+                verified_day,
                 expires_at
             ],
         )
@@ -404,7 +431,7 @@ pub async fn sync_mason_supporter_bridge(
             cryptographic_pass: pass_hash,
             expedited_support: true,
             early_access: true,
-            verified_at: now,
+            verified_at: verified_day,
             expires_at,
         })
     })
@@ -470,6 +497,7 @@ pub async fn import_synced_supporter_vault(
             if f.mason_id.trim().is_empty() {
                 continue;
             }
+            let followed_day = coarsen_to_utc_day_start(if f.followed_at > 0 { f.followed_at } else { now });
             let _ = conn.execute(
                 "INSERT OR REPLACE INTO local_mason_follows (
                     mason_id, mason_name, avatar_url, workspace_id, notify_alerts, followed_at
@@ -480,7 +508,7 @@ pub async fn import_synced_supporter_vault(
                     f.avatar_url.trim(),
                     f.workspace_id.trim(),
                     if f.notify_alerts { 1 } else { 0 },
-                    if f.followed_at > 0 { f.followed_at } else { now }
+                    followed_day
                 ],
             );
         }
@@ -489,6 +517,9 @@ pub async fn import_synced_supporter_vault(
             if s.mason_id.trim().is_empty() || s.expires_at <= now {
                 continue;
             }
+            let verified_day = coarsen_to_utc_day_start(if s.verified_at > 0 { s.verified_at } else { now });
+            let expires_day = coarsen_to_utc_day_end(s.expires_at);
+            let quantized_cents = quantize_entitlement_cents(s.pledge_cents);
             let _ = conn.execute(
                 "INSERT OR REPLACE INTO local_mason_supporters (
                     mason_id, mason_name, provider, tier_name, pledge_cents,
@@ -500,13 +531,13 @@ pub async fn import_synced_supporter_vault(
                     s.mason_name.trim(),
                     s.provider.trim(),
                     s.tier_name.trim(),
-                    s.pledge_cents,
+                    quantized_cents,
                     s.patreon_campaign_id.trim(),
                     s.cryptographic_pass.trim(),
                     if s.expedited_support { 1 } else { 0 },
                     if s.early_access { 1 } else { 0 },
-                    if s.verified_at > 0 { s.verified_at } else { now },
-                    s.expires_at
+                    verified_day,
+                    expires_day
                 ],
             );
         }
@@ -565,21 +596,19 @@ pub async fn stack_local_dev_build_donation(
                 updated_at: now,
             });
 
-        let mut new_until = override_until.unwrap_or(current.dev_build_until);
-        let mut new_credit = override_credit_cents.unwrap_or(current.donation_credit_cents);
+        let _ = override_credit_cents;
+        let mut new_until = coarsen_to_utc_day_end(override_until.unwrap_or(current.dev_build_until));
+        let new_credit: i64 = 0;
         let mut new_months = override_total_months.unwrap_or(current.total_months_unlocked);
 
-        if amount_cents > 0 && override_until.is_none() {
-            let combined_cents = current.donation_credit_cents + amount_cents;
-            let months_added = combined_cents / 500;
-            new_credit = combined_cents % 500;
-            if months_added > 0 {
-                let base_time = std::cmp::max(now, current.dev_build_until);
-                new_until = base_time + (months_added * 30 * 86400);
-                new_months = current.total_months_unlocked + months_added;
-            }
+        if amount_cents >= 500 && override_until.is_none() {
+            let months_added = std::cmp::max(1, amount_cents / 500);
+            let base_time = coarsen_to_utc_day_start(std::cmp::max(now, current.dev_build_until));
+            new_until = coarsen_to_utc_day_end(base_time + (months_added * 30 * UTC_DAY_SECS));
+            new_months = current.total_months_unlocked + months_added;
         }
 
+        let updated_day = coarsen_to_utc_day_start(now);
         let is_unlocked = new_until > now;
         let new_channel = match channel_enabled {
             Some(v) => v && is_unlocked,
@@ -602,7 +631,7 @@ pub async fn stack_local_dev_build_donation(
                 new_credit,
                 new_months,
                 if new_channel { 1 } else { 0 },
-                now
+                updated_day
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -610,10 +639,10 @@ pub async fn stack_local_dev_build_donation(
         Ok(LocalDevBuildStatus {
             user_id: effective_uid,
             dev_build_until: new_until,
-            donation_credit_cents: new_credit,
+            donation_credit_cents: 0,
             total_months_unlocked: new_months,
             channel_enabled: new_channel,
-            updated_at: now,
+            updated_at: updated_day,
         })
     })
     .await

@@ -318,7 +318,7 @@ export default function MasonProfile({
       const { data: postsData } = await supabase
         .from("mason_posts")
         .select(
-          "*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(count), views:mason_post_views(count)"
+          "*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(id), views:mason_post_views(count)"
         )
         .eq("mason_id", masonId)
         .order("is_pinned", { ascending: false, nullsFirst: false })
@@ -391,10 +391,17 @@ export default function MasonProfile({
         setMarketAssets(newAssets);
       }
 
-      const { count } = await supabase
-        .from("mason_followers")
-        .select("*", { count: "exact", head: true })
-        .eq("mason_id", masonId);
+      let count: number | null = null;
+      const rpcCount = await supabase.rpc("get_mason_follower_count", { p_mason_id: masonId });
+      if (!rpcCount.error && typeof rpcCount.data === "number") {
+        count = rpcCount.data;
+      } else {
+        const fbCount = await supabase
+          .from("mason_followers")
+          .select("mason_id", { count: "exact", head: true })
+          .eq("mason_id", masonId);
+        count = fbCount.count ?? null;
+      }
       const localState = await getSupporterState();
       const locallyFollowed = localState.follows.some((f) => f.mason_id === masonId);
       const matchedPass = findLocalMasonSupporterPass(

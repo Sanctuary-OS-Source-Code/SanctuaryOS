@@ -75,7 +75,7 @@ const CommunitySupportSidePanel = React.lazy(() => import("../side-panels/Commun
 const TicketDossierSidePanel = React.lazy(() => import("../side-panels/TicketDossierSidePanel"));
 const CommandCenter = React.memo(function CommandCenter({
   isScanning, modsPath, isConfigured, toggleInActiveSet,
-  modList, displayModList, quarantineList, shelterContents, shelterActive, runRadarSweep, runSanitization, massIngestToCloud, triggerShelter, setView, setFilterStatus, setShowBrokenModal, setShowQuarantineModal, handleOpenMasonProfile, networkUpdates, setIsSupportDeskOpen, setIsCitizenTicketsOpen, equipPlaySet, onOpenDossier
+  modList, displayModList, quarantineList, shelterContents, shelterActive, runRadarSweep, runSanitization, massIngestToCloud, triggerShelter, setView, setFilterStatus, setShowBrokenModal, setShowQuarantineModal, handleOpenMasonProfile, handleQuickLaunch, networkUpdates, setIsSupportDeskOpen, setIsCitizenTicketsOpen, equipPlaySet, onOpenDossier
 }: any) {
   const { t } = useLexicon();
   const ownedDLC = useStore((state) => state.ownedDLC);
@@ -2276,6 +2276,19 @@ const CommandCenter = React.memo(function CommandCenter({
                 />
               </div>
             </div>
+
+            {isDesktop() && (
+              <CommandScreenQuickLink
+                icon={t("icon_extension", "extension")}
+                title={t("dlc_manager_title", "DLC Manager")}
+                subtitle={t(
+                  "dlc_manager_quick_sub",
+                  "Correct installed DLC packs and mask selected DLC on game launch"
+                )}
+                onClick={() => useModalStore.getState().setIsDlcManagerOpen(true)}
+                iconColorClass="text-[var(--accent)]"
+              />
+            )}
 
             <CommandScreenQuickLink
               icon={t("icon_history", "history")}

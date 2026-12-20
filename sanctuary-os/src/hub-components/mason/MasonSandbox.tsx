@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isDesktop } from "../../utils/envUtils";
@@ -8,6 +8,8 @@ import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { logArchitectAction, computeAuditDiff } from "../../lib/audit";
 import {
+  ActionButton,
+  ActionPill,
   SidePanel,
   CustomDropdown,
   GameVersionMultiSelect,
@@ -16,6 +18,7 @@ import {
   EmptyState,
   PanelHeaderGroup,
   PanelHeaderButton,
+  VAULT_CHIP_CLASS,
   isScriptExtension,
   isModBinaryExtension,
   resolveModHighlanderSlot,
@@ -29,6 +32,8 @@ import {
   SidePanelPillToggle,
 } from "../../components/layouts/ElevatedHubLayout";
 import type { HubOverviewQuickAction } from "../../components/layouts/ElevatedHubLayout";
+import { CommandScreenSectionHeading } from "../SharedCommandScreenLayout";
+import { UniversalCard } from "../../components/universal/UniversalCard";
 import { ArtifactCard } from "../../shared-components/Cards";
 import { MasonStatusDropdown } from "../../views/MasonHub";
 import { LiquidGlassAlertCard } from "../../components/BlueprintPatchReadiness";
@@ -43,6 +48,7 @@ import {
   isStrictTier0Value,
   invalidateNexusCatalogCache,
 } from "../../utils/nexusCatalogStats";
+import { isValidEnrolledEdgeManifestUrl } from "../../utils/modSyncAndStatus";
 import {
   ArtifactWorkspace,
   StudioTabId,
@@ -72,6 +78,50 @@ import {
   isMasonDmcaNoticeActive,
   type MasonDmcaNoticeRecord,
 } from "../../side-panels/MasonDmcaDisputeSidePanel";
+import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
+import {
+  MasonCatalogListSidePanel,
+  MasonSsdVaultAndPurgeSidePanel,
+  MasonTelemetryInspectorSidePanel,
+  renderUnifiedMasonItemCard,
+  type UnifiedMasonTelemetryItem,
+} from "../../side-panels/MasonTelemetrySidePanels";
+import {
+  DEFAULT_MASON_TELEMETRY_PURGE_RULES,
+  dispatchStageMasonReproInLab,
+  loadMasonRigTelemetryVault,
+  parseTelemetryRowMetadata,
+  runSpokeTelemetrySlimmingRpc,
+  saveMasonReportTroubleshooting,
+  syncCapsulesToMasonRigVault,
+  toggleMasonRigCapsulePin,
+  updateMasonRigPurgeRules,
+  type MasonRigTelemetryCapsule,
+  type MasonTelemetryPurgeRules,
+  type MasonTelemetryVaultStats,
+} from "../../utils/masonTelemetryClient";
+import { getCleanModBaseName } from "../../utils/logScrubber";
+
+export type MasonWorkshopModsTabId = "overview" | "artifacts" | "registry";
+type LegacyMasonViewTabId =
+  | MasonWorkshopModsTabId
+  | "issues"
+  | "sandbox"
+  | "metadata"
+  | "nexus"
+  | "flagged";
+
+function normalizeMasonModsHubTab(raw?: LegacyMasonViewTabId): MasonWorkshopModsTabId {
+  if (!raw || raw === "overview" || raw === "issues" || raw === "flagged") return "overview";
+  if (raw === "artifacts" || raw === "sandbox") return "artifacts";
+  if (raw === "registry" || raw === "metadata" || raw === "nexus") return "registry";
+  return "overview";
+}
+
+function formatMbShort(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function MasonSandbox({
   masonId,
@@ -82,6 +132,7 @@ export function MasonSandbox({
   onClearActiveMod,
   initialViewTab,
   onClear,
+  onEditMetadata,
   vaultPath,
 }: {
   masonId: string;
@@ -90,13 +141,15 @@ export function MasonSandbox({
   initialSandboxMod?: any;
   initialActiveModId?: string | null;
   onClearActiveMod?: () => void;
-  initialViewTab?: "overview" | "sandbox" | "metadata" | "nexus" | "flagged";
+  initialViewTab?: LegacyMasonViewTabId;
   onClear?: any;
   onOpenInProtocols?: (mod: any) => void;
+  onEditMetadata?: (hash: string) => void;
   vaultPath?: string;
 }) {
   const { t } = useLexicon();
   const activeGameSchema = useStore((s) => s.activeGameSchema);
+  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId) || "global";
   const modCategories = useStore((s) => s.modCategories);
   const requireMasonLabTest = activeGameSchema?.lab_verification?.require_for_mason_publish !== false;
 
@@ -105,6 +158,7 @@ export function MasonSandbox({
   const [isActiveModLabVerified, setIsActiveModLabVerified] = useState<boolean>(false);
   const [sandboxMods, setSandboxMods] = useState<any[]>([]);
   const [existingMods, setExistingMods] = useState<any[]>([]);
+  const [edgeManifestRows, setEdgeManifestRows] = useState<any[]>([]);
   const [softFlaggedTier0Mods, setSoftFlaggedTier0Mods] = useState<any[]>([]);
   const [complianceFlags, setComplianceFlags] = useState<MasonComplianceFlagRecord[]>([]);
   const [dmcaNotices, setDmcaNotices] = useState<MasonDmcaNoticeRecord[]>([]);
@@ -117,26 +171,72 @@ export function MasonSandbox({
   const [cloudRelRows, setCloudRelRows] = useState<any[]>([]);
   const [openTicketMap, setOpenTicketMap] = useState<Map<string, any[]>>(new Map());
 
+  // Unified Lab Telemetry & Support Tickets State (Issues Tab)
+  const [labItems, setLabItems] = useState<UnifiedMasonTelemetryItem[]>([]);
+  const [ticketItems, setTicketItems] = useState<UnifiedMasonTelemetryItem[]>([]);
+  const [rawTicketsById, setRawTicketsById] = useState<Record<string, any>>({});
+  const [rigCapsules, setRigCapsules] = useState<MasonRigTelemetryCapsule[]>([]);
+  const [rigStats, setRigStats] = useState<MasonTelemetryVaultStats>({
+    total_bytes: 0,
+    max_bytes: DEFAULT_MASON_TELEMETRY_PURGE_RULES.max_storage_mb * 1024 * 1024,
+    capsule_count: 0,
+    pinned_count: 0,
+    slimmed_knowledge_count: 0,
+    purged_last_run: 0,
+    freed_bytes_last_run: 0,
+    rules: { ...DEFAULT_MASON_TELEMETRY_PURGE_RULES },
+  });
+  const [activeLabItem, setActiveLabItem] = useState<UnifiedMasonTelemetryItem | null>(null);
+  const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
+  const [isSsdVaultModalOpen, setIsSsdVaultModalOpen] = useState(false);
+  const [telemetryDrawer, setTelemetryDrawer] = useState<{
+    open: boolean;
+    title: string;
+    subtitle?: string;
+    items: UnifiedMasonTelemetryItem[];
+    initialFilter?: "all" | "lab" | "tickets" | "resolved";
+  }>({ open: false, title: "", items: [] });
+
+  // View All Lane Drawers for {Mods}, Registry, and Unified Issues
+  const [laneDrawer, setLaneDrawer] = useState<{
+    open: boolean;
+    lane:
+      | "artifacts_sandbox"
+      | "artifacts_nexus"
+      | "artifacts_edge"
+      | "registry_sandbox"
+      | "registry_nexus"
+      | "registry_edge"
+      | "issues_open"
+      | "issues_resolved"
+      | "issues_closed";
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const [laneDrawerSearch, setLaneDrawerSearch] = useState("");
+
   const [isCommitting, setIsCommitting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   const [groupFamilies, setGroupFamilies] = useState<boolean>(true);
   const [studioTab, setStudioTab] = useState<StudioTabId>("overview");
+  const [relinkTriggerCount, setRelinkTriggerCount] = useState(0);
   const [familyRefreshTick, setFamilyRefreshTick] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [activeCategory, setActiveCategory] = useState("ALL");
   const [activeSubType, setActiveSubType] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [hubTab, setHubTab] = useState<
-    "overview" | "sandbox" | "metadata" | "nexus" | "flagged"
-  >(initialViewTab || "overview");
+  const [hubTab, setHubTab] = useState<MasonWorkshopModsTabId>(
+    normalizeMasonModsHubTab(initialViewTab)
+  );
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [isEditorOpen, setIsEditorOpen] = useState(!!initialSandboxMod);
   const [isCreationStudioOpen, setIsCreationStudioOpen] = useState(false);
   const [topStackedDrawer, setTopStackedDrawer] = useState<"creation" | "metadata">("metadata");
   const [isStaticGuideOpen, setIsStaticGuideOpen] = useState(false);
   const [isGuidedWizardOpen, setIsGuidedWizardOpen] = useState(false);
+  const [guidedWizardMetadataOnly, setGuidedWizardMetadataOnly] = useState(false);
   const [isRecipeGalleryOpen, setIsRecipeGalleryOpen] = useState(false);
   const [isArchiveClonerOpen, setIsArchiveClonerOpen] = useState(false);
   const [suggestedCloneProjectName, setSuggestedCloneProjectName] = useState<string | undefined>(
@@ -151,8 +251,9 @@ export function MasonSandbox({
   const [isModularInstallerOpen, setIsModularInstallerOpen] = useState(false);
 
   useEffect(() => {
-    if (initialViewTab) setHubTab(initialViewTab);
-  }, [initialViewTab]);
+    void onClearActiveMod;
+    if (initialViewTab) setHubTab(normalizeMasonModsHubTab(initialViewTab));
+  }, [initialViewTab, onClearActiveMod]);
 
   useEffect(() => {
     if (!activeMod?.hash) {
@@ -164,8 +265,45 @@ export function MasonSandbox({
     });
   }, [activeMod?.hash]);
 
+  const fetchStaticEdgeManifests = useCallback(async () => {
+    if (!vaultPath || !isDesktop()) {
+      setEdgeManifestRows([]);
+      return;
+    }
+    try {
+      const gameId = String(activeGameSchema?.id || activeWorkspaceId || "").trim();
+      const rows = await invoke<any[]>("get_all_edge_manifests", {
+        vaultPath,
+        gameId: gameId && gameId !== "global" ? gameId : null,
+      });
+      setEdgeManifestRows(Array.isArray(rows) ? rows : []);
+    } catch {
+      setEdgeManifestRows([]);
+    }
+  }, [vaultPath, activeGameSchema?.id, activeWorkspaceId]);
+
+  const refreshRigVault = useCallback(async () => {
+    const vaultRes = await loadMasonRigTelemetryVault(activeWorkspaceId);
+    setRigCapsules(vaultRes.capsules);
+    setRigStats(vaultRes.stats);
+    return vaultRes;
+  }, [activeWorkspaceId]);
+
   const fetchExistingMods = async () => {
+    await fetchStaticEdgeManifests();
+    const rigData = await refreshRigVault().catch(() => null);
+    const rigBySource = new Map<string, MasonRigTelemetryCapsule>();
+    for (const cap of rigData?.capsules || []) {
+      rigBySource.set(`${cap.source_kind}:${cap.source_id}`, cap);
+      if (cap.signature_hash) {
+        rigBySource.set(`sig:${cap.mod_id}:${cap.signature_hash}`, cap);
+      }
+    }
+
     if (!isVerifiedMason) return;
+    const {
+      data: { user },
+    } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
     const [{ data }, fetchedComplianceFlags, fetchedDmcaNotices] = await Promise.all([
       supabase
         .from("mods")
@@ -189,23 +327,24 @@ export function MasonSandbox({
         "rejected",
         "malware_pending",
       ]);
-      setExistingMods(
-        data.filter((m: any) => {
-          if (!isStrictTier0Value(m?.compliance_tier)) return false;
-          if (m?.has_pending_flag === true) return false;
-          const sLower = String(m?.status || "").toLowerCase().trim();
-          if (!sLower || blockedSandboxCloudStatuses.has(sLower)) return false;
-          return true;
-        })
-      );
+      const validCloudMods = data.filter((m: any) => {
+        if (!isStrictTier0Value(m?.compliance_tier)) return false;
+        if (m?.has_pending_flag === true) return false;
+        const sLower = String(m?.status || "").toLowerCase().trim();
+        if (!sLower || blockedSandboxCloudStatuses.has(sLower)) return false;
+        return true;
+      });
+      setExistingMods(validCloudMods);
       setSoftFlaggedTier0Mods(
         data.filter((m: any) => isStrictTier0Value(m?.compliance_tier) && m?.has_pending_flag === true)
       );
       const hashes = new Set<string>();
       const hMap = new Map<string, any>();
       const myModIds: string[] = [];
+      const modById = new Map<string, any>();
       data.forEach((m) => {
         myModIds.push(m.id);
+        modById.set(String(m.id), m);
         if (m.mod_versions) {
           m.mod_versions.forEach((v: any) => {
             if (v.dna_hash) {
@@ -218,8 +357,9 @@ export function MasonSandbox({
       setExistingHashes(hashes);
       setHashToModMap(hMap);
 
+      let nextLabItems: UnifiedMasonTelemetryItem[] = [];
       if (myModIds.length > 0) {
-        const [{ data: rels }, { data: tickets }] = await Promise.all([
+        const [{ data: rels }, { data: allTicketRows }, labRes] = await Promise.all([
           supabase
             .from("mod_relationships")
             .select("id, parent_id, child_id, relationship_type")
@@ -227,33 +367,182 @@ export function MasonSandbox({
           supabase
             .from("sanctuary_tickets")
             .select("*")
-            .in("status", [
-              "NEW",
-              "OPEN",
-              "PENDING",
-              "ESCALATED",
-              "INVESTIGATING",
-              "new",
-              "open",
-              "pending",
-              "escalated",
-              "investigating",
-            ]),
+            .order("created_at", { ascending: false })
+            .limit(300),
+          supabase
+            .from("homestead_lab_logs")
+            .select("*, mod_versions(version_label, game_version, dna_hash)")
+            .in("mod_id", myModIds)
+            .order("created_at", { ascending: false })
+            .limit(300),
         ]);
         if (rels) setCloudRelRows(rels);
-        if (tickets) {
-          const tMap = new Map<string, any[]>();
-          const myIdSet = new Set(myModIds);
-          for (const tk of tickets) {
-            const targetId = tk.target_mod_id || tk.metadata?.target_mod_id;
-            if (targetId && myIdSet.has(targetId)) {
-              const arr = tMap.get(targetId) || [];
-              arr.push(tk);
-              tMap.set(targetId, arr);
-            }
-          }
-          setOpenTicketMap(tMap);
+
+        let labRows: any[] | null = labRes.data as any;
+        if (labRes.error && !labRows) {
+          const fb = await supabase
+            .from("homestead_lab_logs")
+            .select("*")
+            .in("mod_id", myModIds)
+            .order("created_at", { ascending: false })
+            .limit(300);
+          labRows = fb.data as any;
         }
+
+        const dedupedLabMap = new Map<string, UnifiedMasonTelemetryItem>();
+        for (const row of labRows || []) {
+          if (
+            String(row.log_snippet || "").trim() === "Clean" &&
+            String(row.tester_note || "").includes("PASS_VERIFIED")
+          ) {
+            continue;
+          }
+          const modObj = modById.get(String(row.mod_id));
+          if (!modObj) continue;
+          const mv = Array.isArray(row.mod_versions) ? row.mod_versions[0] : row.mod_versions;
+          const meta = parseTelemetryRowMetadata(row);
+          const groupKey = `${row.mod_id}:${meta.signatureHash}`;
+          const rigMatch =
+            rigBySource.get(`lab_report:${row.id}`) ||
+            rigBySource.get(`sig:${row.mod_id}:${meta.signatureHash}`);
+          const existing = dedupedLabMap.get(groupKey);
+          if (existing) {
+            existing.occurrenceCount += meta.occurrenceCount;
+            if (!existing.rawLogText && row.log_text) {
+              existing.rawLogText = String(row.log_text);
+            }
+            continue;
+          }
+          const modVer =
+            mv?.version_label ||
+            meta.reproEnvelope?.target_mod?.version_label ||
+            modObj.latest_version ||
+            "1.0";
+          const gameVer = mv?.game_version || meta.reproEnvelope?.game_version || "";
+          dedupedLabMap.set(groupKey, {
+            uid: `lab:${row.id}`,
+            kind: "lab_report",
+            id: String(row.id),
+            modId: String(row.mod_id),
+            modName: getCleanModBaseName(modObj.name),
+            modVersion: String(modVer),
+            gameVersion: String(gameVer),
+            signatureHash: meta.signatureHash,
+            headline: meta.exceptionHeadline,
+            description: String(row.log_snippet || "").slice(0, 240),
+            status: String(row.status || "pending"),
+            occurrenceCount: meta.occurrenceCount,
+            masonResolutionNote:
+              meta.masonResolutionNote || rigMatch?.mason_resolution_note || "",
+            fixedInVersion: meta.fixedInVersion || rigMatch?.fixed_in_version || "",
+            reproEnvelope: meta.reproEnvelope || rigMatch?.repro_envelope || null,
+            rawLogText: row.log_text || rigMatch?.raw_log_text || row.log_snippet || null,
+            rawLogSlimmed: meta.rawLogPruned,
+            isPinnedOnRig: Boolean(rigMatch?.is_pinned),
+            isUrgent: meta.occurrenceCount >= 5,
+            createdAt: row.created_at || new Date().toISOString(),
+            updatedAt: row.last_seen_at || row.created_at || new Date().toISOString(),
+            rawRow: row,
+          });
+        }
+        nextLabItems = Array.from(dedupedLabMap.values());
+        setLabItems(nextLabItems);
+
+        const nextTicketsMap: Record<string, any> = {};
+        const nextTicketItems: UnifiedMasonTelemetryItem[] = [];
+        const tMap = new Map<string, any[]>();
+        const myIdSet = new Set(myModIds.map(String));
+        const activeOpenTicketStatuses = new Set([
+          "new",
+          "open",
+          "pending",
+          "escalated",
+          "investigating",
+        ]);
+
+        for (const tk of allTicketRows || []) {
+          const targetId = String(tk.target_mod_id || tk.metadata?.target_mod_id || "");
+          const stLow = String(tk.status || "").toLowerCase();
+          if (targetId && myIdSet.has(targetId) && activeOpenTicketStatuses.has(stLow)) {
+            const arr = tMap.get(targetId) || [];
+            arr.push(tk);
+            tMap.set(targetId, arr);
+          }
+
+          const typeStr = String(tk.ticket_type || tk.category || "").toLowerCase();
+          if (
+            (!typeStr.includes("bug") && !typeStr.includes("artifact")) ||
+            typeStr.includes("os")
+          ) {
+            continue;
+          }
+          const targetUser = tk.metadata?.target_user_id;
+          const targetMason = tk.metadata?.target_mason;
+          const ticketMasonId = tk.metadata?.mason_id;
+          const belongsToMason =
+            (user?.id &&
+              (targetUser === user.id ||
+                targetMason === user.id ||
+                ticketMasonId === user.id)) ||
+            (masonId &&
+              (targetUser === masonId ||
+                targetMason === masonId ||
+                ticketMasonId === masonId)) ||
+            (targetId && myIdSet.has(targetId));
+          if (!belongsToMason) continue;
+
+          const resolvedModName = targetId
+            ? modById.get(targetId)?.name ||
+              tk.metadata?.target_mod_name ||
+              t("term_mod", "{Mod}")
+            : tk.metadata?.target_mod_name || t("term_mod", "{Mod}");
+          const cleanTicket = {
+            ...tk,
+            author_id: undefined,
+            target_mod_name: resolvedModName,
+          };
+          nextTicketsMap[String(tk.id)] = cleanTicket;
+          const rigMatch = rigBySource.get(`support_ticket:${tk.id}`);
+          const reproEnv =
+            tk.metadata?.repro_envelope && typeof tk.metadata.repro_envelope === "object"
+              ? tk.metadata.repro_envelope
+              : null;
+          nextTicketItems.push({
+            uid: `ticket:${tk.id}`,
+            kind: "support_ticket",
+            id: String(tk.id),
+            modId: targetId || "general_support",
+            modName: getCleanModBaseName(resolvedModName),
+            modVersion: reproEnv?.target_mod?.version_label || "",
+            gameVersion: reproEnv?.game_version || "",
+            signatureHash: tk.metadata?.signature_hash || `#${String(tk.id).slice(0, 8)}`,
+            headline: String(tk.title || t("support_ticket", "Support Ticket")),
+            description: String(tk.description || ""),
+            status: String(tk.status || "open"),
+            occurrenceCount: 1,
+            masonResolutionNote: rigMatch?.mason_resolution_note || "",
+            fixedInVersion: rigMatch?.fixed_in_version || "",
+            reproEnvelope: reproEnv,
+            rawLogText: tk.metadata?.logs ? String(tk.metadata.logs) : null,
+            rawLogSlimmed: false,
+            isPinnedOnRig: Boolean(rigMatch?.is_pinned),
+            isUrgent: Boolean(
+              tk.metadata?.expedited_support ||
+                tk.metadata?.urgent ||
+                stLow === "escalated"
+            ),
+            createdAt: tk.created_at || new Date().toISOString(),
+            updatedAt: tk.updated_at || tk.created_at || new Date().toISOString(),
+            rawRow: cleanTicket,
+          });
+        }
+        setOpenTicketMap(tMap);
+        setRawTicketsById(nextTicketsMap);
+        setTicketItems(nextTicketItems);
+      } else {
+        setLabItems([]);
+        setTicketItems([]);
+        setOpenTicketMap(new Map());
       }
     }
   };
@@ -291,55 +580,136 @@ export function MasonSandbox({
 
   const hydrateSandboxModRecord = (mod: any) => {
     const matchedCloudMod = mod.hash ? hashToModMap.get(mod.hash) : null;
+    const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+    const saved = (mod.hash && savedAll[mod.hash]) || {};
     setEditorMode("sandbox");
     if (matchedCloudMod) {
       setActiveMod({
         ...matchedCloudMod,
+        ...saved,
         ...mod,
         id: matchedCloudMod.id,
-        name: mod.name,
+        linked_target_mod_id: matchedCloudMod.id,
+        name: saved.name || matchedCloudMod.name || mod.name,
         physical_path: mod.physical_path || mod.name,
-        category_override: mod.category_override || matchedCloudMod.category_override,
-        sub_type: mod.sub_type || matchedCloudMod.sub_type,
-        description: mod.description || matchedCloudMod.description,
-        image_url: mod.image_url || matchedCloudMod.image_url,
-        url: mod.url || matchedCloudMod.url,
-        latest_version: mod.latest_version || matchedCloudMod.latest_version,
-        compatible_versions: mod.compatible_versions?.length
-          ? mod.compatible_versions
-          : matchedCloudMod.compatible_versions,
-        folder_structure: mod.folder_structure?.length
-          ? mod.folder_structure
-          : matchedCloudMod.folder_structure,
+        category_override:
+          saved.category_override || mod.category_override || matchedCloudMod.category_override,
+        sub_type: saved.sub_type || mod.sub_type || matchedCloudMod.sub_type,
+        description: saved.description || mod.description || matchedCloudMod.description,
+        image_url: saved.image_url || mod.image_url || matchedCloudMod.image_url,
+        url: saved.url || mod.url || matchedCloudMod.url,
+        latest_version:
+          saved.latest_version || mod.latest_version || matchedCloudMod.latest_version,
+        compatible_versions: saved.compatible_versions?.length
+          ? saved.compatible_versions
+          : mod.compatible_versions?.length
+            ? mod.compatible_versions
+            : matchedCloudMod.compatible_versions,
+        folder_structure: saved.folder_structure?.length
+          ? saved.folder_structure
+          : mod.folder_structure?.length
+            ? mod.folder_structure
+            : matchedCloudMod.folder_structure,
         mod_versions: matchedCloudMod.mod_versions,
       });
     } else {
-      const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
-      const saved = (mod.hash && savedAll[mod.hash]) || {};
+      const resolvedLinkedUuid =
+        saved.linked_target_mod_id && isUuid(saved.linked_target_mod_id)
+          ? saved.linked_target_mod_id
+          : saved.id && isUuid(saved.id)
+            ? saved.id
+            : mod.linked_target_mod_id && isUuid(mod.linked_target_mod_id)
+              ? mod.linked_target_mod_id
+              : mod.id && isUuid(mod.id)
+                ? mod.id
+                : undefined;
       setActiveMod({
         ...mod,
         ...saved,
-        id:
-          saved.linked_target_mod_id && isUuid(saved.linked_target_mod_id)
-            ? saved.linked_target_mod_id
-            : undefined,
+        id: resolvedLinkedUuid,
+        linked_target_mod_id: resolvedLinkedUuid || null,
         physical_path: mod.physical_path || mod.name,
       });
     }
     setConfirmPurge(false);
   };
 
-  const openSandboxMod = (mod: any) => {
+  const openSandboxMod = (mod: any, openInRelink = false) => {
     hydrateSandboxModRecord(mod);
     setStudioTab("overview");
     setTopStackedDrawer("metadata");
     setIsEditorOpen(true);
+    if (openInRelink) {
+      setRelinkTriggerCount((c) => c + 1);
+    }
   };
 
   const openSandboxInCreationStudio = (mod: any) => {
     hydrateSandboxModRecord(mod);
     setTopStackedDrawer("creation");
     setIsCreationStudioOpen(true);
+  };
+
+  const openGuidedWizardForMod = (targetMod?: any, metadataOnly = false) => {
+    const chosen =
+      targetMod ||
+      activeMod ||
+      sandboxMods[0] ||
+      existingMods[0] ||
+      null;
+    if (chosen) {
+      if (chosen._isLocalSandbox || (!isUuid(chosen.id) && chosen.physical_path)) {
+        hydrateSandboxModRecord(chosen);
+      } else if (isUuid(chosen.id)) {
+        setActiveMod(chosen);
+      } else {
+        setActiveMod(chosen);
+      }
+    }
+    setGuidedWizardMetadataOnly(metadataOnly);
+    setIsGuidedWizardOpen(true);
+  };
+
+  const openStaticEdgeMod = (edgeItem: any) => {
+    if (edgeItem?._matchedCloudMod && isUuid(edgeItem._matchedCloudMod.id)) {
+      openCloudMod({
+        ...edgeItem._matchedCloudMod,
+        static_manifest_url:
+          edgeItem.static_manifest_url ||
+          edgeItem.manifest_url ||
+          edgeItem._matchedCloudMod.static_manifest_url,
+        manifest_url:
+          edgeItem.manifest_url || edgeItem._matchedCloudMod.manifest_url,
+      });
+      return;
+    }
+    if (edgeItem?._matchedSandboxMod) {
+      openSandboxMod({
+        ...edgeItem._matchedSandboxMod,
+        static_manifest_url: edgeItem.static_manifest_url || edgeItem.manifest_url,
+        manifest_url: edgeItem.manifest_url,
+      });
+      return;
+    }
+    setEditorMode("sandbox");
+    const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+    const saved =
+      (edgeItem.hash && savedAll[edgeItem.hash]) ||
+      (edgeItem.artifact_id && savedAll[edgeItem.artifact_id]) ||
+      {};
+    setActiveMod({
+      ...edgeItem,
+      ...saved,
+      id: isUuid(edgeItem.id) ? edgeItem.id : undefined,
+      linked_target_mod_id: isUuid(edgeItem.id) ? edgeItem.id : null,
+      linked_target_edge_id: edgeItem.artifact_id || edgeItem.id,
+      setup_choice_completed: true,
+      static_manifest_url: edgeItem.static_manifest_url || edgeItem.manifest_url || "",
+      manifest_url: edgeItem.manifest_url || edgeItem.static_manifest_url || "",
+    });
+    setStudioTab("rules");
+    setTopStackedDrawer("metadata");
+    setIsEditorOpen(true);
   };
 
   const openCloudMod = (mod: any) => {
@@ -351,11 +721,20 @@ export function MasonSandbox({
     );
     if (mod.hash) versionHashes.add(mod.hash);
 
-    const matchedSandbox = sandboxMods.find(
-      (sm: any) =>
-        (sm.hash && versionHashes.has(sm.hash)) ||
-        (sm.id && mod.id && String(sm.id) === String(mod.id))
+    const savedAll = JSON.parse(
+      localStorage.getItem("sanctuary_sandbox_configs") || "{}"
     );
+    const matchedSandbox = sandboxMods.find((sm: any) => {
+      const smSaved = (sm.hash && savedAll[sm.hash]) || {};
+      return (
+        (sm.hash && versionHashes.has(sm.hash)) ||
+        (sm.id && mod.id && String(sm.id) === String(mod.id)) ||
+        (smSaved.linked_target_mod_id &&
+          mod.id &&
+          String(smSaved.linked_target_mod_id) === String(mod.id)) ||
+        (smSaved.id && mod.id && String(smSaved.id) === String(mod.id))
+      );
+    });
     const storeMods = useStore.getState().modList || [];
     const matchedVault = storeMods.find(
       (vm: any) =>
@@ -378,9 +757,6 @@ export function MasonSandbox({
       matchedVault?.name ||
       mod.name;
 
-    const savedAll = JSON.parse(
-      localStorage.getItem("sanctuary_sandbox_configs") || "{}"
-    );
     const savedById = (mod.id && savedAll[mod.id]) || {};
     const savedByHash = (resolvedHash && savedAll[resolvedHash]) || {};
 
@@ -445,7 +821,7 @@ export function MasonSandbox({
         multiple: true,
         filters: [
           {
-            name: "Artifacts & Configs",
+            name: t("sandbox_import_filter_name", "{Mods} & Configs"),
             extensions: [
               ...(useStore.getState().activeGameSchema?.extensions?.supported?.map((e: string) =>
                 e.replace(".", "")
@@ -473,11 +849,24 @@ export function MasonSandbox({
       const files = Array.isArray(selected) ? selected : [selected];
       const importedCount = await invoke<number>("import_to_sandbox", { files, vaultPath });
 
-      useStore.getState().pushStatus(`Imported ${importedCount} file(s) to Sandbox!`, "success");
+      useStore
+        .getState()
+        .pushStatus(
+          t("sandbox_imported_count_toast", "Imported {0} file(s) to Sandbox!").replace(
+            "{0}",
+            String(importedCount)
+          ),
+          "success"
+        );
       await fetchSandboxMods();
     } catch (err: any) {
       console.error(err);
-      useStore.getState().pushStatus(`Failed to import to Sandbox: ${err.message || String(err)}`, "error");
+      useStore
+        .getState()
+        .pushStatus(
+          `${t("alert_error", "Error: ")}${err.message || String(err)}`,
+          "error"
+        );
     } finally {
       setIsImporting(false);
     }
@@ -695,31 +1084,11 @@ export function MasonSandbox({
             }
           }
 
-          const savedOverrides = JSON.parse(localStorage.getItem("sanctuary_local_overrides") || "{}");
           const savedEdgeLogic = JSON.parse(localStorage.getItem("sanctuary_edge_logic") || "{}");
           const allHashes = Array.from(
             new Set([resolvedTargetHash, activeMod.hash, ...resolvedArchiveHashes, ...previousHashes].filter(Boolean)),
           );
           for (const h of allHashes) {
-            savedOverrides[h] = {
-              ...(savedOverrides[h] || {}),
-              name: manifest.artifact.name,
-              displayName: savedOverrides[h]?.displayName || manifest.artifact.name,
-              author: manifest.artifact.author,
-              version: manifest.artifact.version,
-              manifest_url: resolvedLiveUrl || undefined,
-              url: activeMod.url || customDownloadUrl || resolvedLiveUrl,
-              requiredDLC: manifest.atomic_logic.required_dlc,
-              compatible_versions: manifest.artifact.game_version
-                ? [manifest.artifact.game_version]
-                : undefined,
-              folder_structure: injectedFolders,
-              collections: localCollections,
-              flavors: localFlavors,
-              conflicts: manifest.atomic_logic.conflicts,
-              dependencies: manifest.atomic_logic.dependencies,
-              highlander_group: (manifest.atomic_logic as any).highlander_group || undefined,
-            };
             savedEdgeLogic[h] = {
               ...(savedEdgeLogic[h] || {}),
               ...manifest.atomic_logic,
@@ -729,13 +1098,22 @@ export function MasonSandbox({
               author: manifest.artifact.author,
               version: manifest.artifact.version,
               game_version: manifest.artifact.game_version,
+              compatible_versions: Array.isArray(activeMod.compatible_versions)
+                ? activeMod.compatible_versions
+                : manifest.artifact.game_version
+                  ? [manifest.artifact.game_version]
+                  : [],
+              status: activeMod.status || "stable",
+              status_reason: String(activeMod.status_reason || "").trim() || "",
+              description: activeMod.description || "",
+              category: activeMod.category_override || "",
               download_url: customDownloadUrl,
               sha256: resolvedTargetHash,
               changelog: changelogLines,
             };
           }
-          localStorage.setItem("sanctuary_local_overrides", JSON.stringify(savedOverrides));
           localStorage.setItem("sanctuary_edge_logic", JSON.stringify(savedEdgeLogic));
+          await fetchStaticEdgeManifests();
         } catch (regErr) {
           console.warn("Failed to auto-register exported manifest locally:", regErr);
         }
@@ -747,7 +1125,7 @@ export function MasonSandbox({
       );
     } catch (err: any) {
       console.error(err);
-      useStore.getState().pushStatus(`Failed to export release: ${err.message || String(err)}`, "error");
+      useStore.getState().pushStatus(`${t("alert_error", "Error: ")}${err.message || String(err)}`, "error");
     }
     setIsCommitting(false);
   };
@@ -793,6 +1171,106 @@ export function MasonSandbox({
         false,
         computeAuditDiff(beforeMod, updatedPayload)
       );
+
+      // If this Registry mod also has a configured Static Edge auto-push provider, sync metadata to the Static Edge host too
+      try {
+        const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+        const savedCfg =
+          (activeMod.hash && savedAll[activeMod.hash]) ||
+          (activeMod.id && savedAll[activeMod.id]) ||
+          {};
+        const globalPush = JSON.parse(
+          localStorage.getItem("sanctuary_edge_autopush_global") || "{}"
+        );
+        const mergedPush = { ...globalPush, ...(savedCfg.edge_push_config || activeMod.edge_push_config || {}) };
+        const edgeManifestUrl = String(
+          activeMod.static_manifest_url ||
+            activeMod.manifest_url ||
+            savedCfg.static_manifest_url ||
+            ""
+        ).trim();
+        if (
+          isDesktop() &&
+          edgeManifestUrl &&
+          mergedPush.provider &&
+          mergedPush.provider !== "manual" &&
+          mergedPush.provider !== "none"
+        ) {
+          const scopeKey = `mod:${activeMod.hash || activeMod.id}`;
+          const tok =
+            (await invoke<string>("get_edge_push_token", { scopeKey }).catch(() => "")) ||
+            (await invoke<string>("get_edge_push_token", { scopeKey: "global" }).catch(() => ""));
+          const compatVers = Array.isArray(activeMod.compatible_versions)
+            ? activeMod.compatible_versions
+            : [];
+          const nowIso = new Date().toISOString();
+          const normSt = String(activeMod.status || "stable").trim() || "stable";
+          const cleanReason =
+            normSt.toLowerCase() === "stable"
+              ? undefined
+              : String(activeMod.status_reason || "").trim() || undefined;
+          const edgeMetaManifest = {
+            schema_version: "1.0",
+            manifest_url: edgeManifestUrl,
+            artifact: {
+              id: activeMod.id,
+              name: activeMod.name,
+              author: masonName || activeMod.master_author || masonId || "Creator",
+              version: String(activeMod.latest_version || "1.0.0").trim(),
+              game_version: compatVers[0] || "",
+              compatible_versions: compatVers,
+              release_date: nowIso,
+              game_id: activeGameSchema?.id || activeWorkspaceId || "universal",
+              channel: savedCfg.edge_channel || activeMod.edge_channel || "stable",
+              status: normSt,
+              status_reason: cleanReason,
+              description: String(activeMod.description || "").trim() || undefined,
+              category: String(activeMod.category_override || "").trim() || undefined,
+              sub_type: String(activeMod.sub_type || "").trim() || undefined,
+              image_url: String(activeMod.image_url || "").trim() || undefined,
+              is_paid: Boolean(activeMod.is_paid),
+              is_early_access: Boolean(activeMod.is_early_access),
+              direct_download_consent: activeMod.direct_download_consent !== false,
+              metadata_revision: Date.now(),
+              metadata_updated_at: nowIso,
+            },
+            payload: {
+              download_url: String(activeMod.download_url || "").trim(),
+              sha256: activeMod.hash || activeMod.mod_versions?.[0]?.dna_hash || "",
+              archive_type: "zip",
+              mirrors: Array.isArray(activeMod.mirrors) ? activeMod.mirrors : [],
+            },
+            atomic_logic: {
+              required_dlc: Array.isArray(activeMod.requiredDLC) ? activeMod.requiredDLC : [],
+              dependencies: [],
+              twins: [],
+              addons: [],
+              conflicts: [],
+              flavors: [],
+              collections: [],
+            },
+            virtual_filesystem: {
+              overrides: [],
+              injected_folders: [],
+            },
+            changelog: [t("edge_metadata_sync_note", "Metadata & compatibility rules updated")],
+            previous_hashes: Array.isArray(activeMod.mod_versions)
+              ? activeMod.mod_versions.map((v: any) => v?.dna_hash).filter(Boolean)
+              : [],
+          };
+          await invoke("push_static_edge_manifest", {
+            manifest: edgeMetaManifest,
+            customUrl: edgeManifestUrl,
+            pushConfig: {
+              ...mergedPush,
+              token: tok,
+              upload_binary_release: false,
+            },
+            vaultPath: vaultPath || null,
+          }).catch(() => null);
+        }
+      } catch {}
+
       await fetchExistingMods();
       invalidateNexusCatalogCache({ dispatchEvent: true });
       useStore.getState().pushStatus(t("saved_success", "{Mod} Updated Successfully."), "success");
@@ -870,7 +1348,11 @@ export function MasonSandbox({
     }
     setIsCommitting(true);
     try {
-      let targetModId = isUuid(activeMod.id) ? activeMod.id : null;
+      let targetModId = isUuid(activeMod.id)
+        ? activeMod.id
+        : isUuid(activeMod.linked_target_mod_id)
+          ? activeMod.linked_target_mod_id
+          : null;
 
       if (targetModId) {
         const beforeMod = existingMods.find((m) => m.id === targetModId) || null;
@@ -1014,13 +1496,27 @@ export function MasonSandbox({
         await recordVerifiedCertificate(verCheck.cert);
       }
 
+      if (targetModId) {
+        try {
+          const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+          savedAll[cleanHash] = {
+            ...(savedAll[cleanHash] || {}),
+            id: targetModId,
+            linked_target_mod_id: targetModId,
+            linked_target_mod_name: activeMod.name,
+            setup_choice_completed: true,
+          };
+          localStorage.setItem("sanctuary_sandbox_configs", JSON.stringify(savedAll));
+        } catch {}
+      }
+
       useStore.getState().pushStatus(t("auto_mod_synced_to_39", "{Mod} synced to network!"), "success");
       setIsEditorOpen(false);
       await fetchExistingMods();
       invalidateNexusCatalogCache({ dispatchEvent: true });
       if (onClear) onClear();
     } catch (err: any) {
-      useStore.getState().pushStatus(`Error syncing to network: ${err.message}`, "error");
+      useStore.getState().pushStatus(`${t("alert_error", "Error: ")}${err.message}`, "error");
     }
     setIsCommitting(false);
   };
@@ -1263,6 +1759,11 @@ export function MasonSandbox({
       );
     };
 
+    let savedConfigs: Record<string, any> = {};
+    try {
+      savedConfigs = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+    } catch {}
+
     return existingMods
       .filter((mod) => {
         const childInfo = childToRootMap.get(mod.id);
@@ -1298,15 +1799,27 @@ export function MasonSandbox({
         const childSet = childrenByRootId.get(mod.id);
         const count = childSet ? childSet.size : 0;
         const tickets = openTicketMap.get(mod.id) || [];
+        const pendingSb =
+          sandboxMods.find((sm: any) => {
+            if (!sm?.hash || existingHashes.has(sm.hash)) return false;
+            const smSaved = savedConfigs[sm.hash] || {};
+            const linkedId = smSaved.linked_target_mod_id || smSaved.id || sm.linked_target_mod_id || sm.id;
+            const parentLinkedId = smSaved?.local_parent_rel?.parent_id;
+            return (
+              (linkedId && String(linkedId) === String(mod.id)) ||
+              (parentLinkedId && String(parentLinkedId) === String(mod.id))
+            );
+          }) || null;
         return {
           ...mod,
           _familyChildrenCount: count,
           _familyRole: childInfo ? childInfo.type : count > 0 ? "core" : undefined,
           _parentId: childInfo?.rootId,
           _openTickets: tickets,
+          _pendingSandboxBuild: pendingSb,
         };
       });
-  }, [existingMods, cloudRelRows, openTicketMap, groupFamilies, statusFilter, activeCategory, activeSubType, modCategories, searchTerm]);
+  }, [existingMods, sandboxMods, existingHashes, familyRefreshTick, activeMod, cloudRelRows, openTicketMap, groupFamilies, statusFilter, activeCategory, activeSubType, modCategories, searchTerm]);
 
   const filteredComplianceFlags = useMemo(() => {
     const activeList = (complianceFlags || []).filter(isMasonComplianceFlagActive);
@@ -1382,18 +1895,527 @@ export function MasonSandbox({
     return [...baseFlagged, ...extraSoftFlagged];
   }, [filteredNexusMods, softFlaggedTier0Mods, complianceFlags, dmcaNotices, openTicketMap, searchTerm]);
 
-  const totalFlaggedIssuesCount =
-    flaggedMods.length + filteredComplianceFlags.length + filteredModDmcaNotices.length;
+  // Static Edge Manifests (SQLite enrolled + configured Static Edge projects)
+  const filteredStaticEdgeMods = useMemo(() => {
+    let savedConfigs: Record<string, any> = {};
+    try {
+      savedConfigs = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+    } catch {}
+    const out = new Map<string, any>();
 
-  // Unverified / unsynced local Sandbox builds awaiting verification or release
-  const unsyncedSandboxMods = useMemo(() => {
-    return filteredSandboxMods.filter((m) => !m.hash || !existingHashes.has(m.hash));
-  }, [filteredSandboxMods, existingHashes]);
+    for (const row of edgeManifestRows || []) {
+      const artId = String(row?.artifact_id || "").trim();
+      if (!artId) continue;
+      let parsed: any = null;
+      if (row?.last_fetched_metadata) {
+        try {
+          parsed = JSON.parse(row.last_fetched_metadata);
+        } catch {}
+      }
+      const matchedCloud =
+        existingMods.find(
+          (cm) =>
+            String(cm.id) === artId ||
+            (row?.target_hash &&
+              Array.isArray(cm.mod_versions) &&
+              cm.mod_versions.some((v: any) => v?.dna_hash === row.target_hash))
+        ) || null;
+      const matchedSb =
+        sandboxMods.find((sm) => {
+          const smSaved = (sm?.hash && savedConfigs[sm.hash]) || {};
+          const linkedEdge = String(smSaved.linked_target_edge_id || "").replace(/^edge:/, "");
+          return (
+            (row?.target_hash && sm.hash === row.target_hash) ||
+            (Array.isArray(row?.archive_hashes) && row.archive_hashes.includes(sm.hash)) ||
+            (linkedEdge && linkedEdge === artId)
+          );
+        }) || null;
+      const authorLower = String(
+        parsed?.artifact?.author || row?.mason_id || ""
+      ).toLowerCase();
+      const myNameLower = String(masonName || "").trim().toLowerCase();
+      const myIdLower = String(masonId || "").trim().toLowerCase();
+      const isOwnedByCreator =
+        Boolean(matchedCloud) ||
+        Boolean(matchedSb) ||
+        (myNameLower && authorLower === myNameLower) ||
+        (myIdLower && authorLower === myIdLower) ||
+        Boolean(savedConfigs[artId] || (row?.target_hash && savedConfigs[row.target_hash]));
+
+      if (!isOwnedByCreator) continue;
+
+      const title =
+        parsed?.artifact?.name ||
+        matchedCloud?.name ||
+        (matchedSb?.name || "").split(/[\\/]/).pop() ||
+        artId;
+      out.set(artId, {
+        id: matchedCloud?.id || artId,
+        artifact_id: artId,
+        hash: row?.target_hash || parsed?.payload?.sha256 || matchedSb?.hash || "",
+        name: title,
+        master_author: parsed?.artifact?.author || masonName || row?.mason_id,
+        latest_version:
+          parsed?.artifact?.version ||
+          matchedCloud?.latest_version ||
+          matchedSb?.latest_version ||
+          "1.0.0",
+        status: parsed?.artifact?.status || matchedCloud?.status || "stable",
+        status_reason: parsed?.artifact?.status_reason || matchedCloud?.status_reason || "",
+        category_override:
+          parsed?.artifact?.category || matchedCloud?.category_override || "Module",
+        sub_type: parsed?.artifact?.sub_type || matchedCloud?.sub_type || "",
+        description: parsed?.artifact?.description || matchedCloud?.description || "",
+        image_url: parsed?.artifact?.image_url || matchedCloud?.image_url || "",
+        compatible_versions: Array.isArray(parsed?.artifact?.compatible_versions)
+          ? parsed.artifact.compatible_versions
+          : parsed?.artifact?.game_version
+            ? [parsed.artifact.game_version]
+            : matchedCloud?.compatible_versions || [],
+        manifest_url: row?.manifest_url || "",
+        static_manifest_url: row?.manifest_url || "",
+        download_url: parsed?.payload?.download_url || "",
+        mirrors: Array.isArray(parsed?.payload?.mirrors) ? parsed.payload.mirrors : [],
+        creator_pubkey: row?.creator_pubkey || parsed?.signature?.public_key_b64 || "",
+        edge_channel: row?.subscribed_channel || parsed?.artifact?.channel || "stable",
+        _isStaticEdgeRecord: true,
+        _matchedCloudMod: matchedCloud,
+        _matchedSandboxMod: matchedSb,
+      });
+    }
+
+    for (const sb of filteredSandboxMods) {
+      const saved = (sb.hash && savedConfigs[sb.hash]) || {};
+      const mUrl = String(
+        saved.static_manifest_url || saved.manifest_url || sb.static_manifest_url || ""
+      ).trim();
+      const pushProv = String(saved?.edge_push_config?.provider || "").trim();
+      const linkedEdgeId = String(saved.linked_target_edge_id || "").replace(/^edge:/, "").trim();
+      const hasEdgeLink =
+        Boolean(linkedEdgeId) ||
+        isValidEnrolledEdgeManifestUrl(mUrl) ||
+        Boolean(pushProv && pushProv !== "manual" && pushProv !== "none");
+      if (!hasEdgeLink) continue;
+      const key = String(linkedEdgeId || saved.id || sb.hash);
+      if (!out.has(key)) {
+        out.set(key, {
+          ...sb,
+          ...saved,
+          id: saved.id || sb.hash,
+          artifact_id: key,
+          name: (saved.name || sb.name || "").split(/[\\/]/).pop() || sb.name,
+          manifest_url: mUrl,
+          static_manifest_url: mUrl,
+          _isStaticEdgeRecord: true,
+          _matchedSandboxMod: sb,
+        });
+      }
+    }
+
+    for (const cm of filteredNexusMods) {
+      const saved = (cm.id && savedConfigs[cm.id]) || {};
+      const mUrl = String(
+        cm.static_manifest_url || cm.manifest_url || saved.static_manifest_url || ""
+      ).trim();
+      if (!mUrl) continue;
+      if (!out.has(String(cm.id))) {
+        out.set(String(cm.id), {
+          ...cm,
+          ...saved,
+          artifact_id: String(cm.id),
+          manifest_url: mUrl,
+          static_manifest_url: mUrl,
+          _isStaticEdgeRecord: true,
+          _matchedCloudMod: cm,
+        });
+      }
+    }
+
+    const q = searchTerm.trim().toLowerCase();
+    return Array.from(out.values()).filter((item) => {
+      if (!q) return true;
+      return (
+        String(item.name || "").toLowerCase().includes(q) ||
+        String(item.artifact_id || "").toLowerCase().includes(q) ||
+        String(item.manifest_url || "").toLowerCase().includes(q)
+      );
+    });
+  }, [
+    edgeManifestRows,
+    existingMods,
+    sandboxMods,
+    filteredSandboxMods,
+    filteredNexusMods,
+    masonName,
+    masonId,
+    searchTerm,
+  ]);
+
+  const toRigCapsule = useCallback(
+    (item: UnifiedMasonTelemetryItem): MasonRigTelemetryCapsule => ({
+      capsule_id: `${item.kind === "support_ticket" ? "ticket" : "lab"}_${item.id}`,
+      source_kind: item.kind === "support_ticket" ? "support_ticket" : "lab_report",
+      source_id: item.id,
+      signature_hash: item.signatureHash,
+      mod_id: item.modId,
+      mod_name: item.modName,
+      mod_version: item.modVersion,
+      game_version: item.gameVersion,
+      exception_headline: item.headline,
+      status: item.status,
+      occurrence_count: item.occurrenceCount,
+      mason_resolution_note: item.masonResolutionNote,
+      fixed_in_version: item.fixedInVersion,
+      repro_envelope: item.reproEnvelope,
+      raw_log_text: item.rawLogText,
+      raw_log_slimmed: item.rawLogSlimmed,
+      is_pinned: item.isPinnedOnRig,
+      byte_size: 0,
+      created_at: item.createdAt,
+      updated_at: item.updatedAt,
+    }),
+    []
+  );
+
+  const handleSyncAllToRig = async () => {
+    const allCapsules = [...labItems, ...ticketItems].map(toRigCapsule);
+    const res = await syncCapsulesToMasonRigVault({
+      workspaceId: activeWorkspaceId,
+      capsules: allCapsules,
+    });
+    setRigCapsules(res.capsules);
+    setRigStats(res.stats);
+    if (res.stats.rules.slim_spoke_raw_after_rig_sync && existingMods.length > 0) {
+      await runSpokeTelemetrySlimmingRpc(existingMods.map((m) => String(m.id)));
+    }
+    useStore
+      .getState()
+      .pushStatus(
+        t(
+          "mason_toast_synced_to_rig",
+          "Synced Zero-PII telemetry capsules to your local rig vault."
+        ),
+        "success"
+      );
+  };
+
+  const handleSlimSpokeBloat = async () => {
+    if (existingMods.length === 0) return;
+    const slimmed = await runSpokeTelemetrySlimmingRpc(
+      existingMods.map((m) => String(m.id))
+    );
+    useStore
+      .getState()
+      .pushStatus(
+        `${t(
+          "mason_toast_slimmed_spoke",
+          "Slimmed heavy raw logs on Spoke while preserving troubleshooting notes"
+        )} (${slimmed})`,
+        "success"
+      );
+    await fetchExistingMods();
+  };
+
+  const handleSaveRulesAndPurge = async (
+    nextRules: MasonTelemetryPurgeRules,
+    runPurgeNow: boolean
+  ) => {
+    const res = await updateMasonRigPurgeRules({
+      workspaceId: activeWorkspaceId,
+      rules: nextRules,
+      runPurgeNow,
+    });
+    setRigCapsules(res.capsules);
+    setRigStats(res.stats);
+    useStore
+      .getState()
+      .pushStatus(
+        runPurgeNow
+          ? t(
+              "mason_toast_ssd_purge_done",
+              "Applied SSD purge rules — pinned capsules and troubleshooting notes preserved."
+            )
+          : t("alert_saved", "Saved successfully"),
+        "success"
+      );
+  };
+
+  const handleTogglePinRig = async (
+    item: UnifiedMasonTelemetryItem,
+    nextPinned: boolean
+  ) => {
+    const cap = toRigCapsule({ ...item, isPinnedOnRig: nextPinned });
+    await syncCapsulesToMasonRigVault({
+      workspaceId: activeWorkspaceId,
+      capsules: [cap],
+    });
+    const res = await toggleMasonRigCapsulePin({
+      workspaceId: activeWorkspaceId,
+      capsuleId: cap.capsule_id,
+      pinned: nextPinned,
+    });
+    setRigCapsules(res.capsules);
+    setRigStats(res.stats);
+    setLabItems((prev) =>
+      prev.map((x) => (x.uid === item.uid ? { ...x, isPinnedOnRig: nextPinned } : x))
+    );
+    setTicketItems((prev) =>
+      prev.map((x) => (x.uid === item.uid ? { ...x, isPinnedOnRig: nextPinned } : x))
+    );
+    if (activeLabItem?.uid === item.uid) {
+      setActiveLabItem({ ...activeLabItem, isPinnedOnRig: nextPinned });
+    }
+  };
+
+  const handleSaveTroubleshooting = async ({
+    item,
+    status,
+    resolutionNote,
+    fixedInVersion,
+    slimRawLogOnSpoke,
+  }: {
+    item: UnifiedMasonTelemetryItem;
+    status: "pending" | "investigating" | "resolved";
+    resolutionNote: string;
+    fixedInVersion: string;
+    slimRawLogOnSpoke: boolean;
+  }) => {
+    const updatedItem: UnifiedMasonTelemetryItem = {
+      ...item,
+      status,
+      masonResolutionNote: resolutionNote,
+      fixedInVersion,
+      rawLogSlimmed: Boolean(slimRawLogOnSpoke || item.rawLogSlimmed),
+    };
+    const rigRes = await syncCapsulesToMasonRigVault({
+      workspaceId: activeWorkspaceId,
+      capsules: [toRigCapsule(updatedItem)],
+    });
+    setRigCapsules(rigRes.capsules);
+    setRigStats(rigRes.stats);
+
+    if (item.kind === "lab_report" && item.rawRow?.id) {
+      await saveMasonReportTroubleshooting({
+        reportRow: item.rawRow,
+        status,
+        resolutionNote,
+        fixedInVersion,
+        slimRawLogOnSpoke,
+      });
+    }
+    useStore.getState().pushStatus(t("alert_saved", "Saved successfully"), "success");
+    setActiveLabItem(updatedItem);
+    await fetchExistingMods();
+  };
+
+  const handleTakeTicketAction = async (
+    actionType: "RESOLVED" | "REJECTED" | "ESCALATED" | "PENDING",
+    reason: string
+  ) => {
+    if (!selectedTicket) return;
+    const newStatus = actionType.toLowerCase();
+    const newMetadata = {
+      ...(selectedTicket.metadata || {}),
+      action_log: [
+        ...(selectedTicket.metadata?.action_log || []),
+        {
+          action: actionType,
+          reason,
+          timestamp: new Date().toISOString(),
+          architect: "Mason",
+        },
+      ],
+    };
+    const { error } = await supabase
+      .from("sanctuary_tickets")
+      .update({
+        status: newStatus,
+        metadata: newMetadata,
+      })
+      .eq("id", selectedTicket.id);
+    if (!error) {
+      setSelectedTicket(null);
+      await fetchExistingMods();
+    }
+  };
+
+  const handleOpenUnifiedItem = (item: UnifiedMasonTelemetryItem) => {
+    if (item.kind === "support_ticket") {
+      const tk = rawTicketsById[item.id] || item.rawRow;
+      if (tk) setSelectedTicket(tk);
+      return;
+    }
+    setActiveLabItem(item);
+  };
+
+  const activeRigMatch = useMemo(() => {
+    if (!activeLabItem) return null;
+    return (
+      rigCapsules.find(
+        (c) =>
+          (c.source_id === activeLabItem.id &&
+            c.source_kind ===
+              (activeLabItem.kind === "support_ticket" ? "support_ticket" : "lab_report")) ||
+          (c.mod_id === activeLabItem.modId &&
+            c.signature_hash === activeLabItem.signatureHash)
+      ) || null
+    );
+  }, [activeLabItem, rigCapsules]);
+
+  const matchesTelemetryQuery = useCallback(
+    (it: UnifiedMasonTelemetryItem, customQ?: string) => {
+      const q = (customQ !== undefined ? customQ : searchTerm).trim().toLowerCase();
+      if (!q) return true;
+      return (
+        it.headline.toLowerCase().includes(q) ||
+        it.modName.toLowerCase().includes(q) ||
+        it.modVersion.toLowerCase().includes(q) ||
+        it.gameVersion.toLowerCase().includes(q) ||
+        it.signatureHash.toLowerCase().includes(q) ||
+        it.masonResolutionNote.toLowerCase().includes(q) ||
+        it.description.toLowerCase().includes(q)
+      );
+    },
+    [searchTerm]
+  );
+
+  const openTelemetryItems = useMemo(() => {
+    const isOpenStatus = (stRaw: string) => {
+      const st = String(stRaw || "").toLowerCase();
+      return st !== "resolved" && st !== "fixed" && st !== "closed" && st !== "rejected";
+    };
+    return [...labItems, ...ticketItems]
+      .filter((it) => isOpenStatus(it.status) && matchesTelemetryQuery(it))
+      .sort(
+        (a, b) =>
+          Number(b.isUrgent) - Number(a.isUrgent) ||
+          b.occurrenceCount - a.occurrenceCount
+      );
+  }, [labItems, ticketItems, matchesTelemetryQuery]);
+
+  const resolvedTelemetryItems = useMemo(() => {
+    const isResolvedStatus = (stRaw: string) => {
+      const st = String(stRaw || "").toLowerCase();
+      return st === "resolved" || st === "fixed";
+    };
+    return [...labItems, ...ticketItems].filter(
+      (it) => isResolvedStatus(it.status) && matchesTelemetryQuery(it)
+    );
+  }, [labItems, ticketItems, matchesTelemetryQuery]);
+
+  const closedTelemetryItems = useMemo(() => {
+    const isClosedStatus = (stRaw: string) => {
+      const st = String(stRaw || "").toLowerCase();
+      return st === "closed" || st === "rejected";
+    };
+    return [...labItems, ...ticketItems].filter(
+      (it) => isClosedStatus(it.status) && matchesTelemetryQuery(it)
+    );
+  }, [labItems, ticketItems, matchesTelemetryQuery]);
+
+  const closedComplianceFlags = useMemo(() => {
+    const inactive = (complianceFlags || []).filter((f) => !isMasonComplianceFlagActive(f));
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return inactive;
+    return inactive.filter(
+      (item) =>
+        (item.mod_name || "").toLowerCase().includes(q) ||
+        (item.mod_id || "").toLowerCase().includes(q)
+    );
+  }, [complianceFlags, searchTerm]);
+
+  const closedDmcaNotices = useMemo(() => {
+    const inactive = (dmcaNotices || []).filter((n) => !isMasonDmcaNoticeActive(n));
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return inactive;
+    return inactive.filter(
+      (n) =>
+        (n.id || "").toLowerCase().includes(q) ||
+        (n.work_description || "").toLowerCase().includes(q)
+    );
+  }, [dmcaNotices, searchTerm]);
+
+  const openIssuesCount =
+    filteredComplianceFlags.length +
+    filteredModDmcaNotices.length +
+    flaggedMods.length +
+    openTelemetryItems.length;
+  const resolvedIssuesCount = resolvedTelemetryItems.length;
+  const closedIssuesCount =
+    closedTelemetryItems.length +
+    closedComplianceFlags.length +
+    closedDmcaNotices.length;
+  const totalUnifiedIssuesCount = openIssuesCount;
+
+  // Pending (Unlinked) Sandbox builds: metadata has NOT been linked to {Nexus} OR Static Edge sync yet
+  const pendingSandboxMods = useMemo(() => {
+    let savedConfigs: Record<string, any> = {};
+    try {
+      savedConfigs = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+    } catch {}
+
+    const edgeTrackedHashes = new Set<string>();
+    for (const row of edgeManifestRows || []) {
+      if (row?.target_hash) edgeTrackedHashes.add(String(row.target_hash));
+      if (Array.isArray(row?.archive_hashes)) {
+        for (const ah of row.archive_hashes) {
+          if (ah) edgeTrackedHashes.add(String(ah));
+        }
+      }
+    }
+
+    const isSingleFileLinkedToSync = (item: any): boolean => {
+      if (!item) return false;
+      const h = String(item.hash || "").trim();
+      if (h && (existingHashes.has(h) || edgeTrackedHashes.has(h))) return true;
+      const saved = (h && savedConfigs[h]) || {};
+      if (
+        (saved.linked_target_mod_id && isUuid(saved.linked_target_mod_id)) ||
+        (saved.id && isUuid(saved.id)) ||
+        (item.linked_target_mod_id && isUuid(item.linked_target_mod_id)) ||
+        (item.id && isUuid(item.id))
+      ) {
+        return true;
+      }
+      const parentRelId = String(saved?.local_parent_rel?.parent_id || "").trim();
+      const parentRelHash = String(saved?.local_parent_rel?.mod?.hash || "").trim();
+      if (
+        (parentRelId && (isUuid(parentRelId) || parentRelId.startsWith("edge:"))) ||
+        (parentRelHash && (existingHashes.has(parentRelHash) || edgeTrackedHashes.has(parentRelHash)))
+      ) {
+        return true;
+      }
+      if (saved.linked_target_edge_id) return true;
+      const mUrl = String(
+        saved.static_manifest_url || saved.manifest_url || item.static_manifest_url || ""
+      ).trim();
+      if (isValidEnrolledEdgeManifestUrl(mUrl)) return true;
+      const pushProv = String(saved?.edge_push_config?.provider || "").trim();
+      if (pushProv && pushProv !== "manual" && pushProv !== "none") return true;
+      return false;
+    };
+
+    const isSandboxItemLinked = (mod: any): boolean => {
+      if (isSingleFileLinkedToSync(mod)) return true;
+      if (Array.isArray(mod?._siblingFiles) && mod._siblingFiles.some(isSingleFileLinkedToSync)) {
+        return true;
+      }
+      if (Array.isArray(mod?._olderVersions) && mod._olderVersions.some(isSingleFileLinkedToSync)) {
+        return true;
+      }
+      return false;
+    };
+
+    return filteredSandboxMods.filter((m) => !isSandboxItemLinked(m));
+  }, [filteredSandboxMods, existingHashes, edgeManifestRows, familyRefreshTick, activeMod]);
+
+  const unsyncedSandboxMods = pendingSandboxMods;
 
   const hasDangerModIssues = useMemo(
     () =>
       (isVerifiedMason &&
         (filteredModDmcaNotices.length > 0 ||
+          openTelemetryItems.some((it) => it.kind === "lab_report" || it.isUrgent) ||
           filteredComplianceFlags.some(
             (f) =>
               Number(f.compliance_tier) === 3 ||
@@ -1407,54 +2429,44 @@ export function MasonSandbox({
               (m._openTickets && m._openTickets.length > 0)
           ))) ||
       false,
-    [isVerifiedMason, flaggedMods, filteredComplianceFlags, filteredModDmcaNotices]
+    [
+      isVerifiedMason,
+      flaggedMods,
+      filteredComplianceFlags,
+      filteredModDmcaNotices,
+      openTelemetryItems,
+    ]
   );
 
-  const totalOverviewIssues =
-    (isVerifiedMason ? totalFlaggedIssuesCount : 0) + unsyncedSandboxMods.length;
-  const totalModsCount =
-    filteredSandboxMods.length + (isVerifiedMason ? filteredNexusMods.length : 0);
+  const totalArtifactsCount =
+    pendingSandboxMods.length +
+    (isVerifiedMason ? filteredNexusMods.length : 0) +
+    filteredStaticEdgeMods.length;
 
-  // 5 Top StatTileCarousel Tabs: Overview | Sandbox (Mods) | Metadata Records | Nexus | Flagged & Issues
+  // 3 Top StatTileCarousel Tabs: Overview | {Mods} (artifacts) | Registry (registry)
   const tabs = [
     {
       id: "overview",
       label: t("overview", "Overview"),
       ...formatOverviewTabMeta({
-        issueCount: totalOverviewIssues,
-        fallbackNumber: totalModsCount,
-        hasDanger: hasDangerModIssues,
+        issueCount: pendingSandboxMods.length,
+        fallbackNumber: totalArtifactsCount,
+        hasDanger: false,
         t,
       }),
     },
     {
-      id: "sandbox",
-      label: t("mason_tab_sandbox_mods", "Sandbox ({Mods})"),
-      icon: t("icon_architecture", "architecture"),
-      number: String(filteredSandboxMods.length),
+      id: "artifacts",
+      label: t("term_mods", "{Mods}"),
+      icon: t("icon_deployed_code", "deployed_code"),
+      number: String(totalArtifactsCount),
     },
     {
-      id: "metadata",
-      label: t("mason_tab_metadata_records", "Metadata Records"),
+      id: "registry",
+      label: t("mason_tab_registry", "Registry"),
       icon: t("icon_inventory_2", "inventory_2"),
-      number: String(filteredSandboxMods.length),
+      number: String(totalArtifactsCount),
     },
-    ...(isVerifiedMason
-      ? [
-        {
-          id: "nexus",
-          label: t("tab_nexus", "{Nexus}"),
-          icon: t("icon_cloud_done", "cloud_done"),
-          number: String(filteredNexusMods.length),
-        },
-        {
-          id: "flagged",
-          label: t("mason_mods_tab_flagged", "Flagged & Issues"),
-          icon: t("icon_warning", "warning"),
-          number: String(totalFlaggedIssuesCount),
-        },
-      ]
-      : []),
   ];
 
   const renderSandboxCard = (
@@ -1485,7 +2497,7 @@ export function MasonSandbox({
       ...savedLocal,
       id: mod.hash,
       name: cleanName,
-      status: isSynced ? "synced" : (savedLocal.status || "local"),
+      status: isSynced ? "synced" : savedLocal.status || "local",
       _isLocalSandbox: true,
       _isSyncedSandbox: isSynced,
       _familyChildrenCount: childCount,
@@ -1511,63 +2523,127 @@ export function MasonSandbox({
     );
   };
 
-  const renderCreateNewModLeadCard = () => (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      icon={t("icon_auto_awesome", "auto_awesome")}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      badgeIcon={t("icon_architecture", "architecture")}
-      badgeLabel={t("creation_studio_title", "{Mod} Creation Studio")}
-      overline={t("term_mods", "{Mods}")}
-      title={t("mason_create_new_mod_lead_title", "Build New {Mod}")}
-      description={t(
-        "mason_create_new_mod_lead_desc",
-        "Create a {mod} from scratch using Community Asset Kits, inline game guides, or the Game Asset Cloner."
-      )}
-      actionLabel={t("mason_open_studio_btn", "Open Creation Studio")}
-      actionIcon={t("icon_auto_awesome", "auto_awesome")}
-      actionVariant="glass"
-      onAction={() => {
-        setActiveMod(null);
-        setTopStackedDrawer("creation");
-        setIsCreationStudioOpen(true);
-      }}
-      onClick={() => {
-        setActiveMod(null);
-        setTopStackedDrawer("creation");
-        setIsCreationStudioOpen(true);
-      }}
-    />
+  const renderStaticEdgeCard = (
+    edgeItem: any,
+    openTarget: "release" | "metadata" = "metadata"
+  ) => {
+    const hasSignedKey = Boolean(edgeItem.creator_pubkey);
+    const hasMirrors = Array.isArray(edgeItem.mirrors) && edgeItem.mirrors.length > 0;
+    return (
+      <UniversalCard
+        key={`edge_${openTarget}_${edgeItem.artifact_id || edgeItem.id}`}
+        layout="vertical"
+        icon={t("icon_hub", "hub")}
+        title={edgeItem.name || edgeItem.artifact_id}
+        subtitle={`v${String(edgeItem.latest_version || "1.0.0").replace(/^v/i, "")} • ${
+          edgeItem.edge_channel || "stable"
+        }`}
+        onClick={() =>
+          openTarget === "release"
+            ? openGuidedWizardForMod(
+                edgeItem._matchedSandboxMod || edgeItem._matchedCloudMod || edgeItem,
+                false
+              )
+            : openStaticEdgeMod(edgeItem)
+        }
+        imageOverlay={
+          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-20 pointer-events-none">
+            <span className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  hasSignedKey ? "text-[var(--success)]" : "text-[var(--accent)]"
+                }`}
+              >
+                {hasSignedKey
+                  ? t("icon_verified_user", "verified_user")
+                  : t("icon_cloud_sync", "cloud_sync")}
+              </span>
+              <span>
+                {hasSignedKey
+                  ? t("guided_rel_badge_ed25519", "Ed25519 Sealed")
+                  : t("mason_lane_static_edge", "Static Edge")}
+              </span>
+            </span>
+          </div>
+        }
+        badges={
+          <>
+            <span className={VAULT_CHIP_CLASS}>
+              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                {t("icon_deployed_code", "deployed_code")}
+              </span>
+              <span>{edgeItem.category_override || t("type_package", "Module")}</span>
+            </span>
+            {hasMirrors && (
+              <span className={VAULT_CHIP_CLASS}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                  {t("icon_dns", "dns")}
+                </span>
+                <span>{`${edgeItem.mirrors.length} ${t("mirrors_badge", "Mirrors")}`}</span>
+              </span>
+            )}
+          </>
+        }
+        footer={
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="text-[10px] font-mono text-[var(--subtext)] opacity-80 truncate">
+              {edgeItem.manifest_url || t("guided_rel_untested_chip", "Local Edge Ready")}
+            </span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
+              <span>
+                {openTarget === "release"
+                  ? t("guided_rel_short_btn", "Guided Release")
+                  : t("edit", "Edit")}
+              </span>
+              <span className="material-symbols-outlined !text-[14px]">
+                {t("icon_arrow_forward", "arrow_forward")}
+              </span>
+            </span>
+          </div>
+        }
+      />
+    );
+  };
+
+  const renderDualButtonFooter = (
+    btn1: { icon: string; label: string; onClick: () => void; colorVar?: string },
+    btn2: { icon: string; label: string; onClick: () => void }
+  ) => (
+    <div
+      className="grid grid-cols-2 gap-2 w-full"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={btn1.onClick}
+        className="h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+      >
+        <span className="material-symbols-outlined !text-[14px] text-[var(--accent)] shrink-0">
+          {btn1.icon}
+        </span>
+        <span className="truncate">{btn1.label}</span>
+      </button>
+      <button
+        type="button"
+        onClick={btn2.onClick}
+        className="h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+      >
+        <span className="material-symbols-outlined !text-[14px] shrink-0">
+          {btn2.icon}
+        </span>
+        <span className="truncate">{btn2.label}</span>
+      </button>
+    </div>
   );
 
-  const renderImportSandboxLeadCard = () => (
-    <LiquidGlassAlertCard
-      isAlertCard={true}
-      tintedBorder={true}
-      icon={isImporting ? t("icon_refresh", "refresh") : t("icon_add_circle", "add_circle")}
-      accentVar="var(--warning)"
-      iconColorClass="text-[var(--warning)]"
-      badgeIcon={t("icon_deployed_code", "deployed_code")}
-      badgeLabel={t("term_mods", "{Mods}")}
-      overline={t("term_mods", "{Mods}")}
-      title={isImporting ? t("btn_importing", "Importing...") : t("mason_import_sandbox_title", "Import {Mod}")}
-      description={t(
-        "mason_import_sandbox_desc",
-        "Import a local {mod} archive or package into your staging workspace."
-      )}
-      actionLabel={isImporting ? t("btn_importing", "Importing...") : t("btn_import", "Import")}
-      actionIcon={isImporting ? t("icon_sync", "sync") : t("icon_upload", "upload")}
-      actionVariant="glass"
-      onAction={() => {
-        if (!isImporting) handleImportToSandbox();
-      }}
-      onClick={() => {
-        if (!isImporting) handleImportToSandbox();
-      }}
-    />
-  );
+  const openLaneViewAllDrawer = (
+    lane: NonNullable<typeof laneDrawer>["lane"],
+    title: string,
+    subtitle: string
+  ) => {
+    setLaneDrawerSearch("");
+    setLaneDrawer({ open: true, lane, title, subtitle });
+  };
 
   const renderLanding = () => {
     const attentionComplianceCards = isVerifiedMason
@@ -1588,14 +2664,34 @@ export function MasonSandbox({
           )),
         ].slice(0, 3)
       : [];
-    const remainingForCloud = Math.max(0, 3 - attentionComplianceCards.length);
+    const remainingForTelemetry = Math.max(0, 3 - attentionComplianceCards.length);
+    const attentionTelemetrySlice = isVerifiedMason
+      ? openTelemetryItems.slice(0, remainingForTelemetry)
+      : [];
+    const remainingForCloud = Math.max(
+      0,
+      3 - attentionComplianceCards.length - attentionTelemetrySlice.length
+    );
     const attentionCloudSlice = isVerifiedMason ? flaggedMods.slice(0, remainingForCloud) : [];
     const attentionSandboxSlice = unsyncedSandboxMods.slice(
       0,
-      Math.max(0, 3 - attentionComplianceCards.length - attentionCloudSlice.length)
+      Math.max(
+        0,
+        3 -
+          attentionComplianceCards.length -
+          attentionTelemetrySlice.length -
+          attentionCloudSlice.length
+      )
     );
     const needsAttentionCards = [
       ...attentionComplianceCards,
+      ...attentionTelemetrySlice.map((it) =>
+        renderUnifiedMasonItemCard({
+          item: it,
+          t,
+          onSelect: handleOpenUnifiedItem,
+        })
+      ),
       ...attentionCloudSlice.map((mod: any) => (
         <ArtifactCard
           key={`attn_cloud_${mod.id}`}
@@ -1604,27 +2700,26 @@ export function MasonSandbox({
           onClick={() => openCloudMod(mod)}
         />
       )),
-      ...attentionSandboxSlice.map((mod: any) => renderSandboxCard(mod)),
+      ...attentionSandboxSlice.map((mod: any) => renderSandboxCard(mod, "metadata")),
     ];
 
-    const sandboxPreviewSlice = filteredSandboxMods.slice(0, vaultPath ? 2 : 3);
-    const nexusPreviewSlice = isVerifiedMason ? filteredNexusMods.slice(0, 3) : [];
+    const sandboxPreviewSlice = pendingSandboxMods.slice(0, 2);
+    const nexusPreviewSlice = isVerifiedMason ? filteredNexusMods.slice(0, 2) : [];
+    const issuesPreviewSlice = openTelemetryItems.slice(0, 2);
 
     const quickActions: HubOverviewQuickAction[] = [
-      ...(isVerifiedMason && totalFlaggedIssuesCount > 0
+      ...(totalUnifiedIssuesCount > 0
         ? [
             {
-              id: "qa-flagged-mods",
-              icon: t("icon_warning", "warning"),
-              title: t("mason_mods_tab_flagged", "Flagged & Issues"),
-              subtitle: `${totalFlaggedIssuesCount} ${
-                totalFlaggedIssuesCount === 1
-                  ? t("issue_singular", "Issue")
-                  : t("issues_plural", "Issues")
-              }`,
-              onClick: () => setHubTab("flagged"),
-              isAlert: hasDangerModIssues || filteredComplianceFlags.length > 0,
-              iconColorClass: "text-[var(--warning)]",
+              id: "qa-open-issues",
+              icon: t("icon_bug_report", "bug_report"),
+              title: t("stat_bugs", "Reports"),
+              subtitle: `${totalUnifiedIssuesCount} ${t("ticket_status_open", "Open")}`,
+              onClick: () => useStore.getState().setMasonActiveTab("bug_reports"),
+              isAlert: hasDangerModIssues,
+              iconColorClass: hasDangerModIssues
+                ? "text-[var(--danger)]"
+                : "text-[var(--warning)]",
             },
           ]
         : []),
@@ -1638,7 +2733,7 @@ export function MasonSandbox({
           setTopStackedDrawer("creation");
           setIsCreationStudioOpen(true);
         },
-        iconColorClass: "text-[var(--accent)]",
+        iconColorClass: "text-[var(--warning)]",
       },
       {
         id: "qa-import-sandbox",
@@ -1651,31 +2746,21 @@ export function MasonSandbox({
         iconColorClass: "text-[var(--accent)]",
       },
       {
-        id: "qa-open-sandbox",
-        icon: t("icon_architecture", "architecture"),
-        title: t("mason_tab_sandbox_mods", "Sandbox ({Mods})"),
-        subtitle: `${filteredSandboxMods.length} ${t("term_mods", "{Mods}")}`,
-        onClick: () => setHubTab("sandbox"),
+        id: "qa-guided-release",
+        icon: t("icon_rocket_launch", "rocket_launch"),
+        title: t("guided_rel_short_btn", "Guided Release"),
+        subtitle: t("guided_rel_wizard_sub_short", "Ed25519 lineage & multi-CDN push"),
+        onClick: () => openGuidedWizardForMod(undefined, false),
+        iconColorClass: "text-[var(--success)]",
       },
       {
-        id: "qa-open-metadata-records",
+        id: "qa-open-registry",
         icon: t("icon_inventory_2", "inventory_2"),
-        title: t("mason_tab_metadata_records", "Metadata Records"),
+        title: t("mason_tab_registry", "Registry"),
         subtitle: t("mason_qa_metadata_records_sub", "Dossiers, rules, {Lab} & publishing"),
-        onClick: () => setHubTab("metadata"),
+        onClick: () => setHubTab("registry"),
+        iconColorClass: "text-[var(--accent)]",
       },
-      ...(isVerifiedMason
-        ? [
-            {
-              id: "qa-open-nexus-mods",
-              icon: t("icon_cloud_done", "cloud_done"),
-              title: t("tab_nexus", "{Nexus}"),
-              subtitle: `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`,
-              onClick: () => setHubTab("nexus"),
-              iconColorClass: "text-[var(--success)]",
-            },
-          ]
-        : []),
     ];
 
     return (
@@ -1689,96 +2774,935 @@ export function MasonSandbox({
         quickActions={quickActions}
       >
         <HubOverviewSection
-          icon={t("icon_architecture", "architecture")}
-          iconColorClass="text-[var(--accent)]"
-          title={t("mason_tab_sandbox_mods", "Sandbox ({Mods})")}
+          icon={t("icon_deployed_code", "deployed_code")}
+          iconColorClass="text-[var(--warning)]"
+          title={t("term_mods", "{Mods}")}
           subtitle={t(
-            "mason_sandbox_creation_section_sub",
-            "Build new {mods} with Community Creation Kits or click a Sandbox {mod} to open its Studio"
+            "mason_overview_artifacts_sub",
+            "Create, import, and package {mods} across Sandbox, {Nexus}, and Static Edge"
           )}
-          onJump={() => setHubTab("sandbox")}
-          jumpTooltip={t("mason_tab_sandbox_mods", "Sandbox ({Mods})")}
-          isEmpty={!vaultPath && sandboxPreviewSlice.length === 0}
+          onJump={() => setHubTab("artifacts")}
+          jumpTooltip={t("term_mods", "{Mods}")}
+          isEmpty={!vaultPath && sandboxPreviewSlice.length === 0 && nexusPreviewSlice.length === 0}
           emptyIcon={t("icon_deployed_code", "deployed_code")}
           emptyTitle={t("registry_no_mods", "No {Mods} Found")}
         >
-          {renderCreateNewModLeadCard()}
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_auto_awesome", "auto_awesome")}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
+            badgeIcon={t("icon_architecture", "architecture")}
+            badgeLabel={`${pendingSandboxMods.length} ${t("pending", "Pending")}`}
+            overline={t("term_mods", "{Mods}")}
+            title={t("mason_anchor_sandbox_title", "Sandbox Studio")}
+            description={t(
+              "mason_create_new_mod_lead_desc",
+              "Create a {mod} from scratch using Community Asset Kits, inline game guides, or the Game Asset Cloner."
+            )}
+            onClick={() => {
+              setActiveMod(null);
+              setTopStackedDrawer("creation");
+              setIsCreationStudioOpen(true);
+            }}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_add_box", "add_box"),
+                label: t("studio_chip_new_mod", "New {Mod}"),
+                onClick: () => {
+                  setActiveMod(null);
+                  setTopStackedDrawer("creation");
+                  setIsCreationStudioOpen(true);
+                },
+              },
+              {
+                icon: t("icon_upload", "upload"),
+                label: t("btn_import", "Import"),
+                onClick: () => {
+                  if (!isImporting) handleImportToSandbox();
+                },
+              }
+            )}
+          />
           {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod, "creation"))}
         </HubOverviewSection>
 
         <HubOverviewSection
           icon={t("icon_inventory_2", "inventory_2")}
           iconColorClass="text-[var(--accent)]"
-          title={t("mason_tab_metadata_records", "Metadata Records")}
+          title={t("mason_tab_registry", "Registry")}
           subtitle={t(
             "mason_metadata_section_sub",
             "Configure {mod} dossiers, dependencies, {Lab} verification, and multi-host releases"
           )}
-          onJump={() => setHubTab("metadata")}
-          jumpTooltip={t("mason_tab_metadata_records", "Metadata Records")}
-          isEmpty={!vaultPath && sandboxPreviewSlice.length === 0}
+          onJump={() => setHubTab("registry")}
+          jumpTooltip={t("mason_tab_registry", "Registry")}
+          isEmpty={
+            sandboxPreviewSlice.length === 0 &&
+            nexusPreviewSlice.length === 0 &&
+            filteredStaticEdgeMods.length === 0
+          }
           emptyIcon={t("icon_inventory_2", "inventory_2")}
           emptyTitle={t("registry_no_mods", "No {Mods} Found")}
         >
-          {vaultPath && renderImportSandboxLeadCard()}
-          {sandboxPreviewSlice.map((mod) => renderSandboxCard(mod, "metadata"))}
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_cloud_sync", "cloud_sync")}
+            accentVar="var(--success)"
+            iconColorClass="text-[var(--success)]"
+            badgeIcon={t("icon_hub", "hub")}
+            badgeLabel={`${filteredStaticEdgeMods.length} ${t("mason_lane_static_edge", "Static Edge")}`}
+            overline={t("mason_tab_registry", "Registry")}
+            title={t("mason_anchor_meta_edge_title", "Metadata-Only Edge Push")}
+            description={t(
+              "mason_anchor_meta_edge_desc",
+              "Push game patch compatibility, status fixes, and dependency rules to Static Edge hosts & {Nexus} without re-uploading binaries."
+            )}
+            onClick={() => openGuidedWizardForMod(undefined, true)}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_cloud_sync", "cloud_sync"),
+                label: t("mason_btn_meta_push_short", "Edge Sync"),
+                onClick: () => openGuidedWizardForMod(undefined, true),
+              },
+              {
+                icon: t("icon_open_in_new", "open_in_new"),
+                label: t("view_all", "View All"),
+                onClick: () => setHubTab("registry"),
+              }
+            )}
+          />
+          {(nexusPreviewSlice.length > 0 ? nexusPreviewSlice : sandboxPreviewSlice).map(
+            (mod: any) =>
+              isUuid(mod.id) ? (
+                <ArtifactCard
+                  key={`ov_reg_${mod.id}`}
+                  mod={mod}
+                  activeModId={activeMod?.id}
+                  onClick={() => openCloudMod(mod)}
+                />
+              ) : (
+                renderSandboxCard(mod, "metadata")
+              )
+          )}
         </HubOverviewSection>
 
-        {isVerifiedMason && (
-          <HubOverviewSection
-            icon={t("icon_cloud_done", "cloud_done")}
-            iconColorClass="text-[var(--success)]"
-            title={t("mason_mods_tab_nexus", "Nexus Uploads")}
-            subtitle={t(
-              "mason_recent_mods_sub",
-              "Click any {mod} to edit cloud metadata directly"
+        <HubOverviewSection
+          icon={t("icon_bug_report", "bug_report")}
+          iconColorClass={
+            openIssuesCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"
+          }
+          title={t("mason_tab_issues", "Issues")}
+          subtitle={t(
+            "mason_overview_issues_sub",
+            "Unified {Lab} crash signatures, {Citizen} bug tickets, compliance notices, and local rig SSD vault"
+          )}
+          onJump={() => useStore.getState().setMasonActiveTab("bug_reports")}
+          jumpTooltip={t("stat_bugs", "Reports")}
+          isEmpty={openIssuesCount === 0 && resolvedIssuesCount === 0}
+          emptyIcon={t("icon_check_circle", "check_circle")}
+          emptyTitle={t("no_tickets", "No Support Tickets")}
+        >
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_hard_drive", "hard_drive")}
+            accentVar={openIssuesCount > 0 ? "var(--warning)" : "var(--success)"}
+            iconColorClass={
+              openIssuesCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"
+            }
+            badgeIcon={t("icon_bug_report", "bug_report")}
+            badgeLabel={`${openIssuesCount} ${t("ticket_status_open", "Open")}`}
+            overline={t("stat_bugs", "Reports")}
+            title={t("mason_anchor_issues_open_title", "Telemetry & Triage")}
+            description={t(
+              "mason_rig_vault_lead_desc",
+              "Keep Zero-PII reports and troubleshooting notes on your own rig with automatic SSD caps and raw-log slimming."
             )}
-            onJump={() => setHubTab("nexus")}
-            jumpTooltip={t("mason_mods_tab_nexus", "Nexus Uploads")}
-            isEmpty={nexusPreviewSlice.length === 0}
-            emptyIcon={t("icon_deployed_code", "deployed_code")}
-            emptyTitle={t("registry_no_mods", "No {Mods} Found")}
-          >
-            {nexusPreviewSlice.map((mod: any) => (
-              <ArtifactCard
-                key={mod.id}
-                mod={mod}
-                activeModId={activeMod?.id}
-                onClick={() => openCloudMod(mod)}
-              />
-            ))}
-          </HubOverviewSection>
-        )}
+            onClick={() => useStore.getState().setMasonActiveTab("bug_reports")}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_download", "download"),
+                label: t("mason_btn_sync_rig_short", "Sync to Rig"),
+                onClick: () => {
+                  void handleSyncAllToRig();
+                },
+              },
+              {
+                icon: t("icon_tune", "tune"),
+                label: t("mason_btn_ssd_rules_short", "SSD Rules"),
+                onClick: () => setIsSsdVaultModalOpen(true),
+              }
+            )}
+          />
+          {issuesPreviewSlice.map((it) =>
+            renderUnifiedMasonItemCard({
+              item: it,
+              t,
+              onSelect: handleOpenUnifiedItem,
+            })
+          )}
+        </HubOverviewSection>
       </HubOverviewLanding>
     );
   };
 
-  const renderNexusUploadsView = (listToRender: any[]) => {
-    if (listToRender.length === 0) {
-      return (
-        <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          <EmptyState
-            icon={t("icon_deployed_code", "deployed_code")}
-            title={t("registry_no_mods", "No {Mods} Found")}
-            className="py-12"
+  const renderArtifactsTab = () => (
+    <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* LANE 1: SANDBOX (PENDING SYNC) */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("mason_lane_sandbox_pending", "Sandbox (Pending Sync)")}
+          subtitle={t(
+            "mason_sandbox_pending_creation_sub",
+            "Pending {mods} not yet linked to {Nexus} or Static Edge sync — build new {mods} or click a draft to open its Studio"
+          )}
+          icon={t("icon_architecture", "architecture")}
+          iconColorClass="text-[var(--warning)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "artifacts_sandbox",
+              t("mason_lane_sandbox_pending", "Sandbox (Pending Sync)"),
+              `${pendingSandboxMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_auto_awesome", "auto_awesome")}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
+            badgeIcon={t("icon_architecture", "architecture")}
+            badgeLabel={`${pendingSandboxMods.length} ${t("pending", "Pending")}`}
+            overline={t("term_mods", "{Mods}")}
+            title={t("mason_create_new_mod_lead_title", "Build New {Mod}")}
+            description={t(
+              "mason_create_new_mod_lead_desc",
+              "Create a {mod} from scratch using Community Asset Kits, inline game guides, or the Game Asset Cloner."
+            )}
+            onClick={() => {
+              setActiveMod(null);
+              setTopStackedDrawer("creation");
+              setIsCreationStudioOpen(true);
+            }}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_add_box", "add_box"),
+                label: t("studio_chip_new_mod", "New {Mod}"),
+                onClick: () => {
+                  setActiveMod(null);
+                  setTopStackedDrawer("creation");
+                  setIsCreationStudioOpen(true);
+                },
+              },
+              {
+                icon: isImporting ? t("icon_sync", "sync") : t("icon_upload", "upload"),
+                label: isImporting
+                  ? t("btn_importing", "Importing...")
+                  : t("btn_import", "Import"),
+                onClick: () => {
+                  if (!isImporting) handleImportToSandbox();
+                },
+              }
+            )}
           />
+          {pendingSandboxMods.slice(0, 7).map((mod) => renderSandboxCard(mod, "creation"))}
         </div>
-      );
-    }
+      </div>
+
+      {/* LANE 2: {NEXUS} */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("tab_nexus", "{Nexus}")}
+          subtitle={t(
+            "mason_artifacts_nexus_lane_sub",
+            "Published Spoke {Nexus} {mods} with verified creator lineage and automated direct CDN delivery"
+          )}
+          icon={t("icon_cloud_done", "cloud_done")}
+          iconColorClass="text-[var(--accent)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "artifacts_nexus",
+              t("tab_nexus", "{Nexus}"),
+              `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_cloud_done", "cloud_done")}
+            accentVar="var(--accent)"
+            iconColorClass="text-[var(--accent)]"
+            badgeIcon={t("icon_verified", "verified")}
+            badgeLabel={`${filteredNexusMods.length} ${t("tab_nexus", "{Nexus}")}`}
+            overline={t("term_mods", "{Mods}")}
+            title={t("mason_anchor_nexus_releases_title", "{Nexus} Releases")}
+            description={t(
+              "mason_anchor_nexus_releases_desc",
+              "Ship verified releases with FIDO2-attested Ed25519 lineage and SHA-256 direct CDN downloads."
+            )}
+            onClick={() => openGuidedWizardForMod(filteredNexusMods[0], false)}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_rocket_launch", "rocket_launch"),
+                label: t("guided_rel_short_btn", "Guided Release"),
+                onClick: () => openGuidedWizardForMod(filteredNexusMods[0], false),
+              },
+              {
+                icon: t("icon_open_in_new", "open_in_new"),
+                label: `${t("view_all", "View All")} (${filteredNexusMods.length})`,
+                onClick: () =>
+                  openLaneViewAllDrawer(
+                    "artifacts_nexus",
+                    t("tab_nexus", "{Nexus}"),
+                    `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`
+                  ),
+              }
+            )}
+          />
+          {filteredNexusMods.slice(0, 7).map((mod: any) => (
+            <ArtifactCard
+              key={`art_nx_${mod.id}`}
+              mod={mod}
+              activeModId={activeMod?.id}
+              onClick={() =>
+                mod._pendingSandboxBuild
+                  ? openSandboxMod(mod._pendingSandboxBuild)
+                  : openCloudMod(mod)
+              }
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* LANE 3: STATIC EDGE */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("mason_lane_static_edge", "Static Edge")}
+          subtitle={t(
+            "mason_artifacts_edge_lane_sub",
+            "Sovereign .sanctuary.catalog.json & .sanctuary.manifest.json feeds hosted on R2, GitHub, Codeberg, GitLab, or your domain"
+          )}
+          icon={t("icon_hub", "hub")}
+          iconColorClass="text-[var(--success)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "artifacts_edge",
+              t("mason_lane_static_edge", "Static Edge"),
+              `${filteredStaticEdgeMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_rocket_launch", "rocket_launch")}
+            accentVar="var(--success)"
+            iconColorClass="text-[var(--success)]"
+            badgeIcon={t("icon_hub", "hub")}
+            badgeLabel={`${filteredStaticEdgeMods.length} ${t("mason_lane_static_edge", "Static Edge")}`}
+            overline={t("term_mods", "{Mods}")}
+            title={t("mason_anchor_edge_push_title", "Static Edge Distribution")}
+            description={t(
+              "mason_anchor_edge_push_desc",
+              "Package once and push signed .zip archives + failover CDN mirrors to any sovereign static host with $0 lock-in."
+            )}
+            onClick={() => openGuidedWizardForMod(filteredStaticEdgeMods[0], false)}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_cloud_upload", "cloud_upload"),
+                label: t("guided_rel_multihost_short_btn", "Multi-Host Push"),
+                onClick: () => openGuidedWizardForMod(filteredStaticEdgeMods[0], false),
+              },
+              {
+                icon: t("icon_menu_book", "menu_book"),
+                label: t("studio_static_guide_short_btn", "Polling Guide"),
+                onClick: () => setIsStaticGuideOpen(true),
+              }
+            )}
+          />
+          {filteredStaticEdgeMods.slice(0, 7).map((item) =>
+            renderStaticEdgeCard(item, "release")
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderRegistryTab = () => (
+    <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* LANE 1: SANDBOX METADATA (PENDING SYNC) */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("mason_reg_lane_sandbox_pending_title", "Pending Metadata & Lineage")}
+          subtitle={t(
+            "mason_reg_lane_sandbox_pending_sub",
+            "Pending Sandbox {mods} not yet linked to {Nexus} or Static Edge — link to an existing {mod} or configure {Lab} readiness"
+          )}
+          icon={t("icon_link", "link")}
+          iconColorClass="text-[var(--warning)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "registry_sandbox",
+              t("mason_reg_lane_sandbox_pending_title", "Pending Metadata & Lineage"),
+              `${pendingSandboxMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_link", "link")}
+            accentVar="var(--warning)"
+            iconColorClass="text-[var(--warning)]"
+            badgeIcon={t("icon_inventory_2", "inventory_2")}
+            badgeLabel={`${pendingSandboxMods.length} ${t("pending", "Pending")}`}
+            overline={t("mason_tab_registry", "Registry")}
+            title={t("studio_entry_link_title", "Link to Existing {Mod}")}
+            description={t(
+              "mason_reg_anchor_sandbox_desc",
+              "Started as a New {Mod} by mistake? Re-link any Sandbox draft to an existing {Nexus} or Static Edge {mod} in 1 click."
+            )}
+            onClick={() => {
+              if (pendingSandboxMods[0] || filteredSandboxMods[0]) {
+                openSandboxMod(pendingSandboxMods[0] || filteredSandboxMods[0], true);
+              } else {
+                handleImportToSandbox();
+              }
+            }}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_link", "link"),
+                label: t("mason_btn_link_mod_short", "Link {Mod}"),
+                onClick: () => {
+                  if (pendingSandboxMods[0] || filteredSandboxMods[0]) {
+                    openSandboxMod(pendingSandboxMods[0] || filteredSandboxMods[0], true);
+                  } else {
+                    handleImportToSandbox();
+                  }
+                },
+              },
+              {
+                icon: t("icon_open_in_new", "open_in_new"),
+                label: `${t("view_all", "View All")} (${pendingSandboxMods.length})`,
+                onClick: () =>
+                  openLaneViewAllDrawer(
+                    "registry_sandbox",
+                    t("mason_reg_lane_sandbox_pending_title", "Pending Metadata & Lineage"),
+                    `${pendingSandboxMods.length} ${t("term_mods", "{Mods}")}`
+                  ),
+              }
+            )}
+          />
+          {pendingSandboxMods.slice(0, 7).map((mod) => renderSandboxCard(mod, "metadata"))}
+        </div>
+      </div>
+
+      {/* LANE 2: {NEXUS} METADATA */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("mason_reg_lane_nexus_title", "{Nexus} Metadata")}
+          subtitle={t(
+            "mason_recent_mods_sub",
+            "Click any {mod} to edit cloud metadata directly"
+          )}
+          icon={t("icon_inventory_2", "inventory_2")}
+          iconColorClass="text-[var(--accent)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "registry_nexus",
+              t("mason_reg_lane_nexus_title", "{Nexus} Metadata"),
+              `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_sync", "sync")}
+            accentVar="var(--accent)"
+            iconColorClass="text-[var(--accent)]"
+            badgeIcon={t("icon_cloud_done", "cloud_done")}
+            badgeLabel={`${filteredNexusMods.length} ${t("tab_nexus", "{Nexus}")}`}
+            overline={t("mason_tab_registry", "Registry")}
+            title={t("mason_reg_anchor_nexus_title", "Sync {Nexus} Dossiers")}
+            description={t(
+              "mason_reg_anchor_nexus_desc",
+              "Update supported game patches, DLC requirements, dependencies, conflicts, and status notices across Spoke Registry."
+            )}
+            onClick={() => {
+              if (filteredNexusMods[0]) openCloudMod(filteredNexusMods[0]);
+            }}
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_edit_note", "edit_note"),
+                label: t("mason_btn_sync_meta_short", "Sync Metadata"),
+                onClick: () => {
+                  if (filteredNexusMods[0]) openCloudMod(filteredNexusMods[0]);
+                },
+              },
+              {
+                icon: t("icon_open_in_new", "open_in_new"),
+                label: `${t("view_all", "View All")} (${filteredNexusMods.length})`,
+                onClick: () =>
+                  openLaneViewAllDrawer(
+                    "registry_nexus",
+                    t("mason_reg_lane_nexus_title", "{Nexus} Metadata"),
+                    `${filteredNexusMods.length} ${t("term_mods", "{Mods}")}`
+                  ),
+              }
+            )}
+          />
+          {filteredNexusMods.slice(0, 7).map((mod: any) => (
+            <ArtifactCard
+              key={`reg_nx_${mod.id}`}
+              mod={mod}
+              activeModId={activeMod?.id}
+              onClick={() =>
+                mod._pendingSandboxBuild
+                  ? openSandboxMod(mod._pendingSandboxBuild)
+                  : openCloudMod(mod)
+              }
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* LANE 3: STATIC EDGE METADATA */}
+      <div className="flex flex-col gap-4 w-full">
+        <CommandScreenSectionHeading
+          title={t("mason_reg_lane_edge_title", "Static Edge Metadata")}
+          subtitle={t(
+            "mason_reg_lane_edge_sub",
+            "Push metadata-only updates to your Static Edge manifests & catalogs while keeping existing binary payloads untouched"
+          )}
+          icon={t("icon_cloud_sync", "cloud_sync")}
+          iconColorClass="text-[var(--success)]"
+          onJump={() =>
+            openLaneViewAllDrawer(
+              "registry_edge",
+              t("mason_reg_lane_edge_title", "Static Edge Metadata"),
+              `${filteredStaticEdgeMods.length} ${t("term_mods", "{Mods}")}`
+            )
+          }
+        />
+        <div className="sa-card-grid">
+          <LiquidGlassAlertCard
+            isAlertCard={true}
+            tintedBorder={true}
+            icon={t("icon_cloud_sync", "cloud_sync")}
+            accentVar="var(--success)"
+            iconColorClass="text-[var(--success)]"
+            badgeIcon={t("icon_verified_user", "verified_user")}
+            badgeLabel={`${filteredStaticEdgeMods.length} ${t("mason_lane_static_edge", "Static Edge")}`}
+            overline={t("mason_tab_registry", "Registry")}
+            title={t("mason_anchor_meta_edge_title", "Metadata-Only Edge Push")}
+            description={t(
+              "mason_anchor_meta_edge_desc",
+              "Push game patch compatibility, status fixes, and dependency rules to Static Edge hosts & {Nexus} without re-uploading binaries."
+            )}
+            onClick={() =>
+              openGuidedWizardForMod(
+                filteredStaticEdgeMods[0] || filteredSandboxMods[0] || filteredNexusMods[0],
+                true
+              )
+            }
+            footer={renderDualButtonFooter(
+              {
+                icon: t("icon_cloud_sync", "cloud_sync"),
+                label: t("mason_btn_meta_push_short", "Edge Sync"),
+                onClick: () =>
+                  openGuidedWizardForMod(
+                    filteredStaticEdgeMods[0] || filteredSandboxMods[0] || filteredNexusMods[0],
+                    true
+                  ),
+              },
+              {
+                icon: t("icon_open_in_new", "open_in_new"),
+                label: `${t("view_all", "View All")} (${filteredStaticEdgeMods.length})`,
+                onClick: () =>
+                  openLaneViewAllDrawer(
+                    "registry_edge",
+                    t("mason_reg_lane_edge_title", "Static Edge Metadata"),
+                    `${filteredStaticEdgeMods.length} ${t("term_mods", "{Mods}")}`
+                  ),
+              }
+            )}
+          />
+          {filteredStaticEdgeMods.slice(0, 7).map((item) =>
+            renderStaticEdgeCard(item, "metadata")
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderOpenIssueNodes = (qOverride?: string) => {
+    const q = (qOverride !== undefined ? qOverride : "").trim().toLowerCase();
+    const dmcaSlice = q
+      ? filteredModDmcaNotices.filter(
+          (n) =>
+            (n.id || "").toLowerCase().includes(q) ||
+            (n.work_description || "").toLowerCase().includes(q)
+        )
+      : filteredModDmcaNotices;
+    const compSlice = q
+      ? filteredComplianceFlags.filter(
+          (f) =>
+            (f.mod_name || "").toLowerCase().includes(q) ||
+            (f.status_reason || "").toLowerCase().includes(q)
+        )
+      : filteredComplianceFlags;
+    const flaggedSlice = q
+      ? flaggedMods.filter((m) => String(m.name || "").toLowerCase().includes(q))
+      : flaggedMods;
+    const telemSlice = q
+      ? openTelemetryItems.filter((it) => matchesTelemetryQuery(it, q))
+      : openTelemetryItems;
+
+    return [
+      ...dmcaSlice.map((notice) => (
+        <MasonDmcaClaimCard
+          key={`iss_dmca_${notice.id}`}
+          notice={notice}
+          onSelect={setSelectedDmcaNotice}
+        />
+      )),
+      ...compSlice.map((flagItem) => (
+        <MasonComplianceFlagCard
+          key={`iss_comp_${flagItem.mod_id}`}
+          item={flagItem}
+          onSelect={setSelectedComplianceFlag}
+        />
+      )),
+      ...flaggedSlice.map((mod: any) => (
+        <ArtifactCard
+          key={`iss_flag_${mod.id}`}
+          mod={mod}
+          activeModId={activeMod?.id}
+          onClick={() => openCloudMod(mod)}
+        />
+      )),
+      ...telemSlice.map((it) =>
+        renderUnifiedMasonItemCard({
+          item: it,
+          t,
+          onSelect: handleOpenUnifiedItem,
+        })
+      ),
+    ];
+  };
+
+  const renderResolvedIssueNodes = (qOverride?: string) => {
+    const q = (qOverride !== undefined ? qOverride : "").trim().toLowerCase();
+    const list = q
+      ? resolvedTelemetryItems.filter((it) => matchesTelemetryQuery(it, q))
+      : resolvedTelemetryItems;
+    return list.map((it) =>
+      renderUnifiedMasonItemCard({
+        item: it,
+        t,
+        onSelect: handleOpenUnifiedItem,
+      })
+    );
+  };
+
+  const renderClosedIssueNodes = (qOverride?: string) => {
+    const q = (qOverride !== undefined ? qOverride : "").trim().toLowerCase();
+    const dmcaClosed = q
+      ? closedDmcaNotices.filter((n) => (n.work_description || "").toLowerCase().includes(q))
+      : closedDmcaNotices;
+    const compClosed = q
+      ? closedComplianceFlags.filter((f) => (f.mod_name || "").toLowerCase().includes(q))
+      : closedComplianceFlags;
+    const telemClosed = q
+      ? closedTelemetryItems.filter((it) => matchesTelemetryQuery(it, q))
+      : closedTelemetryItems;
+    return [
+      ...dmcaClosed.map((notice) => (
+        <MasonDmcaClaimCard
+          key={`closed_dmca_${notice.id}`}
+          notice={notice}
+          onSelect={setSelectedDmcaNotice}
+        />
+      )),
+      ...compClosed.map((flagItem) => (
+        <MasonComplianceFlagCard
+          key={`closed_comp_${flagItem.mod_id}`}
+          item={flagItem}
+          onSelect={setSelectedComplianceFlag}
+        />
+      )),
+      ...telemClosed.map((it) =>
+        renderUnifiedMasonItemCard({
+          item: it,
+          t,
+          onSelect: handleOpenUnifiedItem,
+        })
+      ),
+    ];
+  };
+
+  const renderIssuesTab = () => {
+    const openNodes = renderOpenIssueNodes();
+    const resolvedNodes = renderResolvedIssueNodes();
+    const closedNodes = renderClosedIssueNodes();
 
     return (
-      <div className="sa-card-grid pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-        {listToRender.slice(0, 80).map((mod: any) => (
-          <ArtifactCard
-            key={mod.id}
-            mod={mod}
-            activeModId={activeMod?.id}
-            onClick={() => openCloudMod(mod)}
+      <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        {/* LANE 1: OPEN */}
+        <div className="flex flex-col gap-4 w-full">
+          <CommandScreenSectionHeading
+            title={t("ticket_status_open", "Open")}
+            subtitle={t(
+              "mason_issues_open_lane_sub",
+              "Active {Lab} crash signatures, {Citizen} bug tickets, compliance notices, DMCA claims, and flagged {mods}"
+            )}
+            icon={t("icon_warning", "warning")}
+            iconColorClass={
+              openNodes.length > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"
+            }
+            onJump={() =>
+              openLaneViewAllDrawer(
+                "issues_open",
+                t("ticket_status_open", "Open"),
+                `${openNodes.length} ${t("mason_tab_issues", "Issues")}`
+              )
+            }
           />
-        ))}
+          <div className="sa-card-grid">
+            <LiquidGlassAlertCard
+              isAlertCard={true}
+              tintedBorder={true}
+              icon={t("icon_bug_report", "bug_report")}
+              accentVar={openNodes.length > 0 ? "var(--danger)" : "var(--success)"}
+              iconColorClass={
+                openNodes.length > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"
+              }
+              badgeIcon={t("icon_terminal", "terminal")}
+              badgeLabel={`${openNodes.length} ${t("ticket_status_open", "Open")}`}
+              overline={t("mason_tab_issues", "Issues")}
+              title={t("mason_issues_open_anchor_title", "Active Triage & {Lab} Repro")}
+              description={t(
+                "mason_lab_active_lead_desc",
+                "Open any signature to load its exact Tier 0 loadout and scrubbed settings into your {Lab} Test Bench."
+              )}
+              onClick={() =>
+                openLaneViewAllDrawer(
+                  "issues_open",
+                  t("ticket_status_open", "Open"),
+                  `${openNodes.length} ${t("mason_tab_issues", "Issues")}`
+                )
+              }
+              footer={renderDualButtonFooter(
+                {
+                  icon: t("icon_download", "download"),
+                  label: t("mason_btn_sync_rig_short", "Sync to Rig"),
+                  onClick: () => {
+                    void handleSyncAllToRig();
+                  },
+                },
+                {
+                  icon: t("icon_open_in_new", "open_in_new"),
+                  label: `${t("view_all", "View All")} (${openNodes.length})`,
+                  onClick: () =>
+                    openLaneViewAllDrawer(
+                      "issues_open",
+                      t("ticket_status_open", "Open"),
+                      `${openNodes.length} ${t("mason_tab_issues", "Issues")}`
+                    ),
+                }
+              )}
+            />
+            {openNodes.slice(0, 7)}
+          </div>
+        </div>
+
+        {/* LANE 2: RESOLVED */}
+        <div className="flex flex-col gap-4 w-full">
+          <CommandScreenSectionHeading
+            title={t("ticket_status_resolved", "Resolved")}
+            subtitle={t(
+              "mason_lab_resolved_lane_sub",
+              "Preserved root-cause notes and fixed version records (kept intact even after raw logs are slimmed)"
+            )}
+            icon={t("icon_check_circle", "check_circle")}
+            iconColorClass="text-[var(--success)]"
+            onJump={() =>
+              openLaneViewAllDrawer(
+                "issues_resolved",
+                t("ticket_status_resolved", "Resolved"),
+                `${resolvedNodes.length} ${t("ticket_status_resolved", "Resolved")}`
+              )
+            }
+          />
+          <div className="sa-card-grid">
+            <LiquidGlassAlertCard
+              isAlertCard={true}
+              tintedBorder={true}
+              icon={t("icon_check_circle", "check_circle")}
+              accentVar="var(--success)"
+              iconColorClass="text-[var(--success)]"
+              badgeIcon={t("icon_cleaning_services", "cleaning_services")}
+              badgeLabel={`${resolvedNodes.length} ${t("ticket_status_resolved", "Resolved")}`}
+              overline={t("mason_tab_issues", "Issues")}
+              title={t("mason_lab_resolved_lane_title", "Resolved & Documented Fixes")}
+              description={t(
+                "mason_lab_resolved_lead_desc",
+                "Search your past root-cause notes and workaround solutions across previous {mod} and game versions."
+              )}
+              onClick={() =>
+                openLaneViewAllDrawer(
+                  "issues_resolved",
+                  t("ticket_status_resolved", "Resolved"),
+                  `${resolvedNodes.length} ${t("ticket_status_resolved", "Resolved")}`
+                )
+              }
+              footer={renderDualButtonFooter(
+                {
+                  icon: t("icon_cleaning_services", "cleaning_services"),
+                  label: t("mason_btn_slim_logs_short", "Slim Spoke Logs"),
+                  onClick: () => {
+                    void handleSlimSpokeBloat();
+                  },
+                },
+                {
+                  icon: t("icon_open_in_new", "open_in_new"),
+                  label: `${t("view_all", "View All")} (${resolvedNodes.length})`,
+                  onClick: () =>
+                    openLaneViewAllDrawer(
+                      "issues_resolved",
+                      t("ticket_status_resolved", "Resolved"),
+                      `${resolvedNodes.length} ${t("ticket_status_resolved", "Resolved")}`
+                    ),
+                }
+              )}
+            />
+            {resolvedNodes.slice(0, 7)}
+          </div>
+        </div>
+
+        {/* LANE 3: CLOSED */}
+        <div className="flex flex-col gap-4 w-full">
+          <CommandScreenSectionHeading
+            title={t("filter_closed", "Closed")}
+            subtitle={t(
+              "mason_issues_closed_lane_sub",
+              "Dismissed reports, cleared compliance records, and local SSD rig telemetry retention"
+            )}
+            icon={t("icon_done_all", "done_all")}
+            iconColorClass="text-[var(--accent)]"
+            onJump={() =>
+              openLaneViewAllDrawer(
+                "issues_closed",
+                t("filter_closed", "Closed"),
+                `${closedIssuesCount} ${t("filter_closed", "Closed")}`
+              )
+            }
+          />
+          <div className="sa-card-grid">
+            <LiquidGlassAlertCard
+              isAlertCard={true}
+              tintedBorder={true}
+              icon={t("icon_hard_drive", "hard_drive")}
+              accentVar="var(--accent)"
+              iconColorClass="text-[var(--accent)]"
+              badgeIcon={t("icon_keep", "keep")}
+              badgeLabel={`${formatMbShort(rigStats.total_bytes)} / ${rigStats.rules.max_storage_mb} MB`}
+              overline={t("mason_rig_vault_status_label", "Local Rig Vault")}
+              title={t("mason_qa_ssd_purge_title", "SSD Vault & Purge Rules")}
+              description={t(
+                "mason_rig_vault_lead_desc",
+                "Keep Zero-PII reports and troubleshooting notes on your own rig with automatic SSD caps and raw-log slimming."
+              )}
+              onClick={() => setIsSsdVaultModalOpen(true)}
+              footer={renderDualButtonFooter(
+                {
+                  icon: t("icon_tune", "tune"),
+                  label: t("mason_btn_ssd_rules_short", "SSD Purge Rules"),
+                  onClick: () => setIsSsdVaultModalOpen(true),
+                },
+                {
+                  icon: t("icon_open_in_new", "open_in_new"),
+                  label: `${t("view_all", "View All")} (${closedNodes.length})`,
+                  onClick: () =>
+                    openLaneViewAllDrawer(
+                      "issues_closed",
+                      t("filter_closed", "Closed"),
+                      `${closedNodes.length} ${t("filter_closed", "Closed")}`
+                    ),
+                }
+              )}
+            />
+            {closedNodes.slice(0, 7)}
+          </div>
+        </div>
       </div>
     );
   };
+
+  const renderLaneViewAllDrawerCards = () => {
+    if (!laneDrawer) return [];
+    const q = laneDrawerSearch.trim().toLowerCase();
+    const filterByName = (list: any[]) =>
+      !q
+        ? list
+        : list.filter(
+            (m) =>
+              String(m?.name || "").toLowerCase().includes(q) ||
+              String(m?.id || m?.artifact_id || "").toLowerCase().includes(q)
+          );
+
+    switch (laneDrawer.lane) {
+      case "artifacts_sandbox":
+        return filterByName(pendingSandboxMods).map((m) => renderSandboxCard(m, "creation"));
+      case "registry_sandbox":
+        return filterByName(pendingSandboxMods).map((m) => renderSandboxCard(m, "metadata"));
+      case "artifacts_nexus":
+      case "registry_nexus":
+        return filterByName(filteredNexusMods).map((m: any) => (
+          <ArtifactCard
+            key={`drawer_nx_${m.id}`}
+            mod={m}
+            activeModId={activeMod?.id}
+            onClick={() =>
+              m._pendingSandboxBuild
+                ? openSandboxMod(m._pendingSandboxBuild)
+                : openCloudMod(m)
+            }
+          />
+        ));
+      case "artifacts_edge":
+        return filterByName(filteredStaticEdgeMods).map((it) =>
+          renderStaticEdgeCard(it, "release")
+        );
+      case "registry_edge":
+        return filterByName(filteredStaticEdgeMods).map((it) =>
+          renderStaticEdgeCard(it, "metadata")
+        );
+      case "issues_open":
+        return renderOpenIssueNodes(q);
+      case "issues_resolved":
+        return renderResolvedIssueNodes(q);
+      case "issues_closed":
+        return renderClosedIssueNodes(q);
+    }
+  };
+
+  const isSandboxPublishLocked =
+    ((Number(activeMod?.compliance_tier || 0) === 0 &&
+      Boolean(activeMod?.hash && !existingHashes.has(activeMod.hash))) ||
+      requireMasonLabTest) &&
+    !isActiveModLabVerified;
 
   return (
     <ElevatedHubLayout
@@ -1789,7 +3713,7 @@ export function MasonSandbox({
       searchPlaceholder={t("search_ph", "Search {mods}...") as string}
       tabs={tabs}
       activeTab={hubTab}
-      onTabChange={(id) => setHubTab(id as any)}
+      onTabChange={(id) => setHubTab(normalizeMasonModsHubTab(id as LegacyMasonViewTabId))}
       hideSearch={hubTab === "overview"}
       actions={[
         {
@@ -1818,7 +3742,9 @@ export function MasonSandbox({
         },
         {
           id: "toggle_group_families",
-          icon: groupFamilies ? t("icon_account_tree", "account_tree") : t("icon_view_module", "view_module"),
+          icon: groupFamilies
+            ? t("icon_account_tree", "account_tree")
+            : t("icon_view_module", "view_module"),
           label: groupFamilies
             ? t("studio_group_families", "Group {Mod} Families")
             : t("studio_flat_list", "Flat List"),
@@ -1826,134 +3752,70 @@ export function MasonSandbox({
         },
       ]}
       primaryPopover={
-        hubTab === "nexus" || hubTab === "flagged"
+        hubTab === "artifacts" || hubTab === "registry"
           ? {
-            icon: t("icon_tune", "tune"),
-            label: t("filters", "Filters"),
-            content: (
-              <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
-                <div className="flex flex-col gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                    {t("category", "Category")}
-                  </span>
-                  <CustomDropdown
-                    flat={true}
-                    variant="pill"
-                    disableTint={true}
-                    value={activeCategory}
-                    onChange={(val: string[]) => {
-                      setActiveCategory(val[0]);
-                      setActiveSubType("ALL");
-                    }}
-                    options={[
-                      { id: "ALL", label: t("filter_all", "All") },
-                      ...(modCategories.map((c: any) => ({
-                        id: c.id,
-                        label: t(c.lexicon_key || "", c.label || c.id),
-                      }))),
-                    ]}
-                  />
+              icon: t("icon_tune", "tune"),
+              label: t("filters", "Filters"),
+              content: (
+                <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
+                  <div className="flex flex-col gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                      {t("category", "Category")}
+                    </span>
+                    <CustomDropdown
+                      flat={true}
+                      variant="pill"
+                      disableTint={true}
+                      value={activeCategory}
+                      onChange={(val: string[]) => {
+                        setActiveCategory(val[0]);
+                        setActiveSubType("ALL");
+                      }}
+                      options={[
+                        { id: "ALL", label: t("filter_all", "All") },
+                        ...modCategories.map((c: any) => ({
+                          id: c.id,
+                          label: t(c.lexicon_key || "", c.label || c.id),
+                        })),
+                      ]}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                      {t("status", "Status")}
+                    </span>
+                    <CustomDropdown
+                      flat={true}
+                      variant="pill"
+                      disableTint={true}
+                      value={statusFilter}
+                      onChange={(val: string[]) => setStatusFilter(val[0])}
+                      options={[
+                        { id: "ALL", label: t("filter_all", "All") },
+                        { id: "stable", label: t("status_stable", "Stable") },
+                        { id: "under_review", label: t("status_dd_review", "Under Review") },
+                        { id: "pending", label: t("pending", "Pending") },
+                        { id: "unstable", label: t("label_unstable", "Unstable") },
+                        { id: "corrupted", label: t("status_corrupted", "Corrupted") },
+                      ]}
+                    />
+                  </div>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                    {t("status", "Status")}
-                  </span>
-                  <CustomDropdown
-                    flat={true}
-                    variant="pill"
-                    disableTint={true}
-                    value={statusFilter}
-                    onChange={(val: string[]) => setStatusFilter(val[0])}
-                    options={[
-                      { id: "ALL", label: t("filter_all", "All") },
-                      { id: "stable", label: t("status_stable", "Stable") },
-                      { id: "under_review", label: t("status_dd_review", "Under Review") },
-                      { id: "pending", label: t("pending", "Pending") },
-                      { id: "unstable", label: t("label_unstable", "Unstable") },
-                      { id: "corrupted", label: t("status_corrupted", "Corrupted") },
-                    ]}
-                  />
-                </div>
-              </div>
-            ),
-          }
+              ),
+            }
           : undefined
       }
     >
-      {isLoading && (hubTab === "sandbox" || hubTab === "metadata") ? (
-        <EmptyState
-          icon={t("icon_sync", "sync")}
-          title={t("scanning", "Scanning...")}
-        />
+      {isLoading && (hubTab === "artifacts" || hubTab === "registry") ? (
+        <EmptyState icon={t("icon_sync", "sync")} title={t("scanning", "Scanning...")} />
       ) : hubTab === "overview" ? (
         renderLanding()
-      ) : hubTab === "sandbox" ? (
-        <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {Boolean(searchTerm.trim()) && filteredSandboxMods.length === 0 ? (
-            <EmptyState
-              icon={t("icon_folder_off", "folder_off")}
-              title={t("empty", "Empty")}
-              className="col-span-full py-16"
-            />
-          ) : (
-            <div className="sa-card-grid">
-              {!searchTerm.trim() && renderCreateNewModLeadCard()}
-              {filteredSandboxMods.map((mod) => renderSandboxCard(mod, "creation"))}
-            </div>
-          )}
-        </div>
-      ) : hubTab === "metadata" ? (
-        <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {(!vaultPath || Boolean(searchTerm.trim())) && filteredSandboxMods.length === 0 ? (
-            <EmptyState
-              icon={t("icon_folder_off", "folder_off")}
-              title={t("empty", "Empty")}
-              className="col-span-full py-16"
-            />
-          ) : (
-            <div className="sa-card-grid">
-              {vaultPath && !searchTerm.trim() && renderImportSandboxLeadCard()}
-              {filteredSandboxMods.map((mod) => renderSandboxCard(mod, "metadata"))}
-            </div>
-          )}
-        </div>
-      ) : hubTab === "flagged" ? (
-        totalFlaggedIssuesCount === 0 ? (
-          <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <EmptyState
-              icon={t("icon_deployed_code", "deployed_code")}
-              title={t("registry_no_mods", "No {Mods} Found")}
-              className="py-12"
-            />
-          </div>
-        ) : (
-          <div className="sa-card-grid pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            {filteredComplianceFlags.map((flagItem) => (
-              <MasonComplianceFlagCard
-                key={`comp_${flagItem.mod_id}`}
-                item={flagItem}
-                onSelect={setSelectedComplianceFlag}
-              />
-            ))}
-            {filteredModDmcaNotices.map((notice) => (
-              <MasonDmcaClaimCard
-                key={`dmca_${notice.id}`}
-                notice={notice}
-                onSelect={setSelectedDmcaNotice}
-              />
-            ))}
-            {flaggedMods.slice(0, 80).map((mod: any) => (
-              <ArtifactCard
-                key={mod.id}
-                mod={mod}
-                activeModId={activeMod?.id}
-                onClick={() => openCloudMod(mod)}
-              />
-            ))}
-          </div>
-        )
+      ) : hubTab === "artifacts" ? (
+        renderArtifactsTab()
+      ) : hubTab === "registry" ? (
+        renderRegistryTab()
       ) : (
-        renderNexusUploadsView(filteredNexusMods)
+        renderIssuesTab()
       )}
 
       {isEditorOpen && activeMod && (
@@ -1977,40 +3839,83 @@ export function MasonSandbox({
           noScroll
           noPadding
           headerActions={
-            <PanelHeaderGroup>
-              {editorMode === "sandbox" && (
+            <>
+              <PanelHeaderGroup>
                 <PanelHeaderButton
-                  icon={t("icon_architecture", "architecture")}
-                  variant="accent"
-                  onClick={() => {
-                    setTopStackedDrawer("creation");
-                    setIsCreationStudioOpen(true);
-                  }}
-                  tooltip={t(
-                    "metadata_open_creation_studio_overlay",
-                    "Open {Mod} Creation Studio On Top"
-                  )}
+                  icon={t("icon_rocket_launch", "rocket_launch")}
+                  onClick={() => openGuidedWizardForMod(activeMod, false)}
+                  disabled={isCommitting}
+                  tooltip={t("guided_rel_open_btn", "Guided Release & Multi-Host Push")}
                 />
-              )}
-              <PanelHeaderButton
-                icon={t("icon_menu_book", "menu_book")}
-                onClick={() => setIsStaticGuideOpen(true)}
-                tooltip={t("studio_static_guide_btn", "Static Polling Guide")}
-              />
-              <PanelHeaderButton
-                icon={t("icon_rocket_launch", "rocket_launch")}
-                onClick={() => setIsGuidedWizardOpen(true)}
-                disabled={isCommitting}
-                tooltip={t("guided_rel_open_btn", "Guided Release & Multi-Host Push")}
-              />
-              <PanelHeaderButton
-                icon={t("icon_move_to_inbox", "move_to_inbox")}
-                onClick={handleExportRelease}
-                disabled={isCommitting}
-                tooltip={t("btn_export_release", "Export Release")}
-              />
-              {editorMode === "sandbox" && (
-                <>
+                {editorMode === "sandbox" && isVerifiedMason && (
+                  <PanelHeaderButton
+                    icon={
+                      isSandboxPublishLocked
+                        ? t("icon_lock", "lock")
+                        : t("icon_sync", "sync")
+                    }
+                    onClick={handleSyncToNetwork}
+                    disabled={isCommitting || isSandboxPublishLocked}
+                    tooltip={
+                      isSandboxPublishLocked
+                        ? t("lab_tooltip_publish_locked", "Publish Locked (Lab Test Required)")
+                        : isCommitting
+                          ? t("btn_syncing", "Syncing...")
+                          : t("sandbox_btn_sync", "Sync to Network")
+                    }
+                    variant="accent"
+                  />
+                )}
+                {editorMode === "registry" && (
+                  <PanelHeaderButton
+                    icon={t("icon_save", "save")}
+                    tooltip={t("save_meta", "Save Changes")}
+                    onClick={handleSaveCloudModChanges}
+                    disabled={isCommitting}
+                    variant="accent"
+                  />
+                )}
+              </PanelHeaderGroup>
+
+              <PanelHeaderGroup overflow>
+                {editorMode === "sandbox" && (
+                  <PanelHeaderButton
+                    icon={t("icon_link", "link")}
+                    onClick={() => setRelinkTriggerCount((c) => c + 1)}
+                    tooltip={t("studio_btn_relink_existing", "Link / Switch Existing {Mod}")}
+                  />
+                )}
+                {editorMode === "sandbox" && (
+                  <PanelHeaderButton
+                    icon={t("icon_architecture", "architecture")}
+                    onClick={() => {
+                      setTopStackedDrawer("creation");
+                      setIsCreationStudioOpen(true);
+                    }}
+                    tooltip={t(
+                      "metadata_open_creation_studio_overlay",
+                      "Open {Mod} Creation Studio On Top"
+                    )}
+                  />
+                )}
+                <PanelHeaderButton
+                  icon={t("icon_cloud_sync", "cloud_sync")}
+                  onClick={() => openGuidedWizardForMod(activeMod, true)}
+                  disabled={isCommitting}
+                  tooltip={t("mason_anchor_meta_edge_title", "Metadata-Only Edge Push")}
+                />
+                <PanelHeaderButton
+                  icon={t("icon_move_to_inbox", "move_to_inbox")}
+                  onClick={handleExportRelease}
+                  disabled={isCommitting}
+                  tooltip={t("btn_export_release", "Export Release")}
+                />
+                <PanelHeaderButton
+                  icon={t("icon_menu_book", "menu_book")}
+                  onClick={() => setIsStaticGuideOpen(true)}
+                  tooltip={t("studio_static_guide_btn", "Static Polling Guide")}
+                />
+                {editorMode === "sandbox" && (
                   <PanelHeaderButton
                     icon={t("icon_delete", "delete")}
                     onClick={handlePurge}
@@ -2018,49 +3923,9 @@ export function MasonSandbox({
                     tooltip={confirmPurge ? t("ui_confirm_delete", "Confirm") : t("purge", "Purge")}
                     variant="danger"
                   />
-                  {isVerifiedMason && (
-                    <PanelHeaderButton
-                      icon={
-                        ((Number(activeMod?.compliance_tier || 0) === 0 &&
-                          Boolean(activeMod?.hash && !existingHashes.has(activeMod.hash))) ||
-                          requireMasonLabTest) &&
-                          !isActiveModLabVerified
-                          ? t("icon_lock", "lock")
-                          : t("icon_sync", "sync")
-                      }
-                      onClick={handleSyncToNetwork}
-                      disabled={
-                        isCommitting ||
-                        (((Number(activeMod?.compliance_tier || 0) === 0 &&
-                          Boolean(activeMod?.hash && !existingHashes.has(activeMod.hash))) ||
-                          requireMasonLabTest) &&
-                          !isActiveModLabVerified)
-                      }
-                      tooltip={
-                        ((Number(activeMod?.compliance_tier || 0) === 0 &&
-                          Boolean(activeMod?.hash && !existingHashes.has(activeMod.hash))) ||
-                          requireMasonLabTest) &&
-                          !isActiveModLabVerified
-                          ? t("lab_tooltip_publish_locked", "Publish Locked (Lab Test Required)")
-                          : isCommitting
-                            ? t("btn_syncing", "Syncing...")
-                            : t("sandbox_btn_sync", "Sync to Network")
-                      }
-                      variant="accent"
-                    />
-                  )}
-                </>
-              )}
-              {editorMode === "registry" && (
-                <PanelHeaderButton
-                  icon={t("icon_save", "save")}
-                  tooltip={t("save_meta", "Save Changes")}
-                  onClick={handleSaveCloudModChanges}
-                  disabled={isCommitting}
-                  variant="accent"
-                />
-              )}
-            </PanelHeaderGroup>
+                )}
+              </PanelHeaderGroup>
+            </>
           }
         >
           <ArtifactWorkspace
@@ -2083,9 +3948,10 @@ export function MasonSandbox({
               fetchExistingMods();
             }}
             onExportRelease={handleExportRelease}
-            onOpenGuidedRelease={() => setIsGuidedWizardOpen(true)}
+            onOpenGuidedRelease={() => openGuidedWizardForMod(activeMod, false)}
             onSyncToNetwork={editorMode === "sandbox" ? handleSyncToNetwork : undefined}
             onSaveCloudChanges={editorMode === "registry" ? handleSaveCloudModChanges : undefined}
+            relinkTriggerCount={relinkTriggerCount}
             isCommitting={isCommitting}
             isAlreadySynced={Boolean(activeMod.hash && existingHashes.has(activeMod.hash))}
           >
@@ -2358,13 +4224,17 @@ export function MasonSandbox({
 
       <GuidedReleaseWizardSidePanel
         isOpen={isGuidedWizardOpen}
-        onClose={() => setIsGuidedWizardOpen(false)}
+        onClose={() => {
+          setIsGuidedWizardOpen(false);
+          setGuidedWizardMetadataOnly(false);
+        }}
         mod={activeMod}
         onUpdateMod={setActiveMod}
         masonId={masonId}
         masonName={masonName}
         isVerifiedMason={isVerifiedMason}
         vaultPath={vaultPath}
+        initialMetadataOnlyMode={guidedWizardMetadataOnly}
         onReleaseCompleted={() => fetchExistingMods()}
       />
 
@@ -2375,7 +4245,7 @@ export function MasonSandbox({
         masonName={masonName}
         onProjectCreated={async (created) => {
           const latest = await fetchSandboxMods();
-          setHubTab("sandbox");
+          setHubTab("artifacts");
           const match = latest.find(
             (m) =>
               m.name === created.project_folder ||
@@ -2398,7 +4268,7 @@ export function MasonSandbox({
         initialProjectName={suggestedCloneProjectName}
         onCloneCompleted={async (res) => {
           const latest = await fetchSandboxMods();
-          setHubTab("sandbox");
+          setHubTab("artifacts");
           const match = latest.find(
             (m) =>
               m.name === res.project_folder ||
@@ -2456,6 +4326,102 @@ export function MasonSandbox({
         isOpen={Boolean(selectedDmcaNotice)}
         onClose={() => setSelectedDmcaNotice(null)}
         onCounterSubmitted={() => fetchExistingMods()}
+      />
+
+      {/* SEARCHABLE VIEW ALL LANE DRAWER */}
+      <SidePanel
+        isOpen={Boolean(laneDrawer?.open)}
+        onClose={() => setLaneDrawer(null)}
+        title={laneDrawer?.title || t("view_all", "View All")}
+        subtitle={laneDrawer?.subtitle}
+        icon={t("icon_inventory_2", "inventory_2")}
+        widthClass="w-[92vw] md:w-[880px]"
+        backdropZ="z-[48000]"
+        panelZ="z-[48001]"
+      >
+        <div className="flex flex-col gap-5 pb-8">
+          <ActionPill
+            searchQuery={laneDrawerSearch}
+            setSearchQuery={setLaneDrawerSearch}
+            searchPlaceholder={t("nav_search", "Search...")}
+          />
+          {(() => {
+            const cards = renderLaneViewAllDrawerCards();
+            return cards.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">{cards}</div>
+            ) : (
+              <EmptyState
+                icon={t("icon_search_off", "search_off")}
+                title={t("no_matches", "No matches found")}
+                className="py-12"
+              />
+            );
+          })()}
+        </div>
+      </SidePanel>
+
+      {/* TELEMETRY CATALOG & LAB REPLICATION DRAWERS */}
+      <MasonCatalogListSidePanel
+        isOpen={telemetryDrawer.open}
+        onClose={() => setTelemetryDrawer((prev) => ({ ...prev, open: false }))}
+        title={telemetryDrawer.title}
+        subtitle={telemetryDrawer.subtitle}
+        items={telemetryDrawer.items}
+        initialFilter={telemetryDrawer.initialFilter}
+        onSelectItem={handleOpenUnifiedItem}
+      />
+
+      <MasonTelemetryInspectorSidePanel
+        item={activeLabItem}
+        rigCapsule={activeRigMatch}
+        onClose={() => setActiveLabItem(null)}
+        onSaveTroubleshooting={handleSaveTroubleshooting}
+        onTogglePinRig={handleTogglePinRig}
+      />
+
+      {selectedTicket && (
+        <TicketDossierSidePanel
+          isOpen={Boolean(selectedTicket)}
+          onClose={() => setSelectedTicket(null)}
+          ticket={selectedTicket}
+          isReadOnly={false}
+          canReply={true}
+          availableActions={["RESOLVED", "REJECTED", "ESCALATED", "PENDING"]}
+          onTakeAction={handleTakeTicketAction}
+          onEditMetadata={onEditMetadata}
+          onReplyAdded={(newMetadata) => {
+            setSelectedTicket({ ...selectedTicket, metadata: newMetadata });
+          }}
+        />
+      )}
+
+      {selectedTicket?.metadata?.repro_envelope && (
+        <div className="fixed bottom-6 right-6 z-[40200]">
+          <ActionButton
+            variant="accent"
+            icon={t("icon_science", "science")}
+            label={t("mason_btn_replicate_in_lab", "Replicate in {Lab} Sandbox")}
+            onClick={() => {
+              const tk = selectedTicket;
+              setSelectedTicket(null);
+              dispatchStageMasonReproInLab({
+                modId: tk.metadata?.target_mod_id,
+                modName: tk.target_mod_name,
+                dnaHash: tk.metadata?.repro_envelope?.target_mod?.dna_hash,
+                reproEnvelope: tk.metadata?.repro_envelope,
+              });
+            }}
+          />
+        </div>
+      )}
+
+      <MasonSsdVaultAndPurgeSidePanel
+        isOpen={isSsdVaultModalOpen}
+        onClose={() => setIsSsdVaultModalOpen(false)}
+        stats={rigStats}
+        onSaveRulesAndPurge={handleSaveRulesAndPurge}
+        onSyncAllToRig={handleSyncAllToRig}
+        onSlimSpokeBloat={handleSlimSpokeBloat}
       />
     </ElevatedHubLayout>
   );

@@ -36,6 +36,12 @@ import {
 import { runSpokeDatabaseHealthProbe } from './spokeHealthAndOnboardingActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import { runStatutoryAndRetentionWatchdog } from './statutoryHelpers.ts'
+import {
+  derivePairwiseSpokeDefaultUsername,
+  derivePairwiseSpokeUserId,
+  ensurePairwiseSpokeProfileMigrated,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
 
 export async function handleKeeperHubActions(ctx: {
   action: string;
@@ -397,17 +403,24 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
-    // Special Hub-wide action: propagate a user's Hub username / global ban to all active Spokes
+    // Special Hub-wide action: propagate a user's global Hub ban to all active Spokes (NEVER propagates Hub usernames)
     if (action === 'sync_hub_ban_to_spokes') {
-      if (hubRole !== 'keeper' && payload?.target_user_id !== v_user_id) {
-        throw new Error('Forbidden: Only Keepers can propagate global profile updates')
+      const cleanHubRole = String(hubRole || '').trim().toLowerCase()
+      const isHubStaff = ['keeper', 'admin', 'core_dev'].includes(cleanHubRole)
+      const targetUserId = String(payload?.target_user_id || v_user_id).trim()
+      if (!isHubStaff && targetUserId !== v_user_id) {
+        throw new Error('Forbidden: Only Keepers can propagate global ban updates')
       }
-      const targetUserId = payload?.target_user_id || v_user_id
       const { data: targetHubProfile } = await supabaseAdmin
         .from('profiles')
-        .select('id, username, is_banned, blacklist_reason')
+        .select('id, is_banned, blacklist_reason')
         .eq('id', targetUserId)
         .maybeSingle()
+
+      // Non-staff self-invocation is permitted strictly for local malware/evasion self-lockdown
+      if (!isHubStaff && !targetHubProfile?.is_banned) {
+        throw new Error('Forbidden: Only Keepers or verified self-lockdown events can propagate global bans')
+      }
 
       if (targetHubProfile) {
         const { data: allGames } = await supabaseAdmin
@@ -434,14 +447,14 @@ export async function handleKeeperHubActions(ctx: {
               supabaseUrl: String(g.supabase_url || ''),
             })
             const spokeClient = createSpokeClient(g.supabase_url, g.supabase_anon_key || '', plainCred)
+            const targetSpokeUserId = await derivePairwiseSpokeUserId(String(g.id), String(targetUserId))
             await spokeClient
               .from('profiles')
               .update({
-                username: targetHubProfile.username,
                 is_banned: targetHubProfile.is_banned ?? false,
                 blacklist_reason: targetHubProfile.blacklist_reason ?? null
               })
-              .eq('id', targetUserId)
+              .eq('id', targetSpokeUserId)
           } catch (e) {
             console.error('Failed to sync ban to spoke:', g.supabase_url, e)
           }
@@ -508,7 +521,7 @@ export async function handleKeeperHubActions(ctx: {
       const missingTables: string[] = []
 
       for (const tbl of requiredTables) {
-        const { error: tblErr } = await testDb.from(tbl).select('*', { count: 'exact', head: true }).limit(1)
+        const { error: tblErr } = await testDb.from(tbl).select('id', { count: 'exact', head: true }).limit(1)
         if (tblErr && (tblErr.code === '42P01' || tblErr.message?.includes('does not exist') || tblErr.message?.includes('schema cache'))) {
           missingTables.push(tbl)
         }
@@ -553,15 +566,37 @@ export async function handleKeeperHubActions(ctx: {
           }
         }
         if (founderHub) {
+          const founderSpokeId = resolvedGameUuid
+            ? await derivePairwiseSpokeUserId(resolvedGameUuid, String(founderHub.id))
+            : String(founderHub.id)
+          if (resolvedGameUuid && founderSpokeId !== String(founderHub.id)) {
+            await ensurePairwiseSpokeProfileMigrated({
+              gameDb: testDb,
+              hubUserId: String(founderHub.id),
+              spokeUserId: founderSpokeId,
+            })
+          }
+          const { data: existingSpokeFounder } = await testDb
+            .from('profiles')
+            .select('id, username')
+            .eq('id', founderSpokeId)
+            .maybeSingle()
+          const defaultPseudonym = derivePairwiseSpokeDefaultUsername(founderSpokeId)
+          const existingSpokeHandle = String(existingSpokeFounder?.username || '').trim()
+          const safeSpokeFounderUsername =
+            existingSpokeHandle &&
+            existingSpokeHandle.toLowerCase() !== String(founderHub.username || '').trim().toLowerCase()
+              ? existingSpokeHandle
+              : defaultPseudonym
           const { error: wfErr } = await testDb.from('profiles').upsert({
-            id: founderHub.id,
-            username: founderHub.username || ('Wayfinder_' + founderHub.id.substring(0, 6)),
+            id: founderSpokeId,
+            username: safeSpokeFounderUsername,
             role: 'wayfinder',
             is_banned: founderHub.is_banned ?? false,
             blacklist_reason: founderHub.blacklist_reason ?? null
           }, { onConflict: 'id' })
           if (!wfErr) {
-            wayfinderProvisioned = founderHub.username || founderHub.id
+            wayfinderProvisioned = safeSpokeFounderUsername
             if (resolvedGameUuid) {
               await syncSpokeOnboardingStaffMembership(supabaseAdmin, resolvedGameUuid, founderHub.id, 'wayfinder')
             }
@@ -698,11 +733,13 @@ export async function handleKeeperHubActions(ctx: {
         }
       } catch {}
 
+      const keeperSpokeActorId = await derivePairwiseSpokeUserId(targetId, v_user_id).catch(() => null)
       await writeDualAuditLog({
         supabaseAdmin,
         gameDb: spokeStageDb,
         gameName: existingRow.name || existingRow.schema_id || 'Keepers Core',
-        actorId: v_user_id,
+        hubActorId: v_user_id,
+        spokeActorId: keeperSpokeActorId,
         action: `Keeper Updated Spoke Stage (${requestedStage})`,
         hubTable: 'sanctuary_games',
         spokeTable: 'spoke_node_status',
@@ -862,11 +899,18 @@ export async function handlePreClientSpokeAdminActions(ctx: {
 
     if (action === 'get_spoke_credential_status' && !gameServiceKey) {
       let isSpokeWayfinder = false
-      if (hubRole !== 'keeper' && game.supabase_url && game.supabase_anon_key) {
+      if (hubRole !== 'keeper' && game.supabase_url && game.supabase_anon_key && game.id) {
         try {
           const anonSpoke = createClient(game.supabase_url, game.supabase_anon_key, SERVER_AUTH_OPTS)
-          const { data: spProf } = await anonSpoke.from('profiles').select('role, is_banned').eq('id', v_user_id).maybeSingle()
-          isSpokeWayfinder = !spProf?.is_banned && String(spProf?.role || '').toLowerCase() === 'wayfinder'
+          const spokeUid = await derivePairwiseSpokeUserId(String(game.id), v_user_id)
+          const { data: spProfs } = await selectSpokeProfilesViaGateway(anonSpoke, {
+            ids: [spokeUid],
+            select: 'id, role, is_banned',
+            limit: 1,
+          })
+          isSpokeWayfinder = (spProfs || []).some(
+            (spProf: any) => !spProf?.is_banned && String(spProf?.role || '').toLowerCase() === 'wayfinder'
+          )
         } catch {}
       }
       if (hubRole !== 'keeper' && !isSpokeWayfinder) {
@@ -893,7 +937,7 @@ export async function handlePreClientSpokeAdminActions(ctx: {
             action: 'Keeper Severed Spoke Uplink (Cut the Cord)',
             target_table: 'spoke_node_status',
             target_name: game.name || game.schema_id,
-            actor_id: v_user_id,
+            actor_id: null,
             reason: severReason,
             changes: {
               uplink_status: { from: 'connected', to: 'severed' },

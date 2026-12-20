@@ -1,6 +1,10 @@
 import { supabaseAuth, getBrandConfig } from '../../supabase';
 import { isDesktop } from '../../utils/envUtils';
-import { scrubLogUserData } from '../../utils/logScrubber';
+import {
+  scrubLogUserData,
+  formatZeroPiiUtcHourTimestamp,
+  quantizeZeroPiiViewportClass,
+} from '../../utils/logScrubber';
 import packageJson from '../../../package.json';
 import { isClientOnDevBuildStream } from '../../utils/supporterManager';
 import {
@@ -225,7 +229,7 @@ export function useWebLandingSubmissionFlows({
         feedbackStream === 'Core Bug Report'
           ? feedbackAutoLogs.trim() || feedbackDiagnostics.trim()
           : feedbackDiagnostics.trim()
-            ? `--- TELEMETRY: ${appTitle} Logs (OS) ---\nPlatform Summary: ${feedbackDiagnostics.trim()}\nPlatform Stream: ${feedbackPlatform} (${feedbackStream})\nCaptured At: ${new Date().toLocaleString()}`
+            ? `--- TELEMETRY: ${appTitle} Logs (OS) ---\nPlatform Summary: ${feedbackDiagnostics.trim()}\nDisplay Class: ${quantizeZeroPiiViewportClass()}\nPlatform Stream: ${feedbackPlatform} (${feedbackStream})\nCaptured At: ${formatZeroPiiUtcHourTimestamp()}`
             : '';
       const combinedLogs = rawCombinedLogs ? scrubLogUserData(rawCombinedLogs) : '';
 

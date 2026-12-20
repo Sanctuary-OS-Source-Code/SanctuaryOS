@@ -677,6 +677,410 @@ const NEXUS_CATALOG_MUTATION_TABLES = new Set([
     'nexus_assets',
 ]);
 
+const SPOKE_PROFILE_ID_MAP_KEY = 'sanctuary_pairwise_spoke_uids_v1';
+const UUID_V_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const pairwiseSpokeProfileCache = new Map<string, string>();
+let pairwiseCacheHydrated = false;
+
+function hydratePairwiseSpokeProfileCache(): void {
+    if (pairwiseCacheHydrated || typeof localStorage === 'undefined') return;
+    pairwiseCacheHydrated = true;
+    try {
+        const raw = localStorage.getItem(SPOKE_PROFILE_ID_MAP_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+            for (const [k, v] of Object.entries(parsed)) {
+                if (typeof v === 'string' && UUID_V_REGEX.test(v.trim())) {
+                    pairwiseSpokeProfileCache.set(String(k).toLowerCase(), v.trim().toLowerCase());
+                }
+            }
+        }
+    } catch {
+        // Ignore storage read errors
+    }
+}
+
+function persistPairwiseSpokeProfileCache(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const out: Record<string, string> = {};
+        let count = 0;
+        for (const [k, v] of pairwiseSpokeProfileCache.entries()) {
+            out[k] = v;
+            count += 1;
+            if (count >= 256) break;
+        }
+        localStorage.setItem(SPOKE_PROFILE_ID_MAP_KEY, JSON.stringify(out));
+    } catch {
+        // Ignore quota errors
+    }
+}
+
+export function recordCachedSpokeProfileId(
+    hubUserId: string,
+    workspaceKey: string,
+    spokeProfileId: string,
+    wsObj?: any
+): void {
+    const cleanHub = String(hubUserId || '').trim().toLowerCase();
+    const cleanSpokePid = String(spokeProfileId || '').trim().toLowerCase();
+    if (!UUID_V_REGEX.test(cleanHub) || !UUID_V_REGEX.test(cleanSpokePid)) return;
+    hydratePairwiseSpokeProfileCache();
+
+    const candidateWsKeys = new Set<string>();
+    const addKey = (raw: unknown) => {
+        const norm = String(raw || '').trim().toLowerCase();
+        if (norm && !PLACEHOLDER_WORKSPACE_IDS.has(norm)) {
+            candidateWsKeys.add(norm);
+        }
+    };
+    addKey(workspaceKey);
+    if (wsObj && typeof wsObj === 'object') {
+        addKey(wsObj.id);
+        addKey(wsObj.game_id);
+        addKey(wsObj.schema_id);
+        if (wsObj.supabase_url) {
+            addKey(String(wsObj.supabase_url).trim().replace(/\/+$/, ''));
+        }
+    }
+    if (candidateWsKeys.size === 0) return;
+
+    let mutated = false;
+    for (const wk of candidateWsKeys) {
+        const mapKey = `${cleanHub}::${wk}`;
+        if (pairwiseSpokeProfileCache.get(mapKey) !== cleanSpokePid) {
+            pairwiseSpokeProfileCache.set(mapKey, cleanSpokePid);
+            mutated = true;
+        }
+    }
+    if (mutated) {
+        persistPairwiseSpokeProfileCache();
+    }
+}
+
+export function getCachedSpokeProfileId(
+    hubUserId?: string | null,
+    workspaceKey?: string | null
+): string | null {
+    if (isStandaloneFork || isActiveWorkspaceExternalStandalone()) {
+        return hubUserId ? String(hubUserId).trim().toLowerCase() : null;
+    }
+    const state = useStore.getState();
+    const cleanHub = String(hubUserId || state.session?.user?.id || '').trim().toLowerCase();
+    if (!UUID_V_REGEX.test(cleanHub)) return null;
+    hydratePairwiseSpokeProfileCache();
+
+    const activeWsId = String(workspaceKey || state.activeWorkspaceId || '').trim();
+    const activeWs = findWorkspaceByIdentifier(state.workspaces || [], activeWsId);
+    const keysToTry = [
+        activeWsId,
+        activeWs?.id,
+        activeWs?.game_id,
+        activeWs?.schema_id,
+        activeWs?.supabase_url ? String(activeWs.supabase_url).trim().replace(/\/+$/, '') : '',
+    ]
+        .map((x) => String(x || '').trim().toLowerCase())
+        .filter((x) => Boolean(x) && !PLACEHOLDER_WORKSPACE_IDS.has(x));
+
+    for (const wk of keysToTry) {
+        const hit = pairwiseSpokeProfileCache.get(`${cleanHub}::${wk}`);
+        if (hit) return hit;
+    }
+    return null;
+}
+
+const SPOKE_HANDLE_MAP_KEY = 'sanctuary_pairwise_spoke_handles_v1';
+const pairwiseSpokeHandleCache = new Map<string, string>();
+let pairwiseHandleCacheHydrated = false;
+
+function hydratePairwiseSpokeHandleCache(): void {
+    if (pairwiseHandleCacheHydrated || typeof localStorage === 'undefined') return;
+    pairwiseHandleCacheHydrated = true;
+    try {
+        const raw = localStorage.getItem(SPOKE_HANDLE_MAP_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+            for (const [k, v] of Object.entries(parsed)) {
+                if (typeof v === 'string' && v.trim()) {
+                    pairwiseSpokeHandleCache.set(String(k).toLowerCase(), v.trim());
+                }
+            }
+        }
+    } catch {}
+}
+
+function persistPairwiseSpokeHandleCache(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const out: Record<string, string> = {};
+        let count = 0;
+        for (const [k, v] of pairwiseSpokeHandleCache.entries()) {
+            out[k] = v;
+            count += 1;
+            if (count >= 256) break;
+        }
+        localStorage.setItem(SPOKE_HANDLE_MAP_KEY, JSON.stringify(out));
+    } catch {}
+}
+
+export function recordCachedSpokeUsername(
+    hubUserId: string,
+    workspaceKey: string,
+    spokeUsername: string,
+    wsObj?: any
+): void {
+    const cleanHub = String(hubUserId || '').trim().toLowerCase();
+    const cleanHandle = String(spokeUsername || '').trim();
+    if (!UUID_V_REGEX.test(cleanHub) || !cleanHandle) return;
+    hydratePairwiseSpokeHandleCache();
+
+    const candidateWsKeys = new Set<string>();
+    const addKey = (raw: unknown) => {
+        const norm = String(raw || '').trim().toLowerCase();
+        if (norm && !PLACEHOLDER_WORKSPACE_IDS.has(norm)) {
+            candidateWsKeys.add(norm);
+        }
+    };
+    addKey(workspaceKey);
+    if (wsObj && typeof wsObj === 'object') {
+        addKey(wsObj.id);
+        addKey(wsObj.game_id);
+        addKey(wsObj.schema_id);
+        if (wsObj.supabase_url) {
+            addKey(String(wsObj.supabase_url).trim().replace(/\/+$/, ''));
+        }
+    }
+    if (candidateWsKeys.size === 0) return;
+
+    let mutated = false;
+    for (const wk of candidateWsKeys) {
+        const mapKey = `${cleanHub}::${wk}`;
+        if (pairwiseSpokeHandleCache.get(mapKey) !== cleanHandle) {
+            pairwiseSpokeHandleCache.set(mapKey, cleanHandle);
+            mutated = true;
+        }
+    }
+    if (mutated) persistPairwiseSpokeHandleCache();
+}
+
+export function getCachedSpokeUsername(
+    hubUserId?: string | null,
+    workspaceKey?: string | null
+): string | null {
+    const state = useStore.getState();
+    const cleanHub = String(hubUserId || state.session?.user?.id || '').trim().toLowerCase();
+    if (!UUID_V_REGEX.test(cleanHub)) return null;
+    hydratePairwiseSpokeHandleCache();
+
+    const activeWsId = String(workspaceKey || state.activeWorkspaceId || '').trim();
+    const activeWs = findWorkspaceByIdentifier(state.workspaces || [], activeWsId);
+    const keysToTry = [
+        activeWsId,
+        activeWs?.id,
+        activeWs?.game_id,
+        activeWs?.schema_id,
+        activeWs?.supabase_url ? String(activeWs.supabase_url).trim().replace(/\/+$/, '') : '',
+    ]
+        .map((x) => String(x || '').trim().toLowerCase())
+        .filter((x) => Boolean(x) && !PLACEHOLDER_WORKSPACE_IDS.has(x));
+
+    for (const wk of keysToTry) {
+        const hit = pairwiseSpokeHandleCache.get(`${cleanHub}::${wk}`);
+        if (hit) return hit;
+    }
+    return null;
+}
+
+/**
+ * Returns a Spoke-scoped display handle (cached Spoke Mason/profile handle or pseudonymous `Citizen_<8hex>`),
+ * NEVER leaking the Citizen's Hub `session.user.user_metadata.username` or `session.user.email` onto federated Spokes.
+ */
+export function resolveActiveSpokeDisplayHandle(fallback = 'Citizen'): string {
+    const state = useStore.getState();
+    const hubUid = String(state.session?.user?.id || '').trim();
+    if (isStandaloneOrExternalActive()) {
+        const localCached = hubUid ? getCachedSpokeUsername(hubUid) : null;
+        if (localCached) return localCached;
+        const localMetaName = String(state.session?.user?.user_metadata?.username || '').trim();
+        return localMetaName || fallback;
+    }
+    if (hubUid) {
+        const cachedHandle = getCachedSpokeUsername(hubUid);
+        if (cachedHandle) return cachedHandle;
+        const cachedSpokePid = getCachedSpokeProfileId(hubUid);
+        if (cachedSpokePid) {
+            const hex = cachedSpokePid.replace(/[^a-f0-9]/gi, '').toLowerCase();
+            if (hex.length >= 8) {
+                return `Citizen_${hex.slice(0, 8)}`;
+            }
+        }
+    }
+    return fallback;
+}
+
+export async function fetchActiveSpokeDisplayHandle(fallback = 'Citizen'): Promise<string> {
+    const state = useStore.getState();
+    const hubUid = String(state.session?.user?.id || '').trim();
+    const activeWsId = String(state.activeWorkspaceId || '').trim();
+    if (!hubUid || !hasActiveGameDatabase()) {
+        return resolveActiveSpokeDisplayHandle(fallback);
+    }
+    const existingCached = getCachedSpokeUsername(hubUid, activeWsId);
+    if (existingCached) return existingCached;
+
+    try {
+        const { data: mRow } = await supabase
+            .from('masons')
+            .select('name')
+            .eq('profile_id', hubUid)
+            .maybeSingle();
+        if (mRow?.name && String(mRow.name).trim()) {
+            const cleanMason = String(mRow.name).trim();
+            recordCachedSpokeUsername(hubUid, activeWsId, cleanMason);
+            return cleanMason;
+        }
+    } catch {}
+
+    try {
+        const { data: pRow } = await supabase
+            .from('profiles')
+            .select('id, username')
+            .eq('id', hubUid)
+            .maybeSingle();
+        if (pRow?.username && String(pRow.username).trim()) {
+            const cleanProf = String(pRow.username).trim();
+            if (pRow.id) {
+                recordCachedSpokeProfileId(hubUid, activeWsId, String(pRow.id));
+            }
+            recordCachedSpokeUsername(hubUid, activeWsId, cleanProf);
+            return cleanProf;
+        }
+    } catch {}
+
+    return resolveActiveSpokeDisplayHandle(fallback);
+}
+
+export async function deriveDomainSaltedSpokeHwid(
+    hwidHash: string,
+    workspaceIdOverride?: string | null
+): Promise<string> {
+    const cleanHash = String(hwidHash || '').trim().toLowerCase();
+    const state = useStore.getState();
+    const rawWsId = String(
+        workspaceIdOverride ||
+        state.activeWorkspaceId ||
+        (typeof localStorage !== 'undefined' ? localStorage.getItem('sanctuary_active_workspace') : '') ||
+        'default'
+    ).trim();
+    const matchedWs = findWorkspaceByIdentifier(state.workspaces || [], rawWsId);
+    const canonicalWsId = String(matchedWs?.id || matchedWs?.schema_id || rawWsId || 'default').trim().toLowerCase();
+    const payload = new TextEncoder().encode(`sanctuary-spoke-hwid-v2:${canonicalWsId}:${cleanHash}`);
+    const digest = await crypto.subtle.digest('SHA-256', payload);
+    return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+export async function insertSpokeDomainSaltedHardwareBan(
+    hwidHash: string,
+    reason: 'Nuclear Override' | 'Malware Evasion'
+): Promise<void> {
+    const cleanHash = String(hwidHash || '').trim().toLowerCase();
+    if (!cleanHash || isStandaloneOrExternalActive() || !hasActiveGameDatabase()) return;
+    try {
+        const saltedSpokeHash = await deriveDomainSaltedSpokeHwid(cleanHash);
+        const router = createSpokeGatewayQuery('hardware_bans', 'insert', {
+            values: { hwid_hash: saltedSpokeHash, reason },
+        });
+        await router;
+    } catch {}
+}
+
+const CLIENT_SPOKE_USER_UUID_COLUMNS = new Set([
+    'user_id',
+    'profile_id',
+    'author_id',
+    'actor_id',
+    'applicant_profile_id',
+    'reviewed_by',
+    'resolved_by',
+    'assigned_to',
+    'added_by',
+    'last_updated_by',
+    'banned_by',
+    'created_by',
+    'mason_id',
+    'specialist_ids',
+]);
+
+function isClientSpokeUserColumn(table: string, col: unknown): boolean {
+    const cleanCol = String(col || '').trim().toLowerCase();
+    if (!cleanCol) return false;
+    if (cleanCol === 'id') {
+        return String(table || '').trim().toLowerCase() === 'profiles';
+    }
+    return CLIENT_SPOKE_USER_UUID_COLUMNS.has(cleanCol);
+}
+
+function substituteHubUidWithSpokeUid(val: any, lowerHubUid: string, spokeUid: string): { next: any; touchedHubUid: boolean } {
+    if (typeof val === 'string') {
+        if (val.trim().toLowerCase() === lowerHubUid) {
+            return { next: spokeUid, touchedHubUid: true };
+        }
+        return { next: val, touchedHubUid: false };
+    }
+    if (Array.isArray(val)) {
+        let anyTouched = false;
+        const mapped = val.map((item) => {
+            const sub = substituteHubUidWithSpokeUid(item, lowerHubUid, spokeUid);
+            if (sub.touchedHubUid) anyTouched = true;
+            return sub.next;
+        });
+        return { next: anyTouched ? mapped : val, touchedHubUid: anyTouched };
+    }
+    return { next: val, touchedHubUid: false };
+}
+
+function translateSpokeRowUserColumns(table: string, values: any, hubUid: string, spokeUid: string): any {
+    if (!values || typeof values !== 'object' || !hubUid || !spokeUid || hubUid === spokeUid) {
+        return values;
+    }
+    if (Array.isArray(values)) {
+        return values.map((row) => translateSpokeRowUserColumns(table, row, hubUid, spokeUid));
+    }
+    let mutated = false;
+    const copy: Record<string, any> = { ...values };
+    for (const [k, v] of Object.entries(copy)) {
+        if (isClientSpokeUserColumn(table, k)) {
+            const sub = substituteHubUidWithSpokeUid(v, hubUid, spokeUid);
+            if (sub.touchedHubUid) {
+                copy[k] = sub.next;
+                mutated = true;
+            }
+        }
+    }
+    return mutated ? copy : values;
+}
+
+const STRIPPED_SPOKE_PROFILE_COLS = ['email', 'donation_credit_cents', 'total_months_unlocked', 'dev_build_until'];
+
+function stripClientSpokeProfileDonationCols<T>(rows: T): T {
+    if (!rows) return rows;
+    if (Array.isArray(rows)) {
+        return rows.map((r) => stripClientSpokeProfileDonationCols(r)) as unknown as T;
+    }
+    if (typeof rows === 'object') {
+        const copy: Record<string, any> = { ...(rows as Record<string, any>) };
+        for (const col of STRIPPED_SPOKE_PROFILE_COLS) {
+            if (col in copy) delete copy[col];
+        }
+        return copy as T;
+    }
+    return rows;
+}
+
 let nexusMutationDispatchTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notifyNexusCatalogMutated(table?: string) {
@@ -717,6 +1121,7 @@ async function executeStandaloneDirectRpc(
 
         if (fnName === 'secure_sync_spoke_profile') {
             if (!user) return { data: null, error: null };
+            Promise.resolve(targetClient.rpc('ping_spoke_autonomous_watchdog')).catch(() => { });
             const { data: existingProfile } = await targetClient
                 .from('profiles')
                 .select('*')
@@ -734,11 +1139,11 @@ async function executeStandaloneDirectRpc(
                 return { data: existingProfile, error: null };
             }
 
-            // If no Wayfinder exists yet on this standalone database, promote the first registered user!
+            // Audit #5.1: Only promote first user when zero Wayfinder or Admin accounts exist
             const { count: wfCount } = await targetClient
                 .from('profiles')
                 .select('*', { count: 'exact', head: true })
-                .eq('role', 'wayfinder');
+                .in('role', ['wayfinder', 'admin']);
 
             const initialRole = (wfCount === 0 || wfCount === null) ? 'wayfinder' : 'citizen';
             const username = user.user_metadata?.username || user.email?.split('@')[0] || 'Citizen';
@@ -898,9 +1303,16 @@ async function executeStandaloneDirectRpc(
                     .eq('mason_id', args.p_mason_id);
             }
             const { count } = await targetClient
-                .from('mason_followers')
-                .select('*', { count: 'exact', head: true })
-                .eq('mason_id', args.p_mason_id);
+                .rpc('get_mason_follower_count', { p_mason_id: args.p_mason_id })
+                .then(async (rpcRes: any) => {
+                    if (!rpcRes.error && typeof rpcRes.data === 'number') {
+                        return { count: rpcRes.data };
+                    }
+                    return await targetClient
+                        .from('mason_followers')
+                        .select('mason_id', { count: 'exact', head: true })
+                        .eq('mason_id', args.p_mason_id);
+                });
             if (typeof count === 'number') {
                 await targetClient.from('masons').update({ followers_count: count }).eq('id', args.p_mason_id);
             }
@@ -1013,9 +1425,23 @@ async function executeStandaloneDirectRpc(
             let modId = String(args?.p_mod_id || args?.mod_id || '').trim();
             const dnaHash = String(args?.p_dna_hash || args?.dna_hash || '').trim().toLowerCase();
             const modName = String(args?.p_mod_name || args?.mod_name || '').trim() || 'Unindexed Flagged Artifact';
-            const requestedTier = Math.min(4, Math.max(1, Math.round(Number(args?.p_tier || args?.tier || 1))));
+            const requestedTier = Math.min(8, Math.max(1, Math.round(Number(args?.p_tier || args?.tier || 1))));
             const cleanReason = String(args?.p_reason || args?.reason || '').trim() || `Flagged Tier ${requestedTier} for Compliance Review`;
 
+            // Prefer the v16 SQL SECURITY DEFINER RPC (enforces Audit #4.2 anti-griefing & anonymous audit logging)
+            const rpcAttempt = await targetClient.rpc('flag_mod_for_compliance', {
+                p_mod_id: modId || null,
+                p_dna_hash: dnaHash || null,
+                p_mod_name: modName,
+                p_tier: requestedTier,
+                p_reason: cleanReason,
+            });
+            if (!rpcAttempt.error) {
+                notifyNexusCatalogMutated('mods');
+                return rpcAttempt;
+            }
+
+            const effectiveFallbackTier = Math.min(4, requestedTier);
             if (!modId && dnaHash) {
                 const { data: mv } = await targetClient
                     .from('mod_versions')
@@ -1031,7 +1457,7 @@ async function executeStandaloneDirectRpc(
                     .from('mods')
                     .insert({
                         name: modName,
-                        compliance_tier: requestedTier,
+                        compliance_tier: effectiveFallbackTier,
                         status: 'pending',
                         status_reason: cleanReason,
                     })
@@ -1046,18 +1472,62 @@ async function executeStandaloneDirectRpc(
             }
 
             if (!modId) return { data: null, error: new Error('Missing mod_id or dna_hash') };
-            const { data: existing } = await targetClient
-                .from('mods')
-                .select('id, status, compliance_tier')
-                .eq('id', modId)
-                .maybeSingle();
+            const [{ data: existing }, { data: callerProf }] = await Promise.all([
+                targetClient
+                    .from('mods')
+                    .select('id, name, status, compliance_tier, has_pending_flag')
+                    .eq('id', modId)
+                    .maybeSingle(),
+                user?.id
+                    ? targetClient.from('profiles').select('role').eq('id', user.id).maybeSingle()
+                    : Promise.resolve({ data: null }),
+            ]);
+            const callerRole = String(callerProf?.role || 'citizen').trim().toLowerCase();
+            const isStaffCaller = ['architect', 'senior_architect', 'oversight', 'wayfinder', 'admin', 'core_dev'].includes(callerRole);
             const existingTierNum = Number(existing?.compliance_tier ?? 0);
-            const nextStatus = existingTierNum >= 7 && String(existing?.status || '').toLowerCase() === 'blacklisted'
+            const existingStatusLower = String(existing?.status || '').toLowerCase();
+            const isPublishedCleanTier0 =
+                existingTierNum === 0 &&
+                ['verified', 'stable', 'active', 'published'].includes(existingStatusLower);
+
+            // Audit #4.2: Non-staff Citizen FCL 1–4 flag on published clean Tier-0 mod queues in content_flags without mutating mods
+            if (!isStaffCaller && isPublishedCleanTier0) {
+                let flagRes = await targetClient.from('content_flags').insert({
+                    content_type: 'mod',
+                    content_id: modId,
+                    requested_tier: effectiveFallbackTier,
+                    reason: cleanReason,
+                    reporter_id: null,
+                    status: 'pending',
+                });
+                if (flagRes.error && String(flagRes.error.message || '').includes('requested_tier')) {
+                    flagRes = await targetClient.from('content_flags').insert({
+                        content_type: 'mod',
+                        content_id: modId,
+                        reason: cleanReason,
+                        reporter_id: null,
+                        status: 'pending',
+                    });
+                }
+                if (flagRes.error) return { data: null, error: flagRes.error };
+                return {
+                    data: {
+                        success: true,
+                        queued_pending: true,
+                        mod_kept_live: true,
+                        mod_id: modId,
+                        mod: existing,
+                    },
+                    error: null,
+                };
+            }
+
+            const nextStatus = existingTierNum >= 7 && existingStatusLower === 'blacklisted'
                 ? 'blacklisted'
-                : existingTierNum >= 1 && existingTierNum <= 6 && String(existing?.status || '').toLowerCase() === 'verified'
+                : existingTierNum >= 1 && existingTierNum <= 6 && existingStatusLower === 'verified'
                     ? 'verified'
                     : 'pending';
-            const nextTier = existingTierNum >= 7 ? existingTierNum : requestedTier;
+            const nextTier = existingTierNum >= 7 ? existingTierNum : effectiveFallbackTier;
             const { data: updated, error: updErr } = await targetClient
                 .from('mods')
                 .update({
@@ -1071,6 +1541,15 @@ async function executeStandaloneDirectRpc(
             if (updErr) return { data: null, error: updErr };
             notifyNexusCatalogMutated('mods');
             return { data: { success: true, queued_pending: nextStatus === 'pending', mod_id: modId, mod: updated }, error: null };
+        }
+
+        if (fnName === 'claim_severed_mason_fallback') {
+            return await targetClient.rpc('relink_orphaned_severed_mason_profile', {
+                p_target_mason_id: args?.p_target_mason_id || args?.target_mason_id || args?.mason_id,
+                p_proof_method: args?.p_proof_method || args?.proof_method || 'manifest_or_repo',
+                p_verified_proof_url: args?.p_proof_url || args?.proof_url || null,
+                p_verified_pubkey_b64: args?.p_public_key_b64 || args?.public_key_b64 || null,
+            });
         }
 
         if (fnName === 'increment_mason_post_view') {
@@ -1088,6 +1567,11 @@ async function executeStandaloneDirectRpc(
 
 const RESTRICTED_SPOKE_SELECT_TABLES = new Set([
     'sanctuary_tickets',
+    'sanctuary_ticket_internal_notes',
+    'mason_applications',
+    'spoke_staff_applications',
+    'hardware_bans',
+    'mason_followers',
     'blueprint_reports',
     'nexus_reports',
     'content_flags',
@@ -1276,7 +1760,8 @@ function enqueueBatchedSpokeSelect(targetGameId: string, token: string, spec: an
 function createSpokeGatewayQuery(
     table: string,
     op: 'select' | 'insert' | 'update' | 'upsert' | 'delete',
-    initialSpec: Record<string, any> = {}
+    initialSpec: Record<string, any> = {},
+    explicitGameIdOverride?: string
 ) {
     const spec: any = {
         table,
@@ -1324,10 +1809,12 @@ function createSpokeGatewayQuery(
             };
         }
 
-        const activeWsId = state.activeWorkspaceId;
+        const activeWsId = explicitGameIdOverride || state.activeWorkspaceId;
         const workspaces = state.workspaces || [];
         const activeWs = findWorkspaceByIdentifier(workspaces, activeWsId);
-        const targetGameId = activeWs?.game_id || activeWs?.schema_id || activeWs?.id || activeWsId;
+        const targetGameId = explicitGameIdOverride
+            ? (activeWs?.id || activeWs?.game_id || activeWs?.schema_id || explicitGameIdOverride)
+            : (activeWs?.game_id || activeWs?.schema_id || activeWs?.id || activeWsId);
 
         if (
             !targetGameId ||
@@ -1341,6 +1828,12 @@ function createSpokeGatewayQuery(
                 status: 200,
                 statusText: 'OK',
             };
+        }
+
+        const hubUid = String(state.session?.user?.id || '').trim().toLowerCase();
+        const cachedSpokeUid = hubUid ? getCachedSpokeProfileId(hubUid, targetGameId) : null;
+        if (hubUid && cachedSpokeUid && cachedSpokeUid !== hubUid && spec.values) {
+            spec.values = translateSpokeRowUserColumns(table, spec.values, hubUid, cachedSpokeUid);
         }
 
         if (op === 'select') {
@@ -1473,7 +1966,24 @@ function createSpokeGatewayQuery(
 
     for (const m of filterMethods) {
         builder[m] = (...args: any[]) => {
-            spec.filters.push({ method: m, args });
+            const hubUid = String(useStore.getState().session?.user?.id || '').trim().toLowerCase();
+            const cachedSpokeUid = hubUid ? getCachedSpokeProfileId(hubUid) : null;
+            let mappedArgs = args;
+            if (hubUid && cachedSpokeUid && cachedSpokeUid !== hubUid) {
+                if (m === 'or' && typeof args[0] === 'string') {
+                    const escaped = hubUid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    mappedArgs = [args[0].replace(new RegExp(escaped, 'gi'), cachedSpokeUid), ...args.slice(1)];
+                } else if (m === 'match' && args[0] && typeof args[0] === 'object') {
+                    mappedArgs = [translateSpokeRowUserColumns(table, args[0], hubUid, cachedSpokeUid), ...args.slice(1)];
+                } else if ((m === 'not' || m === 'filter') && typeof args[0] === 'string' && isClientSpokeUserColumn(table, args[0])) {
+                    const sub = substituteHubUidWithSpokeUid(args[2], hubUid, cachedSpokeUid);
+                    if (sub.touchedHubUid) mappedArgs = [args[0], args[1], sub.next, ...args.slice(3)];
+                } else if (typeof args[0] === 'string' && isClientSpokeUserColumn(table, args[0])) {
+                    const sub = substituteHubUidWithSpokeUid(args[1], hubUid, cachedSpokeUid);
+                    if (sub.touchedHubUid) mappedArgs = [args[0], sub.next, ...args.slice(2)];
+                }
+            }
+            spec.filters.push({ method: m, args: mappedArgs });
             return builder;
         };
     }
@@ -1481,29 +1991,188 @@ function createSpokeGatewayQuery(
     return builder;
 }
 
-function createSpokeTableRouter(table: string, client: SupabaseClient, forceGatewaySelect = false) {
+function wrapDirectSpokeSelectWithPairwiseRouting(
+    table: string,
+    client: SupabaseClient,
+    columns: string,
+    options?: any
+) {
+    let rawBuilder: any = (client.from(table) as any).select(columns, options);
+    let gatewayFallbackBuilder: any = null;
+    const replayCalls: Array<{ method: string; args: any[] }> = [];
+
+    const switchToGatewayFallback = () => {
+        if (!gatewayFallbackBuilder) {
+            gatewayFallbackBuilder = createSpokeGatewayQuery(table, 'select', {
+                selectColumns: columns || '*',
+                selectOpts: options,
+            });
+            for (const c of replayCalls) {
+                if (typeof gatewayFallbackBuilder[c.method] === 'function') {
+                    gatewayFallbackBuilder[c.method](...c.args);
+                }
+            }
+        }
+        return gatewayFallbackBuilder;
+    };
+
+    const sanitizeResult = (res: any) => {
+        if (table.trim().toLowerCase() === 'profiles' && res && res.data) {
+            return { ...res, data: stripClientSpokeProfileDonationCols(res.data) };
+        }
+        return res;
+    };
+
+    const proxy: any = new Proxy(
+        {},
+        {
+            get(_t, prop: string | symbol) {
+                if (typeof prop !== 'string') {
+                    return (gatewayFallbackBuilder || rawBuilder)[prop];
+                }
+                if (prop === 'then') {
+                    return (onfulfilled?: any, onrejected?: any) => {
+                        const active = gatewayFallbackBuilder || rawBuilder;
+                        return Promise.resolve(active).then(sanitizeResult).then(onfulfilled, onrejected);
+                    };
+                }
+                if (prop === 'catch') {
+                    return (onrejected?: any) => {
+                        const active = gatewayFallbackBuilder || rawBuilder;
+                        return Promise.resolve(active).then(sanitizeResult).catch(onrejected);
+                    };
+                }
+                if (prop === 'finally') {
+                    return (onfinally?: any) => {
+                        const active = gatewayFallbackBuilder || rawBuilder;
+                        return Promise.resolve(active).then(sanitizeResult).finally(onfinally);
+                    };
+                }
+
+                return (...args: any[]) => {
+                    if (gatewayFallbackBuilder) {
+                        if (typeof gatewayFallbackBuilder[prop] === 'function') {
+                            gatewayFallbackBuilder[prop](...args);
+                        }
+                        return proxy;
+                    }
+
+                    const hubUid = String(useStore.getState().session?.user?.id || '').trim().toLowerCase();
+                    const cachedSpokeUid = hubUid ? getCachedSpokeProfileId(hubUid) : null;
+                    let mappedArgs = args;
+                    let referencesCallerHubUid = false;
+
+                    if (hubUid) {
+                        if (prop === 'or' && typeof args[0] === 'string' && args[0].toLowerCase().includes(hubUid)) {
+                            referencesCallerHubUid = true;
+                            if (cachedSpokeUid) {
+                                const escaped = hubUid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                                mappedArgs = [args[0].replace(new RegExp(escaped, 'gi'), cachedSpokeUid), ...args.slice(1)];
+                            }
+                        } else if (prop === 'match' && args[0] && typeof args[0] === 'object') {
+                            for (const [k, v] of Object.entries(args[0])) {
+                                if (isClientSpokeUserColumn(table, k) && String(v || '').trim().toLowerCase() === hubUid) {
+                                    referencesCallerHubUid = true;
+                                }
+                            }
+                            if (referencesCallerHubUid && cachedSpokeUid) {
+                                mappedArgs = [translateSpokeRowUserColumns(table, args[0], hubUid, cachedSpokeUid), ...args.slice(1)];
+                            }
+                        } else if ((prop === 'not' || prop === 'filter') && typeof args[0] === 'string' && isClientSpokeUserColumn(table, args[0])) {
+                            const sub = substituteHubUidWithSpokeUid(args[2], hubUid, cachedSpokeUid || hubUid);
+                            if (sub.touchedHubUid) {
+                                referencesCallerHubUid = true;
+                                if (cachedSpokeUid) mappedArgs = [args[0], args[1], sub.next, ...args.slice(3)];
+                            }
+                        } else if (typeof args[0] === 'string' && isClientSpokeUserColumn(table, args[0])) {
+                            const sub = substituteHubUidWithSpokeUid(args[1], hubUid, cachedSpokeUid || hubUid);
+                            if (sub.touchedHubUid) {
+                                referencesCallerHubUid = true;
+                                if (cachedSpokeUid) mappedArgs = [args[0], sub.next, ...args.slice(2)];
+                            }
+                        }
+                    }
+
+                    // Route any authenticated self-profile query or un-cached self-UUID filter through game-gateway
+                    // so (Citizen_Home_IP, spoke_profile_id) and raw Hub UUIDs never hit Spoke PostgREST directly.
+                    if (referencesCallerHubUid && (!cachedSpokeUid || table.trim().toLowerCase() === 'profiles')) {
+                        const gw = switchToGatewayFallback();
+                        if (typeof gw[prop] === 'function') {
+                            gw[prop](...args);
+                        }
+                        return proxy;
+                    }
+
+                    replayCalls.push({ method: prop, args });
+                    if (typeof rawBuilder[prop] === 'function') {
+                        rawBuilder = rawBuilder[prop](...mappedArgs);
+                    }
+                    return proxy;
+                };
+            },
+        }
+    );
+
+    return proxy;
+}
+
+const RESTRICTED_SPOKE_PROFILE_COL_REGEX =
+    /\b(is_banned|blacklist_reason|is_comm_banned|comm_blacklist_reason|dmca_strike_count|cloud_publishing_revoked|created_at|web_dev_channel_enabled)\b/i;
+
+function createSpokeTableRouter(
+    table: string,
+    client: SupabaseClient,
+    forceGatewaySelect = false,
+    explicitGameIdOverride?: string
+) {
     if (client === rawAuthClient) {
         return client.from(table);
     }
 
+    const cleanTbl = String(table || '').trim().toLowerCase();
+
     return {
         select: (columns = '*', options?: any) => {
-            if (forceGatewaySelect || RESTRICTED_SPOKE_SELECT_TABLES.has(table)) {
-                return createSpokeGatewayQuery(table, 'select', {
-                    selectColumns: columns || '*',
-                    selectOpts: options,
-                });
+            const cleanCols = String(columns || '*').trim();
+            const hasSessionToken = Boolean(useStore.getState().session?.access_token);
+            const isRestrictedProfileSelect =
+                cleanTbl === 'profiles' &&
+                (cleanCols === '*' || RESTRICTED_SPOKE_PROFILE_COL_REGEX.test(cleanCols));
+            const isAuthenticatedSocialSelect =
+                hasSessionToken &&
+                (cleanTbl === 'mason_post_likes' || cleanTbl === 'dispatch_poll_votes');
+
+            if (
+                forceGatewaySelect ||
+                RESTRICTED_SPOKE_SELECT_TABLES.has(cleanTbl) ||
+                isRestrictedProfileSelect ||
+                isAuthenticatedSocialSelect
+            ) {
+                return createSpokeGatewayQuery(
+                    table,
+                    'select',
+                    {
+                        selectColumns: cleanCols || '*',
+                        selectOpts: options,
+                    },
+                    explicitGameIdOverride
+                );
             }
-            return (client.from(table) as any).select(columns, options);
+
+            const effectiveCols =
+                cleanTbl === 'dispatch_poll_votes' && cleanCols === '*'
+                    ? 'id, broadcast_id, poll_id, option_id'
+                    : columns;
+            return wrapDirectSpokeSelectWithPairwiseRouting(table, client, effectiveCols, options);
         },
         insert: (values: any, _options?: any) =>
-            createSpokeGatewayQuery(table, 'insert', { values }),
+            createSpokeGatewayQuery(table, 'insert', { values }, explicitGameIdOverride),
         upsert: (values: any, options?: any) =>
-            createSpokeGatewayQuery(table, 'upsert', { values, upsertOpts: options }),
+            createSpokeGatewayQuery(table, 'upsert', { values, upsertOpts: options }, explicitGameIdOverride),
         update: (values: any, _options?: any) =>
-            createSpokeGatewayQuery(table, 'update', { values }),
+            createSpokeGatewayQuery(table, 'update', { values }, explicitGameIdOverride),
         delete: (_options?: any) =>
-            createSpokeGatewayQuery(table, 'delete', {}),
+            createSpokeGatewayQuery(table, 'delete', {}, explicitGameIdOverride),
     } as any;
 }
 
@@ -1627,6 +2296,7 @@ export const supabase = new Proxy({} as SupabaseClient, {
                     'dispatch_follower_notifications',
                     'dispatch_broadcast_notifications',
                     'flag_mod_for_compliance',
+                    'claim_severed_mason_fallback',
                     'increment_asset_downloads',
                     'increment_blueprint_downloads',
                     'increment_mason_post_view'
@@ -1725,6 +2395,7 @@ export const supabase = new Proxy({} as SupabaseClient, {
                         'dispatch_follower_notifications': 'dispatch_broadcast_notifications',
                         'dispatch_broadcast_notifications': 'dispatch_broadcast_notifications',
                         'flag_mod_for_compliance': 'flag_mod_for_compliance',
+                        'claim_severed_mason_fallback': 'claim_severed_mason_fallback',
                         'increment_asset_downloads': 'increment_spoke_counter',
                         'increment_blueprint_downloads': 'increment_spoke_counter',
                         'increment_mason_post_view': 'increment_mason_post_view'
@@ -1750,6 +2421,14 @@ export const supabase = new Proxy({} as SupabaseClient, {
                             mod_name: args?.p_mod_name || args?.mod_name,
                             tier: args?.p_tier ?? args?.tier ?? 1,
                             reason: args?.p_reason || args?.reason || '',
+                        };
+                    } else if (fnName === 'claim_severed_mason_fallback') {
+                        payload = {
+                            target_mason_id: args?.p_target_mason_id || args?.target_mason_id || args?.mason_id,
+                            proof_method: args?.p_proof_method || args?.proof_method,
+                            proof_url: args?.p_proof_url || args?.proof_url,
+                            public_key_b64: args?.p_public_key_b64 || args?.public_key_b64,
+                            attestation_sig_b64: args?.p_attestation_sig_b64 || args?.attestation_sig_b64,
                         };
                     } else if (
                         fnName === 'secure_sever_spoke_cord' ||
@@ -1805,6 +2484,62 @@ export const supabase = new Proxy({} as SupabaseClient, {
                         console.error('Magic Proxy Edge Function Error:', res.data.error, 'Game ID sent:', targetGameId);
                         res.error = new Error(res.data.error) as any;
                     } else if (!res.error) {
+                        if (fnName === 'secure_sync_spoke_profile' && res.data && state.session?.user?.id) {
+                            const hubUid = String(state.session.user.id);
+                            const returnedSpokePid = String(
+                                res.data.spoke_profile_id || res.data.id || ''
+                            ).trim();
+                            const returnedSpokeUsername = String(res.data.username || '').trim();
+                            if (returnedSpokeUsername) {
+                                recordCachedSpokeUsername(
+                                    hubUid,
+                                    String(targetGameId),
+                                    returnedSpokeUsername,
+                                    explicitTargetWs
+                                );
+                            }
+                            if (UUID_V_REGEX.test(returnedSpokePid)) {
+                                const prevCached = getCachedSpokeProfileId(hubUid, String(targetGameId));
+                                recordCachedSpokeProfileId(
+                                    hubUid,
+                                    String(targetGameId),
+                                    returnedSpokePid,
+                                    explicitTargetWs
+                                );
+                                const scopeForRelink =
+                                    explicitTargetWs?.supabase_url || `workspace:${String(targetGameId)}`;
+                                import('./utils/staging-crypto/cryptoPrimitives')
+                                    .then(async (cryptoMod) => {
+                                        cryptoMod.recordSpokeRelinkLedgerEntry(hubUid, {
+                                            scope: scopeForRelink,
+                                            label: explicitTargetWs?.name || String(targetGameId),
+                                            workspaceId: String(explicitTargetWs?.id || targetGameId),
+                                            spokeProfileId: returnedSpokePid,
+                                        });
+                                        // Refresh commitment hash bound to pairwise spoke_profile_id when newly discovered
+                                        if (
+                                            returnedSpokePid.toLowerCase() !== hubUid.toLowerCase() &&
+                                            prevCached !== returnedSpokePid.toLowerCase() &&
+                                            token
+                                        ) {
+                                            const pairwiseCommit =
+                                                await cryptoMod.deriveSpokeRelinkCommitmentHash(hubUid, {
+                                                    spokeScope: scopeForRelink,
+                                                    spokeProfileId: returnedSpokePid,
+                                                });
+                                            await supabaseAuth.functions.invoke('game-gateway', {
+                                                headers: { Authorization: `Bearer ${token}` },
+                                                body: {
+                                                    game_id: targetGameId,
+                                                    action: 'register_relink_commitment',
+                                                    payload: { relink_commitment_hash: pairwiseCommit },
+                                                },
+                                            });
+                                        }
+                                    })
+                                    .catch(() => { });
+                            }
+                        }
                         if (fnName === 'secure_upsert_cloud_file' || fnName === 'secure_delete_cloud_file') {
                             notifyNexusCatalogMutated(args?.p_target);
                         } else if (fnName === 'flag_mod_for_compliance' || fnName === 'bulk_ingest_vault_mods') {
@@ -1984,6 +2719,36 @@ export async function getSpokeClientById(targetSpokeId?: string): Promise<Supaba
         console.warn('Spoke client resolution warning:', e);
     }
     return null;
+}
+
+export async function getRoutedSpokeClientById(targetSpokeId?: string): Promise<SupabaseClient | null> {
+    if (isStandaloneFork) {
+        return supabaseAuth;
+    }
+    const wsId = String(targetSpokeId || useStore.getState().activeWorkspaceId || '').trim();
+    if (!wsId || wsId === 'default_workspace' || wsId === 'global') {
+        return null;
+    }
+    const extDirect = findExternalWorkspace(wsId);
+    if (extDirect && hasValidSpokeHttpUrl(extDirect)) {
+        return getExternalSpokeClient(extDirect);
+    }
+    const rawSpokeClient = await getSpokeClientById(wsId);
+    if (!rawSpokeClient) {
+        return null;
+    }
+    if (rawSpokeClient === rawAuthClient) {
+        return supabaseAuth;
+    }
+    return new Proxy(rawSpokeClient, {
+        get(target, prop) {
+            if (prop === 'from') {
+                return (table: string) => createSpokeTableRouter(table, target, false, wsId);
+            }
+            const val = (target as any)[prop];
+            return typeof val === 'function' ? val.bind(target) : val;
+        },
+    });
 }
 
 async function resolveFallbackSpokeClient(): Promise<SupabaseClient | null> {

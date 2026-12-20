@@ -1,19 +1,28 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ViewHeader, formatDisplayName, isVersionMatch, getHighestVersion, getExtensionRegex, getModIcon, isScriptExtension, isVaultArtifactVisible, stripPriorityTierPrefix, deduplicateBlueprintArtifacts } from "../shared";
-import { formatCleanModTitle } from "../side-panels/CommandIncompatiblePanel";
+import { ViewHeader, formatDisplayName, isVersionMatch, getHighestVersion, getExtensionRegex, getModIcon, isVaultArtifactVisible, stripPriorityTierPrefix, deduplicateBlueprintArtifacts, resolveModHighlanderSlot } from "../shared";
+import { formatCleanModTitle, evaluateModIssues, groupBrokenMods, resolveActiveBlueprintMods, resolveBlueprintConflicts } from "../side-panels/CommandIncompatiblePanel";
+import { ensureBlueprintRadarCacheFresh } from "../hooks/playset/conflictPrecomputer";
+import { groupUpdateMods } from "../side-panels/CommandCenterSidePanels";
+import { getCachedCertificatesMap } from "../components/LabVerificationGate";
+import { isSandboxVaultArtifact, isVaultModLabVerified, useModFiltering } from "../hooks/useModFiltering";
+import { useModalStore } from "../store/modalStore";
+import { ModCard } from "../shared-components/ModCard";
+import { isDesktop } from "../utils/envUtils";
+import type { VaultOverviewDrawerGroup } from "../side-panels/VaultOverviewAlertsSidePanel";
 import { useLexicon } from '../LexiconContext';
 import { CommandScreenLayout, CommandScreenBody, CommandScreenMain, CommandScreenSectionHeading, CommandScreenSidebar, CommandScreenQuickLink, CommandScreenMetricTile } from "../hub-components/SharedCommandScreenLayout";
-import { UniversalCard } from "../components/universal/UniversalCard";
 import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
-import { VAULT_CHIP_CLASS } from "../shared-components/constants";
+import {
+  resolveModHealthStatus,
+  resolveModSyncSource,
+} from "../utils/modSyncAndStatus";
 
 import { VaultFilters } from "../hub-components/vault/VaultFilters";
 import { VaultGrid } from "../hub-components/vault/VaultGrid";
 import { VaultTabs } from "../hub-components/vault/VaultTabs";
 import { VaultModals } from "../hub-components/vault/VaultModals";
 import { invoke } from '@tauri-apps/api/core';
-import { DynamicArtifactPreviewBanner } from '../chameleon-components/ThemeCard';
 import { useStore } from '../store';
 import {
   VaultToolsSidePanel,
@@ -26,29 +35,112 @@ import {
 } from '../side-panels/VaultSidePanels';
 import { useConflictOverride } from "../hooks/usePlaySetLogic";
 import { supabase } from "../supabase";
+import {
+  ungroupLocalCollectionOrFamily,
+  regroupLocalCollectionOrFamily,
+  LOCAL_UNGROUP_CHANGED_EVENT,
+} from "../utils/localUngroupedCollections";
 
+
+const CommandAlertsPanel = React.lazy(() => import("../side-panels/CommandAlertsPanel"));
+const VaultOverviewAlertsSidePanel = React.lazy(() => import("../side-panels/VaultOverviewAlertsSidePanel"));
+
+let _cachedPlaysetsStorageKey = "";
+let _cachedPlaysetsRaw: string | null = null;
+let _cachedPlaysetsParsed: any[] = [];
+
+function readCachedWorkspacePlaysets(storageKey: string): any[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (_cachedPlaysetsStorageKey === storageKey && _cachedPlaysetsRaw === raw) {
+      return _cachedPlaysetsParsed;
+    }
+    if (!raw) {
+      _cachedPlaysetsStorageKey = storageKey;
+      _cachedPlaysetsRaw = null;
+      _cachedPlaysetsParsed = [];
+      return _cachedPlaysetsParsed;
+    }
+    const parsed = JSON.parse(raw);
+    const normalized = Array.isArray(parsed) ? parsed : [];
+    _cachedPlaysetsStorageKey = storageKey;
+    _cachedPlaysetsRaw = raw;
+    _cachedPlaysetsParsed = normalized;
+    return normalized;
+  } catch {
+    return [];
+  }
+}
 
 const Vault = React.memo(function Vault(props: any) {
-  const [activeTier3Conflict, setActiveTier3Conflict] = React.useState<any>(null);
-
-
-
-
-
-
   const activeGameSchema = useStore((state: any) => state.activeGameSchema);
   const applyConflictOverride = useConflictOverride();
-  const { isBulkMode, setIsBulkMode, selectedMods, setSelectedMods, setStatus, runRadarSweep, setIsDropzoneOpen, setLocalFolderModal, playSets, setPlaySets, equipPlaySet, equipFilter, setEquipFilter, searchQuery, setSearchQuery, filterStatus, setFilterStatus, activeCategory, setActiveCategory, activeSubType, setActiveSubType, exclusiveSlotFilter, setExclusiveSlotFilter, visibleMods, displayModList, activePlaySetIndex, toggleInActiveSet, setMetaNameInput, setMetaAuthorInput, setMetaVersionInput, setMetaUrlInput, setActiveDossier, setDrawerConfirmHash, ownedDLC, maskedDLC, setMetaDescInput, setMetaImageInput, setMetaAllowWriteInput, expandedFolder, setExpandedFolder, drawerConfirmHash, modList, anarchyRules, setBulkModal } = props;
   const { t } = useLexicon();
   const activeWorkspaceId = useStore((state: any) => state.activeWorkspaceId);
+  const { isBulkMode, setIsBulkMode, selectedMods, setSelectedMods, setStatus, runRadarSweep, setIsDropzoneOpen, setLocalFolderModal, playSets, setPlaySets, equipPlaySet, displayModList, activePlaySetIndex, toggleInActiveSet, setMetaNameInput, setMetaAuthorInput, setMetaVersionInput, setMetaUrlInput, setActiveDossier, setDrawerConfirmHash, ownedDLC, maskedDLC, setMetaDescInput, setMetaImageInput, setMetaAllowWriteInput, modList, anarchyRules, setBulkModal } = props;
+
+  const localFiltering = useModFiltering(
+    displayModList,
+    playSets,
+    playSets?.[activePlaySetIndex]?.name || "",
+    activeGameSchema,
+    t,
+    true
+  );
+  const equipFilter = props.equipFilter ?? localFiltering.equipFilter;
+  const setEquipFilter = props.setEquipFilter ?? localFiltering.setEquipFilter;
+  const searchQuery = props.searchQuery ?? localFiltering.searchQuery;
+  const setSearchQuery = props.setSearchQuery ?? localFiltering.setSearchQuery;
+  const filterSource = props.filterSource ?? localFiltering.filterSource;
+  const setFilterSource = props.setFilterSource ?? localFiltering.setFilterSource;
+  const filterStatus = props.filterStatus ?? localFiltering.filterStatus;
+  const setFilterStatus = props.setFilterStatus ?? localFiltering.setFilterStatus;
+  const activeCategory = props.activeCategory ?? localFiltering.activeCategory;
+  const setActiveCategory = props.setActiveCategory ?? localFiltering.setActiveCategory;
+  const activeSubType = props.activeSubType ?? localFiltering.activeSubType;
+  const setActiveSubType = props.setActiveSubType ?? localFiltering.setActiveSubType;
+  const exclusiveSlotFilter = props.exclusiveSlotFilter ?? localFiltering.exclusiveSlotFilter;
+  const setExclusiveSlotFilter = props.setExclusiveSlotFilter ?? localFiltering.setExclusiveSlotFilter;
+  const dlcFilter = props.dlcFilter ?? localFiltering.dlcFilter;
+  const setDlcFilter = props.setDlcFilter ?? localFiltering.setDlcFilter;
+  const expandedFolder = props.expandedFolder !== undefined ? props.expandedFolder : localFiltering.expandedFolder;
+  const setExpandedFolder = props.setExpandedFolder ?? localFiltering.setExpandedFolder;
+  const visibleMods = props.visibleMods ?? localFiltering.filteredMods;
+
+  const [activeTier3Conflict, setActiveTier3Conflict] = React.useState<any>(null);
+  const [alertsPanelMode, setAlertsPanelMode] = React.useState<"critical" | "alert" | null>(null);
+  const [overviewDrawer, setOverviewDrawer] = React.useState<{
+    group: VaultOverviewDrawerGroup;
+    subTab: string;
+  } | null>(null);
+  const [radarCacheTick, setRadarCacheTick] = React.useState(0);
+  const equipFilterRef = React.useRef<string>(equipFilter);
+  const pendingRadarCacheBumpRef = React.useRef(false);
+
+  React.useEffect(() => {
+    equipFilterRef.current = equipFilter;
+    if (equipFilter === "OVERVIEW" && pendingRadarCacheBumpRef.current) {
+      pendingRadarCacheBumpRef.current = false;
+      setRadarCacheTick((c) => c + 1);
+    }
+  }, [equipFilter]);
+
+  React.useEffect(() => {
+    const onRadarCacheUpdated = () => {
+      if (equipFilterRef.current === "OVERVIEW") {
+        setRadarCacheTick((c) => c + 1);
+      } else {
+        pendingRadarCacheBumpRef.current = true;
+      }
+    };
+    window.addEventListener("sanctuary-radar-cache-updated", onRadarCacheUpdated);
+    return () => window.removeEventListener("sanctuary-radar-cache-updated", onRadarCacheUpdated);
+  }, []);
   const syncLocalFolderStore = React.useCallback((updater: (prevList: any[]) => any[]) => {
     const wsId = useStore.getState().activeWorkspaceId;
     const storageKey = `sanctuary_${wsId}_playsets`;
-    let fromLs: any[] = [];
-    try {
-      const raw = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      if (Array.isArray(raw)) fromLs = raw;
-    } catch {}
+    const fromLs = readCachedWorkspacePlaysets(storageKey);
     const currentSets = useStore.getState().playSets || playSets || [];
     const seenIds = new Set(currentSets.map((s: any) => String(s?.id || "")).filter(Boolean));
     const mergedBase = [
@@ -62,18 +154,18 @@ const Vault = React.memo(function Vault(props: any) {
       useStore.getState().setPlaySets(nextMerged);
     }
     try {
-      localStorage.setItem(storageKey, JSON.stringify(nextMerged));
+      const serialized = JSON.stringify(nextMerged);
+      localStorage.setItem(storageKey, serialized);
+      _cachedPlaysetsStorageKey = storageKey;
+      _cachedPlaysetsRaw = serialized;
+      _cachedPlaysetsParsed = nextMerged;
     } catch {}
   }, [playSets, setPlaySets]);
 
   const readMergedLocalFolders = React.useCallback(() => {
     const wsId = useStore.getState().activeWorkspaceId || activeWorkspaceId;
     const storageKey = `sanctuary_${wsId}_playsets`;
-    let fromLs: any[] = [];
-    try {
-      const raw = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      if (Array.isArray(raw)) fromLs = raw;
-    } catch {}
+    const fromLs = readCachedWorkspacePlaysets(storageKey);
     const currentSets = playSets || [];
     const byId = new Map<string, any>();
     for (const s of [...currentSets, ...fromLs]) {
@@ -90,11 +182,6 @@ const Vault = React.memo(function Vault(props: any) {
     }
     return Array.from(byId.values());
   }, [activeWorkspaceId, playSets]);
-
-  const localFolderCount = React.useMemo(
-    () => readMergedLocalFolders().length,
-    [readMergedLocalFolders, displayModList]
-  );
 
   // Auto-prune unnamed 0-item `f_*` local folder drafts left behind from abandoned edits
   React.useEffect(() => {
@@ -115,9 +202,11 @@ const Vault = React.memo(function Vault(props: any) {
     runRadarSweep(true);
   }, [activeWorkspaceId]);
 
-  const emptyLocalFolderIds = React.useMemo(() => {
+  const { localFolderCount, emptyLocalFolderIds } = React.useMemo(() => {
     const folders = readMergedLocalFolders();
-    if (folders.length === 0) return [];
+    if (folders.length === 0) {
+      return { localFolderCount: 0, emptyLocalFolderIds: [] as string[] };
+    }
     const activeHashes = new Set<string>();
     const scanList = Array.isArray(modList) && modList.length > 0 ? modList : displayModList || [];
     for (let i = 0; i < scanList.length; i++) {
@@ -131,13 +220,14 @@ const Vault = React.memo(function Vault(props: any) {
         }
       }
     }
-    return folders
+    const emptyIds = folders
       .filter((f: any) => {
         const items: string[] = Array.isArray(f?.items) ? f.items : [];
         if (items.length === 0) return true;
         return activeHashes.size > 0 && !items.some((h) => activeHashes.has(String(h)));
       })
       .map((f: any) => String(f.id));
+    return { localFolderCount: folders.length, emptyLocalFolderIds: emptyIds };
   }, [readMergedLocalFolders, modList, displayModList]);
 
   const handleDeleteLocalFolders = React.useCallback(
@@ -164,7 +254,40 @@ const Vault = React.memo(function Vault(props: any) {
     handleDeleteLocalFolders(emptyLocalFolderIds);
   }, [emptyLocalFolderIds, handleDeleteLocalFolders]);
   const selectedVersion = useStore((state) => state.selectedVersion);
-  const showImages = useStore((state: any) => state.showImages);
+  const backupList = useStore((state: any) => state.backupList);
+  const ignoredGlobal = useStore((state: any) => state.ignoredGlobal);
+  const networkUpdates = useStore((state: any) => state.networkUpdates);
+  const activeSetName = useStore((state: any) => state.activeSetName);
+  const storeConflictCount = useStore((state: any) => state.activeConflictCount);
+  const storeBrokenCounts = useStore((state: any) => state.activeBrokenCounts);
+  const session = useStore((state: any) => state.session);
+
+  const availableGameVersions = React.useMemo(() => {
+    const versions = new Set<string>();
+    if (selectedVersion && String(selectedVersion).trim()) {
+      versions.add(String(selectedVersion).trim());
+    }
+    if (Array.isArray(backupList)) {
+      for (const b of backupList) {
+        const bName = String(b?.name || "");
+        if (bName.toLowerCase().includes("engine") && bName.includes("--")) {
+          const parts = bName.split("--");
+          const ver = String(parts[1] || "").trim();
+          if (ver) versions.add(ver);
+        }
+      }
+    }
+    return Array.from(versions);
+  }, [selectedVersion, backupList]);
+
+  React.useEffect(() => {
+    if (equipFilter === "DEV") {
+      setEquipFilter("ALL");
+      if (typeof setFilterSource === "function") {
+        setFilterSource("SANDBOX");
+      }
+    }
+  }, [equipFilter, setEquipFilter, setFilterSource]);
 
   const [currentPage, setCurrentPage] = React.useState(1);
   const [hideGhostCards, setHideGhostCards] = React.useState(false);
@@ -255,11 +378,20 @@ const Vault = React.memo(function Vault(props: any) {
         setEquipFilter(e.detail.equipFilter);
       }
     };
+    const handleLocalUngroupChanged = () => {
+      if (typeof setExpandedFolder === "function") {
+        setExpandedFolder(null);
+      }
+      if (typeof runRadarSweep === "function") {
+        runRadarSweep(true);
+      }
+    };
 
     window.addEventListener('openLocalFolderEditor', handleOpenEditor);
     window.addEventListener('openVaultContextMenu', handleOpenContextMenu);
     window.addEventListener('sanctuary-open-version-pool', handleOpenVersionPool);
     window.addEventListener('sanctuary-vault-navigate', handleVaultNavigate);
+    window.addEventListener(LOCAL_UNGROUP_CHANGED_EVENT, handleLocalUngroupChanged);
 
     const handleGlobalMouseDown = (e: MouseEvent) => {
       if (
@@ -286,17 +418,18 @@ const Vault = React.memo(function Vault(props: any) {
       window.removeEventListener('openVaultContextMenu', handleOpenContextMenu);
       window.removeEventListener('sanctuary-open-version-pool', handleOpenVersionPool);
       window.removeEventListener('sanctuary-vault-navigate', handleVaultNavigate);
+      window.removeEventListener(LOCAL_UNGROUP_CHANGED_EVENT, handleLocalUngroupChanged);
       window.removeEventListener('mousedown', handleGlobalMouseDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [setEquipFilter]);
+  }, [setEquipFilter, setExpandedFolder, runRadarSweep]);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
   const [renameFolderInput, setRenameFolderInput] = React.useState("");
   const itemsPerPage = 50;
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [equipFilter, activeCategory, activeSubType, searchQuery, filterStatus, isBulkMode]);
+  }, [equipFilter, activeCategory, activeSubType, exclusiveSlotFilter, dlcFilter, searchQuery, filterSource, filterStatus, isBulkMode]);
 
   const activeSetModsMemo = React.useMemo(() => {
     return playSets[activePlaySetIndex]?.mods || [];
@@ -452,14 +585,39 @@ const Vault = React.memo(function Vault(props: any) {
       if (mData?.name) parsedActiveSetModNamespaces.add(mData.name);
     });
 
+    const normalizeFamKey = (val: any): string => {
+      const s = String(val || "").split("@")[0].trim().toLowerCase();
+      if (
+        !s ||
+        s === "undefined" ||
+        s === "null" ||
+        s.startsWith("f_") ||
+        s.startsWith("local_")
+      ) {
+        return "";
+      }
+      return s;
+    };
+
     const equippedDisplayModFamilies = new Set<string>();
     const equippedDisplayModDbIds = new Set<string>();
     const equippedDisplayModSetIds = new Set<string>();
+    const equippedDisplayModLocalFolderIds = new Set<string>();
+    const equippedBaseFamilyKeys = new Set<string>();
+    const equippedCommunityGroupIds = new Set<string>();
     equippedDisplayMods.forEach((m: any) => {
       if (!m.isVirtual && m.name) {
         if (m.familyId) equippedDisplayModFamilies.add(String(m.familyId));
         if (m.dbId) equippedDisplayModDbIds.add(String(m.dbId));
         if (m.setId) equippedDisplayModSetIds.add(String(m.setId));
+        if (m.localFolderId) equippedDisplayModLocalFolderIds.add(String(m.localFolderId));
+        [m.baseFamilyId, m.familyId, m.dbId].forEach((k) => {
+          const nk = normalizeFamKey(k);
+          if (nk) equippedBaseFamilyKeys.add(nk);
+        });
+        if (m.communityGroupId != null) {
+          equippedCommunityGroupIds.add(String(m.communityGroupId));
+        }
       }
     });
 
@@ -477,7 +635,8 @@ const Vault = React.memo(function Vault(props: any) {
           if (
             equippedDisplayModFamilies.has(sAnchor) ||
             equippedDisplayModDbIds.has(sAnchor) ||
-            equippedDisplayModSetIds.has(sAnchor)
+            equippedDisplayModSetIds.has(sAnchor) ||
+            equippedDisplayModLocalFolderIds.has(sAnchor)
           ) {
             return true;
           }
@@ -487,16 +646,39 @@ const Vault = React.memo(function Vault(props: any) {
       return Boolean(mod.name && parsedActiveSetModNamespaces.has(mod.name));
     };
 
+    const hasEquippedFamilyVariant = (mod: any): boolean => {
+      const checkSingle = (item: any): boolean => {
+        if (!item) return false;
+        for (const candidate of [item.baseFamilyId, item.familyId, item.dbId]) {
+          const nk = normalizeFamKey(candidate);
+          if (nk && equippedBaseFamilyKeys.has(nk)) return true;
+        }
+        if (
+          item.communityGroupId != null &&
+          equippedCommunityGroupIds.has(String(item.communityGroupId))
+        ) {
+          return true;
+        }
+        return false;
+      };
+      if (checkSingle(mod)) return true;
+      if (mod.isVirtual && Array.isArray(mod.flavors)) {
+        return mod.flavors.some((f: any) => checkSingle(f));
+      }
+      return false;
+    };
+
     return {
       parsedActiveSetModIds,
       parsedActiveSetModNames,
       parsedActiveSetModNamespaces,
       isModCardEquipped,
+      hasEquippedFamilyVariant,
     };
   }, [playSets, activePlaySetIndex, activeGameSchema, modListIndex, equippedDisplayMods]);
 
   const classifyVaultMod = React.useCallback(
-    (mod: any): "EQUIPPED" | "UNEQUIPPED" | "DEV" | "ARCHIVES" | "ARCHIVES_FILTERED_OUT" | null => {
+    (mod: any): "EQUIPPED" | "UNEQUIPPED" | "STANDBY_VARIANT" | "ARCHIVES" | "ARCHIVES_FILTERED_OUT" | null => {
       if (!mod) return null;
       if (mod.isVirtual && (mod.hash?.startsWith("local_set_") || mod.name?.startsWith("LOCAL_SET_"))) {
         const dbIdStr = String(mod.dbId || "");
@@ -519,11 +701,17 @@ const Vault = React.memo(function Vault(props: any) {
       if (!mod.isVirtual) {
         const folderExists =
           (mod.familyId && virtualFolderIds.has(String(mod.familyId))) ||
-          (mod.setId && virtualFolderIds.has(String(mod.setId)));
+          (mod.setId && virtualFolderIds.has(String(mod.setId))) ||
+          (mod.localFolderId && virtualFolderIds.has(String(mod.localFolderId)));
         if (folderExists) return null;
       }
 
-      const { parsedActiveSetModIds, parsedActiveSetModNames, isModCardEquipped } = activeSetEquipContext;
+      const {
+        parsedActiveSetModIds,
+        parsedActiveSetModNames,
+        isModCardEquipped,
+        hasEquippedFamilyVariant,
+      } = activeSetEquipContext;
 
       let modGameVersions: string[] = [];
       if (mod.isVirtual) {
@@ -551,12 +739,14 @@ const Vault = React.memo(function Vault(props: any) {
         }
       }
 
-      let isCompatibleWithOS = true;
-      if (selectedVersion && selectedVersion !== "") {
+      let isCompatibleWithAvailableVersions = true;
+      if (availableGameVersions.length > 0 && modGameVersions.length > 0) {
         if (mod.isVirtual && mod.isLocalOverride && (!mod.flavors || mod.flavors.length === 0)) {
-          isCompatibleWithOS = true;
+          isCompatibleWithAvailableVersions = true;
         } else {
-          isCompatibleWithOS = isVersionMatch(modGameVersions, selectedVersion);
+          isCompatibleWithAvailableVersions = availableGameVersions.some((gv) =>
+            isVersionMatch(modGameVersions, gv)
+          );
         }
       }
 
@@ -659,109 +849,113 @@ const Vault = React.memo(function Vault(props: any) {
         if (missingPacks.length > 0) return null;
       }
 
-      if (!isCompatibleWithOS) {
+      if (!isCompatibleWithAvailableVersions) {
         return "ARCHIVES";
       }
 
-      const isSandboxMod =
-        mod.hash?.startsWith("dev_vault_") ||
-        (typeof mod.status === "string" && mod.status.toUpperCase().includes("SANDBOX")) ||
-        (mod.physical_path &&
-          (mod.physical_path.toLowerCase().includes("/dev/") || mod.physical_path.toLowerCase().includes("\\dev\\")));
-
-      if (isSandboxMod) {
-        return "DEV";
+      if (isModCardEquipped(mod)) {
+        return "EQUIPPED";
       }
 
-      return isModCardEquipped(mod) ? "EQUIPPED" : "UNEQUIPPED";
+      if (hasEquippedFamilyVariant(mod)) {
+        return "STANDBY_VARIANT";
+      }
+
+      return "UNEQUIPPED";
     },
     [
       activeGameSchema,
       virtualFolderIds,
       activeSetEquipContext,
       selectedVersion,
+      availableGameVersions,
       hideGhostCards,
       ownedDLC,
       maskedDLC,
     ]
   );
 
-  const unverifiedCount = React.useMemo(() => {
-    const strUnverified = t("unverified", "Unverified").toLowerCase();
-    const strLocal = t("badge_local", "Local").toLowerCase();
-    const isUnverifiedMod = (m: any) => {
-      const rawStatus = String(m?.status || "").toLowerCase();
-      return (
-        rawStatus.includes(strUnverified) ||
-        rawStatus.includes(strLocal) ||
-        rawStatus.includes("unverified") ||
-        rawStatus.includes("local") ||
-        rawStatus.includes("unknown")
-      );
-    };
+  const modBucketMap = React.useMemo(() => {
+    const map = new Map<any, ReturnType<typeof classifyVaultMod>>();
+    const list = Array.isArray(displayModList) ? displayModList : [];
+    for (let i = 0; i < list.length; i++) {
+      const mod = list[i];
+      if (mod) {
+        map.set(mod, classifyVaultMod(mod));
+      }
+    }
+    return map;
+  }, [displayModList, classifyVaultMod]);
+
+  const resolveModBucket = React.useCallback(
+    (mod: any) => (modBucketMap.has(mod) ? modBucketMap.get(mod)! : classifyVaultMod(mod)),
+    [modBucketMap, classifyVaultMod]
+  );
+
+  const localOnlyCount = React.useMemo(() => {
     let count = 0;
-    for (let i = 0; i < displayModList.length; i++) {
-      const mod = displayModList[i];
-      const bucket = classifyVaultMod(mod);
-      if (bucket !== "EQUIPPED" && bucket !== "UNEQUIPPED") continue;
-      if (mod.isVirtual) {
-        const hasMatch =
-          isUnverifiedMod(mod) ||
-          (Array.isArray(mod.flavors) && mod.flavors.some((f: any) => isUnverifiedMod(f)));
-        if (hasMatch) count++;
-      } else if (isUnverifiedMod(mod)) {
+    const list = Array.isArray(displayModList) ? displayModList : [];
+    for (let i = 0; i < list.length; i++) {
+      const mod = list[i];
+      const bucket = resolveModBucket(mod);
+      if (
+        bucket !== "EQUIPPED" &&
+        bucket !== "UNEQUIPPED" &&
+        bucket !== "STANDBY_VARIANT"
+      ) {
+        continue;
+      }
+      if (resolveModSyncSource(mod) === "local") {
         count++;
       }
     }
     return count;
-  }, [displayModList, classifyVaultMod, t]);
+  }, [displayModList, resolveModBucket]);
 
-  const { vaultTabCounts, finalVisibleMods } = React.useMemo(() => {
+  const { vaultTabCounts, tabModBuckets } = React.useMemo(() => {
     const list = visibleMods || displayModList || [];
-    let all = 0;
-    let equipped = 0;
-    let unequipped = 0;
-    let dev = 0;
-    let archives = 0;
-    const filtered: any[] = [];
+    const allList: any[] = [];
+    const equippedList: any[] = [];
+    const unequippedList: any[] = [];
+    const archivesList: any[] = [];
 
     for (let i = 0; i < list.length; i++) {
       const mod = list[i];
-      const bucket = classifyVaultMod(mod);
+      const bucket = resolveModBucket(mod);
       if (!bucket || bucket === "ARCHIVES_FILTERED_OUT") continue;
       if (bucket === "ARCHIVES") {
-        archives++;
-        if (equipFilter === "ARCHIVES") filtered.push(mod);
-      } else if (bucket === "DEV") {
-        dev++;
-        if (equipFilter === "DEV") filtered.push(mod);
+        archivesList.push(mod);
       } else if (bucket === "EQUIPPED") {
-        all++;
-        equipped++;
-        if (equipFilter !== "ARCHIVES" && equipFilter !== "DEV" && equipFilter !== "UNEQUIPPED") {
-          filtered.push(mod);
-        }
+        allList.push(mod);
+        equippedList.push(mod);
+      } else if (bucket === "STANDBY_VARIANT") {
+        allList.push(mod);
       } else if (bucket === "UNEQUIPPED") {
-        all++;
-        unequipped++;
-        if (equipFilter !== "ARCHIVES" && equipFilter !== "DEV" && equipFilter !== "EQUIPPED") {
-          filtered.push(mod);
-        }
+        allList.push(mod);
+        unequippedList.push(mod);
       }
     }
 
     return {
       vaultTabCounts: {
-        total: all + dev + archives,
-        all,
-        equipped,
-        unequipped,
-        dev,
-        archives,
+        total: allList.length + archivesList.length,
+        all: allList.length,
+        equipped: equippedList.length,
+        unequipped: unequippedList.length,
+        archives: archivesList.length,
       },
-      finalVisibleMods: filtered,
+      tabModBuckets: {
+        ALL: allList,
+        OVERVIEW: allList,
+        EQUIPPED: equippedList,
+        UNEQUIPPED: unequippedList,
+        ARCHIVES: archivesList,
+      } as Record<string, any[]>,
     };
-  }, [equipFilter, displayModList, visibleMods, classifyVaultMod]);
+  }, [displayModList, visibleMods, resolveModBucket]);
+
+  const finalVisibleMods =
+    tabModBuckets[equipFilter] || tabModBuckets.ALL;
   const dependencyGraph = React.useMemo(() => {
     const graph = new Map<string, any[]>();
 
@@ -835,39 +1029,324 @@ const Vault = React.memo(function Vault(props: any) {
     [finalVisibleMods, currentPage, itemsPerPage]
   );
 
-  const recentOverviewMods = React.useMemo(() => {
-    if (equipFilter !== "OVERVIEW") return [];
-    return displayModList.filter((mod: any) => {
-      if (!mod) return false;
-      if (mod.isVirtual && (mod.hash?.startsWith("local_set_") || mod.name?.startsWith("LOCAL_SET_"))) {
-        const dbIdStr = String(mod.dbId || "");
-        if (!dbIdStr.startsWith("f_") && !dbIdStr.startsWith("local_")) return false;
-      }
-      if (!mod.isVirtual && mod.name) {
-        if (!isVaultArtifactVisible(mod.name, activeGameSchema)) return false;
-      }
-      const modNameUpper = String(mod.displayName || mod.meta_name || mod.name || mod.title || "").toUpperCase().trim();
-      const baseModName = modNameUpper.split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, "") || modNameUpper;
-      if (baseModName === "FILTERS") return false;
+  const activePlaySetForRadar =
+    Array.isArray(playSets) && activePlaySetIndex >= 0
+      ? playSets[activePlaySetIndex]
+      : null;
 
-      if (mod.isVirtual) {
-        if (["DATA", "SCRIPTS", "CFG", "CONFIG", "MOD", "MODS"].includes(modNameUpper)) return false;
-        if (modNameUpper.startsWith("FOLDER LOCAL DIR")) return false;
+  React.useEffect(() => {
+    if (equipFilter !== "OVERVIEW") return;
+    const hasLoadedMods = Array.isArray(modList) && modList.length > 0;
+    if (!isDesktop() || !hasLoadedMods || !activePlaySetForRadar) return;
+    const scopeKey = String(activeSetName || activePlaySetForRadar?.name || "");
+    if (!scopeKey) return;
+    ensureBlueprintRadarCacheFresh(scopeKey, activePlaySetForRadar?.mods);
+  }, [equipFilter, modList, activePlaySetForRadar, activeSetName]);
 
-        if (mod.isCollection) return true;
-        if (mod.isParent && mod.flavors && mod.flavors.some((f: any) => ["twin", "beta", "addon"].includes(f.relationshipType))) return true;
+  const overviewTelemetryCacheRef = React.useRef<{
+    deps: any[];
+    value: any;
+  } | null>(null);
+
+  const overviewTelemetry = React.useMemo(() => {
+    if (equipFilter !== "OVERVIEW") {
+      return (
+        overviewTelemetryCacheRef.current?.value || {
+          bpTier4Count: 0,
+          bpTier3Count: 0,
+          bpBrokenCount: 0,
+          bpUnstableCount: 0,
+          bpUpdatesCount: 0,
+          archiveVaultMods: [] as any[],
+          missingDepsVaultMods: [] as any[],
+          corruptedVaultMods: [] as any[],
+          missingLabVaultMods: [] as any[],
+          missingLabNexusCount: 0,
+          missingLabEdgeCount: 0,
+          missingLabLocalCount: 0,
+          sandboxVaultMods: [] as any[],
+        }
+      );
+    }
+
+    const dataDeps = [
+      activePlaySetForRadar,
+      activeSetName,
+      modList,
+      displayModList,
+      activeGameSchema,
+      ignoredGlobal,
+      networkUpdates,
+      storeConflictCount,
+      storeBrokenCounts,
+      radarCacheTick,
+      selectedVersion,
+      ownedDLC,
+      maskedDLC,
+      modListIndex,
+      resolveModBucket,
+    ];
+    const prevCached = overviewTelemetryCacheRef.current;
+    if (
+      prevCached &&
+      prevCached.deps.length === dataDeps.length &&
+      prevCached.deps.every((d, idx) => Object.is(d, dataDeps[idx]))
+    ) {
+      return prevCached.value;
+    }
+
+    const activePlaySetObj = activePlaySetForRadar;
+    const rawPhysicalList = Array.isArray(modList) && modList.length > 0 ? modList : displayModList || [];
+    const canEvalLive = Boolean(activePlaySetObj && Array.isArray(activePlaySetObj.mods) && rawPhysicalList.length > 0);
+
+    const activeBpMods = canEvalLive
+      ? resolveActiveBlueprintMods(
+          activePlaySetObj.mods,
+          rawPhysicalList,
+          activeGameSchema,
+          networkUpdates
+        )
+      : [];
+    const scopeKey = String(activeSetName || activePlaySetObj?.name || "");
+    const bpConflicts =
+      canEvalLive && scopeKey
+        ? resolveBlueprintConflicts(
+            scopeKey,
+            activeBpMods,
+            ignoredGlobal,
+            t,
+            activeGameSchema
+          )
+        : [];
+
+    let bpTier4Count = 0;
+    let bpTier3Count = 0;
+    if (canEvalLive) {
+      for (const rc of bpConflicts) {
+        if (Number(rc?.conflict?.severity_rank) === 4) bpTier4Count++;
+        else bpTier3Count++;
+      }
+      if (
+        bpTier4Count === 0 &&
+        bpTier3Count === 0 &&
+        storeConflictCount &&
+        (storeConflictCount.tier4 > 0 || storeConflictCount.tier3 > 0)
+      ) {
+        bpTier4Count = storeConflictCount.tier4 || 0;
+        bpTier3Count = storeConflictCount.tier3 || 0;
+      }
+    } else if (storeConflictCount) {
+      bpTier4Count = storeConflictCount.tier4 || 0;
+      bpTier3Count = storeConflictCount.tier3 || 0;
+    }
+
+    let bpBrokenCount = 0;
+    let bpUnstableCount = 0;
+    if (canEvalLive) {
+      const evaluatedBpIssues = groupBrokenMods(
+        activeBpMods
+          .map((bm: any) =>
+            evaluateModIssues(bm, {
+              activeMods: activeBpMods,
+              selectedVersion,
+              ownedDLC: ownedDLC || [],
+              maskedDLC: maskedDLC || [],
+              t,
+              activeGameSchema,
+            })
+          )
+          .filter(Boolean)
+      );
+      for (const item of evaluatedBpIssues) {
+        if (item?._alert_type === "red") bpBrokenCount++;
+        else if (item?._alert_type === "amber") bpUnstableCount++;
+      }
+    } else if (storeBrokenCounts) {
+      bpBrokenCount = storeBrokenCounts.broken || 0;
+      bpUnstableCount = storeBrokenCounts.unstable || 0;
+    }
+
+    const bpUpdatesCount = canEvalLive
+      ? groupUpdateMods(
+          activeBpMods
+            .filter((m: any) => m?.hasUpdate)
+            .map((m: any) => ({ ...m, dbId: m.dbId }))
+        ).length
+      : Array.isArray(networkUpdates?.updated)
+        ? groupUpdateMods(networkUpdates.updated).length
+        : 0;
+
+    const certMap = getCachedCertificatesMap();
+    const extRegex = getExtensionRegex(activeGameSchema);
+    const stemMatchCache = new Map<string, any>();
+    const hasMissingVaultDeps = (m: any): boolean => {
+      if (!m || typeof m !== "object") return false;
+      if (Array.isArray(m.missingReqs) && m.missingReqs.length > 0) return true;
+      const checkRefs = (refs: any[], excludeSelfHash?: string) => {
+        if (!Array.isArray(refs) || refs.length === 0) return false;
+        for (const ref of refs) {
+          if (!ref) continue;
+          const idStr = typeof ref === "string" ? ref : ref.id || ref.dbId;
+          const nameStr = typeof ref === "string" ? ref : ref.name;
+          const baseName = nameStr
+            ?.split(/[\\/]/)
+            .pop()
+            ?.replace(extRegex, "")
+            .toUpperCase();
+          const isNumeric = !isNaN(Number(nameStr));
+          let match = idStr
+            ? modListIndex.byDbId.get(String(idStr)) ||
+              modListIndex.byHash.get(String(idStr)) ||
+              modListIndex.byInterchangeableId.get(String(idStr))
+            : null;
+          if (match && excludeSelfHash && match.hash === excludeSelfHash) match = null;
+          if (!match && !isNumeric && baseName) {
+            const cacheKey = excludeSelfHash ? `${baseName}::${excludeSelfHash}` : baseName;
+            if (stemMatchCache.has(cacheKey)) {
+              match = stemMatchCache.get(cacheKey);
+            } else {
+              const spaced = baseName.replace(/_/g, " ");
+              const found = modListIndex.namesAndDisplayNames.find(
+                (n) =>
+                  (!excludeSelfHash || n.hash !== excludeSelfHash) &&
+                  (n.displayNameUpper.includes(baseName) ||
+                    n.displayNameSpaced.includes(spaced))
+              );
+              match = found ? found.orig : null;
+              stemMatchCache.set(cacheKey, match);
+            }
+          }
+          if (!match) return true;
+        }
         return false;
+      };
+      if (checkRefs(m.requirements)) return true;
+      if (checkRefs(m.twins, m.hash)) return true;
+      if (m.isVirtual && Array.isArray(m.flavors)) {
+        return m.flavors.some((f: any) => hasMissingVaultDeps(f));
       }
-      const folderExists = (mod.familyId && virtualFolderIds.has(String(mod.familyId))) || (mod.setId && virtualFolderIds.has(String(mod.setId)));
-      return !folderExists;
-    }).slice(0, 20);
-  }, [equipFilter, displayModList, virtualFolderIds, activeGameSchema]);
+      return false;
+    };
+
+    const archiveVaultMods: any[] = [];
+    const missingDepsVaultMods: any[] = [];
+    const corruptedVaultMods: any[] = [];
+    const missingLabVaultMods: any[] = [];
+    let missingLabNexusCount = 0;
+    let missingLabEdgeCount = 0;
+    let missingLabLocalCount = 0;
+    const sandboxVaultMods: any[] = [];
+
+    for (let i = 0; i < (displayModList || []).length; i++) {
+      const mod = displayModList[i];
+      const bucket = resolveModBucket(mod);
+      if (!bucket || bucket === "ARCHIVES_FILTERED_OUT") continue;
+
+      const isLocalFolderCard = Boolean(
+        mod.isVirtual &&
+          (mod.hash?.startsWith("local_set_") || mod.name?.startsWith("LOCAL_SET_")) &&
+          !mod.isCollection
+      );
+
+      if (bucket === "ARCHIVES") {
+        archiveVaultMods.push(mod);
+        continue;
+      }
+
+      if (isSandboxVaultArtifact(mod)) {
+        sandboxVaultMods.push(mod);
+      }
+
+      if (!isLocalFolderCard && hasMissingVaultDeps(mod)) {
+        missingDepsVaultMods.push(mod);
+      }
+
+      const health = resolveModHealthStatus(mod);
+      if (health === "corrupted" || health === "quarantined") {
+        corruptedVaultMods.push(mod);
+      }
+
+      if (!isLocalFolderCard && !isVaultModLabVerified(mod, certMap)) {
+        missingLabVaultMods.push(mod);
+        const src = resolveModSyncSource(mod);
+        if (src === "nexus") missingLabNexusCount++;
+        else if (src === "edge") missingLabEdgeCount++;
+        else missingLabLocalCount++;
+      }
+    }
+
+    const computedResult = {
+      bpTier4Count,
+      bpTier3Count,
+      bpBrokenCount,
+      bpUnstableCount,
+      bpUpdatesCount,
+      archiveVaultMods,
+      missingDepsVaultMods,
+      corruptedVaultMods,
+      missingLabVaultMods,
+      missingLabNexusCount,
+      missingLabEdgeCount,
+      missingLabLocalCount,
+      sandboxVaultMods,
+    };
+    overviewTelemetryCacheRef.current = {
+      deps: dataDeps,
+      value: computedResult,
+    };
+    return computedResult;
+  }, [
+    equipFilter,
+    activePlaySetForRadar,
+    activeSetName,
+    modList,
+    displayModList,
+    activeGameSchema,
+    ignoredGlobal,
+    networkUpdates,
+    storeConflictCount,
+    storeBrokenCounts,
+    radarCacheTick,
+    selectedVersion,
+    ownedDLC,
+    maskedDLC,
+    modListIndex,
+    resolveModBucket,
+    t,
+  ]);
 
   const handleCreateLocalFolder = React.useCallback(() => {
     const newId = `f_${Date.now()}`;
     setActiveLocalFolder(newId);
     setIsLocalFolderEditorOpen(true);
   }, []);
+
+  const handleOpenVersionPool = React.useCallback(() => {
+    setIsVersionPoolOpen(true);
+  }, []);
+
+  const handleOpenDlcManager = React.useCallback(() => {
+    useModalStore.getState().setIsDlcManagerOpen(true);
+  }, []);
+
+  const handleResetFilters = React.useCallback(() => {
+    setSearchQuery("");
+    setActiveCategory("ALL");
+    setActiveSubType("ALL");
+    if (setExclusiveSlotFilter) setExclusiveSlotFilter("ALL");
+    if (setDlcFilter) setDlcFilter("ALL");
+    if (setFilterSource) setFilterSource("ALL");
+    setFilterStatus("ALL");
+    setHideGhostCards(false);
+  }, [
+    setSearchQuery,
+    setActiveCategory,
+    setActiveSubType,
+    setExclusiveSlotFilter,
+    setDlcFilter,
+    setFilterSource,
+    setFilterStatus,
+  ]);
 
   const handleVaultContextMenu = React.useCallback((e: any, mod: any) => {
     setVaultContextMenu({ x: e.clientX, y: e.clientY, mod });
@@ -893,7 +1372,11 @@ const Vault = React.memo(function Vault(props: any) {
             setActiveSubType={setActiveSubType}
             exclusiveSlotFilter={exclusiveSlotFilter}
             setExclusiveSlotFilter={setExclusiveSlotFilter}
+            dlcFilter={dlcFilter}
+            setDlcFilter={setDlcFilter}
             activeGameSchema={activeGameSchema}
+            filterSource={filterSource}
+            setFilterSource={setFilterSource}
             filterStatus={filterStatus}
             setFilterStatus={setFilterStatus}
             equipFilter={equipFilter}
@@ -907,7 +1390,8 @@ const Vault = React.memo(function Vault(props: any) {
             onCreateLocalFolder={handleCreateLocalFolder}
             emptyLocalNodeCount={emptyLocalFolderIds.length}
             onClearEmptyLocalNodes={handleClearEmptyLocalFolders}
-            onOpenVersionPool={() => setIsVersionPoolOpen(true)}
+            onOpenVersionPool={handleOpenVersionPool}
+            onOpenDlcManager={handleOpenDlcManager}
             isBulkMode={isBulkMode}
             setIsBulkMode={setIsBulkMode}
             setSelectedMods={setSelectedMods}
@@ -918,209 +1402,688 @@ const Vault = React.memo(function Vault(props: any) {
       <VaultTabs t={t} equipFilter={equipFilter} setEquipFilter={setEquipFilter} vaultTabCounts={vaultTabCounts} finalVisibleMods={finalVisibleMods} equippedDisplayMods={equippedDisplayMods} visibleMods={visibleMods} displayModList={displayModList} selectedVersion={selectedVersion} />
 
       {equipFilter === "OVERVIEW" ? (() => {
-        const renderOverviewModCard = (item: any, keyPrefix: string, idx: number, isEquippedLane = false) => {
-          const rawStatus = String(item?.status || "").toLowerCase().replace(/_/g, " ").replace(/[^\w\s-]/gi, "").trim();
-          const statusMeta = (() => {
-            if (rawStatus === "corrupted" || rawStatus === "broken") {
-              return { label: t("status_corrupted", "Corrupted"), icon: t("icon_error", "error"), iconColor: "text-[var(--danger)]" };
+        const openModDossierFromVault = (target: any) => {
+          const item =
+            typeof target === "object" && target !== null && target.targetMod
+              ? target.targetMod
+              : target;
+          if (!item) return;
+          if (item.isVirtual && item.isLocalOverride && !item.isCollection) {
+            const targetId = item.dbId || item.familyId || item.setId;
+            if (targetId) {
+              window.dispatchEvent(
+                new CustomEvent("openLocalFolderEditor", { detail: targetId })
+              );
             }
-            if (rawStatus === "unstable") {
-              return { label: t("label_unstable", "Unstable"), icon: t("icon_warning", "warning"), iconColor: "text-[var(--warning)]" };
-            }
-            if (rawStatus === "under review" || rawStatus === "pending") {
-              return { label: t("status_dd_review", "Under Review"), icon: t("icon_schedule", "schedule"), iconColor: "text-[var(--accent)]" };
-            }
-            if (rawStatus === "synced") {
-              return { label: t("synced_badge", "Synced"), icon: t("icon_cloud_done", "cloud_done"), iconColor: "text-[var(--success)]" };
-            }
-            if (rawStatus === "stable" || rawStatus === "verified") {
-              return { label: t("status_stable", "Stable"), icon: t("icon_verified", "verified"), iconColor: "text-[var(--success)]" };
-            }
-            return { label: t("badge_local", "Unlinked"), icon: t("icon_science", "science"), iconColor: "text-[var(--accent)]" };
-          })();
-          const rawFileName = String(item?.file_extension || item?.name || "").toLowerCase();
-          const isScript = isScriptExtension(rawFileName, activeGameSchema) || String(item?.type || "").toLowerCase().includes("script");
-          const typeLabel = item?.isCollection
-            ? t("tab_cc", "Collection")
-            : isScript
-              ? t("type_script", "Script")
-              : t("module", "Module");
-          const modulesCount = Array.isArray(item?.flavors) && item.flavors.length > 1 ? item.flavors.length : 0;
-          const imgUrl = showImages !== false && (item.meta_image || item.image_url) ? (item.meta_image || item.image_url) : undefined;
-          const authorLabel = item.meta_author || item.author || t("unknown_mason", "Unknown {Mason}");
+            return;
+          }
+          let resolved = item;
+          if (typeof item === "string" || (!item.hash && !item.flavors)) {
+            const lookupKey =
+              typeof item === "string"
+                ? item
+                : item.rawName || item.name || item.id || "";
+            resolved =
+              modListIndex?.byHash?.get(lookupKey) ||
+              modListIndex?.byName?.get(lookupKey) ||
+              modListIndex?.byDbId?.get(String(lookupKey)) ||
+              (displayModList || []).find(
+                (m: any) =>
+                  m?.name === lookupKey ||
+                  m?.hash === lookupKey ||
+                  m?.dbId === lookupKey ||
+                  m?.displayName === lookupKey
+              ) ||
+              (typeof item === "string"
+                ? { name: item, displayName: item, isStub: true }
+                : item);
+          }
+          if (setMetaNameInput) setMetaNameInput(resolved.displayName || resolved.name || "");
+          if (setMetaAuthorInput) setMetaAuthorInput(resolved.author || "");
+          if (setMetaDescInput) setMetaDescInput(resolved.description || "");
+          if (setMetaImageInput) setMetaImageInput(resolved.image_url || resolved.imageUrl || "");
+          if (setMetaUrlInput) setMetaUrlInput(resolved.url || "");
+          if (setMetaVersionInput) {
+            setMetaVersionInput(resolved.latest_version || resolved.version || "");
+          }
+          if (setMetaAllowWriteInput) setMetaAllowWriteInput(resolved.allow_write || false);
+          if (setActiveDossier) setActiveDossier(resolved);
+        };
 
-          return (
-            <UniversalCard
-              key={`${keyPrefix}-${item.hash || item.name || idx}`}
-              layout="vertical"
-              image={imgUrl}
-              icon={!imgUrl ? getModIcon(item, activeGameSchema, t) : undefined}
-              customIcon={
-                <DynamicArtifactPreviewBanner
-                  data={item}
-                  icon={getModIcon(item, activeGameSchema, t)}
-                  heightClass="h-full"
-                />
-              }
-              title={formatDisplayName(item.displayName || item.meta_name || item.name || item.title || "")}
-              subtitle={`${t("by_author", "By")} ${authorLabel}`}
-              onClick={() => {
-                if (item.isVirtual && item.isLocalOverride && !item.isCollection) {
-                  const targetId = item.dbId || item.familyId || item.setId;
-                  if (targetId) window.dispatchEvent(new CustomEvent("openLocalFolderEditor", { detail: targetId }));
-                } else if (setActiveDossier) {
-                  setActiveDossier(item);
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                handleVaultContextMenu(e, item);
-              }}
-              imageOverlay={
-                <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-30 pointer-events-none">
-                  <div className={VAULT_CHIP_CLASS}>
-                    <span className={`material-symbols-outlined !text-[12px] ${statusMeta.iconColor}`}>
-                      {statusMeta.icon}
-                    </span>
-                    <span>{statusMeta.label}</span>
-                  </div>
-                  {isEquippedLane && (
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                        {t("icon_verified_user", "verified_user")}
-                      </span>
-                      <span>{t("status_active", "Active")}</span>
-                    </div>
-                  )}
-                </div>
-              }
-              badges={
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                      {item?.isCollection ? t("icon_folder_special", "folder_special") : isScript ? t("icon_terminal", "terminal") : t("icon_deployed_code", "deployed_code")}
-                    </span>
-                    <span className="text-[var(--subtext)]">{typeLabel}</span>
-                  </div>
-                  {modulesCount > 0 && (
-                    <div className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_account_tree", "account_tree")}
-                      </span>
-                      <span>+{modulesCount} {t("badge_modules_count", "Modules")}</span>
-                    </div>
-                  )}
-                </div>
-              }
-              footer={
-                <div className="flex items-center justify-between w-full gap-2">
-                  <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
-                    {item.created_at ? new Date(item.created_at).toLocaleDateString() : typeLabel}
-                  </span>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0 ml-auto">
-                    <span>{t("btn_inspect_short", "Inspect")}</span>
-                    <span className="material-symbols-outlined !text-[14px] leading-none">
-                      {t("icon_arrow_forward", "arrow_forward")}
-                    </span>
-                  </span>
-                </div>
-              }
-            />
+        const handleToggleOverviewMod = (
+          modItem: any,
+          currentlyEquipped: boolean,
+          overrideBroken = false,
+          keepBoth = false
+        ) => {
+          if (!modItem?.name || typeof toggleInActiveSet !== "function") return;
+          toggleInActiveSet(
+            modItem.name,
+            !overrideBroken,
+            currentlyEquipped,
+            !currentlyEquipped,
+            {
+              confirmedSwap: !keepBoth,
+              skipHighlanderSwap: Boolean(keepBoth),
+              confirmedAlert: true,
+            }
           );
         };
 
-        const equippedPreviewMods = (equippedDisplayMods || []).slice(0, 3);
-        const recentPreviewMods = recentOverviewMods.slice(0, 6);
-        const hasVaultAttention = unverifiedCount > 0 || emptyLocalFolderIds.length > 0;
+        const {
+          bpTier4Count,
+          bpTier3Count,
+          bpBrokenCount,
+          bpUnstableCount,
+          bpUpdatesCount,
+          archiveVaultMods,
+          missingDepsVaultMods,
+          corruptedVaultMods,
+          missingLabVaultMods,
+          missingLabNexusCount,
+          missingLabEdgeCount,
+          missingLabLocalCount,
+          sandboxVaultMods,
+        } = overviewTelemetry;
+
+        const bpCriticalTotal = bpTier4Count + bpBrokenCount;
+        const bpWarningTotal = bpTier3Count + bpUnstableCount;
+        const bpConflictsTotal = bpTier4Count + bpTier3Count;
+        const bpIncompatibleTotal = bpBrokenCount + bpUnstableCount;
+        const bpAlertTotal = bpCriticalTotal + bpWarningTotal + bpUpdatesCount;
+        const bpBreakdownLine = `${bpUpdatesCount} ${t("updates_modal_title", "Updates")} • ${bpConflictsTotal} ${t("tab_matrix", "Conflicts")} • ${bpIncompatibleTotal} ${t("citizen_action_incompatible", "Incompatible")}`;
+
+        const resetToVaultWithFilter = (nextSource = "ALL", nextStatus = "ALL") => {
+          setSearchQuery("");
+          setActiveCategory("ALL");
+          setActiveSubType("ALL");
+          if (typeof setExclusiveSlotFilter === "function") setExclusiveSlotFilter("ALL");
+          if (typeof setDlcFilter === "function") setDlcFilter("ALL");
+          if (typeof setFilterSource === "function") setFilterSource(nextSource);
+          setFilterStatus(nextStatus);
+          setHideGhostCards(false);
+          setEquipFilter("ALL");
+        };
+
+        const hygieneCount = corruptedVaultMods.length + emptyLocalFolderIds.length;
+        const totalVaultHygieneAlerts =
+          archiveVaultMods.length + missingDepsVaultMods.length + hygieneCount;
 
         return (
         <div>
           <CommandScreenLayout>
             <CommandScreenBody>
               <CommandScreenMain>
-                {hasVaultAttention && (
-                  <div className="flex flex-col gap-4 w-full">
-                    <CommandScreenSectionHeading
-                      title={t("needs_attention", "Needs Attention")}
-                      subtitle={t("vault_attention_sub", "Unverified local {mods} and folder hygiene items awaiting review.")}
-                      icon={t("icon_warning_amber", "warning_amber")}
-                      iconColorClass="text-[var(--warning)]"
-                    />
-                    <div className="sa-card-grid w-full">
-                      {unverifiedCount > 0 && (
-                        <LiquidGlassAlertCard
-                          icon={t("icon_science", "science")}
-                          accentVar="var(--warning)"
-                          iconColorClass="text-[var(--warning)]"
-                          badgeIcon={t("icon_extension", "extension")}
-                          badgeLabel={`${unverifiedCount} • ${t("unverified", "Unverified")}`}
-                          overline={t("vault_title", "Your {Vault}")}
-                          title={t("vault_unverified_alert_title", "Unverified Local {Mods}")}
-                          description={t(
-                            "vault_unverified_alert_desc",
-                            "Review unlinked local {mods} to verify metadata, versions, or test stability in {Lab}."
-                          )}
-                          actionIcon={t("icon_visibility", "visibility")}
-                          actionLabel={t("vault_review_unverified_btn", "Review Unverified")}
-                          onAction={() => {
-                            setEquipFilter("ALL");
-                            setFilterStatus("UNVERIFIED");
-                            setActiveCategory("ALL");
-                            setActiveSubType("ALL");
-                          }}
-                        />
-                      )}
-                      {emptyLocalFolderIds.length > 0 && (
-                        <LiquidGlassAlertCard
-                          icon={t("icon_delete_sweep", "delete_sweep")}
-                          accentVar="var(--warning)"
-                          iconColorClass="text-[var(--warning)]"
-                          badgeIcon={t("icon_folder_off", "folder_off")}
-                          badgeLabel={`${emptyLocalFolderIds.length}`}
-                          overline={t("local_folders", "Local Folders")}
-                          title={t("vault_clear_empty_nodes", "Clear Empty Nodes")}
-                          description={t(
-                            "vault_clear_empty_nodes_desc",
-                            "Remove empty local folders that contain 0 {mods}."
-                          )}
-                          actionIcon={t("icon_delete_sweep", "delete_sweep")}
-                          actionLabel={t("vault_clear_empty_nodes", "Clear Empty Nodes")}
-                          onAction={handleClearEmptyLocalFolders}
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {equippedPreviewMods.length > 0 && (
-                  <div className="flex flex-col gap-4 w-full">
-                    <CommandScreenSectionHeading
-                      title={t("vault_equipped_lane_title", "Active in {Blueprint}")}
-                      subtitle={playSets?.[activePlaySetIndex]?.name || t("term_blueprint", "{Blueprint}")}
-                      icon={t("icon_verified_user", "verified_user")}
-                      onJump={() => setEquipFilter("EQUIPPED")}
-                    />
-                    <div className="sa-card-grid w-full">
-                      {equippedPreviewMods.map((item: any, idx: number) =>
-                        renderOverviewModCard(item, "equipped", idx, true)
-                      )}
-                    </div>
-                  </div>
-                )}
-
+                {/* Row 1: Blueprint Alerts — Summary Alert Cards Only (Matches Radar Sweep & Command Center) */}
                 <div className="flex flex-col gap-4 w-full">
                   <CommandScreenSectionHeading
-                    title={t("recent_injections", "Recent {Mod} Injections")}
-                    subtitle={t("vault_recent_sub", "Latest {mods} indexed inside your local {Vault}.")}
-                    icon={t("icon_history", "history")}
-                    onJump={() => setEquipFilter("ALL")}
+                    title={t("blueprint_alerts_title", "{Blueprint} Alerts")}
+                    subtitle={
+                      playSets?.[activePlaySetIndex]?.name ||
+                      t("term_blueprint", "{Blueprint}")
+                    }
+                    icon={t("icon_shield", "shield")}
+                    iconColorClass={
+                      bpCriticalTotal > 0
+                        ? "text-[var(--danger)]"
+                        : bpWarningTotal > 0
+                          ? "text-[var(--warning)]"
+                          : bpUpdatesCount > 0
+                            ? "text-[var(--accent)]"
+                            : "text-[var(--success)]"
+                    }
+                    onJump={() =>
+                      useModalStore.getState().setIsConflictRadarOpen(true)
+                    }
                   />
-
                   <div className="sa-card-grid w-full">
-                    {recentPreviewMods.map((item: any, idx: number) =>
-                      renderOverviewModCard(item, "recent", idx, false)
+                    {/* Anchor Card */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={
+                        bpCriticalTotal > 0
+                          ? t("icon_gpp_bad", "gpp_bad")
+                          : bpWarningTotal > 0
+                            ? t("icon_warning_amber", "warning_amber")
+                            : bpUpdatesCount > 0
+                              ? t("icon_update", "update")
+                              : t("icon_check_circle", "check_circle")
+                      }
+                      accentVar={
+                        bpCriticalTotal > 0
+                          ? "var(--danger)"
+                          : bpWarningTotal > 0
+                            ? "var(--warning)"
+                            : bpUpdatesCount > 0
+                              ? "var(--accent)"
+                              : "var(--success)"
+                      }
+                      iconColorClass={
+                        bpCriticalTotal > 0
+                          ? "text-[var(--danger)]"
+                          : bpWarningTotal > 0
+                            ? "text-[var(--warning)]"
+                            : bpUpdatesCount > 0
+                              ? "text-[var(--accent)]"
+                              : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_radar", "radar")}
+                      badgeLabel={
+                        bpAlertTotal > 0
+                          ? `${bpAlertTotal} ${t("alerts", "Alerts")}`
+                          : t("sys_stable", "System Stable")
+                      }
+                      overline={
+                        playSets?.[activePlaySetIndex]?.name ||
+                        t("term_blueprint", "{Blueprint}")
+                      }
+                      title={
+                        bpCriticalTotal > 0
+                          ? t("crit_fail", "Critical Failures")
+                          : bpWarningTotal > 0
+                            ? t("system_alerts_title", "System Alerts")
+                            : bpUpdatesCount > 0
+                              ? t("updates_avail", "Updates Available")
+                              : t("sys_stable", "System Stable")
+                      }
+                      description={bpBreakdownLine}
+                      actionIcon={t("icon_radar", "radar")}
+                      actionLabel={t("radar_title", "Conflict Scanner")}
+                      onAction={() =>
+                        useModalStore.getState().setIsConflictRadarOpen(true)
+                      }
+                      onClick={() =>
+                        useModalStore.getState().setIsConflictRadarOpen(true)
+                      }
+                    />
+
+                    {/* Card 2: Critical Failures */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_gpp_bad", "gpp_bad")}
+                      accentVar={bpCriticalTotal > 0 ? "var(--danger)" : "var(--success)"}
+                      iconColorClass={
+                        bpCriticalTotal > 0 ? "text-[var(--danger)]" : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_swords", "swords")}
+                      badgeLabel={`${bpCriticalTotal}`}
+                      overline={`${bpTier4Count} S4 • ${bpBrokenCount} ${t("status_corrupted", "Corrupted")}`}
+                      title={t("crit_fail", "Critical Failures")}
+                      description={t(
+                        "radar_fatal_desc",
+                        "Severity 4 collisions, broken {mods}, or missing required dependencies in your active {Blueprint}."
+                      )}
+                      actionIcon={t("icon_troubleshoot", "troubleshoot")}
+                      actionLabel={`${t("btn_review", "Review")} (${bpCriticalTotal})`}
+                      onAction={() => setAlertsPanelMode("critical")}
+                      onClick={() => setAlertsPanelMode("critical")}
+                    />
+
+                    {/* Card 3: Warnings / System Alerts */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_warning_amber", "warning_amber")}
+                      accentVar={bpWarningTotal > 0 ? "var(--warning)" : "var(--success)"}
+                      iconColorClass={
+                        bpWarningTotal > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_tune", "tune")}
+                      badgeLabel={`${bpWarningTotal}`}
+                      overline={`${bpTier3Count} S3 • ${bpUnstableCount} ${t("label_unstable", "Unstable")}`}
+                      title={t("system_alerts_title", "System Alerts")}
+                      description={t(
+                        "radar_tuning_desc",
+                        "Severity 3 load-order overrides, unstable {mods}, or patch warnings in your active {Blueprint}."
+                      )}
+                      actionIcon={t("icon_tune", "tune")}
+                      actionLabel={`${t("btn_review", "Review")} (${bpWarningTotal})`}
+                      onAction={() => setAlertsPanelMode("alert")}
+                      onClick={() => setAlertsPanelMode("alert")}
+                    />
+
+                    {/* Card 4: Updates Available */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_update", "update")}
+                      accentVar={bpUpdatesCount > 0 ? "var(--accent)" : "var(--success)"}
+                      iconColorClass={
+                        bpUpdatesCount > 0 ? "text-[var(--accent)]" : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_cloud_download", "cloud_download")}
+                      badgeLabel={`${bpUpdatesCount}`}
+                      overline={t("blueprint_alerts_title", "{Blueprint} Alerts")}
+                      title={t("updates_avail", "Updates Available")}
+                      description={t(
+                        "vault_bp_updates_card_desc",
+                        "Verified {Nexus} and Static Edge updates detected for {mods} equipped in your active {Blueprint}."
+                      )}
+                      actionIcon={t("icon_update", "update")}
+                      actionLabel={`${t("updates_avail", "Updates Available")} (${bpUpdatesCount})`}
+                      onAction={() => useModalStore.getState().setShowUpdatesModal(true)}
+                      onClick={() => useModalStore.getState().setShowUpdatesModal(true)}
+                    />
+                  </div>
+                </div>
+
+                {/* Row 2: Vault Alerts — Summary Alert Cards Opening SidePanel (Zero Vault Filter Bouncing) */}
+                <div className="flex flex-col gap-4 w-full">
+                  <CommandScreenSectionHeading
+                    title={t("vault_alerts_title", "{Vault} Alerts")}
+                    subtitle={t(
+                      "vault_alerts_row_sub",
+                      "Cross-backup archive mismatches, missing dependencies, and hygiene across your entire {Vault}."
                     )}
+                    icon={t("icon_account_balance", "account_balance")}
+                    iconColorClass={
+                      missingDepsVaultMods.length > 0 || corruptedVaultMods.length > 0
+                        ? "text-[var(--danger)]"
+                        : totalVaultHygieneAlerts > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                    }
+                    onJump={() =>
+                      setOverviewDrawer({ group: "vault_alerts", subTab: "ALL" })
+                    }
+                  />
+                  <div className="sa-card-grid w-full">
+                    {/* Anchor Card */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={
+                        totalVaultHygieneAlerts > 0
+                          ? t("icon_inventory_2", "inventory_2")
+                          : t("icon_verified", "verified")
+                      }
+                      accentVar={
+                        missingDepsVaultMods.length > 0 || corruptedVaultMods.length > 0
+                          ? "var(--danger)"
+                          : totalVaultHygieneAlerts > 0
+                            ? "var(--warning)"
+                            : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingDepsVaultMods.length > 0 || corruptedVaultMods.length > 0
+                          ? "text-[var(--danger)]"
+                          : totalVaultHygieneAlerts > 0
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_account_balance", "account_balance")}
+                      badgeLabel={`${totalVaultHygieneAlerts} ${t("alerts", "Alerts")}`}
+                      overline={t("term_vault", "{Vault}")}
+                      title={t("vault_alerts_title", "{Vault} Alerts")}
+                      description={t(
+                        "vault_alerts_anchor_desc",
+                        "Inspect {Vault}-wide missing dependencies, cross-backup archives, and {mod} version pools in one panel."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${totalVaultHygieneAlerts})`}
+                      onAction={() =>
+                        setOverviewDrawer({ group: "vault_alerts", subTab: "ALL" })
+                      }
+                      secondaryActionIcon={t("icon_history", "history")}
+                      secondaryActionLabel={t("term_backups", "{Backups}")}
+                      onSecondaryAction={() => setIsVersionPoolOpen(true)}
+                      onClick={() =>
+                        setOverviewDrawer({ group: "vault_alerts", subTab: "ALL" })
+                      }
+                    />
+
+                    {/* Card 2: Archives */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_archive", "archive")}
+                      accentVar={
+                        archiveVaultMods.length > 0 ? "var(--warning)" : "var(--success)"
+                      }
+                      iconColorClass={
+                        archiveVaultMods.length > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_update_disabled", "update_disabled")}
+                      badgeLabel={`${archiveVaultMods.length}`}
+                      overline={t("vault_alerts_title", "{Vault} Alerts")}
+                      title={t("filter_archives", "Archives")}
+                      description={t(
+                        "vault_archives_cross_backup_desc",
+                        "No {mod} and game versions match across your current installation or any {Backups}."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("filter_archives", "Archives")} (${archiveVaultMods.length})`}
+                      onAction={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "ARCHIVES",
+                        })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "ARCHIVES",
+                        })
+                      }
+                    />
+
+                    {/* Card 3: Missing Dependencies Across Entire Vault */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_extension_off", "extension_off")}
+                      accentVar={
+                        missingDepsVaultMods.length > 0
+                          ? "var(--danger)"
+                          : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingDepsVaultMods.length > 0
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_account_tree", "account_tree")}
+                      badgeLabel={`${missingDepsVaultMods.length}`}
+                      overline={t("vault_alerts_title", "{Vault} Alerts")}
+                      title={t("badge_missing_dep", "Missing Dependency")}
+                      description={t(
+                        "vault_missing_deps_all_desc",
+                        "{Mods} across your entire {Vault} missing required companion {mods} or coupled twins."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${missingDepsVaultMods.length})`}
+                      onAction={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "MISSING_DEPS",
+                        })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "MISSING_DEPS",
+                        })
+                      }
+                    />
+
+                    {/* Card 4: Corrupted & Hygiene */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_pest_control", "pest_control")}
+                      accentVar={
+                        corruptedVaultMods.length > 0
+                          ? "var(--danger)"
+                          : emptyLocalFolderIds.length > 0
+                            ? "var(--warning)"
+                            : "var(--success)"
+                      }
+                      iconColorClass={
+                        corruptedVaultMods.length > 0
+                          ? "text-[var(--danger)]"
+                          : emptyLocalFolderIds.length > 0
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_report", "report")}
+                      badgeLabel={`${hygieneCount}`}
+                      overline={`${corruptedVaultMods.length} ${t("status_corrupted", "Corrupted")} • ${emptyLocalFolderIds.length} ${t("local_folders", "Empty Folders")}`}
+                      title={t("vault_hygiene_tab", "Corrupted & Hygiene")}
+                      description={t(
+                        "vault_corrupted_all_desc",
+                        "{Mods} flagged as broken or quarantined and empty local folders across your {Vault}."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${hygieneCount})`}
+                      onAction={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "HYGIENE",
+                        })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({
+                          group: "vault_alerts",
+                          subTab: "HYGIENE",
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Row 3: Missing Lab Reports — Summary Cards by Source Opening SidePanel */}
+                <div className="flex flex-col gap-4 w-full">
+                  <CommandScreenSectionHeading
+                    title={t("vault_missing_lab_title", "Missing {Lab} Reports")}
+                    subtitle={t(
+                      "vault_missing_lab_sub",
+                      "Any {mod} across Static Edge, {Nexus}, or Local without a verified {Lab} report."
+                    )}
+                    icon={t("icon_science", "science")}
+                    iconColorClass={
+                      missingLabVaultMods.length > 0
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--success)]"
+                    }
+                    onJump={() =>
+                      setOverviewDrawer({ group: "missing_lab", subTab: "ALL" })
+                    }
+                  />
+                  <div className="sa-card-grid w-full">
+                    {/* Anchor Card */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_science", "science")}
+                      accentVar={
+                        missingLabVaultMods.length > 0
+                          ? "var(--warning)"
+                          : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingLabVaultMods.length > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_biotech", "biotech")}
+                      badgeLabel={`${missingLabVaultMods.length} ${t("unverified", "Unverified")}`}
+                      overline={t("term_lab", "{Lab}")}
+                      title={t("vault_missing_lab_title", "Missing {Lab} Reports")}
+                      description={t(
+                        "vault_missing_lab_desc",
+                        "Verify runtime stability in {Lab} to seal local certificates for Static Edge and {Nexus} {mods}."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${missingLabVaultMods.length})`}
+                      onAction={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "ALL" })
+                      }
+                      secondaryActionIcon={t("icon_science", "science")}
+                      secondaryActionLabel={t("open_homestead_lab", "Open {Lab}")}
+                      onSecondaryAction={() =>
+                        (props.setView || useStore.getState().setView)("lab")
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "ALL" })
+                      }
+                    />
+
+                    {/* Card 2: Nexus Missing Lab */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_hub", "hub")}
+                      accentVar={
+                        missingLabNexusCount > 0 ? "var(--accent)" : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingLabNexusCount > 0
+                          ? "text-[var(--accent)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_science", "science")}
+                      badgeLabel={`${missingLabNexusCount}`}
+                      overline={t("badge_source_nexus", "{Nexus}")}
+                      title={t("vault_missing_lab_nexus_card", "{Nexus} Unverified")}
+                      description={t(
+                        "vault_missing_lab_nexus_desc",
+                        "Installed Tier-0 {Nexus} {mods} without a local {Lab} runtime certificate on this rig."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${missingLabNexusCount})`}
+                      onAction={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "NEXUS" })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "NEXUS" })
+                      }
+                    />
+
+                    {/* Card 3: Static Edge Missing Lab */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_rss_feed", "rss_feed")}
+                      accentVar={
+                        missingLabEdgeCount > 0 ? "var(--warning)" : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingLabEdgeCount > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_science", "science")}
+                      badgeLabel={`${missingLabEdgeCount}`}
+                      overline={t("badge_source_edge", "Edge")}
+                      title={t("vault_missing_lab_edge_card", "Static Edge Unverified")}
+                      description={t(
+                        "vault_missing_lab_edge_desc",
+                        "Subscribed Static Edge {mods} awaiting local {Lab} runtime verification."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${missingLabEdgeCount})`}
+                      onAction={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "EDGE" })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "EDGE" })
+                      }
+                    />
+
+                    {/* Card 4: Local Missing Lab */}
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_hard_drive", "hard_drive")}
+                      accentVar={
+                        missingLabLocalCount > 0 ? "var(--warning)" : "var(--success)"
+                      }
+                      iconColorClass={
+                        missingLabLocalCount > 0
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--success)]"
+                      }
+                      badgeIcon={t("icon_science", "science")}
+                      badgeLabel={`${missingLabLocalCount}`}
+                      overline={t("badge_source_local", "Local")}
+                      title={t("vault_missing_lab_local_card", "Local Unverified")}
+                      description={t(
+                        "vault_missing_lab_local_desc",
+                        "Standalone local {Vault} {mods} without a sealed {Lab} verification report."
+                      )}
+                      actionIcon={t("icon_view_sidebar", "view_sidebar")}
+                      actionLabel={`${t("btn_review", "Review")} (${missingLabLocalCount})`}
+                      onAction={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "LOCAL" })
+                      }
+                      onClick={() =>
+                        setOverviewDrawer({ group: "missing_lab", subTab: "LOCAL" })
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Row 4: Sandbox Artifacts — Anchor Card Links to Vault Filter + Interactive ModCards (Equip / Unequip / Dossier) */}
+                <div className="flex flex-col gap-4 w-full">
+                  <CommandScreenSectionHeading
+                    title={t("vault_sandbox_row_title", "Sandbox {Mods}")}
+                    subtitle={t(
+                      "vault_sandbox_row_sub",
+                      "Equip, unequip, or inspect local Sandbox builds directly, or jump to the {Vault} Sandbox filter."
+                    )}
+                    icon={t("icon_construction", "construction")}
+                    iconColorClass="text-[var(--accent)]"
+                    onJump={() => resetToVaultWithFilter("SANDBOX", "ALL")}
+                  />
+                  <div className="sa-card-grid w-full">
+                    <LiquidGlassAlertCard
+                      isAlertCard={true}
+                      tintedBorder={true}
+                      icon={t("icon_construction", "construction")}
+                      accentVar="var(--accent)"
+                      iconColorClass="text-[var(--accent)]"
+                      badgeIcon={t("icon_code", "code")}
+                      badgeLabel={`${sandboxVaultMods.length} ${t("filter_dev", "Sandbox")}`}
+                      overline={t("filter_dev", "Sandbox")}
+                      title={t("vault_sandbox_row_title", "Sandbox {Mods}")}
+                      description={t(
+                        "vault_sandbox_row_desc",
+                        "Test local Sandbox {mods} in your active {Blueprint}, open their Dossier, or filter all Sandbox builds in {Vault}."
+                      )}
+                      actionIcon={t("icon_filter_alt", "filter_alt")}
+                      actionLabel={`${t("view_all", "View All")} (${sandboxVaultMods.length})`}
+                      onAction={() => resetToVaultWithFilter("SANDBOX", "ALL")}
+                      secondaryActionIcon={t("icon_handyman", "handyman")}
+                      secondaryActionLabel={t("nav_workshop", "Workshop")}
+                      onSecondaryAction={() => {
+                        if (session) {
+                          (props.setView || useStore.getState().setView)("MasonHub");
+                        } else {
+                          resetToVaultWithFilter("SANDBOX", "ALL");
+                        }
+                      }}
+                      onClick={() => resetToVaultWithFilter("SANDBOX", "ALL")}
+                    />
+                    {sandboxVaultMods.slice(0, 3).map((item: any, idx: number) => {
+                      const isEquipped = activeSetEquipContext.isModCardEquipped(item);
+                      return (
+                        <ModCard
+                          key={`sandbox-${item.hash || item.name || idx}`}
+                          layout="standard"
+                          hideHitBox={true}
+                          mod={item}
+                          gameVersion={selectedVersion}
+                          ownedDLC={ownedDLC}
+                          maskedDLC={maskedDLC}
+                          anarchyRules={anarchyRules}
+                          isInActiveSet={isEquipped}
+                          onSelect={() => openModDossierFromVault(item)}
+                          onInspectItem={(target: any) => openModDossierFromVault(target)}
+                          onToggleSet={(
+                            e: React.MouseEvent,
+                            overrideBroken = false,
+                            keepBoth = false
+                          ) => {
+                            e.stopPropagation();
+                            handleToggleOverviewMod(
+                              item,
+                              isEquipped,
+                              overrideBroken,
+                              keepBoth
+                            );
+                          }}
+                          onContextMenu={(e: React.MouseEvent) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleVaultContextMenu(e, item);
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
               </CommandScreenMain>
@@ -1152,13 +2115,14 @@ const Vault = React.memo(function Vault(props: any) {
                       onClick={() => setEquipFilter("UNEQUIPPED")}
                     />
                     <CommandScreenMetricTile
-                      icon={t("icon_warning", "warning")}
-                      value={unverifiedCount}
-                      label={t("unverified", "Unverified")}
-                      valueColorClass={unverifiedCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
+                      icon={t("icon_hard_drive", "hard_drive")}
+                      value={localOnlyCount}
+                      label={t("badge_source_local", "Local")}
+                      valueColorClass="theme-text-accent"
                       onClick={() => {
                         setEquipFilter("ALL");
-                        setFilterStatus("UNVERIFIED");
+                        setFilterSource && setFilterSource("LOCAL");
+                        setFilterStatus("ALL");
                         setActiveCategory("ALL");
                         setActiveSubType("ALL");
                       }}
@@ -1170,7 +2134,12 @@ const Vault = React.memo(function Vault(props: any) {
                       valueColorClass="theme-text-accent"
                       onClick={() => {
                         setEquipFilter("ALL");
-                        setActiveCategory("LOCAL_FOLDERS");
+                        if (setFilterSource) {
+                          setFilterSource("LOCAL_FOLDERS");
+                          setActiveCategory("ALL");
+                        } else {
+                          setActiveCategory("LOCAL_FOLDERS");
+                        }
                       }}
                     />
                     <CommandScreenMetricTile
@@ -1185,18 +2154,32 @@ const Vault = React.memo(function Vault(props: any) {
               >
                 <div className="flex flex-col gap-4">
                   <CommandScreenQuickLink
-                    icon={t("icon_warning", "warning")}
-                    title={t("unverified", "Unverified")}
-                    subtitle={`${unverifiedCount} ${t("tab_mods", "{Mods}")}`}
-                    iconColorClass={unverifiedCount > 0 ? "text-[var(--warning)]" : "text-[var(--success)]"}
-                    onClick={() => { setEquipFilter("ALL"); setFilterStatus("UNVERIFIED"); setActiveCategory("ALL"); setActiveSubType("ALL"); }}
+                    icon={t("icon_hard_drive", "hard_drive")}
+                    title={t("badge_source_local", "Local")}
+                    subtitle={`${localOnlyCount} ${t("tab_mods", "{Mods}")}`}
+                    iconColorClass="text-[var(--accent)]"
+                    onClick={() => {
+                      setEquipFilter("ALL");
+                      setFilterSource && setFilterSource("LOCAL");
+                      setFilterStatus("ALL");
+                      setActiveCategory("ALL");
+                      setActiveSubType("ALL");
+                    }}
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_folder_shared", "folder_shared")}
                     title={t("local_folders", "Local Folders")}
                     subtitle={`${localFolderCount} ${t("title_artifacts", "Your {Mods}")}`}
                     iconColorClass="text-[var(--accent)]"
-                    onClick={() => { setEquipFilter("ALL"); setActiveCategory("LOCAL_FOLDERS"); }}
+                    onClick={() => {
+                      setEquipFilter("ALL");
+                      if (setFilterSource) {
+                        setFilterSource("LOCAL_FOLDERS");
+                        setActiveCategory("ALL");
+                      } else {
+                        setActiveCategory("LOCAL_FOLDERS");
+                      }
+                    }}
                   />
                   <CommandScreenQuickLink
                     icon={t("icon_create_new_folder", "create_new_folder")}
@@ -1229,6 +2212,17 @@ const Vault = React.memo(function Vault(props: any) {
                     iconColorClass="text-[var(--accent)]"
                   />
 
+                  <CommandScreenQuickLink
+                    icon={t("icon_extension", "extension")}
+                    title={t("dlc_manager_title", "DLC Manager")}
+                    subtitle={t(
+                      "dlc_manager_quick_sub",
+                      "Correct installed DLC packs and mask selected DLC on game launch"
+                    )}
+                    onClick={() => useModalStore.getState().setIsDlcManagerOpen(true)}
+                    iconColorClass="text-[var(--accent)]"
+                  />
+
                   {vaultTabCounts.archives > 0 && (
                     <CommandScreenQuickLink
                       icon={t("icon_delete_sweep", "delete_sweep")}
@@ -1237,7 +2231,7 @@ const Vault = React.memo(function Vault(props: any) {
                       onClick={() => {
                         const allFilesToPurge = new Map<string, string>();
                         displayModList.forEach((mod: any) => {
-                          if (classifyVaultMod(mod) === "ARCHIVES") {
+                          if (resolveModBucket(mod) === "ARCHIVES") {
                             if (mod.isVirtual && mod.flavors) {
                               mod.flavors.forEach((f: any) => {
                                 if (f.name) allFilesToPurge.set(f.name, f.displayName || mod.displayName || f.name);
@@ -1290,7 +2284,6 @@ const Vault = React.memo(function Vault(props: any) {
             setMetaImageInput={setMetaImageInput}
             setMetaAllowWriteInput={setMetaAllowWriteInput}
             setActiveDossier={setActiveDossier}
-            drawerConfirmHash={drawerConfirmHash}
             setIsDropzoneOpen={setIsDropzoneOpen}
             currentPage={currentPage}
             setCurrentPage={setCurrentPage}
@@ -1309,73 +2302,195 @@ const Vault = React.memo(function Vault(props: any) {
             expandedFolder={expandedFolder}
             setExpandedFolder={setExpandedFolder}
             hideGhostCards={hideGhostCards}
-            hasActiveFilters={Boolean(searchQuery?.trim() || activeCategory !== "ALL" || activeSubType !== "ALL" || filterStatus !== "ALL" || hideGhostCards)}
-            onResetFilters={() => {
-              setSearchQuery("");
-              setActiveCategory("ALL");
-              setActiveSubType("ALL");
-              setFilterStatus("ALL");
-              setHideGhostCards(false);
-            }}
+            hasActiveFilters={Boolean(searchQuery?.trim() || activeCategory !== "ALL" || activeSubType !== "ALL" || (exclusiveSlotFilter && exclusiveSlotFilter !== "ALL") || (dlcFilter && dlcFilter !== "ALL") || filterSource !== "ALL" || filterStatus !== "ALL" || hideGhostCards)}
+            onResetFilters={handleResetFilters}
             setSelectedMods={setSelectedMods}
             setActiveLocalFolder={setActiveLocalFolder}
             setIsLocalFolderEditorOpen={setIsLocalFolderEditorOpen}
+            onDeleteLocalFolders={handleDeleteLocalFolders}
             onContextMenu={handleVaultContextMenu}
           />
         </div>
       )}
 
-      <VaultToolsSidePanel
-        activeTier3Conflict={activeTier3Conflict}
-        setActiveTier3Conflict={setActiveTier3Conflict}
-        applyConflictOverride={applyConflictOverride}
-      />
+      <React.Suspense fallback={null}>
+        {alertsPanelMode !== null && (
+          <CommandAlertsPanel
+            isOpen={alertsPanelMode !== null}
+            onClose={() => setAlertsPanelMode(null)}
+            mode={alertsPanelMode || "critical"}
+            playSet={playSets?.[activePlaySetIndex] || null}
+            modList={modList}
+            allow_write={true}
+            vaultPath={props.modsPath || props.vaultPath || useStore.getState().vaultPath}
+            toggleInActiveSet={toggleInActiveSet}
+          />
+        )}
+        {overviewDrawer !== null && (
+          <VaultOverviewAlertsSidePanel
+            isOpen={overviewDrawer !== null}
+            onClose={() => setOverviewDrawer(null)}
+            drawerGroup={overviewDrawer.group}
+            initialSubTab={overviewDrawer.subTab}
+            archiveMods={overviewTelemetry.archiveVaultMods}
+            missingDepsMods={overviewTelemetry.missingDepsVaultMods}
+            corruptedMods={overviewTelemetry.corruptedVaultMods}
+            missingLabMods={overviewTelemetry.missingLabVaultMods}
+            emptyLocalFolderCount={emptyLocalFolderIds.length}
+            onClearEmptyLocalFolders={handleClearEmptyLocalFolders}
+            onOpenVersionPool={handleOpenVersionPool}
+            onPurgeArchives={() => {
+              const allFilesToPurge = new Map<string, string>();
+              displayModList.forEach((mod: any) => {
+                if (resolveModBucket(mod) === "ARCHIVES") {
+                  if (mod.isVirtual && mod.flavors) {
+                    mod.flavors.forEach((f: any) => {
+                      if (f.name) {
+                        allFilesToPurge.set(
+                          f.name,
+                          f.displayName || mod.displayName || f.name
+                        );
+                      }
+                    });
+                  } else if (mod.name) {
+                    allFilesToPurge.set(mod.name, mod.displayName || mod.name);
+                  }
+                }
+              });
+              setPurgeTargetFiles(
+                Array.from(allFilesToPurge.entries()).map(([file, name]) => ({
+                  file,
+                  name,
+                })) as any
+              );
+            }}
+            onOpenLab={() =>
+              (props.setView || useStore.getState().setView)("lab")
+            }
+            isModEquipped={(mod: any) => activeSetEquipContext.isModCardEquipped(mod)}
+            onToggleModInSet={(
+              modItem: any,
+              currentlyEquipped: boolean,
+              overrideBroken = false,
+              keepBoth = false
+            ) => {
+              if (!modItem?.name || typeof toggleInActiveSet !== "function") return;
+              toggleInActiveSet(
+                modItem.name,
+                !overrideBroken,
+                currentlyEquipped,
+                !currentlyEquipped,
+                {
+                  confirmedSwap: !keepBoth,
+                  skipHighlanderSwap: Boolean(keepBoth),
+                  confirmedAlert: true,
+                }
+              );
+            }}
+            onInspectMod={(target: any) => {
+              const item =
+                typeof target === "object" && target !== null && target.targetMod
+                  ? target.targetMod
+                  : target;
+              if (!item) return;
+              const lookupKey =
+                typeof item === "string"
+                  ? item
+                  : item.rawName || item.name || item.id || "";
+              const resolved =
+                typeof item === "object" && (item.hash || item.flavors)
+                  ? item
+                  : modListIndex?.byHash?.get(lookupKey) ||
+                    modListIndex?.byName?.get(lookupKey) ||
+                    modListIndex?.byDbId?.get(String(lookupKey)) ||
+                    (displayModList || []).find(
+                      (m: any) =>
+                        m?.name === lookupKey ||
+                        m?.hash === lookupKey ||
+                        m?.dbId === lookupKey ||
+                        m?.displayName === lookupKey
+                    ) ||
+                    (typeof item === "string"
+                      ? { name: item, displayName: item, isStub: true }
+                      : item);
+              if (setMetaNameInput) setMetaNameInput(resolved.displayName || resolved.name || "");
+              if (setMetaAuthorInput) setMetaAuthorInput(resolved.author || "");
+              if (setMetaDescInput) setMetaDescInput(resolved.description || "");
+              if (setMetaImageInput) setMetaImageInput(resolved.image_url || resolved.imageUrl || "");
+              if (setMetaUrlInput) setMetaUrlInput(resolved.url || "");
+              if (setMetaVersionInput) {
+                setMetaVersionInput(resolved.latest_version || resolved.version || "");
+              }
+              if (setMetaAllowWriteInput) setMetaAllowWriteInput(resolved.allow_write || false);
+              if (setActiveDossier) setActiveDossier(resolved);
+            }}
+            selectedVersion={selectedVersion}
+            ownedDLC={ownedDLC}
+            maskedDLC={maskedDLC}
+            anarchyRules={anarchyRules}
+          />
+        )}
+      </React.Suspense>
 
-      <VaultLocalFolderEditorSidePanel
-        isOpen={isLocalFolderEditorOpen}
-        onClose={() => setIsLocalFolderEditorOpen(false)}
-        activeLocalFolder={activeLocalFolder}
-        setActiveLocalFolder={setActiveLocalFolder}
-        confirmDeleteId={confirmDeleteId}
-        setConfirmDeleteId={setConfirmDeleteId}
-        renameFolderInput={renameFolderInput}
-        setRenameFolderInput={setRenameFolderInput}
-        runRadarSweep={runRadarSweep}
-        displayModList={displayModList}
-        setIsBulkMode={setIsBulkMode}
-        setBulkAddTarget={setBulkAddTarget}
-      />
+      {activeTier3Conflict && (
+        <VaultToolsSidePanel
+          activeTier3Conflict={activeTier3Conflict}
+          setActiveTier3Conflict={setActiveTier3Conflict}
+          applyConflictOverride={applyConflictOverride}
+        />
+      )}
 
-      <VaultVersionPoolSidePanel
-        isOpen={isVersionPoolOpen}
-        onClose={() => setIsVersionPoolOpen(false)}
-        runRadarSweep={runRadarSweep}
-        setStatus={setStatus}
-        displayModList={displayModList}
-      />
+      {isLocalFolderEditorOpen && (
+        <VaultLocalFolderEditorSidePanel
+          isOpen={isLocalFolderEditorOpen}
+          onClose={() => setIsLocalFolderEditorOpen(false)}
+          activeLocalFolder={activeLocalFolder}
+          setActiveLocalFolder={setActiveLocalFolder}
+          confirmDeleteId={confirmDeleteId}
+          setConfirmDeleteId={setConfirmDeleteId}
+          renameFolderInput={renameFolderInput}
+          setRenameFolderInput={setRenameFolderInput}
+          runRadarSweep={runRadarSweep}
+          displayModList={displayModList}
+          setIsBulkMode={setIsBulkMode}
+          setBulkAddTarget={setBulkAddTarget}
+        />
+      )}
 
-      <ModVersionHistorySidePanel
-        groups={contextVersionGroups}
-        isOpen={contextVersionGroups.length > 0}
-        onClose={() => {
-          setContextVersionGroups([]);
-          setContextVersionTarget(null);
-        }}
-        onActivateVersion={handleActivateContextVersion}
-        onDeleteVersion={handleDeleteContextVersion}
-        onRefresh={() => {
-          if (contextVersionTarget) openVersionsForMod(contextVersionTarget);
-        }}
-        runRadarSweep={runRadarSweep}
-        setStatus={setStatus}
-        parentTitle={
-          contextVersionTarget
-            ? formatCleanModTitle(
-                formatDisplayName(contextVersionTarget.displayName || contextVersionTarget.name || "")
-              ) || formatDisplayName(contextVersionTarget.displayName || contextVersionTarget.name || "")
-            : undefined
-        }
-      />
+      {isVersionPoolOpen && (
+        <VaultVersionPoolSidePanel
+          isOpen={isVersionPoolOpen}
+          onClose={() => setIsVersionPoolOpen(false)}
+          runRadarSweep={runRadarSweep}
+          setStatus={setStatus}
+          displayModList={displayModList}
+        />
+      )}
+
+      {contextVersionGroups.length > 0 && (
+        <ModVersionHistorySidePanel
+          groups={contextVersionGroups}
+          isOpen={contextVersionGroups.length > 0}
+          onClose={() => {
+            setContextVersionGroups([]);
+            setContextVersionTarget(null);
+          }}
+          onActivateVersion={handleActivateContextVersion}
+          onDeleteVersion={handleDeleteContextVersion}
+          onRefresh={() => {
+            if (contextVersionTarget) openVersionsForMod(contextVersionTarget);
+          }}
+          runRadarSweep={runRadarSweep}
+          setStatus={setStatus}
+          parentTitle={
+            contextVersionTarget
+              ? formatCleanModTitle(
+                  formatDisplayName(contextVersionTarget.displayName || contextVersionTarget.name || "")
+                ) || formatDisplayName(contextVersionTarget.displayName || contextVersionTarget.name || "")
+              : undefined
+          }
+        />
+      )}
 
       <VaultModals
         isBulkMode={isBulkMode}
@@ -1602,41 +2717,137 @@ const Vault = React.memo(function Vault(props: any) {
                 )}
 
                 {/* Equip / Yeet (Unequip / Remove from Active Blueprint) */}
-                <button
-                  type="button"
-                  onMouseEnter={() => setActiveSubmenu(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setVaultContextMenu(null);
-                    if (count > 1) {
-                      toggleInActiveSet(targetMods, false);
-                    } else {
-                      toggleInActiveSet(ctxMod.name, false);
-                    }
-                  }}
-                  className={menuBtnClass}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`${iconWellClass} ${
-                        isCtxEquipped ? "text-[var(--warning)]" : "text-[var(--success)]"
-                      }`}
-                    >
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {isCtxEquipped
-                          ? t("icon_do_not_disturb_on", "do_not_disturb_on")
-                          : t("icon_add_circle", "add_circle")}
-                      </span>
-                    </div>
-                    <span className="truncate">
-                      {isCtxEquipped
-                        ? `${t("btn_remove", "{Remove}")} ${
-                            count > 1 ? t("term_mods", "{Mods}") : t("label_artifact", "{Mod}")
-                          }`
-                        : t("btn_equip", "Equip {Mod}")}
-                    </span>
-                  </div>
-                </button>
+                {(() => {
+                  const isCollectionOrLocalSetCtx = Boolean(
+                    count === 1 &&
+                      ctxMod.isVirtual &&
+                      (ctxMod.isCollection || isLocalFolderCard) &&
+                      Array.isArray(ctxMod.flavors) &&
+                      ctxMod.flavors.length > 1
+                  );
+                  const isPartiallyEquippedGroup = (() => {
+                    if (!isCollectionOrLocalSetCtx || !isCtxEquipped) return false;
+                    const ns = activeSetEquipContext.parsedActiveSetModNamespaces;
+                    const kidsArr = ctxMod.flavors.filter(
+                      (f: any) => f && !f.isVirtual && f.name
+                    );
+                    const isBetaKid = (k: any) =>
+                      k.relationshipType === "beta" ||
+                      (k.relationshipType !== "core" &&
+                        String(k.sub_type || "").toLowerCase() === "beta");
+                    const famKey = (k: any) =>
+                      String(k.baseFamilyId || k.familyId || k.dbId || k.hash || k.name)
+                        .split("@")[0]
+                        .toLowerCase();
+                    const nonBetaFams = new Set<string>();
+                    const equippedFlavorFams = new Set<string>();
+                    const equippedSlots = new Set<string>();
+                    const equippedCommGroups = new Set<string>();
+                    kidsArr.forEach((k: any) => {
+                      const fk = famKey(k);
+                      if (!isBetaKid(k) && fk) nonBetaFams.add(fk);
+                      if (ns.has(k.name)) {
+                        if (k.relationshipType === "flavor" && fk) {
+                          equippedFlavorFams.add(fk);
+                        }
+                        const sl = resolveModHighlanderSlot(k);
+                        if (sl?.key) equippedSlots.add(sl.key);
+                        if (k.communityGroupId != null) {
+                          equippedCommGroups.add(String(k.communityGroupId));
+                        }
+                      }
+                    });
+                    return kidsArr.some((k: any) => {
+                      if (ns.has(k.name)) return false;
+                      if (
+                        k.isGhosted ||
+                        String(k.status || "").toLowerCase().includes("broken") ||
+                        String(k.status || "").toLowerCase().includes("corrupted")
+                      ) {
+                        return false;
+                      }
+                      const fk = famKey(k);
+                      if (isBetaKid(k) && fk && nonBetaFams.has(fk)) return false;
+                      if (k.relationshipType === "flavor" && fk && equippedFlavorFams.has(fk)) {
+                        return false;
+                      }
+                      const sl = resolveModHighlanderSlot(k);
+                      if (sl?.key && equippedSlots.has(sl.key)) return false;
+                      if (
+                        k.communityGroupId != null &&
+                        equippedCommGroups.has(String(k.communityGroupId))
+                      ) {
+                        return false;
+                      }
+                      return true;
+                    });
+                  })();
+
+                  return (
+                    <>
+                      {isPartiallyEquippedGroup && (
+                        <button
+                          type="button"
+                          onMouseEnter={() => setActiveSubmenu(null)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setVaultContextMenu(null);
+                            toggleInActiveSet(ctxMod.name, true, false, true);
+                          }}
+                          className={menuBtnClass}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className={`${iconWellClass} text-[var(--success)]`}>
+                              <span className="material-symbols-outlined !text-[15px]">
+                                {t("icon_add_circle", "add_circle")}
+                              </span>
+                            </div>
+                            <span className="truncate">
+                              {t("equip_remaining_mods", "Equip Remaining {Mods}")}
+                            </span>
+                          </div>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onMouseEnter={() => setActiveSubmenu(null)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setVaultContextMenu(null);
+                          if (count > 1) {
+                            toggleInActiveSet(targetMods, false);
+                          } else if (isCtxEquipped) {
+                            toggleInActiveSet(ctxMod.name, false, true, false);
+                          } else {
+                            toggleInActiveSet(ctxMod.name, false);
+                          }
+                        }}
+                        className={menuBtnClass}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`${iconWellClass} ${
+                              isCtxEquipped ? "text-[var(--warning)]" : "text-[var(--success)]"
+                            }`}
+                          >
+                            <span className="material-symbols-outlined !text-[15px]">
+                              {isCtxEquipped
+                                ? t("icon_do_not_disturb_on", "do_not_disturb_on")
+                                : t("icon_add_circle", "add_circle")}
+                            </span>
+                          </div>
+                          <span className="truncate">
+                            {isCtxEquipped
+                              ? `${t("btn_remove", "{Remove}")} ${
+                                  count > 1 ? t("term_mods", "{Mods}") : t("label_artifact", "{Mod}")
+                                }`
+                              : t("btn_equip", "Equip {Mod}")}
+                          </span>
+                        </div>
+                      </button>
+                    </>
+                  );
+                })()}
 
                 {/* Explore Folder Modules (if Parent Suite/Folder on Grid) */}
                 {isParentFolder && mainCardKey && (
@@ -1662,6 +2873,112 @@ const Vault = React.memo(function Vault(props: any) {
                         {isCurrentlyExpanded
                           ? t("btn_close", "Close")
                           : `${t("nav_exploring", "Exploring")} (${ctxMod.flavors.length})`}
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* 1-Click Local Machine Break Up / Ungroup OR Restore Original Grouping */}
+                {ctxMod.isVirtual && (
+                  <button
+                    type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVaultContextMenu(null);
+                      const wsId = useStore.getState().activeWorkspaceId || activeWorkspaceId;
+                      if (isLocalFolderCard) {
+                        const folderId = String(
+                          ctxMod.dbId || String(ctxMod.name || "").replace(/^LOCAL_SET_/, "")
+                        ).trim();
+                        if (folderId) {
+                          handleDeleteLocalFolders([folderId]);
+                        }
+                      } else if (ctxMod.isCollection) {
+                        ungroupLocalCollectionOrFamily(wsId, `set:${String(ctxMod.dbId)}`);
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "collection_broken_up_toast",
+                              "Collection broken up locally on this machine."
+                            ),
+                            "info"
+                          );
+                      } else {
+                        ungroupLocalCollectionOrFamily(
+                          wsId,
+                          `family:${String(ctxMod.baseFamilyId || ctxMod.dbId)}`
+                        );
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "mod_suite_broken_up_toast",
+                              "{Mod} suite broken up locally on this machine."
+                            ),
+                            "info"
+                          );
+                      }
+                    }}
+                    className={menuBtnClass}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`${iconWellClass} text-[var(--warning)]`}>
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t("icon_call_split", "call_split")}
+                        </span>
+                      </div>
+                      <span className="truncate">
+                        {isLocalFolderCard
+                          ? t("dissolve_local_folder", "Break Up Local Folder")
+                          : ctxMod.isCollection
+                            ? t("break_up_collection", "Break Up Collection Locally")
+                            : t("ungroup_mod_suite", "Break Up {Mod} Suite Locally")}
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {(ctxMod._ungroupedFamilyId || ctxMod._ungroupedSetId) && (
+                  <button
+                    type="button"
+                    onMouseEnter={() => setActiveSubmenu(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVaultContextMenu(null);
+                      const wsId = useStore.getState().activeWorkspaceId || activeWorkspaceId;
+                      if (ctxMod._ungroupedFamilyId) {
+                        regroupLocalCollectionOrFamily(
+                          wsId,
+                          `family:${String(ctxMod._ungroupedFamilyId)}`
+                        );
+                      } else if (ctxMod._ungroupedSetId) {
+                        regroupLocalCollectionOrFamily(
+                          wsId,
+                          `set:${String(ctxMod._ungroupedSetId)}`
+                        );
+                      }
+                      useStore
+                        .getState()
+                        .pushStatus(
+                          t(
+                            "grouping_restored_toast",
+                            "Original grouping restored on this machine."
+                          ),
+                          "success"
+                        );
+                    }}
+                    className={menuBtnClass}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`${iconWellClass} text-[var(--success)]`}>
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t("icon_merge", "merge")}
+                        </span>
+                      </div>
+                      <span className="truncate">
+                        {t("regroup_collection_or_suite", "Restore Original Grouping")}
                       </span>
                     </div>
                   </button>

@@ -147,6 +147,11 @@ export function assertSpokeStaffMutationScope(params: {
   }
 }
 
+/**
+ * Records ONLY the Founding Wayfinder applicant link during Partner Spoke onboarding
+ * so the applicant can view their pre-launch `staff_testing` Spoke card and Hub compliance notices.
+ * Keepers Core NEVER tracks Spoke-side role promotions (Architect, Oversight, Mason, etc.) in the Hub DB.
+ */
 export async function syncSpokeOnboardingStaffMembership(
   supabaseAdmin: any,
   gameId: string | null | undefined,
@@ -157,24 +162,17 @@ export async function syncSpokeOnboardingStaffMembership(
   const cleanUserId = String(userId || '').trim();
   const cleanRole = String(spokeRole || '').trim().toLowerCase();
   if (!UUID_REGEX.test(cleanGameId) || !UUID_REGEX.test(cleanUserId)) return;
+  if (cleanRole !== 'wayfinder') return;
   try {
-    if (STAFF_ROLES.includes(cleanRole)) {
-      await supabaseAdmin.from('spoke_onboarding_staff').upsert(
-        {
-          game_id: cleanGameId,
-          user_id: cleanUserId,
-          spoke_role: cleanRole,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'game_id,user_id' }
-      );
-    } else {
-      await supabaseAdmin
-        .from('spoke_onboarding_staff')
-        .delete()
-        .eq('game_id', cleanGameId)
-        .eq('user_id', cleanUserId);
-    }
+    await supabaseAdmin.from('spoke_onboarding_staff').upsert(
+      {
+        game_id: cleanGameId,
+        user_id: cleanUserId,
+        spoke_role: 'wayfinder',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'game_id,user_id' }
+    );
   } catch {
     // Non-fatal if migration hasn't been applied on an older hub
   }
@@ -220,6 +218,7 @@ export const CREATOR_OR_STAFF_TABLES = new Set([
 
 export const CITIZEN_TABLES = new Set([
   'audit_logs',
+  'mason_followers',
   'mason_post_comments',
   'mason_post_likes',
   'mason_post_views',

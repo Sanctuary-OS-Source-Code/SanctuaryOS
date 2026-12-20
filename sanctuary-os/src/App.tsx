@@ -13,7 +13,7 @@ import "./App.css";
 
 import { useModalStore } from "./store/modalStore";
 import { useAppActions } from "./hooks/useAppActions";
-import { useModFiltering } from "./hooks/useModFiltering";
+import { requestVaultFilterStatus } from "./hooks/useModFiltering";
 import { useBackupLogic } from "./hooks/useBackupLogic";
 import { useDefconRadar } from "./hooks/useDefconRadar";
 import { useLaunchLogic } from "./hooks/useLaunchLogic";
@@ -178,7 +178,7 @@ function App() {
       // 1. Prefetch Global Feed (lightweight warm slice)
       if (now - cache.globalFeed.lastFetch > CACHE_TTL) {
         try {
-          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(25);
+          const { data } = await supabase.from('mason_posts').select('*, masons(*), likes:mason_post_likes(id), views:mason_post_views(count)').order('created_at', { ascending: false }).limit(25);
           if (data) {
             cache.globalFeed.posts = data;
             cache.globalFeed.lastFetch = now;
@@ -349,20 +349,11 @@ function App() {
       dropQueue = [];
 
       useModalStore.getState().setDroppedFiles(paths);
-      setIsDropzoneOpen(true);
-      setDropzoneState("ingesting");
-      setIngestProgress({ active: true, current: 0, total: paths.length });
-
-      const startTime = Date.now();
-      const hasMalware = await handleDroppedFiles(paths);
-
-      const elapsed = Date.now() - startTime;
-      if (elapsed < 1500) {
-        await new Promise(r => setTimeout(r, 1500 - elapsed));
-      }
-
       setIsDropzoneOpen(false);
       setDropzoneState("awaiting");
+      setIngestProgress({ active: true, current: 0, total: paths.length });
+
+      const hasMalware = await handleDroppedFiles(paths);
 
       if (!hasMalware) {
         setTimeout(() => {
@@ -1722,17 +1713,6 @@ function App() {
   const concludeTest = useStableCallback(rawConcludeTest);
   const runLabSimulation = useStableCallback(rawRunLabSimulation);
   const runProvingRun = useStableCallback(rawRunProvingRun);
-  const {
-    searchQuery, setSearchQuery,
-    filterStatus, setFilterStatus,
-    equipFilter, setEquipFilter,
-    activeCategory, setActiveCategory,
-    activeSubType, setActiveSubType,
-    exclusiveSlotFilter, setExclusiveSlotFilter,
-    expandedFolder, setExpandedFolder,
-    filteredMods
-  } = useModFiltering(displayModList, playSets, activeSetName || '', activeGameSchema, t, view === "vault");
-  const visibleMods = filteredMods;
   const isGlobalConfigLoaded = useStore((state) => state.isGlobalConfigLoaded);
 
   // Apply Malware-style OS lockdown while Preparing Workspace SidePanel is active
@@ -2038,21 +2018,7 @@ function App() {
             concludeTest={concludeTest}
             runLabSimulation={runLabSimulation}
             runProvingRun={runProvingRun}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            setFilterStatus={setFilterStatus}
-            filterStatus={filterStatus}
-            equipFilter={equipFilter}
-            setEquipFilter={setEquipFilter}
-            activeCategory={activeCategory}
-            setActiveCategory={setActiveCategory}
-            activeSubType={activeSubType}
-            setActiveSubType={setActiveSubType}
-            exclusiveSlotFilter={exclusiveSlotFilter}
-            setExclusiveSlotFilter={setExclusiveSlotFilter}
-            expandedFolder={expandedFolder}
-            setExpandedFolder={setExpandedFolder}
-            visibleMods={visibleMods}
+            setFilterStatus={requestVaultFilterStatus}
             isGlobalConfigLoaded={isGlobalConfigLoaded}
           />
         </div>

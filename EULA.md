@@ -38,7 +38,7 @@ Sanctuary OS operates strictly as **local-first technical software, developer to
 2. **Citizen-Signed Secure Shred:** Executing the **Secure Shred** action performs an irreversible single-pass zero-fill overwrite, disk flush, and unlink of the quarantined file from your storage drive. This action is permanent.
 3. **The Bidirectional Nuclear Override & Cloud Network Consequence:** Advanced users who intentionally unlock and toggle the **Nuclear Override** inside System Preferences to bypass local **Tier 8 Malware** lockouts acknowledge and agree that:
    - You assume 100% of the risk of executing unverified or potentially malicious code on your local machine;
-   - Activating the Nuclear Override records a domain-salted one-way SHA-256 cryptographic hardware hash in the Core OS `hardware_bans` ledger, immediately severing access to the Official Sanctuary Hub and connected Partner Spokes while leaving your local GPLv3 client 100% functional offline; and
+   - Activating the Nuclear Override records a domain-salted one-way SHA-256 cryptographic hardware hash in the Core OS `hardware_bans` ledger (where direct table `SELECT` is permanently disabled and checks run solely via the boolean `check_hardware_ban` RPC), immediately severing access to the Official Sanctuary Hub and connected Partner Spokes while leaving your local GPLv3 client 100% functional offline; and
    - Starting in `v0.6.0-Dev.15`, Nuclear Override state toggling inside System Preferences is **bidirectional offline**—you may re-enable local Bytecode Hound protection at any time (and seek network appeal via our [Moderation Appeals & Remediation SOP](./Docs/moderation_appeals_and_remediation_sop.md)).
 
 ---

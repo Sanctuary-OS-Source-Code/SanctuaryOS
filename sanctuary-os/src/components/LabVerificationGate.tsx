@@ -114,12 +114,26 @@ export function loadLabSessionMemory(): LabVerificationStatus | null {
   return null;
 }
 
+let _lastCertScopedKey = "";
+let _lastCertRaw: string | null = null;
+let _lastCertParsedMap: Record<string, LabVerificationCertificate> = {};
+
 export function getCachedCertificatesMap(): Record<string, LabVerificationCertificate> {
   try {
     const spokeKey = resolveSpokeLabKey();
     const scopedKey = `${LOCAL_CERT_STORAGE_KEY}_${spokeKey}`;
     const raw = localStorage.getItem(scopedKey);
-    if (raw) return JSON.parse(raw);
+    if (scopedKey === _lastCertScopedKey && raw === _lastCertRaw) {
+      return { ..._lastCertParsedMap };
+    }
+    _lastCertScopedKey = scopedKey;
+    _lastCertRaw = raw;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      _lastCertParsedMap = parsed && typeof parsed === "object" ? parsed : {};
+      return { ..._lastCertParsedMap };
+    }
+    _lastCertParsedMap = {};
   } catch (e) {}
   return {};
 }
@@ -312,9 +326,14 @@ export async function recordVerifiedCertificate(
 ) {
   try {
     const spokeKey = resolveSpokeLabKey();
+    const scopedKey = `${LOCAL_CERT_STORAGE_KEY}_${spokeKey}`;
     const map = getCachedCertificatesMap();
     map[cert.dna_hash] = cert;
-    localStorage.setItem(`${LOCAL_CERT_STORAGE_KEY}_${spokeKey}`, JSON.stringify(map));
+    const serialized = JSON.stringify(map);
+    localStorage.setItem(scopedKey, serialized);
+    _lastCertScopedKey = scopedKey;
+    _lastCertRaw = serialized;
+    _lastCertParsedMap = { ...map };
 
     const failMap = getCachedFailedMap();
     if (failMap[cert.dna_hash]) {
@@ -357,9 +376,10 @@ export async function recordVerifiedCertificate(
       active_seconds: cert.active_seconds,
       peak_ram_mb: cert.peak_ram_mb,
       disk_read_mb: cert.disk_read_mb,
-      save_file_verified: cert.save_file_verified,
+      save_file_verified: "save_checkpoint_verified",
       verified_at: cert.verified_at,
     });
+    const { local_seal_sig: _strippedLocalSig, ...networkCertProof } = cert;
 
     if (
       verData &&
@@ -381,7 +401,7 @@ export async function recordVerifiedCertificate(
             version_id: verData.id,
             log_snippet: "Clean",
             tester_note: receiptNote,
-            _lab_cert_proof: cert,
+            _lab_cert_proof: networkCertProof,
           } as any,
         ]);
       }
@@ -447,7 +467,7 @@ export async function checkDnaHashVerification(dnaHash?: string | null): Promise
     if (!isDesktop()) {
       return { verified: true, failed: false, cert: cachedCert };
     }
-    if (/^[0-9a-f]{64}$/i.test(String(cachedCert.seal_sig || ""))) {
+    if (/^[0-9a-f]{64,128}$/i.test(String(cachedCert.seal_sig || ""))) {
       try {
         const sealOk = await invoke<boolean>("verify_lab_certificate_seal", {
           certificate: cachedCert,
@@ -933,6 +953,8 @@ export function LabVerificationGate({
       await invoke("launch_game", {
         livePath: config.live_path,
         modsPath: config.mods_path,
+        disabledDlc: useStore.getState().maskedDLC,
+        gameSchema: useStore.getState().activeGameSchema,
       });
 
       // 6. Poll every 1s
@@ -1361,7 +1383,7 @@ export function LabVerificationGate({
       {!hideErrorLog && !isRunning && (failedError || activeSession?.error_log) && (
         <div className="flex flex-col gap-3">
           <KnownErrorDiagnosisBanner logText={scrubLogUserData(failedError || activeSession?.error_log)} />
-          <pre className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] text-[10px] font-mono text-[var(--danger)] whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
+          <pre className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-mono text-[var(--danger)] whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
             {formatHumanReadableLogText(failedError || activeSession?.error_log)}
           </pre>
         </div>

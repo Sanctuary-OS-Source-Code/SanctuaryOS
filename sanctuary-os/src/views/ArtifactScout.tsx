@@ -114,7 +114,25 @@ export const ArtifactScout = () => {
     const [cloneConflicts, setCloneConflicts] = useState<any[]>(() => initialCachedSnapshot.clone);
     const [softConflicts, setSoftConflicts] = useState<any[]>(() => initialCachedSnapshot.soft);
 
-    const [activeTab, setActiveTab] = useState<string>("COMMAND");
+    const [activeTab, setActiveTab] = useState<string>(() => {
+        try {
+            const pending = sessionStorage.getItem("sanctuary_pending_scout_tab");
+            if (pending) {
+                sessionStorage.removeItem("sanctuary_pending_scout_tab");
+                return pending;
+            }
+        } catch {}
+        return "COMMAND";
+    });
+
+    useEffect(() => {
+        const onNav = (e: Event) => {
+            const tab = (e as CustomEvent)?.detail?.tab;
+            if (tab) setActiveTab(String(tab));
+        };
+        window.addEventListener("sanctuary-navigate-scout", onNav);
+        return () => window.removeEventListener("sanctuary-navigate-scout", onNav);
+    }, []);
     const [loadOrderDiagnostics, setLoadOrderDiagnostics] = useState<any>(null);
     const [overrideTab, setOverrideTab] = useState<"ACTIVE" | "IGNORED" | "ALL">("ALL");
     const [conflictSearch, setConflictSearch] = useState("");

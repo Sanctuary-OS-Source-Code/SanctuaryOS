@@ -16,7 +16,6 @@ import {
   hasSpokeStaffScope,
   sanitizeRoleScopesForTarget,
   assertSpokeStaffMutationScope,
-  syncSpokeOnboardingStaffMembership,
   resolveEffectiveLaunchStage,
   invalidateSpokeGameConfigCache,
   assertNoOversizedInlineImageBlobs,
@@ -48,6 +47,7 @@ import {
   notifyLinkedMasonOnComplianceChange,
 } from './complianceAppealActions.ts'
 import {
+  handleClaimSeveredMasonFallback,
   handleGetMyMasonApplicationState,
   handleListSpokeMasonApplications,
   handleReviewSpokeMasonApplication,
@@ -70,13 +70,21 @@ import {
 } from './spokeStaffApplicationActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import { fetchAllPaginatedRows } from './rateLimitAndAuth.ts'
+import {
+  derivePairwiseSpokeDefaultUsername,
+  derivePairwiseSpokeUserId,
+  resolveHubUserIdFromSpokeProfile,
+  selectSpokeProfilesViaGateway,
+  stripSpokeProfileDonationFields,
+} from './pairwiseSpokeIdentity.ts'
 
 export function createSpokeOwnershipHelpers(ctx: {
   gameDb: any;
   v_user_id: string;
+  v_hub_user_id?: string;
   isCallerStaff: boolean;
 }) {
-  const { gameDb, v_user_id, isCallerStaff } = ctx;
+  const { gameDb, v_user_id, v_hub_user_id, isCallerStaff } = ctx;
   let cachedMasonIdsPromise: Promise<Set<string>> | null = null;
   async function getCallerOwnedMasonIds(): Promise<Set<string>> {
     if (!cachedMasonIdsPromise) {
@@ -144,24 +152,38 @@ export function createSpokeOwnershipHelpers(ctx: {
   }
 
   let cachedStagingOwnerTagPromise: Promise<string> | null = null;
+  let cachedLegacyHubStagingTagPromise: Promise<string | null> | null = null;
+  async function computeStagingTagForUid(uid: string): Promise<string> {
+    try {
+      const { data: rpcTag, error: rpcErr } = await gameDb.rpc(
+        'compute_spoke_staging_owner_tag',
+        { p_user_id: uid }
+      );
+      if (!rpcErr && typeof rpcTag === 'string' && /^[0-9a-f]{64}$/i.test(rpcTag.trim())) {
+        return rpcTag.trim().toLowerCase();
+      }
+    } catch {
+      // Fall back to legacy static HMAC key for older Spokes without compute_spoke_staging_owner_tag
+    }
+    return computeLegacyStagingOwnerTag(uid);
+  }
   async function getCallerStagingOwnerTag(): Promise<string> {
     if (!cachedStagingOwnerTagPromise) {
-      cachedStagingOwnerTagPromise = (async () => {
-        try {
-          const { data: rpcTag, error: rpcErr } = await gameDb.rpc(
-            'compute_spoke_staging_owner_tag',
-            { p_user_id: v_user_id }
-          );
-          if (!rpcErr && typeof rpcTag === 'string' && /^[0-9a-f]{64}$/i.test(rpcTag.trim())) {
-            return rpcTag.trim().toLowerCase();
-          }
-        } catch {
-          // Fall back to legacy static HMAC key for older Spokes without compute_spoke_staging_owner_tag
-        }
-        return computeLegacyStagingOwnerTag(v_user_id);
-      })();
+      cachedStagingOwnerTagPromise = computeStagingTagForUid(v_user_id);
     }
     return cachedStagingOwnerTagPromise;
+  }
+  async function getCallerStagingOwnerTags(): Promise<Set<string>> {
+    const primary = await getCallerStagingOwnerTag();
+    const set = new Set<string>([primary]);
+    if (v_hub_user_id && v_hub_user_id.toLowerCase() !== v_user_id.toLowerCase()) {
+      if (!cachedLegacyHubStagingTagPromise) {
+        cachedLegacyHubStagingTagPromise = computeStagingTagForUid(v_hub_user_id).catch(() => null);
+      }
+      const legacy = await cachedLegacyHubStagingTagPromise;
+      if (legacy) set.add(legacy);
+    }
+    return set;
   }
 
   async function assertOwnedCreatorChildRow(
@@ -251,6 +273,7 @@ export function createSpokeOwnershipHelpers(ctx: {
     assertOwnedCollectionSetId,
     getCallerOwnedModIds,
     getCallerStagingOwnerTag,
+    getCallerStagingOwnerTags,
     assertOwnedCreatorChildRow,
   };
 }
@@ -262,6 +285,7 @@ export async function handleSpokeMutationAction(ctx: {
   gameDb: any;
   gameServiceKey: string;
   v_user_id: string;
+  v_hub_user_id?: string;
   hubUsername: string;
   hubRole: string;
   hubIsBanned: boolean;
@@ -286,17 +310,19 @@ export async function handleSpokeMutationAction(ctx: {
   assertOwnedCollectionSetId: (setId: unknown, errorMessage?: string) => Promise<void>;
   getCallerOwnedModIds: () => Promise<Set<string>>;
   getCallerStagingOwnerTag: () => Promise<string>;
+  getCallerStagingOwnerTags?: () => Promise<Set<string>>;
   assertOwnedCreatorChildRow: (tableName: string, row: Record<string, any>, isExistingUpdate?: boolean) => Promise<void>;
 }): Promise<any> {
   const {
-    action, payload, game, gameDb, gameServiceKey, v_user_id, hubUsername, hubRole,
+    action, payload, game, gameDb, gameServiceKey, v_user_id, v_hub_user_id, hubUsername, hubRole,
     hubIsBanned: _hubIsBanned, hubBlacklistReason: _hubBlacklistReason, hubCloudPublishingRevoked,
     callerSpokeProfile, callerSpokeRole, callerRoleScopes = null, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
     isFoundryTestNodeKeeper, isArchitectOnlyStaff, isOversightOnlyStaff,
     resolvedCredentialKind, resolvedKeyVersion, resolvedKeyFingerprint, resolvedRotatedAt,
     supabaseAdmin, getCallerOwnedMasonIds, getIsCallerVerifiedMason, assertOwnedCollectionSetId,
-    getCallerOwnedModIds, getCallerStagingOwnerTag, assertOwnedCreatorChildRow,
+    getCallerOwnedModIds, getCallerStagingOwnerTag, getCallerStagingOwnerTags, assertOwnedCreatorChildRow,
   } = ctx;
+  const hubUserId = v_hub_user_id || v_user_id;
   let resultData: any = null;
 
   switch (action) {
@@ -312,8 +338,11 @@ export async function handleSpokeMutationAction(ctx: {
           // Best-effort on Spokes running older schemas
         }
       }
+      // Opportunistically ping throttled 15m Spoke-local autonomous Zero-PII & statutory watchdog
+      Promise.resolve(gameDb.rpc('ping_spoke_autonomous_watchdog')).catch(() => {})
       resultData = {
-        ...callerSpokeProfile,
+        ...stripSpokeProfileDonationFields(callerSpokeProfile),
+        spoke_profile_id: v_user_id,
         os_role: hubRole
       }
       break;
@@ -335,28 +364,60 @@ export async function handleSpokeMutationAction(ctx: {
       break;
     }
     case 'update_spoke_profile': {
-      const { target_user_id, updates } = payload || {}
-      if (!target_user_id || !updates) throw new Error('Missing target_user_id or updates')
+      const { target_user_id: rawTargetUserId, updates } = payload || {}
+      if (!rawTargetUserId || !updates) throw new Error('Missing target_user_id or updates')
+      const rawTargetStr = String(rawTargetUserId).trim()
 
-      const isSelfBan = target_user_id === v_user_id && updates.is_banned === true && Object.keys(updates).every(k => ['is_banned', 'blacklist_reason'].includes(k))
+      const isSelfTarget =
+        rawTargetStr.toLowerCase() === v_user_id.toLowerCase() ||
+        rawTargetStr.toLowerCase() === hubUserId.toLowerCase()
+      const isSelfBan =
+        isSelfTarget &&
+        updates.is_banned === true &&
+        Object.keys(updates).every(k => ['is_banned', 'blacklist_reason'].includes(k))
+      const isSelfUsernameOnly =
+        isSelfTarget &&
+        !isCallerBanned &&
+        Object.keys(updates).length === 1 &&
+        typeof updates.username === 'string'
       const isKeeperOrWayfinder = isFoundryTestNodeKeeper || callerSpokeRole === 'wayfinder'
       const isOversight = callerSpokeRole === 'oversight'
       const isArchitectMasonPromote = (callerSpokeRole === 'architect' || callerSpokeRole === 'senior_architect') && Object.keys(updates).length === 1 && updates.role === 'mason'
 
-      if (!isSelfBan && !isKeeperOrWayfinder && !isOversight && !isArchitectMasonPromote) {
+      if (!isSelfBan && !isSelfUsernameOnly && !isKeeperOrWayfinder && !isOversight && !isArchitectMasonPromote) {
         throw new Error('Forbidden: Insufficient permissions to update Spoke profile')
       }
-      if (!isSelfBan && isOversight && !isKeeperOrWayfinder) {
+      if (!isSelfBan && !isSelfUsernameOnly && isOversight && !isKeeperOrWayfinder) {
         if (!hasSpokeStaffScope(callerSpokeRole, callerRoleScopes, 'identities', isFoundryTestNodeKeeper)) {
           throw new Error('Forbidden: Missing "identities" role scope to update Spoke profiles')
         }
       }
 
-      const { data: targetSpoke } = await gameDb
+      let spokeTargetId = isSelfTarget ? v_user_id : rawTargetStr
+      let { data: targetSpoke } = await gameDb
         .from('profiles')
-        .select('id, role')
-        .eq('id', target_user_id)
+        .select('id, username, role')
+        .eq('id', spokeTargetId)
         .maybeSingle()
+
+      let targetHub: any = null
+      if (!targetSpoke && game?.id && UUID_REGEX.test(rawTargetStr)) {
+        const { data: hubCandidate } = await supabaseAdmin
+          .from('profiles')
+          .select('id, username, is_banned, blacklist_reason')
+          .eq('id', rawTargetStr)
+          .maybeSingle()
+        if (hubCandidate?.id) {
+          targetHub = hubCandidate
+          spokeTargetId = await derivePairwiseSpokeUserId(String(game.id), String(hubCandidate.id))
+          const { data: derivedSpoke } = await gameDb
+            .from('profiles')
+            .select('id, username, role')
+            .eq('id', spokeTargetId)
+            .maybeSingle()
+          targetSpoke = derivedSpoke
+        }
+      }
 
       if (isOversight && !isKeeperOrWayfinder) {
         if (['oversight', 'wayfinder', 'admin'].includes(String(targetSpoke?.role || '').toLowerCase()) || ['oversight', 'wayfinder', 'admin'].includes(String(updates.role || '').toLowerCase())) {
@@ -370,57 +431,69 @@ export async function handleSpokeMutationAction(ctx: {
         }
       }
 
-      if (!targetSpoke) {
-        const { data: targetHub } = await supabaseAdmin
-          .from('profiles')
-          .select('id, username, is_banned, blacklist_reason')
-          .eq('id', target_user_id)
-          .maybeSingle()
-        if (targetHub) {
-          await gameDb.from('profiles').insert({
-            id: targetHub.id,
-            username: targetHub.username || ('Citizen_' + targetHub.id.substring(0, 6)),
-            role: 'citizen',
-            is_banned: targetHub.is_banned ?? false,
-            blacklist_reason: targetHub.blacklist_reason ?? null
-          })
-        }
+      if (!targetSpoke && targetHub) {
+        await gameDb.from('profiles').insert({
+          id: spokeTargetId,
+          username: derivePairwiseSpokeDefaultUsername(spokeTargetId),
+          role: 'citizen',
+          is_banned: targetHub.is_banned ?? false,
+          blacklist_reason: targetHub.blacklist_reason ?? null
+        })
       }
 
       const allowedFields: Record<string, any> = {}
-      if (updates.role !== undefined && !isSelfBan) allowedFields.role = updates.role
-      if (updates.role_scopes !== undefined && !isSelfBan && (isKeeperOrWayfinder || isOversight)) {
+      if (updates.username !== undefined && (isSelfTarget || isKeeperOrWayfinder)) {
+        const cleanHandle = String(updates.username || '').trim().replace(/[\u0000-\u001f\u007f]/g, '')
+        if (cleanHandle.length < 2 || cleanHandle.length > 32) {
+          throw new Error('Spoke username must be between 2 and 32 characters')
+        }
+        allowedFields.username = cleanHandle
+      }
+      if (updates.role !== undefined && !isSelfBan && !isSelfUsernameOnly) allowedFields.role = updates.role
+      if (updates.role_scopes !== undefined && !isSelfBan && !isSelfUsernameOnly && (isKeeperOrWayfinder || isOversight)) {
         const effectiveRole = String(updates.role ?? targetSpoke?.role ?? '').trim().toLowerCase()
         allowedFields.role_scopes = sanitizeRoleScopesForTarget(effectiveRole, updates.role_scopes)
       }
-      if (updates.is_banned !== undefined) allowedFields.is_banned = updates.is_banned
-      if (updates.blacklist_reason !== undefined) allowedFields.blacklist_reason = updates.blacklist_reason
-      if (updates.is_comm_banned !== undefined) allowedFields.is_comm_banned = updates.is_comm_banned
-      if (updates.comm_blacklist_reason !== undefined) allowedFields.comm_blacklist_reason = updates.comm_blacklist_reason
+      if (updates.is_banned !== undefined && !isSelfUsernameOnly) allowedFields.is_banned = updates.is_banned
+      if (updates.blacklist_reason !== undefined && !isSelfUsernameOnly) allowedFields.blacklist_reason = updates.blacklist_reason
+      if (updates.is_comm_banned !== undefined && !isSelfUsernameOnly) allowedFields.is_comm_banned = updates.is_comm_banned
+      if (updates.comm_blacklist_reason !== undefined && !isSelfUsernameOnly) allowedFields.comm_blacklist_reason = updates.comm_blacklist_reason
 
-      const { data: updatedRows, error: updateErr } = await gameDb
+      const { error: updateErr } = await gameDb
         .from('profiles')
         .update(allowedFields)
-        .eq('id', target_user_id)
-        .select()
+        .eq('id', spokeTargetId)
 
       if (updateErr) throw updateErr
+      const { data: updatedRows } = await selectSpokeProfilesViaGateway(gameDb, {
+        ids: [spokeTargetId],
+        limit: 1,
+      })
 
-      if (allowedFields.role !== undefined && game?.id) {
-        await syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, String(target_user_id), String(allowedFields.role))
-      }
-
+      // Sovereign Spoke Isolation: Keepers Core NEVER tracks Spoke role promotions in the Hub DB.
+      // Only propagate global malware/security self-bans or explicit Keeper Hub bans.
       if ((hubRole === 'keeper' || isSelfBan) && (updates.is_banned !== undefined || updates.blacklist_reason !== undefined)) {
-        const hubBanUpdate: Record<string, any> = {}
-        if (updates.is_banned !== undefined) hubBanUpdate.is_banned = updates.is_banned
-        if (updates.blacklist_reason !== undefined) hubBanUpdate.blacklist_reason = updates.blacklist_reason
-        await supabaseAdmin
-          .from('profiles')
-          .update(hubBanUpdate)
-          .eq('id', target_user_id)
+        const resolvedTargetHubId =
+          (isSelfTarget ? hubUserId : targetHub?.id ? String(targetHub.id) : null) ||
+          (game?.id
+            ? await resolveHubUserIdFromSpokeProfile({
+                supabaseAdmin,
+                spokeGameId: String(game.id),
+                spokeProfileId: spokeTargetId,
+              })
+            : null)
+        if (resolvedTargetHubId) {
+          const hubBanUpdate: Record<string, any> = {}
+          if (updates.is_banned !== undefined) hubBanUpdate.is_banned = updates.is_banned
+          if (updates.blacklist_reason !== undefined) hubBanUpdate.blacklist_reason = updates.blacklist_reason
+          await supabaseAdmin
+            .from('profiles')
+            .update(hubBanUpdate)
+            .eq('id', resolvedTargetHubId)
+        }
       }
 
-      resultData = updatedRows
+      resultData = stripSpokeProfileDonationFields(updatedRows)
       break;
     }
     case 'follow_mason': {
@@ -552,15 +625,11 @@ export async function handleSpokeMutationAction(ctx: {
         if (!isCallerStaff) {
           throw new Error('Forbidden: Staff clearance required for community-wide broadcast notifications')
         }
-        const profRows = await fetchAllPaginatedRows<{ id: string }>((from, to) =>
-          gameDb
-            .from('profiles')
-            .select('id')
-            .eq('is_banned', false)
-            .order('id', { ascending: true })
-            .range(from, to)
-        )
-        recipientIds = profRows
+        const { data: activeProfs } = await selectSpokeProfilesViaGateway(gameDb, {
+          excludeBanned: true,
+          limit: 10000,
+        })
+        recipientIds = (activeProfs || [])
           .map((r: any) => String(r.id || ''))
           .filter(Boolean)
       }
@@ -750,20 +819,41 @@ export async function handleSpokeMutationAction(ctx: {
             throw new Error(
               'Forbidden: Public post comment threads are disabled across Sanctuary OS. Submit a Support Ticket linked to an approved Tier 0 artifact to contact a creator.'
             )
+          } else if (cleanTable === 'mason_post_views') {
+            // Zero-PII Telemetry: never bind a persistent user_id to post view counters
+            row.user_id = null
+            delete row.id
+          } else if (cleanTable === 'mason_followers') {
+            row.user_id = v_user_id
           } else if (
             cleanTable === 'mason_post_likes' ||
-            cleanTable === 'mason_post_views' ||
             cleanTable === 'dispatch_poll_votes'
           ) {
             row.user_id = v_user_id
             if (row.id) {
-              const { data: ex } = await gameDb
-                .from(cleanTable)
-                .select('user_id')
-                .eq('id', row.id)
-                .maybeSingle()
-              if (ex && ex.user_id !== v_user_id) {
+              let verifiedState: string | null = null
+              try {
+                const rpcChk = await gameDb.rpc('gateway_verify_social_row_owner', {
+                  p_table: cleanTable,
+                  p_row_id: row.id,
+                  p_user_id: v_user_id,
+                })
+                if (!rpcChk.error && typeof rpcChk.data === 'string') {
+                  verifiedState = rpcChk.data
+                }
+              } catch {}
+              if (verifiedState === 'other') {
                 throw new Error(`Forbidden: Cannot modify another citizen record in ${cleanTable}`)
+              }
+              if (verifiedState === null) {
+                const { data: ex } = await gameDb
+                  .from(cleanTable)
+                  .select('user_id')
+                  .eq('id', row.id)
+                  .maybeSingle()
+                if (ex && ex.user_id !== v_user_id) {
+                  throw new Error(`Forbidden: Cannot modify another citizen record in ${cleanTable}`)
+                }
               }
             }
           } else if (cleanTable === 'blueprints') {
@@ -867,13 +957,20 @@ export async function handleSpokeMutationAction(ctx: {
               throw new Error('Invalid staging token')
             }
             const callerOwnerTag = await getCallerStagingOwnerTag()
+            const allowedOwnerTags = getCallerStagingOwnerTags
+              ? await getCallerStagingOwnerTags()
+              : new Set([callerOwnerTag])
             if (row.id) {
               const { data: ex } = await gameDb
                 .from('citizen_staging_queue')
                 .select('user_token, owner_tag')
                 .eq('id', row.id)
                 .maybeSingle()
-              if (ex && (ex.user_token !== row.user_token || (ex.owner_tag && ex.owner_tag !== callerOwnerTag))) {
+              if (
+                ex &&
+                (ex.user_token !== row.user_token ||
+                  (ex.owner_tag && !allowedOwnerTags.has(String(ex.owner_tag))))
+              ) {
                 throw new Error('Forbidden: Staging queue ownership mismatch')
               }
             }
@@ -996,6 +1093,10 @@ export async function handleSpokeMutationAction(ctx: {
         }
       } else {
         for (const row of rawRows) {
+          if (cleanTable === 'mason_post_views' && row && typeof row === 'object') {
+            row.user_id = null
+            delete row.id
+          }
           if (cleanTable === 'scout_suggestions') {
             sanitizeScoutWriteRow(row, true)
           }
@@ -1038,6 +1139,17 @@ export async function handleSpokeMutationAction(ctx: {
         currentPayload.id !== null &&
         String(currentPayload.id).trim() !== ''
 
+      const safeReturnCols =
+        cleanTable === 'profiles'
+          ? 'id, username, role, role_scopes'
+          : cleanTable === 'mason_followers'
+            ? 'mason_id'
+            : cleanTable === 'mason_post_likes'
+              ? 'id, post_id'
+              : cleanTable === 'dispatch_poll_votes'
+                ? 'id, broadcast_id, poll_id, option_id'
+                : '*'
+
       if (isSingleById) {
         const targetId = currentPayload.id
         const patchFields: Record<string, any> = { ...currentPayload }
@@ -1049,7 +1161,7 @@ export async function handleSpokeMutationAction(ctx: {
               .from(cleanTable)
               .update(patchFields)
               .eq('id', targetId)
-              .select()
+              .select(safeReturnCols)
             if (!updRes.error) {
               if (Array.isArray(updRes.data) && updRes.data.length > 0) {
                 data = updRes.data
@@ -1108,7 +1220,7 @@ export async function handleSpokeMutationAction(ctx: {
           const res = await gameDb
             .from(cleanTable)
             .upsert(currentPayload)
-            .select()
+            .select(safeReturnCols)
           data = res.data
           error = res.error
           if (!error) break
@@ -1209,7 +1321,7 @@ export async function handleSpokeMutationAction(ctx: {
                 action: hubAction,
                 target_table: 'mods',
                 target_name: String(savedMod.name || savedMod.id),
-                actor_id: v_user_id,
+                actor_id: hubUserId,
                 game_name: game?.name || game?.schema_id || 'Partner Spoke',
                 reason: String(savedMod.status_reason || hubAction).slice(0, 500),
                 changes: {
@@ -1343,6 +1455,7 @@ export async function handleSpokeMutationAction(ctx: {
       } else if (CITIZEN_TABLES.has(cleanTable)) {
         if (!isCallerStaff) {
           const ownerColumnMap: Record<string, string> = {
+            mason_followers: 'user_id',
             mason_post_comments: 'author_id',
             mason_post_likes: 'user_id',
             dispatch_poll_votes: 'user_id',
@@ -1353,27 +1466,58 @@ export async function handleSpokeMutationAction(ctx: {
           }
           const ownerCol = ownerColumnMap[cleanTable]
           if (ownerCol) {
-            const { data: existingRow } = await gameDb
-              .from(cleanTable)
-              .select(ownerCol)
-              .eq('id', id_value)
-              .maybeSingle()
-            const ownedMasons = cleanTable === 'blueprints' ? await getCallerOwnedMasonIds() : new Set<string>()
-            const rowOwner = existingRow?.[ownerCol]
-            const isOwned =
-              rowOwner === v_user_id ||
-              (cleanTable === 'blueprints' && rowOwner && ownedMasons.has(String(rowOwner)))
-            if (!existingRow || !isOwned) {
-              throw new Error(`Forbidden: You can only delete your own records in ${cleanTable}`)
+            if (cleanTable === 'mason_post_likes' || cleanTable === 'dispatch_poll_votes') {
+              let verifiedState: string | null = null
+              try {
+                const rpcChk = await gameDb.rpc('gateway_verify_social_row_owner', {
+                  p_table: cleanTable,
+                  p_row_id: id_value,
+                  p_user_id: v_user_id,
+                })
+                if (!rpcChk.error && typeof rpcChk.data === 'string') {
+                  verifiedState = rpcChk.data
+                }
+              } catch {}
+              if (verifiedState !== null) {
+                if (verifiedState !== 'owned') {
+                  throw new Error(`Forbidden: You can only delete your own records in ${cleanTable}`)
+                }
+              } else {
+                const { data: existingRow } = await gameDb
+                  .from(cleanTable)
+                  .select(ownerCol)
+                  .eq('id', id_value)
+                  .maybeSingle()
+                if (!existingRow || existingRow?.[ownerCol] !== v_user_id) {
+                  throw new Error(`Forbidden: You can only delete your own records in ${cleanTable}`)
+                }
+              }
+            } else {
+              const { data: existingRow } = await gameDb
+                .from(cleanTable)
+                .select(ownerCol)
+                .eq('id', id_value)
+                .maybeSingle()
+              const ownedMasons = cleanTable === 'blueprints' ? await getCallerOwnedMasonIds() : new Set<string>()
+              const rowOwner = existingRow?.[ownerCol]
+              const isOwned =
+                rowOwner === v_user_id ||
+                (cleanTable === 'blueprints' && rowOwner && ownedMasons.has(String(rowOwner)))
+              if (!existingRow || !isOwned) {
+                throw new Error(`Forbidden: You can only delete your own records in ${cleanTable}`)
+              }
             }
           } else if (cleanTable === 'citizen_staging_queue') {
             const callerOwnerTag = await getCallerStagingOwnerTag()
+            const allowedOwnerTags = getCallerStagingOwnerTags
+              ? await getCallerStagingOwnerTags()
+              : new Set([callerOwnerTag])
             const { data: exRow } = await gameDb
               .from('citizen_staging_queue')
               .select('id, owner_tag')
               .eq('id', id_value)
               .maybeSingle()
-            if (!exRow || (exRow.owner_tag && exRow.owner_tag !== callerOwnerTag)) {
+            if (!exRow || (exRow.owner_tag && !allowedOwnerTags.has(String(exRow.owner_tag)))) {
               throw new Error('Forbidden: Staging queue ownership mismatch')
             }
           } else {
@@ -1580,7 +1724,7 @@ export async function handleSpokeMutationAction(ctx: {
           action: 'Rotated Scoped Spoke Gateway Token',
           target_table: 'sanctuary_games',
           target_name: game.name || game.schema_id,
-          actor_id: v_user_id,
+          actor_id: hubUserId,
           reason: `New Fingerprint: ${newFp} (${keyVersion})`,
           game_name: game.name || game.schema_id,
         })
@@ -1622,7 +1766,7 @@ export async function handleSpokeMutationAction(ctx: {
           action: actionTitle,
           target_table: 'sanctuary_games',
           target_name: game.name || game.schema_id,
-          actor_id: v_user_id,
+          actor_id: hubUserId,
           reason: severReason,
           game_name: game.name || game.schema_id
         })
@@ -1678,7 +1822,7 @@ export async function handleSpokeMutationAction(ctx: {
           reportCategory: payload?.report_category || 'csam_2258a',
           intakeChannel: canApproveCompliance ? 'spoke_oversight_escalation' : 'direct_contact',
           workDescription: cleanReason,
-          escalatedByUserId: v_user_id,
+          escalatedByUserId: hubUserId,
           isStaffVerifiedEscalation: canApproveCompliance,
         })
         resultData = {
@@ -1760,7 +1904,7 @@ export async function handleSpokeMutationAction(ctx: {
       } else {
         const { data: existingMod, error: fetchModErr } = await gameDb
           .from('mods')
-          .select('id, name, master_author, mason_id, compliance_tier, status, status_reason')
+          .select('id, name, master_author, mason_id, compliance_tier, has_pending_flag, status, status_reason')
           .eq('id', modId)
           .maybeSingle()
 
@@ -1771,7 +1915,95 @@ export async function handleSpokeMutationAction(ctx: {
         const currentTier = Number(existingMod.compliance_tier || 0)
         const currentStatusLower = String(existingMod.status || '').toLowerCase()
         const isCurrentlyPending = ['pending', 'under_review', 'unverified'].includes(currentStatusLower)
+        const isPublishedCleanTier0 =
+          currentTier === 0 &&
+          ['verified', 'stable', 'active', 'published'].includes(currentStatusLower)
         const isConfirmedActiveOrBlocked = currentTier >= 1 && !isCurrentlyPending
+
+        // Audit #4.2 Anti-Griefing Guardrail:
+        // Unsworn non-staff Citizen FCL Tier 1–4 flags on an already-published verified Tier-0 mod
+        // MUST queue into `content_flags` for Oversight review without delisting/mutating `mods`!
+        if (!isCallerStaff && isPublishedCleanTier0 && requestedTier >= 1 && requestedTier <= 4) {
+          const { data: existingFlag } = await gameDb
+            .from('content_flags')
+            .select('id, requested_tier, reason')
+            .eq('content_type', 'mod')
+            .eq('content_id', String(modId))
+            .eq('status', 'pending')
+            .limit(1)
+            .maybeSingle()
+
+          if (existingFlag?.id) {
+            const nextReqTier = Math.max(Number(existingFlag.requested_tier || 1), requestedTier)
+            const updFlag = await gameDb
+              .from('content_flags')
+              .update({
+                requested_tier: nextReqTier,
+                reason: taggedReason,
+              })
+              .eq('id', existingFlag.id)
+            if (updFlag.error && String(updFlag.error.message || '').includes('requested_tier')) {
+              await gameDb
+                .from('content_flags')
+                .update({ reason: taggedReason })
+                .eq('id', existingFlag.id)
+            }
+          } else {
+            let insFlag = await gameDb.from('content_flags').insert({
+              content_type: 'mod',
+              content_id: String(modId),
+              requested_tier: requestedTier,
+              reason: taggedReason,
+              reporter_id: null,
+              status: 'pending',
+            })
+            if (insFlag.error && String(insFlag.error.message || '').includes('requested_tier')) {
+              insFlag = await gameDb.from('content_flags').insert({
+                content_type: 'mod',
+                content_id: String(modId),
+                reason: taggedReason,
+                reporter_id: null,
+                status: 'pending',
+              })
+            }
+            if (insFlag.error) throw insFlag.error
+          }
+
+          // Guard against pre-v16 Spoke triggers flipping has_pending_flag = true on clean Tier-0 mods
+          if (!existingMod.has_pending_flag) {
+            await gameDb
+              .from('mods')
+              .update({ has_pending_flag: false })
+              .eq('id', modId)
+              .eq('compliance_tier', 0)
+          }
+
+          await writeDualAuditLog({
+            supabaseAdmin: undefined,
+            gameDb,
+            gameName: game?.name || game?.schema_id || 'Partner Spoke',
+            hubActorId: null,
+            spokeActorId: null,
+            action: `Queued Citizen FCL Review Flag (Tier ${requestedTier} • Mod Remains Live)`,
+            hubTable: 'content_flags',
+            spokeTable: 'content_flags',
+            targetName: String(existingMod.name || modId),
+            reason: taggedReason,
+            changes: {
+              requested_tier: { to: requestedTier },
+              mod_compliance_tier: { from: 0, to: 0 },
+              mod_status: { from: existingMod.status, to: existingMod.status },
+            },
+          })
+
+          resultData = {
+            success: true,
+            queued_pending: true,
+            mod_kept_live: true,
+            mod: existingMod,
+          }
+          break
+        }
 
         updatedMod = existingMod
         if (!isConfirmedActiveOrBlocked || requestedTier > currentTier || (canApproveCompliance && (requestedTier === 5 || requestedTier === 6 || requestedTier === 8))) {
@@ -1817,10 +2049,11 @@ export async function handleSpokeMutationAction(ctx: {
       }
 
       await writeDualAuditLog({
-        supabaseAdmin,
+        supabaseAdmin: requestedTier >= 5 ? supabaseAdmin : undefined,
         gameDb,
         gameName: game?.name || game?.schema_id || 'Partner Spoke',
-        actorId: v_user_id,
+        hubActorId: isCallerStaff ? hubUserId : null,
+        spokeActorId: isCallerStaff ? v_user_id : null,
         action: `Flagged Artifact for Compliance (Tier ${requestedTier})`,
         hubTable: 'mods',
         spokeTable: 'mods',
@@ -2180,7 +2413,7 @@ export async function handleSpokeMutationAction(ctx: {
                 ...(requestedStage === 'live'
                   ? {
                       launched_live_at: pApp.launched_live_at || nowStageIso,
-                      launched_live_by: v_user_id,
+                      launched_live_by: hubUserId,
                     }
                   : {}),
                 onboarding_checklist: {
@@ -2221,7 +2454,7 @@ export async function handleSpokeMutationAction(ctx: {
           action: stageAction,
           target_table: 'sanctuary_games',
           target_name: game.name || game.schema_id,
-          actor_id: v_user_id,
+          actor_id: hubUserId,
           reason: cleanReason,
           game_name: game.name || game.schema_id || 'Spoke',
         })
@@ -2251,6 +2484,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         supabaseAdmin,
       })
       break
@@ -2261,6 +2495,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         hubRole,
         callerSpokeRole,
         callerRoleScopes,
@@ -2285,6 +2520,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeRole,
         supabaseAdmin,
       })
@@ -2295,6 +2531,7 @@ export async function handleSpokeMutationAction(ctx: {
         payload: payload || {},
         game,
         v_user_id,
+        v_hub_user_id: hubUserId,
         hubRole,
         callerSpokeRole,
         callerRoleScopes,
@@ -2327,6 +2564,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         hubUsername,
         isCallerBanned,
         supabaseAdmin,
@@ -2348,6 +2586,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeRole,
         callerRoleScopes,
         isFoundryTestNodeKeeper,
@@ -2361,6 +2600,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeProfile,
         hubUsername,
         supabaseAdmin,
@@ -2381,6 +2621,22 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
+        callerSpokeProfile,
+        hubUsername,
+        isCallerBanned,
+        hubCloudPublishingRevoked: Boolean(hubCloudPublishingRevoked),
+        supabaseAdmin,
+      })
+      break
+    }
+    case 'claim_severed_mason_fallback': {
+      resultData = await handleClaimSeveredMasonFallback({
+        payload: payload || {},
+        game,
+        gameDb,
+        v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeProfile,
         hubUsername,
         isCallerBanned,
@@ -2412,6 +2668,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeRole,
         callerRoleScopes,
         isFoundryTestNodeKeeper,
@@ -2433,6 +2690,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         isCallerBanned,
         hubCloudPublishingRevoked: Boolean(hubCloudPublishingRevoked),
         supabaseAdmin,
@@ -2445,6 +2703,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         isCallerBanned,
         supabaseAdmin,
       })
@@ -2454,6 +2713,7 @@ export async function handleSpokeMutationAction(ctx: {
       resultData = await handleGetMySpokeStaffApplicationState({
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeProfile,
         callerSpokeRole,
         isCallerBanned,
@@ -2466,6 +2726,7 @@ export async function handleSpokeMutationAction(ctx: {
         payload: payload || {},
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeProfile,
         callerSpokeRole,
         hubUsername,
@@ -2489,6 +2750,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeRole,
         isFoundryTestNodeKeeper,
         supabaseAdmin,
@@ -2510,6 +2772,7 @@ export async function handleSpokeMutationAction(ctx: {
         game,
         gameDb,
         v_user_id,
+        v_hub_user_id: hubUserId,
         callerSpokeRole,
         callerRoleScopes,
         isFoundryTestNodeKeeper,

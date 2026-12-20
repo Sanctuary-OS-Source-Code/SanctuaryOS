@@ -21,7 +21,9 @@ import { formatCleanModTitle } from "../../side-panels/CommandIncompatiblePanel"
 import { useStore } from "../../store";
 import ConflictResolutionSidebar from "../../side-panels/ConflictResolutionSidebar";
 
-export function VaultModals(props: any) {
+const EMPTY_NAMES: string[] = [];
+
+export const VaultModals = React.memo(function VaultModals(props: any) {
   const {
     isBulkMode,
     setIsBulkMode,
@@ -285,13 +287,12 @@ export function VaultModals(props: any) {
     return { cleanTitle, author, isScript, typeLabel, gameVer, iconName };
   };
 
-  const visibleSelectableNames = React.useMemo(
-    () =>
-      (Array.isArray(finalVisibleMods) ? finalVisibleMods : [])
-        .map((m: any) => m?.name)
-        .filter((n: any) => Boolean(n)),
-    [finalVisibleMods]
-  );
+  const visibleSelectableNames = React.useMemo(() => {
+    if (!isBulkMode) return EMPTY_NAMES;
+    return (Array.isArray(finalVisibleMods) ? finalVisibleMods : [])
+      .map((m: any) => m?.name)
+      .filter((n: any) => Boolean(n));
+  }, [isBulkMode, finalVisibleMods]);
   const allVisibleSelected =
     visibleSelectableNames.length > 0 &&
     visibleSelectableNames.every((n: string) => selectedMods?.includes(n));
@@ -748,4 +749,4 @@ export function VaultModals(props: any) {
       )}
     </>
   );
-}
+});

@@ -90,6 +90,116 @@ async function sha256HexUtf8(raw: string): Promise<string> {
     .join("");
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAIRWISE_HKDF_SALT = "sanctuary-os/spoke-uid-hkdf-salt/v1";
+const PAIRWISE_HKDF_INFO = "sanctuary-os/pairwise-spoke-uid-subkey/v1";
+const PAIRWISE_HMAC_DOMAIN = "sanctuary-os/spoke-uid/v1";
+
+let cachedMasterKeyRaw = "";
+let cachedPairwiseHmacKeyPromise: Promise<CryptoKey> | null = null;
+
+function b64UrlToBytes(input: string): Uint8Array {
+  const clean = (input || "")
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .replace(/=+$/, "");
+  const pad = (4 - (clean.length % 4)) % 4;
+  const bin = atob(clean + "=".repeat(pad));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function resolvePairwiseMasterKeyBytes(): Uint8Array {
+  const raw = String(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "").trim();
+  if (!raw) {
+    throw new Error("SPOKE_VAULT_MASTER_KEY is not configured in Supabase Edge Function secrets");
+  }
+  if (/^[0-9a-f]{64}$/i.test(raw)) {
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      out[i] = parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+  try {
+    const decoded = b64UrlToBytes(raw);
+    if (decoded.byteLength === 32) {
+      return decoded;
+    }
+  } catch {
+    // Fallback to raw UTF-8 when non-base64 secret string >= 16 bytes is supplied
+  }
+  const utf8 = new TextEncoder().encode(raw);
+  if (utf8.byteLength < 16) {
+    throw new Error("SPOKE_VAULT_MASTER_KEY must provide at least 16 bytes of entropy");
+  }
+  return utf8;
+}
+
+async function getPairwiseSpokeUidSubkey(): Promise<CryptoKey> {
+  const raw = String(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "").trim();
+  if (cachedPairwiseHmacKeyPromise && cachedMasterKeyRaw === raw) {
+    return cachedPairwiseHmacKeyPromise;
+  }
+  cachedMasterKeyRaw = raw;
+  cachedPairwiseHmacKeyPromise = (async () => {
+    const ikmBytes = resolvePairwiseMasterKeyBytes();
+    const enc = new TextEncoder();
+    const hkdfBaseKey = await crypto.subtle.importKey(
+      "raw",
+      ikmBytes as BufferSource,
+      "HKDF",
+      false,
+      ["deriveBits"]
+    );
+    const subkeyBits = await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: enc.encode(PAIRWISE_HKDF_SALT),
+        info: enc.encode(PAIRWISE_HKDF_INFO),
+      },
+      hkdfBaseKey,
+      256
+    );
+    return crypto.subtle.importKey(
+      "raw",
+      subkeyBits,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+  })();
+  return cachedPairwiseHmacKeyPromise;
+}
+
+function formatBytesAsUuidV8(digestBytes: Uint8Array): string {
+  const b = new Uint8Array(16);
+  b.set(digestBytes.subarray(0, 16));
+  b[6] = (b[6] & 0x0f) | 0x80;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = Array.from(b)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+async function derivePairwiseSpokeUserId(canonicalSpokeGameId: string, hubUserId: string): Promise<string> {
+  const cleanGameId = String(canonicalSpokeGameId || "").trim().toLowerCase();
+  const cleanHubUid = String(hubUserId || "").trim().toLowerCase();
+  if (!cleanGameId || !UUID_REGEX.test(cleanHubUid)) {
+    throw new Error("Invalid arguments for pairwise Spoke UUID derivation");
+  }
+  const subkey = await getPairwiseSpokeUidSubkey();
+  const message = `${PAIRWISE_HMAC_DOMAIN}|${cleanGameId}|${cleanHubUid}`;
+  const mac = await crypto.subtle.sign("HMAC", subkey, new TextEncoder().encode(message));
+  return formatBytesAsUuidV8(new Uint8Array(mac));
+}
+
 function timingSafeEqualString(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
   const enc = new TextEncoder();
@@ -215,11 +325,11 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           success: false,
-          error:
-            "Web Push VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY secrets are not configured.",
+          skipped: true,
+          reason: "vapid_not_configured",
         }),
         {
-          status: 503,
+          status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         }
       );
@@ -294,16 +404,35 @@ serve(async (req: Request) => {
           .ilike("schema_id", targetSpoke)
           .maybeSingle();
         if (gameRow?.id && gameRow?.supabase_url && gameRow?.supabase_anon_key) {
+          let pairwiseUid: string | null = null;
+          try {
+            pairwiseUid = await derivePairwiseSpokeUserId(String(gameRow.id), uid);
+          } catch {
+            pairwiseUid = null;
+          }
+          if (!pairwiseUid) return false;
           const spokeDb = createClient(
             gameRow.supabase_url,
             gameRow.supabase_anon_key,
             SERVER_AUTH_OPTS
           );
-          const { data: spokeProf } = await spokeDb
+          let { data: spokeProf, error: spErr } = await spokeDb
             .from("profiles")
             .select("role, is_banned")
-            .eq("id", uid)
+            .eq("id", pairwiseUid)
             .maybeSingle();
+          if (
+            spErr &&
+            (String(spErr.code || "") === "42501" ||
+              /permission denied/i.test(String(spErr.message || "")))
+          ) {
+            const fb = await spokeDb
+              .from("profiles")
+              .select("role")
+              .eq("id", pairwiseUid)
+              .maybeSingle();
+            spokeProf = fb.data ? { ...fb.data, is_banned: false } : null;
+          }
           const spokeRole = String(spokeProf?.role || "").toLowerCase();
           if (!spokeProf?.is_banned && SPOKE_BROADCAST_ROLES.has(spokeRole)) {
             return true;

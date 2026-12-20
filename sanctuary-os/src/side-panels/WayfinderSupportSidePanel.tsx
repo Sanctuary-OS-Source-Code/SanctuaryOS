@@ -6,7 +6,11 @@ import { useStore } from "../store";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
-import { scrubLogUserData } from "../utils/logScrubber";
+import {
+  scrubLogUserData,
+  formatZeroPiiUtcHourTimestamp,
+  quantizeZeroPiiViewportClass,
+} from "../utils/logScrubber";
 
 export default function WayfinderSupportSidePanel({
  isOpen, onClose, preselectedType }: { isOpen: boolean; onClose: () => void; preselectedType?: string }) {
@@ -96,7 +100,7 @@ export default function WayfinderSupportSidePanel({
             if (source.type === 'OS') {
                 const sysInfo = scrubLogUserData(await invoke<string>("get_system_info"));
                 const storeState = useStore.getState();
-                const diagnostics = scrubLogUserData(`\nDisplay Resolution: ${window.innerWidth}x${window.innerHeight}\nCaptured At: ${new Date().toLocaleString()}\nDiagnostic Bundle Version: 1.0.0\n`);
+                const diagnostics = scrubLogUserData(`\nDisplay Class: ${quantizeZeroPiiViewportClass()}\nCaptured At: ${formatZeroPiiUtcHourTimestamp()}\nDiagnostic Bundle Version: 1.0.0\n`);
                 finalLogs += `\n--- TELEMETRY: ${source.label} (OS) ---\n` + sysInfo + diagnostics + "\n";
 
                 const systemLogHistory = storeState.statusLog.map(entry => {

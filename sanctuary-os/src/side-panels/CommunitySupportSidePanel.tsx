@@ -5,6 +5,7 @@ import { findWorkspaceByIdentifier } from "../supabase";
 import {
   SidePanel,
   SidePanelHeroCard,
+  SidePanelTitleInput,
   UniversalGroup,
   StatBox,
   DashboardStatTile,
@@ -15,6 +16,7 @@ import {
 import { SettingsToggle } from "../settings-tabs/shared";
 import {
   getSupporterState,
+  stackGlobalDevBuildDonation,
   setDevBuildChannelPreference,
   getKeepersPipelineConfig,
   loadPartnerCommunitiesList,
@@ -28,6 +30,7 @@ import {
   TransparentGoalStatus,
   isFoundryPatron,
   recordLocalSpokeSupporterPass,
+  getPendingBlindDonationVouchers,
 } from "../utils/supporterManager";
 
 function formatUsdFromCents(cents: number): string {
@@ -557,6 +560,8 @@ export function CommunitySupportSidePanel({
     "report"
   );
   const [isSyncing, setIsSyncing] = useState(false);
+  const [blindVoucherInput, setBlindVoucherInput] = useState("");
+  const [isRedeemingVoucher, setIsRedeemingVoucher] = useState(false);
 
   const loadPanelData = async () => {
     const [state, pipelineCfg, partnerList] = await Promise.all([
@@ -735,9 +740,7 @@ export function CommunitySupportSidePanel({
   const isDevBuildUnlocked = devBuildUntil > nowSecs;
   const remainingSeconds = Math.max(0, devBuildUntil - nowSecs);
   const remainingDays = Math.ceil(remainingSeconds / 86400);
-  const creditDollars = (
-    (supporterState.dev_build.donation_credit_cents || 0) / 100
-  ).toFixed(2);
+  const pendingVoucherCount = getPendingBlindDonationVouchers().length;
   const activeGoal =
     selectedPartnerId === "keepers_core"
       ? getMonthlyServerGoalStatus(keepersConfig)
@@ -801,6 +804,55 @@ export function CommunitySupportSidePanel({
         // ignore
       }
     }, 5000);
+  };
+
+  const handleRedeemBlindVoucher = async () => {
+    if (isRedeemingVoucher) return;
+    if (!session?.user?.id) {
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "supporter_auth_required_for_dev_builds",
+            "Please sign in to your Sanctuary OS account first so your donation automatically stacks +30 days of Global Dev Builds per $5."
+          ),
+          "warning"
+        );
+      return;
+    }
+    setIsRedeemingVoucher(true);
+    try {
+      const res = await stackGlobalDevBuildDonation({
+        voucherCode: blindVoucherInput.trim() || undefined,
+        targetId: selectedPartnerId,
+        spokeName: selectedPartner?.name || selectedPartnerId,
+        provider: selectedPartner?.payment_processor || "blind_voucher",
+      });
+      const refreshed = await getSupporterState(vaultPath, session.user.id);
+      setSupporterState(refreshed);
+      setBlindVoucherInput("");
+      if (onSuccess) onSuccess(refreshed);
+      presentSupporterCelebrationModal({
+        devBuildUntil: res.devBuild.dev_build_until,
+        monthsAdded: Math.max(1, res.monthsAdded || 1),
+        t,
+      });
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "supporter_blind_voucher_burned_toast",
+            "Blind Supporter Voucher redeemed and burned! Global Dev Build time stacked."
+          ),
+          "success"
+        );
+    } catch (err: any) {
+      useStore
+        .getState()
+        .pushStatus(err?.message || String(err), "error");
+    } finally {
+      setIsRedeemingVoucher(false);
+    }
   };
 
   const handleSyncStatus = async () => {
@@ -873,8 +925,8 @@ export function CommunitySupportSidePanel({
                 "Directly support Sanctuary Foundry building Sanctuary OS. Every $5 donation adds +30 days of Global Dev Build access to your account."
               )
               : t(
-                "supporter_webhook_auto_note",
-                "Donations are verified automatically by the payment processor's webhook using your Sanctuary ID — no manual receipt entry required."
+                "supporter_blind_voucher_auto_note",
+                "Checkouts mint an unlinkable Blind Supporter Voucher (bdv1_...) — zero account ID or email is ever shared with payment processors, and redeemed vouchers burn permanently."
               )
           }
           badge={
@@ -1038,11 +1090,11 @@ export function CommunitySupportSidePanel({
               />
               <StatBox
                 label={t(
-                  "supporter_stat_rollover_credit",
-                  "Next Month Rollover"
+                  "supporter_counter_months_lbl",
+                  "Months"
                 )}
-                value={`$${creditDollars} / $5.00`}
-                icon={t("icon_savings", "savings")}
+                value={`${supporterState.dev_build.total_months_unlocked || 0} ${t("supporter_months_suffix", "Months")}`}
+                icon={t("icon_confirmation_number", "confirmation_number")}
                 iconColorClass="text-[var(--accent)]"
               />
             </div>
@@ -1079,9 +1131,8 @@ export function CommunitySupportSidePanel({
                 </div>
                 <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 truncate">
                   {supporterState.dev_build.total_months_unlocked || 0}{" "}
-                  {t("supporter_months_suffix", "Months")} • ${creditDollars} /
-                  $5.00{" "}
-                  {t("supporter_stat_rollover_credit", "Next Month Rollover")}
+                  {t("supporter_months_suffix", "Months")} •{" "}
+                  {t("supporter_rate_badge", "$5 = +30 Days")}
                 </span>
               </div>
 
@@ -1110,6 +1161,38 @@ export function CommunitySupportSidePanel({
                   }
                 />
               </div>
+            </div>
+
+            <div className="glass-surface p-3.5 rounded-xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3">
+              <SidePanelTitleInput
+                label={t(
+                  "supporter_blind_voucher_input_label",
+                  "Blind Supporter Voucher (bdv1_...)"
+                )}
+                icon={t("icon_confirmation_number", "confirmation_number")}
+                value={blindVoucherInput}
+                onChange={setBlindVoucherInput}
+                placeholder={t(
+                  "supporter_blind_voucher_input_ph",
+                  "Paste bdv1_... voucher code (or leave blank to auto-redeem pending checkout)..."
+                )}
+              />
+              <ActionButton
+                variant="primary"
+                icon={
+                  isRedeemingVoucher
+                    ? t("icon_sync", "sync")
+                    : t("icon_confirmation_number", "confirmation_number")
+                }
+                label={
+                  pendingVoucherCount > 0 && !blindVoucherInput.trim()
+                    ? `${t("supporter_redeem_blind_voucher_btn", "Redeem Blind Voucher (bdv1_...)")} (${pendingVoucherCount})`
+                    : t("supporter_redeem_blind_voucher_btn", "Redeem Blind Voucher (bdv1_...)")
+                }
+                disabled={isRedeemingVoucher}
+                onClick={handleRedeemBlindVoucher}
+                className="w-full"
+              />
             </div>
 
             <ActionButton

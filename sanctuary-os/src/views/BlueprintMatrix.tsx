@@ -21,7 +21,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { createPortal } from "react-dom";
-import { supabase } from "../supabase";
+import { supabase, fetchActiveSpokeDisplayHandle } from "../supabase";
 import { useModalStore } from "../store/modalStore";
 import { packageBlueprintLoadOrder } from "../hooks/usePlaySetLogic";
 import { stageFullBlueprintToRigQueue } from "../utils/stagingCrypto";
@@ -205,12 +205,12 @@ export default function BlueprintMatrix({
               .maybeSingle();
 
             if (!masonData) {
-              const username = activeSession.user.user_metadata?.username;
-              if (!username) return;
+              const spokeHandle = await fetchActiveSpokeDisplayHandle("");
+              if (!spokeHandle) return;
               const { data: byName } = await supabase
                 .from("masons")
                 .select("id")
-                .ilike("name", username)
+                .ilike("name", spokeHandle)
                 .maybeSingle();
               masonData = byName;
             }

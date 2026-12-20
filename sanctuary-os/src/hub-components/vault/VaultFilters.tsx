@@ -1,6 +1,7 @@
 import React from 'react';
-import { ActionPill, resolveModHighlanderSlot } from "../../shared";
+import { ActionPill, getKnownDlcCatalog, mapDlcCode, resolveModHighlanderSlot } from "../../shared";
 import { useStore } from "../../store";
+import { useModalStore } from "../../store/modalStore";
 
 function FilterSection({ title, options, value, onChange, t }: any) {
   if (!options || options.length === 0) return null;
@@ -37,6 +38,12 @@ function FilterSection({ title, options, value, onChange, t }: any) {
   );
 }
 
+let _cachedHighlanderSlotsRef: {
+  displayModList: any;
+  activeWorkspaceId: any;
+  slots: Array<{ id: string; label: string }>;
+} | null = null;
+
 export const VaultFilters = React.memo(function VaultFilters({
   t,
   searchQuery,
@@ -47,8 +54,12 @@ export const VaultFilters = React.memo(function VaultFilters({
   setActiveSubType,
   exclusiveSlotFilter = "ALL",
   setExclusiveSlotFilter,
+  dlcFilter = "ALL",
+  setDlcFilter,
   displayModList,
   activeGameSchema,
+  filterSource = "ALL",
+  setFilterSource,
   filterStatus,
   setFilterStatus,
   equipFilter,
@@ -60,14 +71,22 @@ export const VaultFilters = React.memo(function VaultFilters({
   emptyLocalNodeCount = 0,
   onClearEmptyLocalNodes,
   onOpenVersionPool,
+  onOpenDlcManager,
   isBulkMode,
   setIsBulkMode,
   setSelectedMods
 }: any) {
   const modCategories = useStore((s) => s.modCategories);
-  const FilterContent = React.useMemo(() => {
-    const activeSchemaCategory = modCategories.find((c: any) => c.id === activeCategory);
-    const subcats = activeSchemaCategory?.subcategories || [];
+  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
+
+  const availableHighlanderSlots = React.useMemo(() => {
+    if (
+      _cachedHighlanderSlotsRef &&
+      _cachedHighlanderSlotsRef.displayModList === displayModList &&
+      _cachedHighlanderSlotsRef.activeWorkspaceId === activeWorkspaceId
+    ) {
+      return _cachedHighlanderSlotsRef.slots;
+    }
     const slotMap = new Map<string, string>();
     const list = Array.isArray(displayModList) ? displayModList : [];
     for (const m of list) {
@@ -85,12 +104,58 @@ export const VaultFilters = React.memo(function VaultFilters({
         }
       }
     }
-    const availableSlots = Array.from(slotMap.entries())
+    const slots = Array.from(slotMap.entries())
       .sort((a, b) => a[1].localeCompare(b[1]))
       .map(([id, label]) => ({ id, label }));
+    _cachedHighlanderSlotsRef = { displayModList, activeWorkspaceId, slots };
+    return slots;
+  }, [displayModList, activeWorkspaceId]);
+
+  const { knownDlcCatalog, dlcCategories } = React.useMemo(() => {
+    const catalog = getKnownDlcCatalog(activeWorkspaceId || "default");
+    const categories = Array.from(
+      new Set(
+        catalog
+          .map((d) => String(d.type || "").trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b));
+    return { knownDlcCatalog: catalog, dlcCategories: categories };
+  }, [displayModList, activeWorkspaceId]);
+
+  const FilterContent = React.useMemo(() => {
+    const activeSchemaCategory = modCategories.find((c: any) => c.id === activeCategory);
+    const subcats = activeSchemaCategory?.subcategories || [];
+    const activeSpecificDlcOption =
+      typeof dlcFilter === "string" && dlcFilter.toUpperCase().startsWith("DLC:")
+        ? (() => {
+            const packId = dlcFilter.slice(4).trim().toUpperCase();
+            return {
+              id: `DLC:${packId}`,
+              label: `${mapDlcCode(packId, activeWorkspaceId || "default")} (#${packId})`,
+            };
+          })()
+        : null;
 
     return (
-      <div className="flex flex-col w-[500px] p-4 max-w-[calc(100vw-40px)] text-left">
+      <div className="flex flex-col w-[520px] p-4 max-w-[calc(100vw-40px)] max-h-[75vh] overflow-y-auto custom-scrollbar text-left">
+        {setFilterSource && (
+          <FilterSection
+            t={t}
+            title={t("filter_sync_source", "Sync Source")}
+            value={filterSource}
+            onChange={(val: string) => setFilterSource(val)}
+            options={[
+              { id: "ALL", label: t("filter_all", "All") },
+              { id: "NEXUS", label: t("badge_source_nexus", "{Nexus}") },
+              { id: "EDGE", label: t("badge_source_edge", "Edge") },
+              { id: "LOCAL", label: t("badge_source_local", "Local") },
+              { id: "SANDBOX", label: t("filter_dev", "Sandbox") },
+              { id: "LOCAL_FOLDERS", label: t("local_folders", "Local Folders") },
+            ]}
+          />
+        )}
+
         <FilterSection
           t={t}
           title={t("filter_category", "Filter Category")}
@@ -101,8 +166,7 @@ export const VaultFilters = React.memo(function VaultFilters({
             ...(modCategories.map((cat: any) => ({
               id: cat.id,
               label: t(cat.lexicon_key || "", cat.label || cat.id)
-            })) || []),
-            { id: "LOCAL_FOLDERS", label: t("filter_local", "Local Folders") }
+            })) || [])
           ]}
         />
 
@@ -129,17 +193,37 @@ export const VaultFilters = React.memo(function VaultFilters({
           onChange={(val: string) => setFilterStatus(val)}
           options={[
             { id: "ALL", label: t("filter_all", "All") },
-            { id: "stable", label: t("status_stable", "STABLE") },
-            { id: "UNVERIFIED", label: t("unverified", "Unverified") },
+            { id: "stable", label: t("status_stable", "Stable") },
             { id: "unstable", label: t("label_unstable", "Unstable") },
-            { id: "corrupted", label: t("status_corrupted", "Corrupted") },
-            { id: "under_review", label: t("status_dd_review", "Under Review") },
-            { id: "pending", label: t("pending", "Pending") },
-            { id: "unknown", label: t("unknown", "Unknown") },
+            { id: "corrupted", label: t("status_corrupted", "Broken") },
+            { id: "outdated", label: t("badge_outdated", "Outdated") },
+            { id: "unrated", label: t("status_unrated", "Unrated") },
+            { id: "missing_lab", label: t("filter_missing_lab", "Missing {Lab} Report") },
+            { id: "missing_deps", label: t("missing_artifacts", "Missing {Mods}") },
           ]}
         />
 
-        {setExclusiveSlotFilter && (availableSlots.length > 0 || exclusiveSlotFilter !== "ALL") && (
+        {setDlcFilter && (knownDlcCatalog.length > 0 || dlcFilter !== "ALL") && (
+          <FilterSection
+            t={t}
+            title={t("filter_required_dlc", "Required DLC")}
+            value={dlcFilter}
+            onChange={(val: string) => setDlcFilter(val)}
+            options={[
+              { id: "ALL", label: t("filter_all", "All") },
+              { id: "BASE_ONLY", label: t("dlc_filter_base_only", "Base Game Only") },
+              { id: "ANY_DLC", label: t("dlc_filter_any_dlc", "Requires Any DLC") },
+              { id: "MISSING_DLC", label: t("missing_dlc", "Missing DLC") },
+              ...dlcCategories.map((cat) => ({
+                id: `TYPE:${cat}`,
+                label: cat,
+              })),
+              ...(activeSpecificDlcOption ? [activeSpecificDlcOption] : []),
+            ]}
+          />
+        )}
+
+        {setExclusiveSlotFilter && (availableHighlanderSlots.length > 0 || exclusiveSlotFilter !== "ALL") && (
           <FilterSection
             t={t}
             title={t("highlander_exclusive_slot", "Exclusive Slot")}
@@ -148,13 +232,13 @@ export const VaultFilters = React.memo(function VaultFilters({
             options={[
               { id: "ALL", label: t("filter_all", "All") },
               { id: "ANY_SLOT", label: t("highlander_exclusive_slots", "Exclusive Slots") },
-              ...availableSlots,
+              ...availableHighlanderSlots,
             ]}
           />
         )}
       </div>
     );
-  }, [activeCategory, activeSubType, activeGameSchema, modCategories, filterStatus, exclusiveSlotFilter, displayModList, setActiveCategory, setActiveSubType, setFilterStatus, setExclusiveSlotFilter, t]);
+  }, [activeCategory, activeSubType, activeGameSchema, modCategories, activeWorkspaceId, filterSource, filterStatus, exclusiveSlotFilter, dlcFilter, availableHighlanderSlots, knownDlcCatalog, dlcCategories, setActiveCategory, setActiveSubType, setFilterSource, setFilterStatus, setExclusiveSlotFilter, setDlcFilter, t]);
 
   const actions = React.useMemo(() => {
     const list: any[] = [
@@ -229,6 +313,16 @@ export const VaultFilters = React.memo(function VaultFilters({
       });
     }
 
+    list.push({
+      id: "dlc_manager",
+      icon: <span className="material-symbols-outlined !text-[20px] sm:!text-[20px]">{t("icon_extension", "extension")}</span>,
+      label: t("dlc_manager_title", "DLC Manager"),
+      onClick: () => {
+        if (onOpenDlcManager) onOpenDlcManager();
+        else useModalStore.getState().setIsDlcManagerOpen(true);
+      },
+    });
+
     if (equipFilter === "ALL" || equipFilter === "EQUIPPED" || equipFilter === "UNEQUIPPED") {
       list.push({
         id: "hide_ghosts",
@@ -240,7 +334,7 @@ export const VaultFilters = React.memo(function VaultFilters({
     }
 
     return list;
-  }, [vaultLayout, setVaultLayout, isBulkMode, setIsBulkMode, onCreateLocalFolder, emptyLocalNodeCount, onClearEmptyLocalNodes, onOpenVersionPool, setSelectedMods, equipFilter, hideGhostCards, setHideGhostCards, t]);
+  }, [vaultLayout, setVaultLayout, isBulkMode, setIsBulkMode, onCreateLocalFolder, emptyLocalNodeCount, onClearEmptyLocalNodes, onOpenVersionPool, onOpenDlcManager, setSelectedMods, equipFilter, hideGhostCards, setHideGhostCards, t]);
 
   return (
     <ActionPill

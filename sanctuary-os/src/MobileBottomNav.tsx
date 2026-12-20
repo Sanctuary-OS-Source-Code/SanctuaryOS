@@ -6,7 +6,8 @@ import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLan
 import { isDesktop } from './utils/envUtils';
 import { isNativeLocalPasskeySupported } from './utils/passkeyUtils';
 import { usePwaInstall, PwaInstallPrompt } from './utils/pwaManager';
-import { getActiveGameClient, isStandaloneOrExternalActive } from './supabase';
+import { supabase, hasActiveGameDatabase, isStandaloneOrExternalActive } from './supabase';
+import { getCachedMasonProfile } from './utils/hubCommandCache';
 import { canAccessArchitectTab, canAccessOversightTab } from './utils/roleScopes';
 import { openSanctuaryLogin } from './AuthWrapper';
 import { RotatingBrandSubtitle } from './utils/rotatingSubtitle';
@@ -106,6 +107,8 @@ export function MobileBottomNav({
   const keepersActiveTab = useStore((state: any) => state.keepersActiveTab);
   const setKeepersActiveTab = useStore((state: any) => state.setKeepersActiveTab);
   const isConfigured = useStore((state: any) => state.isConfigured);
+  const isGameDatabasesSynced = useStore((state: any) => state.isGameDatabasesSynced);
+  const workspacesCount = useStore((state: any) => Array.isArray(state.workspaces) ? state.workspaces.length : 0);
   const schemaFeatures = activeGameSchema?.features || { has_cc: true, has_saves: true };
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isHubNavOpen, setIsHubNavOpen] = useState(false);
@@ -137,22 +140,57 @@ export function MobileBottomNav({
   const [isMasonRecordVerified, setIsMasonRecordVerified] = useState(false);
 
   useEffect(() => {
-    const gameClient = getActiveGameClient();
-    if (!session?.user?.id || !gameClient) {
-      setHasLinkedMasonRecord(false);
-      setIsMasonRecordVerified(false);
-      return;
-    }
-    gameClient
-      .from('masons')
-      .select('id, is_verified')
-      .eq('profile_id', session.user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        setHasLinkedMasonRecord(Boolean(data));
-        setIsMasonRecordVerified(Boolean(data?.is_verified));
-      });
-  }, [session?.user?.id, activeWorkspaceId]);
+    let cancelled = false;
+    const userId = session?.user?.id;
+    const scopeKey = activeWorkspaceId || 'global';
+
+    const syncMasonRecord = async () => {
+      if (!userId) {
+        if (!cancelled) {
+          setHasLinkedMasonRecord(false);
+          setIsMasonRecordVerified(false);
+        }
+        return;
+      }
+
+      const cached = getCachedMasonProfile(userId, scopeKey);
+      if (cached !== undefined && !cancelled) {
+        setHasLinkedMasonRecord(!cached?.isUnverifiedLocal && !!cached?.id);
+        setIsMasonRecordVerified(!cached?.isUnverifiedLocal && cached?.is_verified === true);
+      }
+
+      if (!hasActiveGameDatabase()) {
+        if (cached === undefined && !cancelled) {
+          setHasLinkedMasonRecord(false);
+          setIsMasonRecordVerified(false);
+        }
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('masons')
+        .select('id, is_verified')
+        .eq('profile_id', userId)
+        .maybeSingle();
+
+      if (cancelled || error) return;
+      setHasLinkedMasonRecord(Boolean(data));
+      setIsMasonRecordVerified(Boolean(data?.is_verified));
+    };
+
+    syncMasonRecord();
+
+    const handleRefresh = () => {
+      syncMasonRecord();
+    };
+    window.addEventListener('sanctuary-games-updated', handleRefresh);
+    window.addEventListener('sanctuary-mason-profile-updated', handleRefresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('sanctuary-games-updated', handleRefresh);
+      window.removeEventListener('sanctuary-mason-profile-updated', handleRefresh);
+    };
+  }, [session?.user?.id, activeWorkspaceId, isGameDatabasesSynced, workspacesCount]);
 
   const isVerifiedMason =
     (hasLinkedMasonRecord && isMasonRecordVerified) ||

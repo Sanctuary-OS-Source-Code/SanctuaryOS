@@ -51,78 +51,7 @@ export const HoverTooltip = React.memo(function HoverTooltip({
     content,
     onlyWhenTruncated,
   });
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Keep ref in sync and update store ONLY if this specific tooltip is actively hovered
-  React.useEffect(() => {
-    propsRef.current = {
-      title,
-      subtitle,
-      variant,
-      className,
-      noIcon,
-      icon,
-      normalFont,
-      explicitAlign,
-      explicitVAlign,
-      content,
-      onlyWhenTruncated,
-    };
-    if (!isHoveredRef.current || timerRef.current) return;
-    const parent = ref.current?.parentElement;
-    if (parent) {
-      const p = propsRef.current;
-      if (p.onlyWhenTruncated) {
-        const truncateEl = parent.classList.contains("truncate")
-          ? parent
-          : (parent.querySelector(".truncate") as HTMLElement | null) || parent;
-        if (truncateEl.scrollWidth <= truncateEl.clientWidth + 1) {
-          return;
-        }
-      }
-      const rect = parent.getBoundingClientRect();
-      let x = rect.left + rect.width / 2;
-      let y = rect.top - 8;
-      let align: "center" | "left" | "right" = p.explicitAlign || "center";
-      let vAlign: "top" | "bottom" = p.explicitVAlign || "top";
-
-      if (!p.explicitAlign) {
-        if (
-          p.className.includes("!right-0") ||
-          p.className.includes("right-0")
-        ) {
-          align = "right";
-        } else if (
-          p.className.includes("!left-0") ||
-          p.className.includes("left-0")
-        ) {
-          align = "left";
-        }
-      }
-
-      if (!p.explicitVAlign) {
-        if (p.className.includes("bottom-[calc(100%")) {
-          vAlign = "top";
-        } else if (p.className.includes("top-[calc(100%")) {
-          vAlign = "bottom";
-        }
-      }
-
-      if (align === "left") {
-        x = rect.left;
-      } else if (align === "right") {
-        x = rect.right;
-      }
-
-      if (vAlign === "bottom") {
-        y = rect.bottom + 8;
-      } else {
-        y = rect.top - 8;
-      }
-
-      useTooltipStore.getState().setTooltip({ ...p, x, y, align, vAlign });
-    }
-  }, [
+  propsRef.current = {
     title,
     subtitle,
     variant,
@@ -134,7 +63,78 @@ export const HoverTooltip = React.memo(function HoverTooltip({
     explicitVAlign,
     content,
     onlyWhenTruncated,
-  ]);
+  };
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const publishTooltipFromParent = React.useCallback((parent: HTMLElement) => {
+    const p = propsRef.current;
+    if (p.onlyWhenTruncated) {
+      const truncateEl = parent.classList.contains("truncate")
+        ? parent
+        : (parent.querySelector(".truncate") as HTMLElement | null) || parent;
+      if (truncateEl.scrollWidth <= truncateEl.clientWidth + 1) {
+        return false;
+      }
+    }
+    const rect = parent.getBoundingClientRect();
+    let x = rect.left + rect.width / 2;
+    let y = rect.top - 8;
+    let align: "center" | "left" | "right" = p.explicitAlign || "center";
+    let vAlign: "top" | "bottom" = p.explicitVAlign || "top";
+
+    if (!p.explicitAlign) {
+      if (p.className.includes("!right-0") || p.className.includes("right-0")) {
+        align = "right";
+      } else if (p.className.includes("!left-0") || p.className.includes("left-0")) {
+        align = "left";
+      }
+    }
+
+    if (!p.explicitVAlign) {
+      if (p.className.includes("bottom-[calc(100%")) {
+        vAlign = "top";
+      } else if (p.className.includes("top-[calc(100%")) {
+        vAlign = "bottom";
+      }
+    }
+
+    if (align === "left") {
+      x = rect.left;
+    } else if (align === "right") {
+      x = rect.right;
+    }
+
+    if (vAlign === "bottom") {
+      y = rect.bottom + 8;
+    } else {
+      y = rect.top - 8;
+    }
+
+    const resolvedSubtitle =
+      typeof p.subtitle === "function" ? p.subtitle() : p.subtitle;
+    const resolvedContent =
+      typeof p.content === "function" ? p.content() : p.content;
+
+    useTooltipStore.getState().setTooltip({
+      ...p,
+      subtitle: resolvedSubtitle,
+      content: resolvedContent,
+      x,
+      y,
+      align,
+      vAlign,
+    });
+    return true;
+  }, []);
+
+  // Refresh active tooltip content only when this specific instance is currently hovered
+  React.useEffect(() => {
+    if (!isHoveredRef.current || timerRef.current) return;
+    const parent = ref.current?.parentElement;
+    if (parent) {
+      publishTooltipFromParent(parent);
+    }
+  });
 
   // Bind DOM events once without subscribing hundreds of tooltip instances to Zustand
   React.useEffect(() => {
@@ -142,65 +142,26 @@ export const HoverTooltip = React.memo(function HoverTooltip({
     if (!parent) return;
 
     const showTooltip = () => {
+      timerRef.current = null;
       if (!isHoveredRef.current) {
-        timerRef.current = null;
         return;
       }
-      const p = propsRef.current;
-      if (p.onlyWhenTruncated) {
-        const truncateEl = parent.classList.contains("truncate")
-          ? parent
-          : (parent.querySelector(".truncate") as HTMLElement | null) || parent;
-        if (truncateEl.scrollWidth <= truncateEl.clientWidth + 1) {
-          timerRef.current = null;
-          return;
-        }
+      if (
+        document.getElementById("sanctuary-main-scroll")?.dataset.saScrolling ===
+        "true"
+      ) {
+        return;
       }
-      const rect = parent.getBoundingClientRect();
-      let x = rect.left + rect.width / 2;
-      let y = rect.top - 8;
-      let align: "center" | "left" | "right" = p.explicitAlign || "center";
-      let vAlign: "top" | "bottom" = p.explicitVAlign || "top";
-
-      if (!p.explicitAlign) {
-        if (
-          p.className.includes("!right-0") ||
-          p.className.includes("right-0")
-        ) {
-          align = "right";
-        } else if (
-          p.className.includes("!left-0") ||
-          p.className.includes("left-0")
-        ) {
-          align = "left";
-        }
-      }
-
-      if (!p.explicitVAlign) {
-        if (p.className.includes("bottom-[calc(100%")) {
-          vAlign = "top";
-        } else if (p.className.includes("top-[calc(100%")) {
-          vAlign = "bottom";
-        }
-      }
-
-      if (align === "left") {
-        x = rect.left;
-      } else if (align === "right") {
-        x = rect.right;
-      }
-
-      if (vAlign === "bottom") {
-        y = rect.bottom + 8;
-      } else {
-        y = rect.top - 8;
-      }
-
-      useTooltipStore.getState().setTooltip({ ...p, x, y, align, vAlign });
-      timerRef.current = null;
+      publishTooltipFromParent(parent);
     };
 
     const handleMouseEnter = () => {
+      if (
+        document.getElementById("sanctuary-main-scroll")?.dataset.saScrolling ===
+        "true"
+      ) {
+        return;
+      }
       isHoveredRef.current = true;
       if (timerRef.current) clearTimeout(timerRef.current);
       const isTooltipActive = useTooltipStore.getState().tooltip !== null;
@@ -213,11 +174,13 @@ export const HoverTooltip = React.memo(function HoverTooltip({
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
-      useTooltipStore.getState().clearTooltip();
+      if (useTooltipStore.getState().tooltip !== null) {
+        useTooltipStore.getState().clearTooltip();
+      }
     };
 
-    parent.addEventListener("mouseenter", handleMouseEnter);
-    parent.addEventListener("mouseleave", handleMouseLeave);
+    parent.addEventListener("mouseenter", handleMouseEnter, { passive: true });
+    parent.addEventListener("mouseleave", handleMouseLeave, { passive: true });
 
     return () => {
       if (timerRef.current) {
@@ -230,7 +193,7 @@ export const HoverTooltip = React.memo(function HoverTooltip({
         useTooltipStore.getState().clearTooltip();
       }
     };
-  }, [delay]);
+  }, [delay, publishTooltipFromParent]);
 
   return <div ref={ref} className="hidden" />;
 });

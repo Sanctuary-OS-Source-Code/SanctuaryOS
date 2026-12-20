@@ -6,9 +6,11 @@ import spokeMigV12Raw from "../../../migrations/spoke/0011_spoke_database_health
 import spokeMigV13Raw from "../../../migrations/spoke/0012_zero_pii_and_statutory_hardening.sql?raw";
 import spokeMigV14Raw from "../../../migrations/spoke/0013_cryptographic_mod_lineage_and_signing_keys.sql?raw";
 import spokeMigV15Raw from "../../../migrations/spoke/0014_spoke_application_readiness_validator.sql?raw";
+import spokeMigV15bRaw from "../../../migrations/spoke/0015_homestead_telemetry_dedup_and_retention.sql?raw";
+import spokeMigV16Raw from "../../../migrations/spoke/0016_zero_pii_uuid_blinding_audit_and_watchdog.sql?raw";
 import { supabaseAuth, SANCTUARY_CONFIG, getActiveGameClient } from "../supabase";
 
-export const EXPECTED_SPOKE_SCHEMA_VERSION = 15;
+export const EXPECTED_SPOKE_SCHEMA_VERSION = 16;
 
 export interface SpokeHealthSnapshot {
   ok: boolean;
@@ -99,7 +101,7 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
     return {
       mode: "full_bootstrap",
       sql: spokeSchemaRaw,
-      includedSteps: ["schema.sql (v1–v12 Full Spoke Bootstrap + Token Mint)"],
+      includedSteps: ["schema.sql (v1–v16 Full Spoke Bootstrap + Token Mint)"],
     };
   }
 
@@ -141,6 +143,11 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
   ) {
     chunks.push(spokeMigV15Raw);
     steps.push("v15 Pre-Onboarding Database & RLS Readiness Validator");
+  }
+  if (ver > 0 && ver < 16) {
+    chunks.push(spokeMigV15bRaw);
+    chunks.push(spokeMigV16Raw);
+    steps.push("v16 Homestead Telemetry Dedup, Pairwise Blinded UUIDs & Statutory Watchdog");
   }
 
   // If unexpected core baseline tables or policies are missing, fall back to full idempotent schema.sql
@@ -216,8 +223,8 @@ export async function inspectSpokeDatabaseHealth(params: {
       expected_schema_version: Number(
         data?.expected_schema_version || EXPECTED_SPOKE_SCHEMA_VERSION
       ),
-      required_tables_total: Number(data?.required_tables_total || 63),
-      present_public_tables: Number(data?.present_public_tables || 60),
+      required_tables_total: Number(data?.required_tables_total || 64),
+      present_public_tables: Number(data?.present_public_tables || 61),
       missing_tables: data?.missing_tables || [],
       missing_columns: data?.missing_columns || [],
       rls_disabled_tables: data?.rls_disabled_tables || [],
@@ -380,6 +387,10 @@ export function buildApplyingSpokeUpgradeSql(
   }
   if (!validation.validator_rpc_installed || ver < 15) {
     chunks.push(spokeMigV15Raw);
+  }
+  if (ver > 0 && ver < 16) {
+    chunks.push(spokeMigV15bRaw);
+    chunks.push(spokeMigV16Raw);
   }
   if (chunks.length === 0) {
     return {

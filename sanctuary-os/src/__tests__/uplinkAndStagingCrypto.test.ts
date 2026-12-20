@@ -136,11 +136,24 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     } = await import("../utils/stagingCrypto");
 
     const userId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const spokeProfileA = "11111111-2222-8333-9444-555555555555";
+    const spokeProfileB = "66666666-7777-8888-9999-000000000000";
     const explicitSecret = "0123456789abcdef0123456789abcdef";
 
-    // Legacy v1 fallback still parses strictly
+    // Federated Zero-PII guard: NEVER fall back to raw Hub userId when spokeProfileId is unsynced
+    await expect(
+      buildSpokeRelinkToken(userId, {
+        spokeScope: "https://spoke-alpha.supabase.co",
+        explicitSecret,
+      })
+    ).rejects.toThrow(/isolated profile UUID has not been synced/i);
+
+    // Legacy v1 secret derivation still works when pairwise spokeProfileId is supplied
     const legacySecret = await deriveSpokeRelinkSecret(userId, explicitSecret);
-    const legacyCommitment = await deriveSpokeRelinkCommitmentHash(userId, explicitSecret);
+    const legacyCommitment = await deriveSpokeRelinkCommitmentHash(userId, {
+      explicitSecret,
+      spokeProfileId: spokeProfileA,
+    });
     expect(legacySecret).toMatch(/^[0-9a-f]{64}$/);
     expect(legacyCommitment).toMatch(/^[0-9a-f]{64}$/);
     expect(legacySecret).not.toBe(legacyCommitment);
@@ -165,10 +178,12 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     const spokeACommitment = await deriveSpokeRelinkCommitmentHash(userId, {
       spokeScope: "https://spoke-alpha.supabase.co",
       explicitSecret,
+      spokeProfileId: spokeProfileA,
     });
     const spokeBCommitment = await deriveSpokeRelinkCommitmentHash(userId, {
       spokeScope: "https://spoke-beta.supabase.co",
       explicitSecret,
+      spokeProfileId: spokeProfileB,
     });
     expect(spokeACommitment).not.toBe(spokeBCommitment);
     expect(normalizeSpokeRelinkScope("https://Spoke-Alpha.supabase.co/path/")).toBe(
@@ -178,10 +193,12 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     const tokenA = await buildSpokeRelinkToken(userId, {
       spokeScope: "https://spoke-alpha.supabase.co",
       explicitSecret,
+      spokeProfileId: spokeProfileA,
     });
-    expect(tokenA).toBe(`SRK1.${userId}.${spokeASecret}`);
+    expect(tokenA).toBe(`SRK1.${spokeProfileA}.${spokeASecret}`);
+    expect(tokenA).not.toContain(userId);
     expect(parseSpokeRelinkToken(tokenA)).toEqual({
-      legacyUuid: userId,
+      legacyUuid: spokeProfileA,
       claimSecret: spokeASecret,
     });
     expect(parseSpokeRelinkToken("SRK1.invalid-uuid.short")).toBeNull();
@@ -191,6 +208,7 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
       scope: "https://spoke-alpha.supabase.co/rest/v1",
       label: "Alpha Community Spoke",
       workspaceId: "alpha_spoke",
+      spokeProfileId: spokeProfileA,
     });
     const ledger = readSpokeRelinkLedger(userId);
     expect(ledger).toHaveLength(1);

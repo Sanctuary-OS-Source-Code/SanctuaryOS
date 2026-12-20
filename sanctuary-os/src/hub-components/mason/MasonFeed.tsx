@@ -8,7 +8,7 @@ import MasonPostViewer from "../../side-panels/MasonPostViewer";
 import { useStore } from '../../store';
 
 const MASON_POST_SELECT =
-  '*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(count), views:mason_post_views(count)';
+  '*, masons(name, avatar_url, patreon_url, discord_url, website_url, profile_id), likes:mason_post_likes(id), views:mason_post_views(count)';
 
 export default function MasonFeed({
   onOpenMasonProfile,

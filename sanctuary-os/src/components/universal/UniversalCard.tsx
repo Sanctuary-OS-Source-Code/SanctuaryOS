@@ -15,6 +15,7 @@ export interface UniversalCardProps {
   image?: string;
   icon?: string;
   customIcon?: React.ReactNode;
+  renderFallbackIcon?: () => React.ReactNode;
 
   // Content
   title: React.ReactNode;
@@ -52,6 +53,7 @@ export function UniversalCard({
   image,
   icon,
   customIcon,
+  renderFallbackIcon,
   title,
   subtitle,
   description,
@@ -79,6 +81,8 @@ export function UniversalCard({
   const resolvedSubtitle = typeof subtitle === "string" && td ? td(subtitle) : subtitle;
   const resolvedDescription = typeof description === "string" && td ? td(description) : description;
   const hasCoverImage = Boolean(resolvedImageSrc && !imageError);
+  const hasBannerImage =
+    hasCoverImage && (layout === "vertical" || layout === "vertical-compact");
   const effectiveHeaderStyle: "banner" | "inline" = headerStyle;
 
   // Base classes for the container
@@ -120,11 +124,11 @@ export function UniversalCard({
     ? "!border-[color-mix(in_srgb,var(--accent)_55%,rgba(255,255,255,0.24))] z-10"
     : `${cleanStatusColor}`;
 
-  // For ghosted or disabled states (keep filter off the .glass-panel host so fixed background attachment never breaks)
+  // For ghosted or disabled states (pure opacity without Skia color-matrix `filter: grayscale()` RenderPass textures)
   const opacityClasses = isDisabled ? "opacity-50 cursor-not-allowed" : "";
   const innerGhostClasses =
     isGhosted || isDisabled
-      ? "opacity-45 grayscale group-hover/card:opacity-100 group-hover/card:grayscale-0 transition-all duration-300"
+      ? "opacity-50 group-hover/card:opacity-100 transition-opacity duration-200"
       : "";
   const ghostBorderClasses = isGhosted
     ? "!border-[color-mix(in_srgb,var(--text)_8%,transparent)]"
@@ -139,18 +143,22 @@ export function UniversalCard({
   const containerClasses = `glass-panel rounded-[var(--radius)] relative flex group group/card shrink-0 sa-universal-card ${activeClasses} ${ghostBorderClasses} ${opacityClasses} ${hoverClasses} ${layoutClasses} ${isInteractive ? 'cursor-pointer' : ''} ${className}`;
 
   const renderMedia = () => {
-    if (!image && !icon && !customIcon && !imageOverlay) return null;
+    if (!image && !icon && !customIcon && !renderFallbackIcon && !imageOverlay) return null;
+
+    const getFallbackCustomNode = () =>
+      customIcon ?? (renderFallbackIcon ? renderFallbackIcon() : null);
 
     // Render banner for vertical layouts, using the icon if image is missing
 
     // For compact, we don't have the big abstract background
     if (layout === "compact" || layout === "horizontal") {
+      const fallbackNode = !(resolvedImageSrc && !imageError) ? getFallbackCustomNode() : null;
       return (
         <div className={`relative flex items-center justify-center glass-surface ${imageContainerClasses} ${innerGhostClasses}`}>
           {(resolvedImageSrc && !imageError) ? (
             <img src={resolvedImageSrc} loading="lazy" decoding="async" onError={() => setImageError(true)} className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-300" />
-          ) : customIcon ? (
-            customIcon
+          ) : fallbackNode ? (
+            fallbackNode
           ) : (
             <span className={`material-symbols-outlined ${layout === "horizontal" ? "!text-[24px] text-[var(--text)] opacity-80" : "text-[20px] text-[var(--subtext)] opacity-70"} group-hover:opacity-100 group-hover:text-[var(--accent)] transition-colors`}>
               {icon || t("icon_folder", "folder")}
@@ -162,9 +170,10 @@ export function UniversalCard({
     }
 
     if (layout === "stat") {
+      const fallbackNode = getFallbackCustomNode();
       return (
         <div className={`flex items-center justify-center shrink-0 mb-1 relative z-10 ${innerGhostClasses}`}>
-          {customIcon ? customIcon : (
+          {fallbackNode ? fallbackNode : (
             <span className={`material-symbols-outlined !text-[22px] transition-colors ${isActive ? 'theme-text-accent opacity-100' : 'opacity-50 group-hover:opacity-80'}`}>{icon}</span>
           )}
         </div>
@@ -172,6 +181,7 @@ export function UniversalCard({
     }
 
     if (effectiveHeaderStyle === "inline" && !hasCoverImage) {
+      const fallbackNode = getFallbackCustomNode();
       const statusStr = String(statusColor || "").toLowerCase();
       const headerAccentVar =
         statusStr.includes("danger") || statusStr.includes("red")
@@ -196,8 +206,8 @@ export function UniversalCard({
             <div
               className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0"
             >
-              {customIcon ? (
-                customIcon
+              {fallbackNode ? (
+                fallbackNode
               ) : (
                 <span
                   className="material-symbols-outlined !text-[20px] transition-transform duration-300"
@@ -220,28 +230,30 @@ export function UniversalCard({
       );
     }
 
+    const fallbackBannerNode = !hasCoverImage ? getFallbackCustomNode() : null;
+
     return (
       <div
-        className={`relative flex flex-col items-center justify-center shrink-0 ${imageContainerClasses}`}
+        className={`relative flex flex-col items-center justify-center shrink-0 ${imageContainerClasses} ${hasBannerImage ? "sa-card-has-banner-img" : ""} ${innerGhostClasses}`}
         style={{
           borderTopLeftRadius: 'inherit',
           borderTopRightRadius: 'inherit'
         }}
       >
         <div
-          className={`absolute inset-0 rounded-t-[inherit] overflow-hidden ${innerGhostClasses}`}
+          className="absolute inset-0 rounded-t-[inherit] overflow-hidden"
           style={{
             borderTopLeftRadius: 'inherit',
             borderTopRightRadius: 'inherit'
           }}
         >
-          {(resolvedImageSrc && !imageError) ? (
+          {hasCoverImage ? (
             <img
               src={resolvedImageSrc}
               loading="lazy"
               decoding="async"
               onError={() => setImageError(true)}
-              className={`w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700`}
+              className="w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-[opacity,transform] duration-700"
               style={{
                 borderTopLeftRadius: 'inherit',
                 borderTopRightRadius: 'inherit'
@@ -252,7 +264,7 @@ export function UniversalCard({
               className="absolute inset-0 rounded-t-[inherit] flex items-center justify-center transition-colors duration-500 overflow-hidden"
               style={{ background: 'var(--glass-card-banner-bg)' }}
             >
-              {customIcon ? customIcon : icon ? (() => {
+              {fallbackBannerNode ? fallbackBannerNode : icon ? (() => {
                 const resolvedBannerIcon = icon;
                 const statusStr = String(statusColor || "").toLowerCase();
                 const isAlertDanger = statusStr.includes("danger") || statusStr.includes("red");
@@ -542,11 +554,11 @@ export function UniversalCard({
           (Boolean((imageOverlay.type as any)?.isFullOverlay) ||
             Boolean((imageOverlay.props as any)?.fullOverlay) ||
             String((imageOverlay.props as any)?.className || "").includes("absolute")) ? (
-            <div className={`absolute inset-0 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30 ${innerGhostClasses}`}>
+            <div className="absolute inset-0 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30">
               {imageOverlay}
             </div>
           ) : (
-            <div className={`absolute top-3 left-3 max-w-[calc(100%-3.5rem)] flex flex-wrap items-center gap-1.5 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30 ${innerGhostClasses}`}>
+            <div className="absolute top-3 left-3 max-w-[calc(100%-3.5rem)] flex flex-wrap items-center gap-1.5 pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_select]:pointer-events-auto z-30">
               {imageOverlay}
             </div>
           )
@@ -578,7 +590,7 @@ export function UniversalCard({
       )}
 
       {/* Only render inner rim overlay when an opaque card banner <img> covers the top of the card */}
-      {!isGhosted && Boolean(image && !imageError) && (
+      {!isGhosted && hasBannerImage && (
         <div
           className="pointer-events-none absolute inset-0 rounded-[inherit] z-20"
           style={{
@@ -592,7 +604,7 @@ export function UniversalCard({
         layout !== 'horizontal' &&
         layout !== 'compact' &&
         !(effectiveHeaderStyle === 'inline' && !hasCoverImage) && (
-          <div className="absolute z-[70] top-3 right-3 flex items-center gap-2">
+          <div className={`absolute z-[70] top-3 right-3 flex items-center gap-2 ${hasBannerImage ? "sa-card-has-banner-img" : ""}`}>
             {actions}
           </div>
         )}
@@ -601,9 +613,9 @@ export function UniversalCard({
       {renderMedia()}
 
       {/* Body & Footer Column (Fixes flex squishing in horizontal layout) */}
-      <div className="flex flex-col min-w-0 self-stretch w-full grow">
+      <div className={`flex flex-col min-w-0 self-stretch w-full grow ${innerGhostClasses}`}>
         {/* Dividers (Removed for a cleaner glass look) */}
-        <div className={`flex flex-col min-w-0 self-stretch grow ${contentClasses} ${innerGhostClasses}`}>
+        <div className={`flex flex-col min-w-0 self-stretch grow ${contentClasses}`}>
           {/* Title & Subtitle */}
           <div className={`flex flex-col gap-1.5 w-full min-w-0 ${layout === 'stat' ? 'items-center' : ''}`}>
 
@@ -696,7 +708,7 @@ export function UniversalCard({
         {footer && (
           <div className="w-full shrink-0 mt-auto">
             {(layout === 'vertical' || layout === 'vertical-compact') && <div className="relative h-px bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--text)_10%,transparent)] to-transparent w-full flex items-center justify-center shrink-0" />}
-            <div className={`sanctuary-card-footer w-full ${layout === 'vertical-compact' ? 'py-2 px-4' : layout === 'vertical' ? 'p-4' : 'p-3'} ${innerGhostClasses}`}>
+            <div className={`sanctuary-card-footer w-full ${layout === 'vertical-compact' ? 'py-2 px-4' : layout === 'vertical' ? 'p-4' : 'p-3'}`}>
               {footer}
             </div>
           </div>

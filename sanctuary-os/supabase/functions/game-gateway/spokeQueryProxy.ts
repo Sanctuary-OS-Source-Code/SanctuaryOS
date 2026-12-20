@@ -13,7 +13,6 @@ import {
   hasSpokeStaffScope,
   sanitizeRoleScopesForTarget,
   assertSpokeStaffMutationScope,
-  syncSpokeOnboardingStaffMembership,
   assertNoOversizedInlineImageBlobs,
   normalizeSpokeTableRow,
   enforceArchitectSubmissionCompliance,
@@ -23,6 +22,12 @@ import {
   bindBlindScoutDedupToWriteRow,
 } from './spokeAccessAndOwnership.ts'
 import { writeSafeAuditLog } from './gatewayAuditLogger.ts'
+import {
+  derivePairwiseSpokeDefaultUsername,
+  rewriteHubUuidToSpokeUuidInQuerySpec,
+  selectSpokeProfilesViaGateway,
+  stripSpokeProfileDonationFields,
+} from './pairwiseSpokeIdentity.ts'
 
 const ARCHITECT_RESTRICTED_TICKET_REGEX =
   /\b(dmca|take\s*it\s*down|report\s*act|legal|copyright|512\(c\)|512\(g\)|223a|2258a|ncii|deepfake|compliance|fcl|malware|virus|security|exploit|harassment|doxx|report\s*a\s*user|user\s*report|ban\s*appeal|account\s*suspension|personnel|architect\s*application|mason\s*uuid|staff\s*application)\b/i
@@ -85,6 +90,8 @@ export async function handleSpokeQueryAction(ctx: {
   game: any;
   gameDb: any;
   v_user_id: string;
+  v_hub_user_id?: string;
+  hubUsername?: string;
   hubRole: string;
   hubCloudPublishingRevoked?: boolean;
   isFoundryTestNodeKeeper: boolean;
@@ -105,21 +112,50 @@ export async function handleSpokeQueryAction(ctx: {
   assertOwnedCreatorChildRow: (tableName: string, row: Record<string, any>, isExistingUpdate?: boolean) => Promise<void>;
 }): Promise<any> {
   const {
-    action, payload, game: _game, gameDb, v_user_id, hubRole, hubCloudPublishingRevoked, isFoundryTestNodeKeeper,
+    action, payload, game: _game, gameDb, v_user_id, v_hub_user_id, hubUsername, hubRole, hubCloudPublishingRevoked, isFoundryTestNodeKeeper,
     callerSpokeProfile, callerSpokeRole, callerRoleScopes = null, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
-    isArchitectOnlyStaff, isOversightOnlyStaff, supabaseAdmin,
+    isArchitectOnlyStaff, isOversightOnlyStaff,
     getCallerOwnedMasonIds, getCallerOwnedModIds, getIsCallerVerifiedMason, getCallerStagingOwnerTag,
     assertOwnedCollectionSetId, assertOwnedCreatorChildRow,
   } = ctx;
+  const hubUserId = v_hub_user_id || v_user_id;
+  const callerSpokeHandle =
+    String(callerSpokeProfile?.username || '').trim() || derivePairwiseSpokeDefaultUsername(v_user_id);
 
   let resultData: any = null;
         const executeSingleSpokeQuery = async (specPayload: any) => {
-          const payload = specPayload || {}
+          const payload = rewriteHubUuidToSpokeUuidInQuerySpec(specPayload || {}, hubUserId, v_user_id, {
+            hubUsername,
+            spokeUsername: callerSpokeHandle,
+          })
           const cleanTable = String(payload?.table || '').trim().toLowerCase()
           const op = String(payload?.op || 'select').trim().toLowerCase()
           if (!cleanTable) throw new Error('Missing table for spoke_query')
-          if (cleanTable === 'auth.users' || cleanTable === 'hardware_bans') {
+          if (cleanTable === 'auth.users') {
             throw new Error('Forbidden table target')
+          }
+          if (cleanTable === 'hardware_bans') {
+            if (op === 'insert') {
+              const rawItem = Array.isArray(payload?.values) ? payload.values[0] : payload?.values
+              const cleanHash = String(rawItem?.hwid_hash || '').trim().toLowerCase()
+              const cleanReason = String(rawItem?.reason || '').trim()
+              const isValidSelfBan =
+                /^[0-9a-f]{64}$/.test(cleanHash) &&
+                ['Nuclear Override', 'Malware Evasion'].includes(cleanReason)
+              if (!isCallerStaff && !isValidSelfBan) {
+                throw new Error('Forbidden: Invalid hardware ban payload')
+              }
+              const { error: hbErr } = await gameDb.from('hardware_bans').insert({
+                hwid_hash: cleanHash,
+                reason: isCallerStaff ? (cleanReason || 'Malware / Security Violation') : cleanReason,
+                banned_by: isCallerStaff ? v_user_id : null,
+              })
+              if (hbErr && String(hbErr.code || '') !== '23505') {
+                throw hbErr
+              }
+              return { __spoke_query_v1: true, data: null, count: 1 }
+            }
+            throw new Error('Forbidden: Direct enumeration of hardware_bans is prohibited; use check_hardware_ban RPC')
           }
 
           const isKnownSpokeTable =
@@ -253,6 +289,17 @@ export async function handleSpokeQueryAction(ctx: {
               const callerOwnerTag = await getCallerStagingOwnerTag()
               const legacyOwnerTag = await computeLegacyStagingOwnerTag(v_user_id)
               const acceptedTags = new Set([callerOwnerTag, legacyOwnerTag])
+              if (hubUserId !== v_user_id) {
+                acceptedTags.add(await computeLegacyStagingOwnerTag(hubUserId))
+                try {
+                  const { data: hubRpcTag } = await gameDb.rpc('compute_spoke_staging_owner_tag', {
+                    p_user_id: hubUserId,
+                  })
+                  if (typeof hubRpcTag === 'string' && hubRpcTag.length >= 32) {
+                    acceptedTags.add(hubRpcTag)
+                  }
+                } catch {}
+              }
               const requestedOwnerTag = selectColumns === '*' || /\bowner_tag\b/.test(selectColumns)
               const qCols = requestedOwnerTag ? selectColumns : `${selectColumns},owner_tag`
               let q = gameDb.from('citizen_staging_queue').select(qCols, selectOpts)
@@ -287,6 +334,208 @@ export async function handleSpokeQueryAction(ctx: {
               }
               const finalCount = Array.isArray(rows) ? rows.length : (rows ? 1 : 0)
               return { __spoke_query_v1: true, data: rows, count: selectOpts?.head ? res.count ?? finalCount : finalCount }
+            }
+
+            if (cleanTable === 'profiles') {
+              const filtersArr = Array.isArray(payload?.filters) ? payload.filters : []
+              let idFilters: string[] | undefined = undefined
+              let roleFilters: string[] | undefined = undefined
+              for (const f of filtersArr) {
+                const col = String(f?.args?.[0] || '').trim().toLowerCase()
+                if (f?.method === 'eq' && col === 'id' && f.args?.[1]) {
+                  idFilters = [String(f.args[1])]
+                } else if (f?.method === 'in' && col === 'id' && Array.isArray(f.args?.[1])) {
+                  idFilters = f.args[1].map((x: any) => String(x))
+                } else if (f?.method === 'eq' && col === 'role' && f.args?.[1]) {
+                  roleFilters = [String(f.args[1]).toLowerCase()]
+                } else if (f?.method === 'in' && col === 'role' && Array.isArray(f.args?.[1])) {
+                  roleFilters = f.args[1].map((x: any) => String(x).toLowerCase())
+                }
+              }
+
+              // Non-staff selecting or filtering restricted columns route through gateway_select_spoke_profiles
+              const restrictedProfileColRe =
+                /\b(is_banned|blacklist_reason|is_comm_banned|comm_blacklist_reason|dmca_strike_count|cloud_publishing_revoked)\b/i
+              const requestsRestrictedCols =
+                selectColumns === '*' ||
+                restrictedProfileColRe.test(selectColumns) ||
+                filtersArr.some((f: any) => restrictedProfileColRe.test(String(f?.args?.[0] || '')))
+
+              let rows: any[] = []
+              if (requestsRestrictedCols) {
+                const gwRes = await selectSpokeProfilesViaGateway(gameDb, {
+                  ids: idFilters,
+                  roles: roleFilters,
+                  limit: typeof payload?.limit === 'number' && payload.limit > 0 ? payload.limit : 5000,
+                  select: selectColumns,
+                })
+                if (gwRes.error) throw gwRes.error
+                rows = Array.isArray(gwRes.data) ? gwRes.data : []
+              } else {
+                let pq = gameDb.from('profiles').select(selectColumns, selectOpts)
+                pq = applySpokeQueryModifiers(pq, { ...payload, singleMode: null })
+                const pRes = await pq
+                if (pRes.error) throw pRes.error
+                rows = Array.isArray(pRes.data) ? pRes.data : (pRes.data ? [pRes.data] : [])
+              }
+
+              // Apply any remaining in-memory filters (eq/ilike/neq/not-in) & orders when fetched via RPC
+              if (requestsRestrictedCols) {
+                for (const f of filtersArr) {
+                  const col = String(f?.args?.[0] || '').trim()
+                  if (!col) continue
+                  if (f?.method === 'eq' && col.toLowerCase() !== 'id' && col.toLowerCase() !== 'role') {
+                    rows = rows.filter((r: any) => r?.[col] === f.args?.[1])
+                  } else if (f?.method === 'ilike') {
+                    const pat = String(f.args?.[1] || '').replace(/%/g, '').toLowerCase()
+                    rows = rows.filter((r: any) => String(r?.[col] || '').toLowerCase().includes(pat))
+                  } else if (f?.method === 'neq') {
+                    rows = rows.filter((r: any) => r?.[col] !== f.args?.[1])
+                  } else if (f?.method === 'not' && String(f?.args?.[1] || '').toLowerCase() === 'in') {
+                    const rawList = String(f?.args?.[2] || '')
+                      .replace(/^\(|\)$/g, '')
+                      .split(',')
+                      .map((v) => v.trim().replace(/^['"]|['"]$/g, '').toLowerCase())
+                      .filter(Boolean)
+                    const excluded = new Set(rawList)
+                    rows = rows.filter((r: any) => !excluded.has(String(r?.[col] ?? '').trim().toLowerCase()))
+                  }
+                }
+                if (Array.isArray(payload?.orders) && payload.orders.length > 0) {
+                  const ord = payload.orders[0]
+                  const col = String(ord?.column || '')
+                  const asc = ord?.options?.ascending !== false
+                  if (col) {
+                    rows = [...rows].sort((a: any, b: any) => {
+                      const av = String(a?.[col] ?? '').toLowerCase()
+                      const bv = String(b?.[col] ?? '').toLowerCase()
+                      return asc ? av.localeCompare(bv) : bv.localeCompare(av)
+                    })
+                  }
+                }
+                if (typeof payload?.limit === 'number' && payload.limit > 0) {
+                  rows = rows.slice(0, payload.limit)
+                }
+              }
+
+              const sanitizedRows = rows.map((r: any) => {
+                const base = stripSpokeProfileDonationFields(r)
+                if (isCallerStaff || String(base?.id || '') === v_user_id) {
+                  return base
+                }
+                return {
+                  id: base?.id,
+                  username: base?.username,
+                  role: base?.role,
+                  role_scopes: base?.role_scopes ?? null,
+                }
+              })
+
+              const finalData = selectOpts?.head
+                ? null
+                : payload?.singleMode === 'single' || payload?.singleMode === 'maybeSingle'
+                  ? (sanitizedRows[0] ?? null)
+                  : sanitizedRows
+              return { __spoke_query_v1: true, data: finalData, count: sanitizedRows.length }
+            }
+
+            if (cleanTable === 'mason_followers') {
+              const isHeadCountOnly = Boolean(selectOpts && selectOpts.head === true)
+              let q = gameDb.from('mason_followers').select(
+                isHeadCountOnly ? 'mason_id' : selectColumns,
+                selectOpts
+              )
+              if (!isCallerStaff && !isHeadCountOnly) {
+                q = q.eq('user_id', v_user_id)
+              }
+              q = applySpokeQueryModifiers(q, payload)
+              const res = await q
+              if (res.error) throw res.error
+              return {
+                __spoke_query_v1: true,
+                data: isHeadCountOnly ? null : res.data,
+                count: res.count ?? null,
+              }
+            }
+
+            if (cleanTable === 'mason_post_likes') {
+              const filtersArr = Array.isArray(payload?.filters) ? payload.filters : []
+              const postIdEq = filtersArr.find(
+                (f: any) => f?.method === 'eq' && String(f?.args?.[0] || '') === 'post_id'
+              )?.args?.[1]
+              if (postIdEq) {
+                try {
+                  const rpcLike = await gameDb.rpc('gateway_find_user_post_like', {
+                    p_post_id: String(postIdEq),
+                    p_user_id: v_user_id,
+                  })
+                  if (!rpcLike.error) {
+                    const row = rpcLike.data?.id ? { id: rpcLike.data.id, post_id: String(postIdEq), user_id: v_user_id } : null
+                    const out =
+                      payload?.singleMode === 'single' || payload?.singleMode === 'maybeSingle'
+                        ? row
+                        : row
+                          ? [row]
+                          : []
+                    return { __spoke_query_v1: true, data: out, count: row ? 1 : 0 }
+                  }
+                } catch {}
+              }
+              let q = gameDb.from('mason_post_likes').select('id, post_id', selectOpts)
+              if (postIdEq) q = q.eq('post_id', String(postIdEq))
+              q = q.eq('user_id', v_user_id)
+              if (payload?.singleMode === 'maybeSingle' || payload?.singleMode === 'single') {
+                q = q.maybeSingle()
+              }
+              const res = await q
+              if (res.error) throw res.error
+              return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
+            }
+
+            if (cleanTable === 'dispatch_poll_votes') {
+              const filtersArr = Array.isArray(payload?.filters) ? payload.filters : []
+              const broadcastIdEq = filtersArr.find(
+                (f: any) => f?.method === 'eq' && String(f?.args?.[0] || '') === 'broadcast_id'
+              )?.args?.[1]
+              if (broadcastIdEq) {
+                try {
+                  const rpcVotes = await gameDb.rpc('get_dispatch_poll_votes_masked', {
+                    p_broadcast_id: String(broadcastIdEq),
+                    p_viewer_id: v_user_id,
+                  })
+                  if (!rpcVotes.error && Array.isArray(rpcVotes.data)) {
+                    const mapped = rpcVotes.data.map((r: any) => ({
+                      id: r.id,
+                      broadcast_id: r.broadcast_id,
+                      poll_id: r.poll_id,
+                      option_id: r.option_id,
+                      user_id: r.is_viewer_vote ? v_user_id : null,
+                    }))
+                    return { __spoke_query_v1: true, data: mapped, count: mapped.length }
+                  }
+                } catch {}
+              }
+              let q = gameDb
+                .from('dispatch_poll_votes')
+                .select('id, broadcast_id, poll_id, option_id, user_id')
+              q = applySpokeQueryModifiers(q, { ...payload, singleMode: null })
+              let res = await q
+              if (res.error && (String(res.error.code || '') === '42501' || /permission denied/i.test(String(res.error.message || '')))) {
+                let q2 = gameDb
+                  .from('dispatch_poll_votes')
+                  .select('id, broadcast_id, poll_id, option_id')
+                q2 = applySpokeQueryModifiers(q2, { ...payload, singleMode: null })
+                res = await q2
+              }
+              if (res.error) throw res.error
+              const masked = (Array.isArray(res.data) ? res.data : []).map((r: any) => ({
+                id: r.id,
+                broadcast_id: r.broadcast_id,
+                poll_id: r.poll_id,
+                option_id: r.option_id,
+                user_id: r.user_id === v_user_id ? v_user_id : null,
+              }))
+              return { __spoke_query_v1: true, data: masked, count: masked.length }
             }
 
             if (cleanTable === 'notifications' || cleanTable === 'pwa_push_subscriptions') {
@@ -596,16 +845,8 @@ export async function handleSpokeQueryAction(ctx: {
                 }
               }
             }
-            if (!isCallerStaff && cleanTable === 'profiles' && responseData !== null) {
-              const sanitizeProfileRow = (r: any) => {
-                if (!r || typeof r !== 'object') return r
-                if (String(r.id || '') === v_user_id) return r
-                const { email: _e, donation_credit_cents: _d, ...rest } = r
-                return rest
-              }
-              responseData = Array.isArray(responseData)
-                ? responseData.map(sanitizeProfileRow)
-                : sanitizeProfileRow(responseData)
+            if (cleanTable === 'profiles' && responseData !== null) {
+              responseData = stripSpokeProfileDonationFields(responseData)
             }
 
             if (
@@ -643,14 +884,29 @@ export async function handleSpokeQueryAction(ctx: {
             const rawVals = payload?.values && typeof payload.values === 'object' ? { ...payload.values } : {}
             delete rawVals.id
             delete rawVals.created_at
+            delete rawVals.email
+            delete rawVals.dev_build_until
+            delete rawVals.donation_credit_cents
+            delete rawVals.total_months_unlocked
             const isSelfBanOnly =
               Object.keys(rawVals).length > 0 &&
               rawVals.is_banned === true &&
               Object.keys(rawVals).every((k) => ['is_banned', 'blacklist_reason'].includes(k))
-            if (!isCallerStaff && !isSelfBanOnly) {
+            const isSelfUsernameOnly =
+              !isCallerBanned &&
+              Object.keys(rawVals).length === 1 &&
+              typeof rawVals.username === 'string'
+            if (isSelfUsernameOnly || typeof rawVals.username === 'string') {
+              const cleanHandle = String(rawVals.username || '').trim().replace(/[\u0000-\u001f\u007f]/g, '')
+              if (cleanHandle.length < 2 || cleanHandle.length > 32) {
+                throw new Error('Spoke username must be between 2 and 32 characters')
+              }
+              rawVals.username = cleanHandle
+            }
+            if (!isCallerStaff && !isSelfBanOnly && !isSelfUsernameOnly) {
               throw new Error('Forbidden: Insufficient permissions to update Spoke profile')
             }
-            if (isCallerStaff && !isSelfBanOnly) {
+            if (isCallerStaff && !isSelfBanOnly && !isSelfUsernameOnly) {
               if (!Array.isArray(payload?.filters) || payload.filters.length === 0) {
                 throw new Error('Refusing unfiltered update on profiles')
               }
@@ -705,27 +961,31 @@ export async function handleSpokeQueryAction(ctx: {
             let q = gameDb.from('profiles').update(
               isSelfBanOnly
                 ? { is_banned: true, blacklist_reason: rawVals.blacklist_reason ?? null }
-                : rawVals
+                : isSelfUsernameOnly
+                  ? { username: rawVals.username }
+                  : rawVals
             )
-            if (!isCallerStaff) {
+            if (!isCallerStaff || isSelfUsernameOnly) {
               q = q.eq('id', v_user_id)
             } else {
               q = applySpokeQueryFilters(q, payload?.filters || [])
             }
             if (payload?.returnSelect !== null && payload?.returnSelect !== undefined) {
-              q = q.select(payload.returnSelect || '*')
+              const safeReturnCols =
+                !payload.returnSelect || payload.returnSelect === '*'
+                  ? 'id, username, role, role_scopes'
+                  : payload.returnSelect
+              q = q.select(safeReturnCols)
               if (payload?.singleMode === 'single') q = q.single()
               else if (payload?.singleMode === 'maybeSingle') q = q.maybeSingle()
             }
             const res = await q
             if (res.error) throw res.error
-            if (rawVals.role !== undefined && supabaseAdmin && _game?.id) {
-              const rowsToSync = Array.isArray(res.data) ? res.data : (res.data ? [res.data] : [])
-              for (const r of rowsToSync) {
-                if (r?.id) await syncSpokeOnboardingStaffMembership(supabaseAdmin, _game.id, r.id, r.role)
-              }
+            return {
+              __spoke_query_v1: true,
+              data: stripSpokeProfileDonationFields(res.data),
+              count: res.count ?? null,
             }
-            return { __spoke_query_v1: true, data: res.data, count: res.count ?? null }
           }
 
           if (isCallerBanned) {
@@ -799,9 +1059,11 @@ export async function handleSpokeQueryAction(ctx: {
                   }
                   row.author_id = v_user_id
                   delete row.is_hidden
+                } else if (cleanTable === 'mason_post_views') {
+                  row.user_id = null
                 } else if (
+                  cleanTable === 'mason_followers' ||
                   cleanTable === 'mason_post_likes' ||
-                  cleanTable === 'mason_post_views' ||
                   cleanTable === 'dispatch_poll_votes' ||
                   cleanTable === 'pwa_push_subscriptions'
                 ) {
@@ -929,6 +1191,9 @@ export async function handleSpokeQueryAction(ctx: {
                 })
               }
               for (const row of rows) {
+                if (cleanTable === 'mason_post_views' && row && typeof row === 'object') {
+                  row.user_id = null
+                }
                 if (cleanTable === 'scout_suggestions') {
                   sanitizeScoutWriteRow(row, true)
                 }
@@ -1027,7 +1292,17 @@ export async function handleSpokeQueryAction(ctx: {
                   ? gameDb.from(cleanTable).upsert(currentBody, payload?.upsertOpts || undefined)
                   : gameDb.from(cleanTable).insert(currentBody)
               if (payload?.returnSelect !== null && payload?.returnSelect !== undefined) {
-                q = q.select(payload.returnSelect || '*')
+                const defaultSafeReturn =
+                  cleanTable === 'profiles'
+                    ? 'id, username, role, role_scopes'
+                    : cleanTable === 'mason_followers'
+                      ? 'mason_id'
+                      : cleanTable === 'mason_post_likes'
+                        ? 'id, post_id'
+                        : cleanTable === 'dispatch_poll_votes'
+                          ? 'id, broadcast_id, poll_id, option_id'
+                          : '*'
+                q = q.select(!payload.returnSelect || payload.returnSelect === '*' ? defaultSafeReturn : payload.returnSelect)
                 if (payload?.singleMode === 'single') q = q.single()
                 else if (payload?.singleMode === 'maybeSingle') q = q.maybeSingle()
               }
@@ -1113,8 +1388,17 @@ export async function handleSpokeQueryAction(ctx: {
                         ? 'collections'
                         : normCt === 'comment' || normCt === 'mason_post_comment'
                           ? 'mason_post_comments'
-                          : 'mason_posts'
-                    await gameDb.from(cTable).update({ has_pending_flag: true }).eq('id', insertedRow.content_id)
+                          : normCt === 'post' || normCt === 'mason_post'
+                            ? 'mason_posts'
+                            : normCt === 'broadcast' || normCt === 'system_broadcast'
+                              ? 'system_broadcasts'
+                              : normCt === 'nexus_asset' || normCt === 'nexus_assets'
+                                ? 'nexus_assets'
+                                : null
+                    // Audit #4.2: Never set mods.has_pending_flag = true from unverified Citizen content_flags
+                    if (cTable) {
+                      await gameDb.from(cTable).update({ has_pending_flag: true }).eq('id', insertedRow.content_id)
+                    }
                   }
                   await writeSafeAuditLog(gameDb, {
                     action:
@@ -1130,7 +1414,7 @@ export async function handleSpokeQueryAction(ctx: {
                         insertedRow.asset_id ||
                         cleanTable
                     ),
-                    actor_id: v_user_id,
+                    actor_id: null,
                     reason: String(insertedRow.reason || 'Flagged for moderation review').slice(0, 500),
                     changes: {
                       status: { to: 'pending' },
@@ -1356,6 +1640,7 @@ export async function handleSpokeQueryAction(ctx: {
               if (cleanTable === 'mason_post_comments') {
                 q = q.eq('author_id', v_user_id)
               } else if (
+                cleanTable === 'mason_followers' ||
                 cleanTable === 'mason_post_likes' ||
                 cleanTable === 'dispatch_poll_votes' ||
                 cleanTable === 'notifications' ||
@@ -1430,6 +1715,17 @@ export async function handleSpokeQueryAction(ctx: {
                 const callerOwnerTag = await getCallerStagingOwnerTag()
                 const legacyOwnerTag = await computeLegacyStagingOwnerTag(v_user_id)
                 const acceptedTags = new Set([callerOwnerTag, legacyOwnerTag])
+                if (hubUserId !== v_user_id) {
+                  acceptedTags.add(await computeLegacyStagingOwnerTag(hubUserId))
+                  try {
+                    const { data: hubRpcTag } = await gameDb.rpc('compute_spoke_staging_owner_tag', {
+                      p_user_id: hubUserId,
+                    })
+                    if (typeof hubRpcTag === 'string' && hubRpcTag.length >= 32) {
+                      acceptedTags.add(hubRpcTag)
+                    }
+                  } catch {}
+                }
                 const hasBoundFilter = Array.isArray(payload?.filters) && payload.filters.some(
                   (f: any) =>
                     (f?.method === 'eq' || f?.method === 'in') &&
@@ -1449,10 +1745,7 @@ export async function handleSpokeQueryAction(ctx: {
                 ) {
                   throw new Error('Forbidden: Staging queue ownership mismatch')
                 }
-                const tagFilter =
-                  callerOwnerTag === legacyOwnerTag
-                    ? `owner_tag.is.null,owner_tag.eq.${callerOwnerTag}`
-                    : `owner_tag.is.null,owner_tag.eq.${callerOwnerTag},owner_tag.eq.${legacyOwnerTag}`
+                const tagFilter = ['owner_tag.is.null', ...Array.from(acceptedTags).map((t) => `owner_tag.eq.${t}`)].join(',')
                 q = q.or(tagFilter)
               } else if (cleanTable === 'blueprints') {
                 const mIds = [v_user_id, ...Array.from(ownedMasons)]
@@ -1549,7 +1842,11 @@ export async function handleSpokeQueryAction(ctx: {
             }
 
             if (payload?.returnSelect !== null && payload?.returnSelect !== undefined) {
-              q = q.select(payload.returnSelect || '*')
+              const safeReturnCols =
+                !payload.returnSelect || payload.returnSelect === '*'
+                  ? 'id, username, role, role_scopes'
+                  : payload.returnSelect
+              q = q.select(safeReturnCols)
               if (payload?.singleMode === 'single') q = q.single()
               else if (payload?.singleMode === 'maybeSingle') q = q.maybeSingle()
             }

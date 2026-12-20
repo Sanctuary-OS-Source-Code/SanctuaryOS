@@ -53,24 +53,38 @@ export async function loadModuleWithRetry<T>(
 }
 
 /**
- * Wraps `React.lazy` with bounded incremental retry on transient chunk-fetch failures
- * and resets the underlying lazy wrapper after exhaustion so an ErrorBoundary reboot
- * cleanly attempts a fresh dynamic import instead of re-throwing a cached rejection.
+ * Wraps `React.lazy` with bounded incremental retry on transient chunk-fetch failures.
+ *
+ * IMPORTANT: Never replace `LazyComponent` synchronously inside `catch` before React's
+ * `<Suspense>` boundary commits the rejected promise to `<ErrorBoundary>` — swapping to a
+ * fresh `React.lazy` instance before commit causes `<Suspense>` to re-suspend infinitely
+ * (hammering `504 Outdated Optimize Dep` in an endless loop). Instead, we mark `hasFailed`
+ * so the rejected `LazyComponent` surfaces cleanly to `<ErrorBoundary>`, and reset
+ * `LazyComponent` only when `ResilientLazyWrapper` unmounts under `<ErrorBoundary>`.
  */
 export function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
   retries = 2,
   retryDelayMs = 200
 ): React.FC<React.ComponentProps<T>> {
-  const createLazyComponent = () =>
-    React.lazy(async () => {
+  const createLazyComponent = () => {
+    const instance = React.lazy(async () => {
       try {
         return await loadModuleWithRetry(importer, retries, retryDelayMs);
       } catch (err) {
-        LazyComponent = createLazyComponent();
+        // Reset `LazyComponent` on the next macrotask AFTER React commits the rejected
+        // promise to `<ErrorBoundary>`, preventing `<Suspense>` from re-suspending in an
+        // infinite 504 retry loop while still allowing a fresh retry on module reboot.
+        setTimeout(() => {
+          if (LazyComponent === instance) {
+            LazyComponent = createLazyComponent();
+          }
+        }, 0);
         throw err;
       }
     });
+    return instance;
+  };
 
   let LazyComponent = createLazyComponent();
 

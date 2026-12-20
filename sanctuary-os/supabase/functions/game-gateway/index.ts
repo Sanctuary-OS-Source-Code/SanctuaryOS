@@ -12,7 +12,6 @@ import {
   CREATOR_OR_STAFF_ROLES,
   resolveEffectiveLaunchStage,
   resolveGameWithServiceKey,
-  syncSpokeOnboardingStaffMembership,
 } from './spokeAccessAndOwnership.ts'
 import { handlePreAuthGatewayActions, handleWebAuthnRegistration } from './publicAndWebauthnActions.ts'
 import { handleKeeperHubActions, handlePreClientSpokeAdminActions } from './keeperHubActions.ts'
@@ -23,6 +22,14 @@ import {
 import { handleSpokeQueryAction } from './spokeQueryProxy.ts'
 import { runStatutoryAndRetentionWatchdog } from './statutoryHelpers.ts'
 import { createSpokeOwnershipHelpers, handleSpokeMutationAction } from './spokeMutationActions.ts'
+import {
+  derivePairwiseSpokeDefaultUsername,
+  derivePairwiseSpokeUserId,
+  ensurePairwiseSpokeProfileMigrated,
+  selectSpokeProfilesViaGateway,
+  shouldRotateLeakedCitizenSpokeUsername,
+  stripSpokeProfileDonationFields,
+} from './pairwiseSpokeIdentity.ts'
 import {
   assertServerPasskeyClearance,
   checkGatewayRateLimit,
@@ -235,57 +242,79 @@ serve(async (req) => {
     // 5. Initialize Spoke DB Client with Split-Custody Gateway Token (or legacy key)
     const gameDb = createSpokeClient(game.supabase_url, game.supabase_anon_key || '', gameServiceKey)
 
-    // 6. Sync Caller's Hub Identity (id, username, is_banned, blacklist_reason) -> Spoke profiles
-    const spokeProfileSelect = 'id, username, role, role_scopes, is_banned, blacklist_reason, is_comm_banned, comm_blacklist_reason, dmca_strike_count, cloud_publishing_revoked'
-    const fallbackProfileSelect = 'id, username, role, is_banned, blacklist_reason, is_comm_banned, comm_blacklist_reason, dmca_strike_count, cloud_publishing_revoked'
-    let { data: existingSpokeProfile, error: profFetchErr } = await gameDb
-      .from('profiles')
-      .select(spokeProfileSelect)
-      .eq('id', v_user_id)
-      .maybeSingle()
-    if (profFetchErr && String(profFetchErr.message || '').includes('role_scopes')) {
-      const fb = await gameDb
-        .from('profiles')
-        .select(fallbackProfileSelect)
-        .eq('id', v_user_id)
-        .maybeSingle()
-      existingSpokeProfile = fb.data ? { ...fb.data, role_scopes: null } : null
-    }
+    // 6. Derive Pairwise Per-Spoke Blinded Citizen UUIDv8 & Lazily Migrate Legacy Unblinded Profile
+    const v_hub_user_id = v_user_id
+    const v_spoke_user_id = await derivePairwiseSpokeUserId(String(game.id), v_hub_user_id)
+    await ensurePairwiseSpokeProfileMigrated({
+      gameDb,
+      hubUserId: v_hub_user_id,
+      spokeUserId: v_spoke_user_id,
+    })
+
+    // 7. Sync Caller's Pairwise Identity (v_spoke_user_id, per-Spoke pseudonymous handle, is_banned) -> Spoke profiles
+    // Never copy or overwrite Spoke usernames with Hub usernames to prevent cross-Spoke handle correlation.
+    const pairwiseDefaultUsername = derivePairwiseSpokeDefaultUsername(v_spoke_user_id)
+    const pairwiseFallbackUsername = `${pairwiseDefaultUsername}_${v_spoke_user_id.replace(/-/g, '').slice(8, 12)}`
+    const publicSafeProfileSelect = 'id, username, role, role_scopes'
+    const existingProfsRes = await selectSpokeProfilesViaGateway(gameDb, {
+      ids: [v_spoke_user_id],
+      limit: 1,
+    })
+    const existingSpokeProfile = Array.isArray(existingProfsRes.data) && existingProfsRes.data.length > 0
+      ? existingProfsRes.data[0]
+      : null
 
     let callerSpokeProfile = existingSpokeProfile
     if (!existingSpokeProfile) {
+      let chosenNewUsername = pairwiseDefaultUsername
       let { data: insertedProfile, error: insertErr } = await gameDb
         .from('profiles')
         .insert({
-          id: v_user_id,
-          username: hubUsername,
+          id: v_spoke_user_id,
+          username: chosenNewUsername,
           role: 'citizen',
           is_banned: hubIsBanned,
           blacklist_reason: hubBlacklistReason
         })
-        .select(spokeProfileSelect)
+        .select(publicSafeProfileSelect)
         .maybeSingle()
-      if (insertErr && String(insertErr.message || '').includes('role_scopes')) {
-        const fbIns = await gameDb
+      if (insertErr && String(insertErr.code || '') === '23505') {
+        chosenNewUsername = pairwiseFallbackUsername
+        const retryIns = await gameDb
           .from('profiles')
           .insert({
-            id: v_user_id,
-            username: hubUsername,
+            id: v_spoke_user_id,
+            username: chosenNewUsername,
             role: 'citizen',
             is_banned: hubIsBanned,
             blacklist_reason: hubBlacklistReason
           })
-          .select(fallbackProfileSelect)
+          .select(publicSafeProfileSelect)
+          .maybeSingle()
+        insertedProfile = retryIns.data
+        insertErr = retryIns.error
+      }
+      if (insertErr && String(insertErr.message || '').includes('role_scopes')) {
+        const fbIns = await gameDb
+          .from('profiles')
+          .insert({
+            id: v_spoke_user_id,
+            username: chosenNewUsername,
+            role: 'citizen',
+            is_banned: hubIsBanned,
+            blacklist_reason: hubBlacklistReason
+          })
+          .select('id, username, role')
           .maybeSingle()
         insertedProfile = fbIns.data ? { ...fbIns.data, role_scopes: null } : null
         insertErr = fbIns.error
       }
       if (insertErr) console.error("Profile insert warning:", insertErr)
-      callerSpokeProfile = insertedProfile || {
-        id: v_user_id,
-        username: hubUsername,
-        role: 'citizen',
-        role_scopes: null,
+      callerSpokeProfile = {
+        id: v_spoke_user_id,
+        username: insertedProfile?.username || chosenNewUsername,
+        role: insertedProfile?.role || 'citizen',
+        role_scopes: insertedProfile?.role_scopes ?? null,
         is_banned: hubIsBanned,
         blacklist_reason: hubBlacklistReason,
         is_comm_banned: false,
@@ -293,44 +322,53 @@ serve(async (req) => {
         dmca_strike_count: 0,
         cloud_publishing_revoked: false,
       }
-    } else if (
-      existingSpokeProfile.username !== hubUsername ||
-      (hubIsBanned && !existingSpokeProfile.is_banned)
-    ) {
-      const syncFields: Record<string, any> = { username: hubUsername }
-      if (hubIsBanned) {
-        syncFields.is_banned = true
-        syncFields.blacklist_reason = hubBlacklistReason
-      }
-      let { data: updatedProfile, error: syncErr } = await gameDb
-        .from('profiles')
-        .update(syncFields)
-        .eq('id', v_user_id)
-        .select(spokeProfileSelect)
-        .maybeSingle()
-      if (syncErr && String(syncErr.message || '').includes('role_scopes')) {
-        const fbUpd = await gameDb
+    } else {
+      const rotateLeakedUsername = shouldRotateLeakedCitizenSpokeUsername({
+        spokeRole: existingSpokeProfile.role,
+        spokeUsername: existingSpokeProfile.username,
+        hubUsername,
+        hubUserId: v_hub_user_id,
+        spokeUserId: v_spoke_user_id,
+      })
+      const needsBanPropagation = hubIsBanned && !existingSpokeProfile.is_banned
+      if (rotateLeakedUsername || needsBanPropagation) {
+        const syncFields: Record<string, any> = {}
+        if (rotateLeakedUsername) {
+          syncFields.username = pairwiseDefaultUsername
+        }
+        if (needsBanPropagation) {
+          syncFields.is_banned = true
+          syncFields.blacklist_reason = hubBlacklistReason
+        }
+        let { error: syncErr } = await gameDb
           .from('profiles')
           .update(syncFields)
-          .eq('id', v_user_id)
-          .select(fallbackProfileSelect)
-          .maybeSingle()
-        updatedProfile = fbUpd.data ? { ...fbUpd.data, role_scopes: null } : null
-        syncErr = fbUpd.error
+          .eq('id', v_spoke_user_id)
+        if (syncErr && rotateLeakedUsername && String(syncErr.code || '') === '23505') {
+          syncFields.username = pairwiseFallbackUsername
+          const retryUpd = await gameDb
+            .from('profiles')
+            .update(syncFields)
+            .eq('id', v_spoke_user_id)
+          syncErr = retryUpd.error
+        }
+        if (syncErr) {
+          console.error("Profile sync warning:", syncErr)
+        } else {
+          callerSpokeProfile = {
+            ...existingSpokeProfile,
+            ...syncFields,
+          }
+        }
       }
-      if (syncErr) console.error("Profile sync warning:", syncErr)
-      if (updatedProfile) callerSpokeProfile = updatedProfile
     }
+    callerSpokeProfile = stripSpokeProfileDonationFields(callerSpokeProfile)
 
     const callerSpokeRole = (callerSpokeProfile?.role || 'citizen').toLowerCase()
     const callerRoleScopes: string[] | null = Array.isArray(callerSpokeProfile?.role_scopes)
       ? callerSpokeProfile.role_scopes.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean)
       : null
     const isCallerBanned = Boolean(hubIsBanned || callerSpokeProfile?.is_banned)
-
-    if (STAFF_ROLES.includes(callerSpokeRole)) {
-      syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, v_user_id, callerSpokeRole).catch(() => { })
-    }
 
     if ((effectiveStage === 'hidden' || game.is_active === false) && hubRole !== 'keeper' && callerSpokeRole !== 'wayfinder') {
       throw new Error('Forbidden: This Spoke is currently offline or hidden')
@@ -350,7 +388,12 @@ serve(async (req) => {
       callerSpokeRole === 'oversight' && !isFoundryTestNodeKeeper
 
 
-    const ownershipHelpers = createSpokeOwnershipHelpers({ gameDb, v_user_id, isCallerStaff })
+    const ownershipHelpers = createSpokeOwnershipHelpers({
+      gameDb,
+      v_user_id: v_spoke_user_id,
+      v_hub_user_id,
+      isCallerStaff,
+    })
 
     const isBatchSelectOnly =
       action === 'spoke_query_batch' &&
@@ -391,14 +434,14 @@ serve(async (req) => {
     let resultData: any = null
     if (action === 'spoke_query' || action === 'spoke_query_batch') {
       resultData = await handleSpokeQueryAction({
-        action, payload, game, gameDb, v_user_id, hubRole, hubCloudPublishingRevoked, isFoundryTestNodeKeeper,
+        action, payload, game, gameDb, v_user_id: v_spoke_user_id, v_hub_user_id, hubUsername, hubRole, hubCloudPublishingRevoked, isFoundryTestNodeKeeper,
         callerSpokeProfile, callerSpokeRole, callerRoleScopes, isCallerBanned, isCallerStaff,
         isCallerCreatorOrStaff, isArchitectOnlyStaff, isOversightOnlyStaff,
         supabaseAdmin, ...ownershipHelpers,
       })
     } else {
       resultData = await handleSpokeMutationAction({
-        action, payload, game, gameDb, gameServiceKey, v_user_id, hubUsername, hubRole, hubIsBanned, hubBlacklistReason,
+        action, payload, game, gameDb, gameServiceKey, v_user_id: v_spoke_user_id, v_hub_user_id, hubUsername, hubRole, hubIsBanned, hubBlacklistReason,
         hubCloudPublishingRevoked,
         callerSpokeProfile, callerSpokeRole, callerRoleScopes, isCallerBanned, isCallerStaff, isCallerCreatorOrStaff,
         isFoundryTestNodeKeeper, isArchitectOnlyStaff, isOversightOnlyStaff,

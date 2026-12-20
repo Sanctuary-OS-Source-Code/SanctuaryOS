@@ -2,13 +2,15 @@
 import { UUID_REGEX } from './cryptoEnvelope.ts'
 import { hasSpokeStaffScope } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+import { derivePairwiseSpokeDefaultUsername } from './pairwiseSpokeIdentity.ts'
+import { verifyEd25519KeyAttestationSignature } from './masonLineageSigningActions.ts'
 
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i
 const PROOF_FETCH_TIMEOUT_MS = 6_000
 const MAX_PROOF_RESPONSE_BYTES = 256 * 1024
 
 export type MasonApplicationMode = 'new_creator' | 'claim_unlinked'
-export type MasonProofMethod = 'manifest_or_repo' | 'creator_bio' | 'sandbox_dna'
+export type MasonProofMethod = 'manifest_or_repo' | 'creator_bio' | 'sandbox_dna' | 'ed25519_lineage'
 export type MasonProofCheckStatus =
   | 'unchecked'
   | 'verified'
@@ -300,16 +302,168 @@ export async function checkCallerHasHardwarePasskeyOrMfa(
   return false
 }
 
+export async function isSpokeMasonProfileOrphaned(
+  gameDb: any,
+  profileId?: string | null
+): Promise<boolean> {
+  const cleanId = String(profileId || '').trim()
+  if (!cleanId || !UUID_REGEX.test(cleanId)) return true
+  try {
+    const { data, error } = await gameDb.rpc('is_spoke_profile_orphaned', {
+      p_profile_id: cleanId,
+    })
+    if (!error && typeof data === 'boolean') {
+      return data
+    }
+  } catch {
+    // RPC may not exist on older Spokes before v16
+  }
+  return false
+}
+
+async function migrateOrphanedMasonChildRecords(
+  gameDb: any,
+  masonId: string,
+  legacyProfileId: string | null,
+  newProfileId: string
+): Promise<void> {
+  const cleanLegacy = String(legacyProfileId || '').trim()
+  const cleanNew = String(newProfileId || '').trim()
+  if (!UUID_REGEX.test(masonId) || !UUID_REGEX.test(cleanNew)) return
+  try {
+    await gameDb
+      .from('mason_signing_keys')
+      .update({ profile_id: cleanNew })
+      .eq('mason_id', masonId)
+  } catch {}
+  if (!UUID_REGEX.test(cleanLegacy) || cleanLegacy.toLowerCase() === cleanNew.toLowerCase()) {
+    return
+  }
+  try {
+    await gameDb
+      .from('mods')
+      .update({ last_updated_by: cleanNew })
+      .eq('mason_id', masonId)
+      .eq('last_updated_by', cleanLegacy)
+  } catch {}
+  try {
+    await gameDb
+      .from('blueprints')
+      .update({ mason_id: cleanNew })
+      .eq('mason_id', cleanLegacy)
+  } catch {}
+  try {
+    await gameDb
+      .from('nexus_assets')
+      .update({ author_id: cleanNew })
+      .eq('author_id', cleanLegacy)
+  } catch {}
+}
+
+function normalizeOriginAndRepoPrefix(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:') return null
+    const host = parsed.hostname.toLowerCase()
+    const parts = parsed.pathname.split('/').filter(Boolean)
+    if ((host === 'github.com' || host === 'raw.githubusercontent.com') && parts.length >= 2) {
+      return `github:${parts[0].toLowerCase()}/${parts[1].toLowerCase().replace(/\.git$/i, '')}`
+    }
+    if (host === 'gitlab.com' && parts.length >= 2) {
+      return `gitlab:${parts[0].toLowerCase()}/${parts[1].toLowerCase().replace(/\.git$/i, '')}`
+    }
+    const dirPath = parts.slice(0, Math.max(0, parts.length - 1)).join('/').toLowerCase()
+    return `${host}/${dirPath}`
+  } catch {
+    return null
+  }
+}
+
+async function doesMasonHaveRecordedCatalogProofUrl(
+  gameDb: any,
+  masonId: string,
+  proofUrl: string
+): Promise<boolean> {
+  let parsedProof: URL
+  try {
+    parsedProof = validatePublicHttpsUrl(proofUrl)
+  } catch {
+    return false
+  }
+  const lowerPath = parsedProof.pathname.toLowerCase()
+  const isStaticEdgeManifestPath =
+    lowerPath.endsWith('.sanctuary.manifest.json') ||
+    lowerPath.endsWith('.sanctuary.catalog.json') ||
+    lowerPath.endsWith('/sanctuary.manifest.json') ||
+    lowerPath.endsWith('/sanctuary.catalog.json')
+
+  const [{ data: masonRow }, { data: modRows }] = await Promise.all([
+    gameDb
+      .from('masons')
+      .select('id, website_url')
+      .eq('id', masonId)
+      .maybeSingle(),
+    gameDb
+      .from('mods')
+      .select('id, url, mod_versions(download_url)')
+      .eq('mason_id', masonId)
+      .limit(100),
+  ])
+
+  const recordedUrls = new Set<string>()
+  if (masonRow?.website_url) recordedUrls.add(String(masonRow.website_url).trim())
+  for (const m of modRows || []) {
+    if (m?.url) recordedUrls.add(String(m.url).trim())
+    if (Array.isArray(m?.mod_versions)) {
+      for (const mv of m.mod_versions) {
+        if (mv?.download_url) recordedUrls.add(String(mv.download_url).trim())
+      }
+    }
+  }
+  if (recordedUrls.size === 0) return false
+
+  const normalizedProofFull = parsedProof.toString().replace(/\/+$/, '').toLowerCase()
+  const rawFallback = deriveRawFallbackUrl(parsedProof)?.replace(/\/+$/, '').toLowerCase() || null
+  const proofPrefix = normalizeOriginAndRepoPrefix(parsedProof.toString())
+
+  for (const rec of recordedUrls) {
+    if (!rec) continue
+    try {
+      const recParsed = new URL(rec)
+      const recFull = recParsed.toString().replace(/\/+$/, '').toLowerCase()
+      const recRaw = deriveRawFallbackUrl(recParsed)?.replace(/\/+$/, '').toLowerCase() || null
+      if (
+        recFull === normalizedProofFull ||
+        (rawFallback && recFull === rawFallback) ||
+        (recRaw && (recRaw === normalizedProofFull || recRaw === rawFallback))
+      ) {
+        return true
+      }
+      if (isStaticEdgeManifestPath && proofPrefix) {
+        const recPrefix = normalizeOriginAndRepoPrefix(recParsed.toString())
+        if (recPrefix && recPrefix === proofPrefix) {
+          return true
+        }
+      }
+    } catch {
+      // Ignore malformed legacy URLs
+    }
+  }
+  return false
+}
+
 export async function handleGetMyMasonApplicationState(ctx: {
   payload: any
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeProfile: any
   hubUsername?: string
   supabaseAdmin: any
 }): Promise<any> {
-  const { payload, game, gameDb, v_user_id, callerSpokeProfile, hubUsername, supabaseAdmin } = ctx
+  const { payload, game, gameDb, v_user_id, v_hub_user_id, callerSpokeProfile, hubUsername, supabaseAdmin } = ctx
+  const hubUserId = v_hub_user_id || v_user_id
   const targetMasonId =
     payload?.target_mason_id && UUID_REGEX.test(String(payload.target_mason_id).trim())
       ? String(payload.target_mason_id).trim()
@@ -328,7 +482,7 @@ export async function handleGetMyMasonApplicationState(ctx: {
         .select('id, name, profile_id, is_verified')
         .eq('profile_id', v_user_id)
         .maybeSingle(),
-      checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, v_user_id),
+      checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, hubUserId),
       targetMasonId
         ? gameDb
             .from('masons')
@@ -338,14 +492,19 @@ export async function handleGetMyMasonApplicationState(ctx: {
         : Promise.resolve({ data: null }),
     ])
 
+  const targetMasonData = targetMasonRes?.data || null
+  const targetMasonIsOrphaned =
+    targetMasonData?.profile_id && targetMasonData.profile_id !== v_user_id
+      ? await isSpokeMasonProfileOrphaned(gameDb, String(targetMasonData.profile_id))
+      : !targetMasonData?.profile_id
+
   const latestApp = Array.isArray(appRows) && appRows.length > 0 ? appRows[0] : null
   const defaultName =
     String(
       payload?.requested_mason_name ||
-        targetMasonRes?.data?.name ||
+        targetMasonData?.name ||
         latestApp?.requested_mason_name ||
         callerSpokeProfile?.username ||
-        hubUsername ||
         ''
     ).trim()
 
@@ -359,7 +518,9 @@ export async function handleGetMyMasonApplicationState(ctx: {
     ok: true,
     passkey_enrolled: passkeyEnrolled,
     linked_mason: linkedMason || null,
-    target_mason: targetMasonRes?.data || null,
+    target_mason: targetMasonData
+      ? { ...targetMasonData, is_orphaned_severed: targetMasonIsOrphaned }
+      : null,
     latest_application: latestApp,
     recent_applications: appRows || [],
     requested_mason_name: defaultName,
@@ -398,6 +559,7 @@ export async function handleSubmitMasonApplication(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeProfile: any
   hubUsername?: string
   isCallerBanned: boolean
@@ -409,12 +571,14 @@ export async function handleSubmitMasonApplication(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeProfile,
     hubUsername,
     isCallerBanned,
     hubCloudPublishingRevoked,
     supabaseAdmin,
   } = ctx
+  const hubUserId = v_hub_user_id || v_user_id
 
   if (isCallerBanned || hubCloudPublishingRevoked || callerSpokeProfile?.is_comm_banned) {
     throw new Error('Forbidden: Restricted accounts cannot submit Verified Creator applications.')
@@ -442,7 +606,7 @@ export async function handleSubmitMasonApplication(ctx: {
     throw new Error('You must confirm the 18+ and Tier-0 / FCL Creator Covenants before submitting.')
   }
 
-  const passkeyEnrolled = await checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, v_user_id)
+  const passkeyEnrolled = await checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, hubUserId)
   if (!passkeyEnrolled) {
     throw new Error(
       'Enroll a Zero-PII FIDO2 Hardware Passkey on your account before submitting your Verified Creator application.'
@@ -461,6 +625,8 @@ export async function handleSubmitMasonApplication(ctx: {
   }
 
   let targetMasonId: string | null = null
+  let targetMasonLegacyProfileId: string | null = null
+  let targetMasonIsOrphaned = false
   let requestedMasonName = sanitizeZeroPiiCreatorText(payload?.requested_mason_name, 80)
 
   if (applicationMode === 'claim_unlinked') {
@@ -476,7 +642,13 @@ export async function handleSubmitMasonApplication(ctx: {
     if (!targetMason) {
       throw new Error('Target Creator profile was not found on this workspace.')
     }
-    if (targetMason.is_verified && targetMason.profile_id && targetMason.profile_id !== v_user_id) {
+    targetMasonLegacyProfileId = targetMason.profile_id ? String(targetMason.profile_id) : null
+    if (targetMasonLegacyProfileId && targetMasonLegacyProfileId !== v_user_id) {
+      targetMasonIsOrphaned = await isSpokeMasonProfileOrphaned(gameDb, targetMasonLegacyProfileId)
+    } else {
+      targetMasonIsOrphaned = !targetMasonLegacyProfileId
+    }
+    if (targetMason.is_verified && targetMasonLegacyProfileId && targetMasonLegacyProfileId !== v_user_id && !targetMasonIsOrphaned) {
       throw new Error('This Creator profile is already verified and linked to an active account.')
     }
     targetMasonId = String(targetMason.id)
@@ -491,12 +663,17 @@ export async function handleSubmitMasonApplication(ctx: {
       .ilike('name', requestedMasonName)
       .maybeSingle()
     if (conflictingMason) {
-      if (conflictingMason.is_verified && conflictingMason.profile_id && conflictingMason.profile_id !== v_user_id) {
+      const conflictProfileId = conflictingMason.profile_id ? String(conflictingMason.profile_id) : null
+      const conflictOrphaned =
+        conflictProfileId && conflictProfileId !== v_user_id
+          ? await isSpokeMasonProfileOrphaned(gameDb, conflictProfileId)
+          : !conflictProfileId
+      if (conflictingMason.is_verified && conflictProfileId && conflictProfileId !== v_user_id && !conflictOrphaned) {
         throw new Error(`"${conflictingMason.name}" is already a Verified Creator on this workspace.`)
       }
-      if (!conflictingMason.profile_id || !conflictingMason.is_verified) {
+      if (!conflictProfileId || !conflictingMason.is_verified || conflictOrphaned) {
         throw new Error(
-          `"${conflictingMason.name}" already exists as an unlinked catalog Creator — switch to "Claim Existing Unlinked Creator" to claim it.`
+          `"${conflictingMason.name}" already exists as an unlinked or severed catalog Creator — switch to "Claim Existing Unlinked Creator" to claim it.`
         )
       }
     }
@@ -550,7 +727,10 @@ export async function handleSubmitMasonApplication(ctx: {
 
   const creatorSummary = sanitizeZeroPiiCreatorText(payload?.creator_summary, 600)
   const applicantUsername =
-    sanitizeZeroPiiCreatorText(callerSpokeProfile?.username || hubUsername || '', 64) || null
+    sanitizeZeroPiiCreatorText(
+      callerSpokeProfile?.username || derivePairwiseSpokeDefaultUsername(v_user_id),
+      64
+    ) || null
   const nowIso = new Date().toISOString()
 
   const rowValues = {
@@ -614,6 +794,76 @@ export async function handleSubmitMasonApplication(ctx: {
       .single()
     if (error) throw error
     savedRow = data
+  }
+
+  // Self-service severed/orphaned Creator relink when SRK1 is lost and Static Edge Manifest proof matches recorded catalog URL
+  if (
+    applicationMode === 'claim_unlinked' &&
+    targetMasonId &&
+    targetMasonIsOrphaned &&
+    proofMethod === 'manifest_or_repo' &&
+    proofCheckStatus === 'verified' &&
+    proofUrl &&
+    (await doesMasonHaveRecordedCatalogProofUrl(gameDb, targetMasonId, proofUrl))
+  ) {
+    await migrateOrphanedMasonChildRecords(
+      gameDb,
+      targetMasonId,
+      targetMasonLegacyProfileId,
+      v_user_id
+    )
+    await gameDb
+      .from('masons')
+      .update({
+        profile_id: v_user_id,
+        is_verified: true,
+        ...(portfolioUrl ? { website_url: portfolioUrl } : {}),
+      })
+      .eq('id', targetMasonId)
+
+    const currentRole = String(callerSpokeProfile?.role || 'citizen').trim().toLowerCase()
+    if (!currentRole || currentRole === 'citizen') {
+      await gameDb.from('profiles').update({ role: 'mason' }).eq('id', v_user_id)
+    }
+
+    const { data: autoApproved } = await gameDb
+      .from('mason_applications')
+      .update({
+        status: 'approved',
+        reviewed_by: v_user_id,
+        reviewed_at: nowIso,
+        approved_mason_id: targetMasonId,
+        review_notes:
+          'Self-service severed Creator relink verified via live Static Edge Manifest challenge token.',
+        updated_at: nowIso,
+      })
+      .eq('id', savedRow.id)
+      .select('*')
+      .single()
+    if (autoApproved) savedRow = autoApproved
+
+    await writeDualAuditLog({
+      supabaseAdmin: undefined,
+      gameDb,
+      gameId: game.id,
+      spokeActorId: v_user_id,
+      actorRole: 'mason',
+      action: 'MASON_SEVERED_MANIFEST_RELINK_APPROVED',
+      targetType: 'mason',
+      targetId: targetMasonId,
+      details: {
+        application_id: savedRow?.id || null,
+        requested_mason_name: requestedMasonName,
+        proof_method: proofMethod,
+      },
+    })
+
+    return {
+      ok: true,
+      auto_relinked: true,
+      approved_mason_id: targetMasonId,
+      application: savedRow,
+    }
   }
 
   return {
@@ -716,6 +966,7 @@ export async function handleReviewSpokeMasonApplication(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeRole: string
   callerRoleScopes: string[] | null
   isFoundryTestNodeKeeper: boolean
@@ -726,11 +977,13 @@ export async function handleReviewSpokeMasonApplication(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeRole,
     callerRoleScopes,
     isFoundryTestNodeKeeper,
     supabaseAdmin,
   } = ctx
+  const hubActorId = v_hub_user_id || v_user_id
 
   const cleanRole = String(callerSpokeRole || '').trim().toLowerCase()
   const isAuthorized =
@@ -820,10 +1073,10 @@ export async function handleReviewSpokeMasonApplication(ctx: {
     } catch {}
 
     await writeDualAuditLog({
-      supabaseAdmin,
+      supabaseAdmin: undefined,
       gameDb,
       gameId: game.id,
-      actorId: v_user_id,
+      spokeActorId: v_user_id,
       actorRole: callerSpokeRole || 'oversight',
       action: 'MASON_APPLICATION_REJECTED',
       targetType: 'mason_application',
@@ -866,8 +1119,16 @@ export async function handleReviewSpokeMasonApplication(ctx: {
     if (!targetMason) {
       throw new Error('Target unlinked Creator record no longer exists.')
     }
-    if (targetMason.is_verified && targetMason.profile_id && targetMason.profile_id !== applicantId) {
+    const targetPrevProfileId = targetMason.profile_id ? String(targetMason.profile_id) : null
+    const targetIsOrphaned =
+      targetPrevProfileId && targetPrevProfileId !== applicantId
+        ? await isSpokeMasonProfileOrphaned(gameDb, targetPrevProfileId)
+        : true
+    if (targetMason.is_verified && targetPrevProfileId && targetPrevProfileId !== applicantId && !targetIsOrphaned) {
       throw new Error('Target Creator record was already linked to another verified account.')
+    }
+    if (targetPrevProfileId && targetPrevProfileId !== applicantId) {
+      await migrateOrphanedMasonChildRecords(gameDb, String(targetMason.id), targetPrevProfileId, applicantId)
     }
     const updatePatch: Record<string, any> = {
       profile_id: applicantId,
@@ -909,8 +1170,16 @@ export async function handleReviewSpokeMasonApplication(ctx: {
       .maybeSingle()
 
     if (sameNameMason) {
-      if (sameNameMason.profile_id && sameNameMason.profile_id !== applicantId && sameNameMason.is_verified) {
+      const samePrevProfileId = sameNameMason.profile_id ? String(sameNameMason.profile_id) : null
+      const sameIsOrphaned =
+        samePrevProfileId && samePrevProfileId !== applicantId
+          ? await isSpokeMasonProfileOrphaned(gameDb, samePrevProfileId)
+          : true
+      if (samePrevProfileId && samePrevProfileId !== applicantId && sameNameMason.is_verified && !sameIsOrphaned) {
         throw new Error(`Creator handle "${sameNameMason.name}" is already claimed by another verified account.`)
+      }
+      if (samePrevProfileId && samePrevProfileId !== applicantId) {
+        await migrateOrphanedMasonChildRecords(gameDb, String(sameNameMason.id), samePrevProfileId, applicantId)
       }
       const { data: claimedMason, error: claimErr } = await gameDb
         .from('masons')
@@ -985,10 +1254,10 @@ export async function handleReviewSpokeMasonApplication(ctx: {
   } catch {}
 
   await writeDualAuditLog({
-    supabaseAdmin,
+    supabaseAdmin: undefined,
     gameDb,
     gameId: game.id,
-    actorId: v_user_id,
+    spokeActorId: v_user_id,
     actorRole: callerSpokeRole || 'oversight',
     action: 'MASON_APPLICATION_APPROVED',
     targetType: 'mason',
@@ -1007,5 +1276,189 @@ export async function handleReviewSpokeMasonApplication(ctx: {
     ok: true,
     application: approvedAppRow,
     approved_mason_id: approvedMasonId,
+  }
+}
+
+export async function handleClaimSeveredMasonFallback(ctx: {
+  payload: any
+  game: any
+  gameDb: any
+  v_user_id: string
+  v_hub_user_id?: string
+  callerSpokeProfile: any
+  hubUsername?: string
+  isCallerBanned: boolean
+  hubCloudPublishingRevoked?: boolean
+  supabaseAdmin: any
+}): Promise<any> {
+  const {
+    payload,
+    game,
+    gameDb,
+    v_user_id,
+    v_hub_user_id,
+    callerSpokeProfile,
+    hubUsername,
+    isCallerBanned,
+    hubCloudPublishingRevoked,
+    supabaseAdmin,
+  } = ctx
+  const hubUserId = v_hub_user_id || v_user_id
+
+  if (isCallerBanned || hubCloudPublishingRevoked || callerSpokeProfile?.is_comm_banned) {
+    throw new Error('Forbidden: Restricted accounts cannot claim severed Creator profiles.')
+  }
+
+  const targetMasonId = String(payload?.target_mason_id || payload?.mason_id || '').trim()
+  if (!UUID_REGEX.test(targetMasonId)) {
+    throw new Error('Valid target_mason_id UUID is required.')
+  }
+
+  const { data: targetMason, error: masonErr } = await gameDb
+    .from('masons')
+    .select('id, name, profile_id, is_verified, website_url')
+    .eq('id', targetMasonId)
+    .maybeSingle()
+  if (masonErr || !targetMason) {
+    throw new Error('Target Creator profile was not found on this workspace.')
+  }
+
+  const legacyProfileId = targetMason.profile_id ? String(targetMason.profile_id) : null
+  if (legacyProfileId === v_user_id && targetMason.is_verified) {
+    return {
+      ok: true,
+      already_linked: true,
+      mason_id: targetMasonId,
+      mason_name: targetMason.name,
+    }
+  }
+
+  const isOrphaned = legacyProfileId
+    ? await isSpokeMasonProfileOrphaned(gameDb, legacyProfileId)
+    : true
+  if (!isOrphaned) {
+    throw new Error('This Creator profile is linked to an active local user account and is not orphaned.')
+  }
+
+  const rawMethod = String(payload?.proof_method || '').trim().toLowerCase()
+  let verifiedMethod: 'manifest_or_repo' | 'ed25519_lineage'
+  let verifiedProofDetail = ''
+
+  if (rawMethod === 'ed25519_lineage' || payload?.public_key_b64) {
+    verifiedMethod = 'ed25519_lineage'
+    const publicKeyB64 = String(payload?.public_key_b64 || '').trim()
+    const attestationSigB64 = String(payload?.attestation_sig_b64 || '').trim()
+
+    const [{ data: activeKey }, { data: pinnedMod }] = await Promise.all([
+      gameDb
+        .from('mason_signing_keys')
+        .select('id, public_key_b64')
+        .eq('mason_id', targetMasonId)
+        .eq('public_key_b64', publicKeyB64)
+        .is('revoked_at', null)
+        .maybeSingle(),
+      gameDb
+        .from('mods')
+        .select('id')
+        .eq('mason_id', targetMasonId)
+        .eq('lineage_root_pubkey', publicKeyB64)
+        .limit(1)
+        .maybeSingle(),
+    ])
+    if (!activeKey?.id && !pinnedMod?.id) {
+      throw new Error(
+        'Provided Ed25519 public key is not recorded as an active lineage key for this Creator profile.'
+      )
+    }
+
+    const { keyFingerprint } = await verifyEd25519KeyAttestationSignature({
+      publicKeyB64,
+      signatureB64: attestationSigB64,
+      masonId: targetMasonId,
+      userId: v_user_id,
+      acceptedUserIds: hubUserId !== v_user_id ? [hubUserId] : [],
+    })
+    verifiedProofDetail = `Ed25519 lineage key attestation (${keyFingerprint.slice(0, 12)})`
+  } else {
+    verifiedMethod = 'manifest_or_repo'
+    const proofUrl = validatePublicHttpsUrl(payload?.proof_url).toString()
+    const matchesCatalog = await doesMasonHaveRecordedCatalogProofUrl(
+      gameDb,
+      targetMasonId,
+      proofUrl
+    )
+    if (!matchesCatalog) {
+      throw new Error(
+        'Proof URL must match a recorded Static Edge Manifest (.sanctuary.manifest.json / .sanctuary.catalog.json) or repository URL on this Creator catalog.'
+      )
+    }
+    const challengeToken = await computeMasonVerificationChallengeToken({
+      spokeId: String(game.id),
+      applicantProfileId: v_user_id,
+      requestedMasonName: String(targetMason.name),
+    })
+    const check = await verifyRemoteMasonChallengeUrl({
+      proofUrl,
+      challengeToken,
+    })
+    if (check.proof_check_status !== 'verified') {
+      throw new Error(check.proof_check_detail || 'Static Edge Manifest challenge token was not found.')
+    }
+    verifiedProofDetail = check.proof_check_detail
+  }
+
+  // Ensure caller has a Spoke profile row before migrating
+  if (!callerSpokeProfile?.id) {
+    await gameDb.from('profiles').upsert(
+      {
+        id: v_user_id,
+        username:
+          sanitizeZeroPiiCreatorText(targetMason.name, 64) ||
+          derivePairwiseSpokeDefaultUsername(v_user_id),
+        role: 'mason',
+      },
+      { onConflict: 'id' }
+    )
+  }
+
+  await migrateOrphanedMasonChildRecords(gameDb, targetMasonId, legacyProfileId, v_user_id)
+
+  const { error: updErr } = await gameDb
+    .from('masons')
+    .update({
+      profile_id: v_user_id,
+      is_verified: true,
+    })
+    .eq('id', targetMasonId)
+  if (updErr) throw updErr
+
+  const currentRole = String(callerSpokeProfile?.role || 'citizen').trim().toLowerCase()
+  if (!currentRole || currentRole === 'citizen') {
+    await gameDb.from('profiles').update({ role: 'mason' }).eq('id', v_user_id)
+  }
+
+  await writeDualAuditLog({
+    supabaseAdmin: undefined,
+    gameDb,
+    gameId: game.id,
+    spokeActorId: v_user_id,
+    actorRole: 'mason',
+    action: 'MASON_SEVERED_FALLBACK_RELINKED',
+    targetType: 'mason',
+    targetId: targetMasonId,
+    details: {
+      mason_name: targetMason.name,
+      proof_method: verifiedMethod,
+      proof_detail: verifiedProofDetail,
+    },
+  })
+
+  return {
+    ok: true,
+    relinked: true,
+    mason_id: targetMasonId,
+    mason_name: targetMason.name,
+    proof_method: verifiedMethod,
+    proof_detail: verifiedProofDetail,
   }
 }

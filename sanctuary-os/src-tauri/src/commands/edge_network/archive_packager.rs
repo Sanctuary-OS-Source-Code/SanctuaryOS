@@ -562,6 +562,7 @@ async fn run_export_edge_release_pipeline(
         }
 
         if p == "s3_r2"
+            && cfg.upload_binary_release
             && (final_manifest.payload.download_url.trim().is_empty()
                 || is_placeholder_manifest_url(&final_manifest.payload.download_url))
         {
@@ -590,8 +591,8 @@ async fn run_export_edge_release_pipeline(
     let prior_for_zip = prior_local_manifest.clone();
     let mut manifest_for_zip = final_manifest.clone();
 
-    let (zip_path_built, zip_outer_sha256, initial_detached_sig) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<(PathBuf, String, String), String> {
+    let (zip_path_built, zip_outer_sha256, zip_size_bytes_built, initial_detached_sig) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(PathBuf, String, u64, String), String> {
             let active_ch = normalize_release_channel(&manifest_for_zip.artifact.channel).to_string();
             manifest_for_zip.artifact.channel = active_ch.clone();
             let mut ch_map = manifest_for_zip.channels.take().unwrap_or_default();
@@ -602,6 +603,7 @@ async fn run_export_edge_release_pipeline(
                     download_url: manifest_for_zip.payload.download_url.clone(),
                     sha256: manifest_for_zip.payload.sha256.clone(),
                     archive_sha256: None,
+                    size_bytes: manifest_for_zip.payload.size_bytes,
                     mirrors: manifest_for_zip.payload.mirrors.clone(),
                     game_version: manifest_for_zip.artifact.game_version.clone(),
                     release_date: manifest_for_zip.artifact.release_date.clone(),
@@ -696,22 +698,24 @@ async fn run_export_edge_release_pipeline(
 
             let zip_bytes = fs::read(&zip_path)
                 .map_err(|e| format!("Failed reading finalized release zip: {}", e))?;
+            let zip_size_bytes = zip_bytes.len() as u64;
             let outer_sha256 = super::manifest_signing::sha256_hex_bytes(&zip_bytes);
             let prov_disk = mod_dir_for_zip.join(SANCTUARY_PROVENANCE_FILE);
             let _ = atomic_write_bytes(&prov_disk, provenance_str.as_bytes());
-            Ok((zip_path, outer_sha256, detached_sig_str))
+            Ok((zip_path, outer_sha256, zip_size_bytes, detached_sig_str))
         })
         .await
         .map_err(|e| format!("Zip build join error: {}", e))??;
 
     final_manifest.payload.archive_sha256 = Some(zip_outer_sha256.clone());
+    final_manifest.payload.size_bytes = Some(zip_size_bytes_built);
 
     // Multi-Host Binary Upload + Edge Metadata Push
     let mut uploaded_mirrors: Vec<String> = final_manifest.payload.mirrors.clone();
     if let Some(ref cfg) = push_config {
         let p = cfg.provider.trim().to_lowercase();
         if !p.is_empty() && p != "manual" && p != "none" {
-            let should_upload_binary = cfg.upload_binary_release || p == "s3_r2";
+            let should_upload_binary = cfg.upload_binary_release;
             if should_upload_binary {
                 if let Some(primary_dl_url) = super::binary_hosts::upload_binary_release_to_host(
                     cfg,
@@ -730,6 +734,9 @@ async fn run_export_edge_release_pipeline(
             for mirror_cfg in &cfg.mirror_targets {
                 let mp = mirror_cfg.provider.trim().to_lowercase();
                 if mp.is_empty() || mp == "manual" || mp == "none" {
+                    continue;
+                }
+                if !should_upload_binary || !mirror_cfg.upload_binary_release {
                     continue;
                 }
                 if let Some(mirror_dl) = super::binary_hosts::upload_binary_release_to_host(
@@ -790,6 +797,7 @@ async fn run_export_edge_release_pipeline(
                 download_url: final_manifest.payload.download_url.clone(),
                 sha256: final_manifest.payload.sha256.clone(),
                 archive_sha256: final_manifest.payload.archive_sha256.clone(),
+                size_bytes: final_manifest.payload.size_bytes,
                 mirrors: final_manifest.payload.mirrors.clone(),
                 game_version: final_manifest.artifact.game_version.clone(),
                 release_date: final_manifest.artifact.release_date.clone(),
@@ -1017,7 +1025,80 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
     manifest: &mut EdgeManifest,
     is_catalog: bool,
 ) -> Result<String, String> {
-    let absorb_from_old = |old_m: &EdgeManifest, target: &mut EdgeManifest| {
+    let is_valid_https_binary_url = |url: &str| -> bool {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        lower.starts_with("https://")
+            && !is_placeholder_manifest_url(trimmed)
+            && !lower.ends_with(".sanctuary.manifest.json")
+            && !lower.ends_with(".sanctuary.catalog.json")
+            && !lower.ends_with("/manifest.json")
+            && !lower.ends_with("/catalog.json")
+    };
+
+    let absorb_from_old = |old_m: &EdgeManifest, target: &mut EdgeManifest, active_ch_key: &str| {
+        let target_sha_empty = target.payload.sha256.trim().is_empty();
+        let target_sha_matches_old = !target_sha_empty
+            && !old_m.payload.sha256.trim().is_empty()
+            && target
+                .payload
+                .sha256
+                .trim()
+                .eq_ignore_ascii_case(old_m.payload.sha256.trim());
+        let target_dl_missing_or_placeholder =
+            !is_valid_https_binary_url(&target.payload.download_url);
+        let old_dl_valid_https = is_valid_https_binary_url(&old_m.payload.download_url);
+
+        let is_metadata_only_push = target_sha_empty
+            || target_sha_matches_old
+            || (target_dl_missing_or_placeholder && old_dl_valid_https);
+
+        if is_metadata_only_push {
+            if target_sha_empty && !old_m.payload.sha256.trim().is_empty() {
+                target.payload.sha256 = old_m.payload.sha256.clone();
+            }
+            if target_dl_missing_or_placeholder && old_dl_valid_https {
+                target.payload.download_url = old_m.payload.download_url.clone();
+            }
+            if (target_sha_empty || target_sha_matches_old)
+                && target.payload.archive_sha256.is_none()
+            {
+                target.payload.archive_sha256 = old_m.payload.archive_sha256.clone();
+            }
+            if (target_sha_empty || target_sha_matches_old) && target.payload.size_bytes.is_none() {
+                target.payload.size_bytes = old_m.payload.size_bytes;
+            }
+            if target.payload.mirrors.is_empty() && !old_m.payload.mirrors.is_empty() {
+                target.payload.mirrors = old_m.payload.mirrors.clone();
+            }
+            if (target.modules.is_empty()
+                || (target.modules.len() == 1
+                    && old_m.modules.len() > 1
+                    && (target_sha_empty || target_sha_matches_old)))
+                && !old_m.modules.is_empty()
+            {
+                target.modules = old_m.modules.clone();
+            }
+            if target.virtual_filesystem.overrides.is_empty()
+                && target.virtual_filesystem.injected_folders.is_empty()
+                && (!old_m.virtual_filesystem.overrides.is_empty()
+                    || !old_m.virtual_filesystem.injected_folders.is_empty())
+            {
+                target.virtual_filesystem = old_m.virtual_filesystem.clone();
+            }
+            if (target_sha_empty || target_sha_matches_old) && !old_m.current_hashes.is_empty() {
+                for ch in &old_m.current_hashes {
+                    push_unique_hash(&mut target.current_hashes, ch);
+                }
+            }
+            for mod_entry in &target.modules {
+                push_unique_hash(&mut target.current_hashes, &mod_entry.sha256);
+            }
+            if !target.payload.sha256.trim().is_empty() {
+                push_unique_hash(&mut target.current_hashes, &target.payload.sha256);
+            }
+        }
+
         if !old_m.payload.sha256.is_empty()
             && !target
                 .current_hashes
@@ -1064,12 +1145,42 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
                     download_url: old_m.payload.download_url.clone(),
                     sha256: old_m.payload.sha256.clone(),
                     archive_sha256: old_m.payload.archive_sha256.clone(),
+                    size_bytes: old_m.payload.size_bytes,
                     mirrors: old_m.payload.mirrors.clone(),
                     game_version: old_m.artifact.game_version.clone(),
                     release_date: old_m.artifact.release_date.clone(),
                 },
             );
         }
+
+        // Also preserve active channel's binary pointer fields if caller pushed metadata-only for that channel
+        if is_metadata_only_push {
+            if let Some(old_active_ptr) = merged_channels.get(active_ch_key) {
+                if target.payload.sha256.trim().is_empty()
+                    && !old_active_ptr.sha256.trim().is_empty()
+                {
+                    target.payload.sha256 = old_active_ptr.sha256.clone();
+                    push_unique_hash(&mut target.current_hashes, &old_active_ptr.sha256);
+                }
+                if !is_valid_https_binary_url(&target.payload.download_url)
+                    && is_valid_https_binary_url(&old_active_ptr.download_url)
+                {
+                    target.payload.download_url = old_active_ptr.download_url.clone();
+                }
+                if target.payload.archive_sha256.is_none()
+                    && old_active_ptr.archive_sha256.is_some()
+                {
+                    target.payload.archive_sha256 = old_active_ptr.archive_sha256.clone();
+                }
+                if target.payload.size_bytes.is_none() && old_active_ptr.size_bytes.is_some() {
+                    target.payload.size_bytes = old_active_ptr.size_bytes;
+                }
+                if target.payload.mirrors.is_empty() && !old_active_ptr.mirrors.is_empty() {
+                    target.payload.mirrors = old_active_ptr.mirrors.clone();
+                }
+            }
+        }
+
         if let Some(ref existing_new) = target.channels {
             for (k, v) in existing_new {
                 merged_channels.insert(k.clone(), v.clone());
@@ -1080,14 +1191,15 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
 
     let active_ch = normalize_release_channel(&manifest.artifact.channel).to_string();
     manifest.artifact.channel = active_ch.clone();
-    let active_ptr = EdgeChannelPointer {
-        version: manifest.artifact.version.clone(),
-        download_url: manifest.payload.download_url.clone(),
-        sha256: manifest.payload.sha256.clone(),
-        archive_sha256: manifest.payload.archive_sha256.clone(),
-        mirrors: manifest.payload.mirrors.clone(),
-        game_version: manifest.artifact.game_version.clone(),
-        release_date: manifest.artifact.release_date.clone(),
+    let build_active_ptr = |m: &EdgeManifest| EdgeChannelPointer {
+        version: m.artifact.version.clone(),
+        download_url: m.payload.download_url.clone(),
+        sha256: m.payload.sha256.clone(),
+        archive_sha256: m.payload.archive_sha256.clone(),
+        size_bytes: m.payload.size_bytes,
+        mirrors: m.payload.mirrors.clone(),
+        game_version: m.artifact.game_version.clone(),
+        release_date: m.artifact.release_date.clone(),
     };
 
     if is_catalog {
@@ -1137,7 +1249,7 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
                             .name
                             .eq_ignore_ascii_case(&manifest.artifact.name))
                 {
-                    absorb_from_old(&old_m, manifest);
+                    absorb_from_old(&old_m, manifest, &active_ch);
                     prior_remote_manifest = Some(old_m);
                     matched_idx = Some(idx);
                     break;
@@ -1145,6 +1257,7 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
             }
         }
 
+        let active_ptr = build_active_ptr(manifest);
         let mut ch_map = manifest.channels.take().unwrap_or_default();
         ch_map.insert(active_ch.clone(), active_ptr);
         manifest.channels = Some(ch_map);
@@ -1170,10 +1283,11 @@ pub(super) fn absorb_existing_remote_lineage_and_prepare_payload(
         let mut prior_remote_manifest: Option<EdgeManifest> = None;
         if let Some(raw) = existing_json_str {
             if let Ok(old_m) = serde_json::from_str::<EdgeManifest>(raw) {
-                absorb_from_old(&old_m, manifest);
+                absorb_from_old(&old_m, manifest, &active_ch);
                 prior_remote_manifest = Some(old_m);
             }
         }
+        let active_ptr = build_active_ptr(manifest);
         let mut ch_map = manifest.channels.take().unwrap_or_default();
         ch_map.insert(active_ch, active_ptr);
         manifest.channels = Some(ch_map);
@@ -2012,13 +2126,95 @@ pub async fn push_static_edge_manifest(
     mut manifest: EdgeManifest,
     custom_url: String,
     push_config: EdgePushConfig,
+    vault_path: Option<String>,
 ) -> Result<EdgePushResult, String> {
-    let effective_url = if !custom_url.trim().is_empty() {
+    let mut effective_url = if !custom_url.trim().is_empty() {
         custom_url.trim().to_string()
     } else {
         manifest.manifest_url.clone().unwrap_or_default()
     };
-    execute_edge_manifest_push(&mut manifest, &push_config, &effective_url).await
+    let push_res = execute_edge_manifest_push(&mut manifest, &push_config, &effective_url).await?;
+    if !push_res.resolved_manifest_url.trim().is_empty() {
+        effective_url = push_res.resolved_manifest_url.clone();
+        manifest.manifest_url = Some(effective_url.clone());
+    }
+
+    // Also push metadata-only updates to any configured secondary failover mirrors
+    for mirror_cfg in &push_config.mirror_targets {
+        let mp = mirror_cfg.provider.trim().to_lowercase();
+        if mp.is_empty() || mp == "manual" || mp == "none" {
+            continue;
+        }
+        let mut mirror_manifest = manifest.clone();
+        let _ = execute_edge_manifest_push(&mut mirror_manifest, mirror_cfg, "").await;
+    }
+
+    // Sync local SQLite `edge_manifests` when `vault_path` is provided so local Vault resyncs immediately
+    if let Some(vp) = vault_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        let m_for_db = manifest.clone();
+        let url_for_db = effective_url.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let Ok(conn_arc) = open_db_conn(&vp) else {
+                return;
+            };
+            let Ok(conn) = conn_arc.lock() else {
+                return;
+            };
+            let now = now_epoch_secs();
+            let target_hash = m_for_db.payload.sha256.clone();
+            let mut archive_hashes: Vec<String> = Vec::new();
+            for ch in &m_for_db.current_hashes {
+                if !ch.eq_ignore_ascii_case(&target_hash) {
+                    push_unique_hash(&mut archive_hashes, ch);
+                }
+            }
+            for ph in &m_for_db.previous_hashes {
+                if !ph.eq_ignore_ascii_case(&target_hash) {
+                    push_unique_hash(&mut archive_hashes, ph);
+                }
+            }
+            let archive_hashes_str =
+                serde_json::to_string(&archive_hashes).unwrap_or_else(|_| "[]".to_string());
+            let manifest_str = serde_json::to_string_pretty(&m_for_db).unwrap_or_default();
+            let signer_pubkey = m_for_db
+                .signature
+                .as_ref()
+                .map(|s| s.public_key_b64.clone())
+                .unwrap_or_default();
+            let _ = conn.execute(
+                "INSERT INTO edge_manifests (
+                    artifact_id, mason_id, manifest_url, target_hash, archive_hashes, game_id,
+                    last_fetched_hash, last_fetched_metadata, created_at, creator_pubkey, subscribed_channel
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(artifact_id) DO UPDATE SET
+                    mason_id = excluded.mason_id,
+                    manifest_url = CASE WHEN excluded.manifest_url != '' THEN excluded.manifest_url ELSE edge_manifests.manifest_url END,
+                    target_hash = CASE WHEN excluded.target_hash != '' THEN excluded.target_hash ELSE edge_manifests.target_hash END,
+                    archive_hashes = excluded.archive_hashes,
+                    game_id = excluded.game_id,
+                    last_fetched_hash = CASE WHEN excluded.last_fetched_hash != '' THEN excluded.last_fetched_hash ELSE edge_manifests.last_fetched_hash END,
+                    last_fetched_metadata = excluded.last_fetched_metadata,
+                    creator_pubkey = CASE WHEN excluded.creator_pubkey != '' THEN excluded.creator_pubkey ELSE edge_manifests.creator_pubkey END",
+                rusqlite::params![
+                    m_for_db.artifact.id,
+                    m_for_db.artifact.author,
+                    url_for_db,
+                    target_hash,
+                    archive_hashes_str,
+                    m_for_db.artifact.game_id,
+                    target_hash,
+                    manifest_str,
+                    now,
+                    signer_pubkey,
+                    m_for_db.artifact.channel
+                ],
+            );
+        })
+        .await;
+    }
+
+    Ok(push_res)
 }
 
 fn edge_push_vault_path() -> Result<PathBuf, String> {

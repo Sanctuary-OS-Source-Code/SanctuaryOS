@@ -34,9 +34,9 @@ export function buildForkingGuideSchema(
                 {
                   id: "fork_spoke_s1",
                   icon: t("icon_database", "database"),
-                  title: g("Step 1: Initialize Your Supabase Spoke (schema.sql) & Mint Token"),
+                  title: g("Step 1: Initialize Your Supabase Spoke (schema.sql v16) & Mint Token"),
                   desc: g(
-                    "Create a free Supabase project, open the SQL Editor, run schema.sql (61 tables, RLS, and gateway auth) plus migrations/spoke/0003 if upgrading, then run SELECT public.mint_spoke_gateway_token(); to mint your one-time spk_gw_... token."
+                    "Create a free Supabase project, open the SQL Editor, run schema.sql (v16, 64 tables across 61 public + 3 sanctuary_internal, 223 RLS policies, column-level grant lockdown, and gateway auth; or incremental migrations/spoke/ 0001–0016), then run SELECT public.mint_spoke_gateway_token(); to mint your one-time spk_gw_... token."
                   ),
                 },
                 {
@@ -126,7 +126,7 @@ export function buildForkingGuideSchema(
                   icon: t("icon_verified", "verified"),
                   title: g("2. Founding Wayfinder & Cryptographic Spoke Profile Relinking"),
                   desc: g(
-                    "In federated mode, auth.users lives on the Hub while Spokes store public.profiles and zero-PII SHA-256 relink commitments. When transitioning a severed Spoke to a Standalone Fork, on_auth_user_created_spoke promotes the first local auth.users signup to Wayfinder, and {Citizens} or {Masons} verify their Spoke Relink Token (SRK1.<uuid>.<secret>) at sign-up or in {Settings} -> System ID to cryptographically reclaim their legacy Spoke profile, {Mason} studio, and {Blueprints} without username hijacking."
+                    "In federated mode, auth.users lives on the Hub while Spokes store Pairwise Per-Spoke Blinded UUIDs (UUIDv8) in public.profiles and zero-PII SHA-256 relink commitments. On a brand-new greenfield standalone database (zero Wayfinders and zero prior federation tokens), on_auth_user_created_spoke promotes the first signup to Wayfinder; on a severed Spoke, returning Wayfinders, {Masons}, and {Citizens} verify their Spoke Relink Token (SRK1.<spoke_uuid>.<secret>)—or self-recover orphaned {Mason} studios via their attested Ed25519 Mod Lineage Key or Static Edge Manifest proof—without username hijacking."
                   ),
                 },
                 {
@@ -319,24 +319,24 @@ export function buildForkingGuideSchema(
             {
               id: "fork_sql_spoke",
               icon: t("icon_storage", "storage"),
-              overline: g("Spoke & Standalone DB • 61 Tables"),
+              overline: g("Spoke & Standalone DB • 64 Tables (v16)"),
               badge: "schema.sql",
-              title: g("schema.sql (61 Tables)"),
-              footerMeta: "Community Spoke & Standalone Fork SQL",
+              title: g("schema.sql (v16 • 64 Tables)"),
+              footerMeta: "Community Spoke & Standalone Fork SQL (migrations 0001–0016)",
               desc: g(
-                "Idempotent copy-paste community registry schema (mods, taxonomy, playsets, tickets, heuristics, dmca_compliance_notices, counter_shards, schema_migrations, pending-flag triggers, RLS policies, and Founding Wayfinder trigger), upgradable via migrations/spoke/."
+                "Idempotent copy-paste community registry schema (61 public + 3 sanctuary_internal tables, 223 RLS policies, Pairwise Blinded UUIDv8 migration RPC, column-level profile/social-graph grant lockdown, check_hardware_ban RPC, mason_signing_keys, validate_spoke_application_readiness, and 15m statutory/Zero-PII watchdog), upgradable via migrations/spoke/ (0001–0016)."
               ),
               subCards: [],
             },
             {
               id: "fork_sql_hub",
               icon: t("icon_dns", "dns"),
-              overline: g("Core Hub Federation DB • 28 Tables"),
+              overline: g("Core Hub Federation DB • 32 Tables (v9)"),
               badge: "schema_os.sql",
-              title: g("schema_os.sql (28 Tables)"),
-              footerMeta: "Central Multi-Game Federation SQL",
+              title: g("schema_os.sql (v9 • 32 Tables)"),
+              footerMeta: "Central Multi-Game Federation SQL (migrations 0001–0009)",
               desc: g(
-                "Central multi-game federation schema (global SSO profiles, FIDO2 passkeys, sanctuary_games directory, master schemas, encrypted_keyrings, dmca_compliance_notices audit ledger, global lexicons/themes, and core heuristics), upgradable via migrations/hub/."
+                "Central multi-game federation schema (29 public + 3 sanctuary_internal tables: zk-* blinded SSO profiles, FIDO2 passkeys, sanctuary_games directory, Split-Custody spoke_credentials, burn-on-redeem donation_blind_vouchers, dmca_compliance_notices & 1-yr report_act_preservations vaults, and internal_execute_zero_pii_retention_sweep), upgradable via migrations/hub/ (0001–0009)."
               ),
               subCards: [],
             },

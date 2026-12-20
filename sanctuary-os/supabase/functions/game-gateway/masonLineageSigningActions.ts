@@ -19,6 +19,7 @@ export async function verifyEd25519KeyAttestationSignature(params: {
   signatureB64: string
   masonId: string
   userId: string
+  acceptedUserIds?: string[]
 }): Promise<{ ok: boolean; keyFingerprint: string }> {
   const cleanPub = String(params.publicKeyB64 || '').trim()
   const cleanSig = String(params.signatureB64 || '').trim()
@@ -38,9 +39,6 @@ export async function verifyEd25519KeyAttestationSignature(params: {
     throw new Error('Invalid Ed25519 signature length (expected 64 bytes).')
   }
 
-  const message = `SANCTUARY-KEY-ATTEST-V1:${params.masonId.trim().toLowerCase()}:${params.userId.trim().toLowerCase()}:${cleanPub}`
-  const msgBytes = new TextEncoder().encode(message)
-
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
     pubBytes as BufferSource,
@@ -48,12 +46,30 @@ export async function verifyEd25519KeyAttestationSignature(params: {
     false,
     ['verify']
   )
-  const verified = await crypto.subtle.verify(
-    'Ed25519',
-    cryptoKey,
-    sigBytes as BufferSource,
-    msgBytes as BufferSource
+
+  const candidateUserIds = Array.from(
+    new Set(
+      [params.userId, ...(Array.isArray(params.acceptedUserIds) ? params.acceptedUserIds : [])]
+        .map((id) => String(id || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
   )
+
+  let verified = false
+  for (const candidateUid of candidateUserIds) {
+    const message = `SANCTUARY-KEY-ATTEST-V1:${params.masonId.trim().toLowerCase()}:${candidateUid}:${cleanPub}`
+    const msgBytes = new TextEncoder().encode(message)
+    const ok = await crypto.subtle.verify(
+      'Ed25519',
+      cryptoKey,
+      sigBytes as BufferSource,
+      msgBytes as BufferSource
+    )
+    if (ok) {
+      verified = true
+      break
+    }
+  }
   if (!verified) {
     throw new Error('Ed25519 proof-of-possession signature verification failed.')
   }
@@ -144,6 +160,7 @@ export async function handleEnrollMasonSigningKey(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   isCallerBanned: boolean
   hubCloudPublishingRevoked: boolean
   supabaseAdmin: any
@@ -153,6 +170,7 @@ export async function handleEnrollMasonSigningKey(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     isCallerBanned,
     hubCloudPublishingRevoked,
     supabaseAdmin,
@@ -182,6 +200,7 @@ export async function handleEnrollMasonSigningKey(ctx: {
     signatureB64: attestationSigB64,
     masonId: mason.id,
     userId: v_user_id,
+    acceptedUserIds: v_hub_user_id ? [v_hub_user_id] : [],
   })
 
   const { data: existing } = await gameDb
@@ -240,10 +259,10 @@ export async function handleEnrollMasonSigningKey(ctx: {
 
   await writeDualAuditLog({
     gameDb,
-    supabaseAdmin,
+    supabaseAdmin: undefined,
     gameId: game?.id || null,
     gameName: game?.name || null,
-    actorId: v_user_id,
+    spokeActorId: v_user_id,
     action: 'Enrolled FIDO2-Attested Ed25519 Signing Key',
     spokeTable: 'mason_signing_keys',
     targetId: String(inserted.id),
@@ -263,10 +282,11 @@ export async function handleRotateOrRevokeMasonSigningKey(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   isCallerBanned: boolean
   supabaseAdmin: any
 }) {
-  const { payload, game, gameDb, v_user_id, isCallerBanned, supabaseAdmin } = ctx
+  const { payload, game, gameDb, v_user_id, v_hub_user_id, isCallerBanned, supabaseAdmin } = ctx
   if (isCallerBanned) {
     throw new Error('Forbidden: Banned accounts cannot rotate signing keys.')
   }
@@ -305,6 +325,7 @@ export async function handleRotateOrRevokeMasonSigningKey(ctx: {
       signatureB64: newAttestationSigB64,
       masonId: mason.id,
       userId: v_user_id,
+      acceptedUserIds: v_hub_user_id ? [v_hub_user_id] : [],
     })
 
     const { data: insNew, error: insErr } = await gameDb
@@ -352,10 +373,10 @@ export async function handleRotateOrRevokeMasonSigningKey(ctx: {
 
   await writeDualAuditLog({
     gameDb,
-    supabaseAdmin,
+    supabaseAdmin: undefined,
     gameId: game?.id || null,
     gameName: game?.name || null,
-    actorId: v_user_id,
+    spokeActorId: v_user_id,
     action: newPubkeyB64
       ? 'Rotated FIDO2-Attested Ed25519 Signing Key'
       : 'Revoked Ed25519 Signing Key',

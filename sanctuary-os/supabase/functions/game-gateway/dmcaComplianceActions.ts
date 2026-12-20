@@ -10,6 +10,11 @@ import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { executeReportActLockdownAndPreservation } from './reportActActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import {
+  derivePairwiseSpokeUserId,
+  resolveHubUserIdFromSpokeProfile,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
+import {
   addUsBusinessDays,
   enforceHubAssetTakedown,
   enforceNonModSpokeUgcTakedown,
@@ -933,10 +938,22 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
   let autoFlaggedModIds: string[] = []
   let autoFlaggedBlueprintIds: number[] = []
   let autoFlaggedCollectionIds: string[] = []
+  const callerSpokeUserId =
+    effectiveTargetScope === 'spoke' && effectiveTargetSpokeId && user?.id
+      ? await derivePairwiseSpokeUserId(effectiveTargetSpokeId, String(user.id)).catch(() =>
+          String(user.id)
+        )
+      : null
+  let affectedHubUserId: string | null =
+    noticeType === 'dmca_counter'
+      ? user?.id || parentTakedownNotice?.affected_user_id || null
+      : null
   let linkedMason: LinkedMasonAccountInfo = {
     profile_id:
       noticeType === 'dmca_counter'
-        ? user?.id || parentTakedownNotice?.affected_user_id || null
+        ? (effectiveTargetScope === 'spoke'
+            ? callerSpokeUserId
+            : user?.id || parentTakedownNotice?.affected_user_id || null)
         : null,
     mason_id: null,
     mason_name: null,
@@ -965,10 +982,19 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         matchedMods,
         matchedBlueprints,
         matchedCollections,
-        noticeType === 'dmca_counter'
-          ? user?.id || parentTakedownNotice?.affected_user_id || null
-          : null
+        noticeType === 'dmca_counter' ? callerSpokeUserId : null
       )
+      if (linkedMason.profile_id && effectiveTargetSpokeId) {
+        const resolvedHubOwner = await resolveHubUserIdFromSpokeProfile({
+          supabaseAdmin,
+          spokeGameId: effectiveTargetSpokeId,
+          spokeProfileId: linkedMason.profile_id,
+          spokeUsername: linkedMason.username,
+        })
+        if (resolvedHubOwner) {
+          affectedHubUserId = resolvedHubOwner
+        }
+      }
 
       const allTitles = [
         ...matchedMods.map((m) => String(m?.name || '').trim()),
@@ -1065,7 +1091,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
             if (noticeType === 'take_it_down_ncii') {
               await preSpokeDb.from('notifications').insert({
                 user_id: linkedMason.profile_id,
-                actor_id: user?.id || null,
+                actor_id: callerSpokeUserId || null,
                 type: 'take_it_down_filed',
                 title: `TAKE IT DOWN Act Removal Notice (Tier 6) — #${noticeId.slice(0, 8)}`,
                 message: `A sworn federal TAKE IT DOWN Act (47 U.S.C. § 223a / Pub. L. 119-12) notice was filed referencing ${
@@ -1075,7 +1101,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
             } else {
               await preSpokeDb.from('notifications').insert({
                 user_id: linkedMason.profile_id,
-                actor_id: user?.id || null,
+                actor_id: callerSpokeUserId || null,
                 type: 'dmca_claim_filed',
                 title: `DMCA Claim Filed (Tier 5 Soft-Hide) — #${noticeId.slice(0, 8)}`,
                 message: `A sworn 17 U.S.C. § 512(c)(3) copyright notice was filed referencing ${
@@ -1103,7 +1129,10 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         removeStorageObjects: noticeType === 'take_it_down_ncii',
       })
       if (hubRes.affectedCount > 0) autoFlagged = true
-      if (hubRes.firstAuthorId) linkedMason.profile_id = hubRes.firstAuthorId
+      if (hubRes.firstAuthorId) {
+        linkedMason.profile_id = hubRes.firstAuthorId
+        affectedHubUserId = hubRes.firstAuthorId
+      }
     } catch {
       // Hub asset auto-flag best-effort
     }
@@ -1213,7 +1242,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
       // Zero-PII Column Hardening: full legal signature is stored inside `sealed_legal_contact`, never in plaintext
       electronic_signature: '[STATUTORY_SIGNATURE_SEALED]',
       submitter_user_id: user?.id || null,
-      affected_user_id: linkedMason.profile_id || null,
+      affected_user_id: affectedHubUserId,
       relay_status: relayStatus,
       sla_deadline_at: slaDeadlineAt,
       counter_window_ends_at: counterWindowEndsIso,
@@ -1328,7 +1357,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         resolvedSpoke.serviceKey
       )
       auditSpokeDb = spokeDb
-      let relayAuthorId: string | null = user?.id || null
+      let relayAuthorId: string | null = callerSpokeUserId || null
       if (relayAuthorId) {
         const { data: existingProf } = await spokeDb
           .from('profiles')
@@ -1411,10 +1440,10 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
             .in('role', ['wayfinder', 'oversight', 'admin'])
             .limit(10)
           for (const st of spokeStaff || []) {
-            if (!st?.id || String(st.id) === String(user?.id || '')) continue
+            if (!st?.id || String(st.id) === String(callerSpokeUserId || '')) continue
             await spokeDb.from('notifications').insert({
               user_id: st.id,
-              actor_id: user?.id || null,
+              actor_id: callerSpokeUserId || null,
               type: 'dmca_counter_filed',
               title: `DMCA Counter-Notice Filed — #${noticeId.slice(0, 8)}`,
               message: `Creator filed a sworn 17 U.S.C. § 512(g)(3) counter-notice${
@@ -1446,7 +1475,9 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
     supabaseAdmin,
     gameDb: auditSpokeDb,
     gameName: effectiveTargetScope === 'spoke' ? spokeName : 'Core OS',
-    actorId: user?.id || null,
+    hubActorId: user?.id || null,
+    spokeActorId: callerSpokeUserId || null,
+    primaryDomain: 'hub',
     action: filingAuditAction,
     hubTable: 'dmca_compliance_notices',
     spokeTable: 'dmca_compliance_notices',
@@ -1667,11 +1698,11 @@ export async function handleListSpokeDmcaNotices(ctx: {
       })
 
       try {
-        const { data: spokeStaff } = await spokeEntry.db
-          .from('profiles')
-          .select('id, is_banned')
-          .in('role', ['wayfinder', 'oversight', 'admin'])
-          .limit(20)
+        const { data: spokeStaff } = await selectSpokeProfilesViaGateway(spokeEntry.db, {
+          roles: ['wayfinder', 'oversight', 'admin'],
+          excludeBanned: true,
+          limit: 20,
+        })
         const staffNotifs = (spokeStaff || [])
           .filter((s: any) => s?.id && !s?.is_banned)
           .map((s: any) => ({
@@ -1910,7 +1941,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
 
       let linkedMasonInfo: LinkedMasonAccountInfo | null =
         row.metadata?.linked_mason && typeof row.metadata.linked_mason === 'object'
-          ? row.metadata.linked_mason
+          ? { ...row.metadata.linked_mason }
           : null
       if (!linkedMasonInfo || (!linkedMasonInfo.profile_id && !linkedMasonInfo.mason_id)) {
         for (const rt of resolvedTargets) {
@@ -1920,14 +1951,53 @@ export async function handleListSpokeDmcaNotices(ctx: {
           }
         }
       }
-      if (!linkedMasonInfo && row.affected_user_id && UUID_REGEX.test(String(row.affected_user_id))) {
+      const isSpokeScopedRow = Boolean(sid && UUID_REGEX.test(sid)) || String(row.target_scope || '').toLowerCase() === 'spoke'
+      if (
+        isSpokeScopedRow &&
+        linkedMasonInfo?.profile_id &&
+        row.affected_user_id &&
+        String(linkedMasonInfo.profile_id).trim().toLowerCase() === String(row.affected_user_id).trim().toLowerCase()
+      ) {
+        const derivedPid =
+          sid && UUID_REGEX.test(sid)
+            ? await derivePairwiseSpokeUserId(sid, String(row.affected_user_id)).catch(() => null)
+            : null
         linkedMasonInfo = {
-          profile_id: String(row.affected_user_id),
-          mason_id: null,
-          mason_name: null,
-          username: null,
-          is_verified: false,
+          ...linkedMasonInfo,
+          profile_id: derivedPid,
         }
+      }
+      if (!linkedMasonInfo && row.affected_user_id && UUID_REGEX.test(String(row.affected_user_id))) {
+        const derivedAffectedPid = isSpokeScopedRow
+          ? sid && UUID_REGEX.test(sid)
+            ? await derivePairwiseSpokeUserId(sid, String(row.affected_user_id)).catch(() => null)
+            : null
+          : isKeeper
+            ? String(row.affected_user_id)
+            : null
+        if (derivedAffectedPid) {
+          linkedMasonInfo = {
+            profile_id: derivedAffectedPid,
+            mason_id: null,
+            mason_name: null,
+            username: null,
+            is_verified: false,
+          }
+        }
+      }
+
+      let safeMetadata = row.metadata
+      if (!isKeeper && row.metadata && typeof row.metadata === 'object') {
+        const metaCopy: Record<string, any> = { ...row.metadata }
+        delete metaCopy.counter_notice_by_user_id
+        delete metaCopy.mason_notified_by
+        delete metaCopy.launched_live_by
+        if (linkedMasonInfo) {
+          metaCopy.linked_mason = linkedMasonInfo
+        } else if (metaCopy.linked_mason) {
+          delete metaCopy.linked_mason
+        }
+        safeMetadata = metaCopy
       }
 
       const hasSealedEnvelope = Boolean(
@@ -1945,6 +2015,10 @@ export async function handleListSpokeDmcaNotices(ctx: {
 
       return {
         ...row,
+        metadata: safeMetadata,
+        submitter_user_id: isKeeper ? row.submitter_user_id : null,
+        affected_user_id: isKeeper ? row.affected_user_id : null,
+        ticket_id: isKeeper ? row.ticket_id : null,
         sealed_legal_contact: undefined,
         claimant_name_masked: isKeeper ? row.claimant_name_masked : null,
         reply_email_masked: isKeeper ? row.reply_email_masked : null,
@@ -1978,12 +2052,24 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   game?: any;
   gameDb?: any;
   v_user_id: string;
+  v_hub_user_id?: string;
   hubRole: string;
   callerSpokeRole?: string;
   callerRoleScopes?: string[] | null;
   supabaseAdmin: any;
 }) {
-  const { payload, game, gameDb: explicitGameDb, v_user_id, hubRole, callerSpokeRole, callerRoleScopes, supabaseAdmin } = ctx
+  const {
+    payload,
+    game,
+    gameDb: explicitGameDb,
+    v_user_id,
+    v_hub_user_id,
+    hubRole,
+    callerSpokeRole,
+    callerRoleScopes,
+    supabaseAdmin,
+  } = ctx
+  const hubActorId = v_hub_user_id || v_user_id
   const noticeId = String(payload?.notice_id || '').trim()
   const subAction = String(payload?.triage_action || '').trim().toUpperCase()
   const resolutionNotes = String(payload?.resolution_notes || '').trim().slice(0, 1500)
@@ -2063,7 +2149,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       action: 'Audited Statutory Legal Contact Unseal',
       target_table: 'dmca_compliance_notices',
       target_name: `#${noticeId.slice(0, 8)}`,
-      actor_id: v_user_id,
+      actor_id: hubActorId,
       game_name: 'Core OS',
       reason: resolutionNotes,
     })
@@ -2103,7 +2189,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       intakeChannel: isKeeper ? 'keeper_detection' : 'spoke_oversight_escalation',
       workDescription: `${notice.work_description || ''}\n\nStaff Escalation Note: ${resolutionNotes}`.trim(),
       workUrl: notice.work_url || null,
-      escalatedByUserId: v_user_id,
+      escalatedByUserId: hubActorId,
       isStaffVerifiedEscalation: true,
       sourceNoticeId: noticeId,
     })
@@ -2135,6 +2221,16 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     explicitGameDb,
     game
   )
+  const spokeActorId = v_hub_user_id
+    ? v_user_id
+    : notice.target_spoke_id
+      ? await derivePairwiseSpokeUserId(String(notice.target_spoke_id), hubActorId).catch(() => null)
+      : null
+  const priorLinkedSpokeProfileId =
+    notice.metadata?.linked_mason?.profile_id &&
+    UUID_REGEX.test(String(notice.metadata.linked_mason.profile_id))
+      ? String(notice.metadata.linked_mason.profile_id)
+      : null
 
   let nextRelayStatus = notice.relay_status
   let nextAffectedUserId = notice.affected_user_id || null
@@ -2160,12 +2256,23 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       matchedMods,
       matchedBlueprints,
       matchedCollections,
-      notice.affected_user_id
+      priorLinkedSpokeProfileId
     )
     if (!linkedInfo.profile_id) {
       throw new Error('No linked creator user account is attached to the flagged content')
     }
-    nextAffectedUserId = linkedInfo.profile_id
+    const resolvedHubAffected =
+      (notice.target_spoke_id
+        ? await resolveHubUserIdFromSpokeProfile({
+            supabaseAdmin,
+            spokeGameId: String(notice.target_spoke_id),
+            spokeProfileId: linkedInfo.profile_id,
+            spokeUsername: linkedInfo.username,
+          })
+        : null) ||
+      notice.affected_user_id ||
+      null
+    nextAffectedUserId = resolvedHubAffected
     nextLinkedMason = linkedInfo
 
     const targetTitles = [
@@ -2179,7 +2286,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
 
     await gameDb.from('notifications').insert({
       user_id: linkedInfo.profile_id,
-      actor_id: v_user_id,
+      actor_id: spokeActorId,
       type: 'dmca_claim_forwarded',
       title: `DMCA Notice Forwarded — #${noticeId.slice(0, 8)}`,
       message: `Spoke Oversight forwarded DMCA Notice #${noticeId.slice(0, 8)}${
@@ -2193,13 +2300,13 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     await supabaseAdmin
       .from('dmca_compliance_notices')
       .update({
-        affected_user_id: linkedInfo.profile_id,
+        affected_user_id: resolvedHubAffected,
         updated_at: nowIso,
         metadata: {
           ...prevMeta,
           linked_mason: linkedInfo,
           mason_notified_at: nowIso,
-          mason_notified_by: v_user_id,
+          mason_notified_by: hubActorId,
           mason_notification_count: prevCount + 1,
           last_mason_note: resolutionNotes,
         },
@@ -2210,7 +2317,9 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       supabaseAdmin,
       gameDb,
       gameName: resolvedGame?.name || 'Partner Spoke',
-      actorId: v_user_id,
+      hubActorId,
+      spokeActorId,
+      primaryDomain: isKeeper ? 'hub' : 'spoke',
       action: 'DMCA Notice Forwarded to Linked Mason',
       hubTable: 'dmca_compliance_notices',
       spokeTable: 'dmca_compliance_notices',
@@ -2296,41 +2405,71 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         matchedMods,
         matchedBlueprints,
         matchedCollections,
-        notice.affected_user_id
+        priorLinkedSpokeProfileId
       )
-      nextAffectedUserId = linkedInfo.profile_id
+      const spokeAffectedId = linkedInfo.profile_id
+      const hubAffectedId =
+        (spokeAffectedId && notice.target_spoke_id
+          ? await resolveHubUserIdFromSpokeProfile({
+              supabaseAdmin,
+              spokeGameId: String(notice.target_spoke_id),
+              spokeProfileId: spokeAffectedId,
+              spokeUsername: linkedInfo.username,
+            })
+          : null) ||
+        notice.affected_user_id ||
+        null
+      nextAffectedUserId = hubAffectedId
       nextLinkedMason = linkedInfo
 
-      if (nextAffectedUserId) {
+      if (spokeAffectedId || hubAffectedId) {
         if (isTakeItDownAct) {
           // 47 U.S.C. § 223a NCII / Deepfake Violation: immediate publishing revocation (never conflated with § 512(i) 3-strike copyright counts)
           publishingRevokedNow = true
-          await supabaseAdmin
-            .from('profiles')
-            .update({
-              cloud_publishing_revoked: true,
-              cloud_publishing_revoked_reason:
-                'Validated Federal TAKE IT DOWN Act violation (47 U.S.C. § 223a)',
-            })
-            .eq('id', nextAffectedUserId)
-          await gameDb
-            .from('profiles')
-            .update({
-              cloud_publishing_revoked: true,
-            })
-            .eq('id', nextAffectedUserId)
-          await gameDb
-            .from('masons')
-            .update({ is_verified: false })
-            .eq('profile_id', nextAffectedUserId)
+          if (hubAffectedId) {
+            await supabaseAdmin
+              .from('profiles')
+              .update({
+                cloud_publishing_revoked: true,
+                cloud_publishing_revoked_reason:
+                  'Validated Federal TAKE IT DOWN Act violation (47 U.S.C. § 223a)',
+              })
+              .eq('id', hubAffectedId)
+          }
+          if (spokeAffectedId) {
+            await gameDb
+              .from('profiles')
+              .update({
+                cloud_publishing_revoked: true,
+              })
+              .eq('id', spokeAffectedId)
+            await gameDb
+              .from('masons')
+              .update({ is_verified: false })
+              .eq('profile_id', spokeAffectedId)
+          }
         } else {
-          const { data: hubProf } = await supabaseAdmin
-            .from('profiles')
-            .select('dmca_strike_count, dmca_strike_log')
-            .eq('id', nextAffectedUserId)
-            .maybeSingle()
+          const [{ data: hubProf }, spokeProfRes] = await Promise.all([
+            hubAffectedId
+              ? supabaseAdmin
+                  .from('profiles')
+                  .select('dmca_strike_count, dmca_strike_log')
+                  .eq('id', hubAffectedId)
+                  .maybeSingle()
+              : Promise.resolve({ data: null }),
+            spokeAffectedId && gameDb
+              ? selectSpokeProfilesViaGateway(gameDb, {
+                  ids: [spokeAffectedId],
+                  select: 'id, dmca_strike_count',
+                  limit: 1,
+                })
+              : Promise.resolve({ data: [] }),
+          ])
+          const spokeProf = Array.isArray(spokeProfRes?.data) ? spokeProfRes.data[0] || null : null
 
-          const currentStrikes = Number(hubProf?.dmca_strike_count || 0)
+          const currentStrikes = Number(
+            hubProf?.dmca_strike_count ?? spokeProf?.dmca_strike_count ?? 0
+          )
           const nextStrikes = currentStrikes + 1
           strikeCountUpdated = nextStrikes
           publishingRevokedNow = nextStrikes >= 3
@@ -2347,31 +2486,35 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           }
           const prevLog = Array.isArray(hubProf?.dmca_strike_log) ? hubProf.dmca_strike_log : []
 
-          await supabaseAdmin
-            .from('profiles')
-            .update({
-              dmca_strike_count: nextStrikes,
-              cloud_publishing_revoked: publishingRevokedNow,
-              cloud_publishing_revoked_reason: publishingRevokedNow
-                ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
-                : null,
-              dmca_strike_log: [...prevLog, strikeEntry],
-            })
-            .eq('id', nextAffectedUserId)
+          if (hubAffectedId) {
+            await supabaseAdmin
+              .from('profiles')
+              .update({
+                dmca_strike_count: nextStrikes,
+                cloud_publishing_revoked: publishingRevokedNow,
+                cloud_publishing_revoked_reason: publishingRevokedNow
+                  ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
+                  : null,
+                dmca_strike_log: [...prevLog, strikeEntry],
+              })
+              .eq('id', hubAffectedId)
+          }
 
-          await gameDb
-            .from('profiles')
-            .update({
-              dmca_strike_count: nextStrikes,
-              cloud_publishing_revoked: publishingRevokedNow,
-            })
-            .eq('id', nextAffectedUserId)
-
-          if (publishingRevokedNow) {
+          if (spokeAffectedId) {
             await gameDb
-              .from('masons')
-              .update({ is_verified: false })
-              .eq('profile_id', nextAffectedUserId)
+              .from('profiles')
+              .update({
+                dmca_strike_count: nextStrikes,
+                cloud_publishing_revoked: publishingRevokedNow,
+              })
+              .eq('id', spokeAffectedId)
+
+            if (publishingRevokedNow) {
+              await gameDb
+                .from('masons')
+                .update({ is_verified: false })
+                .eq('profile_id', spokeAffectedId)
+            }
           }
         }
 
@@ -2393,11 +2536,12 @@ export async function handleExecuteDmcaTriageAction(ctx: {
           decryptedClaimant?.email ? `Email: ${decryptedClaimant.email}` : null,
         ].filter(Boolean)
 
-        try {
-          if (isTakeItDownAct) {
-            await gameDb.from('notifications').insert({
-              user_id: nextAffectedUserId,
-              actor_id: v_user_id,
+        if (spokeAffectedId) {
+          try {
+            if (isTakeItDownAct) {
+              await gameDb.from('notifications').insert({
+                user_id: spokeAffectedId,
+                actor_id: spokeActorId,
               type: 'take_it_down_validated',
               title: 'TAKE IT DOWN Act Removal & Cloud Publishing Revoked',
               message: `Material referenced under federal TAKE IT DOWN Act Notice #${noticeId.slice(
@@ -2407,8 +2551,8 @@ export async function handleExecuteDmcaTriageAction(ctx: {
             })
           } else {
             await gameDb.from('notifications').insert({
-              user_id: nextAffectedUserId,
-              actor_id: v_user_id,
+              user_id: spokeAffectedId,
+              actor_id: spokeActorId,
               type: 'dmca_takedown_notice',
               title: publishingRevokedNow
                 ? 'DMCA Takedown & Cloud Publishing Revoked (§ 512(i))'
@@ -2427,8 +2571,9 @@ export async function handleExecuteDmcaTriageAction(ctx: {
               }`,
             })
           }
-        } catch {
-          // Notification table best-effort
+          } catch {
+            // Notification table best-effort
+          }
         }
       }
     } else if (!isSpokeNotice) {
@@ -2539,15 +2684,26 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         matchedMods,
         matchedBlueprints,
         matchedCollections,
-        notice.affected_user_id
+        priorLinkedSpokeProfileId
       )
-      nextAffectedUserId = linkedInfo.profile_id
+      const resolvedHubRejected =
+        (linkedInfo.profile_id && notice.target_spoke_id
+          ? await resolveHubUserIdFromSpokeProfile({
+              supabaseAdmin,
+              spokeGameId: String(notice.target_spoke_id),
+              spokeProfileId: linkedInfo.profile_id,
+              spokeUsername: linkedInfo.username,
+            })
+          : null) ||
+        notice.affected_user_id ||
+        null
+      nextAffectedUserId = resolvedHubRejected
       nextLinkedMason = linkedInfo
       if (linkedInfo.profile_id) {
         try {
           await gameDb.from('notifications').insert({
             user_id: linkedInfo.profile_id,
-            actor_id: v_user_id,
+            actor_id: spokeActorId,
             type: 'dmca_claim_restored',
             title: `DMCA Claim Rejected — Listing Restored (#${noticeId.slice(0, 8)})`,
             message: `Spoke Oversight rejected DMCA Notice #${noticeId.slice(0, 8)} and cleared the temporary public Nexus hold on your content.\n\nStaff Note: ${resolutionNotes}`,
@@ -2624,58 +2780,87 @@ export async function handleExecuteDmcaTriageAction(ctx: {
         matchedMods,
         matchedBlueprints,
         matchedCollections,
-        notice.affected_user_id
+        priorLinkedSpokeProfileId
       )
-      const affectedUid = linkedInfo.profile_id
-      nextAffectedUserId = affectedUid
+      const spokeAffectedUid = linkedInfo.profile_id
+      const hubAffectedUid =
+        (spokeAffectedUid && notice.target_spoke_id
+          ? await resolveHubUserIdFromSpokeProfile({
+              supabaseAdmin,
+              spokeGameId: String(notice.target_spoke_id),
+              spokeProfileId: spokeAffectedUid,
+              spokeUsername: linkedInfo.username,
+            })
+          : null) ||
+        notice.affected_user_id ||
+        null
+      nextAffectedUserId = hubAffectedUid
       nextLinkedMason = linkedInfo
-      if (affectedUid) {
-        const { data: hubProf } = await supabaseAdmin
-          .from('profiles')
-          .select('dmca_strike_count')
-          .eq('id', affectedUid)
-          .maybeSingle()
-        const currentStrikes = Number(hubProf?.dmca_strike_count || 0)
+      if (spokeAffectedUid || hubAffectedUid) {
+        const [{ data: hubProf }, spokeProfRes] = await Promise.all([
+          hubAffectedUid
+            ? supabaseAdmin
+                .from('profiles')
+                .select('dmca_strike_count')
+                .eq('id', hubAffectedUid)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          spokeAffectedUid && gameDb
+            ? selectSpokeProfilesViaGateway(gameDb, {
+                ids: [spokeAffectedUid],
+                select: 'id, dmca_strike_count',
+                limit: 1,
+              })
+            : Promise.resolve({ data: [] }),
+        ])
+        const spokeProf = Array.isArray(spokeProfRes?.data) ? spokeProfRes.data[0] || null : null
+        const currentStrikes = Number(
+          hubProf?.dmca_strike_count ?? spokeProf?.dmca_strike_count ?? 0
+        )
         const nextStrikes = Math.max(0, currentStrikes - 1)
         const stillRevoked = nextStrikes >= 3
         strikeCountUpdated = nextStrikes
 
-        await supabaseAdmin
-          .from('profiles')
-          .update({
-            dmca_strike_count: nextStrikes,
-            cloud_publishing_revoked: stillRevoked,
-            cloud_publishing_revoked_reason: stillRevoked
-              ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
-              : null,
-          })
-          .eq('id', affectedUid)
-
-        await gameDb
-          .from('profiles')
-          .update({
-            dmca_strike_count: nextStrikes,
-            cloud_publishing_revoked: stillRevoked,
-          })
-          .eq('id', affectedUid)
-
-        if (!stillRevoked && notice.metadata?.linked_mason?.was_verified_before_revocation) {
-          await gameDb
-            .from('masons')
-            .update({ is_verified: true })
-            .eq('profile_id', affectedUid)
+        if (hubAffectedUid) {
+          await supabaseAdmin
+            .from('profiles')
+            .update({
+              dmca_strike_count: nextStrikes,
+              cloud_publishing_revoked: stillRevoked,
+              cloud_publishing_revoked_reason: stillRevoked
+                ? '3 uncontested DMCA takedown strikes (17 U.S.C. § 512(i))'
+                : null,
+            })
+            .eq('id', hubAffectedUid)
         }
 
-        try {
-          await gameDb.from('notifications').insert({
-            user_id: affectedUid,
-            actor_id: v_user_id,
-            type: 'dmca_claim_restored',
-            title: `Material Restored to Public Nexus (#${noticeId.slice(0, 8)})`,
-            message: `Your content referenced under DMCA Notice #${noticeId.slice(0, 8)} has been restored to public visibility (Tier 0).\n\nStaff Note: ${resolutionNotes}`,
-          })
-        } catch {
-          // Notification best-effort
+        if (spokeAffectedUid) {
+          await gameDb
+            .from('profiles')
+            .update({
+              dmca_strike_count: nextStrikes,
+              cloud_publishing_revoked: stillRevoked,
+            })
+            .eq('id', spokeAffectedUid)
+
+          if (!stillRevoked && notice.metadata?.linked_mason?.was_verified_before_revocation) {
+            await gameDb
+              .from('masons')
+              .update({ is_verified: true })
+              .eq('profile_id', spokeAffectedUid)
+          }
+
+          try {
+            await gameDb.from('notifications').insert({
+              user_id: spokeAffectedUid,
+              actor_id: spokeActorId,
+              type: 'dmca_claim_restored',
+              title: `Material Restored to Public Nexus (#${noticeId.slice(0, 8)})`,
+              message: `Your content referenced under DMCA Notice #${noticeId.slice(0, 8)} has been restored to public visibility (Tier 0).\n\nStaff Note: ${resolutionNotes}`,
+            })
+          } catch {
+            // Notification best-effort
+          }
         }
       }
       await enforceNonModSpokeUgcTakedown({
@@ -2768,7 +2953,9 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     supabaseAdmin,
     gameDb,
     gameName: resolvedGame?.name || (notice.target_scope === 'hub' ? 'Core OS' : 'Keepers Core'),
-    actorId: v_user_id,
+    hubActorId,
+    spokeActorId,
+    primaryDomain: isKeeper ? 'hub' : 'spoke',
     action: `DMCA & Legal Resolution: ${subAction}`,
     hubTable: 'dmca_compliance_notices',
     spokeTable: 'dmca_compliance_notices',
@@ -3013,9 +3200,11 @@ export async function handleListMasonDmcaNotices(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   supabaseAdmin: any
 }) {
-  const { game, gameDb, v_user_id, supabaseAdmin } = ctx
+  const { game, gameDb, v_user_id, v_hub_user_id, supabaseAdmin } = ctx
+  const hubUserId = v_hub_user_id || v_user_id
   if (!v_user_id || !UUID_REGEX.test(v_user_id)) {
     throw new Error('Authentication required to inspect creator DMCA notices')
   }
@@ -3124,18 +3313,20 @@ export async function handleListMasonDmcaNotices(ctx: {
       .filter(Boolean)
 
     const isAffectedCaller =
+      String(row.affected_user_id || '') === hubUserId ||
       String(row.affected_user_id || '') === v_user_id ||
       String(row.metadata?.linked_mason?.profile_id || '') === v_user_id ||
+      String(row.metadata?.linked_mason?.profile_id || '') === hubUserId ||
       matchedTargets.length > 0
 
     if (!isAffectedCaller) continue
 
     // Backfill affected_user_id on older notices once linked ownership is confirmed
-    if (!row.affected_user_id) {
+    if (!row.affected_user_id && v_hub_user_id) {
       try {
         await supabaseAdmin
           .from('dmca_compliance_notices')
-          .update({ affected_user_id: v_user_id })
+          .update({ affected_user_id: v_hub_user_id })
           .eq('id', row.id)
       } catch {
         // Best-effort backfill
@@ -3208,12 +3399,23 @@ export async function handleInspectSpokeDmcaTarget(ctx: {
 
   let canInspectRestricted = false
   let callerUserId: string | null = user?.id && UUID_REGEX.test(String(user.id)) ? String(user.id) : null
+  const callerSpokeUserId: string | null = callerUserId
+    ? await derivePairwiseSpokeUserId(targetSpokeId, callerUserId).catch(() => null)
+    : null
   let isKeeper = false
   if (callerUserId) {
-    const [{ data: hubProf }, { data: spokeProf }] = await Promise.all([
+    const [{ data: hubProf }, spokeProfsRes] = await Promise.all([
       supabaseAdmin.from('profiles').select('role, is_banned').eq('id', callerUserId).maybeSingle(),
-      spokeDb.from('profiles').select('role, is_banned').eq('id', callerUserId).maybeSingle(),
+      callerSpokeUserId
+        ? selectSpokeProfilesViaGateway(spokeDb, {
+            ids: [callerSpokeUserId],
+            select: 'id, role, is_banned',
+            limit: 1,
+          })
+        : Promise.resolve({ data: [] }),
     ])
+    const spokeProfs = spokeProfsRes?.data
+    const spokeProf = Array.isArray(spokeProfs) && spokeProfs.length > 0 ? spokeProfs[0] : null
     const hubRole = String(hubProf?.role || '').toLowerCase()
     const spokeRole = String(spokeProf?.role || '').toLowerCase()
     isKeeper = !hubProf?.is_banned && hubRole === 'keeper'
@@ -3279,7 +3481,9 @@ export async function handleInspectSpokeDmcaTarget(ctx: {
   const masonObj = Array.isArray(modRow.masons) ? modRow.masons[0] : modRow.masons
   const isLinkedOwner =
     Boolean(callerUserId) &&
-    (String(masonObj?.profile_id || '') === callerUserId ||
+    (String(masonObj?.profile_id || '') === callerSpokeUserId ||
+      String(masonObj?.profile_id || '') === callerUserId ||
+      String(modRow.mason_id || '') === callerSpokeUserId ||
       String(modRow.mason_id || '') === callerUserId)
 
   // 18 U.S.C. § 2258A Strict Zero Tip-Off: return generic null (indistinguishable from non-existent) instead of an explicit Federal Hold error

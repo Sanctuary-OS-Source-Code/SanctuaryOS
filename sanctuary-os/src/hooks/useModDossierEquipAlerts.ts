@@ -14,6 +14,14 @@ import {
   collectAllCandidateUuids,
   normTitleForMatch,
 } from "../mod-dossier/dossierHelpersAndFetch";
+import {
+  areCoupledTwins,
+  computeAutoEquipPeersForTarget,
+  computeYeetCascadeForTarget,
+  getModIsUnstable,
+  toAffectedModItem,
+  type AtomicAffectedModItem,
+} from "../utils/atomicEquipLogic";
 
 export function useModDossierEquipAlerts({
   onToggleInActiveSet,
@@ -37,50 +45,28 @@ export function useModDossierEquipAlerts({
 }: any) {
   const getBatchCasualties = (
     targetNames: string[],
-    rootLabel?: string
-  ): string[] => {
-    if (!targetNames || targetNames.length === 0) return [];
-    const extRegex = getExtensionRegex(activeGameSchema);
-    const getBaseNoScript = (raw: string) =>
-      String(raw || "")
-        .split(/[\\/]/)
-        .pop()
-        ?.replace(extRegex, "")
-        .toUpperCase()
-        .replace(/_SCRIPT(S)?$/i, "") || "";
+    _rootLabel?: string
+  ): AtomicAffectedModItem[] => {
+    if (!targetNames || targetNames.length === 0 || anarchyRules?.intercept === false) {
+      return [];
+    }
     const normLookup = (s: string) =>
       stripPriorityTierPrefix(String(s || ""), activeGameSchema)
         .replace(/\\/g, "/")
         .toLowerCase();
 
-    // Build fast O(1) lookup structures over vaultIndex.physicalMods once per batch
-    const byBaseNoScript = new Map<string, any[]>();
     const byNormRel = new Map<string, any>();
     const byNormBase = new Map<string, any>();
-    const equippedWithReqs: any[] = [];
+    const equippedPhysicalMods: any[] = [];
 
     for (const pm of vaultIndex.physicalMods) {
       if (!pm?.name) continue;
-      const bns = getBaseNoScript(pm.name);
-      if (bns) {
-        let arr = byBaseNoScript.get(bns);
-        if (!arr) {
-          arr = [];
-          byBaseNoScript.set(bns, arr);
-        }
-        arr.push(pm);
-      }
       const nr = normLookup(pm.name);
       if (nr && !byNormRel.has(nr)) byNormRel.set(nr, pm);
       const nb = nr.split("/").pop() || "";
       if (nb && !byNormBase.has(nb)) byNormBase.set(nb, pm);
-
       if (isModNameEquipped(pm.name)) {
-        const hasReqs =
-          (Array.isArray(pm.requirements) && pm.requirements.length > 0) ||
-          (Array.isArray(pm.requires) && pm.requires.length > 0) ||
-          (Array.isArray(pm.twins) && pm.twins.length > 0);
-        if (hasReqs) equippedWithReqs.push(pm);
+        equippedPhysicalMods.push(pm);
       }
     }
 
@@ -98,179 +84,79 @@ export function useModDossierEquipAlerts({
       );
     };
 
-    const initialTargets: any[] = [];
-    const initialNameSet = new Set<string>(targetNames);
+    const resolvedInitials: any[] = [];
+    const seenInitialNames = new Set<string>();
     for (const tn of targetNames) {
       const found = resolveTargetMod(tn);
       if (found) {
-        if (found.isVirtual && Array.isArray(found.flavors) && found.flavors.length > 0) {
+        if (found.isVirtual && Array.isArray(found.flavors)) {
           for (const fl of found.flavors) {
-            if (fl?.name) {
-              initialTargets.push(fl);
-              initialNameSet.add(fl.name);
+            if (fl?.name && !seenInitialNames.has(fl.name)) {
+              seenInitialNames.add(fl.name);
+              resolvedInitials.push(fl);
             }
           }
-        } else {
-          initialTargets.push(found);
-          if (found.name) initialNameSet.add(found.name);
+        } else if (found.name && !seenInitialNames.has(found.name)) {
+          seenInitialNames.add(found.name);
+          resolvedInitials.push(found);
         }
       }
     }
-    if (initialTargets.length === 0) return [];
-
-    const toDelete = new Set<string>();
-    const deletedModMap = new Map<string, any>();
-    const deletedUuids = new Set<string>();
-    const deletedDbIds = new Set<string>();
-    const deletedHashes = new Set<string>();
-    const deletedDispUpperList: string[] = [];
-
-    const registerDeletedMod = (mObj: any) => {
-      if (!mObj?.name || toDelete.has(mObj.name)) return;
-      toDelete.add(mObj.name);
-      deletedModMap.set(mObj.name, mObj);
-      collectAllCandidateUuids(mObj).forEach((u) => deletedUuids.add(u));
-      if (mObj.dbId) deletedDbIds.add(String(mObj.dbId));
-      if (mObj.hash) deletedHashes.add(String(mObj.hash).toLowerCase());
-      const dispUpper = String(mObj.displayName || mObj.name || "").toUpperCase();
-      if (dispUpper) {
-        deletedDispUpperList.push(dispUpper);
-        const spaced = dispUpper.replace(/_/g, " ");
-        if (spaced !== dispUpper) deletedDispUpperList.push(spaced);
-      }
-    };
+    if (resolvedInitials.length === 0) return [];
 
     const localSets = Array.isArray(storePlaySets) ? storePlaySets : [];
+    const cascadeMap = new Map<string, AtomicAffectedModItem>();
 
-    for (const mItem of initialTargets) {
-      if (!mItem?.name) continue;
-      registerDeletedMod(mItem);
-
-      const mItemBase = getBaseNoScript(mItem.name);
-      if (mItemBase) {
-        const sameBase = byBaseNoScript.get(mItemBase);
-        if (sameBase) {
-          for (const cand of sameBase) {
-            if (cand?.name && cand.name !== mItem.name && isModNameEquipped(cand.name)) {
-              registerDeletedMod(cand);
-            }
-          }
-        }
+    // When unequipping a multi-file batch / folder / suite, treat it as a virtual folder target
+    // so EVERY equipped file in the batch + any coupled twins/dependents are shown for consent!
+    if (resolvedInitials.length > 1) {
+      const syntheticVirtualTarget = {
+        isVirtual: true,
+        flavors: resolvedInitials,
+      };
+      const batchItems = computeYeetCascadeForTarget({
+        targetMod: syntheticVirtualTarget,
+        equippedPhysicalMods,
+        activeGameSchema,
+        playSets: localSets,
+        familyRulesEnabled: anarchyRules?.family !== false,
+        dependenciesRulesEnabled: anarchyRules?.dependencies !== false,
+      });
+      for (const it of batchItems) {
+        cascadeMap.set(it.rawName, it);
       }
-
-      // Only expand family/archetype siblings when checking a single item/module,
-      // or if not already covered by the batch target list
-      if (targetNames.length <= 4) {
-        const familyAnchor = mItem.familyId || mItem.dbId;
-        const isMaster = mItem.dbId && String(mItem.dbId) === String(familyAnchor);
-        const isArchMember = localSets.some(
-          (s: any) =>
-            s?.archetypes?.core === mItem.hash ||
-            s?.archetypes?.twins?.includes(mItem.hash)
-        );
-        if (
-          mItem.isVirtual ||
-          isMaster ||
-          isArchMember ||
-          mItem.relationshipType === "twin" ||
-          mItem.relationshipType === "core" ||
-          mItem.relationshipType === "beta"
-        ) {
-          const anchorUuid = extractCleanUuid(familyAnchor, mItem.dbId).toLowerCase();
-          const famCands = anchorUuid ? vaultIndex.byUuid.get(anchorUuid) || [] : [];
-          for (const fm of famCands) {
-            if (fm?.name && !fm.isVirtual && isModNameEquipped(fm.name)) {
-              registerDeletedMod(fm);
-            }
-          }
-        }
-      }
+      return Array.from(cascadeMap.values());
     }
 
-    let keepChecking = true;
-    while (keepChecking) {
-      keepChecking = false;
-      for (const m of equippedWithReqs) {
-        if (!m?.name || toDelete.has(m.name)) continue;
-        const allModReqs = [
-          ...(Array.isArray(m.requirements) ? m.requirements : []),
-          ...(Array.isArray(m.requires) ? m.requires : []),
-          ...(Array.isArray(m.twins) ? m.twins : []),
-        ];
-        const isDependent = allModReqs.some((r: any) => {
-          if (!r) return false;
-          const rawReqId =
-            typeof r === "string" ? r : r.id || r.dbId || r.hash || "";
-          const cleanReqUuid = extractCleanUuid(rawReqId).toLowerCase();
-          if (cleanReqUuid && deletedUuids.has(cleanReqUuid)) return true;
-          if (rawReqId) {
-            if (deletedDbIds.has(String(rawReqId))) return true;
-            if (deletedHashes.has(String(rawReqId).toLowerCase())) return true;
-          }
-          const reqName =
-            typeof r === "string"
-              ? r.split("@").pop() || r
-              : r.name || r.displayName || r.id || "";
-          const isReqNumeric = !isNaN(Number(reqName));
-          if (!isReqNumeric) {
-            const reqBaseName = String(reqName)
-              .split(/[\\/]/)
-              .pop()
-              ?.replace(extRegex, "")
-              .toUpperCase()
-              .replace(/_SCRIPT(S)?$/i, "");
-            if (reqBaseName && reqBaseName.length > 2) {
-              const reqSpaced = reqBaseName.replace(/_/g, " ");
-              if (
-                deletedDispUpperList.some(
-                  (d) => d.includes(reqBaseName) || d.includes(reqSpaced)
-                )
-              ) {
-                return true;
-              }
-            }
-          }
-          return false;
-        });
-
-        if (isDependent) {
-          registerDeletedMod(m);
-          keepChecking = true;
-        }
-      }
-    }
-
-    initialNameSet.forEach((n) => toDelete.delete(n));
-    if (toDelete.size === 0) return [];
-
-    const firstTarget = initialTargets[0];
-    const cleanTarget =
-      rootLabel ||
-      (
-        firstTarget?.displayName ||
-        (firstTarget?.name || targetNames[0] || "").split(/[\\/]/).pop() ||
-        ""
-      )
-        .replace(/_/g, " ")
-        .replace(/\.[^/.]+$/, "");
-
-    const cleanDeps = Array.from(toDelete).map((delName) => {
-      const d =
-        deletedModMap.get(delName) ||
-        vaultIndex.physicalByName.get(delName)?.[0];
-      if (!d)
-        return (delName.split(/[\\/]/).pop() || delName)
-          .replace(/_/g, " ")
-          .replace(/\.[^/.]+$/, "");
-      return (d.displayName || (d.name || "").split(/[\\/]/).pop() || "")
-        .replace(/_/g, " ")
-        .replace(/\.[^/.]+$/, "");
+    // Single physical file unequip: include self + all coupled twins, orphaned addons, & dependents if >=1 peer is affected
+    const singleTarget = resolvedInitials[0];
+    const peerItems = computeYeetCascadeForTarget({
+      targetMod: singleTarget,
+      equippedPhysicalMods,
+      activeGameSchema,
+      playSets: localSets,
+      familyRulesEnabled: anarchyRules?.family !== false,
+      dependenciesRulesEnabled: anarchyRules?.dependencies !== false,
     });
+    if (peerItems.length === 0) return [];
 
-    return [cleanTarget, ...Array.from(new Set(cleanDeps))];
+    const selfRole = String(singleTarget.relationshipType || "").toLowerCase();
+    cascadeMap.set(
+      singleTarget.name,
+      toAffectedModItem(
+        singleTarget,
+        selfRole === "twin" ? "twin" : "core"
+      )
+    );
+    for (const it of peerItems) {
+      if (!cascadeMap.has(it.rawName)) {
+        cascadeMap.set(it.rawName, it);
+      }
+    }
+    return Array.from(cascadeMap.values());
   };
 
-  const getCasualties = (targetName: string): string[] =>
+  const getCasualties = (targetName: string): AtomicAffectedModItem[] =>
     getBatchCasualties([targetName]);
 
   const evaluatePreEquipAlerts = (
@@ -462,6 +348,42 @@ export function useModDossierEquipAlerts({
     if (brokenMods.length === 0 && getIsBrokenMod(mod) && !mod.isVirtual) {
       brokenMods.push(mod);
     }
+    const unstableMods = resolvedTargets.filter(
+      (tm) => !getIsBrokenMod(tm) && getModIsUnstable(tm)
+    );
+    if (
+      unstableMods.length === 0 &&
+      !getIsBrokenMod(mod) &&
+      getModIsUnstable(mod) &&
+      !mod.isVirtual
+    ) {
+      unstableMods.push(mod);
+    }
+
+    // 4b. Linked Auto-Equip Peers (Coupled Twins, Required Parent Core, Installed Unequipped Dependencies, or Multi-File Suite)
+    const localSets = Array.isArray(storePlaySets) ? storePlaySets : [];
+    const autoEquipMap = new Map<string, AtomicAffectedModItem>();
+    const autoSource =
+      resolvedTargets.length > 1
+        ? { isVirtual: true, flavors: resolvedTargets }
+        : resolvedTargets[0];
+    if (autoSource) {
+      const peers = computeAutoEquipPeersForTarget({
+        targetMod: autoSource,
+        allPhysicalMods: vaultIndex.physicalMods,
+        isModNameEquipped,
+        activeGameSchema,
+        playSets: localSets,
+        familyRulesEnabled: anarchyRules?.family !== false,
+        dependenciesRulesEnabled: anarchyRules?.dependencies !== false,
+      });
+      for (const p of peers) {
+        if (!targetNameSet.has(p.rawName) || resolvedTargets.length > 1) {
+          autoEquipMap.set(p.rawName, p);
+        }
+      }
+    }
+    const autoEquipItems = Array.from(autoEquipMap.values());
 
     // 5. Flavor / Beta Swap Rivals & 6. Severity 4 / Severity 3 Collisions
     const flavorRivals: any[] = [];
@@ -534,16 +456,10 @@ export function useModDossierEquipAlerts({
             if (eq.name === tm.name) return;
             const eqSlot = resolveModHighlanderSlot(eq);
             const eqBaseFam = getModBaseFamilyKey(eq);
-            const eqCleanId = String(eq.dbId || eq.id || "").trim();
-            const isExplicitTwin =
-              tm.relationshipType === "twin" ||
-              eq.relationshipType === "twin" ||
-              (Array.isArray(tm.interchangeableIds) &&
-                eqCleanId &&
-                tm.interchangeableIds.map(String).includes(eqCleanId));
-            const areSameModTwins = Boolean(
-              tmBaseFam && eqBaseFam === tmBaseFam && isExplicitTwin
-            );
+            const areSameModTwins = areCoupledTwins(tm, eq, {
+              activeGameSchema,
+              playSets: Array.isArray(storePlaySets) ? storePlaySets : [],
+            });
             const isHighlanderSlotRival = Boolean(
               tmSlot &&
               eqSlot &&
@@ -692,9 +608,11 @@ export function useModDossierEquipAlerts({
       missingPacks.length > 0 ||
       missingDeps.length > 0 ||
       brokenMods.length > 0 ||
+      unstableMods.length > 0 ||
       flavorRivals.length > 0 ||
       fatalConflicts.length > 0 ||
-      tier3Conflicts.length > 0;
+      tier3Conflicts.length > 0 ||
+      autoEquipItems.length > 0;
 
     return {
       hasAnyAlert,
@@ -703,6 +621,8 @@ export function useModDossierEquipAlerts({
       missingPacks,
       missingDeps,
       brokenMods,
+      unstableMods,
+      autoEquipItems,
       flavorRivals,
       exclusiveSlotName: matchedExclusiveSlots[0] || "",
       fatalConflicts,
@@ -746,7 +666,7 @@ export function useModDossierEquipAlerts({
     allEquippableManifestNames.every((n) => isModNameEquipped(n));
 
   const triggerYeetCascadeAlert = (
-    casualties: string[],
+    casualties: AtomicAffectedModItem[],
     onConfirm: () => void
   ) => {
     setDossierAlertPending({
@@ -774,7 +694,7 @@ export function useModDossierEquipAlerts({
         false,
         shouldRemove,
         !shouldRemove,
-        swapOpts
+        { ...swapOpts, confirmedAlert: true }
       );
       if (
         selectedKid &&
@@ -842,10 +762,13 @@ export function useModDossierEquipAlerts({
       if (isGroupEquipped) {
         const toRem = validNames.filter((n) => isModNameEquipped(n));
         if (toRem.length > 0) {
-          onToggleInActiveSet(toRem, false, true, false);
+          onToggleInActiveSet(toRem, false, true, false, { confirmedAlert: true });
         }
       } else {
-        onToggleInActiveSet(validNames, false, false, true, swapOpts);
+        onToggleInActiveSet(validNames, false, false, true, {
+          ...swapOpts,
+          confirmedAlert: true,
+        });
       }
     };
 
@@ -896,7 +819,9 @@ export function useModDossierEquipAlerts({
       );
       const doRemoveAll = () => {
         if (equippedNames.length > 0) {
-          onToggleInActiveSet(equippedNames, false, true, false);
+          onToggleInActiveSet(equippedNames, false, true, false, {
+            confirmedAlert: true,
+          });
         }
       };
 
@@ -915,7 +840,10 @@ export function useModDossierEquipAlerts({
         skipHighlanderSwap?: boolean;
       }) => {
         if (unequippedNames.length > 0) {
-          onToggleInActiveSet(unequippedNames, false, false, true, swapOpts);
+          onToggleInActiveSet(unequippedNames, false, false, true, {
+            ...swapOpts,
+            confirmedAlert: true,
+          });
         }
       };
       const alerts = evaluatePreEquipAlerts(unequippedNames, [mod]);

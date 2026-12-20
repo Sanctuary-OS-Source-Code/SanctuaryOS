@@ -413,6 +413,15 @@ pub async fn download_and_ingest_direct_artifact(
     }
     let vault_root = crate::utils::get_vault_root_dir(&coords.vault_path);
 
+    let clean_expected_sha = expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() >= 32 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(str::to_string);
+    if clean_expected_sha.is_none() {
+        return Err("MISSING_EXPECTED_SHA256".into());
+    }
+
     let mut candidate_urls = vec![url];
     if let Some(extra) = mirrors {
         for m in extra {
@@ -424,13 +433,14 @@ pub async fn download_and_ingest_direct_artifact(
     }
 
     let mut last_err = String::from("DOWNLOAD_FAILED");
+    let mut saw_sha_mismatch = false;
     let mut downloaded: Option<(DownloadStageCleanupGuard, PathBuf, String)> = None;
     for cand in &candidate_urls {
         match download_verified_url_to_temp(
             &app,
             &vault_root,
             cand,
-            expected_sha256.as_deref(),
+            clean_expected_sha.as_deref(),
             suggested_file_name.as_deref(),
         )
         .await
@@ -440,11 +450,17 @@ pub async fn download_and_ingest_direct_artifact(
                 break;
             }
             Err(e) => {
+                if e.contains("SHA256_MISMATCH") {
+                    saw_sha_mismatch = true;
+                }
                 last_err = e;
             }
         }
     }
 
+    if downloaded.is_none() && saw_sha_mismatch {
+        last_err = "SHA256_MISMATCH".into();
+    }
     let (mut cleanup_guard, dest_path, _) = downloaded.ok_or(last_err)?;
 
     let ingest_res = crate::commands::library::ingest_dropped_file(
@@ -455,11 +471,18 @@ pub async fn download_and_ingest_direct_artifact(
         force_replace.unwrap_or(false),
         target_folder,
         Some(true),
+        Some(true),
     )
     .await;
 
-    if matches!(ingest_res, Err(ref code) if code == "DNA_MATCH" || code == "SETTINGS_CONFLICT") {
-        // Keep temporary download directory until Replace confirmation resolves (30-min TTL cleans abandoned files)
+    if matches!(
+        ingest_res,
+        Err(ref code)
+            if code == "DNA_MATCH"
+                || code == "SETTINGS_CONFLICT"
+                || code == "DOWNLOAD_INTERCEPT"
+    ) {
+        // Keep temporary download directory until Keep / Disregard confirmation resolves (30-min TTL cleans abandoned files)
         cleanup_guard.disarm();
     }
 

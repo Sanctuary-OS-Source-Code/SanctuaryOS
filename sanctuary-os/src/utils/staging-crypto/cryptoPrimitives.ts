@@ -1,4 +1,9 @@
-import { supabase, supabaseAuth } from "../../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getCachedSpokeProfileId,
+  isStandaloneOrExternalActive,
+} from "../../supabase";
 import { useStore } from "../../store";
 import type { StagedCloudPayload } from "./types";
 export * from "./types";
@@ -506,6 +511,7 @@ async function sha256HexUtf8(raw: string): Promise<string> {
 
 export interface SpokeRelinkOptions {
   spokeScope?: string;
+  spokeProfileId?: string;
   explicitSecret?: string;
 }
 
@@ -514,6 +520,7 @@ export interface SpokeRelinkLedgerEntry {
   host: string;
   label: string;
   workspaceId?: string;
+  spokeProfileId?: string;
   lastSyncedAt: string;
 }
 
@@ -567,6 +574,13 @@ export function readSpokeRelinkLedger(userId: string): SpokeRelinkLedgerEntry[] 
         host: String(item.host || extractSpokeRelinkHost(item.scope)),
         label: String(item.label || item.host || item.workspaceId || item.scope),
         workspaceId: item.workspaceId ? String(item.workspaceId) : undefined,
+        spokeProfileId:
+          typeof item.spokeProfileId === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            item.spokeProfileId.trim()
+          )
+            ? item.spokeProfileId.trim().toLowerCase()
+            : undefined,
         lastSyncedAt: String(item.lastSyncedAt || new Date().toISOString()),
       }));
   } catch {
@@ -581,19 +595,34 @@ export function readSpokeRelinkLedger(userId: string): SpokeRelinkLedgerEntry[] 
  */
 export function recordSpokeRelinkLedgerEntry(
   userId: string,
-  entry: { scope: string; label?: string; workspaceId?: string }
+  entry: { scope: string; label?: string; workspaceId?: string; spokeProfileId?: string }
 ): void {
   const cleanUid = String(userId || "").trim().toLowerCase();
   const normScope = normalizeSpokeRelinkScope(entry?.scope);
   if (!cleanUid || !normScope || typeof localStorage === "undefined") return;
   try {
     const existing = readSpokeRelinkLedger(cleanUid);
+    const prevMatch = existing.find((it) => it.scope === normScope);
     const host = extractSpokeRelinkHost(normScope);
+    const cleanSpokePid =
+      typeof entry.spokeProfileId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        entry.spokeProfileId.trim()
+      )
+        ? entry.spokeProfileId.trim().toLowerCase()
+        : prevMatch?.spokeProfileId;
     const nextEntry: SpokeRelinkLedgerEntry = {
       scope: normScope,
       host,
-      label: String(entry.label || "").trim() || host || String(entry.workspaceId || normScope),
-      workspaceId: entry.workspaceId ? String(entry.workspaceId).trim() : undefined,
+      label:
+        String(entry.label || "").trim() ||
+        prevMatch?.label ||
+        host ||
+        String(entry.workspaceId || normScope),
+      workspaceId: entry.workspaceId
+        ? String(entry.workspaceId).trim()
+        : prevMatch?.workspaceId,
+      ...(cleanSpokePid ? { spokeProfileId: cleanSpokePid } : {}),
       lastSyncedAt: new Date().toISOString(),
     };
     const filtered = existing.filter((it) => it.scope !== normScope);
@@ -611,6 +640,7 @@ function resolveRelinkOptions(
   if (arg2 && typeof arg2 === "object") {
     return {
       spokeScope: arg2.spokeScope,
+      spokeProfileId: arg2.spokeProfileId,
       explicitSecret: arg2.explicitSecret,
     };
   }
@@ -622,6 +652,39 @@ function resolveRelinkOptions(
     return { explicitSecret: trimmed, spokeScope: arg3 };
   }
   return { spokeScope: arg3 };
+}
+
+function resolveEffectiveSpokeProfileUuidForRelink(
+  hubUserId: string,
+  opts: SpokeRelinkOptions
+): string {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (opts.spokeProfileId && uuidRegex.test(opts.spokeProfileId.trim())) {
+    return opts.spokeProfileId.trim().toLowerCase();
+  }
+  const normScope = normalizeSpokeRelinkScope(opts.spokeScope);
+  if (normScope) {
+    const ledgerMatch = readSpokeRelinkLedger(hubUserId).find(
+      (entry) => entry.scope === normScope && entry.spokeProfileId && uuidRegex.test(entry.spokeProfileId)
+    );
+    if (ledgerMatch?.spokeProfileId) {
+      return ledgerMatch.spokeProfileId.trim().toLowerCase();
+    }
+    const cachedPid = getCachedSpokeProfileId(hubUserId, normScope);
+    if (cachedPid && uuidRegex.test(cachedPid)) {
+      return cachedPid.trim().toLowerCase();
+    }
+  }
+  const activeCachedPid = getCachedSpokeProfileId(hubUserId);
+  if (!normScope && activeCachedPid && uuidRegex.test(activeCachedPid)) {
+    return activeCachedPid.trim().toLowerCase();
+  }
+  if (isStandaloneOrExternalActive()) {
+    return String(hubUserId || "").trim().toLowerCase();
+  }
+  throw new Error(
+    "This Spoke's isolated profile UUID has not been synced on this device yet. Switch into the Spoke workspace once while signed in, then retry."
+  );
 }
 
 /**
@@ -663,13 +726,13 @@ export async function deriveSpokeRelinkCommitmentHash(
   optionsOrSecret?: string | SpokeRelinkOptions,
   spokeScopeOverride?: string
 ): Promise<string> {
-  const cleanUid = String(userId || "").trim().toLowerCase();
+  const resolvedOpts = resolveRelinkOptions(optionsOrSecret, spokeScopeOverride);
+  const targetSpokeProfileUid = resolveEffectiveSpokeProfileUuidForRelink(userId, resolvedOpts);
   const claimSecret = await deriveSpokeRelinkSecret(
     userId,
-    optionsOrSecret,
-    spokeScopeOverride
+    resolvedOpts
   );
-  return sha256HexUtf8(`sanctuary_spoke_relink_v1:${cleanUid}:${claimSecret}`);
+  return sha256HexUtf8(`sanctuary_spoke_relink_v1:${targetSpokeProfileUid}:${claimSecret}`);
 }
 
 export async function buildSpokeRelinkToken(
@@ -677,13 +740,13 @@ export async function buildSpokeRelinkToken(
   optionsOrSecret?: string | SpokeRelinkOptions,
   spokeScopeOverride?: string
 ): Promise<string> {
-  const cleanUid = String(userId || "").trim().toLowerCase();
+  const resolvedOpts = resolveRelinkOptions(optionsOrSecret, spokeScopeOverride);
+  const targetSpokeProfileUid = resolveEffectiveSpokeProfileUuidForRelink(userId, resolvedOpts);
   const claimSecret = await deriveSpokeRelinkSecret(
     userId,
-    optionsOrSecret,
-    spokeScopeOverride
+    resolvedOpts
   );
-  return `SRK1.${cleanUid}.${claimSecret}`;
+  return `SRK1.${targetSpokeProfileUid}.${claimSecret}`;
 }
 
 export function parseSpokeRelinkToken(

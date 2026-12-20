@@ -240,6 +240,13 @@ describe("wayfinderAlertPipeline", () => {
     expect(humanized).not.toContain("Target Identifiers");
     expect(humanized).not.toContain("Open **Wayfinder Operations");
     expect(humanized).toContain("- **Keeper Directive:** Test");
+
+    const withAssetAndUrl =
+      "Check [Lexicon: Spanish Default](asset://lexicon/2328f20e-0491-4adf-89b5-2d41b666a05a) and https://cdn.example.com/2328f20e-0491-4adf-89b5-2d41b666a05a.png for ref d083fe95-1111-2222-3333-444444444444.";
+    const humanizedAsset = humanizeComplianceBroadcastMarkdown(withAssetAndUrl);
+    expect(humanizedAsset).toContain("asset://lexicon/2328f20e-0491-4adf-89b5-2d41b666a05a");
+    expect(humanizedAsset).toContain("https://cdn.example.com/2328f20e-0491-4adf-89b5-2d41b666a05a.png");
+    expect(humanizedAsset).toContain("ref #d083fe95.");
   });
 
   it("detects identity role demotions and verified Mason privilege revocations", () => {

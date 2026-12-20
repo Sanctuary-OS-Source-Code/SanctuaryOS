@@ -194,7 +194,7 @@ export function CitizenOnboardingCovenantsSidePanel({
             ),
             desc: t(
               "auth_tour_stage_1_b4",
-              "Scans overlapping binaries and record tables before launch and lets you assign deterministic override winners."
+              "Evaluates deterministic Highlander slots, manifest incompatibility rules, exact duplicate hashes, and virtual file overwrites before launch."
             ),
           },
         ],
@@ -595,14 +595,45 @@ export function CitizenOnboardingCovenantsSidePanel({
       backdropZ="z-[50100]"
       panelZ="z-[50101]"
       headerActions={
-        <PanelHeaderGroup>
-          {activeTab === "intro" ? (
-            <>
+        <>
+          <PanelHeaderGroup>
+            {activeTab === "intro" ? (
               <PanelHeaderButton
                 icon={t("icon_gavel", "gavel")}
                 tooltip={t("partner_covenants_open_btn", "Inspect Covenants")}
+                variant="accent"
                 onClick={() => onSelectTab("Terms")}
               />
+            ) : onAcceptAllCovenants ? (
+              <PanelHeaderButton
+                icon={t("icon_check_circle", "check_circle")}
+                tooltip={
+                  legalAccepted
+                    ? t(
+                        "auth_covenants_agreed_return_btn",
+                        "User Covenants Accepted • Return"
+                      )
+                    : t(
+                        "auth_covenants_agree_all_btn",
+                        "Agree to All User Covenants & Return"
+                      )
+                }
+                variant="accent"
+                onClick={onAcceptAllCovenants}
+              />
+            ) : (
+              <PanelHeaderButton
+                icon={t("icon_explore", "explore")}
+                tooltip={t(
+                  "auth_tour_drawer_title",
+                  "Sanctuary OS Tour & {Citizen} Guide"
+                )}
+                onClick={() => onSelectTab("intro")}
+              />
+            )}
+          </PanelHeaderGroup>
+          <PanelHeaderGroup overflow>
+            {activeTab === "intro" ? (
               <PanelHeaderButton
                 icon={
                   guideMode === "doc"
@@ -618,54 +649,41 @@ export function CitizenOnboardingCovenantsSidePanel({
                     : t("sd_btn_view_db_doc", "View Full Reference Document")
                 }
                 variant={guideMode === "doc" ? "accent" : "default"}
+                isActive={guideMode === "doc"}
                 onClick={() =>
                   setGuideMode((prev) => (prev === "doc" ? "tour" : "doc"))
                 }
               />
-            </>
-          ) : (
-            <>
-              <PanelHeaderButton
-                icon={t("icon_explore", "explore")}
-                tooltip={t(
-                  "auth_tour_drawer_title",
-                  "Sanctuary OS Tour & {Citizen} Guide"
+            ) : (
+              <>
+                {onAcceptAllCovenants && (
+                  <PanelHeaderButton
+                    icon={t("icon_explore", "explore")}
+                    tooltip={t(
+                      "auth_tour_drawer_title",
+                      "Sanctuary OS Tour & {Citizen} Guide"
+                    )}
+                    onClick={() => onSelectTab("intro")}
+                  />
                 )}
-                onClick={() => onSelectTab("intro")}
-              />
-              {onAcceptAllCovenants && (
                 <PanelHeaderButton
-                  icon={t("icon_check_circle", "check_circle")}
-                  tooltip={
-                    legalAccepted
-                      ? t(
-                          "auth_covenants_agreed_return_btn",
-                          "User Covenants Accepted • Return"
-                        )
-                      : t(
-                          "auth_covenants_agree_all_btn",
-                          "Agree to All User Covenants & Return"
-                        )
-                  }
-                  variant="accent"
-                  onClick={onAcceptAllCovenants}
+                  icon={t("icon_dashboard", "dashboard")}
+                  tooltip={t("tab_visual", "Visual")}
+                  onClick={() => setCovenantViewMode("ui")}
+                  variant={covenantViewMode === "ui" ? "accent" : "default"}
+                  isActive={covenantViewMode === "ui"}
                 />
-              )}
-              <PanelHeaderButton
-                icon={t("icon_dashboard", "dashboard")}
-                tooltip={t("tab_visual", "Visual")}
-                onClick={() => setCovenantViewMode("ui")}
-                variant={covenantViewMode === "ui" ? "accent" : "default"}
-              />
-              <PanelHeaderButton
-                icon={t("icon_menu_book", "menu_book")}
-                tooltip={t("btn_post", "Post")}
-                onClick={() => setCovenantViewMode("normal")}
-                variant={covenantViewMode === "normal" ? "accent" : "default"}
-              />
-            </>
-          )}
-        </PanelHeaderGroup>
+                <PanelHeaderButton
+                  icon={t("icon_menu_book", "menu_book")}
+                  tooltip={t("btn_post", "Post")}
+                  onClick={() => setCovenantViewMode("normal")}
+                  variant={covenantViewMode === "normal" ? "accent" : "default"}
+                  isActive={covenantViewMode === "normal"}
+                />
+              </>
+            )}
+          </PanelHeaderGroup>
+        </>
       }
     >
       <div className="flex flex-col gap-5 mt-2 relative z-10 w-full pb-8">

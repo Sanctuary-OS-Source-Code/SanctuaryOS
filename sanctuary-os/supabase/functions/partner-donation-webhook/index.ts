@@ -176,9 +176,21 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    let userId = "";
+    let voucherCode = "";
     let amountCents = 0;
     let txNonce = "";
+    const BLIND_VOUCHER_MATCH_RE = /\b(bdv1_[0-9a-f]{16,64})\b/i;
+
+    const extractBlindVoucherOnly = (...candidates: unknown[]): string => {
+      for (const raw of candidates) {
+        const str = String(raw || "").trim();
+        if (!str) continue;
+        const part = str.includes("__") ? str.split("__").slice(1).join("__").trim() : str;
+        const m = part.match(BLIND_VOUCHER_MATCH_RE);
+        if (m?.[1]) return m[1].toLowerCase();
+      }
+      return "";
+    };
 
     if (contentType.includes("application/x-www-form-urlencoded")) {
       if (!activeKofiToken) {
@@ -224,6 +236,7 @@ Deno.serve(async (req: Request) => {
           },
         );
       }
+      voucherCode = extractBlindVoucherOnly(kofi.voucher_code, kofi.message);
       amountCents = Math.max(0, Math.round(parseFloat(kofi.amount || "0") * 100));
       txNonce = `kofi_${kofiId}`;
     } else {
@@ -269,23 +282,23 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const rawRef = String(
-          session.client_reference_id ||
-            session.metadata?.sanctuary_user_id ||
-            "",
-        );
+        const rawRef = String(session.client_reference_id || "").trim();
         if (rawRef.includes("__")) {
-          const [parsedTarget, parsedUid] = rawRef.split("__");
+          const [parsedTarget] = rawRef.split("__");
           if (parsedTarget) targetId = parsedTarget.trim().toLowerCase();
-          userId = (parsedUid || "").trim();
-        } else {
-          userId = rawRef.trim();
         }
         if (session.metadata?.sanctuary_target_id) {
           targetId = String(session.metadata.sanctuary_target_id)
             .trim()
             .toLowerCase();
         }
+
+        // Zero-PII Unlinkability: strictly extract only `bdv1_*` blind voucher commitments (never raw user UUIDs)
+        voucherCode = extractBlindVoucherOnly(
+          rawRef,
+          session.metadata?.sanctuary_blind_voucher,
+          session.metadata?.voucher_code,
+        );
 
         // Strictly credit only the actual paid amount (`session.amount_total`), never pre-discount subtotals or $0 coupons
         amountCents = Math.max(0, Math.floor(Number(session.amount_total || 0)));
@@ -297,10 +310,14 @@ Deno.serve(async (req: Request) => {
         body.data?.object
       ) {
         const obj = body.data.object;
-        userId =
-          obj.metadata?.sanctuary_user_id ||
-          obj.metadata?.client_reference_id ||
-          "";
+        if (obj.metadata?.sanctuary_target_id) {
+          targetId = String(obj.metadata.sanctuary_target_id).trim().toLowerCase();
+        }
+        voucherCode = extractBlindVoucherOnly(
+          obj.metadata?.sanctuary_blind_voucher,
+          obj.metadata?.voucher_code,
+          obj.metadata?.client_reference_id,
+        );
         amountCents = Math.max(
           0,
           Math.floor(Number(obj.amount_received ?? obj.amount ?? 0)),
@@ -308,7 +325,12 @@ Deno.serve(async (req: Request) => {
         const objId = String(obj.id || "").trim();
         txNonce = objId ? `stripe_${objId}` : "";
       } else {
-        userId = String(body.user_id || body.client_reference_id || "").trim();
+        // Custom partner webhook payload — strictly ignore legacy `user_id` fields; accept only `bdv1_*` blind vouchers
+        voucherCode = extractBlindVoucherOnly(
+          body.voucher_code,
+          body.blind_voucher,
+          body.client_reference_id,
+        );
         amountCents = Math.max(
           0,
           Math.floor(
@@ -347,7 +369,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Blind raw Stripe/Ko-fi transaction IDs via SHA-256 before writing to public monthly ledgers
+    // Blind raw Stripe/Ko-fi transaction IDs via SHA-256 strictly for `donation_event_nonces` idempotency
     const txHashDigest = await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(`sanctuary-ledger-tx-v1:${txNonce}`),
@@ -356,15 +378,12 @@ Deno.serve(async (req: Request) => {
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")}`;
 
-    // Never match donor emails against profiles and ignore non-UUID blind voucher commitments (`bdv1_*`) for direct UUID correlation
-    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const originalUserRef = userId.trim();
-    const isBlindVoucher = /^bdv1_[0-9a-f]{16,64}$/i.test(originalUserRef);
-    if (!UUID_RE.test(userId)) {
-      userId = "";
-    }
+    const isBlindVoucher = /^bdv1_[0-9a-f]{16,64}$/i.test(voucherCode);
 
     const now = new Date();
+    const utcDayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const utcDayIso = new Date(utcDayMs).toISOString();
+    const utcExpiresDayIso = new Date(utcDayMs + 30 * 86_400_000).toISOString();
     const monthKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
     const normTarget =
       (targetId || "keepers_core")
@@ -377,7 +396,7 @@ Deno.serve(async (req: Request) => {
 
     let ledgerResult: any = null;
     try {
-      const { data: ledgerData } = await supabase.rpc(
+      const { data: ledgerData, error: ledgerErr } = await supabase.rpc(
         "record_monthly_donation_ledger",
         {
           p_month_key: monthKey,
@@ -387,42 +406,47 @@ Deno.serve(async (req: Request) => {
           p_tx_nonce: blindedTxNonce,
         },
       );
-      ledgerResult = ledgerData;
+      if (!ledgerErr) {
+        ledgerResult = ledgerData;
+      }
     } catch {
       // Non-fatal if ledger RPC is unavailable
     }
 
-    let rpcResult: any = null;
-    if (isBlindVoucher) {
-      // Record unlinkable blind voucher credit for anonymous client-side redemption without user_id storage
+    const alreadyProcessed = Boolean(ledgerResult?.already_recorded);
+    const monthsUnlocked =
+      amountCents >= 500 ? Math.max(1, Math.floor(amountCents / 500)) : 0;
+
+    let voucherResult: any = null;
+    if (isBlindVoucher && !alreadyProcessed && monthsUnlocked > 0) {
+      // Mint quantized, UTC-day-bucketed blind voucher WITHOUT tx_hash, amount_cents, or user_id
       try {
-        await supabase.from("donation_blind_vouchers").upsert(
+        const { data: mintData, error: mintErr } = await supabase.rpc(
+          "mint_blind_donation_voucher",
           {
-            voucher_code: originalUserRef,
-            target_id: normTarget,
-            amount_cents: amountCents,
-            months_unlocked: Math.floor(amountCents / 500),
-            tx_hash: blindedTxNonce,
-            expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            p_voucher_code: voucherCode,
+            p_target_id: normTarget,
+            p_amount_cents: amountCents,
           },
-          { onConflict: "voucher_code", ignoreDuplicates: true },
         );
+        if (mintErr) {
+          await supabase.from("donation_blind_vouchers").upsert(
+            {
+              voucher_code: voucherCode,
+              target_id: normTarget,
+              months_unlocked: monthsUnlocked,
+              created_at: utcDayIso,
+              expires_at: utcExpiresDayIso,
+            },
+            { onConflict: "voucher_code", ignoreDuplicates: true },
+          );
+          voucherResult = { minted: true, months_unlocked: monthsUnlocked };
+        } else {
+          voucherResult = mintData;
+        }
       } catch {
         // Non-fatal before migration is applied
       }
-    } else if (userId) {
-      const { data, error } = await supabase.rpc(
-        "register_partner_donation_event",
-        {
-          p_user_id: userId,
-          p_amount_cents: amountCents,
-          p_tx_nonce: blindedTxNonce,
-        },
-      );
-      if (error) {
-        throw error;
-      }
-      rpcResult = data;
     }
 
     return new Response(
@@ -430,9 +454,9 @@ Deno.serve(async (req: Request) => {
         ok: true,
         target_id: normTarget,
         month_key: monthKey,
-        amount_cents: amountCents,
+        months_unlocked: monthsUnlocked,
         ledger: ledgerResult,
-        result: rpcResult,
+        voucher: voucherResult,
       }),
       {
         status: 200,

@@ -5,6 +5,7 @@ import {
   PanelHeaderButton,
   SidePanelHeroCard,
   SidePanelTitleInput,
+  ActionButton,
 } from '../shared';
 import { isDesktop } from '../utils/envUtils';
 import { UniversalCard } from '../components/universal/UniversalCard';
@@ -84,10 +85,10 @@ export function LandingDonationsSection({
           !isDesktop() && hasUserSession ? (
             <PanelHeaderGroup>
               <PanelHeaderButton
-                icon={t('icon_verified', 'verified')}
+                icon={t('icon_confirmation_number', 'confirmation_number')}
                 tooltip={t(
-                  'supporter_web_verify_btn',
-                  'Verify Completed Donation (+30 Days / $5)'
+                  'supporter_redeem_blind_voucher_btn',
+                  'Redeem Blind Voucher (bdv1_...)'
                 )}
                 onClick={onOpenVerifyDrawer}
               />
@@ -112,8 +113,8 @@ export function LandingDonationsSection({
             description={
               hasUserSession
                 ? t(
-                    'supporter_web_pending_desc',
-                    'Every $5 contribution adds +30 days of Global Dev Build access. Once completed, your account syncs automatically via webhook or you can verify your Stripe checkout receipt.'
+                    'supporter_blind_voucher_pending_desc',
+                    'Every $5 contribution mints a zero-PII Blind Supporter Voucher (+30 days per $5) that burns automatically upon redemption with zero payment identity correlation.'
                   )
                 : t(
                     'supporter_auth_required_for_dev_builds',
@@ -122,10 +123,14 @@ export function LandingDonationsSection({
             }
             actionLabel={
               hasUserSession
-                ? t('supporter_web_verify_btn_short', 'Verify Donation')
+                ? t('supporter_redeem_blind_voucher_short', 'Redeem Blind Voucher')
                 : t('sidebar_authenticate', 'Authenticate')
             }
-            actionIcon={hasUserSession ? t('icon_verified', 'verified') : t('icon_key', 'key')}
+            actionIcon={
+              hasUserSession
+                ? t('icon_confirmation_number', 'confirmation_number')
+                : t('icon_key', 'key')
+            }
             onAction={hasUserSession ? onOpenVerifyDrawer : onNavigateAuth}
             onClick={hasUserSession ? onOpenVerifyDrawer : onNavigateAuth}
           />
@@ -345,8 +350,8 @@ interface LandingVerifyDonationDrawerProps {
   pendingTargetName?: string;
   verifyReceiptInput: string;
   setVerifyReceiptInput: (val: string) => void;
-  verifyAmountUsd: number;
-  setVerifyAmountUsd: (val: number) => void;
+  verifyAmountUsd?: number;
+  setVerifyAmountUsd?: (val: number) => void;
 }
 
 export function LandingVerifyDonationDrawer({
@@ -359,8 +364,6 @@ export function LandingVerifyDonationDrawer({
   pendingTargetName,
   verifyReceiptInput,
   setVerifyReceiptInput,
-  verifyAmountUsd,
-  setVerifyAmountUsd,
 }: LandingVerifyDonationDrawerProps) {
   const { t } = useLexicon();
 
@@ -369,23 +372,26 @@ export function LandingVerifyDonationDrawer({
       isOpen={isOpen}
       onClose={onClose}
       title={t(
-        'supporter_web_verify_btn',
-        'Verify Completed Donation (+30 Days / $5)'
+        'supporter_redeem_blind_voucher_btn',
+        'Redeem Blind Voucher (bdv1_...)'
       )}
       subtitle={t(
         'landing_support_card_badge',
         '0% Platform Fee • +30 Days Dev Builds Per $5'
       )}
-      icon={t('icon_verified', 'verified')}
+      icon={t('icon_confirmation_number', 'confirmation_number')}
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
             icon={
               isVerifyingDonation
                 ? t('icon_sync', 'sync')
-                : t('icon_verified', 'verified')
+                : t('icon_check', 'check')
             }
-            tooltip={t('supporter_web_claim_btn', 'Verify & Unlock Dev Builds')}
+            tooltip={t(
+              'supporter_redeem_blind_voucher_action',
+              'Redeem & Burn Blind Voucher'
+            )}
             onClick={onVerifyWebDonation}
           />
         </PanelHeaderGroup>
@@ -404,54 +410,42 @@ export function LandingVerifyDonationDrawer({
             t('supporter_keepers_title', 'Sanctuary OS (Keepers Core)')
           }
           description={t(
-            'supporter_web_pending_desc',
-            'Every $5 contribution adds +30 days of Global Dev Build access. Once completed, your account syncs automatically via webhook or you can verify your Stripe checkout receipt below.'
+            'supporter_blind_voucher_drawer_desc',
+            'Checkouts started on this device redeem your Blind Supporter Voucher automatically with randomized timing jitter, or you can paste a bdv1_... voucher code from another browser below. Redeemed vouchers are permanently burned with zero payment trail.'
           )}
           variant={isDevUnlocked ? 'success' : 'accent'}
-        />
+        >
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+            <ActionButton
+              variant="primary"
+              icon={
+                isVerifyingDonation
+                  ? t('icon_sync', 'sync')
+                  : t('icon_confirmation_number', 'confirmation_number')
+              }
+              label={t(
+                'supporter_redeem_blind_voucher_short',
+                'Redeem Blind Voucher'
+              )}
+              disabled={isVerifyingDonation}
+              onClick={onVerifyWebDonation}
+            />
+          </div>
+        </SidePanelHeroCard>
 
         <SidePanelTitleInput
           label={t(
-            'supporter_web_receipt_label',
-            'Stripe Checkout URL or Receipt ID'
+            'supporter_blind_voucher_input_label',
+            'Blind Supporter Voucher (bdv1_...)'
           )}
-          icon={t('icon_receipt_long', 'receipt_long')}
+          icon={t('icon_confirmation_number', 'confirmation_number')}
           value={verifyReceiptInput}
           onChange={setVerifyReceiptInput}
           placeholder={t(
-            'supporter_web_receipt_ph',
-            'Paste checkout URL (checkout.stripe.com/c/pay/cs_...) or receipt ID...'
+            'supporter_blind_voucher_input_ph',
+            'Paste bdv1_... voucher code (or leave blank to auto-redeem pending checkout)...'
           )}
         />
-
-        <div className="flex flex-col gap-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-            {t('supporter_web_amount_label', 'Contribution Amount (USD)')}
-          </span>
-          <div className="grid grid-cols-4 gap-2.5">
-            {[5, 10, 15, 25].map((amt) => {
-              const selected = verifyAmountUsd === amt;
-              const days = Math.floor(amt / 5) * 30;
-              return (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setVerifyAmountUsd(amt)}
-                  className={`p-3 rounded-xl glass-surface border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                    selected
-                      ? 'border-[var(--accent)] text-[var(--accent)] shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_20%,transparent)]'
-                      : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  <span className="text-sm font-black">{`$${amt}`}</span>
-                  <span className="text-[9px] font-mono uppercase tracking-wider opacity-80">
-                    {`+${days} ${t('supporter_celebration_days_unit', 'Days')}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
     </SidePanel>
   );

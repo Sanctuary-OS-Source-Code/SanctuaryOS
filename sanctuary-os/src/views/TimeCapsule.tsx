@@ -112,7 +112,25 @@ export default function TimeCapsule({
     }, 400);
   };
 
-  const [activeTab, setActiveTab] = useState("LANDING");
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const pending = sessionStorage.getItem("sanctuary_pending_backups_tab");
+      if (pending) {
+        sessionStorage.removeItem("sanctuary_pending_backups_tab");
+        return pending;
+      }
+    } catch {}
+    return "LANDING";
+  });
+
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const tab = (e as CustomEvent)?.detail?.tab;
+      if (tab) setActiveTab(String(tab));
+    };
+    window.addEventListener("sanctuary-navigate-backups", onNav);
+    return () => window.removeEventListener("sanctuary-navigate-backups", onNav);
+  }, []);
   const [searchQuery, setSearchQuery] = useState("");
   const [versionFilter, setVersionFilter] = useState("ALL");
   const [startDate, setStartDate] = useState<string | null>(null);

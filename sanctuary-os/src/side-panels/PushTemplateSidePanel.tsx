@@ -1,5 +1,9 @@
 import React, { useState } from "react";
-import { supabase } from "../supabase";
+import {
+  supabase,
+  fetchActiveSpokeDisplayHandle,
+  resolveActiveSpokeDisplayHandle,
+} from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { useVerifiedMasonOrStaff } from "../utils/hubCommandCache";
@@ -66,13 +70,13 @@ export function PushTemplateSidePanel({
         localStorage.getItem("sanctuary_local_only") === "true"
       )
         return;
-      let authorName = session.user.user_metadata?.username || "Citizen";
-      const fallbackName = session.user.user_metadata?.username || "Citizen";
+      let authorName = await fetchActiveSpokeDisplayHandle("Citizen");
+      const fallbackName = resolveActiveSpokeDisplayHandle("Citizen");
       const { data: mData } = await supabase
         .from("masons")
         .select("name")
         .eq("profile_id", session.user.id)
-        .single();
+        .maybeSingle();
       if (mData && mData.name) authorName = mData.name;
 
       const { escapePostgrestFilterValue } = await import("../utils/postgrestUtils");
@@ -174,13 +178,13 @@ export function PushTemplateSidePanel({
         throw new Error(t("upload_invalid_json", "Invalid JSON template."));
       }
 
-      let authorName = session?.user?.user_metadata?.username || "Citizen";
+      let authorName = await fetchActiveSpokeDisplayHandle("Citizen");
       if (session?.user?.id) {
         const { data: mData } = await supabase
           .from("masons")
           .select("name")
           .eq("profile_id", session.user.id)
-          .single();
+          .maybeSingle();
         if (mData && mData.name) {
           authorName = mData.name;
         }

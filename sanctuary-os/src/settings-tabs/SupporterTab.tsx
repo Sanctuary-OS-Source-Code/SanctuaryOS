@@ -31,7 +31,8 @@ import {
   loadPartnerCommunitiesList,
   syncUpdateChannelNotification,
   presentSupporterCelebrationModal,
-  extractCheckoutReceiptNonce,
+  extractBlindDonationVoucherCode,
+  getPendingBlindDonationVouchers,
   DEFAULT_KEEPERS_PIPELINE_CONFIG,
   KeepersPipelineConfig,
   LocalSupporterStatePayload,
@@ -84,11 +85,10 @@ export default function SupporterTab() {
   const [bridgeTierName, setBridgeTierName] = useState<string>("");
   const [isLinkingBridge, setIsLinkingBridge] = useState(false);
 
-  // Web Checkout Receipt Verification SidePanel state (!isDesktop())
+  // Blind Supporter Voucher Redemption SidePanel state
   const [isWebVerifyOpen, setIsWebVerifyOpen] = useState(false);
   const [hasWebVerifyMounted, setHasWebVerifyMounted] = useState(false);
   const [webReceiptInput, setWebReceiptInput] = useState("");
-  const [webAmountUsd, setWebAmountUsd] = useState<number>(5);
   const [isVerifyingWebReceipt, setIsVerifyingWebReceipt] = useState(false);
   const [selectedSupportPanelId, setSelectedSupportPanelId] = useState<
     string | null
@@ -150,12 +150,7 @@ export default function SupporterTab() {
     devBuildUntil > nowSecs || hasDevBuildAccessClearance(devBuildUntil);
   const remainingSeconds = Math.max(0, devBuildUntil - nowSecs);
   const remainingDays = Math.ceil(remainingSeconds / 86400);
-  const creditCents = supporterState.dev_build.donation_credit_cents || 0;
-  const creditDollars = (creditCents / 100).toFixed(2);
-  const rolloverPercent = Math.min(
-    100,
-    Math.round(((creditCents % 500) / 500) * 100),
-  );
+  const pendingVoucherCount = getPendingBlindDonationVouchers().length;
   const serverGoal = getMonthlyServerGoalStatus(keepersConfig);
   const isPatron = isFoundryPatron(supporterState);
   const expiryDateFormatted =
@@ -290,12 +285,23 @@ export default function SupporterTab() {
         );
       return;
     }
-    const nonce = extractCheckoutReceiptNonce(webReceiptInput) || "webhook_sync";
+    const voucherCode = extractBlindDonationVoucherCode(webReceiptInput);
+    if (webReceiptInput.trim() && !voucherCode) {
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "supporter_blind_voucher_invalid_toast",
+            "Enter a valid Blind Supporter Voucher (bdv1_...) or leave blank to auto-redeem pending checkouts started on this device.",
+          ),
+          "warning",
+        );
+      return;
+    }
     setIsVerifyingWebReceipt(true);
     try {
       const res = await stackGlobalDevBuildDonation({
-        amountUsd: Math.max(1, Number(webAmountUsd || 5)),
-        txNonce: nonce,
+        voucherCode: voucherCode || undefined,
       });
       setSupporterState((prev) => ({
         ...prev,
@@ -312,8 +318,8 @@ export default function SupporterTab() {
         .getState()
         .pushStatus(
           t(
-            "supporter_status_stacked",
-            "Global Dev Build access updated! +30 days per $5 stacked to your account.",
+            "supporter_blind_voucher_burned_toast",
+            "Blind Supporter Voucher redeemed and burned! Global Dev Build time stacked.",
           ),
           "success",
         );
@@ -527,10 +533,10 @@ export default function SupporterTab() {
                         ? t("supporter_active_channel_label", "Active Stream")
                         : t("supporter_dev_builds_locked", "Standard Stable Channel")
                     }`
-                  : `$${creditDollars} / $5.00 • ${t(
+                  : t(
                       "supporter_stable_fallback_label",
                       "$5 = +30 Days Access",
-                    )}`
+                    )
               }
               onClick={handleToggleDevChannel}
               imageOverlay={
@@ -576,23 +582,11 @@ export default function SupporterTab() {
 
                 <div className="px-2 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col items-center justify-center text-center relative overflow-hidden">
                   <span className="text-sm font-black tabular-nums leading-tight text-[var(--text)]">
-                    ${creditDollars}
+                    {pendingVoucherCount}
                   </span>
                   <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
-                    {t("supporter_counter_rollover_lbl", "Rollover")}
+                    {t("supporter_counter_vouchers_lbl", "Vouchers")}
                   </span>
-                  <div className="absolute bottom-0 inset-x-0 h-1 bg-[color-mix(in_srgb,var(--text)_10%,transparent)] overflow-hidden">
-                    <div
-                      className="h-full transition-all duration-300"
-                      style={{
-                        width: `${rolloverPercent}%`,
-                        background:
-                          "linear-gradient(180deg, rgba(255,255,255,0.45) 0%, color-mix(in srgb, var(--accent) 80%, transparent) 100%)",
-                        boxShadow:
-                          "0 0 8px color-mix(in srgb, var(--accent) 55%, transparent)",
-                      }}
-                    />
-                  </div>
                 </div>
               </div>
             </UniversalCard>
@@ -604,8 +598,8 @@ export default function SupporterTab() {
                 "Sync Status & Check Updates",
               )}
               subtitle={t(
-                "supporter_dev_perk_alert_desc",
-                "Every $5 donated to Sanctuary Foundry or any Partner Community stacks +30 days of Global Dev Build access across Desktop, Web, and Mobile PWA. Partial credit rolls over and never expires.",
+                "supporter_dev_perk_blind_voucher_desc",
+                "Every $5 donated to Sanctuary Foundry or any Partner Community mints an unlinkable Blind Voucher (+30 days per $5) across Desktop, Web, and Mobile PWA with zero payment correlation.",
               )}
               onClick={(e: any) => void handleSyncAndCheckStream(e)}
               customIcon={
@@ -657,21 +651,19 @@ export default function SupporterTab() {
           title={t("supporter_partners_title", "Partner Communities")}
           icon={t("icon_public", "public")}
           actions={
-            !isDesktop() ? (
-              <PanelHeaderGroup>
-                <PanelHeaderButton
-                  icon={t("icon_verified", "verified")}
-                  tooltip={t(
-                    "supporter_web_verify_btn",
-                    "Verify Completed Donation (+30 Days / $5)",
-                  )}
-                  onClick={() => {
-                    setHasWebVerifyMounted(true);
-                    setIsWebVerifyOpen(true);
-                  }}
-                />
-              </PanelHeaderGroup>
-            ) : undefined
+            <PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t("icon_confirmation_number", "confirmation_number")}
+                tooltip={t(
+                  "supporter_redeem_blind_voucher_btn",
+                  "Redeem Blind Voucher (bdv1_...)",
+                )}
+                onClick={() => {
+                  setHasWebVerifyMounted(true);
+                  setIsWebVerifyOpen(true);
+                }}
+              />
+            </PanelHeaderGroup>
           }
         >
           <SettingsGrid>
@@ -1221,14 +1213,14 @@ export default function SupporterTab() {
           isOpen={isWebVerifyOpen}
           onClose={() => setIsWebVerifyOpen(false)}
           title={t(
-            "supporter_web_verify_btn",
-            "Verify Completed Donation (+30 Days / $5)",
+            "supporter_redeem_blind_voucher_btn",
+            "Redeem Blind Voucher (bdv1_...)",
           )}
           subtitle={t(
             "landing_support_card_badge",
             "0% Platform Fee • +30 Days Dev Builds Per $5",
           )}
-          icon={t("icon_verified", "verified")}
+          icon={t("icon_confirmation_number", "confirmation_number")}
           headerActions={
             <PanelHeaderGroup>
               <PanelHeaderButton
@@ -1238,8 +1230,8 @@ export default function SupporterTab() {
                     : t("icon_check", "check")
                 }
                 tooltip={t(
-                  "supporter_web_claim_btn",
-                  "Verify & Unlock Dev Builds",
+                  "supporter_redeem_blind_voucher_action",
+                  "Redeem & Burn Blind Voucher",
                 )}
                 variant="success"
                 disabled={isVerifyingWebReceipt}
@@ -1258,8 +1250,8 @@ export default function SupporterTab() {
               }
               title={t("supporter_keepers_title", "Sanctuary Foundry")}
               description={t(
-                "supporter_web_pending_desc",
-                "Every $5 contribution adds +30 days of Global Dev Build access. Once completed, your account syncs automatically via webhook or you can verify your Stripe checkout receipt below.",
+                "supporter_blind_voucher_drawer_desc",
+                "Checkouts started on this device redeem your Blind Supporter Voucher automatically with randomized timing jitter, or you can paste a bdv1_... voucher code from another browser below. Redeemed vouchers are permanently burned with zero payment trail.",
               )}
               variant={isDevBuildUnlocked ? "success" : "accent"}
             >
@@ -1269,9 +1261,13 @@ export default function SupporterTab() {
                   icon={
                     isVerifyingWebReceipt
                       ? t("icon_sync", "sync")
-                      : t("icon_check", "check")
+                      : t("icon_confirmation_number", "confirmation_number")
                   }
-                  label={t("save", "Save")}
+                  label={
+                    pendingVoucherCount > 0 && !webReceiptInput.trim()
+                      ? `${t("supporter_redeem_blind_voucher_short", "Redeem Blind Voucher")} (${pendingVoucherCount})`
+                      : t("supporter_redeem_blind_voucher_short", "Redeem Blind Voucher")
+                  }
                   disabled={isVerifyingWebReceipt}
                   onClick={handleVerifyWebReceipt}
                 />
@@ -1280,43 +1276,17 @@ export default function SupporterTab() {
 
             <SidePanelTitleInput
               label={t(
-                "supporter_web_receipt_label",
-                "Stripe Checkout URL or Receipt ID",
+                "supporter_blind_voucher_input_label",
+                "Blind Supporter Voucher (bdv1_...)",
               )}
-              icon={t("icon_receipt_long", "receipt_long")}
+              icon={t("icon_confirmation_number", "confirmation_number")}
               value={webReceiptInput}
               onChange={setWebReceiptInput}
               placeholder={t(
-                "supporter_web_receipt_ph",
-                "Paste checkout URL (checkout.stripe.com/c/pay/cs_...) or receipt ID...",
+                "supporter_blind_voucher_input_ph",
+                "Paste bdv1_... voucher code (or leave blank to auto-redeem pending checkout)...",
               )}
             />
-
-            <UniversalGroup
-              title={t("supporter_web_amount_label", "Contribution Amount (USD)")}
-              icon={t("icon_payments", "payments")}
-            >
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {[5, 10, 15, 25].map((amt) => {
-                  const selected = webAmountUsd === amt;
-                  const days = Math.floor(amt / 5) * 30;
-                  return (
-                    <UniversalCard
-                      key={amt}
-                      headerStyle="inline"
-                      isActive={selected}
-                      onClick={() => setWebAmountUsd(amt)}
-                      title={
-                        <span className={selected ? "text-[var(--accent)]" : ""}>
-                          {`$${amt}`}
-                        </span>
-                      }
-                      subtitle={`+${days} ${t("supporter_celebration_days_unit", "Days")}`}
-                    />
-                  );
-                })}
-              </div>
-            </UniversalGroup>
           </div>
         </SidePanel>
       )}

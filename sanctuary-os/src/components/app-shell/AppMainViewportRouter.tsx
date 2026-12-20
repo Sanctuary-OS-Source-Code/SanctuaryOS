@@ -287,23 +287,38 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
   concludeTest,
   runLabSimulation,
   runProvingRun,
-  searchQuery,
-  setSearchQuery,
   setFilterStatus,
-  filterStatus,
-  equipFilter,
-  setEquipFilter,
-  activeCategory,
-  setActiveCategory,
-  activeSubType,
-  setActiveSubType,
-  exclusiveSlotFilter,
-  setExclusiveSlotFilter,
-  expandedFolder,
-  setExpandedFolder,
-  visibleMods,
   isGlobalConfigLoaded,
 }: any) {
+  const scrollSettleTimerRef = React.useRef<number>(0);
+  const handleMainViewportScroll = React.useCallback(
+    (e: React.UIEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (el.dataset.saScrolling !== "true") {
+        el.dataset.saScrolling = "true";
+        if (useTooltipStore.getState().tooltip !== null) {
+          useTooltipStore.getState().clearTooltip();
+        }
+      }
+      if (scrollSettleTimerRef.current) {
+        window.clearTimeout(scrollSettleTimerRef.current);
+      }
+      scrollSettleTimerRef.current = window.setTimeout(() => {
+        scrollSettleTimerRef.current = 0;
+        if (el.dataset.saScrolling === "true") {
+          delete el.dataset.saScrolling;
+        }
+      }, 130);
+    },
+    []
+  );
+  React.useEffect(() => {
+    return () => {
+      if (scrollSettleTimerRef.current) {
+        window.clearTimeout(scrollSettleTimerRef.current);
+      }
+    };
+  }, []);
   const ownedNexusHashes = React.useMemo(
     () => (Array.isArray(modList) ? modList.map((m: any) => m?.hash).filter(Boolean) : []),
     [modList]
@@ -407,6 +422,7 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
     routerRefs.current.runRadarSweep(true);
   }, []);
   const handleCmdOpenDropzone = React.useCallback(() => {
+    useModalStore.getState().setDropzoneState("awaiting");
     routerRefs.current.setIsDropzoneOpen(true);
   }, []);
   const handleCmdFullBackup = React.useCallback(() => {
@@ -440,6 +456,7 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
     <>
           <main
             id="sanctuary-main-scroll"
+            onScroll={handleMainViewportScroll}
             className={`flex-1 min-h-0 relative z-10 overflow-y-auto overflow-x-hidden px-6 pb-6 ${
               isDesktop()
                 ? "pt-[68px]"
@@ -450,6 +467,7 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
               width: "100%",
               WebkitOverflowScrolling: "touch",
               touchAction: "pan-y",
+              overflowAnchor: "none",
             }}
           >
             <div className="relative z-10 w-full min-h-full pb-[100px] max-md:pb-[40px]">
@@ -499,6 +517,7 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
                               setShowQuarantineModal={setShowQuarantineModal}
                               setShowBrokenModal={setShowBrokenModal}
                               handleOpenMasonProfile={handleOpenMasonProfile}
+                              handleQuickLaunch={handleQuickLaunch}
                               massIngestToCloud={massIngestToCloud}
                               networkUpdates={networkUpdates}
                               toggleInActiveSet={toggleInActiveSet}
@@ -533,13 +552,9 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
                             setConfirmDialog={setConfirmDialog} setStatus={setStatus}
                             runRadarSweep={runRadarSweep} setIsDropzoneOpen={setIsDropzoneOpen}
                             setLocalFolderModal={setLocalFolderModal} playSets={playSets} setPlaySets={setPlaySets}
-                            equipFilter={equipFilter} setEquipFilter={setEquipFilter}
-                            searchQuery={searchQuery} setSearchQuery={setSearchQuery}
-                            filterStatus={filterStatus} setFilterStatus={setFilterStatus}
-                            activeCategory={activeCategory} setActiveCategory={setActiveCategory}
-                            activeSubType={activeSubType} setActiveSubType={setActiveSubType}
-                            exclusiveSlotFilter={exclusiveSlotFilter} setExclusiveSlotFilter={setExclusiveSlotFilter}
-                            visibleMods={visibleMods} displayModList={displayModList}
+                            modsPath={modsPath} vaultPath={vaultPath}
+                            handleQuickLaunch={handleQuickLaunch}
+                            displayModList={displayModList}
                             activePlaySetIndex={activePlaySetIndex}
                             setActivePlaySetIndex={setActivePlaySetIndex}
                             toggleInActiveSet={toggleInActiveSet}
@@ -549,7 +564,6 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
                             quarantineList={quarantineList} restoreMod={restoreMod} purgeMod={purgeMod}
                             ownedDLC={ownedDLC} maskedDLC={maskedDLC} setMetaDescInput={setMetaDescInput}
                             setMetaImageInput={setMetaImageInput} setMetaAllowWriteInput={setMetaAllowWriteInput}
-                            expandedFolder={expandedFolder} setExpandedFolder={setExpandedFolder}
                             drawerConfirmHash={drawerConfirmHash} modList={modList} anarchyRules={anarchyRules}
                             setBulkModal={setBulkModal}
                           />
@@ -933,6 +947,7 @@ export const AppMainViewportRouter = React.memo(function AppMainViewportRouter({
             setScoutQueue={setScoutQueue}
             onOpenScoutDossier={handleOpenScoutDossier}
             onOpenDossier={setActiveDossier}
+            handleQuickLaunch={handleQuickLaunch}
             isBackingUp={isBackingUp}
             isRestoring={isRestoring}
             ingestProgress={ingestProgress}

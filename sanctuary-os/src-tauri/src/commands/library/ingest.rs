@@ -148,7 +148,9 @@ pub async fn ingest_dropped_file(
     force_replace: bool,
     target_folder: Option<String>,
     move_original: Option<bool>,
+    stage_for_intercept: Option<bool>,
 ) -> Result<String, String> {
+    let stage_intercept = stage_for_intercept.unwrap_or(false);
     let game_schema = app_state.active_schema.lock().unwrap().clone();
     let malware_override = state
         .malware_protocol_overridden
@@ -1100,7 +1102,7 @@ pub async fn ingest_dropped_file(
                     final_path = Path::new(&resolution_existing_name).to_path_buf();
                     if is_setting_file {
                         needs_resolution = true;
-                    } else if force_replace || is_lineage_upgrade {
+                    } else if (force_replace || is_lineage_upgrade) && !stage_intercept {
                         let _ = crate::utils::archive_mod_binary_version(
                             &config.vault_path,
                             &final_path,
@@ -1198,6 +1200,23 @@ pub async fn ingest_dropped_file(
                                     "existing_name": matched_existing_name,
                                     "source_action": "ingest_dropped_file",
                                     "reason": "ZIP_DNA_MATCH",
+                                    "override_json": zip_override_json.clone()
+                                }),
+                            );
+                        } else if stage_intercept && (is_primary_mod_binary || is_setting_file) {
+                            let mut new_name = extract_target.file_name().unwrap().to_os_string();
+                            new_name.push(".tmp_sanctuary_conflict");
+                            let conflict_target = extract_target.with_file_name(new_name);
+                            let _ = std::fs::rename(&extract_target, &conflict_target);
+
+                            let _ = app.emit(
+                                "dna_match_detected",
+                                serde_json::json!({
+                                    "path": conflict_target.to_string_lossy().to_string(),
+                                    "hash": extracted_hash,
+                                    "existing_name": "",
+                                    "source_action": "ingest_dropped_file",
+                                    "reason": "DOWNLOAD_INTERCEPT",
                                     "override_json": zip_override_json.clone()
                                 }),
                             );
@@ -1332,6 +1351,37 @@ pub async fn ingest_dropped_file(
                 hash
             };
             let file_name_str = file_name.to_string_lossy().to_string();
+
+            if stage_intercept && !force_replace {
+                let mut staged_name = target.file_name().unwrap().to_os_string();
+                staged_name.push(".tmp_sanctuary_conflict");
+                let staged_target = target.with_file_name(staged_name);
+                crate::utils::ensure_strict_descendant_of_roots(
+                    &staged_target,
+                    &allowed_vault_roots,
+                )?;
+                if should_move_original && crate::utils::is_safe_user_file_path(source) {
+                    std::fs::rename(source, &staged_target)
+                        .or_else(|_| {
+                            std::fs::copy(source, &staged_target)
+                                .and_then(|_| std::fs::remove_file(source))
+                        })
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    std::fs::copy(source, &staged_target).map_err(|e| e.to_string())?;
+                }
+                let _ = app.emit(
+                    "dna_match_detected",
+                    serde_json::json!({
+                        "path": staged_target.to_string_lossy().to_string(),
+                        "hash": file_hash,
+                        "existing_name": "",
+                        "source_action": "ingest_dropped_file",
+                        "reason": "DOWNLOAD_INTERCEPT"
+                    }),
+                );
+                return Ok(serde_json::to_string(&vec![file_name_str]).unwrap_or_default());
+            }
 
             if should_move_original && crate::utils::is_safe_user_file_path(source) {
                 std::fs::rename(source, &target)

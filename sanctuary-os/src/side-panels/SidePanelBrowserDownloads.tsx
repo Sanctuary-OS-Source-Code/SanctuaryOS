@@ -33,23 +33,27 @@ export function SidePanelBrowserDownloads({
 
   const importDownloadedFile = useCallback(
     async (filePath: string) => {
+      markDownloadProcessed(filePath);
+      setDownloadsQueue((prev) => prev.filter((p) => p !== filePath));
+      const moveOriginal =
+        (localStorage.getItem('sanctuary_ingest_file_mode') || 'copy') === 'move';
+      const preState = useModalStore.getState();
+      const isGuidedActive = preState.guidedBrowserQueue.length > 0;
+      const activeGuidedItem = isGuidedActive
+        ? preState.guidedBrowserQueue[preState.guidedBrowserIndex] ||
+          preState.guidedBrowserQueue[0]
+        : null;
+
+      let ingestSucceededOrStaged = false;
       try {
-        markDownloadProcessed(filePath);
-        setDownloadsQueue((prev) => prev.filter((p) => p !== filePath));
-        const moveOriginal =
-          (localStorage.getItem('sanctuary_ingest_file_mode') || 'copy') === 'move';
-        const preState = useModalStore.getState();
-        const activeGuidedItem =
-          preState.guidedBrowserQueue.length > 0
-            ? preState.guidedBrowserQueue[preState.guidedBrowserIndex] ||
-              preState.guidedBrowserQueue[0]
-            : null;
         const resStr = await invoke<string>('ingest_dropped_file', {
           path: filePath,
-          forceReplace: Boolean(activeGuidedItem?.isUpdate),
+          forceReplace: false,
           targetFolder: activeGuidedItem?.targetFolder || null,
           moveOriginal,
+          stageForIntercept: true,
         });
+        ingestSucceededOrStaged = true;
         if (typeof resStr === 'string' && resStr.trim().startsWith('{')) {
           try {
             const parsed = JSON.parse(resStr);
@@ -58,49 +62,64 @@ export function SidePanelBrowserDownloads({
             }
           } catch {}
         }
-        window.dispatchEvent(new Event('refreshVault'));
-        window.dispatchEvent(new CustomEvent('sanctuary-trigger-radar-sweep'));
-
-        const mState = useModalStore.getState();
-        if (mState.guidedBrowserQueue.length > 0) {
-          const total = mState.guidedBrowserQueue.length;
-          const res = mState.advanceGuidedBrowserQueue('completed');
-          if (res.done) {
-            useStore
-              .getState()
-              .pushStatus(
-                t(
-                  'guided_queue_completed_toast',
-                  'Guided Update Queue complete! All {0} {mods} processed.'
-                ).replace('{0}', String(total)),
-                'success'
-              );
-            mState.clearGuidedBrowserQueue();
-          } else if (res.nextItem) {
-            useStore
-              .getState()
-              .pushStatus(
-                t(
-                  'guided_queue_advanced_toast',
-                  'Verified archive! Advancing to {0} ({1} of {2})...'
-                )
-                  .replace('{0}', res.nextItem.name || '')
-                  .replace('{1}', String((res.nextIndex || 0) + 1))
-                  .replace('{2}', String(total)),
-                'info'
-              );
-          }
-        }
       } catch (err) {
-        console.error('Failed to ingest file', err);
+        const errCode = String(err || '');
+        if (
+          errCode === 'DNA_MATCH' ||
+          errCode === 'SETTINGS_CONFLICT' ||
+          errCode === 'ZIP_DNA_MATCH' ||
+          errCode === 'DOWNLOAD_INTERCEPT'
+        ) {
+          ingestSucceededOrStaged = true;
+        } else {
+          console.error('Failed to ingest file', err);
+        }
+      }
+
+      if (!ingestSucceededOrStaged) return;
+
+      const mState = useModalStore.getState();
+      if (mState.guidedBrowserQueue.length > 0) {
+        const total = mState.guidedBrowserQueue.length;
+        const res = mState.advanceGuidedBrowserQueue('completed');
+        if (res.done) {
+          useStore
+            .getState()
+            .pushStatus(
+              t(
+                'guided_queue_ready_for_intercept_toast',
+                'All {0} downloads captured — review in Intercept Panel to Keep or Disregard.'
+              ).replace('{0}', String(total)),
+              'success'
+            );
+          mState.clearGuidedBrowserQueue();
+          mState.setIsSideBrowserOpen(false);
+        } else if (res.nextItem) {
+          useStore
+            .getState()
+            .pushStatus(
+              t(
+                'guided_queue_staged_advance_toast',
+                'Download staged for intercept review! Advancing to {0} ({1} of {2})...'
+              )
+                .replace('{0}', res.nextItem.name || '')
+                .replace('{1}', String((res.nextIndex || 0) + 1))
+                .replace('{2}', String(total)),
+              'info'
+            );
+        }
       }
     },
     [markDownloadProcessed, setDownloadsQueue, t]
   );
 
-  // Hands-free auto-import when Guided Browser queue is active
+  // During an active Guided Update Stepper, always capture & stage every download so all downloads hit first,
+  // then sum up in the unified Keep / Disregard Intercept Panel when the Guided Stepper finishes.
   useEffect(() => {
-    if (!autoImportEnabled || guidedQueueLength <= 0 || downloadsQueue.length === 0) {
+    if (guidedQueueLength <= 0 || downloadsQueue.length === 0) {
+      return;
+    }
+    if (!autoImportEnabled && guidedQueueLength <= 0) {
       return;
     }
     for (const filePath of downloadsQueue) {
@@ -139,7 +158,7 @@ export function SidePanelBrowserDownloads({
               }}
               className={`glass-surface border px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 transition-all ${
                 autoImportEnabled
-                  ? 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--accent)]'
+                  ? 'border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)]'
                   : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)]'
               }`}
             >
@@ -205,9 +224,9 @@ export function SidePanelBrowserDownloads({
                 </div>
                 <div className="flex-1 min-w-0">
                   <ActionButton
-                    variant="accent"
+                    variant="glass"
                     icon={t("icon_download", "download")}
-                    label={t("btn_import", "Import")}
+                    label={t("btn_review_import", "Review & Import")}
                     className="!w-full !py-2 !px-3 !rounded-xl !text-[10px]"
                     onClick={() => void importDownloadedFile(filePath)}
                   />

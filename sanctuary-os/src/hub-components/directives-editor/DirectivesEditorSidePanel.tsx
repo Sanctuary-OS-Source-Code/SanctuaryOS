@@ -142,18 +142,12 @@ export function DirectivesEditorSidePanel({
               : t("composing_broadcast", "Composing Broadcast")
           }
           headerActions={
-            <PanelHeaderGroup>
-              {activeCanonicalMeta && (
-                <PanelHeaderButton
-                  onClick={handleResetBuilderToDefault}
-                  tooltip={t("dir_builder_btn_reset", "Reset to Default")}
-                  icon={t("icon_restart_alt", "restart_alt")}
-                />
-              )}
-
-              {editingPostId && editingRecordKind === "news" && (
-                <>
-                  {confirmDelete === editingPostId ? (
+            <>
+              <PanelHeaderGroup>
+                {editingPostId &&
+                editingRecordKind === "news" &&
+                confirmDelete === editingPostId ? (
+                  <>
                     <PanelHeaderButton
                       onClick={() => {
                         handleDelete(editingPostId);
@@ -165,132 +159,149 @@ export function DirectivesEditorSidePanel({
                       variant="danger"
                       className="animate-pulse"
                     />
-                  ) : (
                     <PanelHeaderButton
-                      onClick={() => setConfirmDelete(editingPostId)}
-                      tooltip={t("purge", "Delete Post")}
-                      icon={t("icon_delete", "delete")}
-                      variant="danger"
+                      onClick={() => setConfirmDelete(null)}
+                      tooltip={t("cancel", "Cancel")}
+                      icon={t("icon_undo", "undo")}
                     />
-                  )}
-                </>
-              )}
-
-              {isDirty && (
-                <PanelHeaderButton
-                  onClick={handleDiscardChanges}
-                  disabled={isSubmitting}
-                  tooltip={
-                    confirmDiscard
-                      ? t("ui_confirm_discard", "Click again to discard")
-                      : t("ui_btn_discard_edits", "Discard Changes")
-                  }
-                  icon={
-                    confirmDiscard
-                      ? t("icon_warning", "warning")
-                      : t("icon_undo", "undo")
-                  }
-                  variant="danger"
-                  className={confirmDiscard ? "animate-pulse" : ""}
-                />
-              )}
-              <PanelHeaderButton
-                icon={
-                  isActive
-                    ? t("icon_cell_tower", "cell_tower")
-                    : t("icon_portable_wifi_off", "portable_wifi_off")
-                }
-                variant={isActive ? "success" : "default"}
-                tooltip={
-                  isActive
-                    ? t("status_live", "Live")
-                    : t("status_not_live", "Not Live")
-                }
-                onClick={() => {
-                  const nextActive = !isActive;
-                  setIsActive(nextActive);
-                  setBuilderSchema((prev: any) =>
-                    prev ? { ...prev, isActive: nextActive } : prev
-                  );
-                  setIsDirty(true);
-                }}
-              />
-              {(isDesktop() || import.meta.env.DEV) &&
-                Boolean(editingPost?.local_md_content) && (
+                  </>
+                ) : isDirty && confirmDiscard ? (
                   <PanelHeaderButton
-                    onClick={handleImportLocalMdToDraft}
-                    disabled={isSubmitting || isSyncing}
-                    tooltip={t(
-                      "keeper_local_md_import_btn",
-                      "Import .md to Draft"
-                    )}
-                    icon={t("icon_upload_file", "upload_file")}
-                    variant={
-                      editingPost?.has_local_md_changes ? "warning" : "default"
-                    }
+                    onClick={handleDiscardChanges}
+                    disabled={isSubmitting}
+                    tooltip={t("ui_confirm_discard", "Click again to discard")}
+                    icon={t("icon_warning", "warning")}
+                    variant="danger"
+                    className="animate-pulse"
                   />
-                )}
-              {activeCanonicalMeta || editingRecordKind === "legal" ? (
-                <>
+                ) : activeCanonicalMeta || editingRecordKind === "legal" ? (
+                  <>
+                    <PanelHeaderButton
+                      onClick={() => handleSubmit(undefined, false)}
+                      disabled={isSubmitting || isSyncing || !title}
+                      tooltip={
+                        isSubmitting
+                          ? t("btn_saving", "Saving...")
+                          : t("dir_btn_save_sync_staged", "Save Shared Draft")
+                      }
+                      icon={
+                        isSubmitting
+                          ? t("icon_sync", "sync")
+                          : t("icon_save", "save")
+                      }
+                      variant={isDirty ? "warning" : "default"}
+                      className={isSubmitting ? "animate-pulse" : ""}
+                    />
+                    <PanelHeaderButton
+                      onClick={() => handleSubmit(undefined, true)}
+                      disabled={isSubmitting || isSyncing || !title}
+                      tooltip={
+                        isSubmitting
+                          ? t("btn_saving", "Saving...")
+                          : t(
+                              "dir_btn_publish_live",
+                              "Publish Live to {Citizens}"
+                            )
+                      }
+                      icon={
+                        isSubmitting
+                          ? t("icon_sync", "sync")
+                          : t("icon_publish", "publish")
+                      }
+                      variant={
+                        isDirty || Boolean(editingPost?.has_unpublished_changes)
+                          ? "warning"
+                          : "accent"
+                      }
+                      className={isSubmitting ? "animate-pulse" : ""}
+                    />
+                  </>
+                ) : (
                   <PanelHeaderButton
                     onClick={() => handleSubmit(undefined, false)}
                     disabled={isSubmitting || isSyncing || !title}
                     tooltip={
                       isSubmitting
                         ? t("btn_saving", "Saving...")
-                        : t("dir_btn_save_sync_staged", "Save Shared Draft")
+                        : t("save", "Save Changes")
                     }
                     icon={
                       isSubmitting
                         ? t("icon_sync", "sync")
-                        : t("icon_save", "save")
+                        : t("icon_send", "send")
                     }
-                    variant={isDirty ? "warning" : "default"}
+                    variant={isDirty ? "warning" : "accent"}
                     className={isSubmitting ? "animate-pulse" : ""}
                   />
-                  <PanelHeaderButton
-                    onClick={() => handleSubmit(undefined, true)}
-                    disabled={isSubmitting || isSyncing || !title}
-                    tooltip={
-                      isSubmitting
-                        ? t("btn_saving", "Saving...")
-                        : t(
-                            "dir_btn_publish_live",
-                            "Publish Live to {Citizens}"
-                          )
-                    }
-                    icon={
-                      isSubmitting
-                        ? t("icon_sync", "sync")
-                        : t("icon_publish", "publish")
-                    }
-                    variant={
-                      isDirty || Boolean(editingPost?.has_unpublished_changes)
-                        ? "warning"
-                        : "accent"
-                    }
-                    className={isSubmitting ? "animate-pulse" : ""}
-                  />
-                </>
-              ) : (
+                )}
+              </PanelHeaderGroup>
+
+              <PanelHeaderGroup overflow>
                 <PanelHeaderButton
-                  onClick={() => handleSubmit(undefined, false)}
-                  disabled={isSubmitting || isSyncing || !title}
-                  tooltip={
-                    isSubmitting
-                      ? t("btn_saving", "Saving...")
-                      : t("save", "Save Changes")
-                  }
                   icon={
-                    isSubmitting
-                      ? t("icon_sync", "sync")
-                      : t("icon_send", "send")
+                    isActive
+                      ? t("icon_cell_tower", "cell_tower")
+                      : t("icon_portable_wifi_off", "portable_wifi_off")
                   }
-                  variant={isDirty ? "warning" : "accent"}
-                  className={isSubmitting ? "animate-pulse" : ""}
+                  variant={isActive ? "success" : "default"}
+                  isActive={Boolean(isActive)}
+                  tooltip={
+                    isActive
+                      ? t("status_live", "Live")
+                      : t("status_not_live", "Not Live")
+                  }
+                  onClick={() => {
+                    const nextActive = !isActive;
+                    setIsActive(nextActive);
+                    setBuilderSchema((prev: any) =>
+                      prev ? { ...prev, isActive: nextActive } : prev
+                    );
+                    setIsDirty(true);
+                  }}
                 />
-              )}
-            </PanelHeaderGroup>
+                {(isDesktop() || import.meta.env.DEV) &&
+                  Boolean(editingPost?.local_md_content) && (
+                    <PanelHeaderButton
+                      onClick={handleImportLocalMdToDraft}
+                      disabled={isSubmitting || isSyncing}
+                      tooltip={t(
+                        "keeper_local_md_import_btn",
+                        "Import .md to Draft"
+                      )}
+                      icon={t("icon_upload_file", "upload_file")}
+                      variant={
+                        editingPost?.has_local_md_changes ? "warning" : "default"
+                      }
+                    />
+                  )}
+                {activeCanonicalMeta && (
+                  <PanelHeaderButton
+                    onClick={handleResetBuilderToDefault}
+                    tooltip={t("dir_builder_btn_reset", "Reset to Default")}
+                    icon={t("icon_restart_alt", "restart_alt")}
+                  />
+                )}
+                {isDirty && !confirmDiscard && (
+                  <PanelHeaderButton
+                    onClick={handleDiscardChanges}
+                    disabled={isSubmitting}
+                    tooltip={t("ui_btn_discard_edits", "Discard Changes")}
+                    icon={t("icon_undo", "undo")}
+                    variant="danger"
+                  />
+                )}
+                {editingPostId &&
+                  editingRecordKind === "news" &&
+                  confirmDelete !== editingPostId && (
+                    <PanelHeaderButton
+                      onClick={() => setConfirmDelete(editingPostId)}
+                      tooltip={t("purge", "{Delete}")}
+                      icon={t("icon_delete", "delete")}
+                      variant="danger"
+                    />
+                  )}
+              </PanelHeaderGroup>
+            </>
           }
         >
           <div

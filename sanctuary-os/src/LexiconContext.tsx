@@ -27,6 +27,27 @@ export {
 
 export const CORE_LEXICONS_CACHE_KEY = 'sanctuary_cached_core_lexicons_v1';
 const MAX_CORE_LEXICON_CACHE_CHARS = 65_536;
+const MAX_LEXICON_LOOKUP_CACHE_ENTRIES = 4000;
+
+function setBoundedLexiconLookupCache<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= MAX_LEXICON_LOOKUP_CACHE_ENTRIES) {
+    cache.clear();
+  }
+  cache.set(key, value);
+}
+
+function interpolateDynamicVars(text: string, vars?: Record<string, any>): string {
+  if (!vars || typeof vars !== 'object' || typeof text !== 'string' || !text.includes('{')) {
+    return text;
+  }
+  let out = text;
+  for (const [k, v] of Object.entries(vars)) {
+    if (v !== undefined && v !== null) {
+      out = out.split(`{${k}}`).join(String(v));
+    }
+  }
+  return out;
+}
 
 export function areFlatDictionariesEqual(
   a: Record<string, any> | null | undefined,
@@ -1262,29 +1283,35 @@ export const LexiconProvider = ({ children }: any) => {
   const effectiveLangState = previewLexiconState ? previewLexiconState.name : activeLangState;
 
   const tCache = useMemo(
-    () => new Map<string, any>(),
+    () => new Map<string, string>(),
     [effectiveDictionary, schemaFallbackMap, effectiveLangState, titleAreaConfig, previewSubtitleText]
   );
 
-  const t = useCallback((key: string, fallback?: string) => {
+  const t = useCallback((key: string, fallback?: string, vars?: Record<string, any>) => {
     const cacheKey = `${key}\x00${fallback ?? ''}`;
     const cached = tCache.get(cacheKey);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      return vars ? interpolateDynamicVars(cached, vars) : cached;
+    }
+
+    const commit = (rawRes: any) => {
+      const strRes = typeof rawRes === 'string' ? rawRes : String(rawRes ?? '');
+      setBoundedLexiconLookupCache(tCache, cacheKey, strRes);
+      return vars ? interpolateDynamicVars(strRes, vars) : strRes;
+    };
 
     if (!key) {
       const res = fallback ? applyBrandTextOverrides(interpolateGlossaryTokens(fallback, effectiveDictionary, effectiveLangState), titleAreaConfig.appTitle) : "";
-      tCache.set(cacheKey, res);
-      return res;
+      return commit(res);
     }
 
     // 1. Dedicated Core Title Area System (ONLY Title & Subtitles are isolated from Lexicon files & locked from Spokes)
     if (key === "sidebar_app_title") {
       const res = titleAreaConfig.appTitle || getBrandConfig().appTitle || "Sanctuary OS";
-      tCache.set(cacheKey, res);
-      return res;
+      return commit(res);
     }
     if (key.startsWith("sidebar_app_subtitle_")) {
-      if (previewSubtitleText) return previewSubtitleText;
+      if (previewSubtitleText) return vars ? interpolateDynamicVars(previewSubtitleText, vars) : previewSubtitleText;
       const brandSubs = getBrandConfig().subtitles;
       const fallbackSubs = brandSubs.length > 0 ? brandSubs : DEFAULT_TITLE_AREA_SUBTITLES;
       const list =
@@ -1294,8 +1321,7 @@ export const LexiconProvider = ({ children }: any) => {
       const num = parseInt(key.replace("sidebar_app_subtitle_", ""), 10);
       const idx = Number.isFinite(num) && num > 0 ? (num - 1) % list.length : 0;
       const res = list[idx] || fallbackSubs[0];
-      tCache.set(cacheKey, res);
-      return res;
+      return commit(res);
     }
 
     let val = effectiveDictionary[key];
@@ -1328,8 +1354,7 @@ export const LexiconProvider = ({ children }: any) => {
         key.includes('_icon_') ||
         key.startsWith('emote_');
       if (emojiRegex.test(val) && isIconOrEmoteKey) {
-        tCache.set(cacheKey, "");
-        return "";
+        return commit("");
       }
       const res =
         key === "forge_case_upper"
@@ -1337,8 +1362,7 @@ export const LexiconProvider = ({ children }: any) => {
           : typeof val === "string"
             ? applyBrandTextOverrides(interpolateGlossaryTokens(val, effectiveDictionary, effectiveLangState), titleAreaConfig.appTitle)
             : val;
-      tCache.set(cacheKey, res);
-      return res;
+      return commit(res);
     }
     const isIconOrEmoteKey =
       key.startsWith('icon_') ||
@@ -1352,8 +1376,7 @@ export const LexiconProvider = ({ children }: any) => {
           : key.startsWith('icon_')
             ? key.slice(5)
             : "";
-      tCache.set(cacheKey, res);
-      return res;
+      return commit(res);
     }
     const resolvedFallback =
       fallback !== undefined
@@ -1366,8 +1389,7 @@ export const LexiconProvider = ({ children }: any) => {
       : resolvedFallback === "" || !key
         ? ""
         : `[${key}]`;
-    tCache.set(cacheKey, res);
-    return res;
+    return commit(res);
   }, [tCache, effectiveDictionary, schemaFallbackMap, effectiveLangState, titleAreaConfig, previewSubtitleText]);
 
   const importLexicon = useCallback((json: any, langCode: string) => {
@@ -1442,19 +1464,21 @@ export const LexiconProvider = ({ children }: any) => {
 
   const td = useCallback((
     rawText: string,
-    options?: { forceTranslate?: boolean; targetIso?: string }
+    options?: { forceTranslate?: boolean; targetIso?: string; vars?: Record<string, any> }
   ): string => {
     if (!rawText || typeof rawText !== 'string') return rawText;
     const cacheKey = `${options?.forceTranslate ? '1' : '0'}\x00${options?.targetIso || ''}\x00${rawText}`;
     const hit = tdCache.get(cacheKey);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      return options?.vars ? interpolateDynamicVars(hit, options.vars) : hit;
+    }
 
     const interpolated = interpolateGlossaryTokens(rawText, effectiveDictionary, effectiveLangState);
     const adapted = applyThematicGlossaryToProse(interpolated, effectiveDictionary, effectiveLangState);
     const shouldCloudTranslate = Boolean(options?.forceTranslate || autoTranslateDynamic);
     if (!shouldCloudTranslate) {
-      if (tdCache.size < 10000) tdCache.set(cacheKey, adapted);
-      return adapted;
+      setBoundedLexiconLookupCache(tdCache, cacheKey, adapted);
+      return options?.vars ? interpolateDynamicVars(adapted, options.vars) : adapted;
     }
 
     const targetIso =
@@ -1467,19 +1491,19 @@ export const LexiconProvider = ({ children }: any) => {
       );
 
     if (!targetIso || targetIso === 'en') {
-      if (tdCache.size < 10000) tdCache.set(cacheKey, adapted);
-      return adapted;
+      setBoundedLexiconLookupCache(tdCache, cacheKey, adapted);
+      return options?.vars ? interpolateDynamicVars(adapted, options.vars) : adapted;
     }
 
     const cached = getCachedDynamicTranslation(adapted, targetIso);
     if (cached !== null) {
-      if (tdCache.size < 10000) tdCache.set(cacheKey, cached);
-      return cached;
+      setBoundedLexiconLookupCache(tdCache, cacheKey, cached);
+      return options?.vars ? interpolateDynamicVars(cached, options.vars) : cached;
     }
 
     translatePostedTextAsync(adapted, targetIso);
-    if (tdCache.size < 10000) tdCache.set(cacheKey, adapted);
-    return adapted;
+    setBoundedLexiconLookupCache(tdCache, cacheKey, adapted);
+    return options?.vars ? interpolateDynamicVars(adapted, options.vars) : adapted;
   }, [tdCache, effectiveDictionary, effectiveLangState, autoTranslateDynamic, lexiconMeta]);
 
   const translateDynamicAsync = useCallback(async (
@@ -1569,30 +1593,52 @@ export const LexiconProvider = ({ children }: any) => {
   );
 };
 
+let _fallbackCtxDictRef: Record<string, any> | null = null;
+const _fallbackCtxTCache = new Map<string, string>();
+const _fallbackCtxTdCache = new Map<string, string>();
+
 export const useLexicon = () => {
   const ctx = useContext(LexiconContext);
   if (!ctx) {
     const fallbackDict = loadedEnSanctuary || STATIC_BASE_DEFAULT;
+    if (_fallbackCtxDictRef !== fallbackDict) {
+      _fallbackCtxDictRef = fallbackDict;
+      _fallbackCtxTCache.clear();
+      _fallbackCtxTdCache.clear();
+    }
     return {
-      t: (key: string, fallback?: string) => {
+      t: (key: string, fallback?: string, vars?: Record<string, any>) => {
+        const cacheKey = `${key}\x00${fallback ?? ''}`;
+        const hit = _fallbackCtxTCache.get(cacheKey);
+        if (hit !== undefined) {
+          return vars ? interpolateDynamicVars(hit, vars) : hit;
+        }
         if (!key) {
-          return fallback
+          const res = fallback
             ? interpolateGlossaryTokens(fallback, fallbackDict, 'en-sanctuary')
             : '';
+          setBoundedLexiconLookupCache(_fallbackCtxTCache, cacheKey, res);
+          return vars ? interpolateDynamicVars(res, vars) : res;
         }
         const raw =
           fallbackDict[key] ||
           (enDefault as any)[key] ||
           fallback ||
           (key.startsWith('icon_') ? key.slice(5) : key.replace(/_/g, ' '));
-        return typeof raw === 'string'
+        const res = typeof raw === 'string'
           ? interpolateGlossaryTokens(raw, fallbackDict, 'en-sanctuary')
-          : raw;
+          : String(raw ?? '');
+        setBoundedLexiconLookupCache(_fallbackCtxTCache, cacheKey, res);
+        return vars ? interpolateDynamicVars(res, vars) : res;
       },
-      td: (rawText: string) =>
-        typeof rawText === 'string'
-          ? interpolateGlossaryTokens(rawText, fallbackDict, 'en-sanctuary')
-          : rawText,
+      td: (rawText: string) => {
+        if (typeof rawText !== 'string' || !rawText) return rawText;
+        const hit = _fallbackCtxTdCache.get(rawText);
+        if (hit !== undefined) return hit;
+        const res = interpolateGlossaryTokens(rawText, fallbackDict, 'en-sanctuary');
+        setBoundedLexiconLookupCache(_fallbackCtxTdCache, rawText, res);
+        return res;
+      },
       translateDynamicAsync: async (rawText: string) => rawText,
       autoTranslateDynamic: true,
       setAutoTranslateDynamic: () => { },

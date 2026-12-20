@@ -158,15 +158,6 @@ export function useGlobalListeners(
         if (isDuplicate) return prev;
         return [...prev, payload];
       });
-      useModalStore.setState((state) => {
-        const already = state.dnaMatches.some((m: any) =>
-          hash ? m.hash === hash : m.path === path
-        );
-        return {
-          dnaMatches: already ? state.dnaMatches : [...state.dnaMatches, payload],
-          isDnaModalOpen: true,
-        };
-      });
     }).then((u) => {
       if (cancelled) u();
       else unlisten = u;

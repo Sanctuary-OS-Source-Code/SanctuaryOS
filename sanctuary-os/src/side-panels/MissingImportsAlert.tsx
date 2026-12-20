@@ -270,23 +270,54 @@ export function MissingImportsAlert({
           );
       }
 
-      if (Array.isArray(report?.gated_browser_items) && report.gated_browser_items.length > 0) {
-        const enrichedByName = new Map<string, any>(
-          enrichedTargets.map((et: any) => [String(et?.name || "").toLowerCase(), et])
-        );
-        const guided = report.gated_browser_items.map((g) => {
-          const matched = enrichedByName.get(String(g.name || "").toLowerCase());
-          return {
-            id: g.id,
-            name: cleanSearchName(g.name, schema),
-            author: matched?.author ? String(matched.author) : undefined,
-            url: g.url,
-            installedFiles: matched?.name ? [String(matched.name)] : undefined,
-            status: "pending" as const,
-          };
+      const enrichedByName = new Map<string, any>(
+        enrichedTargets.map((et: any) => [String(et?.name || "").toLowerCase(), et])
+      );
+      const gatedGuided = Array.isArray(report?.gated_browser_items)
+        ? report.gated_browser_items.map((g) => {
+            const matched = enrichedByName.get(String(g.name || "").toLowerCase());
+            return {
+              id: g.id,
+              name: cleanSearchName(g.name, schema),
+              author: matched?.author ? String(matched.author) : undefined,
+              url: g.url,
+              installedFiles: matched?.name ? [String(matched.name)] : undefined,
+              status: "pending" as const,
+            };
+          })
+        : [];
+      const failedGuided = Array.isArray(report?.failed_items)
+        ? report.failed_items
+            .filter((f) => f && f.reason !== "MALWARE")
+            .map((f) => {
+              const matched = enrichedByName.get(String(f.name || "").toLowerCase());
+              const fallbackUrl = String(matched?.url || "").trim();
+              if (!/^https?:\/\//i.test(fallbackUrl)) return null;
+              return {
+                id: f.id,
+                name: cleanSearchName(f.name, schema),
+                author: matched?.author ? String(matched.author) : undefined,
+                url: fallbackUrl,
+                installedFiles: matched?.name ? [String(matched.name)] : undefined,
+                status: "pending" as const,
+              };
+            })
+            .filter(Boolean)
+        : [];
+
+      const seenIds = new Set<string>();
+      const guided = [...gatedGuided, ...(failedGuided as any[])].filter((it) => {
+        if (!it || !it.url) return false;
+        const k = String(it.id || it.url);
+        if (seenIds.has(k)) return false;
+        seenIds.add(k);
+        return true;
+      });
+
+      if (guided.length > 0) {
+        mStore.enqueueOrStartGuidedBrowserQueue(guided, {
+          deferForIntercept: (report?.hydrated_ids?.length || 0) > 0,
         });
-        mStore.startGuidedBrowserQueue(guided);
-        mStore.setIsSideBrowserOpen(true);
       }
 
       if (remaining.length === 0) {

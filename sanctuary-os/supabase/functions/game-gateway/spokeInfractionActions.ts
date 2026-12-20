@@ -2,6 +2,10 @@
 import { UUID_REGEX, createSpokeClient } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+import {
+  derivePairwiseSpokeUserId,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
 
 async function resolveSpokeDbForAudit(supabaseAdmin: any, spokeId?: string | null) {
   const clean = String(spokeId || '').trim()
@@ -49,11 +53,11 @@ async function notifySpokeWayfindersBestEffort(params: {
       resolved.game.supabase_anon_key || '',
       resolved.serviceKey
     )
-    const { data: staffRows } = await spokeDb
-      .from('profiles')
-      .select('id, role, is_banned')
-      .in('role', ['wayfinder', 'oversight', 'admin'])
-      .limit(25)
+    const { data: staffRows } = await selectSpokeProfilesViaGateway(spokeDb, {
+      roles: ['wayfinder', 'oversight', 'admin'],
+      excludeBanned: true,
+      limit: 25,
+    })
 
     const recipientIds = Array.from(
       new Set(
@@ -353,11 +357,13 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
   })
 
   const alertSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, targetSpokeId)
+  const alertSpokeActorId = await derivePairwiseSpokeUserId(targetSpokeId, v_user_id).catch(() => null)
   await writeDualAuditLog({
     supabaseAdmin,
     gameDb: alertSpokeDb,
     gameName: spokeName,
-    actorId: v_user_id,
+    hubActorId: v_user_id,
+    spokeActorId: alertSpokeActorId,
     action: createdInfraction
       ? `Pushed Spoke DMCA Alert & Logged Infraction (${createdInfraction.severity})`
       : 'Pushed Urgent Spoke DMCA Wayfinder Alert',
@@ -486,11 +492,13 @@ export async function handleKeeperRecordSpokeInfraction(ctx: {
   if (infErr) throw infErr
 
   const infSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, targetSpokeId)
+  const infSpokeActorId = await derivePairwiseSpokeUserId(targetSpokeId, v_user_id).catch(() => null)
   await writeDualAuditLog({
     supabaseAdmin,
     gameDb: infSpokeDb,
     gameName: spokeName,
-    actorId: v_user_id,
+    hubActorId: v_user_id,
+    spokeActorId: infSpokeActorId,
     action: `Recorded Spoke Compliance Infraction (${severity})`,
     hubTable: 'spoke_compliance_infractions',
     spokeTable: 'spoke_compliance_infractions',
@@ -559,11 +567,15 @@ export async function handleKeeperUpdateSpokeInfraction(ctx: {
   if (error) throw error
 
   const updSpokeDb = await resolveSpokeDbForAudit(supabaseAdmin, updated.spoke_id)
+  const updSpokeActorId = updated.spoke_id
+    ? await derivePairwiseSpokeUserId(String(updated.spoke_id), v_user_id).catch(() => null)
+    : null
   await writeDualAuditLog({
     supabaseAdmin,
     gameDb: updSpokeDb,
     gameName: updated.spoke_name || 'Keepers Core',
-    actorId: v_user_id,
+    hubActorId: v_user_id,
+    spokeActorId: updSpokeActorId,
     action: `Updated Spoke Infraction Status (${nextStatus})`,
     hubTable: 'spoke_compliance_infractions',
     spokeTable: 'spoke_compliance_infractions',
@@ -583,10 +595,12 @@ export async function handleWayfinderAcknowledgeSpokeInfraction(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeRole: string
   supabaseAdmin: any
 }) {
-  const { payload, game, gameDb, v_user_id, callerSpokeRole, supabaseAdmin } = ctx
+  const { payload, game, gameDb, v_user_id, v_hub_user_id, callerSpokeRole, supabaseAdmin } = ctx
+  const hubActorId = v_hub_user_id || v_user_id
   const cleanRole = String(callerSpokeRole || '').toLowerCase()
   if (!['wayfinder', 'oversight', 'admin'].includes(cleanRole)) {
     throw new Error('Forbidden: Only Spoke Wayfinders or Oversight can acknowledge Partner Spoke infractions')
@@ -617,7 +631,7 @@ export async function handleWayfinderAcknowledgeSpokeInfraction(ctx: {
     .from('spoke_compliance_infractions')
     .update({
       status: 'acknowledged',
-      acknowledged_by: v_user_id,
+      acknowledged_by: hubActorId,
       acknowledged_at: nowIso,
       acknowledgment_note: note || existing.acknowledgment_note || 'Acknowledged by Spoke Wayfinder',
       updated_at: nowIso,
@@ -632,7 +646,8 @@ export async function handleWayfinderAcknowledgeSpokeInfraction(ctx: {
     supabaseAdmin,
     gameDb,
     gameName: updated.spoke_name || game.name || 'Partner Spoke',
-    actorId: v_user_id,
+    hubActorId,
+    spokeActorId: v_user_id,
     action: 'Wayfinder Acknowledged Spoke Compliance Infraction',
     hubTable: 'spoke_compliance_infractions',
     spokeTable: 'spoke_compliance_infractions',

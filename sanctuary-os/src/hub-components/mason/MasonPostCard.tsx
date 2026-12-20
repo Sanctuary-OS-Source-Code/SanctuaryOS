@@ -188,7 +188,7 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
           />
         </span>
         <span className="relative flex items-center gap-1.5 hover:text-[var(--text)] cursor-pointer" onClick={(e) => onToggleLike && onToggleLike(e, post)}>
-          <span className="material-symbols-outlined !text-[16px]">{t("icon_favorite", "favorite")}</span> {(post.likes?.[0]?.count || 0).toLocaleString()}
+          <span className="material-symbols-outlined !text-[16px]">{t("icon_favorite", "favorite")}</span> {(typeof post.likes?.[0]?.count === "number" ? post.likes[0].count : Array.isArray(post.likes) ? post.likes.length : 0).toLocaleString()}
           <HoverTooltip
             title={t("ui_likes", "Likes")}
             icon={t("icon_favorite", "favorite")}
@@ -264,11 +264,17 @@ export default function MasonPostCard({ post, index, onPostClick, onToggleLike, 
           },
         ];
         if (onToggleLike) {
+          const resolvedLikesCount =
+            typeof post.likes?.[0]?.count === "number"
+              ? post.likes[0].count
+              : Array.isArray(post.likes)
+                ? post.likes.length
+                : 0;
           items.push({
             id: "like",
             label: t("ui_likes", "Likes"),
             icon: t("icon_favorite", "favorite"),
-            badge: String((post.likes?.[0]?.count || 0).toLocaleString()),
+            badge: String(resolvedLikesCount.toLocaleString()),
             onClick: () => onToggleLike(e, post),
           });
         }

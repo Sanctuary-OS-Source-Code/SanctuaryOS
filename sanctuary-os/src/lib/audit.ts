@@ -1524,23 +1524,11 @@ async function writeSpokeAndCoreAuditLog(params: {
   );
 
   if (!isStandaloneSingleDb) {
-    let spokeWriteSucceeded = false;
-    const spokeClient = getActiveGameClient() || supabase;
-    if (spokeClient) {
-      const { error: directErr } = await spokeClient
-        .from("audit_logs")
-        .insert(spokePayload);
-      if (!directErr) {
-        spokeWriteSucceeded = true;
-      }
-    }
-    if (!spokeWriteSucceeded) {
-      await supabase.rpc("secure_upsert_cloud_file", {
-        p_token: state.session?.access_token || "",
-        p_target: "audit_logs",
-        p_payload: spokePayload,
-      });
-    }
+    await supabase.rpc("secure_upsert_cloud_file", {
+      p_token: state.session?.access_token || "",
+      p_target: "audit_logs",
+      p_payload: spokePayload,
+    });
     return;
   }
 

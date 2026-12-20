@@ -1,15 +1,36 @@
 import { useStore } from "../store";
+import { getSpokeClientById } from "../supabase";
 
 export interface ResolveComplianceHashTiersOptions {
   forceRefresh?: boolean;
   workspaceId?: string;
 }
 
-const STORAGE_KEY_PREFIX = "sanctuary_restricted_hash_tiers_";
+const LEGACY_STORAGE_KEY_PREFIX = "sanctuary_restricted_hash_tiers_";
 const workspaceCacheMap = new Map<string, Map<string, number>>();
 const resolvedHashesByWs = new Map<string, Set<string>>();
 
 let eventsBound = false;
+let legacyStoragePurged = false;
+
+function purgeLegacyLocalStorageHashTiers(): void {
+  if (legacyStoragePurged || typeof localStorage === "undefined") return;
+  legacyStoragePurged = true;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LEGACY_STORAGE_KEY_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 function getEffectiveWorkspaceId(workspaceId?: string): string {
   if (workspaceId && String(workspaceId).trim()) return String(workspaceId).trim();
@@ -36,41 +57,29 @@ export function normalizeComplianceHash(raw: unknown): string {
 }
 
 function getOrLoadWorkspaceCache(wsId: string): Map<string, number> {
+  purgeLegacyLocalStorageHashTiers();
   const existing = workspaceCacheMap.get(wsId);
   if (existing) return existing;
 
+  // Volatile RAM-only cache: never persist restricted SHA-256 hash maps to disk/localStorage
   const map = new Map<string, number>();
-  try {
-    const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${wsId}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        for (const [k, v] of Object.entries(parsed)) {
-          const hash = normalizeComplianceHash(k);
-          const tier = Number(v);
-          if (hash && Number.isFinite(tier) && tier >= 1 && tier <= 8) {
-            map.set(hash, tier);
-          }
-        }
-      }
-    }
-  } catch {
-    // Ignore storage read errors
-  }
   workspaceCacheMap.set(wsId, map);
   return map;
 }
 
-function persistWorkspaceCache(wsId: string, cache: Map<string, number>): void {
-  try {
-    const obj: Record<string, number> = {};
-    cache.forEach((tier, hash) => {
-      if (tier >= 1 && tier <= 8) obj[hash] = tier;
-    });
-    localStorage.setItem(`${STORAGE_KEY_PREFIX}${wsId}`, JSON.stringify(obj));
-  } catch {
-    // Ignore storage quota errors
+function shuffleArrayInPlace<T>(items: T[]): T[] {
+  if (items.length <= 1) return items;
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const rand = new Uint32Array(items.length);
+    crypto.getRandomValues(rand);
+    for (let i = items.length - 1; i > 0; i--) {
+      const j = rand[i] % (i + 1);
+      const tmp = items[i];
+      items[i] = items[j];
+      items[j] = tmp;
+    }
   }
+  return items;
 }
 
 function ensureEventsBound(): void {
@@ -131,17 +140,25 @@ export async function resolveComplianceHashTiers(
     return new Map(cache);
   }
 
+  shuffleArrayInPlace(hashesToQuery);
+
+  // Prefer zero-JWT anonymous Spoke client so hash-tier lookups carry zero user session correlation
+  const anonSpokeClient = await getSpokeClientById(wsId).catch(() => null);
+  const rpcClient =
+    anonSpokeClient && typeof anonSpokeClient.rpc === "function"
+      ? anonSpokeClient
+      : supabaseClient;
+
   const CHUNK_SIZE = 250;
   const chunks: string[][] = [];
   for (let i = 0; i < hashesToQuery.length; i += CHUNK_SIZE) {
     chunks.push(hashesToQuery.slice(i, i + CHUNK_SIZE));
   }
 
-  let cacheMutated = false;
   await Promise.all(
     chunks.map(async (chunk) => {
       try {
-        const { data, error } = await supabaseClient.rpc("get_compliance_hash_tiers", {
+        const { data, error } = await rpcClient.rpc("get_compliance_hash_tiers", {
           p_hashes: chunk,
         });
         if (error) {
@@ -149,7 +166,7 @@ export async function resolveComplianceHashTiers(
           return;
         }
         for (const h of chunk) {
-          if (cache.delete(h)) cacheMutated = true;
+          cache.delete(h);
           checkedSet!.add(h);
         }
         if (Array.isArray(data)) {
@@ -158,7 +175,6 @@ export async function resolveComplianceHashTiers(
             const tier = Number(row?.compliance_tier ?? 0);
             if (hash && Number.isFinite(tier) && tier >= 1 && tier <= 8) {
               cache.set(hash, tier);
-              cacheMutated = true;
             }
           }
         }
@@ -167,10 +183,6 @@ export async function resolveComplianceHashTiers(
       }
     })
   );
-
-  if (cacheMutated) {
-    persistWorkspaceCache(wsId, cache);
-  }
 
   return new Map(cache);
 }

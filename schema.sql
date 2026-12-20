@@ -793,13 +793,18 @@ CREATE TABLE IF NOT EXISTS public.content_flags (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     content_type TEXT NOT NULL,
     content_id UUID NOT NULL,
-    reporter_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    requested_tier SMALLINT,
+    reporter_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
     reason TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc'::text, NOW()),
     resolved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     resolution_note TEXT
 );
+
+ALTER TABLE IF EXISTS public.content_flags
+    ADD COLUMN IF NOT EXISTS requested_tier SMALLINT,
+    ALTER COLUMN reporter_id DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.global_network_status (
     id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -1446,8 +1451,9 @@ DECLARE
     v_rec RECORD;
     v_computed TEXT;
 BEGIN
-    IF COALESCE(auth.role(), '') = 'service_role'
-       OR session_user IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+       OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+       OR session_user IN ('postgres', 'supabase_admin', 'service_role') THEN
         RETURN true;
     END IF;
 
@@ -1539,8 +1545,9 @@ DECLARE
     v_key TEXT;
 BEGIN
     IF NOT sanctuary_internal.is_verified_hub_gateway()
-       AND COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+       AND COALESCE((SELECT auth.jwt() ->> 'role'), '') IS DISTINCT FROM 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -1630,6 +1637,271 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION sanctuary_internal.migrate_spoke_profile_to_blinded_uuid(
+    p_legacy_uuid UUID,
+    p_blinded_uuid UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_legacy public.profiles%ROWTYPE;
+    v_blinded public.profiles%ROWTYPE;
+    v_has_blinded BOOLEAN := false;
+    v_final_username TEXT;
+    v_final_role TEXT;
+    v_final_scopes TEXT[];
+BEGIN
+    IF p_legacy_uuid IS NULL OR p_blinded_uuid IS NULL THEN
+        RAISE EXCEPTION 'Both p_legacy_uuid and p_blinded_uuid are required.';
+    END IF;
+
+    IF p_legacy_uuid = p_blinded_uuid THEN
+        SELECT * INTO v_blinded FROM public.profiles WHERE id = p_blinded_uuid;
+        RETURN jsonb_build_object(
+            'ok', true,
+            'already_migrated', true,
+            'id', p_blinded_uuid,
+            'profile', CASE WHEN v_blinded.id IS NOT NULL THEN to_jsonb(v_blinded) - 'dev_build_until' - 'donation_credit_cents' - 'total_months_unlocked' ELSE NULL END
+        );
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM auth.users WHERE id = p_legacy_uuid) THEN
+        RAISE EXCEPTION 'Refusing to blind an active standalone auth.users account UUID.';
+    END IF;
+
+    SELECT * INTO v_legacy
+    FROM public.profiles
+    WHERE id = p_legacy_uuid
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        SELECT * INTO v_blinded FROM public.profiles WHERE id = p_blinded_uuid;
+        RETURN jsonb_build_object(
+            'ok', true,
+            'already_migrated', true,
+            'id', p_blinded_uuid,
+            'profile', CASE WHEN v_blinded.id IS NOT NULL THEN to_jsonb(v_blinded) - 'dev_build_until' - 'donation_credit_cents' - 'total_months_unlocked' ELSE NULL END
+        );
+    END IF;
+
+    SELECT * INTO v_blinded
+    FROM public.profiles
+    WHERE id = p_blinded_uuid
+    FOR UPDATE;
+    v_has_blinded := FOUND;
+
+    PERFORM set_config('sanctuary.allow_profile_relink', 'true', true);
+
+    v_final_username := CASE
+        WHEN COALESCE(btrim(v_legacy.username), '') = ''
+             OR lower(v_legacy.username) LIKE ('citizen_' || lower(left(p_legacy_uuid::text, 6)) || '%')
+        THEN 'Citizen_' || lower(left(replace(p_blinded_uuid::text, '-', ''), 8))
+        ELSE v_legacy.username
+    END;
+
+    UPDATE public.profiles
+    SET username = '__migrating_' || replace(p_legacy_uuid::text, '-', '')
+    WHERE id = p_legacy_uuid;
+
+    IF EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE lower(username) = lower(v_final_username)
+          AND id NOT IN (p_legacy_uuid, p_blinded_uuid)
+    ) THEN
+        v_final_username := v_final_username || '_' || left(replace(p_blinded_uuid::text, '-', ''), 4);
+    END IF;
+
+    IF v_has_blinded THEN
+        v_final_role := CASE
+            WHEN v_blinded.role IN ('wayfinder', 'admin') THEN v_blinded.role
+            WHEN v_legacy.role IN ('wayfinder', 'admin') THEN v_legacy.role
+            WHEN v_blinded.role = 'oversight' OR v_legacy.role = 'oversight' THEN 'oversight'
+            WHEN v_blinded.role = 'senior_architect' OR v_legacy.role = 'senior_architect' THEN 'senior_architect'
+            WHEN v_blinded.role = 'architect' OR v_legacy.role = 'architect' THEN 'architect'
+            WHEN v_blinded.role = 'mason' OR v_legacy.role = 'mason' THEN 'mason'
+            ELSE COALESCE(NULLIF(v_legacy.role, ''), v_blinded.role, 'citizen')
+        END;
+        v_final_scopes := COALESCE(v_legacy.role_scopes, v_blinded.role_scopes);
+
+        UPDATE public.profiles
+        SET username = v_final_username,
+            role = v_final_role,
+            role_scopes = v_final_scopes,
+            is_banned = COALESCE(v_blinded.is_banned, false) OR COALESCE(v_legacy.is_banned, false),
+            blacklist_reason = COALESCE(v_blinded.blacklist_reason, v_legacy.blacklist_reason),
+            is_comm_banned = COALESCE(v_blinded.is_comm_banned, false) OR COALESCE(v_legacy.is_comm_banned, false),
+            comm_blacklist_reason = COALESCE(v_blinded.comm_blacklist_reason, v_legacy.comm_blacklist_reason),
+            dmca_strike_count = GREATEST(COALESCE(v_blinded.dmca_strike_count, 0), COALESCE(v_legacy.dmca_strike_count, 0)),
+            cloud_publishing_revoked = COALESCE(v_blinded.cloud_publishing_revoked, false) OR COALESCE(v_legacy.cloud_publishing_revoked, false),
+            dev_build_until = NULL,
+            donation_credit_cents = 0,
+            total_months_unlocked = 0
+        WHERE id = p_blinded_uuid;
+    ELSE
+        v_final_role := COALESCE(NULLIF(v_legacy.role, ''), 'citizen');
+        v_final_scopes := v_legacy.role_scopes;
+
+        INSERT INTO public.profiles (
+            id, username, role, role_scopes, is_banned, blacklist_reason,
+            is_comm_banned, comm_blacklist_reason, dmca_strike_count,
+            cloud_publishing_revoked, dev_build_until, donation_credit_cents,
+            total_months_unlocked, created_at
+        ) VALUES (
+            p_blinded_uuid,
+            v_final_username,
+            v_final_role,
+            v_final_scopes,
+            COALESCE(v_legacy.is_banned, false),
+            v_legacy.blacklist_reason,
+            COALESCE(v_legacy.is_comm_banned, false),
+            v_legacy.comm_blacklist_reason,
+            COALESCE(v_legacy.dmca_strike_count, 0),
+            COALESCE(v_legacy.cloud_publishing_revoked, false),
+            NULL,
+            0,
+            0,
+            COALESCE(v_legacy.created_at, NOW())
+        );
+    END IF;
+
+    IF to_regclass('public.mason_signing_keys') IS NOT NULL THEN
+        UPDATE public.mason_signing_keys SET profile_id = p_blinded_uuid WHERE profile_id = p_legacy_uuid;
+    END IF;
+
+    IF to_regclass('public.mason_applications') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.mason_applications
+            WHERE applicant_profile_id = p_blinded_uuid AND status = 'pending'
+        ) THEN
+            UPDATE public.mason_applications
+            SET status = 'withdrawn', updated_at = NOW()
+            WHERE applicant_profile_id = p_legacy_uuid AND status = 'pending';
+        END IF;
+        UPDATE public.mason_applications SET applicant_profile_id = p_blinded_uuid WHERE applicant_profile_id = p_legacy_uuid;
+        UPDATE public.mason_applications SET reviewed_by = p_blinded_uuid WHERE reviewed_by = p_legacy_uuid;
+    END IF;
+
+    IF to_regclass('public.spoke_staff_applications') IS NOT NULL THEN
+        UPDATE public.spoke_staff_applications leg
+        SET status = 'withdrawn', updated_at = NOW()
+        WHERE leg.applicant_profile_id = p_legacy_uuid
+          AND leg.status = 'pending'
+          AND EXISTS (
+              SELECT 1 FROM public.spoke_staff_applications b
+              WHERE b.applicant_profile_id = p_blinded_uuid
+                AND b.target_role = leg.target_role
+                AND b.status = 'pending'
+          );
+        UPDATE public.spoke_staff_applications SET applicant_profile_id = p_blinded_uuid WHERE applicant_profile_id = p_legacy_uuid;
+        UPDATE public.spoke_staff_applications SET reviewed_by = p_blinded_uuid WHERE reviewed_by = p_legacy_uuid;
+    END IF;
+
+    IF to_regclass('sanctuary_internal.spoke_relink_commitments') IS NOT NULL THEN
+        INSERT INTO sanctuary_internal.spoke_relink_commitments (profile_id, commitment_hash, updated_at)
+        SELECT p_blinded_uuid, commitment_hash, updated_at
+        FROM sanctuary_internal.spoke_relink_commitments
+        WHERE profile_id = p_legacy_uuid
+        ON CONFLICT (profile_id) DO NOTHING;
+        DELETE FROM sanctuary_internal.spoke_relink_commitments WHERE profile_id = p_legacy_uuid;
+    END IF;
+
+    UPDATE public.masons SET profile_id = p_blinded_uuid WHERE profile_id = p_legacy_uuid;
+
+    INSERT INTO public.mason_followers (user_id, mason_id, created_at)
+    SELECT p_blinded_uuid, mason_id, created_at
+    FROM public.mason_followers
+    WHERE user_id = p_legacy_uuid
+    ON CONFLICT (user_id, mason_id) DO NOTHING;
+    DELETE FROM public.mason_followers WHERE user_id = p_legacy_uuid;
+
+    UPDATE public.mods SET last_updated_by = p_blinded_uuid WHERE last_updated_by = p_legacy_uuid;
+    UPDATE public.blueprints SET mason_id = p_blinded_uuid WHERE mason_id::text = p_legacy_uuid::text;
+    UPDATE public.blueprint_reports SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.nexus_reports SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.nexus_assets SET author_id = p_blinded_uuid WHERE author_id = p_legacy_uuid;
+    UPDATE public.mason_post_comments SET author_id = p_blinded_uuid WHERE author_id = p_legacy_uuid;
+
+    INSERT INTO public.mason_post_likes (post_id, user_id, created_at)
+    SELECT post_id, p_blinded_uuid, created_at
+    FROM public.mason_post_likes
+    WHERE user_id = p_legacy_uuid
+    ON CONFLICT (post_id, user_id) DO NOTHING;
+    DELETE FROM public.mason_post_likes WHERE user_id = p_legacy_uuid;
+
+    UPDATE public.mason_post_views SET user_id = NULL WHERE user_id = p_legacy_uuid;
+
+    INSERT INTO public.dispatch_poll_votes (broadcast_id, poll_id, option_id, user_id, created_at)
+    SELECT broadcast_id, poll_id, option_id, p_blinded_uuid, created_at
+    FROM public.dispatch_poll_votes
+    WHERE user_id = p_legacy_uuid
+    ON CONFLICT (broadcast_id, poll_id, option_id, user_id) DO NOTHING;
+    DELETE FROM public.dispatch_poll_votes WHERE user_id = p_legacy_uuid;
+
+    UPDATE public.notifications SET user_id = p_blinded_uuid WHERE user_id = p_legacy_uuid;
+    UPDATE public.notifications SET actor_id = p_blinded_uuid WHERE actor_id = p_legacy_uuid;
+    UPDATE public.audit_logs SET actor_id = p_blinded_uuid WHERE actor_id = p_legacy_uuid;
+    UPDATE public.content_flags SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.content_flags SET resolved_by = p_blinded_uuid WHERE resolved_by = p_legacy_uuid;
+
+    UPDATE public.sanctuary_tickets SET author_id = p_blinded_uuid WHERE author_id = p_legacy_uuid;
+    UPDATE public.sanctuary_tickets SET assigned_to = p_blinded_uuid WHERE assigned_to = p_legacy_uuid;
+    UPDATE public.sanctuary_tickets
+    SET specialist_ids = array_replace(specialist_ids, p_legacy_uuid, p_blinded_uuid)
+    WHERE p_legacy_uuid = ANY(specialist_ids);
+    UPDATE public.sanctuary_tickets
+    SET metadata = regexp_replace(metadata::text, p_legacy_uuid::text, p_blinded_uuid::text, 'gi')::jsonb
+    WHERE metadata IS NOT NULL
+      AND metadata::text ILIKE '%' || p_legacy_uuid::text || '%';
+    UPDATE public.sanctuary_ticket_internal_notes SET author_id = p_blinded_uuid WHERE author_id = p_legacy_uuid;
+
+    UPDATE public.tracked_template_files SET added_by = p_blinded_uuid WHERE added_by = p_legacy_uuid;
+    UPDATE public.heuristic_signatures SET created_by = p_blinded_uuid::text WHERE lower(COALESCE(created_by, '')) = lower(p_legacy_uuid::text);
+    UPDATE public.hardware_bans SET banned_by = p_blinded_uuid WHERE banned_by = p_legacy_uuid;
+    UPDATE public.pwa_push_subscriptions SET user_id = NULL WHERE user_id = p_legacy_uuid;
+
+    DELETE FROM public.profiles WHERE id = p_legacy_uuid;
+
+    PERFORM set_config('sanctuary.allow_profile_relink', 'false', true);
+
+    SELECT * INTO v_blinded FROM public.profiles WHERE id = p_blinded_uuid;
+    RETURN jsonb_build_object(
+        'ok', true,
+        'migrated', true,
+        'id', p_blinded_uuid,
+        'profile', to_jsonb(v_blinded) - 'dev_build_until' - 'donation_credit_cents' - 'total_months_unlocked'
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.migrate_spoke_profile_to_blinded_uuid(UUID, UUID) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.gateway_migrate_spoke_profile_uuid(
+    p_legacy_uuid UUID,
+    p_blinded_uuid UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    IF NOT sanctuary_internal.is_verified_hub_gateway()
+       AND COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RAISE EXCEPTION 'Forbidden: Verified Hub Gateway authorization required.';
+    END IF;
+
+    RETURN sanctuary_internal.migrate_spoke_profile_to_blinded_uuid(p_legacy_uuid, p_blinded_uuid);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.gateway_migrate_spoke_profile_uuid(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.gateway_migrate_spoke_profile_uuid(UUID, UUID) TO anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION sanctuary_internal.relink_spoke_profile_uuid(
     p_legacy_uuid UUID,
     p_new_uid UUID,
@@ -1638,7 +1910,7 @@ CREATE OR REPLACE FUNCTION sanctuary_internal.relink_spoke_profile_uuid(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth, sanctuary_internal
+SET search_path = public, auth, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_legacy_profile public.profiles%ROWTYPE;
@@ -1705,6 +1977,38 @@ BEGIN
 
     PERFORM set_config('sanctuary.allow_profile_relink', 'true', true);
 
+    IF to_regclass('public.mason_signing_keys') IS NOT NULL THEN
+        UPDATE public.mason_signing_keys SET profile_id = p_new_uid WHERE profile_id = p_legacy_uuid;
+    END IF;
+
+    IF to_regclass('public.mason_applications') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.mason_applications
+            WHERE applicant_profile_id = p_new_uid AND status = 'pending'
+        ) THEN
+            UPDATE public.mason_applications
+            SET status = 'withdrawn', updated_at = NOW()
+            WHERE applicant_profile_id = p_legacy_uuid AND status = 'pending';
+        END IF;
+        UPDATE public.mason_applications SET applicant_profile_id = p_new_uid WHERE applicant_profile_id = p_legacy_uuid;
+        UPDATE public.mason_applications SET reviewed_by = p_new_uid WHERE reviewed_by = p_legacy_uuid;
+    END IF;
+
+    IF to_regclass('public.spoke_staff_applications') IS NOT NULL THEN
+        UPDATE public.spoke_staff_applications leg
+        SET status = 'withdrawn', updated_at = NOW()
+        WHERE leg.applicant_profile_id = p_legacy_uuid
+          AND leg.status = 'pending'
+          AND EXISTS (
+              SELECT 1 FROM public.spoke_staff_applications b
+              WHERE b.applicant_profile_id = p_new_uid
+                AND b.target_role = leg.target_role
+                AND b.status = 'pending'
+          );
+        UPDATE public.spoke_staff_applications SET applicant_profile_id = p_new_uid WHERE applicant_profile_id = p_legacy_uuid;
+        UPDATE public.spoke_staff_applications SET reviewed_by = p_new_uid WHERE reviewed_by = p_legacy_uuid;
+    END IF;
+
     UPDATE public.masons SET profile_id = p_new_uid WHERE profile_id = p_legacy_uuid;
 
     INSERT INTO public.mason_followers (user_id, mason_id, created_at)
@@ -1715,10 +2019,10 @@ BEGIN
     DELETE FROM public.mason_followers WHERE user_id = p_legacy_uuid;
 
     UPDATE public.mods SET last_updated_by = p_new_uid WHERE last_updated_by = p_legacy_uuid;
-    UPDATE public.blueprints SET mason_id = p_new_uid WHERE mason_id = p_legacy_uuid;
-    UPDATE public.blueprint_reports SET reporter_id = p_new_uid WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.blueprints SET mason_id = p_new_uid WHERE mason_id::text = p_legacy_uuid::text;
+    UPDATE public.blueprint_reports SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
     UPDATE public.nexus_assets SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
-    UPDATE public.nexus_reports SET reporter_id = p_new_uid WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.nexus_reports SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
     UPDATE public.mason_post_comments SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
 
     INSERT INTO public.mason_post_likes (post_id, user_id, created_at)
@@ -1728,12 +2032,7 @@ BEGIN
     ON CONFLICT (post_id, user_id) DO NOTHING;
     DELETE FROM public.mason_post_likes WHERE user_id = p_legacy_uuid;
 
-    INSERT INTO public.mason_post_views (post_id, user_id, created_at)
-    SELECT post_id, p_new_uid, created_at
-    FROM public.mason_post_views
-    WHERE user_id = p_legacy_uuid
-    ON CONFLICT (post_id, user_id) DO NOTHING;
-    DELETE FROM public.mason_post_views WHERE user_id = p_legacy_uuid;
+    UPDATE public.mason_post_views SET user_id = NULL WHERE user_id = p_legacy_uuid;
 
     INSERT INTO public.dispatch_poll_votes (broadcast_id, poll_id, option_id, user_id, created_at)
     SELECT broadcast_id, poll_id, option_id, p_new_uid, created_at
@@ -1745,15 +2044,20 @@ BEGIN
     UPDATE public.notifications SET user_id = p_new_uid WHERE user_id = p_legacy_uuid;
     UPDATE public.notifications SET actor_id = p_new_uid WHERE actor_id = p_legacy_uuid;
     UPDATE public.audit_logs SET actor_id = p_new_uid WHERE actor_id = p_legacy_uuid;
-    UPDATE public.content_flags SET reporter_id = p_new_uid WHERE reporter_id = p_legacy_uuid;
+    UPDATE public.content_flags SET reporter_id = NULL WHERE reporter_id = p_legacy_uuid;
     UPDATE public.content_flags SET resolved_by = p_new_uid WHERE resolved_by = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET assigned_to = p_new_uid WHERE assigned_to = p_legacy_uuid;
     UPDATE public.sanctuary_tickets SET specialist_ids = array_replace(specialist_ids, p_legacy_uuid, p_new_uid) WHERE p_legacy_uuid = ANY(specialist_ids);
+    UPDATE public.sanctuary_tickets
+    SET metadata = regexp_replace(metadata::text, p_legacy_uuid::text, p_new_uid::text, 'gi')::jsonb
+    WHERE metadata IS NOT NULL
+      AND metadata::text ILIKE '%' || p_legacy_uuid::text || '%';
     UPDATE public.sanctuary_ticket_internal_notes SET author_id = p_new_uid WHERE author_id = p_legacy_uuid;
-    UPDATE public.heuristic_signatures SET created_by = p_new_uid::text WHERE created_by = p_legacy_uuid::text;
+    UPDATE public.heuristic_signatures SET created_by = p_new_uid::text WHERE lower(COALESCE(created_by, '')) = lower(p_legacy_uuid::text);
     UPDATE public.tracked_template_files SET added_by = p_new_uid WHERE added_by = p_legacy_uuid;
-    UPDATE public.pwa_push_subscriptions SET user_id = p_new_uid WHERE user_id = p_legacy_uuid;
+    UPDATE public.hardware_bans SET banned_by = p_new_uid WHERE banned_by = p_legacy_uuid;
+    UPDATE public.pwa_push_subscriptions SET user_id = NULL WHERE user_id = p_legacy_uuid;
 
     DELETE FROM sanctuary_internal.spoke_relink_commitments WHERE profile_id = p_legacy_uuid;
     DELETE FROM public.profiles WHERE id = p_legacy_uuid;
@@ -1810,15 +2114,570 @@ $$;
 
 REVOKE ALL ON FUNCTION sanctuary_internal.relink_spoke_profile_uuid(UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
 
+CREATE OR REPLACE FUNCTION public.is_spoke_profile_orphaned(p_profile_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth, sanctuary_internal, pg_temp
+AS $$
+    SELECT p_profile_id IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1
+           FROM sanctuary_internal.spoke_gateway_tokens
+           WHERE is_active = true
+             AND (expires_at IS NULL OR expires_at > NOW())
+       )
+       AND NOT EXISTS (
+           SELECT 1
+           FROM auth.users u
+           WHERE u.id = p_profile_id
+       );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_spoke_profile_orphaned(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_spoke_profile_orphaned(UUID) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.relink_orphaned_severed_mason_profile(
+    p_mason_id UUID,
+    p_target_profile_id UUID DEFAULT NULL,
+    p_proof_mode TEXT DEFAULT 'manifest_or_repo',
+    p_signing_pubkey_b64 TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_caller_uid UUID := (SELECT auth.uid());
+    v_is_privileged BOOLEAN := (
+        sanctuary_internal.is_verified_hub_gateway()
+        OR sanctuary_internal.spoke_user_role() IN ('wayfinder', 'oversight', 'admin')
+        OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
+    v_target_uid UUID := COALESCE(p_target_profile_id, v_caller_uid);
+    v_mason public.masons%ROWTYPE;
+    v_legacy_uid UUID;
+    v_legacy_prof public.profiles%ROWTYPE;
+    v_target_prof public.profiles%ROWTYPE;
+    v_has_legacy_prof BOOLEAN := false;
+    v_clean_mode TEXT := lower(btrim(COALESCE(p_proof_mode, 'manifest_or_repo')));
+    v_clean_pubkey TEXT := btrim(COALESCE(p_signing_pubkey_b64, ''));
+    v_verified_app_exists BOOLEAN := false;
+    v_matching_key_exists BOOLEAN := false;
+BEGIN
+    IF v_target_uid IS NULL OR p_mason_id IS NULL THEN
+        RAISE EXCEPTION 'Authenticated target profile and mason_id are required.';
+    END IF;
+
+    IF NOT v_is_privileged AND v_caller_uid IS DISTINCT FROM v_target_uid THEN
+        RAISE EXCEPTION 'Forbidden: Cannot relink an orphaned Creator profile onto another user.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM sanctuary_internal.spoke_gateway_tokens
+        WHERE is_active = true AND (expires_at IS NULL OR expires_at > NOW())
+    ) AND NOT v_is_privileged THEN
+        RAISE EXCEPTION 'Forbidden: Severed Creator fallback relink is only active on standalone or severed Spokes.';
+    END IF;
+
+    SELECT * INTO v_mason FROM public.masons WHERE id = p_mason_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Target Creator profile not found.';
+    END IF;
+
+    v_legacy_uid := v_mason.profile_id;
+    IF v_legacy_uid IS NOT NULL AND v_legacy_uid = v_target_uid THEN
+        RETURN jsonb_build_object('ok', true, 'already_linked', true, 'mason_id', p_mason_id, 'profile_id', v_target_uid);
+    END IF;
+
+    IF v_legacy_uid IS NOT NULL AND EXISTS (SELECT 1 FROM auth.users u WHERE u.id = v_legacy_uid) THEN
+        RAISE EXCEPTION 'Forbidden: Target Creator profile is bound to an active local authentication account.';
+    END IF;
+
+    SELECT * INTO v_target_prof FROM public.profiles WHERE id = v_target_uid FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Active Spoke profile not found.';
+    END IF;
+
+    IF COALESCE(v_target_prof.is_banned, false) OR COALESCE(v_target_prof.cloud_publishing_revoked, false) THEN
+        RAISE EXCEPTION 'Forbidden: Restricted accounts cannot claim Creator profiles.';
+    END IF;
+
+    IF NOT v_is_privileged THEN
+        IF v_clean_mode = 'ed25519_lineage' AND v_clean_pubkey <> '' THEN
+            SELECT EXISTS (
+                SELECT 1
+                FROM public.mason_signing_keys k
+                WHERE k.mason_id = p_mason_id
+                  AND k.public_key_b64 = v_clean_pubkey
+                  AND k.revoked_at IS NULL
+            ) OR EXISTS (
+                SELECT 1
+                FROM public.mods m
+                WHERE m.mason_id = p_mason_id
+                  AND m.lineage_root_pubkey = v_clean_pubkey
+            )
+            INTO v_matching_key_exists;
+        END IF;
+
+        SELECT EXISTS (
+            SELECT 1
+            FROM public.mason_applications ma
+            WHERE ma.applicant_profile_id = v_target_uid
+              AND ma.target_mason_id = p_mason_id
+              AND ma.proof_check_status = 'verified'
+              AND (
+                  ma.status = 'approved'
+                  OR (
+                      ma.proof_method = 'manifest_or_repo'
+                      AND COALESCE(ma.proof_url, '') ~* '\.sanctuary\.(manifest|catalog)\.json($|\?)'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM public.mods m
+                          LEFT JOIN public.mod_versions mv ON mv.mod_id = m.id
+                          WHERE m.mason_id = p_mason_id
+                            AND (
+                                lower(COALESCE(m.url, '')) = lower(ma.proof_url)
+                                OR lower(COALESCE(mv.download_url, '')) = lower(ma.proof_url)
+                            )
+                      )
+                  )
+              )
+        )
+        INTO v_verified_app_exists;
+
+        IF NOT v_verified_app_exists AND NOT v_matching_key_exists THEN
+            RAISE EXCEPTION 'Self-service severed Creator relink requires a live-verified .sanctuary.manifest.json / .sanctuary.catalog.json challenge or Oversight approval.';
+        END IF;
+    END IF;
+
+    PERFORM set_config('sanctuary.allow_profile_relink', 'true', true);
+
+    IF v_legacy_uid IS NOT NULL THEN
+        SELECT * INTO v_legacy_prof FROM public.profiles WHERE id = v_legacy_uid FOR UPDATE;
+        v_has_legacy_prof := FOUND;
+
+        IF v_has_legacy_prof AND (COALESCE(v_legacy_prof.is_banned, false) OR COALESCE(v_legacy_prof.cloud_publishing_revoked, false)) THEN
+            PERFORM set_config('sanctuary.allow_profile_relink', 'false', true);
+            RAISE EXCEPTION 'Forbidden: Orphaned Creator profile carries an active statutory or security restriction.';
+        END IF;
+
+        IF to_regclass('public.mason_signing_keys') IS NOT NULL THEN
+            UPDATE public.mason_signing_keys SET profile_id = v_target_uid WHERE mason_id = p_mason_id OR profile_id = v_legacy_uid;
+        END IF;
+        UPDATE public.mods SET last_updated_by = v_target_uid WHERE last_updated_by = v_legacy_uid;
+        UPDATE public.blueprints SET mason_id = v_target_uid WHERE mason_id::text = v_legacy_uid::text;
+        UPDATE public.nexus_assets SET author_id = v_target_uid WHERE author_id = v_legacy_uid;
+        DELETE FROM sanctuary_internal.spoke_relink_commitments WHERE profile_id = v_legacy_uid;
+    END IF;
+
+    UPDATE public.masons
+    SET profile_id = v_target_uid,
+        is_verified = true
+    WHERE id = p_mason_id;
+
+    UPDATE public.profiles
+    SET role = CASE
+            WHEN lower(COALESCE(role, 'citizen')) IN ('wayfinder', 'admin', 'oversight', 'senior_architect', 'architect') THEN role
+            ELSE 'mason'
+        END,
+        dmca_strike_count = GREATEST(
+            COALESCE(v_target_prof.dmca_strike_count, 0),
+            CASE WHEN v_has_legacy_prof THEN COALESCE(v_legacy_prof.dmca_strike_count, 0) ELSE 0 END
+        ),
+        cloud_publishing_revoked = COALESCE(v_target_prof.cloud_publishing_revoked, false)
+            OR (CASE WHEN v_has_legacy_prof THEN COALESCE(v_legacy_prof.cloud_publishing_revoked, false) ELSE false END)
+    WHERE id = v_target_uid;
+
+    INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
+    VALUES (
+        'Severed Orphaned Creator Profile Relinked',
+        'masons',
+        v_mason.name,
+        NULL,
+        'Verified orphaned Creator relink (' || v_clean_mode || ')'
+    );
+
+    PERFORM set_config('sanctuary.allow_profile_relink', 'false', true);
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'mason_id', p_mason_id,
+        'mason_name', v_mason.name,
+        'profile_id', v_target_uid,
+        'previous_profile_id', v_legacy_uid
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+    NEW.ip := NULL;
+    NEW.user_agent := NULL;
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger() FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.slim_aged_homestead_lab_logs(
+    p_resolved_days INTEGER DEFAULT 7,
+    p_open_days INTEGER DEFAULT 45
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_slimmed_count INTEGER := 0;
+BEGIN
+    IF to_regclass('public.homestead_lab_logs') IS NULL THEN
+        RETURN 0;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'homestead_lab_logs' AND column_name = 'last_seen_at'
+    ) THEN
+        RETURN 0;
+    END IF;
+
+    WITH slimmed AS (
+        UPDATE public.homestead_lab_logs
+        SET log_text = NULL,
+            raw_log_pruned_at = NOW()
+        WHERE log_text IS NOT NULL
+          AND (
+              (lower(COALESCE(status, '')) = 'resolved'
+               AND COALESCE(last_seen_at, created_at) <= NOW() - make_interval(days => GREATEST(1, COALESCE(p_resolved_days, 7))))
+              OR
+              (COALESCE(last_seen_at, created_at) <= NOW() - make_interval(days => GREATEST(7, COALESCE(p_open_days, 45))))
+          )
+        RETURNING 1
+    )
+    SELECT COUNT(*)::INTEGER INTO v_slimmed_count FROM slimmed;
+
+    RETURN v_slimmed_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.slim_aged_homestead_lab_logs(INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(
+    p_force BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_now_epoch BIGINT := EXTRACT(EPOCH FROM NOW())::BIGINT;
+    v_last_epoch BIGINT := 0;
+    v_sessions_scrubbed INTEGER := 0;
+    v_auth_audit_purged INTEGER := 0;
+    v_staging_purged INTEGER := 0;
+    v_push_purged INTEGER := 0;
+    v_emails_purged INTEGER := 0;
+    v_nonces_purged INTEGER := 0;
+    v_tickets_purged INTEGER := 0;
+    v_views_scrubbed INTEGER := 0;
+    v_lab_slimmed INTEGER := 0;
+    v_take_it_down_holds INTEGER := 0;
+    v_notice RECORD;
+    v_ident TEXT;
+BEGIN
+    BEGIN
+        v_last_epoch := COALESCE(NULLIF(sanctuary_internal.read_runtime_secret('last_spoke_watchdog_sweep_epoch'), '')::BIGINT, 0);
+    EXCEPTION WHEN OTHERS THEN
+        v_last_epoch := 0;
+    END;
+
+    IF NOT COALESCE(p_force, false) AND v_last_epoch > 0 AND (v_now_epoch - v_last_epoch) < 900 THEN
+        RETURN jsonb_build_object(
+            'ok', true,
+            'skipped_throttled', true,
+            'last_sweep_epoch', v_last_epoch
+        );
+    END IF;
+
+    IF to_regclass('sanctuary_internal.runtime_secrets') IS NOT NULL THEN
+        INSERT INTO sanctuary_internal.runtime_secrets (key, value, updated_at)
+        VALUES ('last_spoke_watchdog_sweep_epoch', v_now_epoch::TEXT, NOW())
+        ON CONFLICT (key) DO UPDATE
+        SET value = EXCLUDED.value,
+            updated_at = NOW();
+    END IF;
+
+    BEGIN
+        UPDATE auth.sessions
+        SET ip = NULL,
+            user_agent = NULL
+        WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+        GET DIAGNOSTICS v_sessions_scrubbed = ROW_COUNT;
+    EXCEPTION WHEN OTHERS THEN
+        v_sessions_scrubbed := 0;
+    END;
+
+    BEGIN
+        DELETE FROM auth.audit_log_entries
+        WHERE created_at < (NOW() - INTERVAL '24 hours') OR created_at IS NULL;
+        GET DIAGNOSTICS v_auth_audit_purged = ROW_COUNT;
+    EXCEPTION WHEN OTHERS THEN
+        v_auth_audit_purged := 0;
+    END;
+
+    IF to_regclass('public.citizen_staging_queue') IS NOT NULL THEN
+        DELETE FROM public.citizen_staging_queue
+        WHERE expires_at IS NOT NULL AND expires_at < NOW();
+        GET DIAGNOSTICS v_staging_purged = ROW_COUNT;
+    END IF;
+
+    IF to_regclass('public.pwa_push_subscriptions') IS NOT NULL THEN
+        UPDATE public.pwa_push_subscriptions
+        SET user_id = NULL,
+            device_label = NULL
+        WHERE user_id IS NOT NULL OR device_label IS NOT NULL;
+
+        DELETE FROM public.pwa_push_subscriptions
+        WHERE updated_at < (NOW() - INTERVAL '30 days');
+        GET DIAGNOSTICS v_push_purged = ROW_COUNT;
+    END IF;
+
+    IF to_regclass('public.donation_event_nonces') IS NOT NULL THEN
+        DELETE FROM public.donation_event_nonces
+        WHERE processed_at < (NOW() - INTERVAL '90 days');
+        GET DIAGNOSTICS v_nonces_purged = ROW_COUNT;
+    END IF;
+
+    IF to_regclass('public.keeper_email_dispatches') IS NOT NULL THEN
+        DELETE FROM public.keeper_email_dispatches
+        WHERE created_at < (NOW() - INTERVAL '90 days');
+        GET DIAGNOSTICS v_emails_purged = ROW_COUNT;
+    END IF;
+
+    IF to_regclass('public.sanctuary_tickets') IS NOT NULL THEN
+        DELETE FROM public.sanctuary_tickets
+        WHERE upper(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED', 'DISMISSED')
+          AND COALESCE(updated_at, created_at) < (NOW() - INTERVAL '90 days')
+          AND COALESCE(ticket_type, '') NOT ILIKE '%DMCA%'
+          AND COALESCE(ticket_type, '') NOT ILIKE '%Legal%'
+          AND COALESCE(ticket_type, '') NOT ILIKE '%TAKE IT DOWN%'
+          AND COALESCE(ticket_type, '') NOT ILIKE '%REPORT%';
+        GET DIAGNOSTICS v_tickets_purged = ROW_COUNT;
+    END IF;
+
+    IF to_regclass('public.mason_post_views') IS NOT NULL THEN
+        UPDATE public.mason_post_views
+        SET user_id = NULL
+        WHERE user_id IS NOT NULL;
+        GET DIAGNOSTICS v_views_scrubbed = ROW_COUNT;
+    END IF;
+
+    v_lab_slimmed := sanctuary_internal.slim_aged_homestead_lab_logs(7, 45);
+
+    IF to_regclass('public.sanctuary_tickets') IS NOT NULL THEN
+        FOR v_notice IN
+            SELECT id, target_mod_id, metadata
+            FROM public.sanctuary_tickets
+            WHERE (
+                COALESCE(metadata->>'notice_type', '') = 'take_it_down_ncii'
+                OR COALESCE(metadata #>> '{dmca_meta,notice_type}', '') = 'take_it_down_ncii'
+                OR COALESCE(ticket_type, '') ILIKE '%TAKE IT DOWN%'
+            )
+              AND upper(COALESCE(status, 'OPEN')) IN ('OPEN', 'NEW', 'PENDING', 'IN_PROGRESS', 'ESCALATED')
+              AND created_at <= (NOW() - INTERVAL '36 hours')
+              AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
+            LIMIT 25
+        LOOP
+            IF v_notice.target_mod_id IS NOT NULL THEN
+                UPDATE public.mods
+                SET compliance_tier = 6,
+                    has_pending_flag = false,
+                    status_reason = '[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Standalone statutory hold enforced (#' || left(v_notice.id::text, 8) || ')',
+                    updated_at = NOW()
+                WHERE id = v_notice.target_mod_id;
+            END IF;
+
+            IF jsonb_typeof(v_notice.metadata->'target_identifiers') = 'array' THEN
+                FOR v_ident IN
+                    SELECT btrim(elem)
+                    FROM jsonb_array_elements_text(v_notice.metadata->'target_identifiers') AS elem
+                LOOP
+                    IF v_ident ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+                        UPDATE public.mods
+                        SET compliance_tier = 6,
+                            has_pending_flag = false,
+                            status_reason = '[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Standalone statutory hold enforced (#' || left(v_notice.id::text, 8) || ')',
+                            updated_at = NOW()
+                        WHERE id = v_ident::uuid;
+
+                        UPDATE public.collections
+                        SET compliance_tier = 6,
+                            has_pending_flag = false
+                        WHERE id = v_ident::uuid;
+
+                        UPDATE public.nexus_assets
+                        SET is_public = false,
+                            compliance_tier = 6
+                        WHERE id = v_ident::uuid;
+
+                        UPDATE public.mason_posts
+                        SET is_active = false
+                        WHERE id = v_ident::uuid;
+                    ELSIF v_ident ~* '^[0-9a-f]{64}$' THEN
+                        UPDATE public.mods m
+                        SET compliance_tier = 6,
+                            has_pending_flag = false,
+                            status_reason = '[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Duplicate SHA-256 hash scrubbed (#' || left(v_notice.id::text, 8) || ')',
+                            updated_at = NOW()
+                        FROM public.mod_versions mv
+                        WHERE mv.mod_id = m.id
+                          AND lower(mv.dna_hash) = lower(v_ident);
+                    END IF;
+                END LOOP;
+            END IF;
+
+            UPDATE public.sanctuary_tickets
+            SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('auto_purged_36h_at', NOW()),
+                updated_at = NOW()
+            WHERE id = v_notice.id;
+
+            v_take_it_down_holds := v_take_it_down_holds + 1;
+        END LOOP;
+    END IF;
+
+    IF to_regclass('public.dmca_compliance_notices') IS NOT NULL THEN
+        BEGIN
+            FOR v_notice IN
+                EXECUTE $q$
+                    SELECT id, target_identifiers, metadata
+                    FROM public.dmca_compliance_notices
+                    WHERE notice_type = 'take_it_down_ncii'
+                      AND relay_status IN ('HUB_PENDING_TRIAGE', 'SPOKE_PENDING_SLA', 'PENDING')
+                      AND created_at <= (NOW() - INTERVAL '36 hours')
+                      AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
+                    LIMIT 25
+                $q$
+            LOOP
+                IF v_notice.target_identifiers IS NOT NULL THEN
+                    FOREACH v_ident IN ARRAY v_notice.target_identifiers LOOP
+                        IF v_ident ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+                            UPDATE public.mods
+                            SET compliance_tier = 6,
+                                has_pending_flag = false,
+                                status_reason = '[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Standalone statutory hold enforced (#' || left(v_notice.id::text, 8) || ')',
+                                updated_at = NOW()
+                            WHERE id = v_ident::uuid;
+                        ELSIF v_ident ~* '^[0-9a-f]{64}$' THEN
+                            UPDATE public.mods m
+                            SET compliance_tier = 6,
+                                has_pending_flag = false,
+                                status_reason = '[TAKE IT DOWN ACT - TIER 6 • 36H AUTO-SAFEGUARD] Duplicate SHA-256 hash scrubbed (#' || left(v_notice.id::text, 8) || ')',
+                                updated_at = NOW()
+                            FROM public.mod_versions mv
+                            WHERE mv.mod_id = m.id
+                              AND lower(mv.dna_hash) = lower(v_ident);
+                        END IF;
+                    END LOOP;
+                END IF;
+
+                EXECUTE 'UPDATE public.dmca_compliance_notices
+                         SET metadata = COALESCE(metadata, ''{}''::jsonb) || jsonb_build_object(''auto_purged_36h_at'', NOW()),
+                             updated_at = NOW()
+                         WHERE id = $1'
+                USING v_notice.id;
+
+                v_take_it_down_holds := v_take_it_down_holds + 1;
+            END LOOP;
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'skipped_throttled', false,
+        'sessions_scrubbed', v_sessions_scrubbed,
+        'auth_audit_purged', v_auth_audit_purged,
+        'staging_purged', v_staging_purged,
+        'push_purged', v_push_purged,
+        'emails_purged', v_emails_purged,
+        'nonces_purged', v_nonces_purged,
+        'tickets_purged', v_tickets_purged,
+        'views_scrubbed', v_views_scrubbed,
+        'lab_logs_slimmed', v_lab_slimmed,
+        'take_it_down_36h_holds', v_take_it_down_holds
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(BOOLEAN) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.ping_spoke_autonomous_watchdog()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    IF (SELECT auth.uid()) IS NULL
+       AND NOT sanctuary_internal.is_verified_hub_gateway()
+       AND COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RETURN jsonb_build_object('ok', false, 'skipped', true);
+    END IF;
+
+    RETURN sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(false);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.ping_spoke_autonomous_watchdog() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ping_spoke_autonomous_watchdog() TO anon, authenticated, service_role;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron')
+       AND to_regnamespace('cron') IS NOT NULL THEN
+        BEGIN
+            PERFORM cron.unschedule('sanctuary_spoke_zero_pii_watchdog');
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+        PERFORM cron.schedule(
+            'sanctuary_spoke_zero_pii_watchdog',
+            '*/15 * * * *',
+            $cron$SELECT sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(false);$cron$
+        );
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
 -- Standalone Fork Auth Trigger:
--- Promotes the very first local `auth.users` registrant to Founding `wayfinder`;
+-- Promotes the very first local `auth.users` registrant to Founding `wayfinder` ONLY when
+-- zero Wayfinder/Admin profiles, zero Gateway tokens, and zero relink commitments exist;
 -- subsequent registrants receive `citizen` unless they supply a valid cryptographic `relink_token`
 -- (`SRK1.<legacy_uuid>.<claim_secret>`), never trusting bare usernames.
 CREATE OR REPLACE FUNCTION sanctuary_internal.handle_new_spoke_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_username TEXT := COALESCE(NULLIF(btrim(NEW.raw_user_meta_data->>'username'), ''), 'Citizen_' || left(NEW.id::text, 6));
@@ -1830,9 +2689,16 @@ DECLARE
 BEGIN
     IF NOT EXISTS (
         SELECT 1
-        FROM public.profiles p
-        JOIN auth.users u ON u.id = p.id
-        WHERE p.role = 'wayfinder'
+        FROM public.profiles
+        WHERE lower(COALESCE(role, '')) IN ('wayfinder', 'admin')
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM sanctuary_internal.spoke_gateway_tokens
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM sanctuary_internal.spoke_relink_commitments
     ) THEN
         v_role := 'wayfinder';
     END IF;
@@ -1861,6 +2727,12 @@ BEGIN
         END IF;
     END IF;
 
+    BEGIN
+        PERFORM sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(false);
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
+
     RETURN NEW;
 END;
 $$;
@@ -1869,15 +2741,19 @@ CREATE OR REPLACE FUNCTION sanctuary_internal.protect_spoke_profile_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_caller_role TEXT;
     v_uid UUID := (SELECT auth.uid());
+    v_is_service BOOLEAN := (
+        COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
 BEGIN
     IF sanctuary_internal.is_verified_hub_gateway()
-       OR COALESCE(auth.role(), '') = 'service_role'
-       OR session_user IN ('postgres', 'supabase_admin')
+       OR v_is_service
        OR COALESCE(current_setting('sanctuary.internal_rpc', true), '') = 'true'
        OR COALESCE(current_setting('sanctuary.allow_profile_relink', true), '') = 'true' THEN
         RETURN NEW;
@@ -1890,7 +2766,10 @@ BEGIN
     END IF;
 
     IF TG_OP = 'INSERT' THEN
-        IF NEW.id IS DISTINCT FROM v_uid OR EXISTS (SELECT 1 FROM public.profiles WHERE role = 'wayfinder') THEN
+        IF NEW.id IS DISTINCT FROM v_uid
+           OR EXISTS (SELECT 1 FROM public.profiles WHERE lower(COALESCE(role, '')) IN ('wayfinder', 'admin'))
+           OR EXISTS (SELECT 1 FROM sanctuary_internal.spoke_gateway_tokens)
+           OR EXISTS (SELECT 1 FROM sanctuary_internal.spoke_relink_commitments) THEN
             NEW.role := 'citizen';
         END IF;
         NEW.role_scopes := NULL;
@@ -2180,14 +3059,27 @@ CREATE TRIGGER trg_sync_homestead_lab_logs_columns
 CREATE OR REPLACE FUNCTION public.prevent_audit_modifications()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SET search_path = public
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 BEGIN
     IF TG_OP = 'DELETE' AND COALESCE(current_setting('sanctuary.allow_audit_prune', true), '') = 'true' THEN
         RETURN OLD;
     END IF;
     IF TG_OP = 'UPDATE'
-       AND COALESCE(current_setting('sanctuary.allow_profile_relink', true), '') = 'true'
+       AND (
+           COALESCE(current_setting('sanctuary.allow_profile_relink', true), '') = 'true'
+           OR (
+               NEW.actor_id IS NULL
+               AND OLD.actor_id IS NOT NULL
+               AND (
+                   sanctuary_internal.is_verified_hub_gateway()
+                   OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+                   OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+                   OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+               )
+           )
+       )
        AND NEW.action IS NOT DISTINCT FROM OLD.action
        AND NEW.target_table IS NOT DISTINCT FROM OLD.target_table
        AND NEW.target_name IS NOT DISTINCT FROM OLD.target_name
@@ -2201,6 +3093,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.prevent_audit_modifications() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS ensure_audit_log_immutability ON public.audit_logs;
 CREATE TRIGGER ensure_audit_log_immutability
     BEFORE UPDATE OR DELETE ON public.audit_logs
@@ -2210,7 +3104,7 @@ CREATE OR REPLACE FUNCTION public.prune_old_audit_logs(p_retention_days INTEGER 
 RETURNS INTEGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_deleted INTEGER := 0;
@@ -2220,8 +3114,9 @@ BEGIN
         RAISE EXCEPTION 'Retention window must be at least 30 days.';
     END IF;
 
-    IF COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin')
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') IS DISTINCT FROM 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role')
        AND sanctuary_internal.spoke_user_role() NOT IN ('wayfinder', 'admin')
     THEN
         RAISE EXCEPTION 'Unauthorized: Only Wayfinders may prune archived Spoke audit logs.';
@@ -2447,13 +3342,19 @@ BEGIN
             )
             WHERE id = OLD.content_id;
         ELSIF norm_type IN ('mod', 'mods') THEN
-            UPDATE public.mods
-            SET has_pending_flag = EXISTS (
+            is_flagged := EXISTS (
                 SELECT 1 FROM public.content_flags
                 WHERE LOWER(COALESCE(content_type, '')) IN ('mod', 'mods')
                   AND content_id = OLD.content_id
                   AND LOWER(COALESCE(status, 'pending')) IN ('open', 'pending', 'investigating')
-            )
+            );
+            UPDATE public.mods
+            SET has_pending_flag = CASE
+                WHEN COALESCE(compliance_tier, 0) = 0
+                     AND LOWER(COALESCE(status, '')) IN ('verified', 'stable', 'active', 'published')
+                THEN false
+                ELSE is_flagged
+            END
             WHERE id = OLD.content_id;
         ELSIF norm_type IN ('collection', 'collections') THEN
             UPDATE public.collections
@@ -2516,7 +3417,14 @@ BEGIN
                   AND content_id = NEW.content_id
                   AND LOWER(COALESCE(status, 'pending')) IN ('open', 'pending', 'investigating')
             );
-            UPDATE public.mods SET has_pending_flag = is_flagged WHERE id = NEW.content_id;
+            UPDATE public.mods
+            SET has_pending_flag = CASE
+                WHEN COALESCE(compliance_tier, 0) = 0
+                     AND LOWER(COALESCE(status, '')) IN ('verified', 'stable', 'active', 'published')
+                THEN false
+                ELSE is_flagged
+            END
+            WHERE id = NEW.content_id;
         ELSIF norm_type IN ('collection', 'collections') THEN
             is_flagged := EXISTS (
                 SELECT 1 FROM public.content_flags
@@ -2705,12 +3613,13 @@ CREATE OR REPLACE FUNCTION public.flag_mod_for_compliance(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_uid UUID := (SELECT auth.uid());
     v_is_gateway BOOLEAN := sanctuary_internal.is_verified_hub_gateway();
     v_role TEXT := sanctuary_internal.spoke_user_role();
+    v_is_staff BOOLEAN := v_is_gateway OR (v_role IN ('wayfinder', 'oversight', 'architect', 'senior_architect', 'admin'));
     v_is_oversight BOOLEAN := v_is_gateway OR (v_role IN ('wayfinder', 'oversight', 'admin'));
     v_tier INTEGER := CASE
         WHEN v_is_oversight THEN LEAST(8, GREATEST(1, COALESCE(p_tier, 1)))
@@ -2727,6 +3636,8 @@ DECLARE
     v_hash TEXT := lower(btrim(COALESCE(p_dna_hash, '')));
     v_mod_id UUID := p_mod_id;
     v_existing public.mods%ROWTYPE;
+    v_existing_flag_id UUID;
+    v_is_published_clean_tier0 BOOLEAN;
     v_is_pending BOOLEAN;
     v_is_confirmed BOOLEAN;
     v_next_tier INTEGER;
@@ -2793,6 +3704,58 @@ BEGIN
             RAISE EXCEPTION 'Target artifact not found in Spoke registry';
         END IF;
 
+        v_is_published_clean_tier0 := (
+            COALESCE(v_existing.compliance_tier, 0) = 0
+            AND lower(COALESCE(v_existing.status, '')) IN ('verified', 'stable', 'active', 'published')
+        );
+
+        IF NOT v_is_staff AND v_is_published_clean_tier0 AND v_tier BETWEEN 1 AND 4 THEN
+            SELECT cf.id INTO v_existing_flag_id
+            FROM public.content_flags cf
+            WHERE lower(COALESCE(cf.content_type, '')) IN ('mod', 'mods')
+              AND cf.content_id::text = v_mod_id::text
+              AND lower(COALESCE(cf.status, 'pending')) IN ('open', 'pending', 'investigating')
+            ORDER BY cf.created_at DESC
+            LIMIT 1
+            FOR UPDATE;
+
+            IF v_existing_flag_id IS NOT NULL THEN
+                UPDATE public.content_flags
+                SET requested_tier = GREATEST(COALESCE(requested_tier, 1), v_tier),
+                    reason = CASE
+                        WHEN position(v_tagged_reason in COALESCE(reason, '')) > 0 THEN reason
+                        ELSE left(COALESCE(reason, '') || E'\n' || v_tagged_reason, 2000)
+                    END,
+                    reporter_id = NULL,
+                    status = 'pending'
+                WHERE id = v_existing_flag_id;
+            ELSE
+                INSERT INTO public.content_flags (
+                    content_type, content_id, requested_tier, reason, reporter_id, status
+                ) VALUES (
+                    'mod', v_mod_id, v_tier, v_tagged_reason, NULL, 'pending'
+                );
+            END IF;
+
+            INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
+            VALUES (
+                'Queued Citizen FCL Review Flag (Tier ' || v_tier || ')',
+                'content_flags',
+                COALESCE(v_existing.name, v_mod_id::text),
+                NULL,
+                v_tagged_reason
+            );
+
+            RETURN jsonb_build_object(
+                'success', true,
+                'queued_pending', true,
+                'queued_in_content_flags', true,
+                'mod_id', v_mod_id,
+                'compliance_tier', 0,
+                'status', v_existing.status
+            );
+        END IF;
+
         v_is_pending := lower(COALESCE(v_existing.status, '')) IN ('pending', 'under_review', 'unverified');
         v_is_confirmed := COALESCE(v_existing.compliance_tier, 0) >= 1 AND NOT v_is_pending;
 
@@ -2825,7 +3788,7 @@ BEGIN
             'Flagged Artifact for Compliance (Tier ' || v_tier || ')',
             'mods',
             COALESCE(v_existing.name, v_mod_id::text),
-            v_uid,
+            CASE WHEN v_is_staff THEN v_uid ELSE NULL END,
             v_tagged_reason
         );
     END IF;
@@ -3252,8 +4215,9 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
     RETURN sanctuary_internal.read_runtime_secret(p_key);
@@ -3267,8 +4231,9 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
     PERFORM sanctuary_internal.write_runtime_secret(p_key, p_value);
@@ -3332,8 +4297,9 @@ BEGIN
         'verified', true,
         'spoke_id', sanctuary_internal.active_spoke_id(),
         'auth_mode', CASE
-            WHEN COALESCE(auth.role(), '') = 'service_role'
-                 OR session_user IN ('postgres', 'supabase_admin') THEN 'service_role'
+            WHEN COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+                 OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+                 OR session_user IN ('postgres', 'supabase_admin', 'service_role') THEN 'service_role'
             ELSE 'scoped_gateway_token'
         END
     );
@@ -3469,8 +4435,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3499,8 +4466,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3542,8 +4510,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3588,8 +4557,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3974,45 +4944,21 @@ REVOKE ALL ON FUNCTION public.sanctuary_reset_own_password_from_recovery(TEXT, J
 GRANT EXECUTE ON FUNCTION public.sanctuary_reset_own_password_from_recovery(TEXT, JSONB) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_check_recovery_method(
-    p_email TEXT,
+    p_email TEXT DEFAULT NULL,
     p_blind_email TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth
+SET search_path = public, pg_temp
 AS $$
-DECLARE
-    v_clean_email TEXT := lower(trim(COALESCE(p_email, '')));
-    v_clean_blind TEXT := lower(trim(COALESCE(p_blind_email, '')));
-    v_matched_blind BOOLEAN := false;
-    v_matched_plain BOOLEAN := false;
 BEGIN
-    IF length(v_clean_email) NOT BETWEEN 3 AND 254
-       OR position('@' in v_clean_email) <= 1
-       OR v_clean_blind NOT LIKE 'zk-%@blind.%'
-       OR length(v_clean_blind) > 254 THEN
-        RETURN jsonb_build_object('is_blinded_account', false);
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM auth.users WHERE lower(email) = v_clean_blind
-    ) THEN
-        v_matched_blind := true;
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email
-    ) THEN
-        v_matched_plain := true;
-    END IF;
-
-    RETURN jsonb_build_object(
-        'is_blinded_account', true
-    );
+    -- Zero-PII Constant-Time Response: Never probe auth.users for plaintext or blinded emails.
+    RETURN jsonb_build_object('is_blinded_account', true);
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.sanctuary_check_recovery_method(TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.sanctuary_check_recovery_method(TEXT, TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_resolve_login_identifier(
@@ -4097,7 +5043,7 @@ CREATE OR REPLACE FUNCTION public.register_spoke_relink_commitment(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_uid UUID := (SELECT auth.uid());
@@ -4118,6 +5064,12 @@ BEGIN
     ON CONFLICT (profile_id) DO UPDATE
     SET commitment_hash = EXCLUDED.commitment_hash,
         updated_at = NOW();
+
+    BEGIN
+        PERFORM sanctuary_internal.execute_spoke_statutory_and_retention_watchdog(false);
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
 
     RETURN jsonb_build_object('ok', true);
 END;
@@ -4362,7 +5314,12 @@ CREATE POLICY "spoke_staff_applications_delete" ON public.spoke_staff_applicatio
 
 DROP POLICY IF EXISTS "spoke_mason_followers_select" ON public.mason_followers;
 CREATE POLICY "spoke_mason_followers_select" ON public.mason_followers
-    FOR SELECT TO public USING (true);
+    FOR SELECT TO anon, authenticated
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR user_id = (SELECT auth.uid())
+        OR sanctuary_internal.is_spoke_staff()
+    );
 DROP POLICY IF EXISTS "spoke_mason_followers_insert" ON public.mason_followers;
 CREATE POLICY "spoke_mason_followers_insert" ON public.mason_followers
     FOR INSERT TO anon, authenticated
@@ -4437,7 +5394,10 @@ CREATE POLICY "spoke_mason_post_views_select" ON public.mason_post_views
 DROP POLICY IF EXISTS "spoke_mason_post_views_insert" ON public.mason_post_views;
 CREATE POLICY "spoke_mason_post_views_insert" ON public.mason_post_views
     FOR INSERT TO anon, authenticated
-    WITH CHECK ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR user_id = (SELECT auth.uid()));
+    WITH CHECK (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR ((SELECT auth.uid()) IS NOT NULL AND (user_id IS NULL OR user_id = (SELECT auth.uid())))
+    );
 
 -- Collections, Blueprints & Marketplace (Nexus)
 DROP POLICY IF EXISTS "spoke_collections_select" ON public.collections;
@@ -5216,11 +6176,35 @@ CREATE POLICY "spoke_mod_versions_select" ON public.mod_versions
         OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
     );
 
--- Hardware Bans (Authenticated/Gateway lookup, self-ban or Spoke Staff inserts, Staff-only edits)
+-- Hardware Bans (Zero direct table SELECT enumeration; constant-time check_hardware_ban RPC, self-ban or Spoke Staff/Gateway writes)
 DROP POLICY IF EXISTS "spoke_hardware_bans_select" ON public.hardware_bans;
-CREATE POLICY "spoke_hardware_bans_select" ON public.hardware_bans
-    FOR SELECT TO anon, authenticated
-    USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR (SELECT auth.uid()) IS NOT NULL);
+REVOKE SELECT ON TABLE public.hardware_bans FROM PUBLIC, anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.hardware_bans TO anon, authenticated;
+GRANT ALL ON TABLE public.hardware_bans TO service_role;
+
+CREATE OR REPLACE FUNCTION public.check_hardware_ban(check_hash TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_clean TEXT := lower(btrim(COALESCE(check_hash, '')));
+BEGIN
+    IF v_clean !~ '^[0-9a-f]{64}$' THEN
+        RETURN false;
+    END IF;
+    RETURN EXISTS (
+        SELECT 1
+        FROM public.hardware_bans hb
+        WHERE lower(hb.hwid_hash) = v_clean
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.check_hardware_ban(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.check_hardware_ban(TEXT) TO anon, authenticated, service_role;
 DROP POLICY IF EXISTS "spoke_hardware_bans_insert" ON public.hardware_bans;
 CREATE POLICY "spoke_hardware_bans_insert" ON public.hardware_bans
     FOR INSERT TO anon, authenticated
@@ -5498,7 +6482,229 @@ ALTER TABLE IF EXISTS public.profiles
     DROP COLUMN IF EXISTS email,
     DROP COLUMN IF EXISTS last_donation_at;
 
-REVOKE SELECT (donation_credit_cents, blacklist_reason, comm_blacklist_reason, dmca_strike_count) ON public.profiles FROM anon;
+REVOKE SELECT ON TABLE public.profiles FROM PUBLIC, anon, authenticated;
+GRANT SELECT (id, username, role, role_scopes) ON public.profiles TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.profiles TO anon, authenticated;
+GRANT ALL ON TABLE public.profiles TO service_role;
+
+REVOKE SELECT ON TABLE public.mason_post_likes FROM PUBLIC, anon;
+GRANT SELECT (id, post_id) ON public.mason_post_likes TO anon;
+GRANT SELECT (id, post_id, user_id) ON public.mason_post_likes TO authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.mason_post_likes TO anon, authenticated;
+GRANT ALL ON TABLE public.mason_post_likes TO service_role;
+
+REVOKE SELECT ON TABLE public.dispatch_poll_votes FROM PUBLIC, anon;
+GRANT SELECT (id, broadcast_id, poll_id, option_id) ON public.dispatch_poll_votes TO anon;
+GRANT SELECT (id, broadcast_id, poll_id, option_id, user_id) ON public.dispatch_poll_votes TO authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.dispatch_poll_votes TO anon, authenticated;
+GRANT ALL ON TABLE public.dispatch_poll_votes TO service_role;
+
+CREATE OR REPLACE FUNCTION public.gateway_select_spoke_profiles(
+    p_ids UUID[] DEFAULT NULL,
+    p_roles TEXT[] DEFAULT NULL,
+    p_exclude_banned BOOLEAN DEFAULT false,
+    p_limit INTEGER DEFAULT 5000
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_uid UUID := (SELECT auth.uid());
+    v_is_privileged BOOLEAN := sanctuary_internal.is_verified_hub_gateway() OR sanctuary_internal.is_spoke_staff();
+    v_cap INTEGER := GREATEST(1, LEAST(10000, COALESCE(p_limit, 5000)));
+    v_out JSONB;
+BEGIN
+    IF NOT v_is_privileged AND v_uid IS NULL THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    SELECT COALESCE(
+        jsonb_agg(
+            to_jsonb(sub) - 'dev_build_until' - 'donation_credit_cents' - 'total_months_unlocked'
+        ),
+        '[]'::jsonb
+    )
+    INTO v_out
+    FROM (
+        SELECT p.*
+        FROM public.profiles p
+        WHERE (v_is_privileged OR p.id = v_uid)
+          AND (p_ids IS NULL OR p.id = ANY(p_ids))
+          AND (p_roles IS NULL OR lower(COALESCE(p.role, '')) = ANY(p_roles))
+          AND (NOT COALESCE(p_exclude_banned, false) OR COALESCE(p.is_banned, false) = false)
+        ORDER BY p.username ASC
+        LIMIT v_cap
+    ) sub;
+
+    RETURN COALESCE(v_out, '[]'::jsonb);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.gateway_select_spoke_profiles(UUID[], TEXT[], BOOLEAN, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.gateway_select_spoke_profiles(UUID[], TEXT[], BOOLEAN, INTEGER) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_mason_follower_count(p_mason_id UUID)
+RETURNS BIGINT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT CASE
+        WHEN p_mason_id IS NULL THEN 0::BIGINT
+        ELSE (SELECT COUNT(*)::BIGINT FROM public.mason_followers mf WHERE mf.mason_id = p_mason_id)
+    END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_mason_follower_count(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_mason_follower_count(UUID) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.gateway_find_user_post_like(
+    p_post_id UUID,
+    p_user_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_target_uid UUID := CASE
+        WHEN sanctuary_internal.is_verified_hub_gateway() THEN p_user_id
+        ELSE (SELECT auth.uid())
+    END;
+    v_like_id UUID;
+BEGIN
+    IF p_post_id IS NULL OR v_target_uid IS NULL THEN
+        RETURN jsonb_build_object('id', NULL);
+    END IF;
+    SELECT mpl.id INTO v_like_id
+    FROM public.mason_post_likes mpl
+    WHERE mpl.post_id = p_post_id
+      AND mpl.user_id = v_target_uid
+    LIMIT 1;
+    RETURN jsonb_build_object('id', v_like_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.gateway_find_user_post_like(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.gateway_find_user_post_like(UUID, UUID) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_dispatch_poll_votes_masked(
+    p_broadcast_id UUID,
+    p_viewer_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_viewer UUID := CASE
+        WHEN sanctuary_internal.is_verified_hub_gateway() THEN p_viewer_id
+        ELSE (SELECT auth.uid())
+    END;
+    v_out JSONB;
+BEGIN
+    IF p_broadcast_id IS NULL THEN
+        RETURN '[]'::jsonb;
+    END IF;
+
+    SELECT COALESCE(
+        jsonb_agg(
+            jsonb_build_object(
+                'id', v.id,
+                'broadcast_id', v.broadcast_id,
+                'poll_id', v.poll_id,
+                'option_id', v.option_id,
+                'is_viewer_vote', (v_viewer IS NOT NULL AND v.user_id = v_viewer)
+            )
+        ),
+        '[]'::jsonb
+    )
+    INTO v_out
+    FROM public.dispatch_poll_votes v
+    WHERE v.broadcast_id = p_broadcast_id;
+
+    RETURN COALESCE(v_out, '[]'::jsonb);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_dispatch_poll_votes_masked(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_dispatch_poll_votes_masked(UUID, UUID) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.gateway_verify_social_row_owner(
+    p_table TEXT,
+    p_row_id UUID,
+    p_user_id UUID
+)
+RETURNS TEXT
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_owner UUID;
+BEGIN
+    IF NOT sanctuary_internal.is_verified_hub_gateway() THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+    IF p_row_id IS NULL OR p_user_id IS NULL THEN
+        RETURN 'not_found';
+    END IF;
+
+    IF lower(btrim(COALESCE(p_table, ''))) = 'mason_post_likes' THEN
+        SELECT user_id INTO v_owner FROM public.mason_post_likes WHERE id = p_row_id;
+    ELSIF lower(btrim(COALESCE(p_table, ''))) = 'dispatch_poll_votes' THEN
+        SELECT user_id INTO v_owner FROM public.dispatch_poll_votes WHERE id = p_row_id;
+    ELSE
+        RAISE EXCEPTION 'Unsupported social ownership table';
+    END IF;
+
+    IF NOT FOUND THEN
+        RETURN 'not_found';
+    END IF;
+    IF v_owner = p_user_id THEN
+        RETURN 'owned';
+    END IF;
+    RETURN 'other';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.gateway_verify_social_row_owner(TEXT, UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.gateway_verify_social_row_owner(TEXT, UUID, UUID) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.gateway_purge_citizen_social_rows(p_user_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    IF NOT sanctuary_internal.is_verified_hub_gateway() THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+    IF p_user_id IS NULL THEN
+        RETURN jsonb_build_object('ok', false);
+    END IF;
+
+    DELETE FROM public.mason_followers WHERE user_id = p_user_id;
+    DELETE FROM public.mason_post_likes WHERE user_id = p_user_id;
+    DELETE FROM public.mason_post_views WHERE user_id = p_user_id;
+    DELETE FROM public.dispatch_poll_votes WHERE user_id = p_user_id;
+
+    RETURN jsonb_build_object('ok', true);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.gateway_purge_citizen_social_rows(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.gateway_purge_citizen_social_rows(UUID) TO anon, authenticated, service_role;
 
 CREATE TABLE IF NOT EXISTS public.user_encrypted_keyrings (
     user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -5527,8 +6733,30 @@ CREATE POLICY "spoke_user_encrypted_keyrings_delete" ON public.user_encrypted_ke
 
 CREATE TABLE IF NOT EXISTS public.donation_event_nonces (
     tx_hash TEXT PRIMARY KEY,
-    processed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    processed_at TIMESTAMP WITH TIME ZONE DEFAULT (DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 );
+
+ALTER TABLE IF EXISTS public.donation_event_nonces
+    ALTER COLUMN processed_at SET DEFAULT (DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.bucket_spoke_donation_nonce_utc_day()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    NEW.processed_at := DATE_TRUNC('day', COALESCE(NEW.processed_at, NOW()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.bucket_spoke_donation_nonce_utc_day() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_bucket_spoke_donation_nonce_utc_day ON public.donation_event_nonces;
+CREATE TRIGGER trg_bucket_spoke_donation_nonce_utc_day
+    BEFORE INSERT OR UPDATE ON public.donation_event_nonces
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.bucket_spoke_donation_nonce_utc_day();
 
 ALTER TABLE public.donation_event_nonces ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "service_role_donation_event_nonces" ON public.donation_event_nonces;
@@ -5542,7 +6770,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_donation_ledgers (
     stripe_fees_cents BIGINT NOT NULL DEFAULT 0,
     net_received_cents BIGINT NOT NULL DEFAULT 0,
     tx_nonces JSONB NOT NULL DEFAULT '[]'::jsonb,
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
     PRIMARY KEY (month_key, target_id)
 );
 
@@ -5566,7 +6794,7 @@ RETURNS TABLE(
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
     SELECT l.month_key,
            l.target_id,
@@ -5590,26 +6818,25 @@ CREATE OR REPLACE FUNCTION public.register_partner_donation_event(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_tx_hash TEXT;
     v_cur_until TIMESTAMP WITH TIME ZONE;
-    v_cur_credit INTEGER;
     v_cur_months INTEGER;
-    v_combined_cents INTEGER;
     v_months_added INTEGER;
-    v_new_credit INTEGER;
     v_new_until TIMESTAMP WITH TIME ZONE;
     v_new_months INTEGER;
     v_effective_base TIMESTAMP WITH TIME ZONE;
+    v_utc_day TIMESTAMP WITH TIME ZONE := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
 BEGIN
     IF p_amount_cents <= 0 THEN
         RAISE EXCEPTION 'Invalid donation amount.';
     END IF;
 
-    IF COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin')
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') IS DISTINCT FROM 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role')
        AND NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = (SELECT auth.uid()) AND role IN ('keeper', 'wayfinder', 'admin'))
     THEN
         RAISE EXCEPTION 'Unauthorized: Only verified payment webhooks or Wayfinders/Keepers may credit partner donation events.';
@@ -5617,8 +6844,8 @@ BEGIN
 
     v_tx_hash := encode(sha256(convert_to(COALESCE(p_tx_nonce, gen_random_uuid()::text), 'UTF8')), 'hex');
 
-    SELECT dev_build_until, COALESCE(donation_credit_cents, 0), COALESCE(total_months_unlocked, 0)
-    INTO v_cur_until, v_cur_credit, v_cur_months
+    SELECT dev_build_until, COALESCE(total_months_unlocked, 0)
+    INTO v_cur_until, v_cur_months
     FROM public.profiles
     WHERE id = p_user_id
     FOR UPDATE;
@@ -5628,22 +6855,22 @@ BEGIN
             'already_redeemed', true,
             'dev_build_until', v_cur_until,
             'months_added', 0,
-            'donation_credit_cents', v_cur_credit,
+            'donation_credit_cents', 0,
             'total_months_unlocked', v_cur_months
         );
     END IF;
 
     INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_tx_hash, NOW());
+    VALUES (v_tx_hash, v_utc_day);
 
-    v_combined_cents := COALESCE(v_cur_credit, 0) + p_amount_cents;
-    v_months_added := v_combined_cents / 500;
-    v_new_credit := v_combined_cents % 500;
-
-    v_effective_base := GREATEST(COALESCE(v_cur_until, NOW()), COALESCE(p_base_until, NOW()), NOW());
+    v_months_added := CASE WHEN p_amount_cents >= 500 THEN GREATEST(1, p_amount_cents / 500) ELSE 0 END;
+    v_effective_base := DATE_TRUNC(
+        'day',
+        GREATEST(COALESCE(v_cur_until, NOW()), COALESCE(p_base_until, NOW()), NOW()) AT TIME ZONE 'UTC'
+    ) AT TIME ZONE 'UTC';
 
     IF v_months_added > 0 THEN
-        v_new_until := v_effective_base + (v_months_added * INTERVAL '30 days');
+        v_new_until := v_effective_base + (v_months_added * INTERVAL '30 days') + INTERVAL '1 day' - INTERVAL '1 second';
         v_new_months := COALESCE(v_cur_months, 0) + v_months_added;
     ELSE
         v_new_until := COALESCE(v_cur_until, p_base_until);
@@ -5654,7 +6881,7 @@ BEGIN
 
     UPDATE public.profiles
     SET dev_build_until = v_new_until,
-        donation_credit_cents = v_new_credit,
+        donation_credit_cents = 0,
         total_months_unlocked = v_new_months
     WHERE id = p_user_id;
 
@@ -5662,7 +6889,7 @@ BEGIN
         'already_redeemed', false,
         'dev_build_until', v_new_until,
         'months_added', v_months_added,
-        'donation_credit_cents', v_new_credit,
+        'donation_credit_cents', 0,
         'total_months_unlocked', v_new_months
     );
 END;
@@ -5681,21 +6908,23 @@ CREATE OR REPLACE FUNCTION public.record_monthly_donation_ledger(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_norm_month TEXT := btrim(COALESCE(p_month_key, ''));
     v_norm_target TEXT := lower(regexp_replace(COALESCE(p_target_id, 'keepers_core'), '[^a-zA-Z0-9_-]', '', 'g'));
+    v_tx_hash TEXT;
     v_row public.monthly_donation_ledgers%ROWTYPE;
-    v_nonces JSONB;
     v_next_cents BIGINT;
     v_next_fees BIGINT;
     v_next_net BIGINT;
     v_ledger_title TEXT;
     v_payload TEXT;
+    v_utc_day TIMESTAMP WITH TIME ZONE := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -5706,8 +6935,10 @@ BEGIN
         RAISE EXCEPTION 'Invalid ledger parameters';
     END IF;
 
-    INSERT INTO public.monthly_donation_ledgers (month_key, target_id)
-    VALUES (v_norm_month, v_norm_target)
+    v_tx_hash := encode(sha256(convert_to(btrim(p_tx_nonce), 'UTF8')), 'hex');
+
+    INSERT INTO public.monthly_donation_ledgers (month_key, target_id, updated_at)
+    VALUES (v_norm_month, v_norm_target, v_utc_day)
     ON CONFLICT (month_key, target_id) DO NOTHING;
 
     SELECT * INTO v_row
@@ -5715,8 +6946,7 @@ BEGIN
     WHERE month_key = v_norm_month AND target_id = v_norm_target
     FOR UPDATE;
 
-    v_nonces := COALESCE(v_row.tx_nonces, '[]'::jsonb);
-    IF v_nonces ? p_tx_nonce THEN
+    IF EXISTS (SELECT 1 FROM public.donation_event_nonces WHERE tx_hash = v_tx_hash) THEN
         RETURN jsonb_build_object(
             'already_recorded', true,
             'month_key', v_norm_month,
@@ -5727,17 +6957,9 @@ BEGIN
         );
     END IF;
 
-    IF jsonb_array_length(v_nonces) >= 200 THEN
-        SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
-        INTO v_nonces
-        FROM (
-            SELECT elem
-            FROM jsonb_array_elements(v_nonces) WITH ORDINALITY AS t(elem, ord)
-            WHERE ord > (jsonb_array_length(v_nonces) - 199)
-            ORDER BY ord
-        ) sub;
-    END IF;
-    v_nonces := v_nonces || to_jsonb(p_tx_nonce);
+    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
+    VALUES (v_tx_hash, v_utc_day)
+    ON CONFLICT (tx_hash) DO NOTHING;
 
     v_next_cents := GREATEST(0, v_row.covered_cents) + GREATEST(0, p_amount_cents);
     v_next_fees := GREATEST(0, v_row.stripe_fees_cents) + GREATEST(0, COALESCE(p_fee_cents, 0));
@@ -5747,8 +6969,8 @@ BEGIN
     SET covered_cents = v_next_cents,
         stripe_fees_cents = v_next_fees,
         net_received_cents = v_next_net,
-        tx_nonces = v_nonces,
-        updated_at = NOW()
+        tx_nonces = '[]'::jsonb,
+        updated_at = v_utc_day
     WHERE month_key = v_norm_month AND target_id = v_norm_target;
 
     v_ledger_title := 'LEDGER_' || v_norm_month || '_' || upper(v_norm_target);
@@ -5758,7 +6980,7 @@ BEGIN
         'covered_cents', v_next_cents,
         'stripe_fees_cents', v_next_fees,
         'net_received_cents', v_next_net,
-        'updated_at', NOW()
+        'updated_at', v_utc_day
     )::text;
 
     IF to_regclass('public.keeper_system_broadcasts') IS NOT NULL THEN
@@ -5921,7 +7143,15 @@ END $$;
 
 DO $$
 BEGIN
-    DELETE FROM auth.audit_log_entries;
+    EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_spoke_auth_session_pii ON auth.sessions';
+    EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_spoke_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger()';
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    DELETE FROM auth.audit_log_entries WHERE created_at < (NOW() - INTERVAL '24 hours') OR created_at IS NULL;
 EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;
@@ -5941,7 +7171,8 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (12, '0012_spoke_database_health_and_self_repair'),
     (13, '0013_zero_pii_and_statutory_hardening'),
     (14, '0014_cryptographic_mod_lineage_and_signing_keys'),
-    (15, '0015_spoke_application_readiness_validator')
+    (15, '0015_spoke_application_readiness_validator'),
+    (16, '0016_zero_pii_uuid_blinding_audit_and_watchdog')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()
@@ -5949,9 +7180,9 @@ RETURNS INTEGER
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
-    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 15);
+    SELECT COALESCE((SELECT MAX(version) FROM public.schema_migrations), 16);
 $$;
 
 REVOKE ALL ON FUNCTION public.get_spoke_schema_version() FROM PUBLIC;
@@ -5962,10 +7193,10 @@ RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public, extensions, sanctuary_internal
+SET search_path = public, extensions, sanctuary_internal, pg_temp
 AS $$
 DECLARE
-    v_expected_version INTEGER := 15;
+    v_expected_version INTEGER := 16;
     v_min_supported_version INTEGER := 14;
     v_current_version INTEGER := 0;
     v_required_public_tables TEXT[] := ARRAY[
@@ -6141,6 +7372,40 @@ BEGIN
                OR has_table_privilege('authenticated', 'public.audit_logs', 'DELETE') THEN
                 v_rls_boundary_issues := array_append(v_rls_boundary_issues, 'audit_logs.append_only_violated');
             END IF;
+        ELSIF v_tbl = 'hardware_bans' THEN
+            IF has_table_privilege('anon', 'public.hardware_bans', 'SELECT')
+               OR has_table_privilege('authenticated', 'public.hardware_bans', 'SELECT') THEN
+                v_rls_boundary_issues := array_append(v_rls_boundary_issues, 'hardware_bans.select_must_be_revoked_use_check_hardware_ban_rpc');
+            END IF;
+            IF NOT has_table_privilege('anon', 'public.hardware_bans', 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.hardware_bans', 'INSERT') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+        ELSIF v_tbl = 'profiles' THEN
+            IF NOT has_column_privilege('anon', 'public.profiles', 'id', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'username', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'role', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'role_scopes', 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.profiles', 'INSERT')
+               OR NOT has_table_privilege('anon', 'public.profiles', 'UPDATE')
+               OR NOT has_column_privilege('authenticated', 'public.profiles', 'id', 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.profiles', 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.profiles', 'UPDATE') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+            IF has_column_privilege('anon', 'public.profiles', 'is_banned', 'SELECT')
+               OR has_column_privilege('anon', 'public.profiles', 'blacklist_reason', 'SELECT') THEN
+                v_rls_boundary_issues := array_append(v_rls_boundary_issues, 'profiles.non_public_columns_must_be_revoked');
+            END IF;
+        ELSIF v_tbl IN ('mason_post_likes', 'dispatch_poll_votes') THEN
+            IF NOT has_any_column_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'UPDATE')
+               OR NOT has_any_column_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'UPDATE') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
         ELSE
             IF NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
                OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'INSERT')
@@ -6188,6 +7453,10 @@ BEGIN
         END IF;
     END IF;
 
+    IF to_regclass('public.content_flags') IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
+        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         SELECT EXISTS (SELECT 1 FROM public.global_network_status WHERE id = 1)
         INTO v_network_seeded;
@@ -6237,14 +7506,15 @@ CREATE OR REPLACE FUNCTION public.inspect_spoke_database_health()
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, extensions, sanctuary_internal
+SET search_path = public, extensions, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_is_allowed BOOLEAN := sanctuary_internal.is_verified_hub_gateway()
         OR sanctuary_internal.spoke_user_role() IN ('wayfinder', 'admin')
-        OR COALESCE(auth.role(), '') = 'service_role'
-        OR session_user IN ('postgres', 'supabase_admin');
-    v_expected_version INTEGER := 15;
+        OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role');
+    v_expected_version INTEGER := 16;
     v_current_version INTEGER := 0;
     v_applied_migrations JSONB := '[]'::jsonb;
     v_required_public_tables TEXT[] := ARRAY[
@@ -6398,6 +7668,37 @@ BEGIN
                OR NOT has_table_privilege('authenticated', 'public.audit_logs', 'INSERT') THEN
                 v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
             END IF;
+        ELSIF v_tbl = 'hardware_bans' THEN
+            IF has_table_privilege('anon', 'public.hardware_bans', 'SELECT')
+               OR has_table_privilege('authenticated', 'public.hardware_bans', 'SELECT') THEN
+                v_exposed_internal_tables := array_append(v_exposed_internal_tables, 'public.hardware_bans');
+            END IF;
+            IF NOT has_table_privilege('anon', 'public.hardware_bans', 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.hardware_bans', 'INSERT') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+        ELSIF v_tbl = 'profiles' THEN
+            IF NOT has_column_privilege('anon', 'public.profiles', 'id', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'username', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'role', 'SELECT')
+               OR NOT has_column_privilege('anon', 'public.profiles', 'role_scopes', 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.profiles', 'INSERT')
+               OR NOT has_table_privilege('anon', 'public.profiles', 'UPDATE')
+               OR NOT has_column_privilege('authenticated', 'public.profiles', 'id', 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.profiles', 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.profiles', 'UPDATE')
+               OR has_column_privilege('anon', 'public.profiles', 'is_banned', 'SELECT') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
+        ELSIF v_tbl IN ('mason_post_likes', 'dispatch_poll_votes') THEN
+            IF NOT has_any_column_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'UPDATE')
+               OR NOT has_any_column_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'SELECT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'INSERT')
+               OR NOT has_table_privilege('authenticated', 'public.' || quote_ident(v_tbl), 'UPDATE') THEN
+                v_missing_table_grants := array_append(v_missing_table_grants, v_tbl);
+            END IF;
         ELSE
             IF NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'SELECT')
                OR NOT has_table_privilege('anon', 'public.' || quote_ident(v_tbl), 'INSERT')
@@ -6445,6 +7746,10 @@ BEGIN
         END IF;
     END IF;
 
+    IF to_regclass('public.content_flags') IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
+        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         SELECT EXISTS (SELECT 1 FROM public.global_network_status WHERE id = 1)
         INTO v_network_seeded;
@@ -6518,13 +7823,14 @@ CREATE OR REPLACE FUNCTION public.repair_spoke_database_health()
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, extensions, sanctuary_internal
+SET search_path = public, extensions, sanctuary_internal, pg_temp
 AS $$
 DECLARE
     v_is_allowed BOOLEAN := sanctuary_internal.is_verified_hub_gateway()
         OR sanctuary_internal.spoke_user_role() IN ('wayfinder', 'admin')
-        OR COALESCE(auth.role(), '') = 'service_role'
-        OR session_user IN ('postgres', 'supabase_admin');
+        OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role');
     v_required_public_tables TEXT[] := ARRAY[
         'profiles', 'masons', 'mason_followers', 'mason_applications', 'mason_signing_keys', 'spoke_staff_applications',
         'mods', 'mod_versions', 'mod_bundles', 'mod_dependencies', 'mod_relationships',
@@ -6676,6 +7982,10 @@ BEGIN
     IF to_regclass('public.scout_suggestions') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.scout_suggestions ADD COLUMN IF NOT EXISTS dedup_blind_tag TEXT';
     END IF;
+    IF to_regclass('public.content_flags') IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
+        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.global_network_status ADD COLUMN IF NOT EXISTS accepting_architect_applications BOOLEAN NOT NULL DEFAULT false';
         EXECUTE 'ALTER TABLE public.global_network_status ADD COLUMN IF NOT EXISTS accepting_oversight_applications BOOLEAN NOT NULL DEFAULT false';
@@ -6717,6 +8027,28 @@ BEGIN
             EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.%I FROM PUBLIC, anon, authenticated', v_tbl);
             EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO anon, authenticated', v_tbl);
             EXECUTE format('GRANT ALL ON TABLE public.%I TO service_role', v_tbl);
+        ELSIF v_tbl = 'hardware_bans' THEN
+            EXECUTE 'DROP POLICY IF EXISTS "spoke_hardware_bans_select" ON public.hardware_bans';
+            EXECUTE 'REVOKE SELECT ON TABLE public.hardware_bans FROM PUBLIC, anon, authenticated';
+            EXECUTE 'GRANT INSERT, UPDATE, DELETE ON TABLE public.hardware_bans TO anon, authenticated';
+            EXECUTE 'GRANT ALL ON TABLE public.hardware_bans TO service_role';
+        ELSIF v_tbl = 'profiles' THEN
+            EXECUTE 'REVOKE SELECT ON TABLE public.profiles FROM PUBLIC, anon, authenticated';
+            EXECUTE 'GRANT SELECT (id, username, role, role_scopes) ON public.profiles TO anon, authenticated';
+            EXECUTE 'GRANT INSERT, UPDATE, DELETE ON TABLE public.profiles TO anon, authenticated';
+            EXECUTE 'GRANT ALL ON TABLE public.profiles TO service_role';
+        ELSIF v_tbl = 'mason_post_likes' THEN
+            EXECUTE 'REVOKE SELECT ON TABLE public.mason_post_likes FROM PUBLIC, anon';
+            EXECUTE 'GRANT SELECT (id, post_id) ON public.mason_post_likes TO anon';
+            EXECUTE 'GRANT SELECT (id, post_id, user_id) ON public.mason_post_likes TO authenticated';
+            EXECUTE 'GRANT INSERT, UPDATE, DELETE ON TABLE public.mason_post_likes TO anon, authenticated';
+            EXECUTE 'GRANT ALL ON TABLE public.mason_post_likes TO service_role';
+        ELSIF v_tbl = 'dispatch_poll_votes' THEN
+            EXECUTE 'REVOKE SELECT ON TABLE public.dispatch_poll_votes FROM PUBLIC, anon';
+            EXECUTE 'GRANT SELECT (id, broadcast_id, poll_id, option_id) ON public.dispatch_poll_votes TO anon';
+            EXECUTE 'GRANT SELECT (id, broadcast_id, poll_id, option_id, user_id) ON public.dispatch_poll_votes TO authenticated';
+            EXECUTE 'GRANT INSERT, UPDATE, DELETE ON TABLE public.dispatch_poll_votes TO anon, authenticated';
+            EXECUTE 'GRANT ALL ON TABLE public.dispatch_poll_votes TO service_role';
         ELSE
             EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO anon, authenticated, service_role', v_tbl);
         END IF;

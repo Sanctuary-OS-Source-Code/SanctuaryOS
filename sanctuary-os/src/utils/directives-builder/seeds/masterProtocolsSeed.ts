@@ -131,7 +131,7 @@ export function buildMasterProtocolsSchema(
             title: g("Nuclear Override"),
             footerMeta: "hardware_bans • Zero-PII Threat Manifest",
             desc: g(
-              "Sanctuary OS never tracks Hardware IDs on normal users. Quarantined payloads offer an opt-in Zero-PII Threat Manifest report (SHA-256 + matched rule IDs only), while invoking the 5-click Nuclear Override in Settings toggles offline airgap mode bidirectionally (writing or clearing local airgap state cleanly offline without permanent cloud lockouts unless explicitly reported)."
+              "Sanctuary OS never tracks Hardware IDs on normal users, revokes direct SELECT on public.hardware_bans across Hub and Spokes (checking solely via boolean check_hardware_ban RPC with per-Spoke sanctuary-spoke-hwid-v2:<spokeId>:<hwidHash> salting), offers opt-in Zero-PII Threat Manifests, and lets the 5-click Nuclear Override toggle offline airgap mode bidirectionally."
             ),
             subCards: [],
           },
@@ -199,7 +199,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_schema", "schema"),
                 title: g("Universal Master Schema"),
                 desc: g(
-                  "100% engine-agnostic sanctuary_schemas with 27 Engine Architecture Presets, multi-folder tree preservation, archive_containers, secondary install_routes, ordered load_order templates, and declarative conflict_analyzers backed by Spoke public.taxonomy."
+                  "100% engine-agnostic sanctuary_schemas with 27 Engine Architecture Presets, multi-folder tree preservation, archive_containers, secondary install_routes, launch_args_dlc_mask_template Universal DLC Manager masking, ordered load_order templates, and Creation Rules backed by Spoke public.taxonomy."
                 ),
               },
               {
@@ -207,7 +207,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_translate", "translate"),
                 title: g("Code-Switch"),
                 desc: g(
-                  "Auto-synced 7,300+-key Standard English baseline, lightweight Sparse Delta Override packs with 21 Dynamic {Glossary} Tokens and smart article grammar, Guided Icon Overrides, and 1-click auto-translation across 28+ languages."
+                  "Auto-synced 10,400+-key Standard English baseline, lightweight Sparse Delta Override packs with 21 Dynamic {Glossary} Tokens and smart article grammar, Guided Icon Overrides, and 1-click auto-translation across 28+ languages."
                 ),
               },
               {
@@ -215,7 +215,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_link_off", "link_off"),
                 title: g("Cut the Cord"),
                 desc: g(
-                  "Seals Spoke Gateway Tokens (spk_gw_*) via Split-Custody HKDF-SHA256 + AES-256-GCM AAD double-envelope encryption in sanctuary_internal.spoke_credentials + Supabase Vault, revokes tokens and purges credentials on 'CUT THE CORD' severance, supports 1-file Standalone Forking (sanctuary.fork.json + npm run fork:configure), and binds returning users via cryptographic SRK1 relink tokens."
+                  "Seals Spoke Gateway Tokens (spk_gw_*) via Split-Custody HKDF-SHA256 + AES-256-GCM AAD double-envelope encryption, isolates federated users via Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles (SPOKE_VAULT_MASTER_KEY) and column-level Spoke profile/social-graph grant lockdowns, nullifies cross-domain mirror actor_id via writeDualAuditLog, revokes tokens on 'CUT THE CORD' severance, and binds returning users via SRK1 relink tokens."
                 ),
               },
               {
@@ -252,7 +252,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_inventory_2", "inventory_2"),
                 title: g("Symlink Airgap"),
                 desc: g(
-                  "Projects active {mods} from {Vault}/{Mods}/ via zero-copy OS symlinks and secondary install_routes, rescues untracked rogue files dropped into live game folders, and deduplicates stray root configs back into {mod} subfolders."
+                  "Projects active {mods} from the 5-Tab {Vault} (Overview | {Vault} | In {Blueprint} | Not Equipped | Archives across active + backed-up Engine versions, with [ {Nexus} | Edge | Local ] + status badges and local Break-Up / Restore Grouping) via zero-copy OS symlinks and secondary install_routes."
                 ),
               },
               {
@@ -292,7 +292,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_cloud_download", "cloud_download"),
                 title: g("Browser Autoloader"),
                 desc: g(
-                  "Orchestrates Guided Update Queues (1 of N) inside the embedded Side Browser, stepping through each {Mason}'s official download page and auto-advancing the instant the Rust download interceptor verifies the archive."
+                  "Enforces Verified-{Mason}-Only Automated Direct CDN Downloads (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover) while routing unverified/unlinked {Nexus} entries to creator landing pages via the Two-Stage Download Intercept Queue (Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary)."
                 ),
               },
               {
@@ -300,7 +300,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_tune", "tune"),
                 title: g("Live-Wire Workbench"),
                 desc: g(
-                  "60 FPS 2-column Visual Config Studio (.sanctuary.template.json + INI/TOML/YAML/XML/JSON) with Live-Wire Diff capturing real-time [In-Game Engine Edit] snapshots alongside Monaco diffs and the 3-Tile {Mod} Studio."
+                  "60 FPS 2-column Visual Config Studio (.sanctuary.template.json + INI/TOML/YAML/XML/JSON) with Live-Wire Diff, paired with {Mason} Workshop's 3-Tab {Mods} Hub (Overview | {Mods} | Registry Pending-Only lanes + Metadata-Only Static Edge sync) and 3-Tab Reports Hub (1-click Groundhog repro cloning)."
                 ),
               },
               {
@@ -351,9 +351,9 @@ export function buildMasterProtocolsSchema(
               {
                 id: "proto_d3_r2",
                 icon: t("icon_radar", "radar"),
-                title: g("Conflict Radar 2.0"),
+                title: g("Deterministic Conflict Radar"),
                 desc: g(
-                  "Executes declarative virtual_fs_path, archive_member, binary_chunk_index, and json_xml_key collision analyzers across a unified 5-Tier Severity Matrix (S1–S5) with 1-click Set Winner overrides and directional load rules."
+                  "Eliminates heuristic binary/XML guesswork by evaluating strictly Authoritative Rules (Exclusive Slots, .sanctuary.manifest.json, and verified Spoke logical_conflicts), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across S5–S1 lanes—trading uncataloged sub-file record guessing for zero false-positive noise."
                 ),
               },
               {
@@ -385,7 +385,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_science", "science"),
                 title: g("Groundhog Sandbox"),
                 desc: g(
-                  "Immortal Save-Verify-and-Rewind {Lab} airgap featuring an untouched Vault save mirror, disposable Golden Baseline test saves, Stage 4 magic-byte save auditing, 100% anti-cheat-safe 4-stage timers, Crash Autopsy decoding, and fullscreen PCM audio chimes."
+                  "Immortal Save-Verify-and-Rewind {Lab} airgap featuring an untouched Vault save mirror, disposable Golden Baseline test saves, ephemeral per-process in-memory Ed25519 attestation keys with redacted save_checkpoint_verified tokens, Stage 4 magic-byte save auditing, Crash Autopsy decoding, and fullscreen PCM chimes."
                 ),
               },
               {
@@ -446,7 +446,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_cleaning_services", "cleaning_services"),
                 title: g("Ghost Scrubber"),
                 desc: g(
-                  "Proactively scrubs OS paths, local usernames, IPs, MACs, SIDs, emails, and HWIDs ([REDACTED BY SANCTUARY]) before diagnostics leave the rig while gating Architect telemetry strictly to verified Tier 0 hashes."
+                  "Proactively scrubs OS paths, usernames, IPs, MACs, SIDs, emails, and <memdump> blobs ([REDACTED BY SANCTUARY]) with UTC hour-bucketed (YYYY-MM-DDTHH:00Z) & coarse viewport-class ticket diagnostics, paired with 15m auth.sessions IP/UA scrubbers and 90-day closed ticket/email retention watchdogs."
                 ),
               },
               {
@@ -462,7 +462,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_visibility_off", "visibility_off"),
                 title: g("Tiered Surface Isolation & {Blueprint} Support Lock"),
                 desc: g(
-                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 (Unknown in Scout/Mason queues only, Tiers 1–4 FCL / Tier 5 DMCA / Tier 6 TAKE IT DOWN & Pending flags hidden in Oversight/Wayfinder hubs only). Equipping Tier 1–6 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
+                  "Restricts The Nexus, Comm-Link, Architect Console, and Community {Mod} Support to Tier 0 with volatile-RAM-only client compliance hash-tier caching and anti-griefing FCL Tier 1–4 Citizen flag queueing (content_flags). Equipping Tier 1–6 or Unknown {mods} engages a non-destructive Active {Blueprint} Support Lock while Keeper OS Bug Reports stay open."
                 ),
               },
               {
@@ -478,7 +478,7 @@ export function buildMasterProtocolsSchema(
                 icon: t("icon_policy", "policy"),
                 title: g("Nuclear Override"),
                 desc: g(
-                  "Hidden 5-click {Settings} subtitle override permitting offline quarantine airgap toggling bidirectionally (writing or clearing local airgap state without locking citizens out permanently unless submitted)."
+                  "Hidden 5-click {Settings} subtitle override permitting offline quarantine airgap toggling bidirectionally, paired with non-enumerable hardware_bans (direct SELECT revoked; checked via check_hardware_ban RPC with per-Spoke sanctuary-spoke-hwid-v2 salting) and burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_*)."
                 ),
               },
               {

@@ -1,4 +1,10 @@
-import { supabase, supabaseAuth } from "../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getActiveAuthClient,
+  deriveDomainSaltedSpokeHwid,
+  isStandaloneOrExternalActive,
+} from "../supabase";
 import { hashString } from "../lib/cryptoUtils";
 import { isDesktop } from "./envUtils";
 import {
@@ -71,16 +77,18 @@ export async function checkDesktopHardwareBan(
   }
 
   const hwidHash = await hashString(rawHwid);
-  const fetchBanPromise = supabaseAuth
-    .from("hardware_bans")
-    .select("hwid_hash")
-    .eq("hwid_hash", hwidHash)
-    .limit(1);
+  const checkHash = isStandaloneOrExternalActive()
+    ? await deriveDomainSaltedSpokeHwid(hwidHash)
+    : hwidHash;
+  const authClient = getActiveAuthClient() || supabaseAuth;
+  const fetchBanPromise = authClient.rpc("check_hardware_ban", {
+    check_hash: checkHash,
+  });
   const timeoutPromise = new Promise((_, reject) =>
     setTimeout(() => reject(new Error("Timeout")), timeoutMs)
   );
   const res = (await Promise.race([fetchBanPromise, timeoutPromise])) as any;
-  const isBanned = Boolean(res?.data && res.data.length > 0);
+  const isBanned = Boolean(res?.data === true);
   return { isBanned, hwidHash };
 }
 

@@ -265,32 +265,38 @@ export function ScoutSidePanels({
                         }
                         widthClass="w-[90vw] md:w-[680px]"
                         headerActions={
-                            <PanelHeaderGroup>
-                                {selectedItem && (
+                            <>
+                                <PanelHeaderGroup>
                                     <PanelHeaderButton
-                                        icon={t("icon_open_in_new", "open_in_new")}
-                                        tooltip={t("btn_inspect", "Inspect {Mod}")}
-                                        onClick={() => openModDossier(resolveVaultMod(selectedItem.cleanName) || selectedItem.cleanName)}
+                                        icon={t("icon_check_circle", "check_circle")}
+                                        tooltip={`${t("btn_deployed", "Deployed")} (${scanScope})`}
+                                        variant="accent"
+                                        onClick={() => equipPlaySet(scanScope)}
                                     />
-                                )}
-                                {selectedItem && (
+                                </PanelHeaderGroup>
+                                <PanelHeaderGroup overflow>
                                     <PanelHeaderButton
-                                        icon={t("icon_swap_horiz", "swap_horiz")}
-                                        tooltip={t("lo_switch_mod", "Switch {Mod}")}
-                                        onClick={() => setShowModPickerInInspector((prev: any) => !prev)}
+                                        icon={t("icon_swap_vert", "swap_vert")}
+                                        tooltip={t("lo_auto_sort", "Auto-Sort Queue")}
+                                        onClick={() => autoSortBlueprintLoadOrder(scanScope)}
                                     />
-                                )}
-                                <PanelHeaderButton
-                                    icon={t("icon_swap_vert", "swap_vert")}
-                                    tooltip={t("lo_auto_sort", "Auto-Sort Queue")}
-                                    onClick={() => autoSortBlueprintLoadOrder(scanScope)}
-                                />
-                                <PanelHeaderButton
-                                    icon={t("icon_check_circle", "check_circle")}
-                                    tooltip={`${t("btn_deployed", "Deployed")} (${scanScope})`}
-                                    onClick={() => equipPlaySet(scanScope)}
-                                />
-                            </PanelHeaderGroup>
+                                    {selectedItem && (
+                                        <PanelHeaderButton
+                                            icon={t("icon_swap_horiz", "swap_horiz")}
+                                            tooltip={t("lo_switch_mod", "Switch {Mod}")}
+                                            isActive={Boolean(showModPickerInInspector)}
+                                            onClick={() => setShowModPickerInInspector((prev: any) => !prev)}
+                                        />
+                                    )}
+                                    {selectedItem && (
+                                        <PanelHeaderButton
+                                            icon={t("icon_open_in_new", "open_in_new")}
+                                            tooltip={t("btn_inspect", "Inspect {Mod}")}
+                                            onClick={() => openModDossier(resolveVaultMod(selectedItem.cleanName) || selectedItem.cleanName)}
+                                        />
+                                    )}
+                                </PanelHeaderGroup>
+                            </>
                         }
                     >
                         <div className="flex flex-col gap-5 pb-8">

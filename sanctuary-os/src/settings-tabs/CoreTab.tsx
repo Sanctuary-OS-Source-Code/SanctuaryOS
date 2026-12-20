@@ -9,7 +9,7 @@ import {
   supabase,
   supabaseAuth,
   getActiveAuthClient,
-  getActiveGameClient,
+  hasActiveGameDatabase,
   getBrandConfig,
 } from "../supabase";
 import {
@@ -740,10 +740,9 @@ export default function CoreTab() {
   };
 
   useEffect(() => {
-    const gameClient = getActiveGameClient();
-    if (session?.user?.id && gameClient) {
+    if (session?.user?.id && hasActiveGameDatabase()) {
       Promise.resolve(
-        gameClient
+        supabase
           .from("profiles")
           .select("is_comm_banned, comm_blacklist_reason")
           .eq("id", session.user.id)
@@ -832,15 +831,32 @@ export default function CoreTab() {
         "",
       ];
 
+      let exportedCount = 0;
       for (const entry of entries) {
-        const token = await buildSpokeRelinkToken(session.user.id, {
-          spokeScope: entry.scope,
-        });
-        lines.push(`[${entry.label}]${entry.isArchived ? " (Archived / Disconnected)" : ""}`);
-        lines.push(`Spoke Host : ${entry.host}`);
-        lines.push(`Spoke Scope: ${entry.scope}`);
-        lines.push(`Token      : ${token}`);
-        lines.push("");
+        try {
+          const token = await buildSpokeRelinkToken(session.user.id, {
+            spokeScope: entry.scope,
+          });
+          lines.push(`[${entry.label}]${entry.isArchived ? " (Archived / Disconnected)" : ""}`);
+          lines.push(`Spoke Host : ${entry.host}`);
+          lines.push(`Spoke Scope: ${entry.scope}`);
+          lines.push(`Token      : ${token}`);
+          lines.push("");
+          exportedCount += 1;
+        } catch {
+          // Skip Spokes whose pairwise profile ID has not been synced on this device yet
+        }
+      }
+
+      if (exportedCount === 0) {
+        useStore.getState().pushStatus(
+          t(
+            "spoke_relink_sync_required",
+            "Open the target Spoke workspace once while signed in so its isolated profile UUID can be synced before exporting a Relink Token."
+          ),
+          "warning"
+        );
+        return;
       }
 
       const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });

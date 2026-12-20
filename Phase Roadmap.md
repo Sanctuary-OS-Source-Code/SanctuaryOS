@@ -1,6 +1,6 @@
 # Engineering Phase Roadmap (Phase 16 → Phase 1)
 
-> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.20 Sovereign Creator Toolchain, Deterministic Conflict Radar, CoW Time Capsule & Zero-PII Scale Architecture), down to Phase 1.
+> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.21 Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Deterministic Conflict Radar, CoW Time Capsule & Pairwise Blinded UUIDv8 Zero-PII Architecture), down to Phase 1.
 
 ---
 
@@ -24,10 +24,10 @@ Pre-GA public beta stabilization delivering real-game end-to-end soak verificati
 - **Granular Opt-In Cloud Mirroring Controls (Planned):** Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads.
 - **In-Hub Spoke Migrator & 60 FPS Scale Budgets (Planned):** Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets.
 
-## PHASE 14 (V0.6.0-DEV.20) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive
-**Status:** `ACTIVE PHASE` | **Focus:** `Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets`
+## PHASE 14 (V0.6.0-DEV.21) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive
+**Status:** `ACTIVE PHASE` | **Focus:** `Creator Toolchain • Deterministic Radar • CoW Time Capsule • Zero-PII Unlinkability • 27 Presets`
 
-Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
+Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 5-Tab {Vault} & Universal DLC Manager, {Mason} Workshop 3-Tab {Mods} & Reports Hubs, Verified-{Mason}-Only Direct CDN & Two-Stage Download Intercept Queue, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Deck Overdrive, Code-Switch (10,400+ strings), Bytecode Hound v4, Pairwise Blinded UUIDv8 Zero-PII Hardening (`schema.sql v16` / `schema_os.sql v9`), 5-Stage Partner Onboarding, and the Ironclad Gauntlet—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
 
 - **Creator Airlock (Complete):** Launches external authoring, asset-editing, and modding tools inside a Save-Airgapped {Lab} session with automatic post-exit save restoration—physically isolating primary saves during edits (distinct from the in-app Open {Mason} Workshop).
 - **The Quartermaster (Complete):** Intercepts multi-variant .fomod (ModuleConfig.xml UTF-8/UTF-16LE, <gameDependency>/<fommDependency>) and BAIN archives on drop or download via a Guided Package Installer drawer with 1-click reconfiguration.
@@ -35,21 +35,21 @@ Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Ti
 - **The Rosetta Protocol & Lockfile Hydration (Complete):** Cross-platform modlist translator compiling .mrpack, CurseForge manifest.json, Nexus collection.json, and .wabbajack archives alongside 1-click parallel .sanctuary-blueprint.lock.json hydration and BSDiff/xdelta binary patching.
 - **Save Doctor (Complete):** Pairs save activity with the deployed {Blueprint} DNA manifest ({Vault}/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json), isolates per-{Blueprint} co-save slots outside live user-data folders via BlueprintSaveLockSidePanel with 1-click Save-Locked Fire Drill Clones, and warns before launch if switching {Blueprints} removed {mods} required by existing saves.
 - **Patch Fire Drill (In Testing [In Dev Build]):** Simulates any upstream game patch across all {Blueprints} with 1:1 deduplicated {mod} counts, transitive Atomic Logic dependency cascades, local Echo Archive Auto-Swap detection, and Clone Ready {Blueprint} generation (full headless soak finalizing in v0.7.0).
-- **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
-- **Universal Master Schema (27 Presets) (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.
+- **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, ephemeral per-process in-memory Ed25519 attestation keys with redacted `save_checkpoint_verified` tokens, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
+- **Universal Master Schema (27 Presets) & DLC Manager (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (`launch_args_dlc_mask_template` + two-panel card UI + `Required DLC` `{Vault}` filtering), database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits.
 - **Deck Overdrive (Complete):** Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS {Chameleon} Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.
 - **Code-Switch (10,000+ Keys) (Complete):** Lexicon Engine V2 with automated 10,000+-key Standard English extraction (`10,060+` keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
 - **The Highlander Rule (Complete):** Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on {Vault} cards and Dossiers so rival {mods} never vanish silently.
 - **Echo Suppressor (Complete):** Zero-PII AES-256-GCM cross-device notification deduplication and per-Spoke alert muting across Windows, Steam Deck, and Mobile PWA, paired with 7-Domain {Settings} and the Per-Space {Chameleons} & {Lexicons} Matrix.
 - **Crash Autopsy (Complete):** Citizen-facing {Lab} Known Error showcase (Corrupted / Unstable / Unrelated) backed by SQLite <10ms exception correlation, Architect-pinned public.known_exception_rules, and instant crash-log paste decoding.
 - **Pocket Radar (Opt-In Companion) (Complete):** Mobile PWA and Web Vault Companion with strict opt-in OFF by default for encrypted active-{Blueprint} DNA sync, pairing with Beam to Rig transfers and responsive mobile filter pills.
-- **Browser Autoloader, Direct HTTPS & Deep Links (Complete):** Guided Update Queue (1 of N) in Side Panel Browser alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker.
+- **Verified Direct CDN, Two-Stage Download Queue & Deep Links (Complete):** Verified-{Mason}-Only Automated Direct CDN Downloads (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover; unlinked `{Nexus}` entries route strictly to creator landing pages), Two-Stage Download Intercept Queue (`Auto-Download Review` -> `Batched Guided Browser Stepper` -> `Final Keep/Disregard Summary`), tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker.
 - **Jump Gate (Complete):** Global Ctrl+K / Cmd+K Liquid Glass command palette across Desktop, Web, and Mobile PWA for jumping to installed {Vault} {mods}, toggling {Blueprint} items, navigating all OS views, switching {Chameleons} & {Lexicons}, and firing quick actions.
 - **Conflict Radar 2.0 & LOOT Compiler (Complete):** 5-Tier Severity Matrix (S1–S5), external LOOT YAML/CRC32 rules, bidirectional DAG load ordering with 1-click 'Set Winner' resolution, and SQLite Conflict Radar key caching.
 - **Live-Wire Diff (Complete):** Lossless TOML/YAML/JSONC round-trip config preservation capturing live in-game .cfg/.ini/.json/.toml/.yaml/.xml edits intercepted by the Rust Config Watcher as [In-Game Engine Edit] snapshots.
 - **Ironclad Gauntlet (Complete):** CI-enforced Vitest + Cargo Test regression gauntlet (18+ Vitest suites & 90+ Rust tests across Load Order, Rosetta, Anarchy, CNSA 1.0 Crypto/Uplink, External Spokes, Wayfinder Alert Pipeline, 27 Presets/Lexicons, Differential VFS, Binary TOCs, FOMOD, Time Capsule Lanes, and Doc/Directive Parity).
 - **Cloud-Sync Folder Sentinel (Complete):** Detects active OneDrive, Dropbox, iCloud Drive, and Google Drive sync locks on {Vault}, Staging, and target game directories before symlink/hardlink projection can corrupt data.
-- **Differential VFS, Scale Architecture & Compliance Tiers 0–8 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (`v1..v9`), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (`0–8`: Tiers 1–4 FCL + Mason Appeals, Tier 5 DMCA + § 512(g) Counter-Notice, Tier 6 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.
+- **Differential VFS, Zero-PII Unlinkability & Compliance Tiers 0–8 (Complete):** Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, 5-Tab {Vault} (`Overview` | `{Vault}` | `In {Blueprint}` | `Not Equipped` | `Archives` across active + backed-up Engine versions) & {Mason} Workshop 3-Tab `{Mods}`/`Reports` Hubs, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 64 Spoke tables (`schema.sql v16`, migrations `0001`–`0016`) / 32 Hub tables (`schema_os.sql v9`, migrations `0001`–`0009`), Pairwise Per-Spoke Blinded `UUIDv8` + `Citizen_<8hex>` handles, column-level grant & `check_hardware_ban` (`sanctuary-spoke-hwid-v2`) lockdowns, burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`), cross-domain `writeDualAuditLog` mirror `actor_id` nullification, volatile-RAM compliance tier caching, CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (`0–8`), Zero-Tattle Scout Queue blind HMAC deduplication, 5-Stage Partner Spoke Onboarding (`v16`), External Airgapped Communities, and 7 Governance SOPs.
 
 ## PHASE 13 (V5.8) • OCTOBER 2026: Schema Forge, Bytecode Hound & Sovereign Covenants
 **Status:** `COMPLETED` | **Focus:** `Schema Forge • Lexicon Codex • Bytecode Hound • Edge Direct Push • Sovereign Covenants`
@@ -195,7 +195,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
   "slug": "phase_roadmap",
   "_schemaVersion": 88,
   "title": "Engineering Phase Roadmap (Phase 16 → Phase 1)",
-  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.20 Sovereign Creator Toolchain, Deterministic Conflict Radar, CoW Time Capsule & Zero-PII Scale Architecture), down to Phase 1.",
+  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.21 Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Deterministic Conflict Radar, CoW Time Capsule & Pairwise Blinded UUIDv8 Zero-PII Architecture), down to Phase 1.",
   "tabs": [
     {
       "id": "all",
@@ -294,11 +294,11 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
         {
           "id": "phase_14",
           "icon": "science",
-          "overline": "Phase 14 (V0.6.0-Dev.20) • November–December 2026 — Active Era",
+          "overline": "Phase 14 (V0.6.0-Dev.21) • November–December 2026 — Active Era",
           "badge": "In Progress",
           "title": "Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive",
-          "footerMeta": "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets",
-          "desc": "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.",
+          "footerMeta": "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Zero-PII Unlinkability • 27 Presets",
+          "desc": "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 5-Tab Vault & Universal DLC Manager, Mason Workshop 3-Tab Artifacts & Reports Hubs, Verified-Mason-Only Direct CDN & Two-Stage Download Intercept Queue, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Deck Overdrive, Code-Switch (10,400+ strings), Bytecode Hound v4, Pairwise Blinded UUIDv8 Zero-PII Hardening (schema.sql v16 / schema_os.sql v9), 5-Stage Partner Onboarding, and the Ironclad Gauntlet—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.",
           "status": "active",
           "subCards": [
             {
@@ -353,15 +353,15 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
               "id": "phase_14_m7",
               "icon": "science",
               "title": "Groundhog Sandbox",
-              "desc": "Save-verify-and-rewind Homestead airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).",
+              "desc": "Save-verify-and-rewind Homestead airgap featuring an externalized save mirror, read-only Golden Baseline test saves, ephemeral per-process in-memory Ed25519 attestation keys with redacted save_checkpoint_verified tokens, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).",
               "pending": false,
               "roadmapStatus": "in_testing"
             },
             {
               "id": "phase_14_m8",
               "icon": "check_circle",
-              "title": "Universal Master Schema (27 Presets)",
-              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers.",
+              "title": "Universal Master Schema (27 Presets) & DLC Manager",
+              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (launch_args_dlc_mask_template + two-panel card UI + Required DLC Vault filtering), database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -416,8 +416,8 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_14_m15",
               "icon": "check_circle",
-              "title": "Browser Autoloader, Direct HTTPS & Deep Links",
-              "desc": "Guided Update Queue (1 of N) in Side Panel Browser alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker.",
+              "title": "Verified Direct CDN, Two-Stage Download Queue & Deep Links",
+              "desc": "Verified-Mason-Only Automated Direct CDN Downloads (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover; unlinked The Nexus entries route strictly to creator landing pages), Two-Stage Download Intercept Queue (Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary), tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -464,8 +464,8 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_14_m21",
               "icon": "check_circle",
-              "title": "Differential VFS, Scale Architecture & Compliance Tiers 0–8",
-              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 62 Spoke / 32 Hub tables with versioned migrations (v1..v9), CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (0–8: Tiers 1–4 FCL + Mason Appeals, Tier 5 DMCA + § 512(g) Counter-Notice, Tier 6 48h TAKE IT DOWN + Hour-36 Duplicate-Hash Auto-Purge, Tier 7 REPORT Act 1-Year Encrypted NCMEC Vault, Tier 8 Malware), Zero-Tattle Scout Queue blind HMAC deduplication, Scoped Staff Clearances & Specialist Ticket Routing, 4-Stage Partner Spoke Launch Visibility + Compliance Infractions Ledger, Wayfinder Alert Pipeline with attachable Citizen templates, External Airgapped Communities, and 7 Governance SOPs.",
+              "title": "Differential VFS, Zero-PII Unlinkability & Compliance Tiers 0–8",
+              "desc": "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, 5-Tab Vault (Overview | Vault | In Blueprint | Not Equipped | Archives across active + backed-up Engine versions) & Mason Workshop 3-Tab Artifacts/Reports Hubs, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 64 Spoke tables (schema.sql v16, migrations 0001–0016) / 32 Hub tables (schema_os.sql v9, migrations 0001–0009), Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, column-level grant & check_hardware_ban (sanctuary-spoke-hwid-v2) lockdowns, burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_*), cross-domain writeDualAuditLog mirror actor_id nullification, volatile-RAM compliance tier caching, CNSA 1.0 ECDH P-384 Cross-Device Sign-In, 9-Tier Compliance Matrix (0–8), Zero-Tattle Scout Queue blind HMAC deduplication, 5-Stage Partner Spoke Onboarding (v16), External Airgapped Communities, and 7 Governance SOPs.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -1006,7 +1006,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
       ]
     }
   ],
-  "_bodySig": 1779382852,
+  "_bodySig": 1126077473,
   "isActive": true
 }
 -->

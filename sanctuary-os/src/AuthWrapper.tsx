@@ -1212,47 +1212,62 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
               />
             </PanelHeaderGroup>
           ) : !isPasswordRecovery && signupStep !== "security" ? (
-            <PanelHeaderGroup>
-              {isResetPassword && (
-                <PanelHeaderButton
-                  icon={t("icon_arrow_back", "arrow_back")}
-                  tooltip={t("toggle_to_login_from_reset", "Back to Login")}
-                  onClick={() => {
-                    setIsResetPassword(false);
-                    setIsLogin(true);
-                    setStatus("");
-                  }}
-                />
-              )}
-              {!isLogin && !isResetPassword && signupStep !== "personalize" && (
-                <PanelHeaderButton
-                  icon={t("icon_palette", "palette")}
-                  tooltip={t(
-                    "auth_personalize_header_tooltip",
-                    "{Chameleon} & {Lexicon} Setup"
+            <>
+              <PanelHeaderGroup>
+                {isResetPassword ? (
+                  <PanelHeaderButton
+                    icon={t("icon_arrow_back", "arrow_back")}
+                    tooltip={t("toggle_to_login_from_reset", "Back to Login")}
+                    onClick={() => {
+                      setIsResetPassword(false);
+                      setIsLogin(true);
+                      setStatus("");
+                    }}
+                  />
+                ) : (
+                  <PanelHeaderButton
+                    icon={t("icon_explore_off", "explore_off")}
+                    tooltip={t("btn_skip", "Bypass Login")}
+                    onClick={handleDismissLogin}
+                  />
+                )}
+              </PanelHeaderGroup>
+              {(isResetPassword || !isLogin) && (
+                <PanelHeaderGroup overflow>
+                  {isResetPassword ? (
+                    <PanelHeaderButton
+                      icon={t("icon_explore_off", "explore_off")}
+                      tooltip={t("btn_skip", "Bypass Login")}
+                      onClick={handleDismissLogin}
+                    />
+                  ) : (
+                    <>
+                      {signupStep !== "personalize" && (
+                        <PanelHeaderButton
+                          icon={t("icon_palette", "palette")}
+                          tooltip={t(
+                            "auth_personalize_header_tooltip",
+                            "{Chameleon} & {Lexicon} Setup"
+                          )}
+                          onClick={() => {
+                            setSignupStep("personalize");
+                            setStatus("");
+                          }}
+                        />
+                      )}
+                      <PanelHeaderButton
+                        icon={t("icon_explore", "explore")}
+                        tooltip={t(
+                          "auth_tour_drawer_title",
+                          "Sanctuary OS Tour & {Citizen} Guide"
+                        )}
+                        onClick={() => setActiveOnboardingDrawerTab("intro")}
+                      />
+                    </>
                   )}
-                  onClick={() => {
-                    setSignupStep("personalize");
-                    setStatus("");
-                  }}
-                />
+                </PanelHeaderGroup>
               )}
-              {!isLogin && !isResetPassword && (
-                <PanelHeaderButton
-                  icon={t("icon_explore", "explore")}
-                  tooltip={t(
-                    "auth_tour_drawer_title",
-                    "Sanctuary OS Tour & {Citizen} Guide"
-                  )}
-                  onClick={() => setActiveOnboardingDrawerTab("intro")}
-                />
-              )}
-              <PanelHeaderButton
-                icon={t("icon_explore_off", "explore_off")}
-                tooltip={t("btn_skip", "Bypass Login")}
-                onClick={handleDismissLogin}
-              />
-            </PanelHeaderGroup>
+            </>
           ) : undefined
         }
       >

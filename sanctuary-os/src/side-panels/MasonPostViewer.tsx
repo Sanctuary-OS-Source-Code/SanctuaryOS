@@ -62,12 +62,11 @@ export function humanizeComplianceBroadcastMarkdown(raw: string): string {
     .replace(/`?VALIDATED_TIER5_HOLD`?/g, "Validated — Soft-Hidden (Tier 5)")
     .replace(/`?VALIDATED_TAKEDOWN`?/g, "Validated — Soft-Hidden (Tier 5)")
     .replace(
-      /`([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`/gi,
-      "#$1"
-    )
-    .replace(
-      /\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
-      "#$1"
+      /((?:asset|https?):\/\/[^\s)]+)|`([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`|\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      (_match, uri, codePrefix, barePrefix) => {
+        if (uri) return uri;
+        return `#${codePrefix || barePrefix}`;
+      }
     );
 
   // If a human-readable Reported Target is already present, drop raw hex Target Identifiers / Reference lines
@@ -391,88 +390,99 @@ export default function MasonPostViewer({
         }
         headerActions={
           !hideActions ? (
-            <PanelHeaderGroup>
-              {linkedDmcaNotice && (
-                <PanelHeaderButton
-                  icon={t("icon_gavel", "gavel")}
-                  tooltip={t("review_dmca_notice", "Review DMCA Notice")}
-                  variant="accent"
-                  onClick={() => setIsLinkedDmcaOpen(true)}
-                />
-              )}
-              {canForwardAsWayfinderTemplate && (
-                <PanelHeaderButton
-                  icon={t("icon_forward_to_inbox", "forward_to_inbox")}
-                  tooltip={t("copy_template", "Copy Template")}
-                  variant="accent"
-                  onClick={triggerForwardTemplate}
-                />
-              )}
-              <PanelHeaderButton
-                icon={t("icon_translate", "translate")}
-                tooltip={t("lex_translate_post", "Translate {Dispatch}")}
-                isActive={forceTranslatePost}
-                onClick={() => setForceTranslatePost((prev) => !prev)}
-              />
-              {!isOneWaySystemBroadcast && post.mason_id !== "system" && (
-                <PanelHeaderButton
-                  icon={t("icon_contact_support", "contact_support")}
-                  tooltip={t("open_support_ticket_btn", "Open Support Ticket")}
-                  onClick={handleOpenSupportTicket}
-                />
-              )}
-              {!isOneWaySystemBroadcast &&
-                (!userId || isBanned ? (
+            <>
+              <PanelHeaderGroup>
+                {linkedDmcaNotice ? (
                   <PanelHeaderButton
-                    icon={t("icon_flag", "flag")}
-                    tooltip={
-                      isBanned
-                        ? t("alert_comm_banned", "Communications Restricted")
-                        : t("alert_guest_mode_uploads", "Authentication Required")
-                    }
-                    tooltipSubtitle={
-                      isBanned
-                        ? t("alert_comm_banned_flag_desc", "Your account cannot submit flags.")
-                        : t("alert_guest_mode_desc", "Sign in to interact with transmissions.")
-                    }
-                    disabled={true}
+                    icon={t("icon_gavel", "gavel")}
+                    tooltip={t("review_dmca_notice", "Review DMCA Notice")}
+                    variant="accent"
+                    onClick={() => setIsLinkedDmcaOpen(true)}
+                  />
+                ) : canForwardAsWayfinderTemplate ? (
+                  <PanelHeaderButton
+                    icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+                    tooltip={t("copy_template", "Copy Template")}
+                    variant="accent"
+                    onClick={triggerForwardTemplate}
+                  />
+                ) : null}
+                <PanelHeaderButton
+                  icon={t("icon_translate", "translate")}
+                  tooltip={t("lex_translate_post", "Translate {Dispatch}")}
+                  isActive={forceTranslatePost}
+                  onClick={() => setForceTranslatePost((prev) => !prev)}
+                />
+              </PanelHeaderGroup>
+              <PanelHeaderGroup overflow>
+                {linkedDmcaNotice && canForwardAsWayfinderTemplate && (
+                  <PanelHeaderButton
+                    icon={t("icon_forward_to_inbox", "forward_to_inbox")}
+                    tooltip={t("copy_template", "Copy Template")}
+                    variant="accent"
+                    onClick={triggerForwardTemplate}
+                  />
+                )}
+                {!isOneWaySystemBroadcast && post.mason_id !== "system" && (
+                  <PanelHeaderButton
+                    icon={t("icon_contact_support", "contact_support")}
+                    tooltip={t("open_support_ticket_btn", "Open Support Ticket")}
+                    onClick={handleOpenSupportTicket}
+                  />
+                )}
+                {post.mason_id !== "system" && onOpenMasonProfile && (
+                  <PanelHeaderButton
+                    icon={t("icon_person", "person")}
+                    tooltip={t("btn_view_profile", "View Profile")}
+                    onClick={() => {
+                      onOpenMasonProfile(post.mason_id);
+                    }}
+                  />
+                )}
+                {post.mason_id !== "system" && post.masons?.patreon_url && (
+                  <PanelHeaderButton
+                    icon={t("icon_favorite", "favorite")}
+                    tooltip={t("btn_patreon", "Patreon")}
+                    onClick={() => handleOpenUrl(post.masons.patreon_url)}
                     variant="danger"
                   />
-                ) : (
-                  !isPostAuthor && (
+                )}
+                {post.mason_id !== "system" && post.masons?.discord_url && (
+                  <PanelHeaderButton
+                    icon={t("icon_forum", "forum")}
+                    tooltip={t("btn_discord", "Discord")}
+                    onClick={() => handleOpenUrl(post.masons.discord_url)}
+                  />
+                )}
+                {!isOneWaySystemBroadcast &&
+                  (!userId || isBanned ? (
                     <PanelHeaderButton
                       icon={t("icon_flag", "flag")}
-                      tooltip={t("feed_btn_flag", "Flag")}
-                      onClick={() => setFlagTarget({ id: post.id, type: "post" })}
+                      tooltip={
+                        isBanned
+                          ? t("alert_comm_banned", "Communications Restricted")
+                          : t("alert_guest_mode_uploads", "Authentication Required")
+                      }
+                      tooltipSubtitle={
+                        isBanned
+                          ? t("alert_comm_banned_flag_desc", "Your account cannot submit flags.")
+                          : t("alert_guest_mode_desc", "Sign in to interact with transmissions.")
+                      }
+                      disabled={true}
                       variant="danger"
                     />
-                  )
-                ))}
-              {post.mason_id !== "system" && onOpenMasonProfile && (
-                <PanelHeaderButton
-                  icon={t("icon_person", "person")}
-                  tooltip={t("btn_view_profile", "View Profile")}
-                  onClick={() => {
-                    onOpenMasonProfile(post.mason_id);
-                  }}
-                />
-              )}
-              {post.mason_id !== "system" && post.masons?.patreon_url && (
-                <PanelHeaderButton
-                  icon={t("icon_favorite", "favorite")}
-                  tooltip={t("btn_patreon", "Patreon")}
-                  onClick={() => handleOpenUrl(post.masons.patreon_url)}
-                  variant="danger"
-                />
-              )}
-              {post.mason_id !== "system" && post.masons?.discord_url && (
-                <PanelHeaderButton
-                  icon={t("icon_forum", "forum")}
-                  tooltip={t("btn_discord", "Discord")}
-                  onClick={() => handleOpenUrl(post.masons.discord_url)}
-                />
-              )}
-            </PanelHeaderGroup>
+                  ) : (
+                    !isPostAuthor && (
+                      <PanelHeaderButton
+                        icon={t("icon_flag", "flag")}
+                        tooltip={t("feed_btn_flag", "Flag")}
+                        onClick={() => setFlagTarget({ id: post.id, type: "post" })}
+                        variant="danger"
+                      />
+                    )
+                  ))}
+              </PanelHeaderGroup>
+            </>
           ) : undefined
         }
       >

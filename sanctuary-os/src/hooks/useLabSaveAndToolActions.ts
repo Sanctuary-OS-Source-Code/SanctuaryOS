@@ -829,7 +829,8 @@ export function useLabSaveAndToolActions({
           await invoke("launch_game", {
             livePath: coords?.live_path || "",
             modsPath: coords?.mods_path || modsPath || "",
-            gameSchema: activeGameSchema,
+            disabledDlc: useStore.getState().maskedDLC,
+            gameSchema: useStore.getState().activeGameSchema || activeGameSchema,
           });
           await refreshAirgapStatus();
         }

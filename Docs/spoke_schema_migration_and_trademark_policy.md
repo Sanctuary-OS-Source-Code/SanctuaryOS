@@ -1,12 +1,14 @@
 # Spoke Schema Migration Runbook & Fork / Trademark Policy
 
-**Effective Date:** December 17, 2026 | **Document ID:** `SOP-GOV-04 (V1.2)`
+**Effective Date:** December 20, 2026 | **Document ID:** `SOP-GOV-04 (V1.3)`
 
 ---
 
 ## 1. Incremental Hub & Spoke SQL Migrations
 
-Sanctuary OS tracks database schema compatibility automatically using `public.schema_migrations`, `public.get_spoke_schema_version()`, and incremental SQL scripts inside [`migrations/spoke/`](../migrations/spoke) and [`migrations/hub/`](../migrations/hub):
+Sanctuary OS tracks database schema compatibility automatically using `public.schema_migrations`, `public.get_spoke_schema_version()` (`v16` across `64` Spoke tables), `schema_os.sql` (`v9` across `32` Hub tables), and incremental SQL scripts inside [`migrations/spoke/`](../migrations/spoke) (`0001`–`0016`) and [`migrations/hub/`](../migrations/hub) (`0001`–`0009`):
+
+### 1A. Community Spoke Migrations (`schema.sql` `v1`–`v16`)
 
 | Version | Migration Filename | Summary |
 | --- | --- | --- |
@@ -25,7 +27,21 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 | `13` | `0012_zero_pii_and_statutory_hardening.sql` | Drops `public.profiles.email` & `last_donation_at`, de-links `pwa_push_subscriptions` & `mason_post_views`, adds Blind Donation Vouchers (`bdv1_*`), and locks `get_quarantine_lockdown_hashes()` strictly to **Tier `8` Confirmed Malware ONLY**. |
 | `14` | `0013_cryptographic_mod_lineage_and_signing_keys.sql` | FIDO2-attested Ed25519 rig signing keys (`public.mason_signing_keys`) and immutable genesis mod lineage (`mods.lineage_root_pubkey`). |
 | `15` | `0014_spoke_application_readiness_validator.sql` | Live 64-table / 223-policy public-key RLS application validator (`public.validate_spoke_application_readiness()`). |
-| `16` | `0015_homestead_telemetry_dedup_and_retention.sql` | Homestead `{Lab}` crash `signature_hash` deduplication, `<2 KB` Zero-PII `repro_envelope` loadouts, and non-destructive raw-log slimming (`slim_homestead_raw_telemetry_bloat`). |
+| `16` | `0015_homestead_telemetry_dedup_and_retention.sql` & `0016_zero_pii_uuid_blinding_audit_and_watchdog.sql` | Homestead `{Lab}` crash `signature_hash` deduplication & non-destructive raw-log slimming (`slim_homestead_raw_telemetry_bloat`), Pairwise Per-Spoke Blinded `UUIDv8` atomic 19-table migration (`migrate_spoke_profile_to_blinded_uuid`), column-level grant lockdown (`profiles`, `mason_post_likes`, `dispatch_poll_votes`), `hardware_bans` `SELECT` revocation (`check_hardware_ban`), anti-griefing Tier-0 `flag_mod_for_compliance`, UTC-day donation nonce bucketing, and 15-minute `execute_spoke_statutory_and_retention_watchdog()`. |
+
+### 1B. Core OS Hub Migrations (`schema_os.sql` `v1`–`v9`)
+
+| Version | Migration Name / Script | Summary |
+| --- | --- | --- |
+| `1` | `0001_hub_baseline` (`schema_os.sql`) | Core Hub SSO, `user_passkeys`, `sanctuary_games`, Split-Custody `sanctuary_internal.spoke_credentials`, and `keeper_heuristic_signatures`. |
+| `2` | `0001_hub_schema_versioning_and_staging_scale.sql` (`0002` registry) | Hub `schema_migrations`, `spoke_onboarding_staff`, and multi-rig staging scale indices. |
+| `3` | `0003_hub_schema_channels_and_test_roles.sql` | Hub `sanctuary_schemas.schema_slot` (`live` / `test` / `draft`) and `test_min_role` gates. |
+| `4` | `0004_spoke_compliance_infractions.sql` | Partner Spoke SLA warning/strike ledger (`public.spoke_compliance_infractions`). |
+| `5` | `0005_keeper_broadcast_forwardable_template.sql` | Attachable Citizen-ready `forwardable_template` copy on `keeper_system_broadcasts`. |
+| `6` | `0006_report_act_preservations_and_statutory_tiers.sql` | 1-year encrypted `18 U.S.C. § 2258A` preservation vault (`public.report_act_preservations` + `trg_enforce_report_act_retention`). |
+| `7` | `0007_take_it_down_36h_auto_purge_infraction.sql` | Hour-36 Federal TAKE IT DOWN (`47 U.S.C. § 223a`) duplicate-hash auto-purge watchdog & infraction tracking. |
+| `8` | `0008_zero_pii_and_statutory_hardening` (`schema_os.sql`) | Drops `profiles.email`, adds `user_encrypted_keyrings`, de-links Web Push, scrubs `auth.sessions` IP/UA, and installs `internal_execute_zero_pii_retention_sweep()`. |
+| `9` | `0009_blind_voucher_redemption_and_donation_unlinkability.sql` | Burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`, `DELETE ... RETURNING`, UTC-day bucketing, zero `tx_hash` / zero odd-cent remainders), `hardware_bans` `SELECT` revocation (`check_hardware_ban`), 90-day closed `keeper_tickets` contact scrubbing, and post-`live` `spoke_onboarding_staff` purge. |
 
 ### Zero-Downtime Upgrade Checklist for Wayfinders & Standalone Forks
 1. **Snapshot First:** Create a manual Supabase database backup / point-in-time checkpoint in your Supabase Dashboard before running migrations.

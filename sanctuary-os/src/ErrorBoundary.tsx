@@ -7,6 +7,7 @@ interface Props {
   children?: ReactNode;
   moduleName?: string;
   variant?: "inline" | "overlay";
+  silentWhenInactive?: boolean;
   onClose?: () => void;
 }
 
@@ -133,9 +134,15 @@ export class ErrorBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     if (isTransientChunkLoadError(error)) {
       console.warn("Transient chunk load failure in module:", this.props.moduleName, error, errorInfo);
+      if (this.props.silentWhenInactive) {
+        this.handleOverlayDismiss();
+      }
       return;
     }
     console.error("Uncaught error in module:", this.props.moduleName, error, errorInfo);
+    if (this.props.silentWhenInactive) {
+      this.handleOverlayDismiss();
+    }
   }
 
   private resetErrorBoundary = () => {
@@ -149,6 +156,9 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
+      if (this.props.silentWhenInactive) {
+        return null;
+      }
       if (this.props.variant === "overlay") {
         return (
           <OverlayErrorBoundarySidePanel

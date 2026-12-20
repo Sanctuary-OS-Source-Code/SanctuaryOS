@@ -31,7 +31,6 @@ export interface LocalSpokeSupporter {
   pledge_cents: number;
   verified_at: number;
   expires_at: number;
-  tx_nonce?: string;
 }
 
 export interface LocalDevBuildStatus {
@@ -56,10 +55,27 @@ export interface LocalSupporterStatePayload {
 
 export const LOCAL_STORAGE_KEY = "sanctuary_local_supporter_vault_v1";
 export const NONCE_STORAGE_KEY = "sanctuary_redeemed_tx_hashes_v1";
+export const PENDING_DONATION_VOUCHERS_KEY = "sanctuary_blind_donation_vouchers_v1";
 export const SUPPORTER_CLOUD_PULL_TTL_MS = 45_000;
 export const TOMBSTONE_RETENTION_SECS = 180 * 86400;
 export const lastCloudSupporterPullByUser = new Map<string, number>();
 export const inFlightCloudSupporterPull = new Map<string, Promise<void>>();
+
+export function coarsenUnixToUtcDayStart(tsSecs: number): number {
+  const n = Math.floor(Number(tsSecs || 0));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.floor(n / 86400) * 86400;
+}
+
+export function coarsenUnixToUtcDayEnd(tsSecs: number): number {
+  const n = Math.floor(Number(tsSecs || 0));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return (Math.floor(n / 86400) + 1) * 86400 - 1;
+}
+
+export function quantizeSupporterEntitlementCents(cents: unknown): number {
+  return Number(cents || 0) > 0 ? 500 : 0;
+}
 
 
 export function sanitizeTombstoneMap(
@@ -160,14 +176,19 @@ export function mergeSupporterVaultStates(
         mason_id: id,
         mason_name: String(item.mason_name || prev?.mason_name || id),
         provider: String(item.provider || prev?.provider || "patreon"),
-        tier_name: String(item.tier_name || prev?.tier_name || "Supporter"),
-        pledge_cents: Number(item.pledge_cents ?? prev?.pledge_cents ?? 500),
+        tier_name: String(item.tier_name || prev?.tier_name || "Supporter").replace(
+          /\s*\(\$[0-9.,]+\/mo\)/i,
+          ""
+        ),
+        pledge_cents: quantizeSupporterEntitlementCents(
+          item.pledge_cents ?? prev?.pledge_cents ?? 500
+        ),
         patreon_campaign_id: String(item.patreon_campaign_id || prev?.patreon_campaign_id || ""),
         cryptographic_pass: String(item.cryptographic_pass || prev?.cryptographic_pass || ""),
         expedited_support: item.expedited_support !== false,
         early_access: item.early_access !== false,
-        verified_at: curVer || nowSecs,
-        expires_at: expiresAt,
+        verified_at: coarsenUnixToUtcDayStart(curVer || nowSecs),
+        expires_at: coarsenUnixToUtcDayEnd(expiresAt),
       });
     }
   }
@@ -200,10 +221,11 @@ export function mergeSupporterVaultStates(
         spoke_id: sid,
         spoke_name: String(item.spoke_name || prev?.spoke_name || sid),
         provider: String(item.provider || prev?.provider || "partner_donation"),
-        pledge_cents: Number(item.pledge_cents ?? prev?.pledge_cents ?? 500),
-        verified_at: curVer || nowSecs,
-        expires_at: expiresAt || nowSecs + 30 * 86400,
-        tx_nonce: item.tx_nonce || prev?.tx_nonce,
+        pledge_cents: quantizeSupporterEntitlementCents(
+          item.pledge_cents ?? prev?.pledge_cents ?? 500
+        ),
+        verified_at: coarsenUnixToUtcDayStart(curVer || nowSecs),
+        expires_at: coarsenUnixToUtcDayEnd(expiresAt || nowSecs + 30 * 86400),
       });
     }
   }
@@ -297,11 +319,38 @@ export function readFallbackVault(userId: string): LocalSupporterStatePayload {
           resolvedDevBuild = parsed.dev_build;
         }
       }
+      const cleanSpokeSupporters: LocalSpokeSupporter[] = Array.isArray(parsed.spoke_supporters)
+        ? parsed.spoke_supporters.map((s: any) => ({
+            spoke_id: String(s?.spoke_id || ""),
+            spoke_name: String(s?.spoke_name || s?.spoke_id || ""),
+            provider: String(s?.provider || "partner_donation"),
+            pledge_cents: quantizeSupporterEntitlementCents(s?.pledge_cents ?? 500),
+            verified_at: coarsenUnixToUtcDayStart(Number(s?.verified_at || 0)),
+            expires_at: coarsenUnixToUtcDayEnd(Number(s?.expires_at || 0)),
+          }))
+        : [];
+      const cleanDevBuild: LocalDevBuildStatus = {
+        ...resolvedDevBuild,
+        dev_build_until: resolvedDevBuild.dev_build_until
+          ? coarsenUnixToUtcDayEnd(resolvedDevBuild.dev_build_until)
+          : 0,
+        donation_credit_cents: 0,
+        updated_at: coarsenUnixToUtcDayStart(
+          resolvedDevBuild.updated_at || Math.floor(Date.now() / 1000)
+        ),
+      };
       return {
         follows: Array.isArray(parsed.follows) ? parsed.follows : [],
-        supporters: Array.isArray(parsed.supporters) ? parsed.supporters : [],
-        spoke_supporters: Array.isArray(parsed.spoke_supporters) ? parsed.spoke_supporters : [],
-        dev_build: resolvedDevBuild,
+        supporters: Array.isArray(parsed.supporters)
+          ? parsed.supporters.map((s: any) => ({
+              ...s,
+              pledge_cents: quantizeSupporterEntitlementCents(s?.pledge_cents ?? 500),
+              verified_at: coarsenUnixToUtcDayStart(Number(s?.verified_at || 0)),
+              expires_at: coarsenUnixToUtcDayEnd(Number(s?.expires_at || 0)),
+            }))
+          : [],
+        spoke_supporters: cleanSpokeSupporters,
+        dev_build: cleanDevBuild,
         removed_follows: sanitizeTombstoneMap(parsed.removed_follows),
         removed_supporters: sanitizeTombstoneMap(parsed.removed_supporters),
       };
@@ -330,24 +379,45 @@ export function writeFallbackVault(state: LocalSupporterStatePayload) {
       }
     }
     const uid = state?.dev_build?.user_id;
+    const sanitizedDevBuild: LocalDevBuildStatus =
+      uid && uid !== "local_citizen"
+        ? {
+            ...state.dev_build,
+            dev_build_until: state.dev_build.dev_build_until
+              ? coarsenUnixToUtcDayEnd(state.dev_build.dev_build_until)
+              : 0,
+            donation_credit_cents: 0,
+            updated_at: coarsenUnixToUtcDayStart(
+              state.dev_build.updated_at || Math.floor(Date.now() / 1000)
+            ),
+          }
+        : {
+            user_id: "local_citizen",
+            dev_build_until: 0,
+            donation_credit_cents: 0,
+            total_months_unlocked: 0,
+            channel_enabled: false,
+            updated_at: coarsenUnixToUtcDayStart(Math.floor(Date.now() / 1000)),
+          };
     if (uid && uid !== "local_citizen") {
-      existingByUser[uid] = state.dev_build;
+      existingByUser[uid] = sanitizedDevBuild;
     }
+    const sanitizedSpokeSupporters = Array.isArray(state.spoke_supporters)
+      ? state.spoke_supporters.map((s) => ({
+          spoke_id: s.spoke_id,
+          spoke_name: s.spoke_name,
+          provider: s.provider,
+          pledge_cents: quantizeSupporterEntitlementCents(s.pledge_cents),
+          verified_at: coarsenUnixToUtcDayStart(s.verified_at),
+          expires_at: coarsenUnixToUtcDayEnd(s.expires_at),
+        }))
+      : [];
     localStorage.setItem(
       LOCAL_STORAGE_KEY,
       JSON.stringify({
         ...state,
-        dev_build:
-          uid && uid !== "local_citizen"
-            ? state.dev_build
-            : {
-                user_id: "local_citizen",
-                dev_build_until: 0,
-                donation_credit_cents: 0,
-                total_months_unlocked: 0,
-                channel_enabled: false,
-                updated_at: Math.floor(Date.now() / 1000),
-              },
+        spoke_supporters: sanitizedSpokeSupporters,
+        dev_build: sanitizedDevBuild,
         dev_build_by_user: existingByUser,
       }),
     );
@@ -738,31 +808,64 @@ export function isSandboxDonationUrl(_url?: string | null): boolean {
   return false;
 }
 
-const PENDING_DONATION_VOUCHERS_KEY = "sanctuary_blind_donation_vouchers_v1";
+export interface PendingBlindDonationVoucherEntry {
+  id: string;
+  ts: number;
+}
 
-function createBlindDonationVoucherCommitment(): string {
+export function getPendingBlindDonationVouchers(): PendingBlindDonationVoucherEntry[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(PENDING_DONATION_VOUCHERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const nowMs = Date.now();
+    return parsed
+      .filter(
+        (x) =>
+          x &&
+          typeof x.id === "string" &&
+          /^bdv1_[0-9a-f]{24,64}$/i.test(x.id.trim()) &&
+          nowMs - Number(x.ts || 0) < 30 * 24 * 60 * 60 * 1000
+      )
+      .map((x) => ({
+        id: x.id.trim().toLowerCase(),
+        ts: Number(x.ts || nowMs),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function removePendingBlindDonationVoucher(voucherCode: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const clean = String(voucherCode || "").trim().toLowerCase();
+    if (!clean) return;
+    const remaining = getPendingBlindDonationVouchers().filter((x) => x.id !== clean);
+    if (remaining.length === 0) {
+      localStorage.removeItem(PENDING_DONATION_VOUCHERS_KEY);
+    } else {
+      localStorage.setItem(PENDING_DONATION_VOUCHERS_KEY, JSON.stringify(remaining));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function createBlindDonationVoucherCommitment(): string {
   try {
     if (typeof window === "undefined" || !window.crypto?.getRandomValues) return "";
-    const preimageBytes = new Uint8Array(24);
-    window.crypto.getRandomValues(preimageBytes);
-    const preimageHex = Array.from(preimageBytes)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    // Non-reversible local voucher tag stored on-device only; never exposes userId or email to Stripe/Ko-fi
+    // Non-reversible local blind voucher code stored on-device only; never exposes userId or email to Stripe/Ko-fi
     const commitmentBytes = new Uint8Array(16);
     window.crypto.getRandomValues(commitmentBytes);
     const commitmentId = `bdv1_${Array.from(commitmentBytes)
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")}`;
     if (typeof localStorage !== "undefined") {
-      const existingRaw = localStorage.getItem(PENDING_DONATION_VOUCHERS_KEY);
-      const list: Array<{ id: string; secret: string; ts: number }> = existingRaw
-        ? JSON.parse(existingRaw)
-        : [];
-      const pruned = (Array.isArray(list) ? list : [])
-        .filter((x) => x && Date.now() - Number(x.ts || 0) < 14 * 24 * 60 * 60 * 1000)
-        .slice(-19);
-      pruned.push({ id: commitmentId, secret: preimageHex, ts: Date.now() });
+      const pruned = getPendingBlindDonationVouchers().slice(-19);
+      pruned.push({ id: commitmentId, ts: Date.now() });
       localStorage.setItem(PENDING_DONATION_VOUCHERS_KEY, JSON.stringify(pruned));
     }
     return commitmentId;
@@ -773,7 +876,7 @@ function createBlindDonationVoucherCommitment(): string {
 
 export function buildPartnerCheckoutUrl(
   donationUrl: string,
-  userId?: string | null,
+  _userId?: string | null,
   _userEmail?: string | null,
 ): string {
   const cleanUrl = (donationUrl || "").trim();
@@ -783,7 +886,7 @@ export function buildPartnerCheckoutUrl(
     const parsed = new URL(cleanUrl);
     // Zero-PII Payment Isolation: NEVER transmit user_id or prefilled_email to third-party Stripe/Ko-fi dashboards.
     parsed.searchParams.delete("prefilled_email");
-    if (userId && userId !== "local_citizen" && !parsed.searchParams.has("client_reference_id")) {
+    if (!parsed.searchParams.has("client_reference_id")) {
       const blindVoucher = createBlindDonationVoucherCommitment();
       if (blindVoucher) {
         parsed.searchParams.set("client_reference_id", blindVoucher);
@@ -795,43 +898,36 @@ export function buildPartnerCheckoutUrl(
   }
 }
 
-export function extractCheckoutReceiptNonce(rawInput: string): string {
-  const trimmed = (rawInput || "").trim();
+export function extractBlindDonationVoucherCode(rawInput?: string | null): string {
+  const trimmed = String(rawInput || "").trim();
   if (!trimmed) return "";
-
-  // Match Stripe Checkout Session ID (cs_live_... or cs_test_...) inside URLs or plain text
-  const csMatch = trimmed.match(/\b(cs_(?:live|test)_[a-zA-Z0-9_]+)\b/);
-  if (csMatch && csMatch[1]) {
-    return `stripe_${csMatch[1]}`;
+  const match = trimmed.match(/\b(bdv1_[0-9a-f]{24,64})\b/i);
+  if (match && match[1]) {
+    return match[1].toLowerCase();
   }
-
-  // Match Stripe PaymentIntent / Charge / Receipt IDs
-  const piMatch = trimmed.match(/\b((?:pi|ch|py|in|rcpt)_[a-zA-Z0-9_]+)\b/);
-  if (piMatch && piMatch[1]) {
-    return `stripe_${piMatch[1]}`;
-  }
-
-  // If user pasted a URL with session_id or receipt parameter
   try {
     const parsed = new URL(trimmed);
-    const sessionParam =
-      parsed.searchParams.get("session_id") ||
-      parsed.searchParams.get("checkout_session_id") ||
-      parsed.searchParams.get("payment_intent") ||
-      parsed.searchParams.get("tx_id");
-    if (sessionParam) {
-      return `web_${sessionParam.trim()}`;
-    }
-    const pathParts = parsed.pathname.split("/").filter(Boolean);
-    const lastSeg = pathParts[pathParts.length - 1];
-    if (lastSeg && lastSeg.length >= 6) {
-      return `web_${lastSeg.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)}`;
+    const refParam =
+      parsed.searchParams.get("client_reference_id") ||
+      parsed.searchParams.get("voucher") ||
+      parsed.searchParams.get("code") ||
+      "";
+    const paramMatch = refParam.match(/\b(bdv1_[0-9a-f]{24,64})\b/i);
+    if (paramMatch && paramMatch[1]) {
+      return paramMatch[1].toLowerCase();
     }
   } catch {
-    // Not a URL; use cleaned token
+    // Not a URL
   }
+  return "";
+}
 
-  return trimmed.replace(/\s+/g, "_").slice(0, 96);
+export function extractCheckoutReceiptNonce(rawInput: string): string {
+  const voucher = extractBlindDonationVoucherCode(rawInput);
+  if (voucher) return voucher;
+  const trimmed = (rawInput || "").trim();
+  if (!trimmed) return "";
+  return "webhook_sync";
 }
 
 

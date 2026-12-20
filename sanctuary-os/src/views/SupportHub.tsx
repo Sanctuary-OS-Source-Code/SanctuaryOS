@@ -43,7 +43,11 @@ import {
   LocalMasonSupporter,
   LocalSpokeSupporter,
 } from "../utils/supporterManager";
-import { scrubLogUserData } from "../utils/logScrubber";
+import {
+  scrubLogUserData,
+  formatZeroPiiUtcHourTimestamp,
+  quantizeZeroPiiViewportClass,
+} from "../utils/logScrubber";
 import { isLocalModKnownTier0, verifyKnownTier0CloudHashes } from "../components/LabVerificationGate";
 import { isDesktop } from "../utils/envUtils";
 import { isRootDomain } from "../utils/routingUtils";
@@ -542,7 +546,7 @@ export default function SupportHub({
             : `${source.label} (OS)`;
 
           if (supportStream === "os_bug") {
-            const osDiagnostics = `\nPlatform: ${osPlatform}\nDisplay Resolution: ${window.innerWidth}x${window.innerHeight}\nCaptured At: ${new Date().toLocaleString()}\n`;
+            const osDiagnostics = `\nPlatform: ${osPlatform}\nDisplay Class: ${quantizeZeroPiiViewportClass()}\nCaptured At: ${formatZeroPiiUtcHourTimestamp()}\n`;
             bundle += `\n--- TELEMETRY: ${osLabel} ---\n${scrubLogUserData(sysInfo)}${osDiagnostics}\n`;
           } else {
             const netUpdates = storeState.networkUpdates;
@@ -550,7 +554,7 @@ export default function SupportHub({
               (netUpdates?.broken?.length || 0) +
               (netUpdates?.obsolete?.length || 0) +
               (netUpdates?.updated?.length || 0);
-            const diagnostics = `\nDisplay Resolution: ${window.innerWidth}x${window.innerHeight}\nMods Path: ${scrubLogUserData(storeState.modsPath || "N/A")}\nActive Blueprint: ${currentSet?.name || "None"}\nActive Mods: ${currentSet?.mods?.length || 0}\nPending Network Updates: ${totalUpdates}\nCaptured At: ${new Date().toLocaleString()}\nDiagnostic Bundle Version: 1.0.0\n`;
+            const diagnostics = `\nDisplay Class: ${quantizeZeroPiiViewportClass()}\nMods Path: ${scrubLogUserData(storeState.modsPath || "N/A")}\nActive Blueprint: ${currentSet?.name || "None"}\nActive Mods: ${currentSet?.mods?.length || 0}\nPending Network Updates: ${totalUpdates}\nCaptured At: ${formatZeroPiiUtcHourTimestamp()}\nDiagnostic Bundle Version: 1.0.0\n`;
             bundle += `\n--- TELEMETRY: ${osLabel} ---\n${scrubLogUserData(sysInfo)}${diagnostics}\n`;
 
             if (currentSet) {
@@ -834,7 +838,7 @@ export default function SupportHub({
               }
               const netUpdates = storeState.networkUpdates;
               const totalUpdates = (netUpdates?.broken?.length || 0) + (netUpdates?.obsolete?.length || 0) + (netUpdates?.updated?.length || 0);
-              const diagnostics = `\nDisplay Resolution: ${window.innerWidth}x${window.innerHeight}\nMods Path: ${scrubLogUserData(storeState.modsPath)}\nActive Blueprint: ${currentSet?.name || "None"}\nActive Mods: ${currentSet?.mods?.length || 0}\nPending Network Updates: ${totalUpdates}\nCaptured At: ${new Date().toLocaleString()}\nDiagnostic Bundle Version: 1.0.0\n`;
+              const diagnostics = `\nDisplay Class: ${quantizeZeroPiiViewportClass()}\nMods Path: ${scrubLogUserData(storeState.modsPath)}\nActive Blueprint: ${currentSet?.name || "None"}\nActive Mods: ${currentSet?.mods?.length || 0}\nPending Network Updates: ${totalUpdates}\nCaptured At: ${formatZeroPiiUtcHourTimestamp()}\nDiagnostic Bundle Version: 1.0.0\n`;
               const osLabel = source.label.endsWith("(OS)") ? source.label : `${source.label} (OS)`;
               finalLogs += `\n--- TELEMETRY: ${osLabel} ---\n` + scrubLogUserData(sysInfo) + diagnostics + "\n";
 
@@ -892,9 +896,44 @@ export default function SupportHub({
         throw new Error(`Communications Ban: ${profile.comm_blacklist_reason || t("support_banned_default", "You have been banned from submitting support tickets.")}`);
       }
 
-      if (includeLoadoutDiagnostics && currentSet && activeTab.toLowerCase().includes('bug') && !finalLogs.includes('--- TELEMETRY: Attached Blueprint ---')) {
-        const bpPayload = scrubLogUserData(JSON.stringify({ sanctuary_profile: true, ...currentSet }, null, 2));
-        finalLogs += `\n--- TELEMETRY: Attached Blueprint ---\n${bpPayload}\n`;
+      let sanitizedAttachedBlueprint: Record<string, any> | null = null;
+      if (includeLoadoutDiagnostics && currentSet && activeTab.toLowerCase().includes('bug')) {
+        const equippedNamesLower = new Set<string>(
+          Array.isArray(currentSet?.mods)
+            ? currentSet.mods.map((n: any) => String(n || "").toLowerCase())
+            : []
+        );
+        const safeTier0Mods = (storeState.modList || []).filter(
+          (m: any) =>
+            m &&
+            !m.isVirtual &&
+            isModStrictlyKnownCatalogTier0(m) &&
+            equippedNamesLower.has(String(m.name || "").toLowerCase())
+        );
+        const safeModNames = safeTier0Mods.map((m: any) => String(m.name));
+        const safeModHashes: Record<string, string> = {};
+        const safeModMeta: Record<string, any> = {};
+        for (const sm of safeTier0Mods) {
+          if (sm.hash) safeModHashes[String(sm.name)] = String(sm.hash);
+          if (sm.url || sm.author) {
+            safeModMeta[String(sm.name)] = {
+              ...(sm.url ? { url: String(sm.url) } : {}),
+              ...(sm.author ? { author: String(sm.author) } : {}),
+            };
+          }
+        }
+        sanitizedAttachedBlueprint = {
+          sanctuary_profile: true,
+          name: scrubLogUserData(String(currentSet.name || "Reporter Blueprint")),
+          game_version: String(storeState.selectedVersion || "Local"),
+          mods: safeModNames,
+          modHashes: safeModHashes,
+          modMeta: safeModMeta,
+        };
+        if (!finalLogs.includes('--- TELEMETRY: Attached Blueprint ---')) {
+          const bpPayload = scrubLogUserData(JSON.stringify(sanitizedAttachedBlueprint, null, 2));
+          finalLogs += `\n--- TELEMETRY: Attached Blueprint ---\n${bpPayload}\n`;
+        }
       }
 
       const scrubbedFinalLogs = finalLogs ? scrubLogUserData(finalLogs) : null;
@@ -1009,6 +1048,15 @@ export default function SupportHub({
           target_mod_id: activeCategory?.requires_target_mod ? (resolvedCloudTargetModId || null) : null,
           ...(activeCategory?.requires_target_mod && resolvedTargetModName
             ? { target_mod_name: resolvedTargetModName }
+            : {}),
+          ...(activeCategory?.requires_target_mod && targetMasonId
+            ? { target_mason_id: targetMasonId }
+            : {}),
+          ...(activeCategory?.requires_target_mod && targetMasonName
+            ? { target_mason_name: targetMasonName }
+            : {}),
+          ...(sanitizedAttachedBlueprint
+            ? { attached_blueprint: sanitizedAttachedBlueprint }
             : {}),
           target_user_id: activeCategory?.requires_target_user ? (targetUserId || null) : null,
           logs: scrubbedFinalLogs,

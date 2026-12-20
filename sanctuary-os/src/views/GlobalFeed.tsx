@@ -76,7 +76,25 @@ export default function GlobalFeed({
   const vaultPath = useStore((s) => s.vaultPath);
   const sessionUserId = useStore((s) => s.session?.user?.id || null);
 
-  const [activeTab, setActiveTab] = useState<CommLinkTab>("OVERVIEW");
+  const [activeTab, setActiveTab] = useState<CommLinkTab>(() => {
+    try {
+      const pending = sessionStorage.getItem("sanctuary_pending_feed_tab");
+      if (pending) {
+        sessionStorage.removeItem("sanctuary_pending_feed_tab");
+        return pending as CommLinkTab;
+      }
+    } catch {}
+    return "OVERVIEW";
+  });
+
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const tab = (e as CustomEvent)?.detail?.tab;
+      if (tab) setActiveTab(tab as CommLinkTab);
+    };
+    window.addEventListener("sanctuary-navigate-feed", onNav);
+    return () => window.removeEventListener("sanctuary-navigate-feed", onNav);
+  }, []);
   const [chronoOrder, setChronoOrder] = useState<ChronologicalOrder>("NEWEST");
   const [categoryFilter, setCategoryFilter] = useState<DispatchCategoryFilter>("ALL");
   const [startDate, setStartDate] = useState<string | null>(null);
@@ -225,7 +243,7 @@ export default function GlobalFeed({
             .limit(120),
           supabase
             .from("mason_posts")
-            .select("*, masons(*), likes:mason_post_likes(count), views:mason_post_views(count)")
+            .select("*, masons(*), likes:mason_post_likes(id), views:mason_post_views(count)")
             .order("created_at", { ascending: false })
             .limit(160),
         ]);
@@ -539,14 +557,19 @@ export default function GlobalFeed({
       increment = -1;
     }
     setAllPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id
-          ? {
-              ...p,
-              likes: [{ count: Math.max(0, (p.likes?.[0]?.count || 0) + increment) }],
-            }
-          : p
-      )
+      prev.map((p) => {
+        if (p.id !== post.id) return p;
+        const currentCount =
+          typeof p.likes?.[0]?.count === "number"
+            ? p.likes[0].count
+            : Array.isArray(p.likes)
+              ? p.likes.length
+              : 0;
+        return {
+          ...p,
+          likes: [{ count: Math.max(0, currentCount + increment) }],
+        };
+      })
     );
   };
 

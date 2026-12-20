@@ -229,7 +229,7 @@ function readJson(filePath) {
 function writeJsonIfChanged(filePath, obj) {
   const serialized = JSON.stringify(obj, null, 2) + '\n';
   if (fs.existsSync(filePath)) {
-    const existing = fs.readFileSync(filePath, 'utf-8');
+    const existing = fs.readFileSync(filePath, 'utf-8').replace(/\r\n/g, '\n');
     if (existing === serialized) return false;
   }
   fs.writeFileSync(filePath, serialized, 'utf-8');
@@ -284,7 +284,13 @@ function main() {
   let keptExisting = 0;
   let prunedDead = 0;
   for (const [k, v] of Object.entries(oldDefault)) {
-    if (k.startsWith('_meta') || k.startsWith('term_') || k.startsWith('icon_')) continue;
+    if (
+      k.startsWith('_meta') ||
+      Object.prototype.hasOwnProperty.call(GLOSSARY_DEFAULTS, k) ||
+      k.startsWith('icon_')
+    ) {
+      continue;
+    }
     if (typeof v !== 'string' || v.trim() === '') continue;
 
     if (
@@ -339,7 +345,9 @@ function main() {
   };
 
   for (const [k, v] of Object.entries(mergedSanctuaryCandidates)) {
-    if (k.startsWith('_meta') || k.startsWith('term_')) continue;
+    if (k.startsWith('_meta') || Object.prototype.hasOwnProperty.call(GLOSSARY_DEFAULTS, k)) {
+      continue;
+    }
     if (typeof v !== 'string' || v.trim() === '') continue;
 
     if (k.startsWith('icon_')) {
@@ -393,7 +401,9 @@ function main() {
   };
 
   for (const [k, v] of Object.entries(mergedSimsCandidates)) {
-    if (k.startsWith('_meta') || k.startsWith('term_')) continue;
+    if (k.startsWith('_meta') || Object.prototype.hasOwnProperty.call(GLOSSARY_DEFAULTS, k)) {
+      continue;
+    }
     if (typeof v !== 'string' || v.trim() === '') continue;
     if (KEEPER_LOCKED_KEYS.has(k)) continue;
 
@@ -449,7 +459,9 @@ function main() {
   };
 
   for (const [k, v] of Object.entries(mergedSimlishCandidates)) {
-    if (k.startsWith('_meta') || k.startsWith('term_')) continue;
+    if (k.startsWith('_meta') || Object.prototype.hasOwnProperty.call(GLOSSARY_DEFAULTS, k)) {
+      continue;
+    }
     if (typeof v !== 'string' || v.trim() === '') continue;
     if (KEEPER_LOCKED_KEYS.has(k)) continue;
 
@@ -475,7 +487,7 @@ function main() {
   function hasJsonDiff(filePath, obj) {
     const serialized = JSON.stringify(obj, null, 2).trim();
     if (!fs.existsSync(filePath)) return true;
-    const existing = fs.readFileSync(filePath, 'utf-8').trim();
+    const existing = fs.readFileSync(filePath, 'utf-8').replace(/\r\n/g, '\n').trim();
     return existing !== serialized;
   }
 

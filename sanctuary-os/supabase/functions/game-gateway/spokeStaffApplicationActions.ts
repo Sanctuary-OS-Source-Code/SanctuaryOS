@@ -3,9 +3,9 @@ import { UUID_REGEX } from './cryptoEnvelope.ts'
 import {
   hasSpokeStaffScope,
   sanitizeRoleScopesForTarget,
-  syncSpokeOnboardingStaffMembership,
 } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+import { derivePairwiseSpokeDefaultUsername } from './pairwiseSpokeIdentity.ts'
 import {
   checkCallerHasHardwarePasskeyOrMfa,
   sanitizeZeroPiiCreatorText,
@@ -130,6 +130,7 @@ export async function computeZeroPiiSpokeStandingSnapshot(params: {
 export async function handleGetMySpokeStaffApplicationState(ctx: {
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeProfile: any
   callerSpokeRole: string
   isCallerBanned: boolean
@@ -139,6 +140,7 @@ export async function handleGetMySpokeStaffApplicationState(ctx: {
   const {
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeProfile,
     callerSpokeRole,
     isCallerBanned,
@@ -148,7 +150,7 @@ export async function handleGetMySpokeStaffApplicationState(ctx: {
 
   const [recruiting, passkeyEnrolled, { data: myApps }] = await Promise.all([
     readSpokeStaffRecruitingFlags(gameDb),
-    checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, v_user_id),
+    checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, v_hub_user_id || v_user_id),
     gameDb
       .from('spoke_staff_applications')
       .select('*')
@@ -180,6 +182,7 @@ export async function handleSubmitSpokeStaffApplication(ctx: {
   payload: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeProfile: any
   callerSpokeRole: string
   hubUsername?: string
@@ -192,6 +195,7 @@ export async function handleSubmitSpokeStaffApplication(ctx: {
     payload,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeProfile,
     callerSpokeRole,
     hubUsername,
@@ -229,7 +233,10 @@ export async function handleSubmitSpokeStaffApplication(ctx: {
     )
   }
 
-  const passkeyEnrolled = await checkCallerHasHardwarePasskeyOrMfa(supabaseAdmin, v_user_id)
+  const passkeyEnrolled = await checkCallerHasHardwarePasskeyOrMfa(
+    supabaseAdmin,
+    v_hub_user_id || v_user_id
+  )
   if (!passkeyEnrolled) {
     throw new Error(
       'Enroll a Zero-PII FIDO2 Hardware Passkey before submitting a Spoke Staff application.'
@@ -250,7 +257,10 @@ export async function handleSubmitSpokeStaffApplication(ctx: {
   const availability =
     sanitizeZeroPiiCreatorText(payload?.availability, 80) || 'Part-Time (5-15 hrs/wk)'
   const applicantUsername =
-    sanitizeZeroPiiCreatorText(callerSpokeProfile?.username || hubUsername || '', 64) || null
+    sanitizeZeroPiiCreatorText(
+      callerSpokeProfile?.username || derivePairwiseSpokeDefaultUsername(v_user_id),
+      64
+    ) || null
 
   const standingSnapshot = await computeZeroPiiSpokeStandingSnapshot({
     gameDb,
@@ -350,6 +360,7 @@ export async function handleSetSpokeStaffRecruitingConfig(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeRole: string
   isFoundryTestNodeKeeper: boolean
   supabaseAdmin: any
@@ -359,6 +370,7 @@ export async function handleSetSpokeStaffRecruitingConfig(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeRole,
     isFoundryTestNodeKeeper,
     supabaseAdmin,
@@ -390,10 +402,10 @@ export async function handleSetSpokeStaffRecruitingConfig(ctx: {
   if (error) throw error
 
   await writeDualAuditLog({
-    supabaseAdmin,
+    supabaseAdmin: undefined,
     gameDb,
     gameId: game.id,
-    actorId: v_user_id,
+    spokeActorId: v_user_id,
     actorRole: callerSpokeRole || 'wayfinder',
     action: 'SPOKE_STAFF_RECRUITING_UPDATED',
     targetType: 'global_network_status',
@@ -456,6 +468,7 @@ export async function handleReviewSpokeStaffApplication(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeRole: string
   callerRoleScopes: string[] | null
   isFoundryTestNodeKeeper: boolean
@@ -466,11 +479,13 @@ export async function handleReviewSpokeStaffApplication(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeRole,
     callerRoleScopes,
     isFoundryTestNodeKeeper,
     supabaseAdmin,
   } = ctx
+  const hubActorId = v_hub_user_id || v_user_id
 
   const appId = String(payload?.application_id || '').trim()
   if (!UUID_REGEX.test(appId)) {
@@ -543,10 +558,10 @@ export async function handleReviewSpokeStaffApplication(ctx: {
     } catch {}
 
     await writeDualAuditLog({
-      supabaseAdmin,
+      supabaseAdmin: undefined,
       gameDb,
       gameId: game.id,
-      actorId: v_user_id,
+      spokeActorId: v_user_id,
       actorRole: callerSpokeRole || 'wayfinder',
       action: 'SPOKE_STAFF_APPLICATION_REJECTED',
       targetType: 'spoke_staff_application',
@@ -598,8 +613,7 @@ export async function handleReviewSpokeStaffApplication(ctx: {
     if (updProfErr) throw updProfErr
   }
 
-  await syncSpokeOnboardingStaffMembership(supabaseAdmin, game.id, applicantId, appRow.target_role)
-
+  // Sovereign Spoke Isolation: Keepers Core NEVER tracks Spoke role promotions in the Hub DB.
   const { data: approvedRow, error: appUpdErr } = await gameDb
     .from('spoke_staff_applications')
     .update({
@@ -630,10 +644,10 @@ export async function handleReviewSpokeStaffApplication(ctx: {
   } catch {}
 
   await writeDualAuditLog({
-    supabaseAdmin,
+    supabaseAdmin: undefined,
     gameDb,
     gameId: game.id,
-    actorId: v_user_id,
+    spokeActorId: v_user_id,
     actorRole: callerSpokeRole || 'wayfinder',
     action: 'SPOKE_STAFF_APPLICATION_APPROVED',
     targetType: 'profile',

@@ -323,8 +323,8 @@ export function ModDossierSecondaryDrawers({
               icon={getModIcon(kidToRender, activeGameSchema, t)}
               iconColorClass="text-[var(--accent)]"
               widthClass="w-[660px] max-w-[100vw]"
-              backdropZ="z-[120004]"
-              panelZ="z-[120005]"
+              backdropZ={dossierAlertPending ? "z-[126004]" : "z-[120004]"}
+              panelZ={dossierAlertPending ? "z-[126005]" : "z-[120005]"}
               headerActions={(() => {
                 const hasKidEquip = !isNexusView && kidEquippableNames.length > 0;
                 if (!hasKidEquip && !canFlagKid) return undefined;
@@ -766,8 +766,74 @@ export function ModDossierSecondaryDrawers({
             cb?.();
           };
 
+          const inspectFromDossierAlert = (entry: any) => {
+            const target =
+              typeof entry === "string"
+                ? { name: entry, displayName: entry }
+                : entry?.targetMod || entry;
+            if (target && handleInspectKid) {
+              handleInspectKid(target);
+            }
+          };
+
+          const getReasonBadge = (entry: any, fallback: string): string => {
+            const rk = typeof entry === "object" ? String(entry?.reasonKind || "") : "";
+            if (rk === "twin") return t("editor_twin", "Twin");
+            if (rk === "core") return t("core_artifact", "Core {Mod}");
+            if (rk === "addon") return t("editor_addon", "Addon");
+            if (rk === "flavor") return t("studio_badge_flavor", "Flavor");
+            if (rk === "folder_member") return t("module", "Module");
+            if (rk === "dependency") return t("req_short", "Required");
+            if (rk === "dependent") return t("protocol_override", "Dependent");
+            return fallback;
+          };
+
+          const renderClickableDossierAlertRow = ({
+            key,
+            entry,
+            titleText,
+            icon,
+            colorClass,
+            badgeText,
+          }: {
+            key: string | number;
+            entry: any;
+            titleText: string;
+            icon: string;
+            colorClass: string;
+            badgeText: string;
+          }) => (
+            <div
+              key={key}
+              onClick={() => inspectFromDossierAlert(entry)}
+              className="group/dalertrow glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] flex items-center justify-between gap-3 cursor-pointer transition-all"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] ${colorClass} flex items-center justify-center shrink-0`}
+                >
+                  <span className="material-symbols-outlined !text-[15px]">{icon}</span>
+                </div>
+                <span className="text-xs sm:text-sm font-bold text-[var(--text)] group-hover/dalertrow:text-[var(--accent)] transition-colors truncate">
+                  {titleText}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
+                <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                  <span className={`material-symbols-outlined !text-[12px] shrink-0 ${colorClass}`}>
+                    {icon}
+                  </span>
+                  <span>{badgeText}</span>
+                </span>
+                <span className="material-symbols-outlined !text-[15px] text-[var(--subtext)] group-hover/dalertrow:text-[var(--accent)] transition-colors shrink-0">
+                  {t("icon_open_in_new", "open_in_new")}
+                </span>
+              </div>
+            </div>
+          );
+
           if (isCascade) {
-            const casualties: string[] = Array.isArray(
+            const casualties: any[] = Array.isArray(
               dossierAlertPending.casualties
             )
               ? dossierAlertPending.casualties
@@ -779,7 +845,7 @@ export function ModDossierSecondaryDrawers({
                 title={t("yeet_cascade_detected", "Cascade Removal Detected")}
                 subtitle={t(
                   "yeet_removing_following",
-                  "Removing the following dependent artifacts"
+                  "Removing the following coupled or dependent {mods}"
                 )}
                 icon={t("icon_warning_amber", "warning")}
                 iconColorClass="text-[var(--danger)] animate-pulse"
@@ -806,10 +872,10 @@ export function ModDossierSecondaryDrawers({
                       "Cascade Removal Detected"
                     )}
                     description={t(
-                      "yeet_removing_following",
-                      "These dependent artifacts require the target module and will also be unequipped."
+                      "yeet_click_to_inspect_desc",
+                      "These coupled Twins, Add-ons, or dependent {mods} will also be unequipped. Click any {mod} to inspect its Dossier."
                     )}
-                    badge={`${casualties.length} ${t("term_mods", "Items")}`}
+                    badge={`${casualties.length} ${t("term_mods", "{Mods}")}`}
                     badgeIcon={t("icon_delete", "delete")}
                     variant="danger"
                   >
@@ -830,34 +896,32 @@ export function ModDossierSecondaryDrawers({
                   </SidePanelHeroCard>
 
                   <UniversalGroup
-                    title={`${t("yeet_removing_following", "Affected Artifacts")} (${casualties.length})`}
+                    title={`${t("yeet_removing_following", "Affected {Mods}")} (${casualties.length})`}
                     icon={t("icon_delete", "delete")}
                     headerColorClass="text-[var(--danger)]"
                   >
                     <div className="flex flex-col gap-2.5">
-                      {casualties.map((c: any, i: number) => (
-                        <div
-                          key={i}
-                          className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--danger)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[16px]">
-                                {t("icon_delete", "delete")}
-                              </span>
-                            </div>
-                            <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                              {String(c).replace(/_/g, " ")}
-                            </span>
-                          </div>
-                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                            <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--danger)]">
-                              {t("icon_link_off", "link_off")}
-                            </span>
-                            <span>{t("protocol_override", "Dependent")}</span>
-                          </span>
-                        </div>
-                      ))}
+                      {casualties.map((c: any, i: number) =>
+                        renderClickableDossierAlertRow({
+                          key: i,
+                          entry: c,
+                          titleText:
+                            typeof c === "string"
+                              ? String(c).replace(/_/g, " ")
+                              : formatDisplayName(
+                                  c.displayName || c.name || c.rawName || ""
+                                ),
+                          icon:
+                            typeof c === "object" && c?.reasonKind === "twin"
+                              ? t("icon_account_tree", "account_tree")
+                              : t("icon_delete", "delete"),
+                          colorClass: "text-[var(--danger)]",
+                          badgeText: getReasonBadge(
+                            c,
+                            t("protocol_override", "Dependent")
+                          ),
+                        })
+                      )}
                     </div>
                   </UniversalGroup>
                 </div>
@@ -872,6 +936,8 @@ export function ModDossierSecondaryDrawers({
             missingPacks = [],
             missingDeps = [],
             brokenMods = [],
+            unstableMods = [],
+            autoEquipItems = [],
             flavorRivals = [],
             exclusiveSlotName = "",
             fatalConflicts = [],
@@ -882,44 +948,57 @@ export function ModDossierSecondaryDrawers({
             ? `${t("highlander_exclusive_slot", "Exclusive Slot")}: ${exclusiveSlotName}`
             : t("flavor_swap", "Flavor Swap");
 
-          const primaryTitle = isGameVersionMismatch
-            ? t("unsupported_version", "Unsupported Game Version")
-            : missingDeps.length > 0
-              ? t("missing_artifacts", "Missing {Mods}")
-              : missingPacks.length > 0
-                ? t("missing_dlc", "Missing DLC")
-                : brokenMods.length > 0
-                  ? t("broken_artifacts", "Corrupted {Mods}")
-                  : fatalConflicts.length > 0
-                    ? t("fatal_conflict", "Severity 4 Collision")
-                    : flavorRivals.length > 0
-                      ? swapSlotTitle
-                      : t("tier3_conflict", "Severity 3 Collision");
+          const primaryTitle =
+            fatalConflicts.length > 0
+              ? t("fatal_conflict", "Severity 4 Collision")
+              : brokenMods.length > 0
+                ? t("broken_artifacts", "Corrupted {Mods}")
+                : missingDeps.length > 0
+                  ? t("missing_artifacts", "Missing {Mods}")
+                  : missingPacks.length > 0
+                    ? t("missing_dlc", "Missing DLC")
+                    : isGameVersionMismatch
+                      ? t("unsupported_version", "Unsupported Game Version")
+                      : unstableMods.length > 0
+                        ? t("unstable_mod_alert_title", "Unstable {Mod}")
+                        : flavorRivals.length > 0
+                          ? swapSlotTitle
+                          : tier3Conflicts.length > 0
+                            ? t("tier3_conflict", "Severity 3 Collision")
+                            : t("linked_equip_cascade_title", "Linked {Mods} Auto-Equip");
 
-          const primaryIcon = isGameVersionMismatch
-            ? t("icon_sports_esports", "sports_esports")
-            : missingDeps.length > 0
-              ? t("icon_extension", "extension")
-              : missingPacks.length > 0
-                ? t("icon_currency_exchange", "currency_exchange")
-                : brokenMods.length > 0
-                  ? t("icon_broken_image", "broken_image")
-                  : fatalConflicts.length > 0
-                    ? t("icon_crisis_alert", "crisis_alert")
-                    : flavorRivals.length > 0
-                      ? t("icon_swap_horiz", "swap_horiz")
-                      : t("icon_tune", "tune");
+          const primaryIcon =
+            fatalConflicts.length > 0
+              ? t("icon_swords", "swords")
+              : brokenMods.length > 0
+                ? t("icon_pest_control", "pest_control")
+                : missingDeps.length > 0
+                  ? t("icon_extension_off", "extension_off")
+                  : missingPacks.length > 0
+                    ? t("icon_redeem", "redeem")
+                    : isGameVersionMismatch
+                      ? t("icon_update_disabled", "update_disabled")
+                      : unstableMods.length > 0
+                        ? t("icon_warning", "warning")
+                        : flavorRivals.length > 0
+                          ? exclusiveSlotName
+                            ? t("icon_workspace_premium", "workspace_premium")
+                            : t("icon_swap_horiz", "swap_horiz")
+                          : tier3Conflicts.length > 0
+                            ? t("icon_tune", "tune")
+                            : t("icon_library_add", "library_add");
 
           const primaryVariant: "danger" | "warning" | "accent" =
-            isGameVersionMismatch ||
-              missingDeps.length > 0 ||
-              missingPacks.length > 0 ||
-              brokenMods.length > 0 ||
-              fatalConflicts.length > 0
+            missingDeps.length > 0 ||
+            missingPacks.length > 0 ||
+            brokenMods.length > 0 ||
+            fatalConflicts.length > 0
               ? "danger"
-              : flavorRivals.length > 0
-                ? "accent"
-                : "warning";
+              : isGameVersionMismatch ||
+                  unstableMods.length > 0 ||
+                  tier3Conflicts.length > 0
+                ? "warning"
+                : "accent";
 
           const isSwapPrimary = primaryVariant === "accent" && flavorRivals.length > 0;
           const primaryConfirmLabel =
@@ -1084,10 +1163,39 @@ export function ModDossierSecondaryDrawers({
                   </UniversalGroup>
                 )}
 
+                {autoEquipItems.length > 0 && (
+                  <UniversalGroup
+                    title={`${t("will_also_equip", "Will Also Equip")} (${autoEquipItems.length})`}
+                    icon={t("icon_library_add", "library_add")}
+                    headerColorClass="text-[var(--accent)]"
+                  >
+                    <div className="flex flex-col gap-2.5">
+                      {autoEquipItems.map((ae: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `ae-${idx}`,
+                          entry: ae,
+                          titleText: formatDisplayName(
+                            ae.displayName || ae.name || ae.rawName || ""
+                          ),
+                          icon:
+                            ae.reasonKind === "twin"
+                              ? t("icon_account_tree", "account_tree")
+                              : t("icon_library_add", "library_add"),
+                          colorClass: "text-[var(--accent)]",
+                          badgeText: getReasonBadge(
+                            ae,
+                            t("will_also_equip", "Will Also Equip")
+                          ),
+                        })
+                      )}
+                    </div>
+                  </UniversalGroup>
+                )}
+
                 {missingDeps.length > 0 && (
                   <UniversalGroup
                     title={`${t("missing_artifacts", "Missing {Mods}")} (${missingDeps.length})`}
-                    icon={t("icon_extension", "extension")}
+                    icon={t("icon_extension_off", "extension_off")}
                     headerColorClass="text-[var(--danger)]"
                   >
                     <div className="flex flex-col gap-2.5">
@@ -1097,33 +1205,14 @@ export function ModDossierSecondaryDrawers({
                           dep?.displayName ||
                           dep?.name ||
                           String(dep?.id || dep || "");
-                        return (
-                          <div
-                            key={idx}
-                            onClick={() => {
-                              setDossierAlertPending(null);
-                              handleInspectKid(dep);
-                            }}
-                            className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] flex items-center justify-between gap-3 cursor-pointer transition-all"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--danger)] flex items-center justify-center shrink-0">
-                                <span className="material-symbols-outlined !text-[15px]">
-                                  {t("icon_extension", "extension")}
-                                </span>
-                              </div>
-                              <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                                {formatDisplayName(depTitle)}
-                              </span>
-                            </div>
-                            <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                              <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--danger)]">
-                                {t("icon_error", "error")}
-                              </span>
-                              <span>{t("status_missing", "Missing")}</span>
-                            </span>
-                          </div>
-                        );
+                        return renderClickableDossierAlertRow({
+                          key: `md-${idx}`,
+                          entry: dep,
+                          titleText: formatDisplayName(depTitle),
+                          icon: t("icon_extension_off", "extension_off"),
+                          colorClass: "text-[var(--danger)]",
+                          badgeText: t("status_missing", "Missing"),
+                        });
                       })}
                     </div>
                   </UniversalGroup>
@@ -1132,30 +1221,41 @@ export function ModDossierSecondaryDrawers({
                 {brokenMods.length > 0 && (
                   <UniversalGroup
                     title={`${t("broken_artifacts", "Corrupted {Mods}")} (${brokenMods.length})`}
-                    icon={t("icon_broken_image", "broken_image")}
+                    icon={t("icon_pest_control", "pest_control")}
                     headerColorClass="text-[var(--danger)]"
                   >
                     <div className="flex flex-col gap-2.5">
-                      {brokenMods.map((bm: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--danger)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_broken_image", "broken_image")}
-                              </span>
-                            </div>
-                            <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                              {formatDisplayName(bm.displayName || bm.name || "")}
-                            </span>
-                          </div>
-                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                            {t("status_corrupted", "Corrupted")}
-                          </span>
-                        </div>
-                      ))}
+                      {brokenMods.map((bm: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `bm-${idx}`,
+                          entry: bm,
+                          titleText: formatDisplayName(bm.displayName || bm.name || ""),
+                          icon: t("icon_pest_control", "pest_control"),
+                          colorClass: "text-[var(--danger)]",
+                          badgeText: t("status_corrupted", "Corrupted"),
+                        })
+                      )}
+                    </div>
+                  </UniversalGroup>
+                )}
+
+                {unstableMods.length > 0 && (
+                  <UniversalGroup
+                    title={`${t("unstable_mod_alert_title", "Unstable {Mod}")} (${unstableMods.length})`}
+                    icon={t("icon_warning", "warning")}
+                    headerColorClass="text-[var(--warning)]"
+                  >
+                    <div className="flex flex-col gap-2.5">
+                      {unstableMods.map((um: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `um-${idx}`,
+                          entry: um,
+                          titleText: formatDisplayName(um.displayName || um.name || ""),
+                          icon: t("icon_warning", "warning"),
+                          colorClass: "text-[var(--warning)]",
+                          badgeText: t("label_unstable", "Unstable"),
+                        })
+                      )}
                     </div>
                   </UniversalGroup>
                 )}
@@ -1167,26 +1267,18 @@ export function ModDossierSecondaryDrawers({
                     headerColorClass="text-[var(--accent)]"
                   >
                     <div className="flex flex-col gap-2.5">
-                      {flavorRivals.map((rv: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_swap_horiz", "swap_horiz")}
-                              </span>
-                            </div>
-                            <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                              {formatDisplayName(rv._displayTitle || rv.displayName || rv.name || "")}
-                            </span>
-                          </div>
-                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                            {t("flavor_replaced", "Will Replace")}
-                          </span>
-                        </div>
-                      ))}
+                      {flavorRivals.map((rv: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `rv-${idx}`,
+                          entry: rv,
+                          titleText: formatDisplayName(
+                            rv._displayTitle || rv.displayName || rv.name || ""
+                          ),
+                          icon: t("icon_swap_horiz", "swap_horiz"),
+                          colorClass: "text-[var(--accent)]",
+                          badgeText: t("flavor_replaced", "Will Replace"),
+                        })
+                      )}
                     </div>
                   </UniversalGroup>
                 )}
@@ -1194,30 +1286,20 @@ export function ModDossierSecondaryDrawers({
                 {fatalConflicts.length > 0 && (
                   <UniversalGroup
                     title={`${t("fatal_conflict", "Severity 4 Collision")} (${fatalConflicts.length})`}
-                    icon={t("icon_crisis_alert", "crisis_alert")}
+                    icon={t("icon_swords", "swords")}
                     headerColorClass="text-[var(--danger)]"
                   >
                     <div className="flex flex-col gap-2.5">
-                      {fatalConflicts.map((fc: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--danger)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_crisis_alert", "crisis_alert")}
-                              </span>
-                            </div>
-                            <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                              {formatDisplayName(fc.displayName || fc.name || "")}
-                            </span>
-                          </div>
-                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                            {t("artifact_removed", "Will {Remove}")}
-                          </span>
-                        </div>
-                      ))}
+                      {fatalConflicts.map((fc: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `fc-${idx}`,
+                          entry: fc,
+                          titleText: formatDisplayName(fc.displayName || fc.name || ""),
+                          icon: t("icon_swords", "swords"),
+                          colorClass: "text-[var(--danger)]",
+                          badgeText: t("artifact_removed", "Will {Remove}"),
+                        })
+                      )}
                     </div>
                   </UniversalGroup>
                 )}
@@ -1229,26 +1311,16 @@ export function ModDossierSecondaryDrawers({
                     headerColorClass="text-[var(--warning)]"
                   >
                     <div className="flex flex-col gap-2.5">
-                      {tier3Conflicts.map((tc: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className="glass-surface rounded-xl px-4 py-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--warning)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[15px]">
-                                {t("icon_tune", "tune")}
-                              </span>
-                            </div>
-                            <span className="text-xs sm:text-sm font-bold text-[var(--text)] truncate">
-                              {formatDisplayName(tc.displayName || tc.name || "")}
-                            </span>
-                          </div>
-                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                            {t("tier3_conflict", "Severity 3 Collision")}
-                          </span>
-                        </div>
-                      ))}
+                      {tier3Conflicts.map((tc: any, idx: number) =>
+                        renderClickableDossierAlertRow({
+                          key: `tc-${idx}`,
+                          entry: tc,
+                          titleText: formatDisplayName(tc.displayName || tc.name || ""),
+                          icon: t("icon_tune", "tune"),
+                          colorClass: "text-[var(--warning)]",
+                          badgeText: t("tier3_conflict", "Severity 3 Collision"),
+                        })
+                      )}
                     </div>
                   </UniversalGroup>
                 )}

@@ -7,6 +7,11 @@ import { useModalStore } from "../store/modalStore";
 import { isDesktop } from "../utils/envUtils";
 import { notifyOS } from "../utils/notificationHelper";
 import {
+  canUseAutomatedDirectDownload,
+  extractDirectDownloadMirrors,
+  resolveExpectedDownloadSha256,
+} from "../utils/verifiedDirectDownloadGate";
+import {
   SidePanel,
   PanelHeaderGroup,
   PanelHeaderButton,
@@ -201,6 +206,20 @@ export function groupUpdateMods(rawList: any[]): any[] {
       }
       if (!existing.download_url && item.download_url) existing.download_url = item.download_url;
       if (!existing.url && item.url) existing.url = item.url;
+      if (!existing.expected_sha256 && item.expected_sha256) existing.expected_sha256 = item.expected_sha256;
+      if (!existing.expectedSha256 && item.expectedSha256) existing.expectedSha256 = item.expectedSha256;
+      if (!existing.creator_pubkey && item.creator_pubkey) existing.creator_pubkey = item.creator_pubkey;
+      if (!existing.creatorPubkey && item.creatorPubkey) existing.creatorPubkey = item.creatorPubkey;
+      if (!existing.mason_id && item.mason_id) existing.mason_id = item.mason_id;
+      if (!existing.masons && item.masons) existing.masons = item.masons;
+      if (Array.isArray(item.mirrors) && item.mirrors.length > 0 && (!Array.isArray(existing.mirrors) || existing.mirrors.length === 0)) {
+        existing.mirrors = item.mirrors;
+      }
+      if (item.isVerifiedDirectAllowed === true && existing.isVerifiedDirectAllowed !== false) {
+        existing.isVerifiedDirectAllowed = true;
+      } else if (item.isVerifiedDirectAllowed === false) {
+        existing.isVerifiedDirectAllowed = false;
+      }
       if (!isKnownCreatorName(existing.author) && isKnownCreatorName(item.author)) {
         existing.author = item.author;
       }
@@ -282,79 +301,6 @@ function extractUpdateModuleContext(primary: any, groupedMods: any[]) {
   return { installedFiles, targetFolder };
 }
 
-function isLikelyDirectBinaryPayloadUrl(
-  rawUrl: string | undefined | null,
-  expectedSha256: string | undefined | null,
-  activeGameSchema: any,
-  hasExplicitDownloadField = false
-): boolean {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith("nxm://") ||
-    lower.startsWith("curseforge://") ||
-    lower.startsWith("ror2mm://")
-  ) {
-    return true;
-  }
-  if (!lower.startsWith("https://")) return false;
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-    const pathLow = parsed.pathname.toLowerCase();
-    if (
-      pathLow.endsWith(".json") ||
-      pathLow.endsWith(".html") ||
-      pathLow.endsWith(".htm") ||
-      pathLow.endsWith(".php")
-    ) {
-      return false;
-    }
-    if (
-      host.includes("google.") ||
-      host.endsWith("tumblr.com") ||
-      (host.endsWith("patreon.com") && !pathLow.startsWith("/file"))
-    ) {
-      return false;
-    }
-
-    const containers = Array.isArray(activeGameSchema?.extensions?.archive_containers)
-      ? activeGameSchema.extensions.archive_containers
-      : [];
-    const supported = Array.isArray(activeGameSchema?.extensions?.supported)
-      ? activeGameSchema.extensions.supported
-      : [];
-    const binaryExts = new Set<string>([
-      "zip",
-      "7z",
-      "rar",
-      ...[...containers, ...supported].map((e: any) =>
-        String(e || "").trim().toLowerCase().replace(/^\./, "")
-      ),
-    ]);
-    const leafExt = (pathLow.split(".").pop() || "").trim();
-    if (leafExt && leafExt !== pathLow && binaryExts.has(leafExt)) {
-      return true;
-    }
-    if (
-      pathLow.includes("/releases/download/") ||
-      host === "cdn.modrinth.com" ||
-      host === "edge.forgecdn.net" ||
-      host === "mediafilez.forgecdn.net" ||
-      host === "raw.githubusercontent.com"
-    ) {
-      return true;
-    }
-    if (hasExplicitDownloadField && Boolean(expectedSha256)) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
 export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: any) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDirectDownloading, setIsDirectDownloading] = useState(false);
@@ -378,18 +324,24 @@ export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: an
     title || update.name || "",
     update.hash,
     activeGameSchema,
-    { url: update.download_url || update.url }
+    { url: update.url || update.download_url }
   );
   const rawExplicitUrl = String(update.download_url || update.url || "").trim();
+  const resolvedExpectedSha = resolveExpectedDownloadSha256(update, {
+    activeGameSchema,
+    isUpdate: true,
+  });
+  const resolvedMirrors = extractDirectDownloadMirrors(update);
+  const isVerifiedDirectAllowed =
+    typeof update.isVerifiedDirectAllowed === "boolean"
+      ? update.isVerifiedDirectAllowed
+      : canUseAutomatedDirectDownload(update, {
+          activeGameSchema,
+          isUpdate: true,
+        });
   const hasDirectHttpsUrl =
-    isDesktop() &&
-    isLikelyDirectBinaryPayloadUrl(
-      rawExplicitUrl,
-      update.expected_sha256 || update.newSha256,
-      activeGameSchema,
-      Boolean(update.download_url)
-    );
-  const directTargetUrl = update.download_url || update.url || resolvedFallbackUrl;
+    isDesktop() && Boolean(rawExplicitUrl) && isVerifiedDirectAllowed;
+  const directTargetUrl = update.url || resolvedFallbackUrl || update.download_url;
   const modIcon = getModIcon(update, activeGameSchema, t);
 
   const hasRealVersion = Boolean(
@@ -426,10 +378,11 @@ export function UpdateModCard({ update, handleOpenUrl, t, activeGameSchema }: an
       try {
         const rawRes = await invoke<string>("download_and_ingest_direct_artifact", {
           url: rawExplicitUrl,
-          expectedSha256: update.expected_sha256 || update.newSha256 || null,
+          expectedSha256: resolvedExpectedSha || null,
           targetFolder: null,
           forceReplace: true,
           suggestedFileName: null,
+          mirrors: resolvedMirrors.length > 0 ? resolvedMirrors : null,
         });
         let parsed: any = null;
         try {
@@ -837,25 +790,34 @@ export function UpdatesSidePanel({
     const browserGuidedItems: ReturnType<typeof buildGuidedQueueEntry>[] = [];
 
     filteredUpdates.forEach((u: any, idx: number) => {
-      const entry = buildGuidedQueueEntry(u, idx);
+      const entry = buildGuidedQueueEntry(u, idx, u?.url || undefined);
       const rawExplicitUrl = String(u?.download_url || u?.url || "").trim();
-      const canDirectFetch = isLikelyDirectBinaryPayloadUrl(
-        rawExplicitUrl,
-        u?.expected_sha256 || u?.newSha256,
+      const expectedSha = resolveExpectedDownloadSha256(u, {
         activeGameSchema,
-        Boolean(u?.download_url)
-      );
+        isUpdate: true,
+      });
+      const mirrors = extractDirectDownloadMirrors(u);
+      const canDirectFetch =
+        Boolean(rawExplicitUrl) &&
+        (typeof u?.isVerifiedDirectAllowed === "boolean"
+          ? u.isVerifiedDirectAllowed
+          : canUseAutomatedDirectDownload(u, {
+              activeGameSchema,
+              isUpdate: true,
+            }));
       if (canDirectFetch) {
         directBatchItems.push({
           id: entry.id,
           name: entry.name,
           download_url: rawExplicitUrl,
           fallback_url: entry.url,
-          expected_sha256: u?.expected_sha256 || u?.newSha256 || null,
+          expected_sha256: expectedSha || null,
           target_folder: entry.targetFolder,
-          force_replace: true,
+          force_replace: false,
           fomod_selections: null,
           hidden_files: null,
+          mirrors: mirrors.length > 0 ? mirrors : null,
+          verified_direct_allowed: true,
           _guidedFallback: entry,
         });
       } else {
@@ -935,19 +897,45 @@ export function UpdatesSidePanel({
       );
       const gatedFromDirect = (report?.gated_browser_items || []).map((g) => {
         const fb = fallbackById.get(g.id);
-        return fb ? { ...fb, url: g.url || fb.url } : {
-          id: g.id,
-          name: g.name,
-          url: g.url,
-          isUpdate: true,
-          status: "pending" as const,
-        };
+        return fb
+          ? { ...fb, url: g.url || fb.url }
+          : {
+              id: g.id,
+              name: g.name,
+              url: g.url,
+              isUpdate: true,
+              status: "pending" as const,
+            };
       });
 
-      const combinedGuided = [...gatedFromDirect, ...browserGuidedItems];
+      const failedFallbackForBrowser = (report?.failed_items || [])
+        .filter((f) => f && f.reason !== "MALWARE")
+        .map((f) => {
+          const fb = fallbackById.get(f.id);
+          return fb && /^https?:\/\//i.test(String(fb.url || "")) ? fb : null;
+        })
+        .filter(Boolean) as any[];
+
+      const seenGuidedIds = new Set<string>();
+      const combinedGuided = [
+        ...gatedFromDirect,
+        ...failedFallbackForBrowser,
+        ...browserGuidedItems,
+      ].filter((item) => {
+        if (!item || !item.url) return false;
+        const key = String(item.id || item.url);
+        if (seenGuidedIds.has(key)) return false;
+        seenGuidedIds.add(key);
+        return true;
+      });
+
+      const hasStagedAutoDownloads = (report?.hydrated_ids?.length || 0) > 0;
       if (combinedGuided.length > 0) {
-        mStore.startGuidedBrowserQueue(combinedGuided);
-        mStore.setIsSideBrowserOpen(true);
+        mStore.enqueueOrStartGuidedBrowserQueue(combinedGuided, {
+          deferForIntercept: hasStagedAutoDownloads,
+        });
+        onClose?.();
+      } else if (hasStagedAutoDownloads) {
         onClose?.();
       }
     } catch (err: any) {

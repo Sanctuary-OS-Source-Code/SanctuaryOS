@@ -16,7 +16,13 @@ import {
   isStandaloneOrExternalActive,
   RESOLVED_SANCTUARY_CONFIG,
 } from "../supabase";
-import { loadDLCMap } from "../shared";
+import {
+  loadDLCMap,
+  getKnownDlcCatalog,
+  applyUserDlcOverrides,
+  recordDetectedPhysicalDlc,
+  extractMaskedDlcFromLaunchArgs,
+} from "../shared";
 import { isDesktop } from "../utils/envUtils";
 import { isRootDomain, getSubdomain } from "../utils/routingUtils";
 import {
@@ -703,8 +709,8 @@ export function useAppNotificationsAndBoot({
         ]);
 
         // Sync master schemas and DLC registry in the background after spoke database URLs are ready
-        syncMasterSchemas(schemaId).catch(console.warn);
-        loadDLCMap().catch(console.warn);
+        const masterSchemaBootPromise = syncMasterSchemas(schemaId).catch(console.warn);
+        const dlcMapBootPromise = loadDLCMap(candidateBootWsId || undefined).catch(console.warn);
         loadExceptionRulesFromSpoke().catch(console.warn);
 
         // Do not blindly overwrite sanctuary_last_active_workspace with globalConfig here!
@@ -876,18 +882,32 @@ export function useAppNotificationsAndBoot({
         });
 
         if (resolvedWorkspaceId && config?.live_path) {
-          invoke<string[]>("scan_installed_dlc", {
-            livePath: config.live_path,
-          })
-            .then((physicalDLC) => setOwnedDLC(physicalDLC))
-            .catch(console.warn);
+          void (async () => {
+            await Promise.race([
+              Promise.all([masterSchemaBootPromise, dlcMapBootPromise]),
+              new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+            ]);
+            const latestSchema = useStore.getState().activeGameSchema;
+            const knownDlcIds = getKnownDlcCatalog(resolvedWorkspaceId).map((d) => d.id);
+            try {
+              const physicalDLC = await invoke<string[]>("scan_installed_dlc", {
+                livePath: config.live_path,
+                knownDlcIds,
+                gameSchema: latestSchema,
+              });
+              recordDetectedPhysicalDlc(physicalDLC, resolvedWorkspaceId);
+              setOwnedDLC(applyUserDlcOverrides(physicalDLC, resolvedWorkspaceId));
+            } catch (scanErr) {
+              console.warn(scanErr);
+            }
+          })();
           if (config.launch_args) {
-            const maskMatch = config.launch_args.match(/-disablepack:([\w,]+)/i);
-            if (maskMatch?.[1]) {
-              const masked = maskMatch[1]
-                .split(",")
-                .map((s: string) => s.trim().toUpperCase());
-              setMaskedDLC(masked);
+            const extractedMasked = extractMaskedDlcFromLaunchArgs(
+              config.launch_args,
+              useStore.getState().activeGameSchema?.launch_args_dlc_mask_template,
+            );
+            if (extractedMasked.length > 0) {
+              setMaskedDLC(extractedMasked);
             }
           }
         }
@@ -1071,19 +1091,6 @@ export function useAppNotificationsAndBoot({
               newRoleScopes = Array.isArray(syncRes.data.role_scopes)
                 ? syncRes.data.role_scopes
                 : null;
-            } else {
-              const { data: gameData, error: gameError } = await gameClient
-                .from("profiles")
-                .select("role, role_scopes")
-                .eq("id", session.user.id)
-                .maybeSingle();
-
-              if (!gameError && gameData && gameData.role) {
-                newRole = gameData.role.toLowerCase();
-                newRoleScopes = Array.isArray(gameData.role_scopes)
-                  ? gameData.role_scopes
-                  : null;
-              }
             }
           }
         } catch (e: any) {

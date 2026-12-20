@@ -225,10 +225,8 @@ export function OversightCommandScreen({
       nexusReportsRes,
       blueprintReportsRes,
       contentFlagsRes,
-      citizensRes,
+      profilesSnapshotRes,
       masonsRes,
-      moderatorsRes,
-      bannedUsersRes,
       heuristicsRes,
       auditLogsRes,
       latestPatchRes,
@@ -297,21 +295,11 @@ export function OversightCommandScreen({
         .order("created_at", { ascending: false }),
       supabase
         .from("profiles")
-        .select("id", { count: "exact", head: true })
-        .not("role", "in", "(wayfinder,oversight,admin)"),
+        .select("id, role, is_banned"),
       supabase
         .from("masons")
         .select("id", { count: "exact", head: true })
         .eq("is_verified", true),
-      supabase
-        .from("profiles")
-        .select("id", { count: "exact", head: true })
-        .eq("role", "architect"),
-      supabase
-        .from("profiles")
-        .select("id", { count: "exact", head: true })
-        .not("role", "in", "(wayfinder,oversight,admin)")
-        .eq("is_banned", true),
       supabase
         .from("heuristic_signatures")
         .select("id", { count: "exact", head: true })
@@ -418,6 +406,24 @@ export function OversightCommandScreen({
       }
     );
 
+    const allProfiles = Array.isArray(profilesSnapshotRes?.data)
+      ? profilesSnapshotRes.data
+      : [];
+    const elevatedOversightRoles = new Set(["wayfinder", "oversight", "admin"]);
+    let citizensCount = 0;
+    let moderatorsCount = 0;
+    let bannedUsersCount = 0;
+    for (const p of allProfiles) {
+      const roleLower = String(p?.role || "").trim().toLowerCase();
+      if (!elevatedOversightRoles.has(roleLower)) {
+        citizensCount++;
+        if (p?.is_banned === true) bannedUsersCount++;
+      }
+      if (roleLower === "architect") {
+        moderatorsCount++;
+      }
+    }
+
     const nextSnapshot: OversightCommandSnapshot = {
       stats: {
         complianceFlags:
@@ -429,10 +435,10 @@ export function OversightCommandScreen({
         malwareTotal: tier5Count + pendingManifests,
         pendingManifests,
         reportQueue: unifiedReports.length,
-        citizens: citizensRes?.count || 0,
+        citizens: citizensCount,
         masons: masonsRes?.count || 0,
-        moderators: moderatorsRes?.count || 0,
-        blacklists: (bannedUsersRes?.count || 0) + tier5Count,
+        moderators: moderatorsCount,
+        blacklists: bannedUsersCount + tier5Count,
         heuristics: heuristicsRes?.count || 0,
         auditLogs: auditLogsRes?.count || 0,
         activePatchVersion: latestPatchRes?.data?.[0]?.version || "",

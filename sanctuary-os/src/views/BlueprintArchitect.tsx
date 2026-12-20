@@ -431,93 +431,101 @@ export default function BlueprintArchitect({
       }
       widthClass="w-[90vw] md:w-[760px]"
       headerActions={
-        <PanelHeaderGroup>
-          {onEquip && (
-            <PanelHeaderButton
-              icon={
-                isDeployed
-                  ? t("icon_verified_user", "verified_user")
-                  : t("icon_play_circle", "play_circle")
-              }
-              tooltip={
-                isDeployed
-                  ? t("btn_deployed", "Deployed")
-                  : t("action_equip", "Equip {Blueprint}")
-              }
-              variant={isDeployed ? "success" : "accent"}
-              onClick={onEquip}
-            />
+        <>
+          {(onEquip || onOpenQuickBuilder) && (
+            <PanelHeaderGroup>
+              {onEquip && (
+                <PanelHeaderButton
+                  icon={
+                    isDeployed
+                      ? t("icon_verified_user", "verified_user")
+                      : t("icon_play_circle", "play_circle")
+                  }
+                  tooltip={
+                    isDeployed
+                      ? t("btn_deployed", "Deployed")
+                      : t("action_equip", "Equip {Blueprint}")
+                  }
+                  variant={isDeployed ? "success" : "accent"}
+                  onClick={onEquip}
+                />
+              )}
+              {onOpenQuickBuilder && (
+                <PanelHeaderButton
+                  icon={t("icon_playlist_add_check", "playlist_add_check")}
+                  tooltip={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
+                  onClick={onOpenQuickBuilder}
+                />
+              )}
+            </PanelHeaderGroup>
           )}
-          {onOpenQuickBuilder && (
-            <PanelHeaderButton
-              icon={t("icon_playlist_add_check", "playlist_add_check")}
-              tooltip={t("bp_quick_builder_title", "Quick-Build {Blueprint}")}
-              onClick={onOpenQuickBuilder}
-            />
-          )}
-          {onTogglePin && (
-            <PanelHeaderButton
-              icon={isPinned ? t("icon_keep", "keep") : t("icon_keep_off", "keep_off")}
-              tooltip={
-                isPinned
-                  ? t("action_unpin", "Unpin {Blueprint}")
-                  : t("action_pin", "Pin {Blueprint}")
-              }
-              variant={isPinned ? "accent" : "default"}
-              onClick={onTogglePin}
-            />
-          )}
-          {isDesktop() && saveLockStatus?.supported && (
-            <PanelHeaderButton
-              icon={t("icon_lock", "lock")}
-              tooltip={t("bp_save_manage_btn", "Manage Locked Saves")}
-              variant={playSet?.lockSavesToBlueprint ? "accent" : "default"}
-              onClick={() => setIsSaveLockDrawerOpen(true)}
-            />
-          )}
-          {onStageRigQueue && (
-            <PanelHeaderButton
-              icon={t("icon_devices", "devices")}
-              tooltip={t("action_send_rig_queue", "Send to Rig Queue")}
-              onClick={onStageRigQueue}
-            />
-          )}
-          {onOpenUplink && (
-            <PanelHeaderButton
-              icon={t("icon_cloud", "cloud")}
-              tooltip={t("action_uplink", "Uplink")}
-              onClick={onOpenUplink}
-            />
-          )}
-          {onExport && (
-            <PanelHeaderButton
-              icon={t("icon_upload", "upload")}
-              tooltip={t("action_export", "Export")}
-              onClick={onExport}
-            />
-          )}
-          {allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) && (
-            <PanelHeaderButton
-              icon={t("icon_remove_circle_outline", "remove_circle_outline")}
-              tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
-              tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
-              variant={groupedRedMods.length > 0 ? "danger" : "warning"}
-              onClick={() => {
-                [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
-                  toggleInActiveSet(m._originalSetName || m.name, true, true)
-                );
-              }}
-            />
-          )}
-          {onDelete && (
-            <PanelHeaderButton
-              icon={t("icon_delete", "delete")}
-              tooltip={`${t("purge", "{Delete}")} ${t("term_blueprint", "{Blueprint}")}`}
-              variant="danger"
-              onClick={onDelete}
-            />
-          )}
-        </PanelHeaderGroup>
+          <PanelHeaderGroup overflow>
+            {onTogglePin && (
+              <PanelHeaderButton
+                icon={isPinned ? t("icon_keep", "keep") : t("icon_keep_off", "keep_off")}
+                tooltip={
+                  isPinned
+                    ? t("action_unpin", "Unpin {Blueprint}")
+                    : t("action_pin", "Pin {Blueprint}")
+                }
+                variant={isPinned ? "accent" : "default"}
+                isActive={Boolean(isPinned)}
+                onClick={onTogglePin}
+              />
+            )}
+            {isDesktop() && saveLockStatus?.supported && (
+              <PanelHeaderButton
+                icon={t("icon_lock", "lock")}
+                tooltip={t("bp_save_manage_btn", "Manage Locked Saves")}
+                variant={playSet?.lockSavesToBlueprint ? "accent" : "default"}
+                isActive={Boolean(playSet?.lockSavesToBlueprint)}
+                onClick={() => setIsSaveLockDrawerOpen(true)}
+              />
+            )}
+            {onStageRigQueue && (
+              <PanelHeaderButton
+                icon={t("icon_devices", "devices")}
+                tooltip={t("action_send_rig_queue", "Send to Rig Queue")}
+                onClick={onStageRigQueue}
+              />
+            )}
+            {onOpenUplink && (
+              <PanelHeaderButton
+                icon={t("icon_cloud", "cloud")}
+                tooltip={t("action_uplink", "Uplink")}
+                onClick={onOpenUplink}
+              />
+            )}
+            {onExport && (
+              <PanelHeaderButton
+                icon={t("icon_upload", "upload")}
+                tooltip={t("action_export", "Export")}
+                onClick={onExport}
+              />
+            )}
+            {allow_write && (rawRedMods.length > 0 || rawAmberMods.length > 0) && (
+              <PanelHeaderButton
+                icon={t("icon_remove_circle_outline", "remove_circle_outline")}
+                tooltip={`${t("btn_remove", "{Remove}")} ${groupedRedMods.length + groupedAmberMods.length} ${t("term_mods", "{Mods}")}`}
+                tooltipSubtitle={`${t("bp_purge_unstable", "{Remove} {0} Unstable").replace(/^.*\{0\}\s*/, `${groupedAmberMods.length} `)}\n${t("bp_purge_corrupted", "{Remove} {0} Corrupted").replace(/^.*\{0\}\s*/, `${groupedRedMods.length} `)}`}
+                variant={groupedRedMods.length > 0 ? "danger" : "warning"}
+                onClick={() => {
+                  [...rawRedMods, ...rawAmberMods].forEach((m: any) =>
+                    toggleInActiveSet(m._originalSetName || m.name, true, true)
+                  );
+                }}
+              />
+            )}
+            {onDelete && (
+              <PanelHeaderButton
+                icon={t("icon_delete", "delete")}
+                tooltip={`${t("purge", "{Delete}")} ${t("term_blueprint", "{Blueprint}")}`}
+                variant="danger"
+                onClick={onDelete}
+              />
+            )}
+          </PanelHeaderGroup>
+        </>
       }
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">

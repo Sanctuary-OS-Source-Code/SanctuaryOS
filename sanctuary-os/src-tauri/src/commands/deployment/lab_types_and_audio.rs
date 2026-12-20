@@ -50,78 +50,36 @@ struct LabAttestationKeys {
 
 static LAB_ATTESTATION_KEYS: std::sync::OnceLock<LabAttestationKeys> = std::sync::OnceLock::new();
 
-#[derive(Serialize, Deserialize)]
-struct SealedLabAttestationStore {
-    nonce_b64: String,
-    sealed_pkcs8_b64: String,
-}
-
 fn load_or_init_lab_attestation_keys() -> &'static LabAttestationKeys {
     LAB_ATTESTATION_KEYS.get_or_init(|| {
         use crate::commands::webauthn::local_passkey_vault::{
-            load_or_create_master_key, seal_private_key_with_key, secure_passkey_dir,
-            unseal_private_key_with_key, write_restricted_file,
+            load_or_create_master_key, secure_passkey_dir,
         };
         use ring::rand::{SecureRandom, SystemRandom};
         use ring::signature::Ed25519KeyPair;
 
         let rng = SystemRandom::new();
-        let persisted = (|| -> Result<LabAttestationKeys, String> {
-            let master_key = load_or_create_master_key()?;
-            let store_path = secure_passkey_dir()?.join("lab_attestation_ed25519_v2.json");
-            if store_path.exists() {
-                if let Ok(raw) = std::fs::read_to_string(&store_path) {
-                    if let Ok(stored) = serde_json::from_str::<SealedLabAttestationStore>(&raw) {
-                        if let Ok(pkcs8) = unseal_private_key_with_key(
-                            &master_key,
-                            "lab_cert_ed25519",
-                            "v2",
-                            &stored.nonce_b64,
-                            &stored.sealed_pkcs8_b64,
-                        ) {
-                            if let Ok(kp) = Ed25519KeyPair::from_pkcs8(&pkcs8) {
-                                return Ok(LabAttestationKeys {
-                                    keypair: kp,
-                                    hmac_key: master_key,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-            let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
-                .map_err(|_| "Failed generating Ed25519 lab attestation keypair.".to_string())?;
-            let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
-                .map_err(|_| "Failed loading fresh Ed25519 lab attestation keypair.".to_string())?;
-            let (nonce_b64, sealed_pkcs8_b64) = seal_private_key_with_key(
-                &master_key,
-                "lab_cert_ed25519",
-                "v2",
-                pkcs8.as_ref(),
-            )?;
-            let serialized = serde_json::to_string_pretty(&SealedLabAttestationStore {
-                nonce_b64,
-                sealed_pkcs8_b64,
-            })
-            .map_err(|e| e.to_string())?;
-            let _ = write_restricted_file(&store_path, serialized.as_bytes());
-            Ok(LabAttestationKeys {
-                keypair: kp,
-                hmac_key: master_key,
-            })
-        })();
 
-        if let Ok(keys) = persisted {
-            return keys;
+        // Purge any legacy disk-persisted Ed25519 attestation key file so network-transmitted
+        // `seal_pubkey` values cannot serve as a permanent cross-session machine fingerprint.
+        if let Ok(dir) = secure_passkey_dir() {
+            let legacy_store = dir.join("lab_attestation_ed25519_v2.json");
+            if legacy_store.exists() {
+                let _ = std::fs::remove_file(&legacy_store);
+            }
         }
 
-        let mut eph_hmac = [0u8; 32];
-        let _ = rng.fill(&mut eph_hmac);
+        let hmac_key = load_or_create_master_key().unwrap_or_else(|_| {
+            let mut eph_hmac = [0u8; 32];
+            let _ = rng.fill(&mut eph_hmac);
+            eph_hmac
+        });
+
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("Ed25519 keygen failed");
         let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("Ed25519 pkcs8 failed");
         LabAttestationKeys {
             keypair: kp,
-            hmac_key: eph_hmac,
+            hmac_key,
         }
     })
 }
@@ -552,8 +510,10 @@ pub(super) fn notify_player_over_game(
         },
     );
 
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.get_window("main") {
         // Informational taskbar highlight never steals foreground focus from fullscreen games
+        let _ = win.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    } else if let Some(win) = app.get_webview_window("main") {
         let _ = win.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
 

@@ -108,69 +108,75 @@ export function ChameleonEditorPanel({
       noPadding={true}
       noScroll={true}
       headerActions={
-        <PanelHeaderGroup>
-          <PanelHeaderButton
-            icon={
-              livePreview
-                ? t("icon_visibility", "visibility")
-                : t("icon_visibility_off", "visibility_off")
-            }
-            tooltip={
-              livePreview
-                ? t("ui_os_preview_on", "Live Preview On")
-                : t("ui_os_preview_off", "Live Preview Off")
-            }
-            variant={livePreview ? "success" : "default"}
-            onClick={() => setLivePreview((prev) => !prev)}
-          />
-          <PanelHeaderButton
-            icon={t("icon_download", "download")}
-            tooltip={t("btn_import", "Import")}
-            onClick={async () => {
-              const res = await importThemeWithAssets({ t, pushStatus });
-              if (res?.theme) {
-                handleUpdateTheme(res.theme);
-              } else if (res?.imageOnlyDataUrl) {
-                handleUpdateTheme({ bgImage: res.imageOnlyDataUrl });
+        <>
+          <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={
+                livePreview
+                  ? t("icon_visibility", "visibility")
+                  : t("icon_visibility_off", "visibility_off")
               }
-            }}
-          />
-          <PanelHeaderButton
-            icon={t("icon_upload", "upload")}
-            tooltip={t("btn_export", "Export")}
-            onClick={() => {
-              flushPendingThemePersist();
-              exportThemeWithAssets(effectiveTheme, {
-                t,
-                pushStatus,
-              });
-            }}
-          />
-          <PanelHeaderButton
-            icon={t("icon_content_copy", "content_copy")}
-            tooltip={t("forge_btn_copy_json", "Copy JSON")}
-            onClick={() => {
-              try {
-                navigator.clipboard.writeText(JSON.stringify(effectiveTheme, null, 2));
-                pushStatus?.(
-                  t("forge_status_copied_json", "{Chameleon} JSON copied to clipboard.")
-                );
-              } catch {
-                // ignore clipboard errors
+              tooltip={
+                livePreview
+                  ? t("ui_os_preview_on", "Live Preview On")
+                  : t("ui_os_preview_off", "Live Preview Off")
               }
-            }}
-          />
-          <PanelHeaderButton
-            icon={t("icon_restart_alt", "restart_alt")}
-            tooltip={t("btn_reset", "Reset")}
-            onClick={() => {
-              if (initialSnapshotRef.current) {
-                handleUpdateTheme(initialSnapshotRef.current);
-                pushStatus?.(t("ui_theme_reset", "Theme Reset"));
-              }
-            }}
-          />
-        </PanelHeaderGroup>
+              variant={livePreview ? "success" : "default"}
+              isActive={livePreview}
+              onClick={() => setLivePreview((prev) => !prev)}
+            />
+          </PanelHeaderGroup>
+          <PanelHeaderGroup overflow>
+            <PanelHeaderButton
+              icon={t("icon_download", "download")}
+              tooltip={t("btn_import", "Import")}
+              onClick={async () => {
+                const res = await importThemeWithAssets({ t, pushStatus });
+                if (res?.theme) {
+                  handleUpdateTheme(res.theme);
+                } else if (res?.imageOnlyDataUrl) {
+                  handleUpdateTheme({ bgImage: res.imageOnlyDataUrl });
+                }
+              }}
+            />
+            <PanelHeaderButton
+              icon={t("icon_upload", "upload")}
+              tooltip={t("btn_export", "Export")}
+              onClick={() => {
+                flushPendingThemePersist();
+                exportThemeWithAssets(effectiveTheme, {
+                  t,
+                  pushStatus,
+                });
+              }}
+            />
+            <PanelHeaderButton
+              icon={t("icon_content_copy", "content_copy")}
+              tooltip={t("forge_btn_copy_json", "Copy JSON")}
+              onClick={() => {
+                try {
+                  navigator.clipboard.writeText(JSON.stringify(effectiveTheme, null, 2));
+                  pushStatus?.(
+                    t("forge_status_copied_json", "{Chameleon} JSON copied to clipboard.")
+                  );
+                } catch {
+                  // ignore clipboard errors
+                }
+              }}
+            />
+            <PanelHeaderButton
+              icon={t("icon_restart_alt", "restart_alt")}
+              tooltip={t("btn_reset", "Reset")}
+              variant="warning"
+              onClick={() => {
+                if (initialSnapshotRef.current) {
+                  handleUpdateTheme(initialSnapshotRef.current);
+                  pushStatus?.(t("ui_theme_reset", "Theme Reset"));
+                }
+              }}
+            />
+          </PanelHeaderGroup>
+        </>
       }
     >
       <div className="flex-1 flex flex-col lg:flex-row w-full h-full min-h-0 overflow-hidden">

@@ -9,6 +9,11 @@ import {
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import {
+  derivePairwiseSpokeUserId,
+  resolveHubUserIdFromSpokeProfile,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
+import {
   enforceHubAssetTakedown,
   enforceNonModSpokeUgcTakedown,
   tryOpenWithOfflinePrivateKey,
@@ -201,6 +206,8 @@ async function propagateGlobalSuspectLockdown(params: {
           resolved.game.supabase_anon_key || '',
           resolved.serviceKey
         )
+        const pairwiseSpokeId = await derivePairwiseSpokeUserId(gid, suspectUserId).catch(() => null)
+        if (!pairwiseSpokeId) continue
         await spokeDb
           .from('profiles')
           .update({
@@ -208,11 +215,11 @@ async function propagateGlobalSuspectLockdown(params: {
             blacklist_reason: reason,
             cloud_publishing_revoked: true,
           })
-          .eq('id', suspectUserId)
+          .eq('id', pairwiseSpokeId)
         await spokeDb
           .from('masons')
           .update({ is_verified: false })
-          .eq('profile_id', suspectUserId)
+          .eq('profile_id', pairwiseSpokeId)
       } catch {
         // Best-effort per-Spoke suspect lockdown
       }
@@ -270,6 +277,8 @@ export async function executeReportActLockdownAndPreservation(params: {
   )
   const expandedIdentifiers = new Set<string>(identifiers)
   let suspectProfileId: string | null = null
+  let suspectSpokeProfileId: string | null = null
+  let activeSpokeDbForLockdown: any = null
   const commingledEvidence: Record<string, any> = {
     captured_at: nowIso,
     statutory_authority: '18 U.S.C. § 2258A(h) (REPORT Act, Pub. L. 118-59 — 1-Year Mandatory Preservation)',
@@ -294,6 +303,7 @@ export async function executeReportActLockdownAndPreservation(params: {
         resolved.game.supabase_anon_key || '',
         resolved.serviceKey
       )
+      activeSpokeDbForLockdown = spokeDb
 
       // Extract any UUIDs, SHA-256 hashes, or path slugs from direct URLs too
       const urlInputs = [
@@ -530,14 +540,14 @@ export async function executeReportActLockdownAndPreservation(params: {
           (masonRows || [])[0] ||
           null
         if (primaryMason?.profile_id && UUID_REGEX.test(String(primaryMason.profile_id))) {
-          suspectProfileId = String(primaryMason.profile_id)
+          suspectSpokeProfileId = String(primaryMason.profile_id)
         } else {
           const { data: directProf } = await spokeDb
             .from('profiles')
             .select('id')
             .in('id', masonIdList)
             .limit(1)
-          if (directProf?.[0]?.id) suspectProfileId = String(directProf[0].id)
+          if (directProf?.[0]?.id) suspectSpokeProfileId = String(directProf[0].id)
         }
 
         const [{ data: commingledMods }, { data: commingledPosts }, { data: spokeProf }] =
@@ -553,23 +563,35 @@ export async function executeReportActLockdownAndPreservation(params: {
               .in('mason_id', masonIdList)
               .order('created_at', { ascending: false })
               .limit(20),
-            suspectProfileId
-              ? spokeDb.from('profiles').select('*').eq('id', suspectProfileId).maybeSingle()
+            suspectSpokeProfileId
+              ? selectSpokeProfilesViaGateway(spokeDb, {
+                  ids: [suspectSpokeProfileId],
+                  limit: 1,
+                }).then((r) => ({ data: r.data?.[0] || null }))
               : Promise.resolve({ data: null }),
           ])
 
         let hubSuspectProfile: any = null
-        if (suspectProfileId) {
-          const { data: hp } = await supabaseAdmin
-            .from('profiles')
-            .select('id, username, role, created_at, is_banned, dmca_strike_count, cloud_publishing_revoked')
-            .eq('id', suspectProfileId)
-            .maybeSingle()
-          hubSuspectProfile = hp || null
+        if (suspectSpokeProfileId) {
+          suspectProfileId = await resolveHubUserIdFromSpokeProfile({
+            supabaseAdmin,
+            spokeGameId: targetSpokeId,
+            spokeProfileId: suspectSpokeProfileId,
+            spokeUsername: spokeProf?.username || null,
+          })
+          if (suspectProfileId) {
+            const { data: hp } = await supabaseAdmin
+              .from('profiles')
+              .select('id, username, role, created_at, is_banned, dmca_strike_count, cloud_publishing_revoked')
+              .eq('id', suspectProfileId)
+              .maybeSingle()
+            hubSuspectProfile = hp || null
+          }
         }
 
         commingledEvidence.commingled_account_context = {
           suspect_profile_id: suspectProfileId,
+          suspect_spoke_profile_id: suspectSpokeProfileId,
           spoke_masons: masonRows || [],
           spoke_profile: spokeProf || null,
           hub_profile: hubSuspectProfile,
@@ -589,14 +611,33 @@ export async function executeReportActLockdownAndPreservation(params: {
   }
 
   let suspectAccountLocked = false
-  if (isStaffVerifiedEscalation && suspectProfileId) {
+  if (isStaffVerifiedEscalation && (suspectProfileId || suspectSpokeProfileId)) {
     // 18 U.S.C. § 2258A Strict Zero Tip-Off: use an indistinguishable generic suspension reason on public/user-readable profile rows
-    await propagateGlobalSuspectLockdown({
-      supabaseAdmin,
-      suspectUserId: suspectProfileId,
-      reason: 'Terms of Service Violation',
-    })
-    suspectAccountLocked = true
+    if (suspectSpokeProfileId && activeSpokeDbForLockdown) {
+      try {
+        await activeSpokeDbForLockdown
+          .from('profiles')
+          .update({
+            is_banned: true,
+            blacklist_reason: 'Terms of Service Violation',
+            cloud_publishing_revoked: true,
+          })
+          .eq('id', suspectSpokeProfileId)
+        await activeSpokeDbForLockdown
+          .from('masons')
+          .update({ is_verified: false })
+          .eq('profile_id', suspectSpokeProfileId)
+        suspectAccountLocked = true
+      } catch {}
+    }
+    if (suspectProfileId) {
+      await propagateGlobalSuspectLockdown({
+        supabaseAdmin,
+        suspectUserId: suspectProfileId,
+        reason: 'Terms of Service Violation',
+      })
+      suspectAccountLocked = true
+    }
   }
 
   const { sealed, capsuleSha256 } = await sealReportActForensicCapsule(
@@ -713,12 +754,14 @@ export async function handleEscalateSpokeReportAct(ctx: {
   payload: any
   game?: any
   v_user_id: string
+  v_hub_user_id?: string
   hubRole: string
   callerSpokeRole?: string
   callerRoleScopes?: string[] | null
   supabaseAdmin: any
 }) {
-  const { payload, game, v_user_id, hubRole, callerSpokeRole, callerRoleScopes, supabaseAdmin } = ctx
+  const { payload, game, v_user_id, v_hub_user_id, hubRole, callerSpokeRole, callerRoleScopes, supabaseAdmin } = ctx
+  const hubEscalatorId = v_hub_user_id || v_user_id
   const isKeeper = hubRole === 'keeper'
   const cleanRole = String(callerSpokeRole || '').toLowerCase()
   const hasComplianceOrMalwareScope =
@@ -751,7 +794,7 @@ export async function handleEscalateSpokeReportAct(ctx: {
     intakeChannel: isKeeper ? 'keeper_detection' : 'spoke_oversight_escalation',
     workDescription: String(payload?.notes || payload?.reason || '').trim().slice(0, 2000),
     workUrl: String(payload?.work_url || '').trim() || null,
-    escalatedByUserId: v_user_id,
+    escalatedByUserId: hubEscalatorId,
     isStaffVerifiedEscalation: true,
     sourceNoticeId,
   })
@@ -1195,11 +1238,14 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
       },
     })
     if (restoredSpokeDb) {
+      const spokeKeeperActorId = row.target_spoke_id
+        ? await derivePairwiseSpokeUserId(String(row.target_spoke_id), v_user_id).catch(() => null)
+        : null
       await writeSafeAuditLog(restoredSpokeDb, {
         action: 'Cleared Statutory Compliance Hold (Restored Tier 0)',
         target_table: 'mods',
         target_name: `#${preservationId.slice(0, 8)}`,
-        actor_id: v_user_id,
+        actor_id: spokeKeeperActorId,
         reason: 'Cleared following Keepers Core statutory review',
         changes: {
           compliance_tier: { from: 7, to: 0 },

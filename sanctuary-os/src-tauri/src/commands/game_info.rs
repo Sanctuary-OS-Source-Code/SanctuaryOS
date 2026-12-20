@@ -1879,81 +1879,417 @@ pub fn rip_game_version_with_schema_and_docs(
     Err("backend_version_string_empty".into())
 }
 
+fn push_unique_pack(installed_packs: &mut Vec<String>, code: &str) {
+    let clean = code.trim().to_uppercase();
+    if !clean.is_empty() && !installed_packs.contains(&clean) {
+        installed_packs.push(clean);
+    }
+}
+
+fn collect_json_dlc_tokens(
+    val: &serde_json::Value,
+    known_lookup: &crate::game_logic::DlcKnownLookup,
+    installed_packs: &mut Vec<String>,
+    depth: usize,
+) {
+    if depth > 6 {
+        return;
+    }
+
+    match val {
+        serde_json::Value::String(s) => {
+            if let Some(matched) = known_lookup.match_manifest_token(s) {
+                push_unique_pack(installed_packs, &matched);
+            }
+        }
+        serde_json::Value::Number(n) => {
+            if let Some(matched) = known_lookup.match_manifest_token(&n.to_string()) {
+                push_unique_pack(installed_packs, &matched);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr.iter().take(256) {
+                collect_json_dlc_tokens(item, known_lookup, installed_packs, depth + 1);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter().take(256) {
+                if let Some(matched) = known_lookup.match_manifest_token(k) {
+                    push_unique_pack(installed_packs, &matched);
+                }
+                collect_json_dlc_tokens(v, known_lookup, installed_packs, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_delimited_manifest_dlc_tokens(
+    text: &str,
+    known_lookup: &crate::game_logic::DlcKnownLookup,
+    installed_packs: &mut Vec<String>,
+) {
+    let mut token = String::new();
+    let flush_token = |tok: &mut String, packs: &mut Vec<String>| {
+        if tok.len() >= 2 && tok.len() <= 64 {
+            if let Some(matched) = known_lookup.match_manifest_token(tok) {
+                push_unique_pack(packs, &matched);
+            }
+        }
+        tok.clear();
+    };
+
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            if token.len() <= 64 {
+                token.push(ch);
+            }
+        } else if !token.is_empty() {
+            flush_token(&mut token, installed_packs);
+        }
+    }
+    if !token.is_empty() {
+        flush_token(&mut token, installed_packs);
+    }
+}
+
+pub(crate) fn scan_installed_dlc_sync(
+    live_path: &str,
+    game_schema: &Option<crate::schema::GameSchema>,
+    known_dlc_ids: Option<&[String]>,
+) -> Vec<String> {
+    let mut installed_packs: Vec<String> = Vec::new();
+
+    let root = crate::game_logic::resolve_game_engine_root(live_path, game_schema);
+    let live_path_buf = PathBuf::from(live_path.trim());
+    let known_lookup = crate::game_logic::DlcKnownLookup::build(game_schema, known_dlc_ids);
+    let has_prefixes = crate::game_logic::has_dlc_folder_prefixes(game_schema);
+    let base_engine_stems = crate::game_logic::collect_base_engine_stems(game_schema, &root);
+
+    let is_base_engine_stem = |stem: &str| -> bool {
+        let upper = stem.trim().to_uppercase();
+        if upper.is_empty() {
+            return true;
+        }
+        if base_engine_stems.contains(&upper) {
+            return true;
+        }
+        let compact = crate::game_logic::normalize_dlc_token(&upper);
+        !compact.is_empty() && base_engine_stems.contains(&compact)
+    };
+
+    let mut dirs_to_scan = Vec::new();
+    if !root.as_os_str().is_empty() && root.is_dir() {
+        dirs_to_scan.push(root.clone());
+    } else if !live_path_buf.as_os_str().is_empty() && live_path_buf.is_dir() {
+        dirs_to_scan.push(live_path_buf.clone());
+    }
+
+    let mut dlc_subdir_container_names = std::collections::HashSet::new();
+    if let Some(schema) = game_schema {
+        if let Some(subs) = &schema.dlc_subdirs {
+            for sub in subs {
+                let trimmed = sub.trim();
+                if trimmed.is_empty() || trimmed == "." {
+                    continue;
+                }
+                if let Some(first_seg) = trimmed
+                    .replace('\\', "/")
+                    .trim_matches('/')
+                    .split('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                {
+                    dlc_subdir_container_names.insert(first_seg.to_uppercase());
+                }
+                for base in [&root, &live_path_buf] {
+                    if base.as_os_str().is_empty() || !base.is_dir() {
+                        continue;
+                    }
+                    let resolved = crate::utils::resolve_case_insensitive_path(base, trimmed);
+                    if resolved.is_dir() && !dirs_to_scan.contains(&resolved) {
+                        dirs_to_scan.push(resolved);
+                    }
+                }
+            }
+        }
+    }
+
+    let dlc_exts: Vec<String> = game_schema
+        .as_ref()
+        .and_then(|s| s.dlc_file_extensions.as_ref())
+        .map(|list| {
+            list.iter()
+                .map(|e| e.trim().trim_start_matches('.').to_lowercase())
+                .filter(|e| !e.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let non_dlc_binary_or_meta_exts = ["exe", "dll", "so", "dylib", "app", "info", "acf", "log", "pdb"];
+
+    for dir in &dirs_to_scan {
+        let is_root_dir = dir == &root || dir == &live_path_buf;
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let raw_name = entry.file_name().to_string_lossy().to_string();
+            let trimmed_name = raw_name.trim();
+            if trimmed_name.is_empty()
+                || trimmed_name.starts_with('.')
+                || trimmed_name.eq_ignore_ascii_case("__Installer")
+            {
+                continue;
+            }
+
+            if p.is_dir() {
+                if let Some(matched) = known_lookup.match_name_or_stem(trimmed_name) {
+                    push_unique_pack(&mut installed_packs, &matched);
+                } else {
+                    let name_up = trimmed_name.to_uppercase();
+                    let is_container_subdir =
+                        is_root_dir && dlc_subdir_container_names.contains(&name_up);
+                    if !is_container_subdir
+                        && crate::game_logic::is_dlc_folder(game_schema, &name_up)
+                    {
+                        push_unique_pack(&mut installed_packs, &name_up);
+                    }
+                }
+            } else if p.is_file() {
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                if stem.is_empty() || stem.starts_with('.') {
+                    continue;
+                }
+                let ext_low = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let matches_dlc_ext = !dlc_exts.is_empty() && dlc_exts.contains(&ext_low);
+
+                if matches_dlc_ext {
+                    if let Some(matched) = known_lookup.match_name_or_stem(stem) {
+                        push_unique_pack(&mut installed_packs, &matched);
+                    } else if has_prefixes {
+                        let stem_up = stem.to_uppercase();
+                        if crate::game_logic::is_dlc_folder(game_schema, &stem_up) {
+                            push_unique_pack(&mut installed_packs, &stem_up);
+                        }
+                    } else if known_lookup.is_empty() && !is_base_engine_stem(stem) {
+                        push_unique_pack(&mut installed_packs, stem);
+                    }
+                } else if !known_lookup.is_empty()
+                    && !non_dlc_binary_or_meta_exts.contains(&ext_low.as_str())
+                    && !is_base_engine_stem(stem)
+                {
+                    if let Some(matched) = known_lookup.match_name_or_stem(stem) {
+                        push_unique_pack(&mut installed_packs, &matched);
+                    }
+                }
+            }
+        }
+    }
+
+    // Storefront & local entitlement manifest matching against known_dlc_ids (100% generic token matching)
+    if !known_lookup.is_empty() {
+        // 1. GOG goggame-*.info manifests adjacent to or inside root
+        for base in [&root, &live_path_buf] {
+            if base.as_os_str().is_empty() || !base.is_dir() {
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let is_gog_info = p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|s| {
+                                let low = s.to_ascii_lowercase();
+                                low.starts_with("goggame-") && low.ends_with(".info")
+                            })
+                            .unwrap_or(false);
+                    if !is_gog_info {
+                        continue;
+                    }
+                    if let Some(bytes) = read_version_bytes_bounded(&p) {
+                        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            collect_json_dlc_tokens(
+                                &val,
+                                &known_lookup,
+                                &mut installed_packs,
+                                0,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Steam ../../appmanifest_<steam_app_id>.acf InstalledDepots & DLC sections
+        if let Some(steam_meta) = find_matching_steam_appmanifest(&root, game_schema) {
+            for (depot_id, _) in &steam_meta.installed_depots {
+                if let Some(matched) = known_lookup.match_manifest_token(depot_id) {
+                    push_unique_pack(&mut installed_packs, &matched);
+                }
+            }
+            if let Some(ref app_id) = steam_meta.app_id {
+                let acf_path = steam_meta
+                    .steamapps_dir
+                    .join(format!("appmanifest_{}.acf", app_id));
+                if let Some(bytes) = read_version_bytes_bounded(&acf_path) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let lower = text.to_ascii_lowercase();
+                    for section_key in ["\"installeddepots\"", "\"mounteddlc\"", "\"optionaldlc\""]
+                    {
+                        if let Some(pos) = lower.find(section_key) {
+                            let after = &text[pos + section_key.len()..];
+                            if let Some(open_idx) = after.find('{') {
+                                let body = &after[open_idx + 1..];
+                                let mut depth = 1i32;
+                                let mut end_idx = body.len();
+                                for (idx, ch) in body.char_indices() {
+                                    if ch == '{' {
+                                        depth += 1;
+                                    } else if ch == '}' {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            end_idx = idx;
+                                            break;
+                                        }
+                                    }
+                                }
+                                collect_delimited_manifest_dlc_tokens(
+                                    &body[..end_idx],
+                                    &known_lookup,
+                                    &mut installed_packs,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Local entitlement / installer manifests inside __Installer
+        let mut scanned_installer_roots = Vec::new();
+        for base in [&root, &live_path_buf] {
+            if base.as_os_str().is_empty() || !base.is_dir() {
+                continue;
+            }
+            let installer_dir = crate::utils::resolve_case_insensitive_path(base, "__Installer");
+            if installer_dir.is_dir() && !scanned_installer_roots.contains(&installer_dir) {
+                scanned_installer_roots.push(installer_dir);
+            }
+        }
+        let mut files_inspected = 0usize;
+        for inst_dir in scanned_installer_roots {
+            for entry in walkdir::WalkDir::new(&inst_dir)
+                .max_depth(4)
+                .follow_links(false)
+                .into_iter()
+                .flatten()
+            {
+                if entry.depth() == 0 {
+                    continue;
+                }
+                let p = entry.path();
+                if entry.file_type().is_dir() {
+                    let dname = entry.file_name().to_string_lossy();
+                    if let Some(matched) = known_lookup.match_name_or_stem(&dname) {
+                        push_unique_pack(&mut installed_packs, &matched);
+                    }
+                    continue;
+                }
+                if !entry.file_type().is_file() || files_inspected >= 32 {
+                    continue;
+                }
+                let ext_low = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !matches!(
+                    ext_low.as_str(),
+                    "xml" | "json" | "plist" | "manifest" | "info"
+                ) {
+                    continue;
+                }
+                files_inspected += 1;
+                if let Some(bytes) = read_version_bytes_bounded(p) {
+                    if ext_low == "json" || ext_low == "info" {
+                        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            collect_json_dlc_tokens(
+                                &val,
+                                &known_lookup,
+                                &mut installed_packs,
+                                0,
+                            );
+                            continue;
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&bytes);
+                    collect_delimited_manifest_dlc_tokens(
+                        &text,
+                        &known_lookup,
+                        &mut installed_packs,
+                    );
+                }
+            }
+        }
+    }
+
+    installed_packs.sort();
+    installed_packs.dedup();
+    installed_packs
+}
+
 #[tauri::command]
 pub async fn scan_installed_dlc(
     live_path: String,
+    known_dlc_ids: Option<Vec<String>>,
+    game_schema: Option<crate::schema::GameSchema>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    let game_schema = state
+    let state_schema = state
         .active_schema
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    let effective_schema = match (&state_schema, &game_schema) {
+        (Some(s), Some(passed)) => {
+            let state_lacks_dlc_config = s.dlc_folder_prefixes.is_none()
+                && s.dlc_file_extensions.is_none()
+                && s.dlc_subdirs.is_none()
+                && s.dlc_catalog.is_none()
+                && (passed.dlc_folder_prefixes.is_some()
+                    || passed.dlc_file_extensions.is_some()
+                    || passed.dlc_subdirs.is_some()
+                    || passed.dlc_catalog.is_some());
+            let state_is_placeholder = s.game_id.trim().is_empty()
+                || (s.game_id == "default_schema" && passed.game_id != "default_schema");
+            if state_is_placeholder || state_lacks_dlc_config {
+                Some(passed.clone())
+            } else {
+                Some(s.clone())
+            }
+        }
+        (Some(s), None) => Some(s.clone()),
+        (None, Some(passed)) => Some(passed.clone()),
+        (None, None) => None,
+    };
 
     tauri::async_runtime::spawn_blocking(move || {
-        let mut installed_packs = Vec::new();
-        let root = crate::game_logic::resolve_game_engine_root(&live_path, &game_schema);
-        let live_path_buf = PathBuf::from(&live_path);
-
-        let mut dirs_to_scan = vec![root.clone()];
-        if let Some(schema) = &game_schema {
-            if let Some(subs) = &schema.dlc_subdirs {
-                for sub in subs {
-                    let trimmed = sub.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    for candidate in [root.join(trimmed), live_path_buf.join(trimmed)] {
-                        if candidate.exists() && !dirs_to_scan.contains(&candidate) {
-                            dirs_to_scan.push(candidate);
-                        }
-                    }
-                }
-            }
-        }
-
-        let dlc_exts: Vec<String> = game_schema
-            .as_ref()
-            .and_then(|s| s.dlc_file_extensions.as_ref())
-            .map(|list| {
-                list.iter()
-                    .map(|e| e.trim_start_matches('.').to_lowercase())
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        for dir in dirs_to_scan {
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() {
-                        if let Ok(name) = entry.file_name().into_string() {
-                            let name_up = name.to_uppercase();
-                            if crate::game_logic::is_dlc_folder(&game_schema, &name_up)
-                                && !installed_packs.contains(&name_up)
-                            {
-                                installed_packs.push(name_up);
-                            }
-                        }
-                    } else if p.is_file() && !dlc_exts.is_empty() {
-                        if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-                            if dlc_exts.contains(&ext.to_lowercase()) {
-                                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                                    let name_up = stem.to_uppercase();
-                                    if crate::game_logic::is_dlc_folder(&game_schema, &name_up)
-                                        && !installed_packs.contains(&name_up)
-                                    {
-                                        installed_packs.push(name_up);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        installed_packs.sort();
-        Ok(installed_packs)
+        Ok(scan_installed_dlc_sync(
+            &live_path,
+            &effective_schema,
+            known_dlc_ids.as_deref(),
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2979,6 +3315,89 @@ mod version_ripper_tests {
         assert_eq!(
             base_drift.untracked_non_vanilla_files,
             vec!["bin/externalpatcherout.bin".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_universal_schema_driven_dlc_scanner() {
+        // 1. Extension-based DLC modules in dlc_subdirs without dlc_folder_prefixes
+        let ext_root = TempTestDir::new("dlc_ext_only");
+        let content_dir = ext_root.0.join("Modules");
+        fs::create_dir_all(&content_dir).unwrap();
+        fs::write(content_dir.join("CoreEngine.modpack"), b"base").unwrap();
+        fs::write(content_dir.join("Northlands.modpack"), b"dlc1").unwrap();
+        fs::write(content_dir.join("Sunken Isles.modpack"), b"dlc2").unwrap();
+
+        let mut ext_schema = crate::schema::GameSchema::default();
+        ext_schema.game_id = "modular_sample".into();
+        ext_schema.executable_names = vec!["CoreEngine.exe".into()];
+        ext_schema.dlc_subdirs = Some(vec!["Modules".into()]);
+        ext_schema.dlc_file_extensions = Some(vec![".modpack".into()]);
+
+        // With empty known_dlc_ids: excludes base engine stem CoreEngine, detects Northlands & Sunken Isles
+        let detected_no_known =
+            scan_installed_dlc_sync(&ext_root.0.to_string_lossy(), &Some(ext_schema.clone()), None);
+        assert_eq!(
+            detected_no_known,
+            vec!["NORTHLANDS".to_string(), "SUNKEN ISLES".to_string()]
+        );
+
+        // With known_dlc_ids: matches case-insensitively and across stripped spaces/underscores
+        let known = vec!["NORTHLANDS".to_string(), "SUNKEN_ISLES".to_string()];
+        let detected_with_known = scan_installed_dlc_sync(
+            &ext_root.0.to_string_lossy(),
+            &Some(ext_schema),
+            Some(&known),
+        );
+        assert_eq!(
+            detected_with_known,
+            vec!["NORTHLANDS".to_string(), "SUNKEN_ISLES".to_string()]
+        );
+
+        // 2. Storefront manifests (GOG goggame-*.info, Steam InstalledDepots, __Installer XML) + direct folder match
+        let store_env = TempTestDir::new("dlc_storefronts");
+        let steamapps = store_env.0.join("steamapps");
+        let game_dir = steamapps.join("common").join("SampleTitle");
+        fs::create_dir_all(game_dir.join("Addons").join("expansion-alpha")).unwrap();
+        fs::create_dir_all(game_dir.join("__Installer")).unwrap();
+        fs::write(
+            game_dir.join("goggame-990011.info"),
+            r#"{"gameId":"990011","rootGameId":"990000"}"#,
+        )
+        .unwrap();
+        fs::write(
+            steamapps.join("appmanifest_880000.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"880000\"\n\t\"installdir\"\t\t\"SampleTitle\"\n\t\"InstalledDepots\"\n\t{\n\t\t\"880055\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"123456\"\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            game_dir.join("__Installer").join("entitlements.xml"),
+            "<Entitlements><Pack id=\"PACK_OMEGA\" /></Entitlements>",
+        )
+        .unwrap();
+
+        let mut store_schema = crate::schema::GameSchema::default();
+        store_schema.dlc_subdirs = Some(vec!["Addons".into()]);
+        let store_known = vec![
+            "EXPANSION_ALPHA".to_string(),
+            "990011".to_string(),
+            "880055".to_string(),
+            "PACK_OMEGA".to_string(),
+            "UNINSTALLED_PACK".to_string(),
+        ];
+        let store_detected = scan_installed_dlc_sync(
+            &game_dir.to_string_lossy(),
+            &Some(store_schema),
+            Some(&store_known),
+        );
+        assert_eq!(
+            store_detected,
+            vec![
+                "880055".to_string(),
+                "990011".to_string(),
+                "EXPANSION_ALPHA".to_string(),
+                "PACK_OMEGA".to_string(),
+            ]
         );
     }
 }

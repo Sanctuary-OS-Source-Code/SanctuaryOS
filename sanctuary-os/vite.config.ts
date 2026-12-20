@@ -292,14 +292,116 @@ function devLexiconSyncPlugin() {
         return true;
       };
 
+      const TOKEN_TO_TERM_KEY: Record<string, string> = {
+        mod: 'term_mod',
+        mods: 'term_mods',
+        vault: 'term_vault',
+        blueprint: 'term_blueprint',
+        blueprints: 'term_blueprints',
+        nexus: 'term_nexus',
+        citizen: 'term_citizen',
+        citizens: 'term_citizens',
+        mason: 'term_mason',
+        masons: 'term_masons',
+        dispatch: 'term_dispatch',
+        dispatches: 'term_dispatches',
+        lab: 'term_lab',
+        backups: 'term_backups',
+        settings: 'term_settings',
+        chameleon: 'term_chameleon',
+        chameleons: 'term_chameleons',
+        lexicon: 'term_lexicon',
+        lexicons: 'term_lexicons',
+        delete: 'term_delete',
+        remove: 'term_remove',
+      };
+
+      const interpolateSimpleForDelta = (str: string, termMap: Record<string, any>): string => {
+        if (typeof str !== 'string' || !str.includes('{')) return str;
+        return str.replace(/\{([A-Za-z_]+)\}/g, (full, rawName) => {
+          const termKey = TOKEN_TO_TERM_KEY[String(rawName).toLowerCase()];
+          if (!termKey) return full;
+          const resolved = termMap[termKey];
+          if (typeof resolved !== 'string' || !resolved) return full;
+          if (rawName === rawName.toUpperCase()) return resolved.toUpperCase();
+          if (rawName === rawName.toLowerCase()) return resolved.toLowerCase();
+          return resolved;
+        });
+      };
+
       const normalizeCoreLexiconForDisk = (
         rawId: string,
         dict: Record<string, any>
       ): Record<string, any> => {
-        const next: Record<string, any> = { ...dict };
+        const rawCopy: Record<string, any> = { ...dict };
         if (rawId === 'en-default' || rawId === 'en-sanctuary') {
-          next._meta_lang = 'en';
+          rawCopy._meta_lang = 'en';
         }
+
+        let next: Record<string, any> = rawCopy;
+        if (rawId === 'en-default') {
+          try {
+            const defPath = path.resolve(__dirname, 'src/lexicons/en-default.json');
+            if (fs.existsSync(defPath)) {
+              const localDef = JSON.parse(fs.readFileSync(defPath, 'utf-8'));
+              next = { ...rawCopy, ...localDef, ...rawCopy };
+              for (const [lk, lv] of Object.entries(localDef)) {
+                if (!(lk in next) && typeof lv === 'string' && lv.trim() !== '') {
+                  next[lk] = lv;
+                }
+              }
+            }
+          } catch {}
+        } else if (rawId === 'en-sanctuary') {
+          let defDict: Record<string, any> = {};
+          try {
+            const defPath = path.resolve(__dirname, 'src/lexicons/en-default.json');
+            if (fs.existsSync(defPath)) {
+              defDict = JSON.parse(fs.readFileSync(defPath, 'utf-8'));
+            }
+          } catch {}
+
+          const mergedCandidates: Record<string, any> = {
+            ...rawCopy,
+            show_more: 'Expand Buffer',
+          };
+          const filtered: Record<string, any> = {
+            _meta_author: rawCopy._meta_author || 'Sanctuary Foundry',
+            _meta_badge: rawCopy._meta_badge || 'Sanctuary',
+            _meta_lang: 'en',
+            _meta_name: 'English: Sanctuary',
+          };
+          if (rawCopy._meta_version) {
+            filtered._meta_version = rawCopy._meta_version;
+          }
+          for (const [k, v] of Object.entries(mergedCandidates)) {
+            if (k.startsWith('_meta')) continue;
+            if (k.startsWith('term_') && Object.prototype.hasOwnProperty.call(TOKEN_TO_TERM_KEY, k.slice(5))) {
+              filtered[k] = v;
+              continue;
+            }
+            if (typeof v !== 'string' || v.trim() === '') continue;
+            if (k.startsWith('icon_')) {
+              const rawGlyph = k.slice(5);
+              if (v !== rawGlyph) filtered[k] = v;
+              continue;
+            }
+            const isDynamicDomain =
+              k.startsWith('class_dd_') || k.startsWith('vault_sub_') || k.startsWith('dlc_type_');
+            const defVal = defDict[k];
+            if (defVal === undefined && !isDynamicDomain) continue;
+            if (v === defVal) continue;
+            if (
+              defVal !== undefined &&
+              interpolateSimpleForDelta(v, rawCopy) === interpolateSimpleForDelta(defVal, rawCopy)
+            ) {
+              continue;
+            }
+            filtered[k] = v;
+          }
+          next = filtered;
+        }
+
         const metaKeys: string[] = [];
         const termKeys: string[] = [];
         const restKeys: string[] = [];
@@ -509,6 +611,83 @@ function devLexiconSyncPlugin() {
 }
 
 
+function rawWorkspaceTextPlugin() {
+  const virtualPrefix = "\0sanctuary-raw:";
+  const workspaceParentRoot = path.resolve(__dirname, "..");
+  const allowedOutsideFiles = new Set<string>([
+    ...Object.values(DIRECTIVE_FILE_MAP).map((fileName) =>
+      path.normalize(path.resolve(workspaceParentRoot, fileName))
+    ),
+    path.normalize(path.resolve(workspaceParentRoot, "schema.sql")),
+    path.normalize(path.resolve(workspaceParentRoot, "schema_os.sql")),
+  ]);
+
+  return {
+    name: "sanctuary-raw-workspace-text",
+    enforce: "pre" as const,
+    resolveId(source: string, importer?: string) {
+      if (!importer || !/[?&]raw(?:&|$)/.test(source)) return null;
+      const qIdx = source.indexOf("?");
+      const bareSource = qIdx >= 0 ? source.slice(0, qIdx) : source;
+      if (!/\.(?:md|sql)$/i.test(bareSource)) return null;
+      if (!bareSource.startsWith(".")) return null;
+
+      const cleanImporter = importer.startsWith("\0")
+        ? importer.slice(1)
+        : importer.split("?")[0];
+      const candidate = path.normalize(
+        path.resolve(path.dirname(cleanImporter), bareSource)
+      );
+      if (
+        allowedOutsideFiles.has(candidate) ||
+        candidate.startsWith(path.normalize(__dirname) + path.sep)
+      ) {
+        if (fs.existsSync(candidate)) {
+          return `${virtualPrefix}${candidate}`;
+        }
+      }
+      return null;
+    },
+    load(id: string) {
+      if (!id.startsWith(virtualPrefix)) return null;
+      const targetPath = id.slice(virtualPrefix.length);
+      this.addWatchFile(targetPath);
+      const rawContent = fs.readFileSync(targetPath, "utf-8");
+      return `export default ${JSON.stringify(rawContent)};`;
+    },
+    configureServer(server: any) {
+      server.middlewares.use((req: any, res: any, next: any) => {
+        const rawUrl = typeof req?.url === "string" ? req.url : "";
+        if (
+          rawUrl.startsWith("/@fs/") &&
+          /[?&]raw(?:&|$)/.test(rawUrl)
+        ) {
+          const qIdx = rawUrl.indexOf("?");
+          const encodedFsPath = rawUrl.slice("/@fs/".length, qIdx >= 0 ? qIdx : undefined);
+          let decodedFsPath = encodedFsPath;
+          try {
+            decodedFsPath = decodeURIComponent(encodedFsPath);
+          } catch {
+            // keep raw
+          }
+          // Strip leading slash before Windows drive letter (`/C:/...` -> `C:/...`)
+          const winNormalized = decodedFsPath.replace(/^\/+([A-Za-z]:[\\/])/, "$1");
+          const candidate = path.normalize(winNormalized);
+          if (allowedOutsideFiles.has(candidate) && fs.existsSync(candidate)) {
+            const rawContent = fs.readFileSync(candidate, "utf-8");
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+            res.setHeader("Cache-Control", "no-cache");
+            res.end(`export default ${JSON.stringify(rawContent)};`);
+            return;
+          }
+        }
+        next();
+      });
+    },
+  };
+}
+
 function slimMonacoPlugin() {
   const virtualId = "\0sanctuary-empty-monaco-feature";
   const blockedSuffixes = [
@@ -554,7 +733,7 @@ function loadSanctuaryForkOverlay(): Record<string, any> | null {
 }
 
 export default defineConfig(async () => ({
-  plugins: [slimMonacoPlugin(), react(), devLexiconSyncPlugin()],
+  plugins: [rawWorkspaceTextPlugin(), slimMonacoPlugin(), react(), devLexiconSyncPlugin()],
   define: {
     __SANCTUARY_DEV_TOKEN__: JSON.stringify(SANCTUARY_DEV_TOKEN),
     __SANCTUARY_FORK_CONFIG__: JSON.stringify(loadSanctuaryForkOverlay()),
@@ -591,10 +770,13 @@ export default defineConfig(async () => ({
     },
   },
   optimizeDeps: {
+    entries: [],
     include: [
       "react",
       "react-dom",
       "react-dom/client",
+      "react/jsx-runtime",
+      "react/jsx-dev-runtime",
       "zustand",
       "zustand/react/shallow",
       "@supabase/supabase-js",
@@ -625,7 +807,9 @@ export default defineConfig(async () => ({
       "@tiptap/starter-kit",
       "tiptap-markdown",
       "nspell",
+      "@monaco-editor/react",
     ],
+    exclude: ["monaco-editor"],
   },
   build: {
     chunkSizeWarningLimit: 600,

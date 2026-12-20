@@ -114,16 +114,16 @@ export function buildPhaseRoadmapSchema(
       {
         id: "phase_14",
         icon: t("icon_science", "science"),
-        overline: g("PHASE 14 (V0.6.0-DEV.20) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA"),
+        overline: g("PHASE 14 (V0.6.0-DEV.21) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA"),
         badge: g("ACTIVE PHASE"),
         title: g(
           "Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive"
         ),
         footerMeta: g(
-          "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Quartermaster • Zero-Copy Exodus • 27 Presets"
+          "Creator Toolchain • Deterministic Radar • CoW Time Capsule • Zero-PII Unlinkability • 27 Presets"
         ),
         desc: g(
-          "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Cloud-Sync Folder Sentinel, Deck Overdrive, Code-Switch (10,000+ strings), Bytecode Hound v4, Mandatory Zero-PII Hardening, 5-Stage Partner Onboarding (v15), and the Ironclad Gauntlet test suite—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0."
+          "Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 5-Tab {Vault} & Universal DLC Manager, {Mason} Workshop 3-Tab {Mods} & Reports Hubs, Verified-{Mason}-Only Direct CDN & Two-Stage Download Intercept Queue, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Deck Overdrive, Code-Switch (10,400+ strings), Bytecode Hound v4, Pairwise Blinded UUIDv8 Zero-PII Hardening (schema.sql v16 / schema_os.sql v9), 5-Stage Partner Onboarding, and the Ironclad Gauntlet—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0."
         ),
         status: "active",
         subCards: [
@@ -187,7 +187,7 @@ export function buildPhaseRoadmapSchema(
             icon: t("icon_science", "science"),
             title: g("Groundhog Sandbox"),
             desc: g(
-              "Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0)."
+              "Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, ephemeral per-process in-memory Ed25519 attestation keys with redacted save_checkpoint_verified tokens, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0)."
             ),
             pending: false,
             roadmapStatus: "in_testing",
@@ -195,9 +195,9 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_14_m8",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Universal Master Schema (27 Presets)"),
+            title: g("Universal Master Schema (27 Presets) & DLC Manager"),
             desc: g(
-              "100% engine-agnostic sanctuary_schemas across 27 built-in presets, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and declarative virtual_fs_path, archive_member, binary_chunk_index (TES4/BSA/BA2/LSPK/PAK/UTOC/RDAR/RPF7), and json_xml_key analyzers."
+              "100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (launch_args_dlc_mask_template), Live (Stable) vs. Test (Beta) schema_slot channels, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits."
             ),
             pending: false,
           },
@@ -258,9 +258,9 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_14_m15",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Browser Autoloader, Direct HTTPS & Deep Links"),
+            title: g("Verified Direct CDN, Two-Stage Download Queue & Deep Links"),
             desc: g(
-              "Guided Update Queue (1 of N) in Side Panel Browser alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker."
+              "Verified-{Mason}-Only Automated Direct CDN Downloads (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover), Two-Stage Download Intercept Queue (Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary), tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and optional local DPAPI BYO-API-Key Broker."
             ),
             pending: false,
           },
@@ -312,9 +312,9 @@ export function buildPhaseRoadmapSchema(
           {
             id: "phase_14_m21",
             icon: t("icon_check_circle", "check_circle"),
-            title: g("Differential VFS, Scale Architecture & Compliance Tiers 0–8"),
+            title: g("Differential VFS, Zero-PII Unlinkability & Compliance Tiers 0–8"),
             desc: g(
-              "Differential Rayon VFS deployment with WAL safety for 50k-mod libraries, batched statement-level pwa-web-push & counter_shards for million-citizen scale, 61 Spoke / 28 Hub tables with versioned migrations, Tiers 1–4 FCL + Spoke-routed Tier 5 DMCA & Tier 6 48h TAKE IT DOWN + Tier 7 REPORT Act Vault + Tier 8 Malware, and 7 Governance SOPs."
+              "Differential Rayon VFS deployment for 50k-mod libraries, 5-Tab {Vault} & {Mason} Workshop 3-Tab {Mods}/Reports Hubs, 64 Spoke tables (schema.sql v16, migrations 0001–0016) / 32 Hub tables (schema_os.sql v9, migrations 0001–0009), Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, column-level grant & check_hardware_ban lockdowns, burn-on-redeem $5 Blind Donation Vouchers (bdv1_*), cross-domain writeDualAuditLog mirror actor_id nullification, 9-Tier Compliance Matrix (0–8), and 7 Governance SOPs."
             ),
             pending: false,
           },

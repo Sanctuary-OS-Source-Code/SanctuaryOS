@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 CREATE TABLE IF NOT EXISTS public.donation_event_nonces (
     tx_hash TEXT PRIMARY KEY,
-    processed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    processed_at TIMESTAMP WITH TIME ZONE DEFAULT (DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 );
 
 CREATE TABLE IF NOT EXISTS public.monthly_donation_ledgers (
@@ -345,7 +345,7 @@ WHERE COALESCE(is_active, true) = false
 CREATE TABLE IF NOT EXISTS public.spoke_onboarding_staff (
     game_id UUID NOT NULL REFERENCES public.sanctuary_games(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    spoke_role TEXT NOT NULL DEFAULT 'wayfinder',
+    spoke_role TEXT NOT NULL DEFAULT 'wayfinder' CHECK (lower(spoke_role) = 'wayfinder'),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     PRIMARY KEY (game_id, user_id)
 );
@@ -400,8 +400,12 @@ CREATE TRIGGER trg_cleanup_spoke_credential_vault
 CREATE TABLE IF NOT EXISTS public.hardware_bans (
     hwid_hash TEXT PRIMARY KEY,
     reason TEXT,
+    banned_by UUID,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+ALTER TABLE IF EXISTS public.hardware_bans
+    ADD COLUMN IF NOT EXISTS banned_by UUID;
 
 CREATE TABLE IF NOT EXISTS public.keeper_heuristic_signatures (
     id TEXT PRIMARY KEY,
@@ -1119,26 +1123,28 @@ CREATE OR REPLACE FUNCTION public.register_partner_donation_event(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
+    v_is_service BOOLEAN := (
+        COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
     v_tx_hash TEXT;
     v_cur_until TIMESTAMP WITH TIME ZONE;
-    v_cur_credit INTEGER;
     v_cur_months INTEGER;
-    v_combined_cents INTEGER;
     v_months_added INTEGER;
-    v_new_credit INTEGER;
     v_new_until TIMESTAMP WITH TIME ZONE;
     v_new_months INTEGER;
     v_effective_base TIMESTAMP WITH TIME ZONE;
+    v_day_utc TIMESTAMP WITH TIME ZONE := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
 BEGIN
     IF p_amount_cents <= 0 THEN
         RAISE EXCEPTION 'Invalid donation amount.';
     END IF;
 
-    IF COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin')
+    IF NOT v_is_service
        AND NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = (SELECT auth.uid()) AND role = 'keeper')
     THEN
         RAISE EXCEPTION 'Unauthorized: Only verified payment webhooks or Keepers may credit partner donation events.';
@@ -1146,8 +1152,8 @@ BEGIN
 
     v_tx_hash := encode(sha256(convert_to(COALESCE(p_tx_nonce, gen_random_uuid()::text), 'UTF8')), 'hex');
 
-    SELECT dev_build_until, COALESCE(donation_credit_cents, 0), COALESCE(total_months_unlocked, 0)
-    INTO v_cur_until, v_cur_credit, v_cur_months
+    SELECT dev_build_until, COALESCE(total_months_unlocked, 0)
+    INTO v_cur_until, v_cur_months
     FROM public.profiles
     WHERE id = p_user_id
     FOR UPDATE;
@@ -1157,22 +1163,23 @@ BEGIN
             'already_redeemed', true,
             'dev_build_until', v_cur_until,
             'months_added', 0,
-            'donation_credit_cents', v_cur_credit,
+            'donation_credit_cents', 0,
             'total_months_unlocked', v_cur_months
         );
     END IF;
 
     INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_tx_hash, NOW());
+    VALUES (v_tx_hash, v_day_utc);
 
-    v_combined_cents := COALESCE(v_cur_credit, 0) + p_amount_cents;
-    v_months_added := v_combined_cents / 500;
-    v_new_credit := v_combined_cents % 500;
+    v_months_added := CASE
+        WHEN p_amount_cents >= 500 THEN GREATEST(1, FLOOR(p_amount_cents / 500.0)::INTEGER)
+        ELSE 0
+    END;
 
-    v_effective_base := GREATEST(COALESCE(v_cur_until, NOW()), COALESCE(p_base_until, NOW()), NOW());
+    v_effective_base := DATE_TRUNC('day', GREATEST(COALESCE(v_cur_until, NOW()), COALESCE(p_base_until, NOW()), NOW()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
 
     IF v_months_added > 0 THEN
-        v_new_until := v_effective_base + (v_months_added * INTERVAL '30 days');
+        v_new_until := v_effective_base + (v_months_added * INTERVAL '30 days') + INTERVAL '1 day' - INTERVAL '1 second';
         v_new_months := COALESCE(v_cur_months, 0) + v_months_added;
     ELSE
         v_new_until := COALESCE(v_cur_until, p_base_until);
@@ -1183,7 +1190,7 @@ BEGIN
 
     UPDATE public.profiles
     SET dev_build_until = v_new_until,
-        donation_credit_cents = v_new_credit,
+        donation_credit_cents = 0,
         total_months_unlocked = v_new_months
     WHERE id = p_user_id;
 
@@ -1191,7 +1198,7 @@ BEGIN
         'already_redeemed', false,
         'dev_build_until', v_new_until,
         'months_added', v_months_added,
-        'donation_credit_cents', v_new_credit,
+        'donation_credit_cents', 0,
         'total_months_unlocked', v_new_months
     );
 END;
@@ -1210,33 +1217,38 @@ CREATE OR REPLACE FUNCTION public.record_monthly_donation_ledger(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 DECLARE
+    v_is_service BOOLEAN := (
+        COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
     v_norm_month TEXT := btrim(COALESCE(p_month_key, ''));
     v_norm_target TEXT := lower(regexp_replace(COALESCE(p_target_id, 'keepers_core'), '[^a-zA-Z0-9_-]', '', 'g'));
+    v_clean_nonce TEXT := btrim(COALESCE(p_tx_nonce, ''));
+    v_day_utc TIMESTAMPTZ := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
     v_row public.monthly_donation_ledgers%ROWTYPE;
-    v_nonces JSONB;
     v_next_cents BIGINT;
     v_next_fees BIGINT;
     v_next_net BIGINT;
     v_ledger_title TEXT;
     v_payload TEXT;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF NOT v_is_service THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
     IF v_norm_target = '' THEN
         v_norm_target := 'keepers_core';
     END IF;
-    IF v_norm_month = '' OR p_amount_cents <= 0 OR COALESCE(btrim(p_tx_nonce), '') = '' THEN
+    IF v_norm_month = '' OR p_amount_cents <= 0 OR v_clean_nonce = '' THEN
         RAISE EXCEPTION 'Invalid ledger parameters';
     END IF;
 
-    INSERT INTO public.monthly_donation_ledgers (month_key, target_id)
-    VALUES (v_norm_month, v_norm_target)
+    INSERT INTO public.monthly_donation_ledgers (month_key, target_id, updated_at)
+    VALUES (v_norm_month, v_norm_target, v_day_utc)
     ON CONFLICT (month_key, target_id) DO NOTHING;
 
     SELECT * INTO v_row
@@ -1244,8 +1256,7 @@ BEGIN
     WHERE month_key = v_norm_month AND target_id = v_norm_target
     FOR UPDATE;
 
-    v_nonces := COALESCE(v_row.tx_nonces, '[]'::jsonb);
-    IF v_nonces ? p_tx_nonce THEN
+    IF EXISTS (SELECT 1 FROM public.donation_event_nonces WHERE tx_hash = v_clean_nonce) THEN
         RETURN jsonb_build_object(
             'already_recorded', true,
             'month_key', v_norm_month,
@@ -1256,17 +1267,9 @@ BEGIN
         );
     END IF;
 
-    IF jsonb_array_length(v_nonces) >= 200 THEN
-        SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
-        INTO v_nonces
-        FROM (
-            SELECT elem
-            FROM jsonb_array_elements(v_nonces) WITH ORDINALITY AS t(elem, ord)
-            WHERE ord > (jsonb_array_length(v_nonces) - 199)
-            ORDER BY ord
-        ) sub;
-    END IF;
-    v_nonces := v_nonces || to_jsonb(p_tx_nonce);
+    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
+    VALUES (v_clean_nonce, v_day_utc)
+    ON CONFLICT (tx_hash) DO NOTHING;
 
     v_next_cents := GREATEST(0, v_row.covered_cents) + GREATEST(0, p_amount_cents);
     v_next_fees := GREATEST(0, v_row.stripe_fees_cents) + GREATEST(0, COALESCE(p_fee_cents, 0));
@@ -1276,8 +1279,8 @@ BEGIN
     SET covered_cents = v_next_cents,
         stripe_fees_cents = v_next_fees,
         net_received_cents = v_next_net,
-        tx_nonces = v_nonces,
-        updated_at = NOW()
+        tx_nonces = '[]'::jsonb,
+        updated_at = v_day_utc
     WHERE month_key = v_norm_month AND target_id = v_norm_target;
 
     v_ledger_title := 'LEDGER_' || v_norm_month || '_' || upper(v_norm_target);
@@ -1287,7 +1290,7 @@ BEGIN
         'covered_cents', v_next_cents,
         'stripe_fees_cents', v_next_fees,
         'net_received_cents', v_next_net,
-        'updated_at', NOW()
+        'updated_at', v_day_utc
     )::text;
 
     UPDATE public.keeper_system_broadcasts
@@ -2440,8 +2443,9 @@ CREATE TRIGGER trg_protect_spoke_donation_broadcasts
     FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.protect_spoke_donation_broadcasts();
 
 DROP POLICY IF EXISTS "hub_hardware_bans_select" ON public.hardware_bans;
-CREATE POLICY "hub_hardware_bans_select" ON public.hardware_bans
-    FOR SELECT TO authenticated USING (true);
+REVOKE SELECT ON TABLE public.hardware_bans FROM PUBLIC, anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.hardware_bans TO authenticated;
+GRANT ALL ON TABLE public.hardware_bans TO service_role;
 DROP POLICY IF EXISTS "hub_hardware_bans_insert" ON public.hardware_bans;
 CREATE POLICY "hub_hardware_bans_insert" ON public.hardware_bans
     FOR INSERT TO authenticated
@@ -3005,17 +3009,52 @@ CREATE POLICY "hub_pwa_push_subscriptions_delete" ON public.pwa_push_subscriptio
     FOR DELETE TO authenticated
     USING (sanctuary_internal.is_hub_keeper());
 
--- Blind Payment Vouchers (Zero-PII Stripe / Ko-fi Voucher Commitments)
+-- Blind Payment Vouchers (Zero-PII Burn-on-Redeem Stripe / Ko-fi Voucher Commitments)
 CREATE TABLE IF NOT EXISTS public.donation_blind_vouchers (
-    voucher_code TEXT PRIMARY KEY,
+    voucher_code TEXT PRIMARY KEY CHECK (voucher_code ~ '^bdv1_[0-9a-f]{16,64}$'),
     target_id TEXT NOT NULL DEFAULT 'keepers_core',
-    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
-    months_unlocked INTEGER NOT NULL DEFAULT 0,
-    tx_hash TEXT NOT NULL,
-    redeemed BOOLEAN NOT NULL DEFAULT false,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '30 days')
+    months_unlocked INTEGER NOT NULL DEFAULT 1 CHECK (months_unlocked >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT (DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT ((DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '30 days') AT TIME ZONE 'UTC')
 );
+
+ALTER TABLE IF EXISTS public.donation_blind_vouchers
+    DROP COLUMN IF EXISTS tx_hash,
+    DROP COLUMN IF EXISTS amount_cents,
+    DROP COLUMN IF EXISTS redeemed;
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.bucket_donation_timestamps_to_utc_day()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'donation_blind_vouchers' THEN
+        NEW.voucher_code := lower(btrim(COALESCE(NEW.voucher_code, '')));
+        NEW.created_at := DATE_TRUNC('day', COALESCE(NEW.created_at, NOW()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+        NEW.expires_at := DATE_TRUNC('day', COALESCE(NEW.expires_at, NOW() + INTERVAL '30 days') AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+        IF NEW.expires_at <= NEW.created_at THEN
+            NEW.expires_at := NEW.created_at + INTERVAL '30 days';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'donation_event_nonces' THEN
+        NEW.processed_at := DATE_TRUNC('day', COALESCE(NEW.processed_at, NOW()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.bucket_donation_timestamps_to_utc_day() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_bucket_blind_voucher_utc_day ON public.donation_blind_vouchers;
+CREATE TRIGGER trg_bucket_blind_voucher_utc_day
+    BEFORE INSERT OR UPDATE ON public.donation_blind_vouchers
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.bucket_donation_timestamps_to_utc_day();
+
+DROP TRIGGER IF EXISTS trg_bucket_donation_nonce_utc_day ON public.donation_event_nonces;
+CREATE TRIGGER trg_bucket_donation_nonce_utc_day
+    BEFORE INSERT OR UPDATE ON public.donation_event_nonces
+    FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.bucket_donation_timestamps_to_utc_day();
 
 ALTER TABLE public.donation_blind_vouchers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.donation_blind_vouchers FROM PUBLIC, anon, authenticated;
@@ -3024,17 +3063,218 @@ DROP POLICY IF EXISTS "hub_donation_blind_vouchers_service_only" ON public.donat
 CREATE POLICY "hub_donation_blind_vouchers_service_only" ON public.donation_blind_vouchers
     FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+CREATE OR REPLACE FUNCTION public.mint_blind_donation_voucher(
+    p_voucher_code TEXT,
+    p_target_id TEXT DEFAULT 'keepers_core',
+    p_amount_cents INTEGER DEFAULT 500
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_is_service BOOLEAN := (
+        COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
+    v_clean_code TEXT := lower(btrim(COALESCE(p_voucher_code, '')));
+    v_norm_target TEXT := lower(regexp_replace(COALESCE(p_target_id, 'keepers_core'), '[^a-zA-Z0-9_-]', '', 'g'));
+    v_months INTEGER := CASE
+        WHEN COALESCE(p_amount_cents, 0) >= 500 THEN GREATEST(1, FLOOR(p_amount_cents / 500.0)::INTEGER)
+        ELSE 0
+    END;
+    v_day_utc TIMESTAMPTZ := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+    v_exp_utc TIMESTAMPTZ := v_day_utc + INTERVAL '30 days';
+BEGIN
+    IF NOT v_is_service THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    IF v_clean_code !~ '^bdv1_[0-9a-f]{16,64}$' THEN
+        RAISE EXCEPTION 'Invalid blind voucher code format';
+    END IF;
+
+    IF v_norm_target = '' THEN
+        v_norm_target := 'keepers_core';
+    END IF;
+
+    IF v_months <= 0 THEN
+        RETURN jsonb_build_object(
+            'ok', true,
+            'minted', false,
+            'months_unlocked', 0,
+            'reason', 'below_minimum_unit'
+        );
+    END IF;
+
+    INSERT INTO public.donation_blind_vouchers (
+        voucher_code,
+        target_id,
+        months_unlocked,
+        created_at,
+        expires_at
+    ) VALUES (
+        v_clean_code,
+        v_norm_target,
+        v_months,
+        v_day_utc,
+        v_exp_utc
+    )
+    ON CONFLICT (voucher_code) DO NOTHING;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'minted', true,
+        'target_id', v_norm_target,
+        'months_unlocked', v_months,
+        'expires_at', v_exp_utc
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.mint_blind_donation_voucher(TEXT, TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.mint_blind_donation_voucher(TEXT, TEXT, INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.redeem_blind_donation_voucher(
+    p_voucher_code TEXT,
+    p_user_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_jwt_uid UUID := (SELECT auth.uid());
+    v_is_service BOOLEAN := (
+        COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
+    v_target_uid UUID;
+    v_clean_code TEXT := lower(btrim(COALESCE(p_voucher_code, '')));
+    v_months INTEGER := 0;
+    v_target_id TEXT := 'keepers_core';
+    v_cur_until TIMESTAMPTZ;
+    v_cur_months INTEGER := 0;
+    v_base_day TIMESTAMPTZ;
+    v_new_until TIMESTAMPTZ;
+    v_new_total_months INTEGER := 0;
+BEGIN
+    IF v_jwt_uid IS NOT NULL THEN
+        IF p_user_id IS NOT NULL AND p_user_id <> v_jwt_uid AND NOT v_is_service THEN
+            RAISE EXCEPTION 'Forbidden: Cannot redeem blind voucher onto another account.';
+        END IF;
+        v_target_uid := COALESCE(p_user_id, v_jwt_uid);
+    ELSIF v_is_service AND p_user_id IS NOT NULL THEN
+        v_target_uid := p_user_id;
+    ELSE
+        RAISE EXCEPTION 'Authentication required to redeem blind donation voucher.';
+    END IF;
+
+    IF v_clean_code !~ '^bdv1_[0-9a-f]{16,64}$' THEN
+        RAISE EXCEPTION 'Invalid blind voucher format. Expected bdv1_<hex>.';
+    END IF;
+
+    SELECT dev_build_until, COALESCE(total_months_unlocked, 0)
+    INTO v_cur_until, v_cur_months
+    FROM public.profiles
+    WHERE id = v_target_uid
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Authenticated Hub profile not found.';
+    END IF;
+
+    DELETE FROM public.donation_blind_vouchers
+    WHERE voucher_code = v_clean_code
+      AND expires_at > NOW()
+    RETURNING months_unlocked, target_id
+    INTO v_months, v_target_id;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'ok', false,
+            'redeemed', false,
+            'reason', 'voucher_not_ready_or_already_burned',
+            'dev_build_until', v_cur_until,
+            'donation_credit_cents', 0,
+            'total_months_unlocked', v_cur_months
+        );
+    END IF;
+
+    v_months := GREATEST(0, COALESCE(v_months, 0));
+    IF v_months > 0 THEN
+        v_base_day := DATE_TRUNC('day', GREATEST(COALESCE(v_cur_until, NOW()), NOW()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+        v_new_until := v_base_day + (v_months * INTERVAL '30 days') + INTERVAL '1 day' - INTERVAL '1 second';
+        v_new_total_months := v_cur_months + v_months;
+    ELSE
+        v_new_until := v_cur_until;
+        v_new_total_months := v_cur_months;
+    END IF;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
+    UPDATE public.profiles
+    SET dev_build_until = v_new_until,
+        donation_credit_cents = 0,
+        total_months_unlocked = v_new_total_months
+    WHERE id = v_target_uid;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'redeemed', true,
+        'months_added', v_months,
+        'target_id', COALESCE(v_target_id, 'keepers_core'),
+        'dev_build_until', v_new_until,
+        'donation_credit_cents', 0,
+        'total_months_unlocked', v_new_total_months
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.redeem_blind_donation_voucher(TEXT, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.redeem_blind_donation_voucher(TEXT, UUID) TO authenticated, service_role;
+
 -- Prevent raw tx_nonces enumeration on monthly_donation_ledgers (public reads use get_monthly_donation_summaries RPC)
 DROP POLICY IF EXISTS "hub_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers;
 CREATE POLICY "hub_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers
     FOR SELECT TO authenticated
     USING (sanctuary_internal.is_hub_keeper());
 
--- Prevent full hardware_bans table enumeration by non-staff; expose constant-time boolean lookup RPC
+-- Prevent full hardware_bans table enumeration; revoke direct SELECT and expose constant-time boolean lookup RPC
 DROP POLICY IF EXISTS "hub_hardware_bans_select" ON public.hardware_bans;
-CREATE POLICY "hub_hardware_bans_select" ON public.hardware_bans
-    FOR SELECT TO authenticated
-    USING (sanctuary_internal.is_hub_staff());
+REVOKE SELECT ON TABLE public.hardware_bans FROM PUBLIC, anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.hardware_bans TO authenticated;
+GRANT ALL ON TABLE public.hardware_bans TO service_role;
+
+CREATE OR REPLACE FUNCTION public.check_hardware_ban(check_hash TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_clean TEXT := lower(btrim(COALESCE(check_hash, '')));
+BEGIN
+    IF v_clean !~ '^[0-9a-f]{64}$' THEN
+        RETURN false;
+    END IF;
+    RETURN EXISTS (
+        SELECT 1
+        FROM public.hardware_bans hb
+        WHERE lower(hb.hwid_hash) = v_clean
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.check_hardware_ban(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.check_hardware_ban(TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.is_hardware_banned(p_hwid_hash TEXT)
 RETURNS BOOLEAN
@@ -3202,7 +3442,9 @@ DECLARE
     v_emails_purged INTEGER := 0;
     v_vouchers_purged INTEGER := 0;
     v_nonces_purged INTEGER := 0;
+    v_tickets_scrubbed INTEGER := 0;
     v_tickets_purged INTEGER := 0;
+    v_onboarding_staff_purged INTEGER := 0;
     v_dmca_purged INTEGER := 0;
     v_report_act_purged INTEGER := 0;
 BEGIN
@@ -3247,6 +3489,41 @@ BEGIN
     WHERE processed_at < (NOW() - INTERVAL '365 days');
     GET DIAGNOSTICS v_nonces_purged = ROW_COUNT;
 
+    -- Scrub reply/application contact PII & inline emails from closed/resolved/rejected keeper_tickets > 90 days
+    UPDATE public.keeper_tickets
+    SET metadata = (
+            COALESCE(metadata, '{}'::jsonb)
+            #- '{contact_meta,reply_contact}'
+            #- '{partner_application,lead_contact}'
+            #- '{keeper_application,applicant_contact}'
+        ),
+        description = CASE
+            WHEN description IS NOT NULL THEN
+                regexp_replace(
+                    description,
+                    '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
+                    '[REDACTED_EMAIL]',
+                    'g'
+                )
+            ELSE description
+        END
+    WHERE upper(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED', 'REJECTED')
+      AND COALESCE(updated_at, created_at) < (NOW() - INTERVAL '90 days')
+      AND (
+          (metadata #>> '{contact_meta,reply_contact}') IS NOT NULL
+          OR (metadata #>> '{partner_application,lead_contact}') IS NOT NULL
+          OR (metadata #>> '{keeper_application,applicant_contact}') IS NOT NULL
+          OR COALESCE(description, '') ~ '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+      );
+    GET DIAGNOSTICS v_tickets_scrubbed = ROW_COUNT;
+
+    -- Purge temporary onboarding linkage rows once a Partner Spoke reaches 'live' launch_stage
+    DELETE FROM public.spoke_onboarding_staff sos
+    USING public.sanctuary_games sg
+    WHERE sos.game_id = sg.id
+      AND lower(COALESCE(sg.launch_stage, '')) = 'live';
+    GET DIAGNOSTICS v_onboarding_staff_purged = ROW_COUNT;
+
     DELETE FROM public.keeper_tickets
     WHERE upper(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')
       AND COALESCE(updated_at, created_at) < (NOW() - INTERVAL '365 days')
@@ -3275,7 +3552,9 @@ BEGIN
         'emails_purged', v_emails_purged,
         'vouchers_purged', v_vouchers_purged,
         'nonces_purged', v_nonces_purged,
+        'tickets_scrubbed', v_tickets_scrubbed,
         'tickets_purged', v_tickets_purged,
+        'onboarding_staff_purged', v_onboarding_staff_purged,
         'dmca_purged', v_dmca_purged,
         'report_act_purged', v_report_act_purged
     );
@@ -3293,7 +3572,8 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (5, '0005_keeper_broadcast_forwardable_template'),
     (6, '0006_report_act_preservations_and_statutory_tiers'),
     (7, '0007_take_it_down_36h_auto_purge_infraction'),
-    (8, '0008_zero_pii_and_statutory_hardening')
+    (8, '0008_zero_pii_and_statutory_hardening'),
+    (9, '0009_blind_voucher_redemption_and_donation_unlinkability')
 ON CONFLICT (version) DO NOTHING;
 
 SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.16 Initialized Successfully' AS status;

@@ -297,6 +297,8 @@ pub struct EdgeChannelPointer {
     pub sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<String>,
     #[serde(default)]
@@ -338,6 +340,28 @@ pub struct EdgeArtifactMeta {
     pub channel: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patch_compatibility_matrix: Vec<PatchCompatibilityEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_paid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_early_access: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_download_consent: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_updated_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -348,6 +372,8 @@ pub struct EdgePayloadMeta {
     pub archive_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<String>,
 }
@@ -692,6 +718,9 @@ pub(crate) fn resolve_effective_manifest_for_channel(
         }
         if ptr.archive_sha256.is_some() {
             effective.payload.archive_sha256 = ptr.archive_sha256.clone();
+        }
+        if ptr.size_bytes.is_some() {
+            effective.payload.size_bytes = ptr.size_bytes;
         }
         if !ptr.mirrors.is_empty() {
             effective.payload.mirrors = ptr.mirrors.clone();

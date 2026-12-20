@@ -57,6 +57,10 @@ pub struct HydrationLockItem {
     pub fomod_selections: Option<Vec<String>>,
     #[serde(default)]
     pub hidden_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub mirrors: Option<Vec<String>>,
+    #[serde(default)]
+    pub verified_direct_allowed: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -328,35 +332,91 @@ pub async fn hydrate_blueprint_lockfile_batch(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
+            let clean_expected_sha = item
+                .expected_sha256
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| s.len() >= 32 && s.chars().all(|c| c.is_ascii_hexdigit()))
+                .map(str::to_string);
 
-            let outcome = if !is_direct_download_candidate_url(&raw_url) {
-                let target = fallback.unwrap_or(raw_url);
+            let outcome = if item.verified_direct_allowed == Some(false) {
                 StageDownloadOutcome::Gated {
-                    url: target,
-                    reason: "MANUAL_BROWSER_REQUIRED".to_string(),
+                    url: fallback.unwrap_or(raw_url),
+                    reason: "UNVERIFIED_CREATOR_LANDING_REQUIRED".to_string(),
+                }
+            } else if clean_expected_sha.is_none() {
+                StageDownloadOutcome::Gated {
+                    url: fallback.unwrap_or(raw_url),
+                    reason: "MISSING_EXPECTED_SHA256".to_string(),
                 }
             } else {
-                match download_verified_url_to_temp(
-                    &app_c,
-                    &vault_root_c,
-                    &raw_url,
-                    item.expected_sha256.as_deref(),
-                    None,
-                )
-                .await
-                {
-                    Ok((guard, file_path, _actual_hex)) => {
-                        StageDownloadOutcome::Downloaded { guard, file_path }
-                    }
-                    Err(err_code) => {
-                        if err_code.contains("DIRECT_DOWNLOAD_HTML_GATE") {
-                            StageDownloadOutcome::Gated {
-                                url: fallback.unwrap_or(raw_url),
-                                reason: "DIRECT_DOWNLOAD_HTML_GATE".to_string(),
-                            }
-                        } else {
-                            StageDownloadOutcome::Failed { reason: err_code }
+                let mut candidate_urls: Vec<String> = Vec::new();
+                if is_direct_download_candidate_url(&raw_url) {
+                    candidate_urls.push(raw_url.clone());
+                }
+                if let Some(ref extra_mirrors) = item.mirrors {
+                    for m in extra_mirrors {
+                        let trimmed = m.trim();
+                        if !trimmed.is_empty()
+                            && is_direct_download_candidate_url(trimmed)
+                            && !candidate_urls.iter().any(|c| c == trimmed)
+                        {
+                            candidate_urls.push(trimmed.to_string());
                         }
+                    }
+                }
+
+                if candidate_urls.is_empty() {
+                    let target = fallback.unwrap_or(raw_url);
+                    StageDownloadOutcome::Gated {
+                        url: target,
+                        reason: "MANUAL_BROWSER_REQUIRED".to_string(),
+                    }
+                } else {
+                    let mut downloaded_ok: Option<(DownloadStageCleanupGuard, PathBuf)> = None;
+                    let mut last_err = String::from("DOWNLOAD_FAILED");
+                    let mut saw_html_gate = false;
+                    let mut saw_sha_mismatch = false;
+
+                    for cand in &candidate_urls {
+                        match download_verified_url_to_temp(
+                            &app_c,
+                            &vault_root_c,
+                            cand,
+                            clean_expected_sha.as_deref(),
+                            None,
+                        )
+                        .await
+                        {
+                            Ok((guard, file_path, _actual_hex)) => {
+                                downloaded_ok = Some((guard, file_path));
+                                break;
+                            }
+                            Err(err_code) => {
+                                if err_code.contains("DIRECT_DOWNLOAD_HTML_GATE") {
+                                    saw_html_gate = true;
+                                }
+                                if err_code.contains("SHA256_MISMATCH") {
+                                    saw_sha_mismatch = true;
+                                }
+                                last_err = err_code;
+                            }
+                        }
+                    }
+
+                    if let Some((guard, file_path)) = downloaded_ok {
+                        StageDownloadOutcome::Downloaded { guard, file_path }
+                    } else if saw_sha_mismatch {
+                        StageDownloadOutcome::Failed {
+                            reason: "SHA256_MISMATCH".to_string(),
+                        }
+                    } else if saw_html_gate {
+                        StageDownloadOutcome::Gated {
+                            url: fallback.unwrap_or(raw_url),
+                            reason: "DIRECT_DOWNLOAD_HTML_GATE".to_string(),
+                        }
+                    } else {
+                        StageDownloadOutcome::Failed { reason: last_err }
                     }
                 }
             };
@@ -428,8 +488,9 @@ pub async fn hydrate_blueprint_lockfile_batch(
             state.clone(),
             app_state.clone(),
             file_path.to_string_lossy().to_string(),
-            item.force_replace.unwrap_or(true),
+            item.force_replace.unwrap_or(false),
             item.target_folder.clone(),
+            Some(true),
             Some(true),
         )
         .await;
@@ -515,14 +576,19 @@ pub async fn hydrate_blueprint_lockfile_batch(
                 report.hydrated_ids.push(item.id);
             }
             Err(err_code) => {
-                if err_code == "DNA_MATCH" || err_code == "SETTINGS_CONFLICT" {
+                if err_code == "DNA_MATCH"
+                    || err_code == "SETTINGS_CONFLICT"
+                    || err_code == "DOWNLOAD_INTERCEPT"
+                {
                     guard.disarm();
+                    report.hydrated_ids.push(item.id);
+                } else {
+                    report.failed_items.push(HydrationFailureItem {
+                        id: item.id,
+                        name: item.name,
+                        reason: err_code,
+                    });
                 }
-                report.failed_items.push(HydrationFailureItem {
-                    id: item.id,
-                    name: item.name,
-                    reason: err_code,
-                });
             }
         }
     }

@@ -1,3 +1,8 @@
+import {
+  canUseAutomatedDirectDownload,
+  extractDirectDownloadMirrors,
+} from "./verifiedDirectDownloadGate";
+
 export interface LockfileConfigDelta {
   rel_path: string;
   sha256: string;
@@ -23,9 +28,15 @@ export interface LockfileArtifactEntry {
   verified_game_version?: string;
   verified_build_fingerprint?: string;
   download_url?: string;
+  mirrors?: string[];
   manifest_url?: string;
   url?: string;
   author?: string;
+  mason_id?: string | null;
+  mason_is_verified?: boolean;
+  mason_profile_id?: string | null;
+  creator_pubkey?: string;
+  direct_download_consent?: boolean;
   channel?: string;
   fomod_selections?: string[];
   hidden_files?: string[];
@@ -43,6 +54,8 @@ export interface HydrationLockItem {
   force_replace?: boolean | null;
   fomod_selections?: string[] | null;
   hidden_files?: string[] | null;
+  mirrors?: string[] | null;
+  verified_direct_allowed?: boolean | null;
 }
 
 export type MasonReleaseChannel = "stable" | "beta" | "alpha";
@@ -123,6 +136,8 @@ export function buildSanctuaryBlueprintLockfile({
     );
     const downloadUrl = String(obj.download_url || "").trim();
     const fallbackUrl = String(obj.url || "").trim();
+    const mirrors = extractDirectDownloadMirrors(obj);
+    const masonObj = Array.isArray(obj.masons) ? obj.masons[0] : obj.masons;
 
     return {
       id: String(obj.id || obj.dbId || obj.hash || `artifact_${idx}`),
@@ -138,9 +153,22 @@ export function buildSanctuaryBlueprintLockfile({
           ? String(obj.verified_build_fingerprint || exportBase.build_fingerprint).trim()
           : undefined,
       download_url: downloadUrl || (fallbackUrl.startsWith("https://") ? fallbackUrl : undefined),
+      mirrors: mirrors.length > 0 ? mirrors : undefined,
       manifest_url: obj.manifest_url ? String(obj.manifest_url).trim() : undefined,
       url: fallbackUrl || undefined,
       author: obj.author ? String(obj.author).trim() : undefined,
+      mason_id: obj.mason_id || masonObj?.id || undefined,
+      mason_is_verified:
+        masonObj?.is_verified === true || obj.mason_is_verified === true || undefined,
+      mason_profile_id: masonObj?.profile_id || obj.mason_profile_id || undefined,
+      creator_pubkey:
+        obj.creator_pubkey || obj.lineage_root_pubkey
+          ? String(obj.creator_pubkey || obj.lineage_root_pubkey).trim()
+          : undefined,
+      direct_download_consent:
+        typeof obj.direct_download_consent === "boolean"
+          ? obj.direct_download_consent
+          : undefined,
       channel: obj.channel ? normalizeReleaseChannel(obj.channel) : undefined,
       fomod_selections:
         vaultEntry?.fomod_selections && vaultEntry.fomod_selections.length > 0
@@ -207,6 +235,18 @@ export function extractLockfileHydrationPlan(
     const targetFolder =
       firstFolderSeg && !firstFolderSeg.includes(".") ? firstFolderSeg : null;
 
+    const mergedCandidate = {
+      ...(matched || {}),
+      ...obj,
+      download_url: downloadUrl,
+      url: fallbackUrl || downloadUrl,
+      expected_sha256: hash || matched?.sha256 || null,
+    };
+    const mirrors = extractDirectDownloadMirrors(mergedCandidate);
+    const verifiedDirectAllowed = canUseAutomatedDirectDownload(mergedCandidate, {
+      isUpdate: false,
+    });
+
     return {
       id: String(matched?.id || hash || name || `missing_${idx}`),
       name,
@@ -217,6 +257,8 @@ export function extractLockfileHydrationPlan(
       force_replace: false,
       fomod_selections: fomodSelections,
       hidden_files: hiddenFiles,
+      mirrors: mirrors.length > 0 ? mirrors : null,
+      verified_direct_allowed: verifiedDirectAllowed,
     };
   });
 

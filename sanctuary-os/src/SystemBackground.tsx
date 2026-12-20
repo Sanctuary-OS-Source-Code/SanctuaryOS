@@ -13,7 +13,8 @@ import {
 
 export function isRelevantGlassAttributeTarget(
   tgt: HTMLElement | null,
-  attributeName: string | null
+  attributeName: string | null,
+  oldValue?: string | null
 ): boolean {
   if (!tgt) return false;
   const cl = tgt.classList;
@@ -28,11 +29,25 @@ export function isRelevantGlassAttributeTarget(
   ) {
     return true;
   }
-  if (
-    attributeName === 'class' &&
-    (cl?.contains('glass-panel') || cl?.contains('glass-surface'))
-  ) {
-    return true;
+  if (attributeName === 'class') {
+    if (
+      cl?.contains('sa-card-has-banner-img') ||
+      Boolean(oldValue && oldValue.includes('sa-card-has-banner-img'))
+    ) {
+      return true;
+    }
+    if (cl?.contains('glass-panel')) {
+      return true;
+    }
+    if (cl?.contains('glass-surface')) {
+      if (
+        tgt.closest?.('.glass-panel, nav.firefox-safe-glass') &&
+        !tgt.closest?.('.sa-card-has-banner-img')
+      ) {
+        return false;
+      }
+      return true;
+    }
   }
   return false;
 }
@@ -634,26 +649,52 @@ export const SystemBackground = memo(function SystemBackground() {
       let meta = metaCache.get(el);
       if (meta) return meta;
 
-      const cs = window.getComputedStyle(el);
-      const tl = parseFloat(cs.borderTopLeftRadius || '0');
-      const tr = parseFloat(cs.borderTopRightRadius || '0');
-      const bl = parseFloat(cs.borderBottomLeftRadius || '0');
-      const br = parseFloat(cs.borderBottomRightRadius || '0');
-      const maxCorner = Math.max(
-        Number.isNaN(tl) ? 0 : tl,
-        Number.isNaN(tr) ? 0 : tr,
-        Number.isNaN(bl) ? 0 : bl,
-        Number.isNaN(br) ? 0 : br
-      );
-      const rawRadius = maxCorner;
-      const isSidePanel = el.classList.contains('sa-side-panel-window');
-      const isMobileOverlay = el.classList.contains('sa-mobile-glass-overlay');
+      const cl = el.classList;
+      const isSidePanel = cl.contains('sa-side-panel-window');
+      const isMobileOverlay = cl.contains('sa-mobile-glass-overlay');
+      const hasInlineToolbarClass = cl.contains('sa-inline-md-toolbar');
+      const hasFloatingPillClass = cl.contains('sa-floating-glass-pill');
+
+      const fastClassRadius =
+        !el.style.borderRadius && !el.style.borderTopLeftRadius
+          ? cl.contains('rounded-3xl')
+            ? 24
+            : cl.contains('rounded-2xl')
+              ? 16
+              : cl.contains('rounded-xl')
+                ? 12
+                : cl.contains('rounded-lg')
+                  ? 8
+                  : cl.contains('rounded-md')
+                    ? 6
+                    : cl.contains('rounded-full')
+                      ? 9999
+                      : -1
+          : -1;
+
+      const needsComputedStyle =
+        fastClassRadius < 0 || hasInlineToolbarClass || hasFloatingPillClass;
+      const cs = needsComputedStyle ? window.getComputedStyle(el) : null;
+
+      let rawRadius = fastClassRadius >= 0 ? fastClassRadius : 0;
+      if (fastClassRadius < 0 && cs) {
+        const tl = parseFloat(cs.borderTopLeftRadius || '0');
+        const tr = parseFloat(cs.borderTopRightRadius || '0');
+        const bl = parseFloat(cs.borderBottomLeftRadius || '0');
+        const br = parseFloat(cs.borderBottomRightRadius || '0');
+        rawRadius = Math.max(
+          Number.isNaN(tl) ? 0 : tl,
+          Number.isNaN(tr) ? 0 : tr,
+          Number.isNaN(bl) ? 0 : bl,
+          Number.isNaN(br) ? 0 : br
+        );
+      }
+
       const isStaticInlineToolbar =
-        el.classList.contains('sa-inline-md-toolbar') && cs.position === 'static';
-      const isFloatingPill =
-        !isStaticInlineToolbar && el.classList.contains('sa-floating-glass-pill');
-      const isSidebar = el.tagName === 'NAV' && el.classList.contains('firefox-safe-glass');
-      const isSurface = el.classList.contains('glass-surface');
+        hasInlineToolbarClass && cs?.position === 'static';
+      const isFloatingPill = !isStaticInlineToolbar && hasFloatingPillClass;
+      const isSidebar = el.tagName === 'NAV' && cl.contains('firefox-safe-glass');
+      const isSurface = cl.contains('glass-surface');
 
       const glassKind = (isSidebar || isSidePanel || isMobileOverlay) ? 1.0 : isSurface ? 2.0 : 0.0;
       const isOverlay = isSidePanel || isMobileOverlay || isFloatingPill;
@@ -666,7 +707,7 @@ export const SystemBackground = memo(function SystemBackground() {
         for (let k = 0; k < checkNodes.length; k++) {
           const node = checkNodes[k];
           if (!node) continue;
-          const tr = node === el ? cs.transform : window.getComputedStyle(node).transform;
+          const tr = node === el && cs ? cs.transform : window.getComputedStyle(node).transform;
           if (tr && tr !== 'none') {
             const m = tr.match(/matrix\(([^)]+)\)/);
             if (m) {
@@ -694,8 +735,10 @@ export const SystemBackground = memo(function SystemBackground() {
       return meta;
     };
 
+    // Flat O(N) class selector (avoiding slow CSS4 universal-descendant `:not(.glass-panel *, ...)` matching);
+    // `scanGlassElements` performs a single fast upward `while (cur)` ancestor walk per matched node.
     const GLASS_SCAN_SELECTOR =
-      'nav.firefox-safe-glass, .glass-panel, .glass-surface, .sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill';
+      'nav.firefox-safe-glass, .sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill, .glass-panel, .glass-surface';
 
     let staleCanvasesToRemove: HTMLCanvasElement[] = [];
 
@@ -811,15 +854,9 @@ export const SystemBackground = memo(function SystemBackground() {
         }
 
         if (hostCard) {
-          // Only keep WebGL lens for badges floating over an opaque <img> banner where the parent card's glass is covered by the image
-          if (el.classList.contains('glass-surface') && hasBannerImg) {
-            let list = cardChildren.get(hostCard);
-            if (!list) {
-              list = [];
-              cardChildren.set(hostCard, list);
-            }
-            list.push(el);
-          }
+          // Nested surfaces inside a `.glass-panel` card are styled via CSS frosted fills on top of
+          // the parent card's continuous WebGL2 Liquid Glass slab (and badges over an opaque `<img>`
+          // banner sit at z-10 above the z-0 WebGL canvas, so drawing a z-0 WebGL lens behind an opaque `<img>` is invisible overdraw).
           continue;
         } else if (el.classList.contains('glass-surface')) {
           orphanLayer1.push(el);
@@ -941,7 +978,7 @@ export const SystemBackground = memo(function SystemBackground() {
       }> = [];
       const clipCache = new Map<HTMLElement, DOMRect>();
 
-      const pushElementInstance = (el: HTMLElement, _checkOverlayHidden: boolean): DOMRect | null => {
+      const pushElementInstance = (el: HTMLElement, needRect: boolean): DOMRect | boolean | null => {
         if (count >= MAX_INSTANCES) return null;
         if (!el.isConnected) {
           needsElementScan = true;
@@ -1028,29 +1065,17 @@ export const SystemBackground = memo(function SystemBackground() {
         instanceData[base + 11] = meta.isSideDrawer ? 2.0 : (meta.isMobileOverlay ? 1.5 : (meta.glassKind > 1.5 ? 0.5 : 1.0));
 
         count++;
-        return new DOMRect(rectLeft, rectTop, rawRect.width, rawRect.height);
+        return needRect ? new DOMRect(rectLeft, rectTop, rawRect.width, rawRect.height) : true;
       };
 
       // 1. Top-level cards & sidebar (off-screen cards are culled here along with all their children)
-      const visibleLayer0: HTMLElement[] = [];
       for (let i = 0; i < cachedLayer0.length && count < MAX_INSTANCES; i++) {
-        const el = cachedLayer0[i];
-        if (pushElementInstance(el, false)) {
-          visibleLayer0.push(el);
-        }
+        pushElementInstance(cachedLayer0[i], false);
       }
 
-      // 2. Standalone surfaces & nested children of ONLY the visible top-level cards
+      // 2. Standalone top-level glass surfaces
       for (let i = 0; i < cachedOrphanLayer1.length && count < MAX_INSTANCES; i++) {
         pushElementInstance(cachedOrphanLayer1[i], false);
-      }
-      for (let i = 0; i < visibleLayer0.length && count < MAX_INSTANCES; i++) {
-        const children = cachedCardChildren.get(visibleLayer0[i]);
-        if (children) {
-          for (let j = 0; j < children.length && count < MAX_INSTANCES; j++) {
-            pushElementInstance(children[j], false);
-          }
-        }
       }
 
       const mainPageCount = count;
@@ -1060,7 +1085,7 @@ export const SystemBackground = memo(function SystemBackground() {
       for (let i = 0; i < cachedLayer2.length && count < MAX_INSTANCES; i++) {
         const ovEl = cachedLayer2[i];
         const ovStartIdx = count;
-        const ovRect = pushElementInstance(ovEl, true);
+        const ovRect = pushElementInstance(ovEl, true) as DOMRect | null;
         if (ovRect) {
           if (ovEl.classList.contains('sa-mobile-bottom-dock')) {
             mobileDockRect = ovRect;
@@ -1069,7 +1094,7 @@ export const SystemBackground = memo(function SystemBackground() {
           const children = cachedOverlayChildren.get(ovEl);
           if (children) {
             for (let j = 0; j < children.length && count < MAX_INSTANCES; j++) {
-              const cRect = pushElementInstance(children[j], false);
+              const cRect = pushElementInstance(children[j], true) as DOMRect | null;
               if (cRect) {
                 childSig += `${Math.round(cRect.left)},${Math.round(cRect.top)},${Math.round(cRect.width)},${Math.round(cRect.height)};`;
               }
@@ -1817,7 +1842,7 @@ export const SystemBackground = memo(function SystemBackground() {
         // O(1) Fast-Path for attribute mutations: skip 99.7% of class/style changes on buttons/inputs/rows
         // before running any .closest() DOM ancestor walks.
         if (m.type === 'attributes') {
-          if (!isRelevantGlassAttributeTarget(tgt, m.attributeName)) {
+          if (!isRelevantGlassAttributeTarget(tgt, m.attributeName, m.oldValue)) {
             continue;
           }
           if (
@@ -1861,6 +1886,13 @@ export const SystemBackground = memo(function SystemBackground() {
             ) {
               needsAnimLoop = true;
             }
+          } else if (
+            m.attributeName === 'class' &&
+            (cl?.contains('sa-card-has-banner-img') ||
+              (m.oldValue || '').includes('sa-card-has-banner-img'))
+          ) {
+            needsRescan = true;
+            needsRedraw = true;
           } else if (
             m.attributeName === 'class' &&
             (cl?.contains('glass-panel') || cl?.contains('glass-surface'))
@@ -1915,6 +1947,116 @@ export const SystemBackground = memo(function SystemBackground() {
             tgt.closest?.('.sa-side-panel-window')
           ) {
             continue;
+          }
+          if (
+            tgt.closest?.('.glass-panel, nav.firefox-safe-glass') &&
+            !tgt.closest?.('.sa-card-has-banner-img')
+          ) {
+            // Mutations inside non-banner cards or the sidebar only add/remove CSS-frosted nested surfaces
+            // that are discarded from WebGL2 glass lenses unless a banner-image host or shell overlay changes.
+            const BANNER_OR_OVERLAY_SELECTOR =
+              '.sa-card-has-banner-img, .sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill';
+            let hasBannerOrOverlay = false;
+            for (let j = 0; j < m.addedNodes.length; j++) {
+              const n = m.addedNodes[j] as HTMLElement;
+              if (
+                n.nodeType === 1 &&
+                (n.matches?.(BANNER_OR_OVERLAY_SELECTOR) ||
+                  n.querySelector?.(BANNER_OR_OVERLAY_SELECTOR))
+              ) {
+                hasBannerOrOverlay = true;
+                break;
+              }
+            }
+            if (!hasBannerOrOverlay) {
+              for (let j = 0; j < m.removedNodes.length; j++) {
+                const n = m.removedNodes[j] as HTMLElement;
+                if (
+                  n.nodeType === 1 &&
+                  (n.matches?.(BANNER_OR_OVERLAY_SELECTOR) ||
+                    n.querySelector?.(BANNER_OR_OVERLAY_SELECTOR))
+                ) {
+                  hasBannerOrOverlay = true;
+                  break;
+                }
+              }
+            }
+            if (!hasBannerOrOverlay) {
+              continue;
+            }
+          }
+
+          // Fast O(1) incremental virtual-grid update: when virtualized card rows mount/unmount inside
+          // a card grid container (`#vault-grid-container` / `.sa-card-grid`), update `cachedLayer0` and
+          // `cachedCardChildren` in-place instead of running a full-document `querySelectorAll` scan.
+          if (
+            !needsElementScan &&
+            !needsRescan &&
+            (tgt.id === 'vault-grid-container' || tgt.classList?.contains('sa-card-grid')) &&
+            !tgt.closest?.('.sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill')
+          ) {
+            const OVERLAY_CHECK_SEL =
+              '.sa-side-panel-window, .sa-mobile-glass-overlay, .sa-floating-glass-pill';
+            let canPatchIncrementally = true;
+            const removedPanels = new Set<HTMLElement>();
+            const addedPanels: HTMLElement[] = [];
+
+            for (let j = 0; j < m.removedNodes.length; j++) {
+              const n = m.removedNodes[j] as HTMLElement;
+              if (n.nodeType !== 1) continue;
+              if (n.matches?.(OVERLAY_CHECK_SEL) || n.querySelector?.(OVERLAY_CHECK_SEL)) {
+                canPatchIncrementally = false;
+                break;
+              }
+              if (n.classList?.contains('glass-panel')) {
+                removedPanels.add(n);
+              } else if (n.querySelectorAll) {
+                const sub = n.querySelectorAll<HTMLElement>('.glass-panel');
+                for (let k = 0; k < sub.length; k++) removedPanels.add(sub[k]);
+              }
+            }
+
+            if (canPatchIncrementally) {
+              for (let j = 0; j < m.addedNodes.length; j++) {
+                const n = m.addedNodes[j] as HTMLElement;
+                if (n.nodeType !== 1) continue;
+                if (n.matches?.(OVERLAY_CHECK_SEL) || n.querySelector?.(OVERLAY_CHECK_SEL)) {
+                  canPatchIncrementally = false;
+                  break;
+                }
+                if (n.classList?.contains('glass-panel')) {
+                  addedPanels.push(n);
+                } else if (n.querySelectorAll) {
+                  const sub = n.querySelectorAll<HTMLElement>('.glass-panel');
+                  for (let k = 0; k < sub.length; k++) {
+                    const p = sub[k];
+                    if (!p.parentElement?.closest('.glass-panel')) {
+                      addedPanels.push(p);
+                    }
+                  }
+                }
+              }
+            }
+
+            if (canPatchIncrementally) {
+              if (removedPanels.size > 0) {
+                cachedLayer0 = cachedLayer0.filter((el) => !removedPanels.has(el) && el.isConnected);
+                removedPanels.forEach((el) => cachedCardChildren.delete(el));
+                needsRedraw = true;
+              }
+              if (addedPanels.length > 0) {
+                const existingSet = new Set(cachedLayer0);
+                for (let k = 0; k < addedPanels.length; k++) {
+                  const panel = addedPanels[k];
+                  if (!existingSet.has(panel)) {
+                    existingSet.add(panel);
+                    cachedLayer0.push(panel);
+                  }
+                }
+                needsRedraw = true;
+              }
+              continue;
+            }
           }
 
           for (let j = 0; j < m.addedNodes.length; j++) {

@@ -1,5 +1,5 @@
 import { getExtensionRegex, deduplicateBlueprintArtifacts } from "../shared";
-import { supabase } from "../supabase";
+import { supabase, fetchActiveSpokeDisplayHandle } from "../supabase";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
@@ -42,13 +42,13 @@ export function useCloudService(activeMasonProfileId: string | null, tier2Hashes
         let { data: masonData } = await supabase.from('masons').select("id").eq('profile_id', session.user.id).maybeSingle();
         
         if (!masonData) {
-          const username = session.user.user_metadata?.username;
-          if (username) {
-            let { data: byName } = await supabase.from('masons').select("id").ilike('name', username).maybeSingle();
+          const spokeHandle = await fetchActiveSpokeDisplayHandle("");
+          if (spokeHandle) {
+            let { data: byName } = await supabase.from('masons').select("id").ilike('name', spokeHandle).maybeSingle();
             if (byName) {
               masonData = byName;
             } else {
-              const { data: newMason } = await supabase.from('masons').insert({ name: username, profile_id: session.user.id }).select("id").maybeSingle();
+              const { data: newMason } = await supabase.from('masons').insert({ name: spokeHandle, profile_id: session.user.id }).select("id").maybeSingle();
               if (newMason) masonData = newMason;
             }
           }

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLexicon } from "../LexiconContext";
 import { EmptyState, InlineFilterGroup, ActionPill, HoverTooltip } from "../shared";
-import { supabase, supabaseAuth, getSpokeClientById } from "../supabase";
+import { supabase, supabaseAuth, getRoutedSpokeClientById } from "../supabase";
 import { useStore } from "../store";
 import {
   SupportTicketCard,
@@ -127,7 +127,7 @@ export default function CitizenTickets({
 
     const resolveRemoteMods = async () => {
       try {
-        const client = spokeId ? (await getSpokeClientById(spokeId)) || supabase : supabase;
+        const client = spokeId ? (await getRoutedSpokeClientById(spokeId)) || supabase : supabase;
         const { data } = await client.from("mods").select("id, name").in("id", missingUuids);
         if (isMounted && Array.isArray(data) && data.length > 0) {
           const fetched: Record<string, string> = {};
@@ -193,7 +193,7 @@ export default function CitizenTickets({
           tableName === "keeper_tickets"
             ? supabaseAuth
             : spokeId
-              ? (await getSpokeClientById(spokeId)) || supabase
+              ? (await getRoutedSpokeClientById(spokeId)) || supabase
               : supabase;
         let { data, error } = await client
           .from(tableName)

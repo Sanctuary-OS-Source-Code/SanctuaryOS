@@ -4,7 +4,8 @@ import { readDir, writeTextFile, exists, remove } from "@tauri-apps/plugin-fs";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
-import { isScriptExtension } from "../shared";
+import { isScriptExtension, VAULT_CHIP_CLASS } from "../shared";
+import { isDesktop } from "../utils/envUtils";
 import { sortTicketsPriorityFirst } from "./universal/SupportTicketCard";
 import { logArchitectAction } from "../lib/audit";
 import { StructureNode } from "../hub-components/mason/ModStructureBuilder";
@@ -51,6 +52,7 @@ interface ArtifactWorkspaceProps {
   onSyncToNetwork?: () => void;
   onSaveCloudChanges?: () => void;
   onOpenLinkExisting?: () => void;
+  relinkTriggerCount?: number;
   isCommitting?: boolean;
   isAlreadySynced?: boolean;
   children: React.ReactNode;
@@ -73,6 +75,8 @@ export function ArtifactWorkspace({
   onOpenGuidedRelease,
   onSyncToNetwork,
   onSaveCloudChanges,
+  onOpenLinkExisting,
+  relinkTriggerCount = 0,
   isCommitting = false,
   isAlreadySynced = false,
   children,
@@ -93,8 +97,9 @@ export function ArtifactWorkspace({
   const [entryTargetMod, setEntryTargetMod] = useState<any | null>(null);
   const [isPullingFromTarget, setIsPullingFromTarget] = useState<boolean>(false);
 
-  // Catalog & DLC Registry
+  // Catalog, Static Edge Manifests & DLC Registry
   const [catalogMods, setCatalogMods] = useState<any[]>([]);
+  const [edgeManifestRows, setEdgeManifestRows] = useState<any[]>([]);
   const [dlcRegistry, setDlcRegistry] = useState<any[]>([]);
   const [myCollections, setMyCollections] = useState<any[]>([]);
   const [localSandboxFiles, setLocalSandboxFiles] = useState<any[]>(sandboxMods || []);
@@ -155,6 +160,10 @@ export function ArtifactWorkspace({
     const alreadyConfigured =
       isAlreadySynced ||
       Boolean(mod.id) ||
+      Boolean(mod.linked_target_mod_id) ||
+      Boolean(mod.linked_target_edge_id) ||
+      Boolean(saved.linked_target_mod_id) ||
+      Boolean(saved.linked_target_edge_id) ||
       Boolean(saved.setup_choice_completed) ||
       Boolean(saved.local_parent_rel) ||
       (Array.isArray(saved.local_child_rels) && saved.local_child_rels.length > 0);
@@ -165,6 +174,12 @@ export function ArtifactWorkspace({
       isScriptExtension(lowerName, useStore.getState().activeGameSchema) ? "twin" : "addon"
     );
   }, [mode, mod?.hash, isAlreadySynced]);
+
+  useEffect(() => {
+    if (relinkTriggerCount > 0 && mode === "sandbox") {
+      setShowEntryChoice(true);
+    }
+  }, [relinkTriggerCount, mode]);
 
   const scanSandboxConfigs = async () => {
     if (!vaultPath) return;
@@ -228,6 +243,19 @@ export function ArtifactWorkspace({
 
   useEffect(() => {
     scanSandboxConfigs();
+    if (vaultPath && isDesktop()) {
+      const activeGameId = String(
+        useStore.getState().activeWorkspaceId || useStore.getState().activeGameSchema?.id || ""
+      ).trim();
+      invoke<any[]>("get_all_edge_manifests", {
+        vaultPath,
+        gameId: activeGameId || null,
+      })
+        .then((rows) => {
+          if (Array.isArray(rows)) setEdgeManifestRows(rows);
+        })
+        .catch(() => {});
+    }
     if (sandboxMods && sandboxMods.length > 0) {
       setLocalSandboxFiles(sandboxMods);
       return;
@@ -324,7 +352,71 @@ export function ArtifactWorkspace({
     }
     for (const m of catalogMods) {
       if (m.id !== mod?.id && (!masonId || m.mason_id === masonId || mode === "registry")) {
-        map.set(String(m.id), m);
+        if (!map.has(String(m.id))) {
+          map.set(String(m.id), m);
+        }
+      }
+    }
+    for (const edgeRow of edgeManifestRows) {
+      const artId = String(edgeRow?.artifact_id || "").trim();
+      if (!artId) continue;
+      let parsedMeta: any = null;
+      if (edgeRow?.last_fetched_metadata) {
+        try {
+          parsedMeta = JSON.parse(edgeRow.last_fetched_metadata);
+        } catch {}
+      }
+      const edgeName =
+        parsedMeta?.artifact?.name ||
+        artId;
+      const edgeVersion = parsedMeta?.artifact?.version || "1.0.0";
+      const archiveHashes: string[] = Array.isArray(edgeRow?.archive_hashes)
+        ? edgeRow.archive_hashes
+        : [];
+      if (map.has(artId)) {
+        const existing = map.get(artId);
+        map.set(artId, {
+          ...existing,
+          static_manifest_url: existing.static_manifest_url || edgeRow.manifest_url,
+          manifest_url: existing.manifest_url || edgeRow.manifest_url,
+          lineage_root_pubkey:
+            existing.lineage_root_pubkey ||
+            edgeRow.creator_pubkey ||
+            parsedMeta?.signature?.public_key_b64,
+          _edgeManifest: parsedMeta || existing._edgeManifest,
+          _edgeArchiveHashes: archiveHashes,
+          _edgeTargetHash: edgeRow.target_hash,
+        });
+      } else if (artId !== mod?.id && edgeRow?.target_hash !== mod?.hash) {
+        map.set(`edge:${artId}`, {
+          id: isUuid(artId) ? artId : `edge:${artId}`,
+          artifact_id: artId,
+          hash: edgeRow.target_hash || parsedMeta?.payload?.sha256,
+          name: `${edgeName} [Static Edge]`,
+          raw_edge_name: edgeName,
+          master_author: parsedMeta?.artifact?.author || edgeRow.mason_id,
+          latest_version: edgeVersion,
+          category_override: parsedMeta?.artifact?.category || "Module",
+          sub_type: parsedMeta?.artifact?.sub_type || "",
+          description: parsedMeta?.artifact?.description || "",
+          image_url: parsedMeta?.artifact?.image_url || "",
+          status: parsedMeta?.artifact?.status || "stable",
+          status_reason: parsedMeta?.artifact?.status_reason || "",
+          is_paid: Boolean(parsedMeta?.artifact?.is_paid),
+          is_early_access: Boolean(parsedMeta?.artifact?.is_early_access),
+          direct_download_consent: parsedMeta?.artifact?.direct_download_consent,
+          manifest_url: edgeRow.manifest_url,
+          static_manifest_url: edgeRow.manifest_url,
+          download_url: parsedMeta?.payload?.download_url || "",
+          mirrors: Array.isArray(parsedMeta?.payload?.mirrors)
+            ? parsedMeta.payload.mirrors
+            : [],
+          creator_pubkey:
+            edgeRow.creator_pubkey || parsedMeta?.signature?.public_key_b64 || "",
+          archive_hashes: archiveHashes,
+          isStaticEdgeManifest: true,
+          _edgeManifest: parsedMeta,
+        });
       }
     }
     for (const sb of localSandboxFiles) {
@@ -352,7 +444,7 @@ export function ArtifactWorkspace({
       }
     }
     return Array.from(map.values());
-  }, [allMyMods, catalogMods, localSandboxFiles, masonId, mode, mod?.id, mod?.hash]);
+  }, [allMyMods, catalogMods, edgeManifestRows, localSandboxFiles, masonId, mode, mod?.id, mod?.hash]);
 
   const allConflictAndDepCandidates = useMemo(() => {
     const map = new Map<string, any>();
@@ -647,47 +739,53 @@ export function ArtifactWorkspace({
     if (onRefreshParentList) onRefreshParentList();
   };
 
-  const handlePullFromExistingMod = async () => {
-    if (!entryTargetMod) return;
+  const handlePullFromExistingMod = async (explicitTarget?: any) => {
+    const chosenTargetMod = explicitTarget || entryTargetMod;
+    if (!chosenTargetMod) return;
     setIsPullingFromTarget(true);
     try {
-      let targetFull = entryTargetMod;
+      let targetFull = chosenTargetMod;
       let targetDeps: any[] = [];
       let targetConfs: any[] = [];
       let targetRels: any[] = [];
       let targetCols: string[] = [];
       let targetVersions: any[] = [];
 
-      if (isUuid(entryTargetMod.id)) {
+      if (isUuid(chosenTargetMod.id)) {
         const [modRes, relsRes, depsRes, confsRes, colsRes, versRes] = await Promise.all([
-          supabase.from("mods").select("*").eq("id", entryTargetMod.id).single(),
+          supabase.from("mods").select("*").eq("id", chosenTargetMod.id).single(),
           supabase
             .from("mod_relationships")
             .select("id, parent_id, child_id, relationship_type")
-            .eq("parent_id", entryTargetMod.id),
+            .eq("parent_id", chosenTargetMod.id),
           supabase
             .from("mod_dependencies")
             .select("*")
-            .eq("child_id", entryTargetMod.id),
+            .eq("child_id", chosenTargetMod.id),
           supabase
             .from("logical_conflicts")
             .select("id, mod_a_id, mod_b_id, severity_rank, resolution_note, status")
-            .or(`mod_a_id.eq.${entryTargetMod.id},mod_b_id.eq.${entryTargetMod.id}`),
-          supabase.from("collection_members").select("id, set_id, mod_id").eq("mod_id", entryTargetMod.id),
+            .or(`mod_a_id.eq.${chosenTargetMod.id},mod_b_id.eq.${chosenTargetMod.id}`),
+          supabase.from("collection_members").select("id, set_id, mod_id").eq("mod_id", chosenTargetMod.id),
           supabase
             .from("mod_versions")
             .select("id, dna_hash, version_label, game_version, created_at")
-            .eq("mod_id", entryTargetMod.id)
+            .eq("mod_id", chosenTargetMod.id)
             .order("created_at", { ascending: false }),
         ]);
 
-        if (modRes.data) targetFull = modRes.data;
+        if (modRes.data) {
+          targetFull = {
+            ...chosenTargetMod,
+            ...modRes.data,
+          };
+        }
         const lookupMod = (id: string) =>
           allConflictAndDepCandidates.find((c) => c.id === id) || { id, name: id.slice(0, 8) };
 
         if (relsRes.data) {
           targetRels = relsRes.data
-            .filter((r) => r.child_id !== entryTargetMod.id)
+            .filter((r) => r.child_id !== chosenTargetMod.id)
             .map((r) => ({ ...r, mod: lookupMod(r.child_id) }));
         }
         if (depsRes.data) {
@@ -698,7 +796,7 @@ export function ArtifactWorkspace({
         }
         if (confsRes.data) {
           targetConfs = confsRes.data.map((c) => {
-            const otherId = c.mod_a_id === entryTargetMod.id ? c.mod_b_id : c.mod_a_id;
+            const otherId = c.mod_a_id === chosenTargetMod.id ? c.mod_b_id : c.mod_a_id;
             return { ...c, enemyMod: lookupMod(otherId) };
           });
         }
@@ -710,10 +808,123 @@ export function ArtifactWorkspace({
         if (versRes.data) {
           targetVersions = versRes.data;
         }
+      } else if (chosenTargetMod.isStaticEdgeManifest) {
+        const edgeMeta = chosenTargetMod._edgeManifest || {};
+        const atomic = edgeMeta.atomic_logic || {};
+        const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+        const savedTarget =
+          (chosenTargetMod.hash && savedAll[chosenTargetMod.hash]) ||
+          (chosenTargetMod.artifact_id && savedAll[chosenTargetMod.artifact_id]) ||
+          {};
+        targetFull = {
+          ...savedTarget,
+          ...chosenTargetMod,
+          name: chosenTargetMod.raw_edge_name || edgeMeta.artifact?.name || chosenTargetMod.artifact_id || chosenTargetMod.name,
+          category_override:
+            edgeMeta.artifact?.category ||
+            chosenTargetMod.category_override ||
+            savedTarget.category_override,
+          sub_type:
+            edgeMeta.artifact?.sub_type ||
+            chosenTargetMod.sub_type ||
+            savedTarget.sub_type ||
+            "",
+          description:
+            edgeMeta.artifact?.description ||
+            chosenTargetMod.description ||
+            savedTarget.description ||
+            "",
+          image_url:
+            edgeMeta.artifact?.image_url ||
+            chosenTargetMod.image_url ||
+            savedTarget.image_url ||
+            "",
+          url:
+            edgeMeta.payload?.download_url ||
+            chosenTargetMod.download_url ||
+            savedTarget.url ||
+            "",
+          download_url:
+            edgeMeta.payload?.download_url ||
+            chosenTargetMod.download_url ||
+            savedTarget.download_url ||
+            "",
+          mirrors: Array.isArray(edgeMeta.payload?.mirrors)
+            ? edgeMeta.payload.mirrors
+            : chosenTargetMod.mirrors || savedTarget.mirrors || [],
+          static_manifest_url:
+            chosenTargetMod.manifest_url || savedTarget.static_manifest_url || "",
+          manifest_url:
+            chosenTargetMod.manifest_url || savedTarget.manifest_url || "",
+          lineage_root_pubkey:
+            chosenTargetMod.creator_pubkey ||
+            edgeMeta.signature?.public_key_b64 ||
+            savedTarget.lineage_root_pubkey ||
+            "",
+          edge_channel: edgeMeta.artifact?.channel || savedTarget.edge_channel || "stable",
+          patch_compatibility_matrix: Array.isArray(edgeMeta.artifact?.patch_compatibility_matrix)
+            ? edgeMeta.artifact.patch_compatibility_matrix
+            : savedTarget.patch_compatibility_matrix || [],
+          requiredDLC: Array.isArray(atomic.required_dlc)
+            ? atomic.required_dlc
+            : savedTarget.requiredDLC || [],
+          folder_structure: Array.isArray(edgeMeta.virtual_filesystem?.injected_folders)
+            ? edgeMeta.virtual_filesystem.injected_folders
+            : savedTarget.folder_structure || [],
+          highlander_slot_slug:
+            atomic.highlander_group?.slug || savedTarget.highlander_slot_slug || "",
+          highlander_slot_name:
+            atomic.highlander_group?.name || savedTarget.highlander_slot_name || "",
+        };
+        targetRels = savedTarget.local_child_rels || [];
+        targetDeps = Array.isArray(atomic.dependencies) && atomic.dependencies.length > 0
+          ? atomic.dependencies.map((d: any, i: number) => {
+              const ref = typeof d === "string" ? d : d?.hash || d?.id || d?.name || "";
+              const lbl = typeof d === "string" ? d : d?.name || d?.id || d?.hash || ref;
+              return {
+                id: `local_dep_edge_${i}`,
+                parent_id: ref,
+                dependency_name: lbl,
+                mod: { id: ref, hash: ref, name: lbl },
+              };
+            })
+          : savedTarget.local_dependencies || [];
+        targetConfs = Array.isArray(atomic.conflicts) && atomic.conflicts.length > 0
+          ? atomic.conflicts.map((c: any, i: number) => {
+              const ref = typeof c === "string" ? c : c?.hash || c?.id || c?.name || "";
+              const lbl = typeof c === "string" ? c : c?.name || c?.id || c?.hash || ref;
+              return {
+                id: `local_conf_edge_${i}`,
+                severity_rank: typeof c === "object" && c?.severity ? Number(c.severity) : 3,
+                resolution_note: (typeof c === "object" && c?.description) || "",
+                enemyMod: { id: ref, hash: ref, name: lbl },
+              };
+            })
+          : savedTarget.local_conflicts || [];
+        targetCols = Array.isArray(atomic.collections)
+          ? atomic.collections
+          : savedTarget.collections || [];
+        const allPrevEdgeHashes = Array.from(
+          new Set(
+            [
+              chosenTargetMod.hash,
+              ...(Array.isArray(chosenTargetMod.archive_hashes)
+                ? chosenTargetMod.archive_hashes
+                : []),
+              ...(Array.isArray(edgeMeta.previous_hashes) ? edgeMeta.previous_hashes : []),
+            ].filter(Boolean)
+          )
+        );
+        targetVersions = allPrevEdgeHashes.map((h: any, idx: number) => ({
+          id: String(h),
+          dna_hash: String(h),
+          version_label: idx === 0 ? chosenTargetMod.latest_version || "1.0.0" : `0.${idx}`,
+          game_version: edgeMeta.artifact?.game_version || "",
+        }));
       } else {
         const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
-        const savedTarget = savedAll[entryTargetMod.hash || entryTargetMod.id] || {};
-        targetFull = { ...entryTargetMod, ...savedTarget };
+        const savedTarget = savedAll[chosenTargetMod.hash || chosenTargetMod.id] || {};
+        targetFull = { ...chosenTargetMod, ...savedTarget };
         targetRels = savedTarget.local_child_rels || [];
         targetDeps = savedTarget.local_dependencies || [];
         targetConfs = savedTarget.local_conflicts || [];
@@ -735,7 +946,34 @@ export function ArtifactWorkspace({
 
         const dlcArr = parseDLCList(targetFull.requiredDLC);
         const structNodes = Array.isArray(targetFull.folder_structure) ? targetFull.folder_structure : [];
+        const resolvedUuid = isUuid(targetFull.id)
+          ? targetFull.id
+          : isUuid(targetFull.linked_target_mod_id)
+            ? targetFull.linked_target_mod_id
+            : undefined;
+        const resolvedEdgeArtifactId =
+          targetFull.artifact_id ||
+          targetFull.linked_target_edge_id ||
+          (!resolvedUuid && targetFull.id ? String(targetFull.id).replace(/^edge:/, "") : undefined);
+        const savedAllForCfg = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+        const priorSavedByTarget =
+          (resolvedUuid && savedAllForCfg[resolvedUuid]) ||
+          (targetFull.hash && savedAllForCfg[targetFull.hash]) ||
+          {};
+        const genesisHash =
+          targetFull.genesis_dna_hash ||
+          (targetVersions.length > 0
+            ? targetVersions[targetVersions.length - 1]?.dna_hash
+            : targetFull.hash) ||
+          undefined;
+        const resolvedManifestUrl =
+          targetFull.static_manifest_url ||
+          targetFull.manifest_url ||
+          priorSavedByTarget.static_manifest_url ||
+          mod.static_manifest_url ||
+          "";
 
+        setParentRel(null);
         setChildRels(targetRels);
         setDependencies(targetDeps);
         setConflicts(targetConfs);
@@ -745,18 +983,48 @@ export function ArtifactWorkspace({
         persistLocalSandboxConfig({
           setup_choice_completed: true,
           setup_mode: "linked_version",
-          id: isUuid(targetFull.id) ? targetFull.id : undefined,
+          id: resolvedUuid,
+          linked_target_mod_id: resolvedUuid || null,
+          linked_target_edge_id: resolvedEdgeArtifactId || null,
+          linked_target_mod_name: targetFull.name || mod.name,
+          local_parent_rel: null,
+          lineage_root_pubkey:
+            targetFull.lineage_root_pubkey ||
+            targetFull.creator_pubkey ||
+            priorSavedByTarget.lineage_root_pubkey ||
+            undefined,
+          genesis_dna_hash: genesisHash,
+          static_manifest_url: resolvedManifestUrl,
+          manifest_url: resolvedManifestUrl,
+          edge_channel:
+            targetFull.edge_channel || priorSavedByTarget.edge_channel || mod.edge_channel || "stable",
+          edge_push_config:
+            targetFull.edge_push_config || priorSavedByTarget.edge_push_config || mod.edge_push_config,
+          patch_compatibility_matrix:
+            targetFull.patch_compatibility_matrix ||
+            priorSavedByTarget.patch_compatibility_matrix ||
+            mod.patch_compatibility_matrix ||
+            [],
           name: targetFull.name || mod.name,
           physical_path: mod.physical_path || mod.name,
-          category_override: targetFull.category_override || "Script",
+          category_override: targetFull.category_override || "Module",
           sub_type: targetFull.sub_type || "",
           description: targetFull.description || "",
           image_url: targetFull.image_url || "",
           url: targetFull.url || "",
+          download_url: targetFull.download_url || targetFull.url || "",
+          mirrors: Array.isArray(targetFull.mirrors) ? targetFull.mirrors : [],
+          direct_download_consent:
+            typeof targetFull.direct_download_consent === "boolean"
+              ? targetFull.direct_download_consent
+              : undefined,
           status: targetFull.status || "stable",
+          status_reason: targetFull.status_reason || "",
           is_paid: Boolean(targetFull.is_paid),
           is_early_access: Boolean(targetFull.is_early_access),
           highlander_group_id: targetFull.highlander_group_id || null,
+          highlander_slot_slug: targetFull.highlander_slot_slug || "",
+          highlander_slot_name: targetFull.highlander_slot_name || "",
           requiredDLC: dlcArr,
           compatible_versions: [],
           folder_structure: structNodes,
@@ -769,6 +1037,7 @@ export function ArtifactWorkspace({
         });
         setShowEntryChoice(false);
         onTabChange("overview");
+        onRefreshParentList?.();
         useStore
           .getState()
           .pushStatus(
@@ -821,6 +1090,7 @@ export function ArtifactWorkspace({
         });
         setShowEntryChoice(false);
         onTabChange("files");
+        onRefreshParentList?.();
         useStore.getState().pushStatus(t("btn_saved", "Saved"), "success");
       }
     } finally {
@@ -1784,11 +2054,104 @@ export function ArtifactWorkspace({
     }
   };
 
+  const isCurrentlyLinkedSandbox =
+    mode === "sandbox" &&
+    Boolean(
+      isUuid(mod?.id) ||
+        isUuid(mod?.linked_target_mod_id) ||
+        mod?.linked_target_edge_id ||
+        parentRel
+    );
+
+  const currentLinkedTargetLabel = useMemo(() => {
+    if (mode !== "sandbox") return null;
+    if (parentRel?.mod?.name) {
+      return `${t("studio_linked_companion_prefix", "Companion:")} ${parentRel.mod.name}`;
+    }
+    const targetName =
+      mod?.linked_target_mod_name ||
+      (isUuid(mod?.id) ? mod?.name : null) ||
+      mod?.linked_target_edge_id ||
+      null;
+    if (targetName) {
+      return `${t("studio_linked_version_prefix", "Linked:")} ${targetName}`;
+    }
+    return null;
+  }, [mode, parentRel, mod?.linked_target_mod_name, mod?.linked_target_edge_id, mod?.id, mod?.name, t]);
+
+  const handleSwitchToStandaloneNewMod = () => {
+    setParentRel(null);
+    const soloVersions = mod?.hash
+      ? [
+          {
+            id: mod.hash,
+            dna_hash: mod.hash,
+            version_label: mod.latest_version || "1.0.0",
+            file_name: (mod.physical_path || mod.name || "").split(/[\\/]/).pop(),
+            game_version: Array.isArray(mod.compatible_versions)
+              ? mod.compatible_versions.join(", ")
+              : "",
+          },
+        ]
+      : [];
+    setVersions(soloVersions);
+    persistLocalSandboxConfig({
+      setup_choice_completed: true,
+      setup_mode: "new_mod",
+      id: undefined,
+      linked_target_mod_id: null,
+      linked_target_edge_id: null,
+      linked_target_mod_name: null,
+      local_parent_rel: null,
+      static_manifest_url: "",
+      manifest_url: "",
+      local_versions: soloVersions,
+    });
+    setShowEntryChoice(false);
+    onRefreshParentList?.();
+    useStore
+      .getState()
+      .pushStatus(
+        t("studio_switched_standalone_toast", "Switched to standalone new {Mod} draft."),
+        "info"
+      );
+  };
+
+  const handleOpenRelinkScreen = () => {
+    setShowEntryChoice(true);
+    onOpenLinkExisting?.();
+  };
+
   if (showEntryChoice && mode === "sandbox") {
+    const canCancelRelink = Boolean(
+      isAlreadySynced ||
+        isCurrentlyLinkedSandbox ||
+        mod?.setup_choice_completed
+    );
+    const selectableSandboxDrafts = localSandboxFiles.filter((f) => {
+      const lower = String(f?.name || "").toLowerCase();
+      return (
+        !lower.endsWith(".cfg") &&
+        !lower.endsWith(".ini") &&
+        !lower.endsWith(".json") &&
+        !lower.endsWith(".txt")
+      );
+    });
     return (
       <div className="w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="min-h-full flex flex-col px-5 pt-4 pb-8 sm:px-6 sm:pb-9 md:px-7 md:pt-5 md:pb-10">
           <ArtifactEntryChoice
+            key={`${mod?.hash || mod?.name || "draft"}_${relinkTriggerCount}`}
+            activeSandboxMod={mod}
+            sandboxDraftOptions={selectableSandboxDrafts}
+            onSelectSandboxDraft={
+              onSwitchMod
+                ? (draft) => onSwitchMod({ ...draft, isLocalSandbox: true })
+                : undefined
+            }
+            initialSetupView={
+              relinkTriggerCount > 0 || isCurrentlyLinkedSandbox ? "version" : "new"
+            }
             entryLinkMode={entryLinkMode}
             setEntryLinkMode={setEntryLinkMode}
             entryModuleRole={entryModuleRole}
@@ -1797,12 +2160,10 @@ export function ArtifactWorkspace({
             setEntryTargetMod={setEntryTargetMod}
             myModCandidates={myModCandidates}
             isPullingFromTarget={isPullingFromTarget}
+            currentLinkedLabel={currentLinkedTargetLabel}
+            onCancelRelink={canCancelRelink ? () => setShowEntryChoice(false) : undefined}
             onStartNewMod={() => {
-              persistLocalSandboxConfig({
-                setup_choice_completed: true,
-                setup_mode: "new_mod",
-              });
-              setShowEntryChoice(false);
+              handleSwitchToStandaloneNewMod();
               onTabChange("overview");
             }}
             onPullFromExistingMod={handlePullFromExistingMod}
@@ -1813,9 +2174,9 @@ export function ArtifactWorkspace({
   }
 
   const topTiles: Array<{ id: StudioTabId; label: string; icon: string }> = [
-    { id: "overview", label: t("studio_tile_core", "Details & Versions"), icon: "tune" },
-    { id: "files", label: t("studio_tile_files", "Files & Folders"), icon: "folder_open" },
-    { id: "rules", label: t("studio_tile_rules", "Rules & Upload"), icon: "rocket_launch" },
+    { id: "overview", label: t("studio_tile_core", "Details & Versions"), icon: t("icon_tune", "tune") },
+    { id: "files", label: t("studio_tile_files", "Files & Folders"), icon: t("icon_folder_open", "folder_open") },
+    { id: "rules", label: t("studio_tile_rules", "Rules & Upload"), icon: t("icon_rocket_launch", "rocket_launch") },
   ];
 
   const unassignedCloudCollections = myCollections.filter((col) => !assignedCollectionIds.has(col.id));
@@ -1824,6 +2185,82 @@ export function ArtifactWorkspace({
   return (
     <div className="w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
       <div className="min-h-full flex flex-col px-5 pt-4 pb-8 sm:px-6 sm:pb-9 md:px-7 md:pt-5 md:pb-10 gap-6">
+      {mode === "sandbox" && (
+        <div className="p-3.5 rounded-2xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`material-symbols-outlined !text-[18px] shrink-0 ${
+                isCurrentlyLinkedSandbox ? "text-[var(--success)]" : "text-[var(--accent)]"
+              }`}
+            >
+              {isCurrentlyLinkedSandbox
+                ? t("icon_link", "link")
+                : t("icon_add_box", "add_box")}
+            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs font-black tracking-wide text-[var(--text)] truncate">
+                {isCurrentlyLinkedSandbox
+                  ? currentLinkedTargetLabel ||
+                    t("studio_lineage_linked_heading", "Linked to Existing {Mod} Lineage")
+                  : t("studio_lineage_standalone_heading", "Standalone New {Mod} Draft")}
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--subtext)] truncate">
+                {isCurrentlyLinkedSandbox
+                  ? t(
+                      "studio_lineage_linked_sub",
+                      "Publishing pushes a hash-chained update to your linked {Nexus} or Static Edge {mod}."
+                    )
+                  : t(
+                      "studio_lineage_standalone_sub",
+                      "Need to push an update to an existing {mod} instead? Link or switch targets anytime."
+                    )}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+            <span className={VAULT_CHIP_CLASS}>
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  isCurrentlyLinkedSandbox ? "text-[var(--success)]" : "text-[var(--warning)]"
+                }`}
+              >
+                {isCurrentlyLinkedSandbox
+                  ? t("icon_verified", "verified")
+                  : t("icon_schedule", "schedule")}
+              </span>
+              <span>
+                {isCurrentlyLinkedSandbox
+                  ? t("studio_chip_linked_lineage", "Linked Lineage")
+                  : t("studio_chip_pending_unlinked", "Pending (Unlinked)")}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenRelinkScreen}
+              className="h-8 px-3 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_42%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-all"
+            >
+              <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
+                {t("icon_link", "link")}
+              </span>
+              <span>{t("mason_btn_link_mod_short", "Link {Mod}")}</span>
+            </button>
+            {isCurrentlyLinkedSandbox && (
+              <button
+                type="button"
+                onClick={handleSwitchToStandaloneNewMod}
+                className="h-8 px-3 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--warning)_42%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <span className="material-symbols-outlined !text-[14px] text-[var(--warning)]">
+                  {t("icon_link_off", "link_off")}
+                </span>
+                <span>{t("studio_btn_unlink_pending_short", "Unlink to Pending")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3 Top Tiles — Clean Matte Surface */}
       <div className="grid grid-cols-3 gap-3 shrink-0">
         {topTiles.map((tile) => {

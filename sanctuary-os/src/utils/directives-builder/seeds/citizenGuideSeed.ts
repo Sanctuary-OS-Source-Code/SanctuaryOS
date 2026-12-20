@@ -108,38 +108,38 @@ export function buildCitizenGuideSchema(
               icon: t("icon_inventory_2", "inventory_2"),
               overline: "STAGE 3 OF 10",
               badge: t("dir_walk_s3_short", "3. {Vault} & Cards"),
-              title: t("dir_walk_s3_title", "Your {Vault}, {Mod} Cards & Unified Filter Bar"),
-              footerMeta: t("dir_walk_s3_sub", "Drag-and-Drop Ingestion, Suite Grouping & Dossiers"),
+              title: t("dir_walk_s3_title", "Your 5-Tab {Vault}, Two-Axis Badges & Universal DLC Manager"),
+              footerMeta: t("dir_walk_s3_sub", "5-Tab {Vault} • Two-Axis Badges • DLC Manager • Break-Up / Restore"),
               desc: t(
                 "dir_walk_s3_desc",
-                "Every {mod} you drop into Sanctuary OS is fingerprinted with SHA-256, scanned by the Bytecode Hound Core + Spoke Heuristic Engine, and indexed in Your {Vault}."
+                "Every {mod} you drop into Sanctuary OS is fingerprinted with SHA-256, scanned by Bytecode Hound v4, and organized across 5 {Vault} top tabs (Overview | {Vault} | In {Blueprint} | Not Equipped | Archives across active + backed-up Engine versions) with strict Tier-0 {Nexus} sync privacy."
               ),
               subCards: [
                 {
                   id: "walk_3_c1",
                   icon: t("icon_tune", "tune"),
-                  title: t("dir_walk_s3_c1_name", "Unified Search & Filters Bar"),
+                  title: t("dir_walk_s3_c1_name", "5 Top Tabs, Unified Filters & Universal DLC Manager"),
                   desc: t(
                     "dir_walk_s3_c1_desc",
-                    "Instant search bar, Filters popover for Game Version and Eligible-Only filtering, sort order, and bulk selection actions."
+                    "Switch across Overview, {Vault}, In {Blueprint}, Not Equipped, and Archives, filter by Required DLC, and manage packs via the schema-driven two-panel DLC Manager (launch_args_dlc_mask_template)."
                   ),
                 },
                 {
                   id: "walk_3_c2",
                   icon: t("icon_toggle_on", "toggle_on"),
-                  title: t("dir_walk_s3_c2_name", "Parent Suite Card & Equip Toggle"),
+                  title: t("dir_walk_s3_c2_name", "Two-Axis Badges, Twin Cohesion & Break-Up / Restore"),
                   desc: t(
                     "dir_walk_s3_c2_desc",
-                    "Toggles symlinks in milliseconds. Multi-part {mod} suites group into one Parent Card with an expandable Linked Modules drawer."
+                    "Displays [ {Nexus} | Edge | Local ] source + operational status badges, enforces bidirectional Twin Atomic Logic & Folder Yeet Cascades, and supports local Break-Up / Restore Grouping."
                   ),
                 },
                 {
                   id: "walk_3_c3",
                   icon: t("icon_menu_book", "menu_book"),
-                  title: t("dir_walk_s3_c3_name", "{Mod} Dossier Drawer"),
+                  title: t("dir_walk_s3_c3_name", "{Mod} Dossier & Two-Stage Download Intercept Queue"),
                   desc: t(
                     "dir_walk_s3_c3_desc",
-                    "Click any card to open its right-hand Dossier: edit custom local names/URLs/tags, bind a static .sanctuary.manifest.json / .sanctuary.catalog.json URL, or inspect module files."
+                    "Edit custom local names/URLs/tags in Dossier, auto-stream Verified-{Mason} Direct CDN releases (mirrors[]), and step unlinked pages through Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary."
                   ),
                 },
               ],
@@ -190,20 +190,20 @@ export function buildCitizenGuideSchema(
               icon: t("icon_radar", "radar"),
               overline: "STAGE 5 OF 10",
               badge: t("dir_walk_s5_short", "5. Radar & Lab"),
-              title: t("dir_walk_s5_title", "Conflict Radar 2.0 & Groundhog Sandbox"),
-              footerMeta: t("dir_walk_s5_sub", "5-Tier Severity Matrix, Priority Compiler & Isolated Sandbox"),
+              title: t("dir_walk_s5_title", "Deterministic Conflict Radar & Groundhog Sandbox"),
+              footerMeta: t("dir_walk_s5_sub", "Zero-Guesswork Radar, Priority Compiler & Ephemeral {Lab} Proofs"),
               desc: t(
                 "dir_walk_s5_desc",
-                "Resolve mod collisions across a 5-Tier Severity Matrix, set load order winners in one click via Priority Compiler, or isolate suspect {mods} inside Groundhog Sandbox."
+                "Resolve verified collisions without false-positive binary guesswork via Deterministic Conflict Radar, compile DAG load orders, and test suspect {mods} inside Groundhog Sandbox."
               ),
               subCards: [
                 {
                   id: "walk_5_c1",
                   icon: t("icon_emoji_events", "emoji_events"),
-                  title: t("dir_walk_s5_c1_name", "5-Tier Severity Radar & 1-Click Winner"),
+                  title: t("dir_walk_s5_c1_name", "Deterministic Conflict Radar & Card-Select Resolver"),
                   desc: t(
                     "dir_walk_s5_c1_desc",
-                    "Classifies collisions across Severity 1–5 and lets you click 'Set Winner' in one click to promote your chosen {mod} into an elevated Priority Tier."
+                    "Flags strictly Authoritative Exclusive Slots/manifests, Exact Physical/VFS Path Overwrites, and True SHA-256/Multi-Version Duplicates with frame-0 hydration and Card-Select + Confirm resolution."
                   ),
                 },
                 {
@@ -218,10 +218,10 @@ export function buildCitizenGuideSchema(
                 {
                   id: "walk_5_c3",
                   icon: t("icon_science", "science"),
-                  title: t("dir_walk_s5_c3_name", "Groundhog Sandbox & Save Airgap"),
+                  title: t("dir_walk_s5_c3_name", "Groundhog Sandbox & Zero-PII {Lab} Attestation"),
                   desc: t(
                     "dir_walk_s5_c3_desc",
-                    "Snapshots save_airgap_targets (saves & user profiles), boots with only the test {mod} (or 1v1 pair), harvests crash logs, and restores your saves."
+                    "Airgaps save_airgap_targets, signs opt-in proofs with an ephemeral per-process in-memory Ed25519 key (using redacted save_checkpoint_verified tokens without save/character names), harvests crash logs, and rewinds saves."
                   ),
                 },
               ],
@@ -282,10 +282,10 @@ export function buildCitizenGuideSchema(
                 {
                   id: "walk_7_c1",
                   icon: t("icon_handyman", "handyman"),
-                  title: t("dir_walk_s7_c1_name", "Open {Mason} Workshop ({Citizen} Tier)"),
+                  title: t("dir_walk_s7_c1_name", "{Mason} Workshop (3-Tab {Mods} & Reports Hubs)"),
                   desc: t(
                     "dir_walk_s7_c1_desc",
-                    "All {Citizens} can use Dev Sandbox, {Mason} IDE, 3-Tile {Mod} Studio, Theme Forge (6 Liquid Glass sliders), and Static Edge Release Packaging."
+                    "All {Citizens} inherit Open Workshop tools, while {Mason} Workshop organizes a 3-Tab {Mods} Hub (Overview | {Mods} | Registry with Pending-Only Sandbox/{Nexus}/Static Edge lanes + Metadata-Only Static Edge sync) and a 3-Tab Reports Hub (Overview | Bug Reports | Issues with 1-click Groundhog {Blueprint} repro cloning)."
                   ),
                 },
                 {
@@ -358,16 +358,16 @@ export function buildCitizenGuideSchema(
               footerMeta: t("dir_walk_s9_sub", "27 Engine Presets • 21 {Glossary} Tokens • Guided Icon Builder"),
               desc: t(
                 "dir_walk_s9_desc",
-                "Configure any game engine across Windows, macOS, and Linux / SteamOS with Schema Forge, and hot-swap all 7,300+ OS strings and icons with Code-Switch."
+                "Configure any game engine across Windows, macOS, and Linux / SteamOS (including launch_args_dlc_mask_template for the Universal DLC Manager) with Schema Forge, and hot-swap all 10,400+ OS strings and icons with Code-Switch."
               ),
               subCards: [
                 {
                   id: "walk_9_c1",
                   icon: t("icon_schema", "schema"),
-                  title: t("dir_walk_s9_c1_name", "27 Engine Presets & Schema Forge"),
+                  title: t("dir_walk_s9_c1_name", "27 Engine Presets, Universal DLC Manager & Schema Forge"),
                   desc: t(
                     "dir_walk_s9_c1_desc",
-                    "Load built-in engine architecture presets—complete with declarative install_routes, DAG load-order & container TOC analyzers, and database-driven public.taxonomy Categories—or author a custom Universal schema."
+                    "Load built-in engine architecture presets—complete with declarative install_routes, launch_args_dlc_mask_template DLC masking, DAG load-order & Creation Rules, and database-driven public.taxonomy Categories."
                   ),
                 },
                 {
@@ -376,7 +376,7 @@ export function buildCitizenGuideSchema(
                   title: t("dir_walk_s9_c2_name", "21 Dynamic {Glossary} Tokens & Parity Alert"),
                   desc: t(
                     "dir_walk_s9_c2_desc",
-                    "Editing {Mod}, {Vault}, or {Blueprint} updates 7,300+ strings with automatic Title/lower/UPPER casing, a/an grammar, and live cloud updates without rebuilding the app."
+                    "Editing {Mod}, {Vault}, or {Blueprint} updates 10,400+ strings with automatic Title/lower/UPPER casing, a/an grammar, and live cloud updates without rebuilding the app."
                   ),
                 },
                 {
@@ -408,16 +408,16 @@ export function buildCitizenGuideSchema(
                   title: t("dir_walk_s10_c1_name", "Supporter Pipeline ($5 = +30 Days Dev Builds)"),
                   desc: t(
                     "dir_walk_s10_c1_desc",
-                    "Every $5 contribution adds +30 days of automated Dev Build access (Windows .msi, macOS .dmg & Linux / SteamOS .AppImage/.deb) verified via Stripe Receipt / Order ID."
+                    "Every $5 contribution adds +30 days of automated Dev Build access (Windows .msi, macOS .dmg & Linux / SteamOS .AppImage/.deb) redeemed automatically via single-use burn-on-redeem Blind Donation Vouchers (bdv1_*) with UTC-day-bucketed privacy."
                   ),
                 },
                 {
                   id: "walk_10_c2",
                   icon: t("icon_gavel", "gavel"),
-                  title: t("dir_walk_s10_c2_name", "Readiness-Gated Partner Spoke Application"),
+                  title: t("dir_walk_s10_c2_name", "Readiness-Gated Partner Spoke Application (v16)"),
                   desc: t(
                     "dir_walk_s10_c2_desc",
-                    "Review the Sanctuary Partners Agreement and Compliance Protocol in an interactive overlay drawer, verify your schema.sql Spoke readiness, and retain 100% of community donations."
+                    "Review the Sanctuary Partners Agreement and Compliance Protocol in an interactive overlay drawer, verify your 64-table schema.sql v16 Spoke readiness (with Pairwise Per-Spoke Blinded UUIDv8 unlinkability), and retain 100% of community donations."
                   ),
                 },
                 {
@@ -639,7 +639,7 @@ export function buildCitizenGuideSchema(
               title: g("The Nexus & Integrated Side Browser"),
               footerMeta: g("METADATA REGISTRY • ZERO-TAX DISCOVERY"),
               desc: g(
-                "Discover verified {Mods}, {Blueprints}, Lexicons, Chameleons, and Workbench Templates—and download directly from creator pages using the built-in Side Browser."
+                "Discover verified {Mods}, {Blueprints}, Lexicons, Chameleons, Config Templates, and Creation Kits—streaming Verified-{Mason} Direct CDN releases (mirrors[]) automatically while stepping unlinked pages through the Two-Stage Download Intercept Queue."
               ),
               tip: g(
                 "You can toggle the Integrated Side Browser on or off anytime in System Preferences -> Network depending on whether you prefer in-app or external browsing."
@@ -656,9 +656,9 @@ export function buildCitizenGuideSchema(
                 {
                   id: "mod_5_c2",
                   icon: t("icon_download", "download"),
-                  title: g("Automatic Download Interception"),
+                  title: g("Verified Direct CDN & Two-Stage Download Intercept Queue"),
                   desc: g(
-                    "Clicking download on a creator's page inside the Integrated Side Browser automatically intercepts the archive and routes it straight into your {Vault}."
+                    "Verified-{Mason} releases (canUseAutomatedDirectDownload + SHA-256 + mirrors[]) auto-download cleanly while unverified/unlinked {Nexus} entries route to creator landing pages via Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary."
                   ),
                 },
                 {
@@ -927,7 +927,7 @@ export function buildCitizenGuideSchema(
               title: g("Universal Master Schema & Code-Switch"),
               footerMeta: g("27 ENGINE PRESETS • 21 {GLOSSARY} TOKENS • ICON OVERRIDES"),
               desc: g(
-                "Schema Forge & Lexicon Studio for engineering cross-platform game schemas (Windows, macOS & Linux / SteamOS) and hot-swapping all 7,300+ OS localization strings, dynamic glossary tokens, and Material icons."
+                "Schema Forge & Lexicon Studio for engineering cross-platform game schemas (Windows, macOS & Linux / SteamOS, including launch_args_dlc_mask_template DLC masking) and hot-swapping all 10,400+ OS localization strings, dynamic glossary tokens, and Material icons."
               ),
               tip: g(
                 "Click the book icon (Schema Codex / Lexicon Codex) in the studio header at any time for an interactive field-by-field reference."
@@ -954,7 +954,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_translate", "translate"),
                   title: g("21 Dynamic {Glossary} Tokens & Smart Grammar"),
                   desc: g(
-                    "Change {Mod}, {Vault}, or {Blueprint} once in Tab 1 to interpolate across 7,300+ strings with automatic casing and indefinite article ('a'/'an') grammar."
+                    "Change {Mod}, {Vault}, or {Blueprint} once in Tab 1 to interpolate across 10,400+ strings with automatic casing and indefinite article ('a'/'an') grammar."
                   ),
                 },
                 {
@@ -994,7 +994,7 @@ export function buildCitizenGuideSchema(
                   icon: t("icon_link_off", "link_off"),
                   title: g("Unilateral 'Cut the Cord' Severance"),
                   desc: g(
-                    "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 61-table Supabase database."
+                    "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v16 Supabase database."
                   ),
                 },
                 {

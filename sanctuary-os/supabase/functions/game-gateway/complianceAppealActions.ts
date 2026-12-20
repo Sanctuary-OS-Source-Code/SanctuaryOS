@@ -2,6 +2,7 @@
 import { UUID_REGEX } from './cryptoEnvelope.ts'
 import { hasSpokeStaffScope } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog } from './gatewayAuditLogger.ts'
+import { derivePairwiseSpokeDefaultUsername } from './pairwiseSpokeIdentity.ts'
 
 export function formatComplianceTierSummary(tier: number): string {
   switch (Number(tier)) {
@@ -509,11 +510,12 @@ export async function handleSubmitMasonComplianceAppeal(ctx: {
   game: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   hubUsername?: string
   isCallerBanned?: boolean
   supabaseAdmin?: any
 }) {
-  const { payload, game, gameDb, v_user_id, hubUsername, isCallerBanned, supabaseAdmin } = ctx
+  const { payload, game, gameDb, v_user_id, v_hub_user_id, hubUsername, isCallerBanned, supabaseAdmin } = ctx
   if (isCallerBanned) {
     throw new Error('Forbidden: Account is suspended')
   }
@@ -600,14 +602,14 @@ export async function handleSubmitMasonComplianceAppeal(ctx: {
   const ensuredAuthorId = await ensureSpokeProfileExists(
     gameDb,
     v_user_id,
-    hubUsername
+    derivePairwiseSpokeDefaultUsername(v_user_id)
   )
   if (!ensuredAuthorId) {
     throw new Error('Unable to verify creator profile on target Spoke.')
   }
 
   const primaryMasonName =
-    (ownedMasons || [])[0]?.name || modRow.master_author || hubUsername || 'Creator'
+    (ownedMasons || [])[0]?.name || modRow.master_author || 'Creator'
   const nowIso = new Date().toISOString()
 
   const appealMeta = {
@@ -714,10 +716,11 @@ export async function handleSubmitMasonComplianceAppeal(ctx: {
   }
 
   await writeDualAuditLog({
-    supabaseAdmin,
+    supabaseAdmin: tier >= 5 ? supabaseAdmin : undefined,
     gameDb,
     gameName: game?.name || game?.schema_id || 'Partner Spoke',
-    actorId: ensuredAuthorId,
+    hubActorId: v_hub_user_id || ensuredAuthorId,
+    spokeActorId: ensuredAuthorId,
     action: `Submitted Creator Compliance Appeal (Tier ${tier})`,
     hubTable: 'compliance_appeals',
     spokeTable: 'compliance_appeals',
@@ -780,6 +783,7 @@ export async function handleResolveSpokeComplianceAppeal(ctx: {
   game?: any
   gameDb: any
   v_user_id: string
+  v_hub_user_id?: string
   callerSpokeRole: string
   callerRoleScopes: string[] | null
   isFoundryTestNodeKeeper: boolean
@@ -790,6 +794,7 @@ export async function handleResolveSpokeComplianceAppeal(ctx: {
     game,
     gameDb,
     v_user_id,
+    v_hub_user_id,
     callerSpokeRole,
     callerRoleScopes,
     isFoundryTestNodeKeeper,
@@ -957,10 +962,11 @@ export async function handleResolveSpokeComplianceAppeal(ctx: {
   }
 
   await writeDualAuditLog({
-    supabaseAdmin,
+    supabaseAdmin: currentTier >= 5 || nextTier >= 5 ? supabaseAdmin : undefined,
     gameDb,
     gameName: game?.name || game?.schema_id || 'Partner Spoke',
-    actorId: safeActorId || v_user_id,
+    hubActorId: v_hub_user_id || safeActorId || v_user_id,
+    spokeActorId: safeActorId || v_user_id,
     action: `Resolved Compliance Appeal (${outcome} -> Tier ${nextTier})`,
     hubTable: 'compliance_appeals',
     spokeTable: 'compliance_appeals',

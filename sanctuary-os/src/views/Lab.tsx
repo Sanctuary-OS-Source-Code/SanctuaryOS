@@ -204,7 +204,25 @@ export default function Lab({
   const [conflictExtras, setConflictExtras] = useState<any[]>([]);
   const [missingDeps, setMissingDeps] = useState<any[]>([]);
   const [showTestPanel, setShowTestPanel] = useState(false);
-  const [activeTab, setActiveTab] = useState<string>("DASHBOARD");
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    try {
+      const pending = sessionStorage.getItem("sanctuary_pending_lab_tab");
+      if (pending) {
+        sessionStorage.removeItem("sanctuary_pending_lab_tab");
+        return pending;
+      }
+    } catch {}
+    return "DASHBOARD";
+  });
+
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const tab = (e as CustomEvent)?.detail?.tab;
+      if (tab) setActiveTab(String(tab));
+    };
+    window.addEventListener("sanctuary-navigate-lab", onNav);
+    return () => window.removeEventListener("sanctuary-navigate-lab", onNav);
+  }, []);
   const [, setLastTestResult] = useState<any>(null);
   const [selectedReport, setSelectedReport] = useState<any>(null);
   const [isEndingTest, setIsEndingTest] = useState(false);

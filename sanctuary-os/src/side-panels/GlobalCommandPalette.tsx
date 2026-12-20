@@ -13,7 +13,8 @@ import {
 import { useLexicon } from "../LexiconContext";
 import { useTheme } from "../ThemeContext";
 import { useStore } from "../store";
-import { getActiveGameClient } from "../supabase";
+import { hasActiveGameDatabase, supabase } from "../supabase";
+import { getCachedMasonProfile } from "../utils/hubCommandCache";
 import { isDesktop, isLinuxDesktop } from "../utils/envUtils";
 import { scrollToLandingSection } from "../utils/routingUtils";
 import {
@@ -112,8 +113,10 @@ function CommandPaletteDrawerBody({
   onOpenCitizenTickets,
 }: CommandPaletteDrawerBodyProps) {
   const { t, activeLang, setActiveLang, lexiconMeta } = useLexicon();
-  const { activeThemeId, setActiveThemeId, CORE_THEMES, customThemes, gameThemes } = useTheme();
+  const { activeThemeId, setActiveThemeId, CORE_THEMES, customThemes, devThemes, gameThemes } = useTheme();
 
+  const session = useStore((state) => state.session);
+  const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const view = useStore((state) => state.view);
   const setView = useStore((state) => state.setView);
   const modList = useStore((state) => state.modList);
@@ -143,39 +146,71 @@ function CommandPaletteDrawerBody({
 
   // Cloud / Local Masons & Workbench Config Files
   const [masonsRegistry, setMasonsRegistry] = useState<any[]>([]);
+  const [ownedMasonProfile, setOwnedMasonProfile] = useState<any>(null);
   const [workbenchPaths, setWorkbenchPaths] = useState<string[]>([]);
   const itemRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  // Load Masons & Workbench files when palette opens
+  // Load Masons, Owned Mason Verification & Workbench files when palette opens
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
 
-    const client = getActiveGameClient();
-    if (client) {
-      client
+    const userId = session?.user?.id;
+    const scopeKey = activeWorkspaceId || "global";
+    if (userId) {
+      const cached = getCachedMasonProfile(userId, scopeKey);
+      if (cached && !cached.isUnverifiedLocal) {
+        setOwnedMasonProfile(cached);
+      }
+    } else {
+      setOwnedMasonProfile(null);
+    }
+
+    if (hasActiveGameDatabase()) {
+      supabase
         .from("masons")
         .select("id, name, bio, is_verified, followers_count")
         .limit(200)
         .then(
           ({ data }) => {
-            if (Array.isArray(data)) {
+            if (!cancelled && Array.isArray(data)) {
               setMasonsRegistry(data);
             }
           },
           () => {}
         );
+
+      if (userId) {
+        supabase
+          .from("masons")
+          .select("id, name, is_verified")
+          .eq("profile_id", userId)
+          .maybeSingle()
+          .then(
+            ({ data, error }) => {
+              if (!cancelled && !error) {
+                setOwnedMasonProfile(data || null);
+              }
+            },
+            () => {}
+          );
+      }
     }
 
     if (isDesktop() && vaultPath && vaultPath !== "web") {
       invoke<string[]>("get_workbench_files", { vaultPath })
         .then((files) => {
-          if (Array.isArray(files)) {
+          if (!cancelled && Array.isArray(files)) {
             setWorkbenchPaths(files);
           }
         })
         .catch(() => {});
     }
-  }, [isOpen, vaultPath]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, vaultPath, session?.user?.id, activeWorkspaceId]);
 
   const activeBlueprintModsSet = useMemo(() => {
     const set = new Set<string>();
@@ -298,8 +333,12 @@ function CommandPaletteDrawerBody({
     CORE_THEMES,
     gameThemes,
     customThemes,
+    devThemes,
     activeThemeId,
     setActiveThemeId,
+    session,
+    activeWorkspaceId,
+    ownedMasonProfile,
     view,
     setView,
     modList,
@@ -1348,9 +1387,13 @@ export const GlobalCommandPalette = React.memo(function GlobalCommandPalette(
       const target = e.target as HTMLElement | null;
       if (!target || typeof target.closest !== "function") return;
 
-      // Fast-path: when vertical wheel occurs inside any standard scrollable container,
-      // let the browser's GPU compositor thread scroll it natively with zero DOM/style reads.
-      if (e.deltaY !== 0) {
+      // Zero-layout-read fast-path: whenever vertical wheel occurs inside the main OS scroll viewport
+      // or an open SidePanel drawer, let the browser's off-main-thread GPU compositor handle it 100% natively
+      // without touching scrollHeight / clientHeight / scrollTop / getComputedStyle or fighting smooth-scroll animations.
+      if (e.deltaY !== 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        if (target.closest("#sanctuary-main-scroll, .sa-side-panel-window")) {
+          return;
+        }
         const scrollHost = target.closest<HTMLElement>(
           ".custom-scrollbar, [data-sa-scrollable], textarea, pre, code"
         );

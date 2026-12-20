@@ -424,31 +424,6 @@ export default function CodeSnippetSidebar({
       }
       headerActions={
         <>
-          {hasVisualStudio && (
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={t("icon_auto_awesome", "auto_awesome")}
-                tooltip={t("lex_studio_visual", "Visual Studio")}
-                isActive={effectiveViewMode === "visual"}
-                onClick={() => setEditorViewMode("visual")}
-              />
-              {!isMobileViewport && (
-                <PanelHeaderButton
-                  icon={t("icon_vertical_split", "vertical_split")}
-                  tooltip={t("lex_studio_split", "Split View")}
-                  isActive={effectiveViewMode === "split"}
-                  onClick={() => setEditorViewMode("split")}
-                />
-              )}
-              <PanelHeaderButton
-                icon={t("icon_data_object", "data_object")}
-                tooltip={t("lex_studio_raw", "Raw JSON")}
-                isActive={effectiveViewMode === "raw"}
-                onClick={() => setEditorViewMode("raw")}
-              />
-            </PanelHeaderGroup>
-          )}
-
           <PanelHeaderGroup>
             <PanelHeaderButton
               icon={
@@ -460,6 +435,33 @@ export default function CodeSnippetSidebar({
               tooltip={copied ? t("copied", "Copied!") : t("copy_code", "Copy Code")}
               onClick={handleCopy}
             />
+          </PanelHeaderGroup>
+
+          <PanelHeaderGroup overflow>
+            {hasVisualStudio && (
+              <>
+                <PanelHeaderButton
+                  icon={t("icon_auto_awesome", "auto_awesome")}
+                  tooltip={t("lex_studio_visual", "Visual Studio")}
+                  isActive={effectiveViewMode === "visual"}
+                  onClick={() => setEditorViewMode("visual")}
+                />
+                {!isMobileViewport && (
+                  <PanelHeaderButton
+                    icon={t("icon_vertical_split", "vertical_split")}
+                    tooltip={t("lex_studio_split", "Split View")}
+                    isActive={effectiveViewMode === "split"}
+                    onClick={() => setEditorViewMode("split")}
+                  />
+                )}
+                <PanelHeaderButton
+                  icon={t("icon_data_object", "data_object")}
+                  tooltip={t("lex_studio_raw", "Raw JSON")}
+                  isActive={effectiveViewMode === "raw"}
+                  onClick={() => setEditorViewMode("raw")}
+                />
+              </>
+            )}
             <PanelHeaderButton
               icon={t("icon_download", "download")}
               tooltip={t("download_txt", "Download .txt")}

@@ -1586,11 +1586,60 @@ export function SignatureQueueSidePanel({
           }
           variant={queue.isCompletedLocally ? "success" : "accent"}
         >
-          <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 w-full">
-            <div className="flex flex-wrap items-center justify-between gap-2.5 w-full">
+          <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3 w-full">
+            <div
+              className={`grid gap-2.5 w-full ${
+                isBpMode ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"
+              }`}
+            >
+              <ActionButton
+                variant="accent"
+                className="w-full"
+                icon={
+                  isBpMode
+                    ? t("icon_rocket_launch", "rocket_launch")
+                    : t("icon_open_in_new", "open_in_new")
+                }
+                disabled={
+                  isProcessing ||
+                  (selectedItems.length === 0 &&
+                    (!Array.isArray(queue.payload.removedItems) ||
+                      queue.payload.removedItems.length === 0))
+                }
+                onClick={() => handleSignAndExecute(true)}
+                label={
+                  isBpMode
+                    ? missingSelected.length > 0
+                      ? t(
+                          "sig_queue_btn_deploy_and_download",
+                          "Deploy {Blueprint} & Open Missing Downloads"
+                        )
+                      : t("sig_queue_btn_deploy_blueprint", "Sign & Deploy {Blueprint}")
+                    : t("sig_queue_btn_continue_browser", "Continue to {Mason} Pages")
+                }
+              />
+
+              {isBpMode && (
+                <ActionButton
+                  variant="glass"
+                  className="w-full"
+                  icon={t("icon_save", "save")}
+                  disabled={
+                    isProcessing ||
+                    (selectedItems.length === 0 &&
+                      (!Array.isArray(queue.payload.removedItems) ||
+                        queue.payload.removedItems.length === 0))
+                  }
+                  onClick={() => handleSignAndExecute(false)}
+                  label={t("sig_queue_btn_save_blueprint_only", "Save {Blueprint} Only")}
+                />
+              )}
+            </div>
+
+            <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-2.5 w-full">
               <div
                 onClick={() => handleSetKeepInCloud(!keepInCloud)}
-                className="inline-flex items-center gap-2.5 cursor-pointer select-none group/shredopt"
+                className="inline-flex items-center gap-2 cursor-pointer select-none group/shredopt min-w-0"
               >
                 <button
                   type="button"
@@ -1600,8 +1649,9 @@ export function SignatureQueueSidePanel({
                     e.stopPropagation();
                     handleSetKeepInCloud(!keepInCloud);
                   }}
-                  className={`sa-glass-toggle shrink-0 scale-90 ${shredAfterDeploy ? "is-on" : ""
-                    }`}
+                  className={`sa-glass-toggle shrink-0 scale-90 ${
+                    shredAfterDeploy ? "is-on" : ""
+                  }`}
                   style={
                     { "--toggle-accent": "var(--danger)" } as React.CSSProperties
                   }
@@ -1612,56 +1662,16 @@ export function SignatureQueueSidePanel({
                   {shredAfterDeploy
                     ? t("sig_queue_shred_after_deploy", "Shred After Deploy")
                     : t(
-                      "sig_queue_keep_in_cloud_short",
-                      "Keep in Cloud for Other Systems"
-                    )}
+                        "sig_queue_keep_in_cloud_short",
+                        "Keep in Cloud for Other Systems"
+                      )}
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
                 <ActionButton
-                  variant="accent"
-                  icon={
-                    isBpMode
-                      ? t("icon_rocket_launch", "rocket_launch")
-                      : t("icon_open_in_new", "open_in_new")
-                  }
-                  disabled={
-                    isProcessing ||
-                    (selectedItems.length === 0 &&
-                      (!Array.isArray(queue.payload.removedItems) ||
-                        queue.payload.removedItems.length === 0))
-                  }
-                  onClick={() => handleSignAndExecute(true)}
-                  label={
-                    isBpMode
-                      ? missingSelected.length > 0
-                        ? t(
-                          "sig_queue_btn_deploy_and_download",
-                          "Deploy {Blueprint} & Open Missing Downloads"
-                        )
-                        : t("sig_queue_btn_deploy_blueprint", "Sign & Deploy {Blueprint}")
-                      : t("sig_queue_btn_continue_browser", "Continue to Creator Pages")
-                  }
-                />
-
-                {isBpMode && (
-                  <ActionButton
-                    variant="glass"
-                    icon={t("icon_save", "save")}
-                    disabled={
-                      isProcessing ||
-                      (selectedItems.length === 0 &&
-                        (!Array.isArray(queue.payload.removedItems) ||
-                          queue.payload.removedItems.length === 0))
-                    }
-                    onClick={() => handleSignAndExecute(false)}
-                    label={t("sig_queue_btn_save_blueprint_only", "Save {Blueprint} Only")}
-                  />
-                )}
-
-                <ActionButton
-                  variant={queue.isCompletedLocally ? "accent" : "glass"}
+                  variant="glass"
+                  className="!px-3.5 !py-2"
                   icon={
                     queue.isCompletedLocally
                       ? t("icon_undo", "undo")
@@ -1672,18 +1682,19 @@ export function SignatureQueueSidePanel({
                   label={
                     queue.isCompletedLocally
                       ? t(
-                        "sig_queue_btn_mark_pending_local",
-                        "Mark Pending on This System"
-                      )
+                          "sig_queue_btn_mark_pending_local",
+                          "Mark Pending on This System"
+                        )
                       : t(
-                        "sig_queue_btn_mark_complete_local",
-                        "Mark Complete on This System"
-                      )
+                          "sig_queue_btn_mark_complete_local",
+                          "Mark Complete on This System"
+                        )
                   }
                 />
 
                 <ActionButton
                   variant="danger"
+                  className="!px-3.5 !py-2"
                   icon={t("icon_delete_forever", "delete_forever")}
                   disabled={isProcessing}
                   onClick={handleRejectAndShred}

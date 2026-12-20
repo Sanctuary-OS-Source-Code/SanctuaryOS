@@ -6,6 +6,7 @@ import {
   createSpokeClient,
 } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
+import { derivePairwiseSpokeUserId } from './pairwiseSpokeIdentity.ts'
 
 const SHA256_REGEX = /^[0-9a-f]{64}$/i
 const URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i
@@ -680,6 +681,7 @@ export async function runStatutoryAndRetentionWatchdog(
           // Decrement DMCA strike & restore Verified Mason flag if dropping below 3 strikes
           if (notice.affected_user_id && UUID_REGEX.test(String(notice.affected_user_id))) {
             const uid = String(notice.affected_user_id)
+            const spokeUid = await derivePairwiseSpokeUserId(String(notice.target_spoke_id), uid)
             const { data: hp } = await supabaseAdmin
               .from('profiles')
               .select('dmca_strike_count')
@@ -703,12 +705,12 @@ export async function runStatutoryAndRetentionWatchdog(
                 dmca_strike_count: nextStrikes,
                 cloud_publishing_revoked: stillRevoked,
               })
-              .eq('id', uid)
+              .eq('id', spokeUid)
             if (!stillRevoked && notice.metadata?.linked_mason?.was_verified_before_revocation) {
               await spokeDb
                 .from('masons')
                 .update({ is_verified: true })
-                .eq('profile_id', uid)
+                .eq('profile_id', spokeUid)
             }
           }
         }

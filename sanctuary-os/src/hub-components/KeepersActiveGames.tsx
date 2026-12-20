@@ -277,7 +277,7 @@ export default function KeepersActiveGames({
             }
           }
         }
-      } catch {}
+      } catch { }
     }
     try {
       const openSpokeId = sessionStorage.getItem("sanctuary_open_keeper_spoke_id");
@@ -312,7 +312,7 @@ export default function KeepersActiveGames({
           }
         }
       }
-    } catch {}
+    } catch { }
     setLoading(false);
   };
 
@@ -350,7 +350,7 @@ export default function KeepersActiveGames({
           );
         return;
       }
-    } catch {}
+    } catch { }
 
     // Fallback: extract URL, Anon/Publishable keys, and Spoke Gateway Tokens from raw text
     const urlMatch = trimmed.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
@@ -785,7 +785,7 @@ export default function KeepersActiveGames({
       if (fileId.toLowerCase() === "default") {
         try {
           localStorage.setItem(DEFAULT_SCHEMA_CACHE_KEY, JSON.stringify(parsed));
-        } catch {}
+        } catch { }
         if (import.meta.env.DEV) {
           await postDevCoreAssetSync({
             kind: "default_schema",
@@ -833,7 +833,7 @@ export default function KeepersActiveGames({
       const total = deepCountKeys(referenceData);
       const stats = deepCompare(referenceData, parsed, false);
       validationStats = { total, ...stats };
-    } catch {}
+    } catch { }
   }
 
   const addMissingStrings = () => {
@@ -1017,35 +1017,35 @@ export default function KeepersActiveGames({
 
     const statusMeta = awaitingConnect
       ? {
-          icon: t("icon_link", "link"),
-          color: "text-[var(--accent)]",
-          label: t("spoke_status_awaiting_connect", "Awaiting Connect"),
-        }
+        icon: t("icon_link", "link"),
+        color: "text-[var(--accent)]",
+        label: t("spoke_status_awaiting_connect", "Awaiting Connect"),
+      }
       : !isActive || effectiveStage === "hidden"
         ? {
-            icon: t("icon_pause_circle", "pause_circle"),
-            color: "text-[var(--warning)]",
-            label: isPartnerSpoke
-              ? t("launch_stage_hidden_short", "Hidden / Unlisted")
-              : t("filter_inactive", "Inactive"),
-          }
+          icon: t("icon_pause_circle", "pause_circle"),
+          color: "text-[var(--warning)]",
+          label: isPartnerSpoke
+            ? t("launch_stage_hidden_short", "Hidden / Unlisted")
+            : t("filter_inactive", "Inactive"),
+        }
         : isKeepersOnly || effectiveStage === "keepers_only"
           ? {
-              icon: t("icon_visibility_off", "visibility_off"),
-              color: "text-[var(--warning)]",
-              label: t("lex_studio_keepers_only_short", "Keepers Only"),
-            }
+            icon: t("icon_visibility_off", "visibility_off"),
+            color: "text-[var(--warning)]",
+            label: t("lex_studio_keepers_only_short", "Keepers Only"),
+          }
           : effectiveStage === "staff_testing"
             ? {
-                icon: t("icon_science", "science"),
-                color: "text-[var(--warning)]",
-                label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
-              }
+              icon: t("icon_science", "science"),
+              color: "text-[var(--warning)]",
+              label: t("launch_stage_staff_testing_short", "Pre-Launch Testing"),
+            }
             : {
-                icon: t("icon_check_circle", "check_circle"),
-                color: "text-[var(--success)]",
-                label: t("filter_active", "Active"),
-              };
+              icon: t("icon_check_circle", "check_circle"),
+              color: "text-[var(--success)]",
+              label: t("filter_active", "Active"),
+            };
 
     const openEditGame = () => {
       setHandshakeStatus(null);
@@ -1158,13 +1158,12 @@ export default function KeepersActiveGames({
           <div className="flex justify-between items-center w-full">
             <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 flex items-center gap-1.5 truncate pr-2">
               <span
-                className={`material-symbols-outlined !text-[13px] ${
-                  game.has_credential
+                className={`material-symbols-outlined !text-[13px] ${game.has_credential
                     ? "text-[var(--success)]"
                     : awaitingConnect
                       ? "text-[var(--accent)]"
                       : "opacity-70"
-                }`}
+                  }`}
               >
                 {game.has_credential
                   ? t("icon_encrypted", "encrypted")
@@ -1208,45 +1207,45 @@ export default function KeepersActiveGames({
     const isRejected = statusUpper === "REJECTED";
     const dbVerified = Boolean(
       meta.validation_report?.is_ready ||
-        meta.onboarding_checklist?.db_and_rls_validated
+      meta.onboarding_checklist?.db_and_rls_validated
     );
     const hasPublicCoords = Boolean(meta.supabase_url && meta.supabase_anon_key);
 
     const badgeMeta = isLive
       ? {
-          icon: t("icon_public", "public"),
-          color: "text-[var(--success)]",
-          label: t("launch_stage_live_short", "Live Public Spoke"),
-        }
+        icon: t("icon_public", "public"),
+        color: "text-[var(--success)]",
+        label: t("launch_stage_live_short", "Live Public Spoke"),
+      }
       : isGoLiveReady
         ? {
-            icon: t("icon_rocket_launch", "rocket_launch"),
-            color: "text-[var(--warning)]",
-            label: t("spoke_onboard_chip_golive_ready", "Ready for Go-Live"),
-          }
+          icon: t("icon_rocket_launch", "rocket_launch"),
+          color: "text-[var(--warning)]",
+          label: t("spoke_onboard_chip_golive_ready", "Ready for Go-Live"),
+        }
         : isConnected
           ? {
-              icon: t("icon_verified", "verified"),
-              color: "text-[var(--success)]",
-              label: t("spoke_app_status_connected", "Connected"),
-            }
+            icon: t("icon_verified", "verified"),
+            color: "text-[var(--success)]",
+            label: t("spoke_app_status_connected", "Connected"),
+          }
           : isApprovedWaiting
             ? {
-                icon: t("icon_link", "link"),
-                color: "text-[var(--warning)]",
-                label: t("spoke_app_status_awaiting_connect", "Approved • Direct Connect"),
-              }
+              icon: t("icon_link", "link"),
+              color: "text-[var(--warning)]",
+              label: t("spoke_app_status_awaiting_connect", "Approved • Direct Connect"),
+            }
             : isRejected
               ? {
-                  icon: t("icon_cancel", "cancel"),
-                  color: "text-[var(--danger)]",
-                  label: statusUpper,
-                }
+                icon: t("icon_cancel", "cancel"),
+                color: "text-[var(--danger)]",
+                label: statusUpper,
+              }
               : {
-                  icon: t("icon_schedule", "schedule"),
-                  color: "text-[var(--accent)]",
-                  label: `${t("spoke_onboard_stage_short", "Stage")} ${model.currentStageNumber}/5`,
-                };
+                icon: t("icon_schedule", "schedule"),
+                color: "text-[var(--accent)]",
+                label: `${t("spoke_onboard_stage_short", "Stage")} ${model.currentStageNumber}/5`,
+              };
 
     return (
       <UniversalCard
@@ -1262,28 +1261,28 @@ export default function KeepersActiveGames({
             },
             ...(hasPublicCoords
               ? [
-                  {
-                    label: t(
-                      "spoke_preview_connect_user_btn",
-                      "Connect as {Citizen} (User Mode)"
-                    ),
-                    icon: t("icon_person_check", "person_check"),
-                    onClick: () => {
-                      void mountApplyingSpokeExternalUserPreview({
-                        ticketId: String(app.id),
-                        gameTitle:
-                          meta.approved_game_name ||
-                          meta.game_title ||
-                          String(app.title || "").replace(/^\[Partner Spoke\]\s*/i, ""),
-                        schemaId:
-                          meta.approved_schema_id || meta.proposed_schema_id || "SPOKE",
-                        supabaseUrl: String(meta.supabase_url),
-                        supabaseAnonKey: String(meta.supabase_anon_key),
-                        uplinkBundle: meta.uplink_bundle || undefined,
-                      });
-                    },
+                {
+                  label: t(
+                    "spoke_preview_connect_user_btn",
+                    "Connect as {Citizen}"
+                  ),
+                  icon: t("icon_person_check", "person_check"),
+                  onClick: () => {
+                    void mountApplyingSpokeExternalUserPreview({
+                      ticketId: String(app.id),
+                      gameTitle:
+                        meta.approved_game_name ||
+                        meta.game_title ||
+                        String(app.title || "").replace(/^\[Partner Spoke\]\s*/i, ""),
+                      schemaId:
+                        meta.approved_schema_id || meta.proposed_schema_id || "SPOKE",
+                      supabaseUrl: String(meta.supabase_url),
+                      supabaseAnonKey: String(meta.supabase_anon_key),
+                      uplinkBundle: meta.uplink_bundle || undefined,
+                    });
                   },
-                ]
+                },
+              ]
               : []),
             {
               divider: true,
@@ -1403,17 +1402,15 @@ export default function KeepersActiveGames({
         subtitle={
           updatedDateStr
             ? `${t("wf_recent_last_updated", "Last Updated")}: ${updatedDateStr}`
-            : `${t("author", "Author")}: ${
-                file.author || t("core_os_badge", "Core OS")
-              }`
+            : `${t("author", "Author")}: ${file.author || t("core_os_badge", "Core OS")
+            }`
         }
         imageOverlay={
           <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
             <div className={VAULT_CHIP_CLASS}>
               <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  hasUnsaved ? "text-[var(--warning)]" : "text-[var(--accent)]"
-                }`}
+                className={`material-symbols-outlined !text-[12px] ${hasUnsaved ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                  }`}
               >
                 {hasUnsaved
                   ? t("icon_warning", "warning")
@@ -1687,9 +1684,8 @@ export default function KeepersActiveGames({
               iconColorClass: "text-[var(--success)]",
               isAlert: pendingPartnerApps.length > 0,
               title: t("keepers_tab_partner_apps", "Partner Applications"),
-              subtitle: `${pendingPartnerApps.length} ${t("pending", "Pending")} • ${
-                partnerApps.length
-              } ${t("all", "All")}`,
+              subtitle: `${pendingPartnerApps.length} ${t("pending", "Pending")} • ${partnerApps.length
+                } ${t("all", "All")}`,
               onClick: () => setActiveTab("applications"),
             },
             {
@@ -1697,14 +1693,13 @@ export default function KeepersActiveGames({
               icon: t("icon_data_object", "data_object"),
               iconColorClass: "text-[var(--accent)]",
               title: t("keepers_sec_default_schemas", "Default Master Schemas"),
-              subtitle: `${schemaFiles.length} ${t("tab_schemas", "Master Schemas")}${
-                dirtyOrInvalidSchemas.length > 0
+              subtitle: `${schemaFiles.length} ${t("tab_schemas", "Master Schemas")}${dirtyOrInvalidSchemas.length > 0
                   ? ` • ${dirtyOrInvalidSchemas.length} ${t(
-                      "unsaved_changes",
-                      "Unsaved"
-                    )}`
+                    "unsaved_changes",
+                    "Unsaved"
+                  )}`
                   : ""
-              }`,
+                }`,
               onClick: () => setActiveTab("schemas"),
             },
             {

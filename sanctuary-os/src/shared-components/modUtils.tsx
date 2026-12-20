@@ -506,30 +506,565 @@ export function sanitizeVaultModList(
 
   return result;
 }
-export const DLC_MAP: Record<string, string> = {};
-export const loadDLCMap = async () => {
+export interface CustomDlcCatalogItem {
+  id: string;
+  name: string;
+  type?: string;
+}
+
+export interface KnownDlcCatalogEntry {
+  id: string;
+  name: string;
+  type?: string;
+  isCustom?: boolean;
+}
+
+export interface UserDlcOverrides {
+  forceOwned: string[];
+  forceUnowned: string[];
+  customCatalog: CustomDlcCatalogItem[];
+}
+
+function resolveEffectiveDlcWorkspaceId(wsId?: string | null): string {
+  const explicit = String(wsId || "").trim();
+  if (explicit) return explicit;
+  const fromStore = String(useStore.getState().activeWorkspaceId || "").trim();
+  if (fromStore) return fromStore;
+  if (typeof localStorage !== "undefined") {
+    try {
+      const stored = String(
+        localStorage.getItem("sanctuary_last_active_workspace") ||
+          localStorage.getItem("sanctuary_active_workspace") ||
+          "",
+      ).trim();
+      if (stored) return stored;
+    } catch {}
+  }
+  return "default";
+}
+
+function normalizeDlcIdList(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const clean = String(item || "").trim().toUpperCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function normalizeDlcCompactKey(raw: string): string {
+  return String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s_.-]+/g, "");
+}
+
+interface CachedDlcCatalogBundle {
+  rawRegistry: string | null;
+  rawOverrides: string | null;
+  schemaCatalog: any;
+  dlcMapVersion: number;
+  catalog: KnownDlcCatalogEntry[];
+  exactMap: Map<string, string>;
+  compactMap: Map<string, string>;
+}
+
+const EMPTY_USER_DLC_OVERRIDES: UserDlcOverrides = {
+  forceOwned: [],
+  forceUnowned: [],
+  customCatalog: [],
+};
+
+let _dlcMapVersion = 0;
+const _userDlcOverridesCache = new Map<
+  string,
+  { raw: string | null; value: UserDlcOverrides }
+>();
+const _knownDlcCatalogCache = new Map<string, CachedDlcCatalogBundle>();
+
+function invalidateDlcCatalogCaches() {
+  _dlcMapVersion++;
+  _knownDlcCatalogCache.clear();
+  _userDlcOverridesCache.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("sanctuary-dlc-catalog-updated", invalidateDlcCatalogCaches);
+  window.addEventListener("sanctuary-dlc-overrides-updated", invalidateDlcCatalogCaches);
+}
+
+function parseDlcRegistryRowsRaw(raw: string | null): CustomDlcCatalogItem[] {
+  if (!raw) return [];
   try {
-    if (!navigator.onLine) return;
-    const { data } = await supabase.from("dlc_registry").select("id, name");
-    if (data && data.length > 0) {
-      for (const key of Object.keys(DLC_MAP)) {
-        delete DLC_MAP[key];
-      }
-      data.forEach((d: any) => {
-        DLC_MAP[d.id.toUpperCase()] = d.name;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: CustomDlcCatalogItem[] = [];
+    const seen = new Set<string>();
+    for (const row of parsed) {
+      const id = String(row?.id || "").trim().toUpperCase();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = String(row?.name || id).trim() || id;
+      const type = row?.type ? String(row.type).trim() : undefined;
+      out.push(type ? { id, name, type } : { id, name });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function readCachedDlcRegistryRows(wsId?: string | null): CustomDlcCatalogItem[] {
+  if (typeof localStorage === "undefined") return [];
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  try {
+    const raw = localStorage.getItem(`sanctuary_${targetWs}_dlc_registry_cache`);
+    return parseDlcRegistryRowsRaw(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function getUserDlcOverrides(wsId?: string): UserDlcOverrides {
+  if (typeof localStorage === "undefined") {
+    return { forceOwned: [], forceUnowned: [], customCatalog: [] };
+  }
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  try {
+    const raw = localStorage.getItem(`sanctuary_${targetWs}_dlc_user_overrides`);
+    const hit = _userDlcOverridesCache.get(targetWs);
+    if (hit && hit.raw === raw) {
+      return hit.value;
+    }
+    if (!raw) {
+      _userDlcOverridesCache.set(targetWs, {
+        raw: null,
+        value: EMPTY_USER_DLC_OVERRIDES,
       });
+      return EMPTY_USER_DLC_OVERRIDES;
+    }
+    const parsed = JSON.parse(raw);
+    const forceOwned = normalizeDlcIdList(parsed?.forceOwned);
+    const forceOwnedSet = new Set(forceOwned);
+    const forceUnowned = normalizeDlcIdList(parsed?.forceUnowned).filter(
+      (id) => !forceOwnedSet.has(id),
+    );
+    const customCatalog: CustomDlcCatalogItem[] = [];
+    const seenCustom = new Set<string>();
+    if (Array.isArray(parsed?.customCatalog)) {
+      for (const item of parsed.customCatalog) {
+        const id = String(item?.id || "").trim().toUpperCase();
+        if (!id || seenCustom.has(id)) continue;
+        seenCustom.add(id);
+        const name = String(item?.name || id).trim() || id;
+        const type = item?.type ? String(item.type).trim() : undefined;
+        customCatalog.push(type ? { id, name, type } : { id, name });
+      }
+    }
+    const value: UserDlcOverrides = { forceOwned, forceUnowned, customCatalog };
+    _userDlcOverridesCache.set(targetWs, { raw, value });
+    return value;
+  } catch {
+    return { forceOwned: [], forceUnowned: [], customCatalog: [] };
+  }
+}
+
+export function saveUserDlcOverrides(
+  overrides: Partial<UserDlcOverrides>,
+  wsId?: string,
+): UserDlcOverrides {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  const existing = getUserDlcOverrides(targetWs);
+  const forceOwned = normalizeDlcIdList(overrides.forceOwned ?? existing.forceOwned);
+  const forceOwnedSet = new Set(forceOwned);
+  const forceUnowned = normalizeDlcIdList(
+    overrides.forceUnowned ?? existing.forceUnowned,
+  ).filter((id) => !forceOwnedSet.has(id));
+
+  const rawCustom = overrides.customCatalog ?? existing.customCatalog;
+  const customCatalog: CustomDlcCatalogItem[] = [];
+  const seenCustom = new Set<string>();
+  if (Array.isArray(rawCustom)) {
+    for (const item of rawCustom) {
+      const id = String(item?.id || "").trim().toUpperCase();
+      if (!id || seenCustom.has(id)) continue;
+      seenCustom.add(id);
+      const name = String(item?.name || id).trim() || id;
+      const type = item?.type ? String(item.type).trim() : undefined;
+      customCatalog.push(type ? { id, name, type } : { id, name });
+      DLC_MAP[id] = name;
+    }
+  }
+
+  const next: UserDlcOverrides = { forceOwned, forceUnowned, customCatalog };
+  if (typeof localStorage !== "undefined") {
+    try {
+      const serialized = JSON.stringify(next);
+      localStorage.setItem(
+        `sanctuary_${targetWs}_dlc_user_overrides`,
+        serialized,
+      );
+      _dlcMapVersion++;
+      _knownDlcCatalogCache.delete(targetWs);
+      _userDlcOverridesCache.set(targetWs, { raw: serialized, value: next });
+    } catch {}
+  } else {
+    invalidateDlcCatalogCaches();
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("sanctuary-dlc-overrides-updated", {
+        detail: { wsId: targetWs, overrides: next },
+      }),
+    );
+  }
+  return next;
+}
+
+export function recordDetectedPhysicalDlc(
+  detectedIds: string[],
+  wsId?: string,
+): string[] {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  const clean = normalizeDlcIdList(detectedIds).sort();
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(
+        `sanctuary_${targetWs}_detected_physical_dlc`,
+        JSON.stringify(clean),
+      );
+    } catch {}
+  }
+  return clean;
+}
+
+export function getDetectedPhysicalDlc(wsId?: string): string[] {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(
+        `sanctuary_${targetWs}_detected_physical_dlc`,
+      );
+      if (raw) {
+        return normalizeDlcIdList(JSON.parse(raw));
+      }
+    } catch {}
+  }
+  const overrides = getUserDlcOverrides(targetWs);
+  const forceOwnedSet = new Set(overrides.forceOwned);
+  return normalizeDlcIdList(useStore.getState().ownedDLC).filter(
+    (id) => !forceOwnedSet.has(id),
+  );
+}
+
+export function applyUserDlcOverrides(
+  detectedIds: string[],
+  wsId?: string,
+): string[] {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  const overrides = getUserDlcOverrides(targetWs);
+  const merged = new Set<string>(normalizeDlcIdList(detectedIds));
+  for (const unownedId of overrides.forceUnowned) {
+    merged.delete(unownedId);
+  }
+  for (const ownedId of overrides.forceOwned) {
+    merged.add(ownedId);
+  }
+  return Array.from(merged).sort();
+}
+
+export const DLC_MAP: Record<string, string> = {};
+
+function syncInMemoryDlcMap(
+  registryRows: CustomDlcCatalogItem[],
+  wsId?: string,
+) {
+  for (const key of Object.keys(DLC_MAP)) {
+    delete DLC_MAP[key];
+  }
+  for (const row of registryRows) {
+    if (row.id) {
+      DLC_MAP[row.id.toUpperCase()] = row.name || row.id;
+    }
+  }
+  const overrides = getUserDlcOverrides(wsId);
+  for (const custom of overrides.customCatalog) {
+    if (custom.id && !DLC_MAP[custom.id.toUpperCase()]) {
+      DLC_MAP[custom.id.toUpperCase()] = custom.name || custom.id;
+    }
+  }
+  _dlcMapVersion++;
+  _knownDlcCatalogCache.clear();
+}
+
+function getKnownDlcCatalogBundle(wsId?: string): CachedDlcCatalogBundle {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  let rawRegistry: string | null = null;
+  let rawOverrides: string | null = null;
+  if (typeof localStorage !== "undefined") {
+    try {
+      rawRegistry = localStorage.getItem(`sanctuary_${targetWs}_dlc_registry_cache`);
+      rawOverrides = localStorage.getItem(`sanctuary_${targetWs}_dlc_user_overrides`);
+    } catch {}
+  }
+  const schemaCatalog = useStore.getState().activeGameSchema?.dlc_catalog;
+
+  const cached = _knownDlcCatalogCache.get(targetWs);
+  if (
+    cached &&
+    cached.rawRegistry === rawRegistry &&
+    cached.rawOverrides === rawOverrides &&
+    cached.schemaCatalog === schemaCatalog &&
+    cached.dlcMapVersion === _dlcMapVersion
+  ) {
+    return cached;
+  }
+
+  const byId = new Map<string, KnownDlcCatalogEntry>();
+
+  const cachedRows = parseDlcRegistryRowsRaw(rawRegistry);
+  for (const row of cachedRows) {
+    byId.set(row.id, {
+      id: row.id,
+      name: row.name,
+      ...(row.type ? { type: row.type } : {}),
+      isCustom: false,
+    });
+  }
+
+  for (const [rawId, rawName] of Object.entries(DLC_MAP)) {
+    const id = String(rawId || "").trim().toUpperCase();
+    if (!id) continue;
+    if (!byId.has(id)) {
+      byId.set(id, {
+        id,
+        name: String(rawName || id).trim() || id,
+        isCustom: false,
+      });
+    }
+  }
+
+  if (schemaCatalog && typeof schemaCatalog === "object") {
+    if (Array.isArray(schemaCatalog)) {
+      for (const item of schemaCatalog) {
+        const id = String(item?.id || item?.code || "").trim().toUpperCase();
+        if (!id || byId.has(id)) continue;
+        byId.set(id, {
+          id,
+          name: String(item?.name || item?.label || id).trim() || id,
+          ...(item?.type ? { type: String(item.type).trim() } : {}),
+          isCustom: false,
+        });
+      }
+    } else {
+      for (const [rawKey, rawVal] of Object.entries(schemaCatalog)) {
+        const id = String(rawKey || "").trim().toUpperCase();
+        if (!id || byId.has(id)) continue;
+        const name =
+          typeof rawVal === "string"
+            ? rawVal.trim() || id
+            : String((rawVal as any)?.name || (rawVal as any)?.label || id).trim() || id;
+        byId.set(id, { id, name, isCustom: false });
+      }
+    }
+  }
+
+  const overrides = getUserDlcOverrides(targetWs);
+  for (const custom of overrides.customCatalog) {
+    const existing = byId.get(custom.id);
+    byId.set(custom.id, {
+      id: custom.id,
+      name: custom.name || existing?.name || custom.id,
+      ...(custom.type || existing?.type ? { type: custom.type || existing?.type } : {}),
+      isCustom: !existing || existing.isCustom === true,
+    });
+  }
+
+  const catalog = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const exactMap = new Map<string, string>();
+  const compactMap = new Map<string, string>();
+  for (const entry of catalog) {
+    exactMap.set(entry.id, entry.name);
+    exactMap.set(entry.id.toLowerCase(), entry.name);
+    const compact = normalizeDlcCompactKey(entry.id);
+    if (compact && !compactMap.has(compact)) {
+      compactMap.set(compact, entry.name);
+    }
+  }
+
+  const bundle: CachedDlcCatalogBundle = {
+    rawRegistry,
+    rawOverrides,
+    schemaCatalog,
+    dlcMapVersion: _dlcMapVersion,
+    catalog,
+    exactMap,
+    compactMap,
+  };
+  _knownDlcCatalogCache.set(targetWs, bundle);
+  return bundle;
+}
+
+export function getKnownDlcCatalog(wsId?: string): KnownDlcCatalogEntry[] {
+  return getKnownDlcCatalogBundle(wsId).catalog;
+}
+
+export const loadDLCMap = async (wsId?: string) => {
+  const targetWs = resolveEffectiveDlcWorkspaceId(wsId);
+  const cachedRows = readCachedDlcRegistryRows(targetWs);
+  if (cachedRows.length > 0 || Object.keys(DLC_MAP).length === 0) {
+    syncInMemoryDlcMap(cachedRows, targetWs);
+  }
+  try {
+    if (
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof localStorage !== "undefined" &&
+        localStorage.getItem("sanctuary_local_only") === "true")
+    ) {
+      return;
+    }
+    let { data, error } = await supabase
+      .from("dlc_registry")
+      .select("id, name, type")
+      .order("id", { ascending: true });
+    if (error && !data) {
+      const fallbackRes = await supabase
+        .from("dlc_registry")
+        .select("id, name")
+        .order("id", { ascending: true });
+      data = fallbackRes.data as any;
+    }
+    if (Array.isArray(data) && data.length > 0) {
+      const normalizedRows: CustomDlcCatalogItem[] = [];
+      const seen = new Set<string>();
+      for (const d of data) {
+        const id = String(d?.id || "").trim().toUpperCase();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name = String(d?.name || id).trim() || id;
+        const type = d?.type ? String(d.type).trim() : undefined;
+        normalizedRows.push(type ? { id, name, type } : { id, name });
+      }
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.setItem(
+            `sanctuary_${targetWs}_dlc_registry_cache`,
+            JSON.stringify(normalizedRows),
+          );
+        } catch {}
+      }
+      syncInMemoryDlcMap(normalizedRows, targetWs);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("sanctuary-dlc-catalog-updated", {
+            detail: { wsId: targetWs },
+          }),
+        );
+      }
     }
   } catch (e) {
     console.error("Failed to load DLC map from DB", e);
   }
 };
-export const getLoadedDlcIds = (): string[] => Object.keys(DLC_MAP);
-export const mapDlcCode = (code: string) => {
+
+export const getLoadedDlcIds = (wsId?: string): string[] =>
+  getKnownDlcCatalog(wsId).map((d) => d.id);
+
+export const mapDlcCode = (code: string, wsId?: string): string => {
   if (!code) return "";
-  let baseCode = code.split(" ")[0].toUpperCase();
-  baseCode = baseCode.replace(/^([A-Z]+)(\d)$/, "$10$2");
-  return DLC_MAP[baseCode] || DLC_MAP[code.toUpperCase()] || code;
+  const rawTrimmed = String(code).trim();
+  if (!rawTrimmed) return "";
+  const fullUpper = rawTrimmed.toUpperCase();
+
+  if (DLC_MAP[fullUpper]) return DLC_MAP[fullUpper];
+
+  const hasSpace = fullUpper.includes(" ");
+  const firstToken = hasSpace ? (fullUpper.split(/\s+/)[0] || "") : fullUpper;
+  if (firstToken) {
+    if (DLC_MAP[firstToken]) return DLC_MAP[firstToken];
+    if (!hasSpace) {
+      const padded = firstToken.replace(/^([A-Z]+)(\d)$/, "$10$2");
+      if (padded !== firstToken && DLC_MAP[padded]) return DLC_MAP[padded];
+    }
+  }
+
+  const { exactMap, compactMap } = getKnownDlcCatalogBundle(wsId);
+  if (exactMap.has(fullUpper)) return exactMap.get(fullUpper)!;
+
+  if (firstToken) {
+    if (exactMap.has(firstToken)) return exactMap.get(firstToken)!;
+    if (!hasSpace) {
+      const padded = firstToken.replace(/^([A-Z]+)(\d)$/, "$10$2");
+      if (padded !== firstToken && exactMap.has(padded)) {
+        return exactMap.get(padded)!;
+      }
+    }
+  }
+
+  const compactInput = normalizeDlcCompactKey(fullUpper);
+  if (compactInput && compactMap.has(compactInput)) {
+    return compactMap.get(compactInput)!;
+  }
+
+  return rawTrimmed;
 };
+
+export function extractMaskedDlcFromLaunchArgs(
+  launchArgs?: string | null,
+  template?: string | null,
+): string[] {
+  const rawArgs = String(launchArgs || "").trim();
+  const rawTpl = String(template || "").trim();
+  if (!rawArgs || !rawTpl) return [];
+  if (!/\{(dlc_list|packs|dlc)\}/i.test(rawTpl)) return [];
+
+  const pattern = rawTpl
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\\\{(dlc_list|packs|dlc)\\\}/gi, "([\\w,.-]+)")
+    .replace(/\s+/g, "\\s+");
+
+  try {
+    const regex = new RegExp(pattern, "gi");
+    const out: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(rawArgs)) !== null) {
+      const captured = match[1];
+      if (!captured) continue;
+      for (const part of captured.split(",")) {
+        const clean = part.trim().toUpperCase();
+        if (clean && !out.includes(clean)) {
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function compileDlcMaskLaunchArgsPreview(
+  maskedIds: string[],
+  template?: string | null,
+): string {
+  const rawTpl = String(template || "").trim();
+  if (!rawTpl) return "";
+  const codes = normalizeDlcIdList(maskedIds).filter((c) =>
+    /^[A-Z0-9_.-]+$/i.test(c),
+  );
+  if (codes.length === 0) return "";
+  const joined = codes.join(",");
+  return rawTpl
+    .replace(/\{dlc_list\}/gi, joined)
+    .replace(/\{packs\}/gi, joined)
+    .replace(/\{dlc\}/gi, joined)
+    .trim();
+}
 export const getModIcon = (mod: any, schema: any, t: any) => {
   if (
     mod.isParent &&

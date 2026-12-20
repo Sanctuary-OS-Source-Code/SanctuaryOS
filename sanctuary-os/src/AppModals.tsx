@@ -75,6 +75,7 @@ const CloudSyncGuardSidePanel = lazyWithRetry(() =>
 const FomodInstallerSidePanel = lazyWithRetry(() =>
   import("./app-modals/FomodInstallerSidePanel").then((m) => ({ default: m.FomodInstallerSidePanel }))
 );
+const DlcManagerSidePanel = lazyWithRetry(() => import("./side-panels/DlcManagerSidePanel"));
 
 const ConnectedSystemStatusBar = React.memo(function ConnectedSystemStatusBar(props: any) {
   const status = useStore((state) => state.status);
@@ -211,7 +212,10 @@ export const AppModals = React.memo(function AppModals(props: any) {
     isScoutPanelOpen,
     isCloudSyncGuardOpen,
     closeCloudSyncGuard,
+    isDlcManagerOpen,
+    setIsDlcManagerOpen,
     hasInstallerWizard,
+    hasActiveGuidedStepper,
   } = useModalStore(
     useShallow((s) => ({
       backupType: s.backupType,
@@ -225,6 +229,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
         s.isSideBrowserOpen ||
         s.guidedBrowserQueue.length > 0 ||
         s.downloadsQueue.length > 0,
+      hasActiveGuidedStepper: s.guidedBrowserQueue.length > 0,
       isBlueprintSwapOpen: s.isBlueprintSwapOpen,
       setIsBlueprintSwapOpen: s.setIsBlueprintSwapOpen,
       isConflictRadarOpen: s.isConflictRadarOpen,
@@ -242,6 +247,8 @@ export const AppModals = React.memo(function AppModals(props: any) {
       isScoutPanelOpen: s.isScoutPanelOpen,
       isCloudSyncGuardOpen: s.isCloudSyncGuardOpen,
       closeCloudSyncGuard: s.closeCloudSyncGuard,
+      isDlcManagerOpen: s.isDlcManagerOpen,
+      setIsDlcManagerOpen: s.setIsDlcManagerOpen,
       hasInstallerWizard: s.installerWizardQueue.length > 0,
     }))
   );
@@ -392,7 +399,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
         }}
       >
         <Suspense fallback={null}>
-          {(isDropzoneOpen || isDragging || (droppedFiles && droppedFiles.length > 0)) && (
+          {(isDragging || (isDropzoneOpen && dropzoneState === "awaiting")) && (
             <DropzoneSidePanel isDropzoneOpen={isDropzoneOpen} isDragging={isDragging} setIsDragging={setIsDragging} dropzoneState={dropzoneState} setIsDropzoneOpen={setIsDropzoneOpen} setDropzoneState={setDropzoneState} droppedFiles={droppedFiles} setDroppedFiles={setDroppedFiles} ingestProgress={ingestProgress} handleDroppedFiles={handleDroppedFiles} runRadarSweep={runRadarSweep} />
           )}
 
@@ -410,7 +417,7 @@ export const AppModals = React.memo(function AppModals(props: any) {
 
           {yeetConfirmPending && <YeetConfirmAlert yeetConfirmPending={yeetConfirmPending} setYeetConfirmPending={setYeetConfirmPending} />}
 
-          {(hasDnaActivity || keepDnaMounted) && (
+          {!hasActiveGuidedStepper && (hasDnaActivity || keepDnaMounted) && (
             <DnaMatchQueueSidePanel dnaMatchQueue={dnaMatchQueue} setDnaMatchQueue={setDnaMatchQueue} ignoredHashesRef={ignoredHashesRef} runRadarSweep={runRadarSweep} setStatus={setStatus} setPlaySets={setPlaySets} activePlaySetIndex={activePlaySetIndex} />
           )}
 
@@ -452,13 +459,30 @@ export const AppModals = React.memo(function AppModals(props: any) {
           {isDesktop() && hasInstallerWizard && (
             <FomodInstallerSidePanel runRadarSweep={runRadarSweep} />
           )}
+          {isDesktop() && isDlcManagerOpen && (
+            <DlcManagerSidePanel
+              isOpen={isDlcManagerOpen}
+              onClose={() => setIsDlcManagerOpen(false)}
+              onLaunchGame={props.handleQuickLaunch}
+            />
+          )}
         </Suspense>
       </ErrorBoundary>
 
       {isDesktop() && (hasSideBrowserActivity || hasActivatedSideBrowser) && (
-        <Suspense fallback={null}>
-          <SidePanelBrowser />
-        </Suspense>
+        <ErrorBoundary
+          moduleName={t("browser_title", "Sanctuary Browser")}
+          variant="overlay"
+          silentWhenInactive={!hasSideBrowserActivity}
+          onClose={() => {
+            useModalStore.getState().setIsSideBrowserOpen(false);
+            setHasActivatedSideBrowser(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <SidePanelBrowser />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       <ErrorBoundary

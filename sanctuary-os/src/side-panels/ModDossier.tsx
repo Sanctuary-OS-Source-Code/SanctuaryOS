@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../utils/envUtils";
+import {
+  canUseAutomatedDirectDownload,
+  extractDirectDownloadMirrors,
+} from "../utils/verifiedDirectDownloadGate";
+import { getModBadgePresentation } from "../utils/modSyncAndStatus";
 import { resolvePayloadDependencies } from "../utils/stagingCrypto";
 import { useLexicon } from "../LexiconContext";
 import { supabase, submitThreatManifestToSpoke } from "../supabase";
@@ -82,6 +87,11 @@ export default function ModDossier({
   const effectiveOwnedDLC: string[] = Array.isArray(ownedDLC) ? ownedDLC : Array.isArray(storeOwnedDLC) ? storeOwnedDLC : [];
   const effectiveMaskedDLC: string[] = Array.isArray(maskedDLC) ? maskedDLC : Array.isArray(storeMaskedDLC) ? storeMaskedDLC : [];
   const [dossierAlertPending, setDossierAlertPending] = useState<any | null>(null);
+  const hasGlobalYeetAlert = useModalStore((s: any) => Boolean(s.yeetConfirmPending));
+  const effectiveBackdropZ =
+    hasGlobalYeetAlert && !dossierAlertPending ? "z-[126000]" : backdropZ;
+  const effectivePanelZ =
+    hasGlobalYeetAlert && !dossierAlertPending ? "z-[126001]" : panelZ;
   const allAvailableMods = useMemo(() => {
     const combined: any[] = [];
     const seen = new Set<string>();
@@ -801,22 +811,38 @@ export default function ModDossier({
         if (rel.isInstalled) {
           await safeToggleGroup(rel);
         } else {
-          const targetUrl =
-            String(rel.download_url || "").trim() ||
-            getModFallbackUrl(rel.name || rel.displayName || "", rel.hash, activeGameSchema, {
-              url: rel.url,
+          const explicitDlUrl = String(rel.download_url || "").trim();
+          const fallbackLandingUrl = getModFallbackUrl(
+            rel.name || rel.displayName || "",
+            rel.hash,
+            activeGameSchema,
+            {
+              url: rel.url || explicitDlUrl,
               author: rel.author,
-            });
+            }
+          );
+          const targetUrl = explicitDlUrl || fallbackLandingUrl;
+          const verifiedDirectAllowed = canUseAutomatedDirectDownload(
+            {
+              ...rel,
+              download_url: explicitDlUrl || undefined,
+              url: rel.url || fallbackLandingUrl,
+            },
+            { activeGameSchema, isUpdate: false }
+          );
+          const mirrors = extractDirectDownloadMirrors(rel);
           toDownload.push({
             id: String(rel.dbId || rel.hash || rel.name || rel._groupedTitle),
             name: String(rel.displayName || rel.name || rel._groupedTitle || "Dependency"),
             download_url: targetUrl,
-            fallback_url: targetUrl,
-            expected_sha256: rel.hash || null,
+            fallback_url: fallbackLandingUrl || targetUrl,
+            expected_sha256: rel.expected_sha256 || rel.sha256 || rel.hash || null,
             target_folder: null,
             force_replace: false,
             fomod_selections: null,
             hidden_files: null,
+            mirrors: mirrors.length > 0 ? mirrors : null,
+            verified_direct_allowed: verifiedDirectAllowed,
           });
         }
       }
@@ -851,16 +877,50 @@ export default function ModDossier({
                 "success"
               );
           }
-          if (Array.isArray(report?.gated_browser_items) && report.gated_browser_items.length > 0) {
-            mStore.startGuidedBrowserQueue(
-              report.gated_browser_items.map((g) => ({
+          const fallbackUrlById = new Map(
+            toDownload.map((td) => [
+              td.id,
+              String(td.fallback_url || td.download_url || "").trim(),
+            ])
+          );
+          const gatedGuided = Array.isArray(report?.gated_browser_items)
+            ? report.gated_browser_items.map((g) => ({
                 id: g.id,
                 name: g.name,
                 url: g.url,
                 status: "pending" as const,
               }))
-            );
-            mStore.setIsSideBrowserOpen(true);
+            : [];
+          const failedGuided = Array.isArray(report?.failed_items)
+            ? report.failed_items
+                .filter((f) => f && f.reason !== "MALWARE")
+                .map((f) => {
+                  const fbUrl = fallbackUrlById.get(f.id) || "";
+                  return /^https?:\/\//i.test(fbUrl)
+                    ? {
+                        id: f.id,
+                        name: f.name,
+                        url: fbUrl,
+                        status: "pending" as const,
+                      }
+                    : null;
+                })
+                .filter(Boolean)
+            : [];
+          const seenIds = new Set<string>();
+          const combinedGuided = [...gatedGuided, ...(failedGuided as any[])].filter(
+            (it) => {
+              if (!it || !it.url) return false;
+              const k = String(it.id || it.url);
+              if (seenIds.has(k)) return false;
+              seenIds.add(k);
+              return true;
+            }
+          );
+          if (combinedGuided.length > 0) {
+            mStore.enqueueOrStartGuidedBrowserQueue(combinedGuided, {
+              deferForIntercept: (report?.hydrated_ids?.length || 0) > 0,
+            });
           }
         }
       }
@@ -1445,6 +1505,8 @@ export default function ModDossier({
     Array.isArray(mod?._issues) && mod._issues.length > 0 ? mod._issues[0] : null;
   const hasUnresolvedRequirements = !isNexusView && unresolvedRequirements.length > 0;
 
+  const dossierBadgePresentation = getModBadgePresentation(mod, t);
+
   const statusLabel = (() => {
     if (hasUnresolvedRequirements) {
       return `${t("badge_missing_dep", "Missing Dependency")} (${unresolvedRequirements.length})`;
@@ -1452,23 +1514,16 @@ export default function ModDossier({
     if (activeAlertIssue?.title && statusType !== "broken" && statusType !== "corrupted") {
       return activeAlertIssue.title;
     }
+    if (dossierBadgePresentation.statusBadge) {
+      return dossierBadgePresentation.statusBadge.label;
+    }
     if (
-      !hasExplicitStatus &&
-      (!mod.dbId || mod.version?.toLowerCase() === "v.local")
-    )
-      return t("badge_local", "Unlinked");
-    const raw = mod.status || "";
-    const cleaned = raw.replace(/[\[\]]/g, "").toLowerCase();
-    if (cleaned === "broken") return t("status_corrupted", "Broken");
-    if (cleaned === "stable") return t("status_stable", "Stable");
-    if (cleaned === "unverified") return t("unverified", "Unverified");
-    if (cleaned === "local folder" || cleaned === "local node")
+      statusType === "local folder" ||
+      statusType === "local node"
+    ) {
       return t("local_node", "Local Node");
-    if (cleaned.includes("sandbox")) return t("filter_dev", "Sandbox");
-    const translated = cleaned.includes("status_")
-      ? t(cleaned, cleaned.replace(/_/g, " "))
-      : cleaned.replace(/_/g, " ");
-    return translated || t("badge_local", "Unlinked");
+    }
+    return dossierBadgePresentation.sourceBadge.label;
   })();
 
   const statusVariant: "accent" | "success" | "warning" | "danger" =
@@ -1478,11 +1533,14 @@ export default function ModDossier({
         ? "danger"
         : activeAlertIssue?.type === "amber"
           ? "warning"
-          : statusType === "stable"
+          : dossierBadgePresentation.healthStatus === "stable"
             ? "success"
-            : statusType === "broken" || statusType === "corrupted"
+            : dossierBadgePresentation.healthStatus === "corrupted" ||
+                dossierBadgePresentation.healthStatus === "quarantined"
               ? "danger"
-              : statusType === "unstable" || statusType === "paid"
+              : dossierBadgePresentation.healthStatus === "unstable" ||
+                  dossierBadgePresentation.healthStatus === "outdated" ||
+                  statusType === "paid"
                 ? "warning"
                 : "accent";
 
@@ -1491,21 +1549,9 @@ export default function ModDossier({
       ? t("icon_extension", "extension")
       : activeAlertIssue?.icon
         ? activeAlertIssue.icon
-        : statusType === "stable"
-          ? t("icon_verified_user", "verified_user")
-          : statusType === "unstable"
-            ? t("icon_warning", "warning")
-            : statusType === "broken" || statusType === "corrupted"
-              ? t("icon_pest_control", "pest_control")
-              : statusType === "under review"
-                ? t("icon_science", "science")
-                : statusType === "pending"
-                  ? t("icon_pending", "pending")
-                  : statusType === "early access"
-                    ? t("icon_experiment", "experiment")
-                    : statusType === "paid"
-                      ? t("icon_monetization_on", "monetization_on")
-                      : getModIcon(mod, activeGameSchema, t);
+        : dossierBadgePresentation.statusBadge
+          ? dossierBadgePresentation.statusBadge.icon
+          : dossierBadgePresentation.sourceBadge.icon;
 
   const resolvedVersion = (() => {
     if (mod.isLocalOverride && mod.version && !isPlaceholderVersionStr(mod.version, t)) {
@@ -1580,8 +1626,8 @@ export default function ModDossier({
                 : "text-[var(--accent)]"
         }
         widthClass="w-[820px] max-w-[100vw]"
-        backdropZ={backdropZ}
-        panelZ={panelZ}
+        backdropZ={effectiveBackdropZ}
+        panelZ={effectivePanelZ}
         headerActions={buildModDossierHeaderActions({
           onResetMetadata,
           onOpenMasonProfile,

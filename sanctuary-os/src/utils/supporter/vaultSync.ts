@@ -3,7 +3,24 @@ import { isDesktop } from "../envUtils";
 import { supabaseAuth, supabase } from "../../supabase";
 import { useStore } from "../../store";
 import { pullEncryptedSupporterVault, pushEncryptedSupporterVault } from "../stagingCrypto";
-import { SUPPORTER_CLOUD_PULL_TTL_MS, lastCloudSupporterPullByUser, inFlightCloudSupporterPull, sanitizeTombstoneMap, mergeSupporterVaultStates, readFallbackVault, writeFallbackVault, getInstalledBuildMeta, type LocalMasonFollow, type LocalMasonSupporter, type LocalSpokeSupporter, type LocalSupporterStatePayload } from "./typesAndHelpers";
+import {
+  SUPPORTER_CLOUD_PULL_TTL_MS,
+  lastCloudSupporterPullByUser,
+  inFlightCloudSupporterPull,
+  sanitizeTombstoneMap,
+  mergeSupporterVaultStates,
+  readFallbackVault,
+  writeFallbackVault,
+  getInstalledBuildMeta,
+  coarsenUnixToUtcDayStart,
+  coarsenUnixToUtcDayEnd,
+  quantizeSupporterEntitlementCents,
+  getPendingBlindDonationVouchers,
+  type LocalMasonFollow,
+  type LocalMasonSupporter,
+  type LocalSpokeSupporter,
+  type LocalSupporterStatePayload,
+} from "./typesAndHelpers";
 
 export async function syncSupporterVaultWithCloud(
   state: LocalSupporterStatePayload,
@@ -87,13 +104,31 @@ export async function syncSupporterVaultWithCloud(
     }
 
     if (forcePush || merged.changedRemote) {
+      const coarsenedDayIso = new Date(
+        coarsenUnixToUtcDayStart(nowSecs) * 1000
+      ).toISOString();
       await pushEncryptedSupporterVault(
         {
           version: 1,
-          syncedAt: new Date().toISOString(),
-          follows: merged.follows,
-          supporters: merged.supporters,
-          spokeSupporters: merged.spokeSupporters,
+          syncedAt: coarsenedDayIso,
+          follows: merged.follows.map((f) => ({
+            ...f,
+            followed_at: coarsenUnixToUtcDayStart(f.followed_at),
+          })),
+          supporters: merged.supporters.map((s) => ({
+            ...s,
+            pledge_cents: quantizeSupporterEntitlementCents(s.pledge_cents),
+            verified_at: coarsenUnixToUtcDayStart(s.verified_at),
+            expires_at: coarsenUnixToUtcDayEnd(s.expires_at),
+          })),
+          spokeSupporters: merged.spokeSupporters.map((sk) => ({
+            spoke_id: sk.spoke_id,
+            spoke_name: sk.spoke_name,
+            provider: sk.provider,
+            pledge_cents: quantizeSupporterEntitlementCents(sk.pledge_cents),
+            verified_at: coarsenUnixToUtcDayStart(sk.verified_at),
+            expires_at: coarsenUnixToUtcDayEnd(sk.expires_at),
+          })),
           removedFollowKeys: merged.removedFollows,
           removedSupporterKeys: merged.removedSupporters,
         },
@@ -189,21 +224,32 @@ export async function getSupporterState(
   // Sync cumulative Global Dev Build status from Hub profile if authenticated & online
   const localOnly = localStorage.getItem("sanctuary_local_only") === "true";
   if (!localOnly && navigator.onLine && isAuthenticatedUser) {
+    // Automatically drain any pending local `bdv1_*` blind vouchers with randomized timing jitter
+    if (getPendingBlindDonationVouchers().length > 0) {
+      try {
+        const { drainPendingBlindDonationVouchers } = await import("./billingLedger");
+        await drainPendingBlindDonationVouchers({ immediate: false });
+      } catch {
+        // Non-fatal background blind voucher drain
+      }
+    }
+
     try {
       const client = supabaseAuth || supabase;
       const { data: profile } = await client
         .from("profiles")
         .select(
-          "dev_build_until, donation_credit_cents, total_months_unlocked, web_dev_channel_enabled, role",
+          "dev_build_until, total_months_unlocked, web_dev_channel_enabled, role",
         )
         .eq("id", effectiveUser)
         .maybeSingle();
 
       if (profile) {
-        const cloudUntilSecs = profile.dev_build_until
+        const rawCloudSecs = profile.dev_build_until
           ? Math.floor(new Date(profile.dev_build_until).getTime() / 1000)
           : 0;
-        const cloudCredit = Number(profile.donation_credit_cents || 0);
+        const cloudUntilSecs =
+          rawCloudSecs > 0 ? coarsenUnixToUtcDayEnd(rawCloudSecs) : 0;
         const cloudMonths = Number(profile.total_months_unlocked || 0);
         const cloudWebChannel =
           typeof (profile as any).web_dev_channel_enabled === "boolean"
@@ -222,26 +268,25 @@ export async function getSupporterState(
         if (
           cloudUntilSecs > state.dev_build.dev_build_until ||
           cloudMonths > state.dev_build.total_months_unlocked ||
-          cloudCredit !== state.dev_build.donation_credit_cents ||
+          state.dev_build.donation_credit_cents !== 0 ||
           resolvedChannelEnabled !== state.dev_build.channel_enabled
         ) {
           state.dev_build = {
             ...state.dev_build,
             user_id: effectiveUser,
             dev_build_until: Math.max(
-              state.dev_build.dev_build_until,
+              state.dev_build.dev_build_until
+                ? coarsenUnixToUtcDayEnd(state.dev_build.dev_build_until)
+                : 0,
               cloudUntilSecs,
             ),
-            donation_credit_cents:
-              cloudUntilSecs >= state.dev_build.dev_build_until
-                ? cloudCredit
-                : Math.max(state.dev_build.donation_credit_cents || 0, cloudCredit),
+            donation_credit_cents: 0,
             total_months_unlocked: Math.max(
               state.dev_build.total_months_unlocked,
               cloudMonths,
             ),
             channel_enabled: resolvedChannelEnabled,
-            updated_at: Math.floor(Date.now() / 1000),
+            updated_at: coarsenUnixToUtcDayStart(Math.floor(Date.now() / 1000)),
           };
           writeFallbackVault(state);
           if (isDesktop() && effectiveVault && effectiveVault !== "web") {
@@ -251,7 +296,7 @@ export async function getSupporterState(
               amountCents: 0,
               channelEnabled: state.dev_build.channel_enabled,
               overrideUntil: state.dev_build.dev_build_until,
-              overrideCreditCents: state.dev_build.donation_credit_cents,
+              overrideCreditCents: 0,
               overrideTotalMonths: state.dev_build.total_months_unlocked,
             }).catch(() => {});
           }

@@ -9,7 +9,8 @@ import { isDesktop } from "./utils/envUtils";
 import { isNativeLocalPasskeySupported } from "./utils/passkeyUtils";
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from "./utils/routingUtils";
 import { openSanctuaryLogin } from "./AuthWrapper";
-import { isStandaloneOrExternalActive } from "./supabase";
+import { isStandaloneOrExternalActive, hasActiveGameDatabase, supabase } from "./supabase";
+import { getCachedMasonProfile } from "./utils/hubCommandCache";
 import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
 import {
   exitApplyingSpokeExternalUserPreview,
@@ -98,6 +99,8 @@ export const Sidebar = React.memo(function Sidebar({
     pendingWorkspaceSetupId,
     setPendingWorkspaceSetupId,
     activeWorkspaceId,
+    isGameDatabasesSynced,
+    workspacesCount,
     activeGameSchema,
     masonActiveTab,
     setMasonActiveTab,
@@ -123,6 +126,8 @@ export const Sidebar = React.memo(function Sidebar({
       pendingWorkspaceSetupId: state.pendingWorkspaceSetupId,
       setPendingWorkspaceSetupId: state.setPendingWorkspaceSetupId,
       activeWorkspaceId: state.activeWorkspaceId,
+      isGameDatabasesSynced: state.isGameDatabasesSynced,
+      workspacesCount: Array.isArray(state.workspaces) ? state.workspaces.length : 0,
       activeGameSchema: state.activeGameSchema,
       masonActiveTab: state.masonActiveTab,
       setMasonActiveTab: state.setMasonActiveTab,
@@ -154,25 +159,60 @@ export const Sidebar = React.memo(function Sidebar({
 
   const schemaFeatures = activeGameSchema?.features || { has_cc: true, has_saves: true };
 
+  const isMasonHubView = view === "MasonHub";
+
   React.useEffect(() => {
-    if (!session?.user?.id) {
-      setHasLinkedMasonRecord(false);
-      setIsMasonRecordVerified(false);
-      return;
-    }
-    import('./supabase').then(({ getActiveGameClient }) => {
-      const gameClient = getActiveGameClient();
-      if (!gameClient) {
-        setHasLinkedMasonRecord(false);
-        setIsMasonRecordVerified(false);
+    let cancelled = false;
+    const userId = session?.user?.id;
+    const scopeKey = activeWorkspaceId || "global";
+
+    const syncMasonRecord = async () => {
+      if (!userId) {
+        if (!cancelled) {
+          setHasLinkedMasonRecord(false);
+          setIsMasonRecordVerified(false);
+        }
         return;
       }
-      gameClient.from('masons').select('id, is_verified').eq('profile_id', session.user.id).maybeSingle().then(({ data }) => {
-        setHasLinkedMasonRecord(!!data);
-        setIsMasonRecordVerified(!!data?.is_verified);
-      });
-    });
-  }, [session?.user?.id, activeWorkspaceId]);
+
+      const cached = getCachedMasonProfile(userId, scopeKey);
+      if (cached !== undefined && !cancelled) {
+        setHasLinkedMasonRecord(!cached?.isUnverifiedLocal && !!cached?.id);
+        setIsMasonRecordVerified(!cached?.isUnverifiedLocal && cached?.is_verified === true);
+      }
+
+      if (!hasActiveGameDatabase()) {
+        if (cached === undefined && !cancelled) {
+          setHasLinkedMasonRecord(false);
+          setIsMasonRecordVerified(false);
+        }
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('masons')
+        .select('id, is_verified')
+        .eq('profile_id', userId)
+        .maybeSingle();
+
+      if (cancelled || error) return;
+      setHasLinkedMasonRecord(!!data);
+      setIsMasonRecordVerified(!!data?.is_verified);
+    };
+
+    syncMasonRecord();
+
+    const handleRefresh = () => {
+      syncMasonRecord();
+    };
+    window.addEventListener('sanctuary-games-updated', handleRefresh);
+    window.addEventListener('sanctuary-mason-profile-updated', handleRefresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('sanctuary-games-updated', handleRefresh);
+      window.removeEventListener('sanctuary-mason-profile-updated', handleRefresh);
+    };
+  }, [session?.user?.id, activeWorkspaceId, isGameDatabasesSynced, workspacesCount, isMasonHubView]);
 
   const activeUserOnlyPreviewWs = getActiveUserOnlyPreviewWorkspace(activeWorkspaceId);
 

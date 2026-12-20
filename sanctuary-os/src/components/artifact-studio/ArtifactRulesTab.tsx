@@ -19,6 +19,7 @@ import {
 } from "../../shared";
 import { StaticPollingGuideSidePanel } from "../../side-panels/StaticPollingGuideSidePanel";
 import { ArtifactReleaseChannelsAndSigningCard } from "./ArtifactReleaseChannelsAndSigningCard";
+import { flattenStructureNodesToPaths, isUuid } from "./artifactStudioUtils";
 import type { MasonReleaseChannel, PatchCompatibilityEntry } from "../../utils/blueprintLockfile";
 
 function getStudioModStatusMeta(status: any, t: (k: string, f: string) => string) {
@@ -247,7 +248,6 @@ export function ArtifactRulesTab({
   onSaveCloudChanges?: () => void;
 }) {
   const { t } = useLexicon();
-  const activeGameSchema = useStore((s) => s.activeGameSchema);
   const userRole = useStore((s) => s.userRole);
   const osRole = useStore((s) => s.osRole);
   const canManageSpokeSlots =
@@ -696,19 +696,26 @@ export function ArtifactRulesTab({
     if (pushConfig.provider === "manual") return;
     setIsPushingManifest(true);
     try {
+      const parseCsvTokens = (raw: any): string[] => {
+        if (Array.isArray(raw)) return raw.map((v) => String(v || "").trim()).filter(Boolean);
+        if (typeof raw === "string") {
+          return raw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        return [];
+      };
+
       const safeNameSlug = ((mod?.name || "mod").split(/[\\/]/).pop() || "mod")
         .replace(/\.[^/.]+$/, "")
         .replace(/[^a-zA-Z0-9_-]/g, "_");
       const versionStr = (mod?.latest_version || "1.0.0").trim();
       const customManifestUrl = (mod?.static_manifest_url || mod?.manifest_url || "").trim();
-      const customDownloadUrl =
-        (mod?.download_url || mod?.url || "").trim() ||
-        (customManifestUrl
-          ? customManifestUrl.replace(
-            /\/(\.sanctuary\.)?manifest\.json$/i,
-            `/${safeNameSlug}_v${versionStr.replace(/^v/i, "")}.zip`
-          )
-          : `https://example.com/${safeNameSlug}_v${versionStr.replace(/^v/i, "")}.zip`);
+      const explicitBinaryDownloadUrl = String(mod?.download_url || "").trim();
+      const explicitMirrors = Array.isArray(mod?.mirrors)
+        ? mod.mirrors.map((m: any) => String(m || "").trim()).filter(Boolean)
+        : [];
 
       const resolvedPrimaryHash =
         mod?.hash || mod?.mod_versions?.[0]?.dna_hash || "";
@@ -716,15 +723,16 @@ export function ArtifactRulesTab({
       const prevHashes = Array.from(
         new Set(
           [
+            ...parseCsvTokens(mod?.previous_hashes_str),
             ...(Array.isArray(mod?.local_versions)
               ? mod.local_versions
-                .map((v: any) => v.dna_hash)
-                .filter((h: string) => h && h !== resolvedPrimaryHash)
+                  .map((v: any) => v.dna_hash)
+                  .filter((h: string) => h && h !== resolvedPrimaryHash)
               : []),
             ...(Array.isArray(mod?.mod_versions)
               ? mod.mod_versions
-                .map((v: any) => v.dna_hash)
-                .filter((h: string) => h && h !== resolvedPrimaryHash)
+                  .map((v: any) => v.dna_hash)
+                  .filter((h: string) => h && h !== resolvedPrimaryHash)
               : []),
             ...(Array.isArray(mod?._olderVersions)
               ? mod._olderVersions.map((ov: any) => ov.hash).filter(Boolean)
@@ -733,85 +741,148 @@ export function ArtifactRulesTab({
         )
       );
 
-      const fallbackExt =
-        activeGameSchema?.extensions?.packages?.[0] ||
-        activeGameSchema?.extensions?.supported?.[0] ||
-        ".bin";
+      const childRelsList: any[] = Array.isArray(mod?.local_child_rels) ? mod.local_child_rels : [];
+      const twinsList = Array.from(
+        new Set([
+          ...parseCsvTokens(mod?.twins_str),
+          ...childRelsList
+            .filter((r) => r?.relationship_type === "twin")
+            .map((r) => r?.mod?.hash || r?.mod?.name || r?.child_id)
+            .filter(Boolean),
+        ])
+      );
+      const addonsList = Array.from(
+        new Set([
+          ...parseCsvTokens(mod?.addons_str),
+          ...childRelsList
+            .filter((r) => r?.relationship_type === "addon" || r?.relationship_type === "beta")
+            .map((r) => r?.mod?.hash || r?.mod?.name || r?.child_id)
+            .filter(Boolean),
+        ])
+      );
+      const flavorsList = Array.from(
+        new Set([
+          ...parseCsvTokens(mod?.flavors_str),
+          ...childRelsList
+            .filter((r) => r?.relationship_type === "flavor")
+            .map((r) => r?.mod?.hash || r?.mod?.name || r?.child_id)
+            .filter(Boolean),
+        ])
+      );
+
+      const injectedFolders = Array.isArray(mod?.folder_structure)
+        ? typeof mod.folder_structure[0] === "string"
+          ? parseCsvTokens(mod.folder_structure)
+          : flattenStructureNodesToPaths(mod.folder_structure)
+        : parseCsvTokens(mod?.injected_folders_str);
+
+      const changelogLines =
+        typeof mod?.changelog_cache === "string" && mod.changelog_cache.trim()
+          ? mod.changelog_cache
+              .split(/\r?\n/)
+              .map((l: string) => l.trim())
+              .filter(Boolean)
+          : [t("edge_metadata_sync_note", "Metadata & compatibility rules updated")];
+
+      const compatVers = Array.isArray(mod?.compatible_versions)
+        ? mod.compatible_versions.map((v: any) => String(v || "").trim()).filter(Boolean)
+        : [];
+      const nowIso = new Date().toISOString();
+      const targetArtifactId =
+        mod?.linked_target_edge_id ||
+        (isUuid(mod?.id) ? mod.id : isUuid(mod?.linked_target_mod_id) ? mod.linked_target_mod_id : null) ||
+        mod?.id ||
+        safeNameSlug ||
+        "unknown";
+      const cleanArtifactName = ((mod?.name || "Unknown Mod").split(/[\\/]/).pop() || "Unknown Mod").replace(
+        /\.[^/.]+$/,
+        ""
+      );
+      const normStatus = String(mod?.status || "stable").trim() || "stable";
+      const cleanStatusReason =
+        normStatus.toLowerCase() === "stable"
+          ? undefined
+          : String(mod?.status_reason || "").trim() || undefined;
 
       const manifestPayload = {
         schema_version: "1.0",
         manifest_url: customManifestUrl || undefined,
         artifact: {
-          id: mod?.id || safeNameSlug || "unknown",
-          name: ((mod?.name || "Unknown Mod").split(/[\\/]/).pop() || "Unknown Mod").replace(
-            /\.[^/.]+$/,
-            ""
-          ),
-          author: mod?.master_author || "Unknown Author",
+          id: targetArtifactId,
+          name: cleanArtifactName,
+          author: mod?.master_author || mod?.author || "Creator",
           version: versionStr,
-          game_version: mod?.compatible_versions?.[0] || "",
-          compatible_versions: Array.isArray(mod?.compatible_versions)
-            ? mod.compatible_versions
-            : [],
-          release_date: new Date().toISOString(),
+          game_version: compatVers[0] || "",
+          compatible_versions: compatVers,
+          release_date: nowIso,
           game_id:
             useStore.getState().activeGameSchema?.id ||
             useStore.getState().activeWorkspaceId ||
             "universal",
           channel: releaseChannel,
           patch_compatibility_matrix: patchMatrix,
+          status: normStatus,
+          status_reason: cleanStatusReason,
+          description: String(mod?.description || "").trim() || undefined,
+          category: String(mod?.category_override || "").trim() || undefined,
+          sub_type: String(mod?.sub_type || "").trim() || undefined,
+          image_url: String(mod?.image_url || "").trim() || undefined,
+          is_paid: Boolean(mod?.is_paid),
+          is_early_access: Boolean(mod?.is_early_access),
+          direct_download_consent: mod?.direct_download_consent !== false,
+          metadata_revision: Date.now(),
+          metadata_updated_at: nowIso,
         },
         payload: {
-          download_url: customDownloadUrl,
+          download_url: explicitBinaryDownloadUrl,
           sha256: resolvedPrimaryHash,
           archive_type: "zip",
+          mirrors: explicitMirrors,
         },
         current_hashes: resolvedPrimaryHash ? [resolvedPrimaryHash] : [],
-        modules: resolvedPrimaryHash
-          ? [
-            {
-              name:
-                (mod?.name || `artifact${fallbackExt}`).split(/[\\/]/).pop() ||
-                `artifact${fallbackExt}`,
-              sha256: resolvedPrimaryHash,
-              role: "core",
-            },
-          ]
-          : [],
+        modules: [],
         atomic_logic: {
           required_dlc: activeDlcIds,
-          dependencies: dependencies.map(
-            (d) => d.mod?.hash || d.mod?.name || d.dependency_name || ""
-          ).filter(Boolean),
-          twins: [],
-          addons: [],
-          conflicts: conflicts.map((c) => ({
-            hash: c.enemyMod?.hash || c.enemyMod?.name || "",
-            id: c.enemyMod?.id || undefined,
-            name: c.enemyMod?.name || undefined,
-            severity: Number(c.severity_rank) || 4,
-            description: c.resolution_note || undefined,
-          })),
-          flavors: [],
+          dependencies: dependencies
+            .map((d) => ({
+              hash: d.mod?.hash || d.mod?.id || d.mod?.name || d.dependency_name || "",
+              id: d.mod?.id || undefined,
+              name: d.mod?.name || d.dependency_name || undefined,
+            }))
+            .filter((d) => Boolean(d.hash)),
+          twins: twinsList,
+          addons: addonsList,
+          conflicts: conflicts
+            .map((c) => ({
+              hash: c.enemyMod?.hash || c.enemyMod?.id || c.enemyMod?.name || "",
+              id: c.enemyMod?.id || undefined,
+              name: c.enemyMod?.name || undefined,
+              severity: Number(c.severity_rank) || 4,
+              description: c.resolution_note || undefined,
+            }))
+            .filter((c) => Boolean(c.hash || c.name)),
+          flavors: flavorsList,
           collections: localCollectionNames,
           ...(currentHighlanderState.slug
             ? {
-              highlander_group: {
-                slug: currentHighlanderState.slug,
-                name:
-                  currentHighlanderState.name ||
-                  formatHighlanderSlotLabel(currentHighlanderState.slug),
-              },
-            }
+                highlander_group: {
+                  slug: currentHighlanderState.slug,
+                  name:
+                    currentHighlanderState.name ||
+                    formatHighlanderSlotLabel(currentHighlanderState.slug),
+                },
+              }
             : {}),
         },
         virtual_filesystem: {
           overrides: [],
-          injected_folders: [],
+          injected_folders: injectedFolders,
         },
-        changelog: [t("edge_initial_release", "Initial Release")],
+        changelog: changelogLines,
         previous_hashes: prevHashes,
       };
+
+      const activeVaultPath = useStore.getState().vaultPath || "";
 
       const res = await invoke<{
         resolved_manifest_url: string;
@@ -820,15 +891,97 @@ export function ArtifactRulesTab({
       }>("push_static_edge_manifest", {
         manifest: manifestPayload,
         customUrl: customManifestUrl,
-        pushConfig,
+        pushConfig: {
+          ...pushConfig,
+          upload_binary_release: false,
+        },
+        vaultPath: activeVaultPath || null,
       });
 
+      const resolvedManifestUrl = res?.resolved_manifest_url || customManifestUrl;
       if (res?.resolved_manifest_url) {
         onChangeStaticManifestUrl(res.resolved_manifest_url);
       }
       if (pushConfig.provider === "github_gist" && res?.provider_ref && !pushConfig.repo_or_project) {
         updatePushConfig({ repo_or_project: res.provider_ref });
       }
+
+      if (isDesktop() && activeVaultPath && resolvedManifestUrl) {
+        await invoke("fetch_and_sync_edge_manifest", {
+          vaultPath: activeVaultPath,
+          artifactId: targetArtifactId,
+        }).catch(() => null);
+      }
+
+      try {
+        const edgeLogicMap = JSON.parse(localStorage.getItem("sanctuary_edge_logic") || "{}");
+        const familyHashes = Array.from(
+          new Set([resolvedPrimaryHash, ...prevHashes, ...twinsList, ...addonsList, ...flavorsList].filter(Boolean))
+        );
+        for (const h of familyHashes) {
+          const nextEntry: Record<string, any> = {
+            ...(edgeLogicMap[h] || {}),
+            ...manifestPayload.atomic_logic,
+            manifest_url: resolvedManifestUrl || edgeLogicMap[h]?.manifest_url,
+            artifact_id: targetArtifactId,
+            name: cleanArtifactName,
+            author: manifestPayload.artifact.author,
+            version: versionStr,
+            game_version: compatVers[0] || "",
+            compatible_versions: compatVers,
+            status: normStatus,
+            status_reason: cleanStatusReason || "",
+            description: manifestPayload.artifact.description,
+            category: manifestPayload.artifact.category,
+            sub_type: manifestPayload.artifact.sub_type,
+            image_url: manifestPayload.artifact.image_url,
+            is_paid: manifestPayload.artifact.is_paid,
+            is_early_access: manifestPayload.artifact.is_early_access,
+            direct_download_consent: manifestPayload.artifact.direct_download_consent,
+            metadata_revision: manifestPayload.artifact.metadata_revision,
+            metadata_updated_at: nowIso,
+            ...(explicitBinaryDownloadUrl ? { download_url: explicitBinaryDownloadUrl } : {}),
+            ...(explicitMirrors.length > 0 ? { mirrors: explicitMirrors } : {}),
+            changelog: changelogLines,
+          };
+          if (!currentHighlanderState.slug) {
+            delete nextEntry.highlander_group;
+            delete nextEntry.exclusive_slot;
+          }
+          edgeLogicMap[h] = nextEntry;
+        }
+        localStorage.setItem("sanctuary_edge_logic", JSON.stringify(edgeLogicMap));
+      } catch {}
+
+      const linkedSpokeUuid = isUuid(mod?.id)
+        ? mod.id
+        : isUuid(mod?.linked_target_mod_id)
+          ? mod.linked_target_mod_id
+          : null;
+      if (linkedSpokeUuid && isVerifiedMason) {
+        await supabase
+          .from("mods")
+          .update({
+            name: mod?.name || cleanArtifactName,
+            description: mod?.description || "",
+            image_url: mod?.image_url || null,
+            url: mod?.url || explicitBinaryDownloadUrl || null,
+            category_override: mod?.category_override || null,
+            sub_type: mod?.sub_type || null,
+            status: normStatus,
+            status_reason: cleanStatusReason || null,
+            is_paid: Boolean(mod?.is_paid),
+            is_early_access: Boolean(mod?.is_early_access),
+            highlander_group_id: currentHighlanderState.groupId || mod?.highlander_group_id || null,
+            latest_version: versionStr,
+            compatible_versions: compatVers,
+            requiredDLC: activeDlcIds,
+            updated_at: nowIso,
+          })
+          .eq("id", linkedSpokeUuid);
+      }
+
+      window.dispatchEvent(new CustomEvent("sanctuary-trigger-radar-sweep"));
       useStore.getState().pushStatus(res?.message || t("btn_saved", "Saved"), "success");
     } catch (err: any) {
       useStore.getState().pushStatus(String(err?.message || err), "error");

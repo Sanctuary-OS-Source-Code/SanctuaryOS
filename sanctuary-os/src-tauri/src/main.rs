@@ -50,7 +50,7 @@ fn sync_security_definitions(
 }
 
 #[cfg(target_os = "windows")]
-fn set_windows_webview2_power_mode(win: &tauri::WebviewWindow, suspend: bool, low_memory: bool) {
+fn set_windows_webview2_power_mode(wv_handle: &tauri::Webview, suspend: bool, low_memory: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -58,7 +58,7 @@ fn set_windows_webview2_power_mode(win: &tauri::WebviewWindow, suspend: bool, lo
     use webview2_com::TrySuspendCompletedHandler;
     use windows_core::Interface;
 
-    let _ = win.with_webview(move |wv| unsafe {
+    let _ = wv_handle.with_webview(move |wv| unsafe {
         let controller = wv.controller();
         if !suspend {
             let _ = controller.SetIsVisible(true);
@@ -92,8 +92,8 @@ fn set_windows_webview2_power_mode(win: &tauri::WebviewWindow, suspend: bool, lo
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle) {
     #[cfg(target_os = "windows")]
-    if let Some(wv_win) = app.get_webview_window("main") {
-        set_windows_webview2_power_mode(&wv_win, false, false);
+    if let Some(wv) = app.get_webview("main") {
+        set_windows_webview2_power_mode(&wv, false, false);
     }
     if let Some(win) = app.get_window("main") {
         let _ = win.unminimize();
@@ -409,7 +409,9 @@ fn main() {
                                             })
                                             .unwrap_or(false);
                                         if !busy_deploying {
-                                            set_windows_webview2_power_mode(&win_check, true, true);
+                                            if let Some(main_wv) = app_check.get_webview("main") {
+                                                set_windows_webview2_power_mode(&main_wv, true, true);
+                                            }
                                         }
                                         std::thread::sleep(std::time::Duration::from_secs(3));
                                         if seq_check.load(std::sync::atomic::Ordering::SeqCst) == seq
@@ -430,17 +432,22 @@ fn main() {
                                 #[cfg(target_os = "windows")]
                                 {
                                     // Immediately wake WebView2 if returning from minimized, and return to NORMAL memory target when focused
-                                    set_windows_webview2_power_mode(&power_win, false, !is_foc);
+                                    if let Some(main_wv) = power_app.get_webview("main") {
+                                        set_windows_webview2_power_mode(&main_wv, false, !is_foc);
+                                    }
                                     if !is_foc {
                                         let seq_check = minimize_seq.clone();
                                         let win_check = power_win.clone();
+                                        let app_check = power_app.clone();
                                         std::thread::spawn(move || {
                                             std::thread::sleep(std::time::Duration::from_secs(10));
                                             if seq_check.load(std::sync::atomic::Ordering::SeqCst) == seq
                                                 && !win_check.is_focused().unwrap_or(true)
                                                 && !win_check.is_minimized().unwrap_or(false)
                                             {
-                                                set_windows_webview2_power_mode(&win_check, false, true);
+                                                if let Some(main_wv) = app_check.get_webview("main") {
+                                                    set_windows_webview2_power_mode(&main_wv, false, true);
+                                                }
                                             }
                                         });
                                     }
@@ -459,7 +466,7 @@ fn main() {
             start_linux_gamepad_poller(handle.clone());
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
-                if let Some(win) = handle.get_webview_window("main") {
+                if let Some(win) = handle.get_window("main") {
                     if !win.is_visible().unwrap_or(true) {
                         reveal_main_window(handle.clone());
                     }

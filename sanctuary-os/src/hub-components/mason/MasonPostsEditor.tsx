@@ -773,67 +773,97 @@ export function MasonPostsEditor({ masonId, masonProfileId, handleOpenMasonProfi
             title={editingPostId ? t("update_transmission", "Update {Dispatch}") : t("post_broadcast", "New {Dispatch}")}
             subtitle={editingPostId ? t("editing_record", "Editing Record") : t("composing_broadcast", "Composing Broadcast")}
             headerActions={
-              <PanelHeaderGroup>
-                {Boolean((editingPostId || 'new') && masonHubDrafts[editingPostId || 'new']) && (
-                  <PanelHeaderButton
-                    onClick={handleDiscardChanges}
-                    disabled={isSubmitting}
-                    tooltip={confirmDiscard ? t("ui_confirm_discard", "Confirm Discard") : t("ui_btn_discard_edits", "Discard Edits")}
-                    icon={confirmDiscard ? t("icon_warning", "warning") : t("icon_delete", "delete")}
-                    variant="danger"
-                    className={confirmDiscard ? "animate-pulse" : ""}
-                  />
-                )}
-                <PanelHeaderButton
-                  onClick={() => setIsPinned(!isPinned)}
-                  disabled={isSubmitting}
-                  tooltip={t("pin_transmission", "Pin {Dispatch}")}
-                  icon={t("icon_push_pin", "push_pin")}
-                  isActive={isPinned}
-                />
-                <PanelHeaderButton
-                  onClick={() => setIsActive(!isActive)}
-                  disabled={isSubmitting}
-                  tooltip={isActive ? t("mark_inactive", "Mark Inactive") : t("mark_active", "Mark Active")}
-                  icon={isActive ? t("icon_visibility", "visibility") : t("icon_visibility_off", "visibility_off")}
-                  isActive={!isActive}
-                  variant={isActive ? "default" : "warning"}
-                />
-                {editingPostId && (
-                  confirmDelete === editingPostId ? (
-                    <PanelHeaderButton
-                      onClick={(e: any) => { e.stopPropagation(); handleDelete(editingPostId); setConfirmDelete(null); closeEditor(); }}
-                      disabled={isSubmitting}
-                      tooltip={t("confirm", "Confirm")}
-                      icon={t("icon_delete_forever", "delete_forever")}
-                      variant="danger"
-                      className="animate-pulse"
-                    />
+              <>
+                <PanelHeaderGroup>
+                  {editingPostId && confirmDelete === editingPostId ? (
+                    <>
+                      <PanelHeaderButton
+                        onClick={(e: any) => { e.stopPropagation(); handleDelete(editingPostId); setConfirmDelete(null); closeEditor(); }}
+                        disabled={isSubmitting}
+                        tooltip={t("confirm", "Confirm")}
+                        icon={t("icon_delete_forever", "delete_forever")}
+                        variant="danger"
+                        className="animate-pulse"
+                      />
+                      <PanelHeaderButton
+                        onClick={(e: any) => { e.stopPropagation(); setConfirmDelete(null); }}
+                        disabled={isSubmitting}
+                        tooltip={t("cancel", "Cancel")}
+                        icon={t("icon_undo", "undo")}
+                      />
+                    </>
+                  ) : confirmDiscard ? (
+                    <>
+                      <PanelHeaderButton
+                        onClick={handleDiscardChanges}
+                        disabled={isSubmitting}
+                        tooltip={t("ui_confirm_discard", "Confirm Discard")}
+                        icon={t("icon_warning", "warning")}
+                        variant="danger"
+                        className="animate-pulse"
+                      />
+                      <PanelHeaderButton
+                        onClick={() => setConfirmDiscard(false)}
+                        disabled={isSubmitting}
+                        tooltip={t("cancel", "Cancel")}
+                        icon={t("icon_undo", "undo")}
+                      />
+                    </>
                   ) : (
+                    <>
+                      <PanelHeaderButton
+                        onClick={closeEditor}
+                        disabled={isSubmitting}
+                        tooltip={t("local_save", "Save Draft Locally")}
+                        icon={t("icon_save", "save")}
+                      />
+                      <PanelHeaderButton
+                        onClick={handleSubmit}
+                        disabled={isSubmitting || !title || !content}
+                        tooltip={isSubmitting ? t("btn_saving", "Saving...") : (editingPostId ? t("update_transmission", "Update {Dispatch}") : t("btn_post", "Post Broadcast"))}
+                        icon={isSubmitting ? t("icon_sync", "sync") : t("icon_send", "send")}
+                        variant={((editingPostId || 'new') && masonHubDrafts[editingPostId || 'new']) ? "warning" : "accent"}
+                        className={isSubmitting ? "animate-pulse" : ""}
+                      />
+                    </>
+                  )}
+                </PanelHeaderGroup>
+                <PanelHeaderGroup overflow>
+                  <PanelHeaderButton
+                    onClick={() => setIsPinned(!isPinned)}
+                    disabled={isSubmitting}
+                    tooltip={t("pin_transmission", "Pin {Dispatch}")}
+                    icon={t("icon_push_pin", "push_pin")}
+                    isActive={isPinned}
+                  />
+                  <PanelHeaderButton
+                    onClick={() => setIsActive(!isActive)}
+                    disabled={isSubmitting}
+                    tooltip={isActive ? t("mark_inactive", "Mark Inactive") : t("mark_active", "Mark Active")}
+                    icon={isActive ? t("icon_visibility", "visibility") : t("icon_visibility_off", "visibility_off")}
+                    isActive={!isActive}
+                    variant={isActive ? "default" : "warning"}
+                  />
+                  {Boolean((editingPostId || 'new') && masonHubDrafts[editingPostId || 'new']) && !confirmDiscard && (
+                    <PanelHeaderButton
+                      onClick={handleDiscardChanges}
+                      disabled={isSubmitting}
+                      tooltip={t("ui_btn_discard_edits", "Discard Edits")}
+                      icon={t("icon_undo", "undo")}
+                      variant="danger"
+                    />
+                  )}
+                  {editingPostId && confirmDelete !== editingPostId && (
                     <PanelHeaderButton
                       onClick={(e: any) => { e.stopPropagation(); setConfirmDelete(editingPostId); }}
                       disabled={isSubmitting}
-                      tooltip={t("purge", "Purge")}
+                      tooltip={t("purge", "{Delete}")}
                       icon={t("icon_delete", "delete")}
                       variant="danger"
                     />
-                  )
-                )}
-                <PanelHeaderButton
-                  onClick={closeEditor}
-                  disabled={isSubmitting}
-                  tooltip={t("local_save", "Save Draft Locally")}
-                  icon={t("icon_save", "save")}
-                />
-                <PanelHeaderButton
-                  onClick={handleSubmit}
-                  disabled={isSubmitting || !title || !content}
-                  tooltip={isSubmitting ? t("btn_saving", "Saving...") : (editingPostId ? t("update_transmission", "Update {Dispatch}") : t("btn_post", "Post Broadcast"))}
-                  icon={isSubmitting ? t("icon_sync", "sync") : t("icon_send", "send")}
-                  variant={((editingPostId || 'new') && masonHubDrafts[editingPostId || 'new']) ? "warning" : "accent"}
-                  className={isSubmitting ? "animate-pulse" : ""}
-                />
-              </PanelHeaderGroup>
+                  )}
+                </PanelHeaderGroup>
+              </>
             }
           >
             <div className="flex flex-col gap-4 mt-1 relative z-10 w-full pb-8 animate-in fade-in slide-in-from-bottom-2 duration-300">

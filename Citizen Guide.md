@@ -36,15 +36,15 @@ When you select a game workspace from the Landing Page or the Top Control Capsul
 
 Inside **Your Vault**, every mod lives safely inside your isolated Vault archive:
 
-- **Global Drag-and-Drop Ingest & Full-Tree Preservation:** Drag supported mod files, `.zip`/`.rar`/`.7z`/`.tar.zst` archives, or `.sanctuary.override.json` sidecars anywhere onto Sanctuary OS. Sanctuary hashes every file with SHA-256 (`DNA`), runs **Bytecode Hound**, preserves multi-folder asset trees where required by the game schema, and lets you choose **Skip** or **Update & Archive** on duplicates.
-- **Category Stat Tiles & Unified Search/Filter Bar:**
-  - The top row of category stat tiles switches primary sub-views (`All`, `Enabled`, `Disabled`, `Version History`, `Unregistered`), paired with the unified search bar and `Filters` popover below.
-- **The Highlander Rule & Explicit Swap Alerts:**
-  - Mods that replace the same single-slot game feature (via Registry `highlander_group_id` or Static Edge `atomic_logic.highlander_group`) never collapse unrelated creators into one folder and **never silently auto-remove your equipped mod**. Equipping a rival throws an explicit **Swap Alert** on the card or inside **Mod Dossier**—letting you choose **Swap**, **Keep Both** (sending the pair to Conflict Radar), or **Cancel**—while **Nuclear Family Cohesion** keeps multi-module suites and companions coupled automatically.
+- **Global Drag-and-Drop Ingest, Two-Stage Download Intercept Queue & Verified Direct CDN:** Drag supported mod files, `.zip`/`.rar`/`.7z`/`.tar.zst` archives, or `.sanctuary.override.json` sidecars anywhere onto Sanctuary OS. Sanctuary hashes every file with SHA-256 (`DNA`), runs **Bytecode Hound v4**, preserves multi-folder asset trees where required by the game schema, auto-streams **Verified-`{Mason}`-Only Direct CDN** releases (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover while routing unverified/unlinked `{Nexus}` entries strictly to creator landing pages), and guides multi-download batches cleanly through the **Two-Stage Download Intercept Queue** (`Auto-Download Review` -> `Batched Guided Browser Stepper` -> `Final Keep/Disregard Summary`).
+- **5 `{Vault}` Top Tabs, Unified Filters & Universal `DLC Manager`:**
+  - The top stat-tile carousel switches across 5 primary views (**`Overview` | `{Vault}` | `In {Blueprint}` | `Not Equipped` | `Archives`** evaluated across active + backed-up Engine versions), paired with the unified search bar, `Required DLC` `{Vault}` filters, and the schema-driven **`DLC Manager`** (`GameSchema.launch_args_dlc_mask_template` + two-panel card UI).
+- **The Highlander Rule, Bidirectional Twin Cohesion & Local Break-Up / Restore Grouping:**
+  - Mods that replace the same single-slot game feature (via Registry `highlander_group_id` or Static Edge `atomic_logic.highlander_group`) never collapse unrelated creators into one folder and **never silently auto-remove your equipped mod**. Equipping a rival throws an explicit **Swap Alert** on the card or inside **Mod Dossier**—letting you choose **Swap**, **Keep Both** (sending the pair to Conflict Radar), or **Cancel**—while bidirectional **Twin Atomic Logic & Folder Yeet Cascades** keep multi-module suites coupled and **Break-Up / Restore Grouping** lets you ungroup or restore local collection/family cards non-destructively.
 - **Echo Archive & Family Rollbacks (`Backups/Mods/`):**
   - Every installed mod is archived from **Version #1** using zero-extra-byte OS hardlinks via **Echo Archive**. Open **Version History** (or click **Versions** inside any **Mod Dossier**) to roll back an entire multi-file suite via the **Suite Revision Matrix**, or let **Patch Fire Drill** detect `Auto-Swap Ready` local versions automatically.
-- **Mod Card Anatomy, Suite Grouping & Mod Dossiers:**
-  - Multi-part mod families and script+module twins coalesce into a single clean Parent Card with an expandable `{N} Linked Modules` drawer, `Stable` / `Unstable` / `Corrupted` outline badges (with rich hover diagnostics and creator **Issue & Cause Details**), 1-click Collection `Add All` / `Remove All`, **Deep Yeet** full teardown, and customizable Local Dossiers.
+- **Two-Axis `{Mod}` Badges, Strict Tier-0 Sync Privacy & Mod Dossiers:**
+  - Every `{Vault}` card displays clean two-axis badges (`[ {Nexus} | Edge | Local ]` sync source + `Stable` / `Unstable` / `Corrupted` operational status with rich hover diagnostics), enforces strict Tier-0 `{Nexus}` sync privacy (with volatile-RAM-only compliance hash-tier caching), supports 1-click Collection `Add All` / `Remove All`, **Deep Yeet** full teardown, and customizable Local Dossiers.
 
 ## Stage 4: Blueprints, Patch Fire Drill, Beam to Rig & Pocket Radar
 
@@ -65,12 +65,12 @@ Inside **Your Vault**, every mod lives safely inside your isolated Vault archive
 Catch collisions before launching and verify suspect mods inside an anti-cheat-safe, save-airgapped proving ground:
 
 - **100% Deterministic Conflict Radar & Frame-0 Hydration:**
-  - Eliminates noisy binary/XML guesswork so Conflict Radar flags only **verified collisions**: Authoritative Exclusive Slots & `.sanctuary.manifest.json` rules, exact physical/VFS file path overwrites, and true SHA-256 or multi-version duplicates—rehydrating your last scan state immediately on frame 0 and resolving conflicts cleanly via Card-Select + Confirm.
+  - Eliminates noisy binary/XML guesswork so Conflict Radar flags only **verified collisions**: Authoritative Exclusive Slots & `.sanctuary.manifest.json` rules, exact physical/VFS file path overwrites, and true SHA-256 or multi-version duplicates—rehydrating your last scan state immediately on frame 0 and resolving conflicts cleanly via Card-Select + Confirm (while uncataloged internal binary-record overlaps are tested safely in **Groundhog Sandbox** or declared via creator manifests and Spoke rules).
 - **Priority Compiler (Game-Agnostic Load Order Engine):**
   - Compiles topological load orders across `folder_priority`, `manifest_list`, `numeric_prefix`, and `timestamp`, complete with directional `Must Load After / Before` rules, Loop Breaker resolution, and a searchable **Scan Scope** Blueprint selector.
 - **Groundhog Sandbox, Save Doctor & Crash Autopsy:**
   - **2-Column Environment Builder & Crash Autopsy:** Stage a **Primary Mod**, **Dependencies**, and **Conflict Check** on the sticky **Active Test Bench** (staging only the target mod + its twin without collection sibling bleed), or paste crash logs into **Crash Autopsy** (`Corrupted`, `Unstable`, `Unrelated` pinned known errors).
-  - **Save Doctor & Homestead Save Airgap (4-Stage Passive Timer):** Seals live saves in an external Vault mirror (`SanctuarySaveVault`) and mounts a **disposable copy** of your read-only **Golden Baseline Lab Test Save** on every run—waiting for loading screens to settle, suspending on `ESC` pause menus with **zero overlays or anti-cheat hooks**, playing **native fullscreen PCM audio chimes** when the timer finishes, auditing Stage 4 in-game saves for magic-byte corruption, and discarding the mutated test copy on 1-click teardown.
+  - **Save Doctor, Homestead Save Airgap & Ephemeral `{Lab}` Attestation (4-Stage Passive Timer):** Seals live saves in an external Vault mirror (`SanctuarySaveVault`) and mounts a **disposable copy** of your read-only **Golden Baseline Lab Test Save** on every run—waiting for loading screens to settle, suspending on `ESC` pause menus with **zero overlays or anti-cheat hooks**, playing **native fullscreen PCM audio chimes** when the timer finishes, signing opt-in verification receipts with an **ephemeral per-process in-memory Ed25519 key** (using redacted `save_checkpoint_verified` tokens so local save-slot and character names are never published in `homestead_lab_logs`), auditing Stage 4 in-game saves for magic-byte corruption, and discarding the mutated test copy on 1-click teardown.
 
 ## Stage 6: Live-Wire Workbench & Time Capsule
 
@@ -85,7 +85,7 @@ Configure mod settings visually, sync live in-game config changes, and seal mult
 
 Every Citizen inherits local creator tooling, backed by zero-knowledge auth, hardware passkeys, and multi-format bytecode inspection:
 
-- **Open Mason Workshop (Inherited by All Citizens):** Access **Dev Sandbox**, **Mason IDE**, **Unified 3-Tile Artifact Studio**, **Theme Forge** (6 optical sliders + Content-Addressed `<= 250 KB` WebP / External HTTPS wallpapers), **Lexicon Visual Studio**, **Notepad**, and **Edge Direct Push**—with Verified Mason clearance unlocking direct cloud publishing to **The Nexus** (distinct from **Creator Airlock**, Homestead Lab's save-airgapped external-tool launcher).
+- **Open Mason Workshop & 3-Tab Creator Hubs:** Access **Dev Sandbox**, **Mason IDE**, **Unified 3-Tile Artifact Studio**, **Theme Forge** (6 optical sliders + Content-Addressed `<= 250 KB` WebP / External HTTPS wallpapers), **Lexicon Visual Studio**, **Notepad**, and **Edge Direct Push**—while **`{Mason} Workshop`** organizes a **3-Tab `{Mods}` Hub** (`Overview` | `{Mods}` | `Registry` with Pending-Only `Sandbox`, `{Nexus}`, and `Static Edge` lanes + Metadata-Only Static Edge sync) and a dedicated **3-Tab `Reports` Hub** (`Overview` | `Bug Reports` | `Issues` with 1-click Groundhog `{Blueprint}` repro cloning), and Verified Mason clearance unlocks direct cloud publishing to **The Nexus** (distinct from **Creator Airlock**, Homestead Lab's save-airgapped external-tool launcher).
 - **Zero-Knowledge Seal, CNSA 1.0 Cross-Device Sign-In & Gatekeeper Clearance:** Protects accounts with **600,000-iteration PBKDF2 + Bcrypt** stretching and **600k Blinded Email Aliases**, signing in seamlessly on Steam Deck, Desktop, or Web via **ECDH P-384 Cross-Device Sign-In (`QR + 6-Digit Rig Code` + 2-Digit Number Match)** and unlocking Elevated Hubs via Windows Hello, **Gatekeeper Clearance** (macOS Touch ID + `com.apple.quarantine` stripping), a **12-hour Device-Bound Passkey Seal**, or a **Live Phone/PC Companion Passkey Handshake** via W3C Web Push, backed by **Ghost Scrubber** in-memory PII log sanitization.
 - **Bytecode Hound v4 & Zero-Choice Lockdown (`Tier 8 Malware ONLY`):** Inspects archives, `.NET` `#US` heaps, recursive Base64/Zlib/Gzip streams, scripts, `.pyc` bytecode, and native plugins against Core + Spoke heuristics, locking the OS shell under **Zero-Choice Lockdown** strictly on **Compliance Tier 8 (Confirmed Malware) ONLY** (`Tiers 1–7` never inspect, quarantine, or delete local files) until Citizen-signed **Secure Shred**.
 
@@ -99,16 +99,16 @@ Independent Masons and **FCL Compliance Tier 1–4** creators (or self-hosted Ti
 
 Configure any game engine and translate or theme the entire operating system in minutes:
 
-- **Universal Master Schema & Schema Forge (27 Engine Presets):** 5-tab visual studio (`Identity & Paths`, `Extensions & Routes`, `Load Order, Radar & Lab`, `Logs & Backups`, `Creation Rules`) supporting multi-folder asset trees, secondary `install_routes`, Overwrite capture & `ini_mutations`, structured XML/manifest compilers, Two-Tier **Community Creation Kits**, and an interactive **Schema Guide** (paired with DB-driven Spoke `public.taxonomy` categories and `public.known_exception_rules`).
-- **Code-Switch (Sparse Delta Packs & 1-Click Auto-Translate):** Backed by an auto-extracted **`10,000+`-key `en-default.json` baseline**, custom packs store only lightweight **Sparse Delta Overrides**, update OS-wide nouns dynamically via **21 `{Glossary}` Tokens**, and include a **2-Step Creation Wizard**, Source-First UI String Browser, Guided Icon Overrides, and **1-Click Neural Auto-Translate across 28+ languages**.
+- **Universal Master Schema, Universal `DLC Manager` & Schema Forge (27 Engine Presets):** 5-tab visual studio (`Identity & Paths`, `Extensions & Routes`, `Load Order, Radar & Lab`, `Logs & Backups`, `Creation Rules`) supporting multi-folder asset trees, secondary `install_routes`, universal schema-driven `DLC Manager` masking (`GameSchema.launch_args_dlc_mask_template`), Overwrite capture & `ini_mutations`, structured XML/manifest compilers, Two-Tier **Community Creation Kits**, and an interactive **Schema Guide** (paired with DB-driven Spoke `public.taxonomy` categories and `public.known_exception_rules`).
+- **Code-Switch (Sparse Delta Packs & 1-Click Auto-Translate):** Backed by an auto-extracted **`10,400+`-key `en-default.json` baseline**, custom packs store only lightweight **Sparse Delta Overrides**, update OS-wide nouns dynamically via **21 `{Glossary}` Tokens**, and include a **2-Step Creation Wizard**, Source-First UI String Browser, Guided Icon Overrides, and **1-Click Neural Auto-Translate across 28+ languages**.
 
 ## Stage 10: Command Center Support Desk, Sovereign Covenants & Cut the Cord
 
 Track open support tickets, audit transparent monthly server ledgers, or launch a Sovereign Partner Spoke:
 
 - **Command Center Support Desk & Scoped Tickets:** View and reply to your active **Spoke Support Tickets** right from **Command Center** (or switch cleanly between Spoke and Keepers Core tickets inside **Settings -> Support Tickets**).
-- **Transparent Monthly Cost Ledgers & `$5 = +30 Days` Dev Builds:** Inspect itemized 2-column **Cost vs. Spending Reports** and live carryover ledgers in **Supporter & Perks**, stack `+30 days` of Global Dev Build access per `$5` donated (`0%` Sanctuary cut), and sync Verified Mason supporter perks across rigs with Zero-PII E2EE.
-- **Cut the Cord, `SRK1` Spoke Relink & Mirror Uplink:** Partner communities retain 100% database and donation ownership under **Sovereign Covenants**, can execute irreversible **Cut the Cord** severance behind a `"CUT THE CORD"` phrase lock, let returning users claim legacy Spoke profiles cleanly with **`SRK1` Spoke Relink Tokens**, and stay aligned via **Mirror Uplink** offline baselines + live cloud updates.
+- **Transparent Monthly Cost Ledgers & `$5 = +30 Days` Burn-on-Redeem Blind Vouchers:** Inspect itemized 2-column **Cost vs. Spending Reports** and live carryover ledgers in **Supporter & Perks**, stack quantized `+30 days` of Global Dev Build access per `$5` donated (`0%` Sanctuary cut) via atomic burn-on-redeem **Blind Donation Vouchers (`bdv1_*`)** with UTC-day-bucketed timestamps and zero odd-cent remainders, and sync Verified Mason supporter perks across rigs with Zero-PII E2EE.
+- **Cut the Cord, Pairwise Blinded UUIDs (`UUIDv8`), `SRK1` Spoke Relink & Mirror Uplink:** Partner communities (`schema.sql v16`, `64` tables) retain 100% database and donation ownership under **Sovereign Covenants**, isolate federated user IDs via **Pairwise Per-Spoke Blinded `UUIDv8` identities** (`SPOKE_VAULT_MASTER_KEY`) and per-Spoke `Citizen_<8hex>` pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and `check_hardware_ban` RPCs), can execute irreversible **Cut the Cord** severance behind a `"CUT THE CORD"` phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with **`SRK1` Spoke Relink Tokens** (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via **Mirror Uplink** offline baselines + live cloud updates.
 
 ---
 
@@ -116,16 +116,16 @@ Track open support tickets, audit transparent monthly server ledgers, or launch 
 
 1. **The Cartographer & 7-Domain Settings:** Cross-platform drive reconnaissance (Windows `.exe` + 1-click symlink unlock, macOS `.app`, and **Deck Overdrive** Proton `compatdata` + SD cards), separated OS-wide **Master Vault Path** (**Zero-Copy Exodus**) vs. **Game-Only Auto Detect**, auto-resolved **Saves, Logs & Cache**, Per-Space Chameleon/Lexicon assignments, and Per-Spoke Notification Muting.
 2. **The Command Center:** Unified conflict/readiness stat tiles, border-tinted Liquid Glass **System Alert Cards** with `Ignore` / `Restore`, followed-creator **Comm-Link** tailoring, live **Spoke Support** Open Tickets, `2x3` **System Telemetry**, **Jump Gate (`Ctrl+K`)**, and **Deck Overdrive**.
-3. **Symlink Airgap, The Highlander Rule & Echo Archive:** Zero-copy symlink projection, multi-file **Nuclear Family Cohesion**, **The Highlander Rule** explicit swap alerts (`Swap` / `Keep Both`), zero-byte hardlink **Echo Archive (`Backups/Mods/`)**, **Suite Revision Matrix**, 279-mod instant Collection equipping, and **Deep Yeet** cascades.
+3. **5-Tab `{Vault}`, Symlink Airgap, The Highlander Rule & Universal `DLC Manager`:** Zero-copy symlink projection across `Overview` | `{Vault}` | `In {Blueprint}` | `Not Equipped` | `Archives` (evaluated across active + backed-up Engine versions), two-axis `[ {Nexus} | Edge | Local ]` + status badges, strict Tier-0 sync privacy, bidirectional Twin Atomic Logic & Folder Yeet Cascades, local Break-Up / Restore Grouping, **The Highlander Rule** explicit swap alerts (`Swap` / `Keep Both`), schema-driven **`DLC Manager`** (`launch_args_dlc_mask_template`), and zero-byte hardlink **Echo Archive (`Backups/Mods/`)**.
 4. **Blueprints, Patch Fire Drill & Beam to Rig:** 1-to-1 **Patch Fire Drill** with **1-Click Clone Ready Blueprint**, 3-mode Cloud Blueprint visibility (`Public` / `Unlisted` / `Private`), autonomous SHA-256 self-healing, concurrent GZIP + AES-256-GCM **Beam to Rig**, and **Pocket Radar**.
-5. **The Nexus, Creation Kits & Smart `Update All` Browser (`1 of N`):** Discovery for Mods, Blueprints, Sparse Delta Lexicons, Content-Addressed Chameleons, Config Templates (`workbench_template`), and Community Creation Kits (`creation_kit`), paired with unified **`Update All`** and the custom-theme-neutral **Side Browser** (`1 of N`).
+5. **The Nexus, Verified Direct CDN & Two-Stage Download Intercept Queue (`1 of N`):** Discovery for Mods, Blueprints, Sparse Delta Lexicons, Content-Addressed Chameleons, Config Templates (`workbench_template`), and Community Creation Kits (`creation_kit`), paired with **Verified-`{Mason}`-Only Automated Direct CDN Downloads** (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover) and the **Two-Stage Download Intercept Queue** (`Auto-Download Review` -> `Batched Guided Browser Stepper` -> `Final Keep/Disregard Summary`).
 6. **Deterministic Conflict Radar & Priority Compiler:** Zero-guesswork collision detection (Authoritative Exclusive Slots/manifests, exact physical/VFS file overwrites, and SHA-256/multi-version duplicates with frame-0 hydration), Card-Select + Confirm resolution, directional load rules (`Lock Manual Order`), and structured manifest compilation.
-7. **Groundhog Sandbox & Save Doctor:** Externalized immortal Vault save mirror, **Save Doctor** read-only Golden Baseline + disposable test copy with Stage 4 magic-byte corruption auditing, zero-anti-cheat passive 4-stage timer, native fullscreen PCM chimes, **Homestead Save Airgap**, and **Crash Autopsy** pinned diagnostics.
-8. **Time Capsule & Live-Wire Workbench:** Zero-copy `rayon` delta-math & OS hardlink pointer indexing (`Engine Core` instant version pointer swaps + strictly additive `World State` save restores), build-aware **DEFCON 1 Shield** (skips already-indexed patches and guides post-update pointer indexing so patches never need redownloading), storage-cap pruning, and 60 FPS 2-column visual config editing with **Live-Wire Diff** timelines.
-9. **Liquid Glass Optics, Zero-Knowledge Seal & Zero-Choice Lockdown:** 1:1 physical-pixel WebGL2 refraction, `<= 250 KB` content-addressed WebP wallpapers + external HTTPS URLs, OWASP 600k Zero-Knowledge Auth, **Gatekeeper Clearance** Touch ID & Companion Handshakes, **Ghost Scrubber**, and **Bytecode Hound** **Zero-Choice Lockdown**.
-10. **Edge Pulse & Edge Direct Push:** Bounded concurrent Rust polling (`ETag` / `304` cached `.sanctuary.manifest.json` & `catalog.json`), 6-provider 1-click **Edge Direct Push**, and automatic `previous_hashes` lineage rollover.
-11. **Universal Master Schema & Code-Switch:** **Schema Forge** with **27** engine presets, multi-folder asset trees, secondary `install_routes`, **`7,300+`**-key auto-extracted baseline, 21 `{Glossary}` tokens, Source-First Studio, DB-driven categories/exception rules, and **1-Click Neural Auto-Translate (28+ languages)**.
-12. **Sovereign Covenants, Cut the Cord & Mirror Uplink:** Sub-second Elevated Hubs, 100% Wayfinder-isolated community donations, itemized monthly Cost vs. Spending ledgers, **Cut the Cord** severance, cryptographic **`SRK1` Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.
+7. **Groundhog Sandbox & Save Doctor:** Externalized immortal Vault save mirror, **Save Doctor** read-only Golden Baseline + disposable test copy with Stage 4 magic-byte corruption auditing, ephemeral per-process in-memory Ed25519 `{Lab}` attestation keys & redacted `save_checkpoint_verified` tokens, zero-anti-cheat passive 4-stage timer, native fullscreen PCM chimes, **Homestead Save Airgap**, and **Crash Autopsy** pinned diagnostics.
+8. **Time Capsule, Live-Wire Workbench & `{Mason} Workshop` Hubs:** Zero-copy `rayon` delta-math & OS hardlink pointer indexing (`Engine Core` instant version pointer swaps + strictly additive `World State` save restores), build-aware **DEFCON 1 Shield**, 60 FPS 2-column visual config editing with **Live-Wire Diff**, and `{Mason} Workshop`'s **3-Tab `{Mods}` Hub** (`Pending-Only` lanes + Metadata-Only Static Edge sync) & **3-Tab `Reports` Hub** (1-click Groundhog repro cloning).
+9. **Liquid Glass Optics, Zero-Knowledge Seal & Zero-Choice Lockdown:** 1:1 physical-pixel WebGL2 refraction, `<= 250 KB` content-addressed WebP wallpapers + external HTTPS URLs, OWASP 600k Zero-Knowledge Auth, Pairwise Per-Spoke Blinded `UUIDv8` + `Citizen_<8hex>` handles, **Gatekeeper Clearance** Touch ID & Companion Handshakes, **Ghost Scrubber**, and **Bytecode Hound v4** **Zero-Choice Lockdown**.
+10. **Edge Pulse & Edge Direct Push:** Bounded concurrent Rust polling (`ETag` / `304` cached `.sanctuary.manifest.json` & `.sanctuary.catalog.json`), multi-host 1-click **Edge Direct Push**, Metadata-Only Static Edge sync, and automatic `previous_hashes` lineage rollover.
+11. **Universal Master Schema & Code-Switch:** **Schema Forge** with **27** engine presets, multi-folder asset trees, secondary `install_routes`, `launch_args_dlc_mask_template` DLC masking, **`10,400+`**-key auto-extracted baseline, 21 `{Glossary}` tokens, Source-First Studio, DB-driven categories/exception rules, and **1-Click Neural Auto-Translate (28+ languages)**.
+12. **Sovereign Covenants, Cut the Cord & Mirror Uplink:** Sub-second Elevated Hubs, `schema.sql v16` (`64` tables) & `schema_os.sql v9` (`32` tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`), **Cut the Cord** severance, cryptographic **`SRK1` Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.
 
 ---
 
@@ -143,7 +143,7 @@ Sanctuary OS enforces a strict separation between **Game Spoke Roles (`userRole`
 ## Tier 2: Verified Mason (Verified Mod Creator)
 
 - **Scope:** Active Game Spoke (`userRole = 'mason'` / `isVerifiedMason = true`). Protected by **Zero-Knowledge Seal**.
-- **Verified Fast-Lane & Nexus Publishing:** Bypasses crowd Scout thresholds to submit verified Tier-0 mods, Lexicons, Chameleons (`<= 250 KB` WebP or external HTTPS URLs), and Workbench Templates directly to Architect review.
+- **Verified Fast-Lane, 3-Tab Creator Hubs & Direct CDN Consent:** Bypasses crowd Scout thresholds to submit verified Tier-0 mods, Creation Kits, Lexicons, Chameleons (`<= 250 KB` WebP or external HTTPS URLs), and Config Templates directly to Architect review; unlocks **Verified-Mason-Only Automated Direct CDN Downloads** (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover); and provides the **3-Tab `{Mods}` Hub** (`Overview` | `{Mods}` | `Registry` Pending-Only `Sandbox`/`{Nexus}`/`Static Edge` lanes + Metadata-Only Static Edge sync) and dedicated **3-Tab `Reports` Hub** (`Overview` | `Bug Reports` | `Issues` with 1-click Groundhog `{Blueprint}` repro cloning).
 - **Public Showcase & Creator Identity:** Manage your public Mason Profile, featured releases, **The Highlander Rule** Exclusive Slots, dependency trees, and multi-range game compatibility rules.
 - **Comm-Link Broadcasts & Support:** Publish rich Markdown release announcements and polling dispatches to followers, and submit creator diagnostic dossiers.
 - **0%-Cut Supporter Bridge & Edge Pulse:** Link Patreon, Ko-fi, or custom membership perks with **0% Sanctuary cut** (plus Zero-PII E2EE Multi-Rig perk sync), contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags directly in **Mason Workshop**, and ship FCL Tiers 1–4 or self-hosted Tier 0 creations cleanly via **Edge Pulse** static manifests.
@@ -261,7 +261,7 @@ A **Master Schema JSON** (`sanctuary_schemas`) is the engine blueprint that make
 Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Switch**:
 
 1. **Guided 2-Step Creation & Sparse Delta Override Packs:**
-   - Choose **Vocabulary / Theme** or **Language Translation** (28+ languages) in the 2-step creation drawer. Every custom pack stores only **Sparse Delta Overrides** that inherit automatically from the auto-extracted **`7,400+`-key `en-default.json` baseline**—meaning zero bloat and zero missing-string placeholders.
+   - Choose **Vocabulary / Theme** or **Language Translation** (28+ languages) in the 2-step creation drawer. Every custom pack stores only **Sparse Delta Overrides** that inherit automatically from the auto-extracted **`10,400+`-key `en-default.json` baseline**—meaning zero bloat and zero missing-string placeholders.
 2. **4-Tab Source-First Visual Studio:**
    - **Tab 1 (`Core Vocabulary`):** Edit all **21 Dynamic `{Glossary}` Tokens** (`{Mod}`, `{Vault}`, `{Blueprint}`, `{Mason}`, `{Citizen}`, `{Lab}`, `{Backups}`, `{Settings}`, etc.) with live real-sentence casing and `"a"`/`"an"` grammar previews.
    - **Tab 2 (`UI Strings`):** Browse strings by section with Default English source text always visible directly above every input, plus `All / Customized / Untranslated` status pills.
@@ -382,24 +382,24 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "walk_3_c_1",
               "icon": "check_circle",
-              "title": "Global Drag-and-Drop Ingest & Full-Tree Preservation",
-              "desc": "Drag supported mod files, .zip/.rar/.7z/.tar.zst archives, or .sanctuary.override.json sidecars anywhere onto Sanctuary OS. Sanctuary hashes every file with SHA-256 (DNA), runs Bytecode Hound, preserves multi-folder asset trees where required by the game schema, and lets you choose Skip or Update & Archive on duplicates.",
+              "title": "Global Drag-and-Drop Ingest, Two-Stage Download Intercept Queue & Verified Direct CDN",
+              "desc": "Drag supported mod files, .zip/.rar/.7z/.tar.zst archives, or .sanctuary.override.json sidecars anywhere onto Sanctuary OS. Sanctuary hashes every file with SHA-256 (DNA), runs Bytecode Hound v4, preserves multi-folder asset trees where required by the game schema, auto-streams Verified-Mason-Only Direct CDN releases (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover while routing unverified/unlinked The Nexus entries strictly to creator landing pages), and guides multi-download batches cleanly through the Two-Stage Download Intercept Queue (Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary).",
               "pending": false,
               "roadmapStatus": "completed"
             },
             {
               "id": "walk_3_c_2",
               "icon": "check_circle",
-              "title": "Category Stat Tiles & Unified Search/Filter Bar",
-              "desc": "The top row of category stat tiles switches primary sub-views (All, Enabled, Disabled, Version History, Unregistered), paired with the unified search bar and Filters popover below.",
+              "title": "5 Vault Top Tabs, Unified Filters & Universal DLC Manager",
+              "desc": "The top stat-tile carousel switches across 5 primary views (Overview | Vault | In Blueprint | Not Equipped | Archives evaluated across active + backed-up Engine versions), paired with the unified search bar, Required DLC Vault filters, and the schema-driven DLC Manager (GameSchema.launch_args_dlc_mask_template + two-panel card UI).",
               "pending": false,
               "roadmapStatus": "completed"
             },
             {
               "id": "walk_3_c_3",
               "icon": "check_circle",
-              "title": "The Highlander Rule & Explicit Swap Alerts",
-              "desc": "Mods that replace the same single-slot game feature (via Registry highlander_group_id or Static Edge atomic_logic.highlander_group) never collapse unrelated creators into one folder and never silently auto-remove your equipped mod. Equipping a rival throws an explicit Swap Alert on the card or inside Mod Dossier—letting you choose Swap, Keep Both (sending the pair to Conflict Radar), or Cancel—while Nuclear Family Cohesion keeps multi-module suites and companions coupled automatically.",
+              "title": "The Highlander Rule, Bidirectional Twin Cohesion & Local Break-Up / Restore Grouping",
+              "desc": "Mods that replace the same single-slot game feature (via Registry highlander_group_id or Static Edge atomic_logic.highlander_group) never collapse unrelated creators into one folder and never silently auto-remove your equipped mod. Equipping a rival throws an explicit Swap Alert on the card or inside Mod Dossier—letting you choose Swap, Keep Both (sending the pair to Conflict Radar), or Cancel—while bidirectional Twin Atomic Logic & Folder Yeet Cascades keep multi-module suites coupled and Break-Up / Restore Grouping lets you ungroup or restore local collection/family cards non-destructively.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -414,8 +414,8 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "walk_3_c_5",
               "icon": "check_circle",
-              "title": "Mod Card Anatomy, Suite Grouping & Mod Dossiers",
-              "desc": "Multi-part mod families and script+module twins coalesce into a single clean Parent Card with an expandable {N} Linked Modules drawer, Stable / Unstable / Corrupted outline badges (with rich hover diagnostics and creator Issue & Cause Details), 1-click Collection Add All / Remove All, Deep Yeet full teardown, and customizable Local Dossiers.",
+              "title": "Two-Axis Artifact Badges, Strict Tier-0 Sync Privacy & Mod Dossiers",
+              "desc": "Every Vault card displays clean two-axis badges ([ The Nexus | Edge | Local ] sync source + Stable / Unstable / Corrupted operational status with rich hover diagnostics), enforces strict Tier-0 The Nexus sync privacy (with volatile-RAM-only compliance hash-tier caching), supports 1-click Collection Add All / Remove All, Deep Yeet full teardown, and customizable Local Dossiers.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -477,7 +477,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "walk_5_c1",
               "icon": "emoji_events",
               "title": "100% Deterministic Conflict Radar & Frame-0 Hydration",
-              "desc": "Eliminates noisy binary/XML guesswork so Conflict Radar flags only verified collisions: Authoritative Exclusive Slots & .sanctuary.manifest.json rules, exact physical/VFS file path overwrites, and true SHA-256 or multi-version duplicates—rehydrating your last scan state immediately on frame 0 and resolving conflicts cleanly via Card-Select + Confirm.",
+              "desc": "Eliminates noisy binary/XML guesswork so Conflict Radar flags only verified collisions: Authoritative Exclusive Slots & .sanctuary.manifest.json rules, exact physical/VFS file path overwrites, and true SHA-256 or multi-version duplicates—rehydrating your last scan state immediately on frame 0 and resolving conflicts cleanly via Card-Select + Confirm (while uncataloged internal binary-record overlaps are tested safely in Groundhog Sandbox or declared via creator manifests and Spoke rules).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -493,7 +493,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "walk_5_c3",
               "icon": "science",
               "title": "Groundhog Sandbox, Save Doctor & Crash Autopsy",
-              "desc": "2-Column Environment Builder & Crash Autopsy: Stage a Primary Mod, Dependencies, and Conflict Check on the sticky Active Test Bench (staging only the target mod + its twin without collection sibling bleed), or paste crash logs into Crash Autopsy (Corrupted, Unstable, Unrelated pinned known errors). Save Doctor & Homestead Save Airgap (4-Stage Passive Timer): Seals live saves in an external Vault mirror (SanctuarySaveVault) and mounts a disposable copy of your read-only Golden Baseline Lab Test Save on every run—waiting for loading screens to settle, suspending on ESC pause menus with zero overlays or anti-cheat hooks, playing native fullscreen PCM audio chimes when the timer finishes, auditing Stage 4 in-game saves for magic-byte corruption, and discarding the mutated test copy on 1-click teardown.",
+              "desc": "2-Column Environment Builder & Crash Autopsy: Stage a Primary Mod, Dependencies, and Conflict Check on the sticky Active Test Bench (staging only the target mod + its twin without collection sibling bleed), or paste crash logs into Crash Autopsy (Corrupted, Unstable, Unrelated pinned known errors). Save Doctor, Homestead Save Airgap & Ephemeral Homestead Attestation (4-Stage Passive Timer): Seals live saves in an external Vault mirror (SanctuarySaveVault) and mounts a disposable copy of your read-only Golden Baseline Lab Test Save on every run—waiting for loading screens to settle, suspending on ESC pause menus with zero overlays or anti-cheat hooks, playing native fullscreen PCM audio chimes when the timer finishes, signing opt-in verification receipts with an ephemeral per-process in-memory Ed25519 key (using redacted save_checkpoint_verified tokens so local save-slot and character names are never published in homestead_lab_logs), auditing Stage 4 in-game saves for magic-byte corruption, and discarding the mutated test copy on 1-click teardown.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -538,8 +538,8 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "walk_7_c1",
               "icon": "handyman",
-              "title": "Open Mason Workshop (Inherited by All Citizens)",
-              "desc": "Access Dev Sandbox, Mason IDE, Unified 3-Tile Artifact Studio, Theme Forge (6 optical sliders + Content-Addressed <= 250 KB WebP / External HTTPS wallpapers), Lexicon Visual Studio, Notepad, and Edge Direct Push—with Verified Mason clearance unlocking direct cloud publishing to The Nexus (distinct from Creator Airlock, Homestead Lab's save-airgapped external-tool launcher).",
+              "title": "Open Mason Workshop & 3-Tab Creator Hubs",
+              "desc": "Access Dev Sandbox, Mason IDE, Unified 3-Tile Artifact Studio, Theme Forge (6 optical sliders + Content-Addressed <= 250 KB WebP / External HTTPS wallpapers), Lexicon Visual Studio, Notepad, and Edge Direct Push—while Mason Workshop organizes a 3-Tab Artifacts Hub (Overview | Artifacts | Registry with Pending-Only Sandbox, The Nexus, and Static Edge lanes + Metadata-Only Static Edge sync) and a dedicated 3-Tab Reports Hub (Overview | Bug Reports | Issues with 1-click Groundhog Blueprint repro cloning), and Verified Mason clearance unlocks direct cloud publishing to The Nexus (distinct from Creator Airlock, Homestead Lab's save-airgapped external-tool launcher).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -592,8 +592,8 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "walk_9_c_1",
               "icon": "check_circle",
-              "title": "Universal Master Schema & Schema Forge (27 Engine Presets)",
-              "desc": "5-tab visual studio (Identity & Paths, Extensions & Routes, Load Order, Radar & Lab, Logs & Backups, Creation Rules) supporting multi-folder asset trees, secondary install_routes, Overwrite capture & ini_mutations, structured XML/manifest compilers, Two-Tier Community Creation Kits, and an interactive Schema Guide (paired with DB-driven Spoke public.taxonomy categories and public.known_exception_rules).",
+              "title": "Universal Master Schema, Universal DLC Manager & Schema Forge (27 Engine Presets)",
+              "desc": "5-tab visual studio (Identity & Paths, Extensions & Routes, Load Order, Radar & Lab, Logs & Backups, Creation Rules) supporting multi-folder asset trees, secondary install_routes, universal schema-driven DLC Manager masking (GameSchema.launch_args_dlc_mask_template), Overwrite capture & ini_mutations, structured XML/manifest compilers, Two-Tier Community Creation Kits, and an interactive Schema Guide (paired with DB-driven Spoke public.taxonomy categories and public.known_exception_rules).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -601,7 +601,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "walk_9_c_2",
               "icon": "check_circle",
               "title": "Code-Switch (Sparse Delta Packs & 1-Click Auto-Translate)",
-              "desc": "Backed by an auto-extracted 10,000+-key en-default.json baseline, custom packs store only lightweight Sparse Delta Overrides, update OS-wide nouns dynamically via 21 Glossary Tokens, and include a 2-Step Creation Wizard, Source-First UI String Browser, Guided Icon Overrides, and 1-Click Neural Auto-Translate across 28+ languages.",
+              "desc": "Backed by an auto-extracted 10,400+-key en-default.json baseline, custom packs store only lightweight Sparse Delta Overrides, update OS-wide nouns dynamically via 21 Glossary Tokens, and include a 2-Step Creation Wizard, Source-First UI String Browser, Guided Icon Overrides, and 1-Click Neural Auto-Translate across 28+ languages.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -627,16 +627,16 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "walk_10_c2",
               "icon": "gavel",
-              "title": "Transparent Monthly Cost Ledgers & $5 = +30 Days Dev Builds",
-              "desc": "Inspect itemized 2-column Cost vs. Spending Reports and live carryover ledgers in Supporter & Perks, stack +30 days of Global Dev Build access per $5 donated (0% Sanctuary cut), and sync Verified Mason supporter perks across rigs with Zero-PII E2EE.",
+              "title": "Transparent Monthly Cost Ledgers & $5 = +30 Days Burn-on-Redeem Blind Vouchers",
+              "desc": "Inspect itemized 2-column Cost vs. Spending Reports and live carryover ledgers in Supporter & Perks, stack quantized +30 days of Global Dev Build access per $5 donated (0% Sanctuary cut) via atomic burn-on-redeem **Blind Donation Vouchers (bdv1_*)** with UTC-day-bucketed timestamps and zero odd-cent remainders, and sync Verified Mason supporter perks across rigs with Zero-PII E2EE.",
               "pending": false,
               "roadmapStatus": "completed"
             },
             {
               "id": "walk_10_c3",
               "icon": "cloud_sync",
-              "title": "Cut the Cord, SRK1 Spoke Relink & Mirror Uplink",
-              "desc": "Partner communities retain 100% database and donation ownership under Sovereign Covenants, can execute irreversible Cut the Cord severance behind a \"CUT THE CORD\" phrase lock, let returning users claim legacy Spoke profiles cleanly with SRK1 Spoke Relink Tokens, and stay aligned via Mirror Uplink offline baselines + live cloud updates.",
+              "title": "Cut the Cord, Pairwise Blinded UUIDs (UUIDv8), SRK1 Spoke Relink & Mirror Uplink",
+              "desc": "Partner communities (schema.sql v16, 64 tables) retain 100% database and donation ownership under Sovereign Covenants, isolate federated user IDs via Pairwise Per-Spoke Blinded UUIDv8 identities (SPOKE_VAULT_MASTER_KEY) and per-Spoke Citizen_<8hex> pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and check_hardware_ban RPCs), can execute irreversible Cut the Cord severance behind a \"CUT THE CORD\" phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with SRK1 Spoke Relink Tokens (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via Mirror Uplink offline baselines + live cloud updates.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -727,9 +727,9 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "icon": "inventory_2",
           "overline": "MODULE 3 OF 12",
           "badge": "3. Your Vault",
-          "title": "Symlink Airgap, The Highlander Rule & Echo Archive",
+          "title": "5-Tab {Vault}, Symlink Airgap, The Highlander Rule & Universal DLC Manager",
           "footerMeta": "Isolated Storage • SHA-256 Dna",
-          "desc": "Zero-copy symlink projection, multi-file **Nuclear Family Cohesion**, **The Highlander Rule** explicit swap alerts (Swap / Keep Both), zero-byte hardlink **Echo Archive (Backups/Mods/)**, **Suite Revision Matrix**, 279-mod instant Collection equipping, and **Deep Yeet** cascades.",
+          "desc": "Zero-copy symlink projection across Overview | {Vault} | In {Blueprint} | Not Equipped | Archives (evaluated across active + backed-up Engine versions), two-axis [ {Nexus} | Edge | Local ] + status badges, strict Tier-0 sync privacy, bidirectional Twin Atomic Logic & Folder Yeet Cascades, local Break-Up / Restore Grouping, **The Highlander Rule** explicit swap alerts (Swap / Keep Both), schema-driven **DLC Manager** (launch_args_dlc_mask_template), and zero-byte hardlink **Echo Archive (Backups/Mods/)**.",
           "tip": "Your Local Artifact Dossier is decoupled from the cloud—you can freely customize artifact titles, creator URLs, cover images, and tags locally.",
           "subCards": [
             {
@@ -799,9 +799,9 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "icon": "hub",
           "overline": "MODULE 5 OF 12",
           "badge": "5. Nexus & Browser",
-          "title": "The Nexus, Creation Kits & Smart Update All Browser (1 of N)",
+          "title": "The Nexus, Verified Direct CDN & Two-Stage Download Intercept Queue (1 of N)",
           "footerMeta": "Metadata Registry • Zero-Tax Discovery",
-          "desc": "Discovery for Mods, Blueprints, Sparse Delta Lexicons, Content-Addressed Chameleons, Config Templates (workbench_template), and Community Creation Kits (creation_kit), paired with unified **Update All** and the custom-theme-neutral **Side Browser** (1 of N).",
+          "desc": "Discovery for Mods, Blueprints, Sparse Delta Lexicons, Content-Addressed Chameleons, Config Templates (workbench_template), and Community Creation Kits (creation_kit), paired with **Verified-{Mason}-Only Automated Direct CDN Downloads** (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover) and the **Two-Stage Download Intercept Queue** (Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary).",
           "tip": "You can toggle the Integrated Side Browser on or off anytime in System Preferences -> Network depending on whether you prefer in-app or external browsing.",
           "subCards": [
             {
@@ -813,8 +813,8 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
             {
               "id": "mod_5_c2",
               "icon": "download",
-              "title": "Automatic Download Interception",
-              "desc": "Clicking download on a creator's page inside the Integrated Side Browser automatically intercepts the archive and routes it straight into your Vault."
+              "title": "Verified Direct CDN & Two-Stage Download Intercept Queue",
+              "desc": "Verified-Mason releases (canUseAutomatedDirectDownload + SHA-256 + mirrors[]) auto-download cleanly while unverified/unlinked The Nexus entries route to creator landing pages via Auto-Download Review -> Batched Guided Browser Stepper -> Final Keep/Disregard Summary."
             },
             {
               "id": "mod_5_c3",
@@ -873,7 +873,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "7. Sandbox",
           "title": "Groundhog Sandbox & Save Doctor",
           "footerMeta": "Airgapped Sandbox • Live Crash Autopsy",
-          "desc": "Externalized immortal Vault save mirror, **Save Doctor** read-only Golden Baseline + disposable test copy with Stage 4 magic-byte corruption auditing, zero-anti-cheat passive 4-stage timer, native fullscreen PCM chimes, **Homestead Save Airgap**, and **Crash Autopsy** pinned diagnostics.",
+          "desc": "Externalized immortal Vault save mirror, **Save Doctor** read-only Golden Baseline + disposable test copy with Stage 4 magic-byte corruption auditing, ephemeral per-process in-memory Ed25519 {Lab} attestation keys & redacted save_checkpoint_verified tokens, zero-anti-cheat passive 4-stage timer, native fullscreen PCM chimes, **Homestead Save Airgap**, and **Crash Autopsy** pinned diagnostics.",
           "tip": "Passing a timed Groundhog Sandbox playtest and saving in-game automatically verifies your Sandbox artifact for publishing!",
           "subCards": [
             {
@@ -907,9 +907,9 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "icon": "history",
           "overline": "MODULE 8 OF 12",
           "badge": "8. Time Capsule & IDE",
-          "title": "Time Capsule & Live-Wire Workbench",
+          "title": "Time Capsule, Live-Wire Workbench & {Mason} Workshop Hubs",
           "footerMeta": "Zero-Copy Pointers • Live-Wire Diff",
-          "desc": "Zero-copy rayon delta-math & OS hardlink pointer indexing (Engine Core instant version pointer swaps + strictly additive World State save restores), build-aware **DEFCON 1 Shield** (skips already-indexed patches and guides post-update pointer indexing so patches never need redownloading), storage-cap pruning, and 60 FPS 2-column visual config editing with **Live-Wire Diff** timelines.",
+          "desc": "Zero-copy rayon delta-math & OS hardlink pointer indexing (Engine Core instant version pointer swaps + strictly additive World State save restores), build-aware **DEFCON 1 Shield**, 60 FPS 2-column visual config editing with **Live-Wire Diff**, and {Mason} Workshop's **3-Tab {Mods} Hub** (Pending-Only lanes + Metadata-Only Static Edge sync) & **3-Tab Reports Hub** (1-click Groundhog repro cloning).",
           "tip": "When DEFCON 1 sounds, Sanctuary skips redundant backups if your current build is already indexed—let your launcher update normally, index the new patch once it lands, and Swap Pointers between builds anytime.",
           "subCards": [
             {
@@ -945,7 +945,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "9. Themes & Security",
           "title": "Liquid Glass Optics, Zero-Knowledge Seal & Zero-Choice Lockdown",
           "footerMeta": "Liquid Glass V3 • Core + Spoke Heuristics",
-          "desc": "1:1 physical-pixel WebGL2 refraction, <= 250 KB content-addressed WebP wallpapers + external HTTPS URLs, OWASP 600k Zero-Knowledge Auth, **Gatekeeper Clearance** Touch ID & Companion Handshakes, **Ghost Scrubber**, and **Bytecode Hound** **Zero-Choice Lockdown**.",
+          "desc": "1:1 physical-pixel WebGL2 refraction, <= 250 KB content-addressed WebP wallpapers + external HTTPS URLs, OWASP 600k Zero-Knowledge Auth, Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, **Gatekeeper Clearance** Touch ID & Companion Handshakes, **Ghost Scrubber**, and **Bytecode Hound v4** **Zero-Choice Lockdown**.",
           "tip": "Sanctuary OS works 100% offline without an account—and if you sign in, elevated roles are protected by hardware/biometric FIDO2 Passkeys.",
           "subCards": [
             {
@@ -981,7 +981,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "10. Edge Pulse",
           "title": "Edge Pulse & Edge Direct Push",
           "footerMeta": ".Sanctuary.Manifest.JSON • .Sanctuary.Catalog.JSON • Edge Direct Push",
-          "desc": "Bounded concurrent Rust polling (ETag / 304 cached .sanctuary.manifest.json & catalog.json), 6-provider 1-click **Edge Direct Push**, and automatic previous_hashes lineage rollover.",
+          "desc": "Bounded concurrent Rust polling (ETag / 304 cached .sanctuary.manifest.json & .sanctuary.catalog.json), multi-host 1-click **Edge Direct Push**, Metadata-Only Static Edge sync, and automatic previous_hashes lineage rollover.",
           "tip": "Use a single .sanctuary.catalog.json URL across your entire artifact portfolio so Citizens receive update pings for every artifact from one static file.",
           "subCards": [
             {
@@ -1017,7 +1017,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "11. Schema & Lexicon",
           "title": "Universal Master Schema & Code-Switch",
           "footerMeta": "27 Engine Presets • 21 Glossary Tokens • Icon Overrides",
-          "desc": "**Schema Forge** with **27** engine presets, multi-folder asset trees, secondary install_routes, **7,300+**-key auto-extracted baseline, 21 {Glossary} tokens, Source-First Studio, DB-driven categories/exception rules, and **1-Click Neural Auto-Translate (28+ languages)**.",
+          "desc": "**Schema Forge** with **27** engine presets, multi-folder asset trees, secondary install_routes, launch_args_dlc_mask_template DLC masking, **10,400+**-key auto-extracted baseline, 21 {Glossary} tokens, Source-First Studio, DB-driven categories/exception rules, and **1-Click Neural Auto-Translate (28+ languages)**.",
           "tip": "Click the book icon (Schema Codex / Lexicon Codex) in the studio header at any time for an interactive field-by-field reference.",
           "subCards": [
             {
@@ -1036,7 +1036,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "mod_11_c3",
               "icon": "translate",
               "title": "21 Dynamic Glossary Tokens & Smart Grammar",
-              "desc": "Change Artifact, Vault, or Blueprint once in Tab 1 to interpolate across 7,300+ strings with automatic casing and indefinite article ('a'/'an') grammar."
+              "desc": "Change Artifact, Vault, or Blueprint once in Tab 1 to interpolate across 10,400+ strings with automatic casing and indefinite article ('a'/'an') grammar."
             },
             {
               "id": "mod_11_c4",
@@ -1053,7 +1053,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "12. Spoke & Covenants",
           "title": "Sovereign Covenants, Cut the Cord & Mirror Uplink",
           "footerMeta": "Partners Agreement • Cut The Cord • 0%-Cut Donations",
-          "desc": "Sub-second Elevated Hubs, 100% Wayfinder-isolated community donations, itemized monthly Cost vs. Spending ledgers, **Cut the Cord** severance, cryptographic **SRK1 Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.",
+          "desc": "Sub-second Elevated Hubs, schema.sql v16 (64 tables) & schema_os.sql v9 (32 tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_*), **Cut the Cord** severance, cryptographic **SRK1 Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.",
           "tip": "All Directives, Legal Covenants, Schemas, and Lexicons use local codebase files for offline backup while syncing live updates from the Hub database.",
           "subCards": [
             {
@@ -1066,7 +1066,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "mod_12_c2",
               "icon": "link_off",
               "title": "Unilateral 'Cut the Cord' Severance",
-              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 61-table Supabase database."
+              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v16 Supabase database."
             },
             {
               "id": "mod_12_c3",
@@ -1315,7 +1315,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
       ]
     }
   ],
-  "_bodySig": 1587317860,
+  "_bodySig": 2469773862,
   "isActive": true
 }
 -->

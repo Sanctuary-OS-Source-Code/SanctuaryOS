@@ -52,9 +52,9 @@ export function buildMasterArchitectureSchema(
                 {
                   id: "arch_p1_c3",
                   icon: t("icon_schema", "schema"),
-                  title: g("Universal Master Schema"),
+                  title: g("Universal Master Schema & DLC Manager"),
                   desc: g(
-                    "Declarative Schema Forge JSON editor governing binaries, secondary install_routes, config_extensions watcher, topological DAG + slot_buckets load ordering, container TOC analyzers, 27 built-in engine presets, database-driven public.taxonomy Categories, and exception matchers."
+                    "Declarative 5-Tab Schema Forge JSON editor governing binaries, secondary install_routes, launch_args_dlc_mask_template DLC Manager masking, config_extensions watcher, topological DAG load ordering, Creation Rules, 27 built-in engine presets, database-driven public.taxonomy Categories, and exception matchers."
                   ),
                 },
                 {
@@ -62,7 +62,7 @@ export function buildMasterArchitectureSchema(
                   icon: t("icon_translate", "translate"),
                   title: g("Code-Switch"),
                   desc: g(
-                    "21 Dynamic {Glossary} Tokens interpolated across 7,300+ keys with smart article grammar, Sparse Delta Override packs, Guided Icon Overrides, and 1-click auto-translation across 28+ languages."
+                    "21 Dynamic {Glossary} Tokens interpolated across 10,400+ keys with smart article grammar, Sparse Delta Override packs, Guided Icon Overrides, and 1-click auto-translation across 28+ languages."
                   ),
                 },
               ],
@@ -91,33 +91,33 @@ export function buildMasterArchitectureSchema(
                 {
                   id: "arch_p2_c1",
                   icon: t("icon_hub", "hub"),
-                  title: g("Core Hub & Spoke Sovereignty"),
+                  title: g("Core Hub (v9) & Spoke Sovereignty (v16)"),
                   desc: g(
-                    "Core OS Hub (schema_os.sql — 28 tables) governs global SSO, FIDO2 passkeys, sanctuary_schemas (27 engine presets), keeper_heuristic_signatures, dmca_compliance_notices & system_directives; Spokes (schema.sql — 61 tables) own 100% of their community data + sanctuary.fork.json overlays."
+                    "Core OS Hub (schema_os.sql v9 — 32 tables, migrations 0001–0009) governs global SSO, FIDO2 passkeys, sanctuary_schemas, keeper_heuristic_signatures, dmca_compliance_notices, report_act_preservations & system_directives; Spokes (schema.sql v16 — 64 tables, migrations 0001–0016) own 100% of community data with Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, column-level grant lockdowns, and domain-salted check_hardware_ban RPCs."
                   ),
                 },
                 {
                   id: "arch_p2_c2",
                   icon: t("icon_sync", "sync"),
-                  title: g("Mirror Uplink"),
+                  title: g("Mirror Uplink & Zero-PII Retention Watchdogs"),
                   desc: g(
-                    "First-time launch and offline sessions boot from bundled .md, schema, and lexicon files; connected clients pull live updates via Mirror Uplink without requiring an app update."
+                    "Offline sessions boot from bundled .md, schema, and lexicon baselines while Mirror Uplink syncs live cloud updates; autonomous watchdogs scrub auth.sessions IP/UA every 15m, scrub closed keeper_tickets contact PII & keeper_email_dispatches at 90d, purge post-live spoke_onboarding_staff rows, and nullify cross-domain mirror actor_id via writeDualAuditLog."
                   ),
                 },
                 {
                   id: "arch_p2_c3",
                   icon: t("icon_cloud_done", "cloud_done"),
-                  title: g("Edge Pulse & Direct Push"),
+                  title: g("Edge Pulse, Verified Direct CDN & Two-Stage Queue"),
                   desc: g(
-                    "6-provider 1-click OS Auto-Push (.sanctuary.manifest.json & .sanctuary.catalog.json), concurrent Rust HTTP GET polling with ETag/304 caching & Direct HTTPS CDN downloader, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), optional local DPAPI BYO-API-Key Broker, and static Glass Emails."
+                    "Multi-host 1-click OS Auto-Push (.sanctuary.manifest.json & .sanctuary.catalog.json) + Metadata-Only Static Edge sync, Verified-{Mason}-Only Automated Direct HTTPS CDN (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover; unlinked entries route to landing pages via the Two-Stage Download Intercept Queue), tri-OS Deep Links, and local DPAPI BYO-API-Key Broker."
                   ),
                 },
                 {
                   id: "arch_p2_c4",
                   icon: t("icon_favorite", "favorite"),
-                  title: g("Sovereign Covenants & Cut the Cord"),
+                  title: g("Sovereign Covenants, Blind Vouchers & Cut the Cord"),
                   desc: g(
-                    "Readiness-gated Partner Spoke onboarding with mandatory Covenants, 0%-cut community donations, Stripe-verified Dev Builds, phrase-locked Cut the Cord severance, and SRK1 relink commitments."
+                    "5-stage Partner Spoke onboarding (v16 validator), 0%-cut community donations, burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_* with atomic DELETE ... RETURNING & UTC-day bucketing), phrase-locked Cut the Cord severance, and SRK1 relink commitments."
                   ),
                 },
               ],
@@ -146,33 +146,33 @@ export function buildMasterArchitectureSchema(
                 {
                   id: "arch_p3_c1",
                   icon: t("icon_inventory_2", "inventory_2"),
-                  title: g("Symlink Airgap & Config Watcher"),
+                  title: g("5-Tab {Vault}, Symlink Airgap & Universal DLC Manager"),
                   desc: g(
-                    "Differential Rayon VFS + SQLite Radar cache projects {mods} from {Vault}/{Mods}/ into live game folders and secondary install_routes while deduplicating stray root configs and syncing in-game config_extensions writes back to the {Vault}."
+                    "5-Tab {Vault} (Overview | {Vault} | In {Blueprint} | Not Equipped | Archives across active + backed-up Engine versions) with [ {Nexus} | Edge | Local ] + status badges, strict Tier-0 sync privacy, Twin Atomic Logic, Break-Up / Restore Grouping, schema-driven DLC Manager (launch_args_dlc_mask_template), and Differential Rayon VFS."
                   ),
                 },
                 {
                   id: "arch_p3_c2",
                   icon: t("icon_layers", "layers"),
-                  title: g("Priority Compiler & Conflict Radar 2.0"),
+                  title: g("Priority Compiler & Deterministic Conflict Radar"),
                   desc: g(
-                    "5-Tier Severity Matrix, 1-click 'Set Winner' priority tier assignment, The Highlander Rule swap prompts, LOOT YAML/CRC32 external rules integration, and Schema-Driven Load Order compilation with topological cycle breaking."
+                    "Zero-guesswork Deterministic Conflict Radar (Authoritative Slots/manifests, Physical/VFS Overwrites & SHA-256/Version Duplicates with frame-0 hydration and Card-Select + Confirm resolver), The Highlander Rule swap prompts, LOOT YAML/CRC32 rules, and DAG Load Order compilation."
                   ),
                 },
                 {
                   id: "arch_p3_c3",
                   icon: t("icon_tune", "tune"),
-                  title: g("Live-Wire Workbench & Live-Wire Diff"),
+                  title: g("Live-Wire Workbench & {Mason} Workshop Hubs"),
                   desc: g(
-                    "60 FPS 2-column Visual Config Editor with Category Pill Bar, Min/Max range steppers, No-Code Template Builder, and side-by-side [In-Game Engine Edit] Visual/Raw Diff."
+                    "60 FPS 2-column Visual Config Editor with Live-Wire Diff, paired with {Mason} Workshop's 3-Tab {Mods} Hub (Overview | {Mods} | Registry Pending-Only Sandbox/{Nexus}/Static Edge lanes) and 3-Tab Reports Hub (Overview | Bug Reports | Issues with 1-click Groundhog repro cloning)."
                   ),
                 },
                 {
                   id: "arch_p3_c4",
                   icon: t("icon_science", "science"),
-                  title: g("Groundhog Sandbox & Time Capsule"),
+                  title: g("Groundhog Sandbox, Ephemeral {Lab} Keys & Time Capsule"),
                   desc: g(
-                    "Save-airgapped Creator Airlock external tool runner, Save Doctor per-save mod verification, Crash Autopsy decoding, fullscreen PCM audio chimes, strict opt-in OFF defaults for Lab cloud certificates & Pocket Radar sync, and zero-copy OS hardlink pointer indexing with instant version pointer swaps and additive save restores."
+                    "Save-airgapped Creator Airlock, Save Doctor per-{Blueprint} co-save locking, ephemeral per-process in-memory Ed25519 {Lab} attestation keys with redacted save_checkpoint_verified tokens, Crash Autopsy decoding, and ~9s zero-copy CoW OS hardlink pointer swaps."
                   ),
                 },
               ],

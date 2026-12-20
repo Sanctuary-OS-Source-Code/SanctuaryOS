@@ -188,15 +188,37 @@ export function normalizeTaxonomyRows(rows: any[]): ModCategoryDescriptor[] {
     .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.id.localeCompare(b.id));
 }
 
+const EMPTY_MOD_CATEGORIES: ModCategoryDescriptor[] = [];
+const _cachedCategoriesByStorageKey = new Map<
+  string,
+  { raw: string | null; parsed: ModCategoryDescriptor[] }
+>();
+
 export function loadCachedModCategories(gameKey?: string | null): ModCategoryDescriptor[] {
-  if (typeof localStorage === "undefined") return [];
+  if (typeof localStorage === "undefined") return EMPTY_MOD_CATEGORIES;
+  const storageKey = getTaxonomyCacheKey(gameKey);
   try {
-    const raw = localStorage.getItem(getTaxonomyCacheKey(gameKey));
-    if (!raw) return [];
+    const raw = localStorage.getItem(storageKey);
+    const hit = _cachedCategoriesByStorageKey.get(storageKey);
+    if (hit && hit.raw === raw) {
+      return hit.parsed;
+    }
+    if (!raw) {
+      _cachedCategoriesByStorageKey.set(storageKey, {
+        raw: null,
+        parsed: EMPTY_MOD_CATEGORIES,
+      });
+      return EMPTY_MOD_CATEGORIES;
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const normalized = Array.isArray(parsed) ? parsed : EMPTY_MOD_CATEGORIES;
+    _cachedCategoriesByStorageKey.set(storageKey, {
+      raw,
+      parsed: normalized,
+    });
+    return normalized;
   } catch {
-    return [];
+    return EMPTY_MOD_CATEGORIES;
   }
 }
 
@@ -205,10 +227,19 @@ export function cacheModCategories(
   categories: ModCategoryDescriptor[]
 ) {
   if (typeof localStorage === "undefined") return;
+  const storageKey = getTaxonomyCacheKey(gameKey);
   try {
-    localStorage.setItem(getTaxonomyCacheKey(gameKey), JSON.stringify(categories));
+    const safeList = Array.isArray(categories) ? categories : EMPTY_MOD_CATEGORIES;
+    const serialized = JSON.stringify(safeList);
+    localStorage.setItem(storageKey, serialized);
+    _cachedCategoriesByStorageKey.set(storageKey, {
+      raw: serialized,
+      parsed: safeList,
+    });
   } catch {}
 }
+
+export const saveCachedModCategories = cacheModCategories;
 
 export async function loadModCategories(
   gameClient?: any,

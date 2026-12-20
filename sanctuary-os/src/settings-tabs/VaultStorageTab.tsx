@@ -7,6 +7,7 @@ import {
   ActionButton,
   ActionPill,
   EmptyState,
+  HoverTooltip,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
@@ -1388,12 +1389,12 @@ export default function VaultStorageTab({
                       <button
                         type="button"
                         onClick={() => executeDeleteSingleLocalOverride(entry.key, entry.title)}
-                        title={t('remove', 'Remove')}
-                        className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center shrink-0 transition-colors cursor-pointer relative"
                       >
                         <span className="material-symbols-outlined !text-[16px]">
                           {t('icon_delete', 'delete')}
                         </span>
+                        <HoverTooltip title={t('remove', '{Remove}')} variant="danger" />
                       </button>
                     </div>
                   ))}

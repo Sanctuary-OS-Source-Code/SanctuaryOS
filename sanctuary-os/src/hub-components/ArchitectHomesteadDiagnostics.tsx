@@ -1,5 +1,6 @@
 import {
   SidePanel,
+  ActionButton,
   ModSearchDropdown,
   EmptyState,
   PanelHeaderGroup,
@@ -25,6 +26,8 @@ import {
   formatOverviewTabMeta,
   type HubOverviewQuickAction,
 } from "../components/layouts/ElevatedHubLayout";
+import { CommandScreenSectionHeading } from "./SharedCommandScreenLayout";
+import { LiquidGlassAlertCard } from "../components/patch-readiness/LiquidGlassReadinessWidgets";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import React, { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -93,6 +96,9 @@ export function HomesteadDiagnostics({
   const [resolution, setResolution] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [filterTab, setFilterTab] = useState<"overview" | "pending" | "completed" | "known_errors">("overview");
+  const [clearedDrawerOpen, setClearedDrawerOpen] = useState(false);
+  const [clearedDrawerFilter, setClearedDrawerFilter] = useState<"all" | "passed" | "unstable" | "failed">("all");
+  const [clearedDrawerSearch, setClearedDrawerSearch] = useState("");
   const [knownErrorFilter, setKnownErrorFilter] = useState<"all" | NormalizedRuleSeverity>("all");
   const [knownErrorLabBehavior, setKnownErrorLabBehavior] = useState<"all" | "fails" | "ignored">("all");
   const [knownErrorFileHint, setKnownErrorFileHint] = useState<string>("all");
@@ -509,6 +515,8 @@ export function HomesteadDiagnostics({
       await invoke("launch_game", {
         livePath: config.live_path,
         modsPath: config.mods_path,
+        disabledDlc: useStore.getState().maskedDLC,
+        gameSchema: useStore.getState().activeGameSchema,
       });
 
       const interval = setInterval(async () => {
@@ -834,11 +842,34 @@ export function HomesteadDiagnostics({
     return true;
   });
 
-  const allPendingReports = uniqueLabReports.filter(
-    (mod: any) => mod.status === "under_review"
+  const openClearedDrawer = (initialFilter: "all" | "passed" | "unstable" | "failed") => {
+    setClearedDrawerFilter(initialFilter);
+    setClearedDrawerSearch(searchTerm);
+    setClearedDrawerOpen(true);
+  };
+
+  const sortReportsByRecent = (list: any[]) =>
+    [...list].sort((a, b) => {
+      const timeA = new Date(a?.last_report_at || a?.updated_at || 0).getTime();
+      const timeB = new Date(b?.last_report_at || b?.updated_at || 0).getTime();
+      if (timeB !== timeA) return timeB - timeA;
+      return String(a?.name || "").localeCompare(String(b?.name || ""));
+    });
+
+  const allPendingReports = sortReportsByRecent(
+    uniqueLabReports.filter((mod: any) => mod.status === "under_review")
   );
-  const allCompletedReports = uniqueLabReports.filter(
-    (mod: any) => mod.status !== "under_review"
+  const allCompletedReports = sortReportsByRecent(
+    uniqueLabReports.filter((mod: any) => mod.status !== "under_review")
+  );
+  const allPassedReports = allCompletedReports.filter(
+    (mod: any) => mod.status === "verified"
+  );
+  const allUnstableReports = allCompletedReports.filter(
+    (mod: any) => mod.status === "unstable"
+  );
+  const allFailedReports = allCompletedReports.filter(
+    (mod: any) => mod.status === "broken" || mod.status === "corrupted"
   );
   const failedDiagnosticReports = uniqueLabReports.filter(
     (mod: any) =>
@@ -856,10 +887,12 @@ export function HomesteadDiagnostics({
     (m: any) => m.status === "broken" || m.status === "corrupted"
   );
 
-  const filteredReports = uniqueLabReports.filter(
-    (mod) =>
-      (mod.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (mod.master_author || "").toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredReports = sortReportsByRecent(
+    uniqueLabReports.filter(
+      (mod) =>
+        (mod.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (mod.master_author || "").toLowerCase().includes(searchTerm.toLowerCase())
+    )
   );
 
   const pendingReports = filteredReports.filter(
@@ -868,6 +901,33 @@ export function HomesteadDiagnostics({
   const completedReports = filteredReports.filter(
     (mod: any) => mod.status !== "under_review"
   );
+  const passedReports = completedReports.filter(
+    (mod: any) => mod.status === "verified"
+  );
+  const unstableReports = completedReports.filter(
+    (mod: any) => mod.status === "unstable"
+  );
+  const failedReports = completedReports.filter(
+    (mod: any) => mod.status === "broken" || mod.status === "corrupted"
+  );
+  const clearedDrawerReports = (() => {
+    const base =
+      clearedDrawerFilter === "passed"
+        ? allPassedReports
+        : clearedDrawerFilter === "unstable"
+          ? allUnstableReports
+          : clearedDrawerFilter === "failed"
+            ? allFailedReports
+            : allCompletedReports;
+    const q = clearedDrawerSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (mod: any) =>
+        String(mod?.name || "").toLowerCase().includes(q) ||
+        String(mod?.master_author || "").toLowerCase().includes(q) ||
+        String(mod?.status_reason || "").toLowerCase().includes(q)
+    );
+  })();
   const activeExceptionRules = useExceptionRules(activeGameSchema);
 
   const tabs = [
@@ -889,7 +949,7 @@ export function HomesteadDiagnostics({
     },
     {
       id: "completed",
-      label: t("status_completed", "Completed") || "Completed",
+      label: t("cleared", "Cleared"),
       icon: t("icon_check_circle", "check_circle"),
       number: allCompletedReports.length.toString(),
     },
@@ -901,7 +961,7 @@ export function HomesteadDiagnostics({
     },
   ];
 
-  const renderDiagnosticCard = (mod: any) => {
+  const renderDiagnosticCard = (mod: any, compact = false) => {
     const isVerified = mod.status === "verified";
     const isBroken = mod.status === "broken" || mod.status === "corrupted";
     const isUnstable = mod.status === "unstable";
@@ -984,7 +1044,7 @@ export function HomesteadDiagnostics({
             items: menuItems,
           });
         }}
-        layout="vertical"
+        layout={compact ? "vertical-compact" : "vertical"}
         icon={
           isBroken
             ? t("icon_bug_report", "bug_report")
@@ -1103,10 +1163,10 @@ export function HomesteadDiagnostics({
       {
         id: "jump_completed",
         icon: t("icon_check_circle", "check_circle"),
-        title: t("status_completed", "Completed"),
+        title: t("cleared", "Cleared"),
         subtitle: `${allCompletedReports.length} ${t(
           "diagnostics_qa_completed_sub",
-          "Completed certification dossiers"
+          "Cleared certification dossiers"
         )}`,
         iconColorClass: "text-[var(--success)]",
         onClick: () => setFilterTab("completed"),
@@ -1163,13 +1223,13 @@ export function HomesteadDiagnostics({
         <HubOverviewSection
           icon={t("icon_check_circle", "check_circle")}
           iconColorClass="text-[var(--success)]"
-          title={t("recent_completed", "Recent Completed") || "Recent Completed"}
+          title={t("diag_recent_cleared", "Recent Cleared")}
           subtitle={t(
             "diagnostics_overview_completed_sub",
-            "Completed {Lab} certification runs and diagnostic verdicts"
+            "Cleared {Lab} certification runs and diagnostic verdicts"
           )}
           onJump={() => setFilterTab("completed")}
-          jumpTooltip={t("status_completed", "Completed")}
+          jumpTooltip={t("cleared", "Cleared")}
           isEmpty={allCompletedReports.length === 0}
           emptyIcon={t("icon_history", "history")}
           emptyTitle={t("no_history", "No History") || "No History"}
@@ -1331,7 +1391,7 @@ export function HomesteadDiagnostics({
             {pendingReports.length > visibleCount && (
               <button
                 onClick={() => setVisibleCount((v) => v + 100)}
-                className="w-full py-4 mt-4 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent)] font-black capitalize tracking-widest transition-all"
+                className="w-full py-4 mt-4 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] text-[var(--text)] font-black capitalize tracking-widest transition-all cursor-pointer"
               >
                 {t("load_more", "Load More") || "Load More"} ({visibleCount} /{" "}
                 {pendingReports.length})
@@ -1340,39 +1400,116 @@ export function HomesteadDiagnostics({
           </div>
         )}
 
-        {filterTab === "completed" && completedReports.length > 0 && (
-          <div className="flex flex-col gap-4 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="sa-card-grid">
-              {completedReports
-                .slice(0, visibleCount)
-                .map((mod: any) => renderDiagnosticCard(mod))}
+        {filterTab === "completed" && (
+          <div className="flex flex-col gap-10 pb-16 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            {/* LANE 1: PASSED (GREEN ANCHOR + RECENT) */}
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                title={t("diag_cleared_passed_title", "Passed")}
+                subtitle={t(
+                  "diag_cleared_passed_sub",
+                  "Clean {Lab} certification dossiers cleared with zero runtime faults"
+                )}
+                icon={t("icon_check_circle", "check_circle")}
+                iconColorClass="text-[var(--success)]"
+                onJump={() => openClearedDrawer("passed")}
+              />
+              <div className="sa-card-grid">
+                <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
+                  icon={t("icon_check_circle", "check_circle")}
+                  accentVar="var(--success)"
+                  iconColorClass="text-[var(--success)]"
+                  badgeIcon={t("icon_verified", "verified")}
+                  badgeLabel={`${passedReports.length} ${t("diag_cleared_passed_title", "Passed")}`}
+                  overline={t("cleared", "Cleared")}
+                  title={t("diag_cleared_passed_title", "Passed")}
+                  description={t(
+                    "diag_cleared_passed_desc",
+                    "Verified clean diagnostic dossiers cleared by Architects. Open the full searchable list to inspect all passed reports."
+                  )}
+                  actionIcon={t("icon_open_in_new", "open_in_new")}
+                  actionLabel={`${t("view_all", "View All")} (${allPassedReports.length})`}
+                  onClick={() => openClearedDrawer("passed")}
+                  onAction={() => openClearedDrawer("passed")}
+                />
+                {passedReports.slice(0, 7).map((mod: any) => renderDiagnosticCard(mod))}
+              </div>
             </div>
-            {completedReports.length > visibleCount && (
-              <button
-                onClick={() => setVisibleCount((v) => v + 100)}
-                className="w-full py-4 mt-4 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent)] font-black capitalize tracking-widest transition-all"
-              >
-                {t("load_more", "Load More") || "Load More"} ({visibleCount} /{" "}
-                {completedReports.length})
-              </button>
-            )}
-          </div>
-        )}
 
-        {filterTab === "completed" && completedReports.length === 0 && (
-          <EmptyState
-            icon={
-              searchTerm
-                ? t("icon_search_off", "search_off")
-                : t("icon_monitor_heart", "monitor_heart") || "monitor_heart"
-            }
-            title={
-              searchTerm
-                ? t("no_matches", "No matches found") || "No matches"
-                : t("no_completed_reports", "No Completed Reports") || "No completed reports"
-            }
-            className="py-16 mt-10"
-          />
+            {/* LANE 2: UNSTABLE (AMBER ANCHOR + RECENT) */}
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                title={t("status_unstable", "Unstable")}
+                subtitle={t(
+                  "diag_cleared_unstable_sub",
+                  "Cleared diagnostic dossiers flagged with partial issues or conditional stability notes"
+                )}
+                icon={t("icon_warning", "warning")}
+                iconColorClass="text-[var(--warning)]"
+                onJump={() => openClearedDrawer("unstable")}
+              />
+              <div className="sa-card-grid">
+                <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
+                  icon={t("icon_warning", "warning")}
+                  accentVar="var(--warning)"
+                  iconColorClass="text-[var(--warning)]"
+                  badgeIcon={t("icon_warning", "warning")}
+                  badgeLabel={`${unstableReports.length} ${t("status_unstable", "Unstable")}`}
+                  overline={t("cleared", "Cleared")}
+                  title={t("status_unstable", "Unstable")}
+                  description={t(
+                    "diag_cleared_unstable_desc",
+                    "Diagnostic runs cleared with known quirks, warnings, or conditional compatibility notes. Open the full searchable list to inspect all unstable reports."
+                  )}
+                  actionIcon={t("icon_open_in_new", "open_in_new")}
+                  actionLabel={`${t("view_all", "View All")} (${allUnstableReports.length})`}
+                  onClick={() => openClearedDrawer("unstable")}
+                  onAction={() => openClearedDrawer("unstable")}
+                />
+                {unstableReports.slice(0, 7).map((mod: any) => renderDiagnosticCard(mod))}
+              </div>
+            </div>
+
+            {/* LANE 3: FAILED (RED ANCHOR + RECENT) */}
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                title={t("diag_cleared_failed_title", "Failed")}
+                subtitle={t(
+                  "diag_cleared_failed_sub",
+                  "Cleared diagnostic dossiers confirmed broken or corrupted with crash telemetry"
+                )}
+                icon={t("icon_error", "error")}
+                iconColorClass="text-[var(--danger)]"
+                onJump={() => openClearedDrawer("failed")}
+              />
+              <div className="sa-card-grid">
+                <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
+                  icon={t("icon_error", "error")}
+                  accentVar="var(--danger)"
+                  iconColorClass="text-[var(--danger)]"
+                  badgeIcon={t("icon_bug_report", "bug_report")}
+                  badgeLabel={`${failedReports.length} ${t("diag_cleared_failed_title", "Failed")}`}
+                  overline={t("cleared", "Cleared")}
+                  title={t("diag_cleared_failed_title", "Failed")}
+                  description={t(
+                    "diag_cleared_failed_desc",
+                    "Diagnostic runs confirmed broken or corrupted during Architect review. Open the full searchable list to inspect failure logs and conflict matrices."
+                  )}
+                  actionIcon={t("icon_open_in_new", "open_in_new")}
+                  actionLabel={`${t("view_all", "View All")} (${allFailedReports.length})`}
+                  onClick={() => openClearedDrawer("failed")}
+                  onAction={() => openClearedDrawer("failed")}
+                />
+                {failedReports.slice(0, 7).map((mod: any) => renderDiagnosticCard(mod))}
+              </div>
+            </div>
+          </div>
         )}
 
         {filterTab === "known_errors" && (
@@ -1424,6 +1561,8 @@ export function HomesteadDiagnostics({
             <SidePanel
               isOpen={!!activeReport}
               onClose={closePanel}
+              backdropZ="z-[40000]"
+              panelZ="z-[40001]"
               title={t("diagnostic_panel_title", "Diagnostic Report") || "Diagnostic Report"}
               icon={t("icon_monitor_heart", "monitor_heart")}
               iconColorClass="text-[var(--accent)]"
@@ -1438,10 +1577,10 @@ export function HomesteadDiagnostics({
               } • UUID: ${String(activeReport.id).slice(0, 8)}`}
               widthClass="w-[90vw] md:w-[820px]"
               headerActions={
-                <PanelHeaderGroup>
-                  {canRunOrEdit && (
-                    isLoading ? (
-                      <>
+                <>
+                  {canRunOrEdit && (isLoading || !testRun) && (
+                    <PanelHeaderGroup>
+                      {isLoading ? (
                         <PanelHeaderButton
                           icon={isDiagVerified ? t("icon_check", "check") : t("icon_lock", "lock")}
                           variant="success"
@@ -1456,21 +1595,7 @@ export function HomesteadDiagnostics({
                           }
                           onClick={() => concludeTest("verified")}
                         />
-                        <PanelHeaderButton
-                          icon={t("icon_warning", "warning")}
-                          variant="warning"
-                          tooltip={t("conclude_unstable", "Conclude & Mark Unstable")}
-                          onClick={() => concludeTest("unstable")}
-                        />
-                        <PanelHeaderButton
-                          icon={t("icon_block", "block")}
-                          variant="danger"
-                          tooltip={t("auto_conclude_fail", "Conclude & Fail") || "Conclude Fail"}
-                          onClick={() => concludeTest("broken")}
-                        />
-                      </>
-                    ) : !testRun ? (
-                      isModMissingLocally(activeReport.name) ? (
+                      ) : isModMissingLocally(activeReport.name) ? (
                         <PanelHeaderButton
                           icon={t("icon_download", "download")}
                           variant="warning"
@@ -1484,30 +1609,48 @@ export function HomesteadDiagnostics({
                           tooltip={t("btn_run_diagnostic", "Run Diagnostic") || "Run Diagnostic"}
                           onClick={runSimulation}
                         />
-                      )
-                    ) : null
+                      )}
+                    </PanelHeaderGroup>
                   )}
-                  <PanelHeaderButton
-                    icon={
-                      downloadState === "done"
-                        ? t("icon_check_circle", "check_circle")
-                        : t("icon_download", "download")
-                    }
-                    variant={downloadState === "done" ? "success" : "accent"}
-                    tooltip={
-                      downloadState === "done"
-                        ? (t(
-                            "lab_action_download_done_title",
-                            "Report Saved Locally"
-                          ) as string)
-                        : (t(
-                            "lab_action_download_title",
-                            "Download Report"
-                          ) as string)
-                    }
-                    onClick={handleDownloadDiagReport}
-                  />
-                </PanelHeaderGroup>
+                  <PanelHeaderGroup overflow>
+                    {canRunOrEdit && isLoading && (
+                      <>
+                        <PanelHeaderButton
+                          icon={t("icon_warning", "warning")}
+                          variant="warning"
+                          tooltip={t("conclude_unstable", "Conclude & Mark Unstable")}
+                          onClick={() => concludeTest("unstable")}
+                        />
+                        <PanelHeaderButton
+                          icon={t("icon_block", "block")}
+                          variant="danger"
+                          tooltip={t("auto_conclude_fail", "Conclude & Fail") || "Conclude Fail"}
+                          onClick={() => concludeTest("broken")}
+                        />
+                      </>
+                    )}
+                    <PanelHeaderButton
+                      icon={
+                        downloadState === "done"
+                          ? t("icon_check_circle", "check_circle")
+                          : t("icon_download", "download")
+                      }
+                      variant={downloadState === "done" ? "success" : "accent"}
+                      tooltip={
+                        downloadState === "done"
+                          ? (t(
+                              "lab_action_download_done_title",
+                              "Report Saved Locally"
+                            ) as string)
+                          : (t(
+                              "lab_action_download_title",
+                              "Download Report"
+                            ) as string)
+                      }
+                      onClick={handleDownloadDiagReport}
+                    />
+                  </PanelHeaderGroup>
+                </>
               }
             >
               <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
@@ -1659,9 +1802,9 @@ export function HomesteadDiagnostics({
                               synth.summary ? "success" : "info"
                             );
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-transparent border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)] hover:border-[var(--accent)] text-[9.5px] font-black uppercase tracking-wider transition-colors flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] text-[var(--text)] text-[9.5px] font-black uppercase tracking-wider transition-colors flex items-center gap-1.5 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined !text-[12px]">
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
                             {t("icon_science", "science")}
                           </span>
                           {t("pull_from_lab_log", "Pull from {Lab} Log")}
@@ -1675,24 +1818,21 @@ export function HomesteadDiagnostics({
                           [
                             {
                               id: "verified",
-                              label: t("verified", "Verified"),
+                              label: t("diag_cleared_passed_title", "Passed"),
                               icon: t("icon_check_circle", "check_circle"),
-                              activeCls:
-                                "border-[var(--success)] text-[var(--success)]",
+                              iconCls: "text-[var(--success)]",
                             },
                             {
                               id: "unstable",
                               label: t("status_unstable", "Unstable"),
                               icon: t("icon_warning", "warning"),
-                              activeCls:
-                                "border-[var(--warning)] text-[var(--warning)]",
+                              iconCls: "text-[var(--warning)]",
                             },
                             {
                               id: "broken",
-                              label: t("status_corrupted", "Corrupted"),
+                              label: t("diag_cleared_failed_title", "Failed"),
                               icon: t("icon_error", "error"),
-                              activeCls:
-                                "border-[var(--danger)] text-[var(--danger)]",
+                              iconCls: "text-[var(--danger)]",
                             },
                           ] as const
                         ).map((opt) => {
@@ -1702,13 +1842,13 @@ export function HomesteadDiagnostics({
                               key={opt.id}
                               type="button"
                               onClick={() => setSelectedVerdict(opt.id)}
-                              className={`px-3 py-1.5 rounded-xl bg-transparent border text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                              className={`px-3 py-1.5 rounded-xl glass-surface border text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
                                 isSelected
-                                  ? opt.activeCls
-                                  : "border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
+                                  ? "border-[color-mix(in_srgb,var(--text)_28%,transparent)] bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text)]"
+                                  : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]"
                               }`}
                             >
-                              <span className="material-symbols-outlined !text-[13px]">
+                              <span className={`material-symbols-outlined !text-[13px] ${isSelected ? opt.iconCls : "text-[var(--subtext)]"}`}>
                                 {opt.icon}
                               </span>
                               {opt.label}
@@ -1726,7 +1866,7 @@ export function HomesteadDiagnostics({
                         "ph_status_issue_details",
                         "Explain what the issue is and what is causing it (shown on {Citizen} Alerts & {Mod} Dossier)..."
                       )}
-                      className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-[var(--text)] text-xs font-semibold min-h-[72px] resize-y border border-[color-mix(in_srgb,var(--text)_14%,transparent)] focus:outline-none focus:border-[var(--accent)] custom-scrollbar"
+                      className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-[var(--text)] text-xs font-semibold min-h-[72px] resize-y border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[color-mix(in_srgb,var(--text)_28%,transparent)] custom-scrollbar"
                     />
 
                     {canRunOrEdit && (
@@ -1744,9 +1884,9 @@ export function HomesteadDiagnostics({
                               ? concludeTest(selectedVerdict)
                               : saveIssueVerdict(selectedVerdict)
                           }
-                          className="px-3.5 py-2 rounded-xl bg-transparent border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[var(--accent)] hover:border-[var(--accent)] text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                          className="px-3.5 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--text)] text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                         >
-                          <span className="material-symbols-outlined !text-[14px]">
+                          <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
                             {t("icon_save", "save")}
                           </span>
                           {t(
@@ -1863,7 +2003,7 @@ export function HomesteadDiagnostics({
                       />
                     )}
                     {conflictTarget ? (
-                      <div className="w-full rounded-xl px-3 py-2 bg-[color-mix(in_srgb,var(--warning)_4%,transparent)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] flex items-center justify-between gap-2">
+                      <div className="w-full rounded-xl px-3 py-2 glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="material-symbols-outlined !text-[14px] text-[var(--warning)] shrink-0">
                             {t("icon_warning", "warning")}
@@ -2049,7 +2189,7 @@ export function HomesteadDiagnostics({
                       <button
                         type="submit"
                         disabled={isSubmitting}
-                        className="w-full py-3 rounded-xl border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-transparent text-[var(--success)] hover:bg-[color-mix(in_srgb,var(--success)_10%,transparent)] font-black text-[10px] uppercase tracking-widest transition-all cursor-pointer disabled:opacity-50"
+                        className="w-full py-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[var(--text)] font-black text-[10px] uppercase tracking-widest transition-all cursor-pointer disabled:opacity-50"
                       >
                         {isSubmitting
                           ? t("btn_saving", "Saving...")
@@ -2063,9 +2203,139 @@ export function HomesteadDiagnostics({
           );
         })()}
 
+      {/* FULL SEARCHABLE CLEARED DIAGNOSTIC REPORTS LIST-ALL SIDE PANEL (STACKS BELOW REPORT DETAIL DRAWER) */}
+      <SidePanel
+        isOpen={clearedDrawerOpen}
+        onClose={() => {
+          setClearedDrawerOpen(false);
+          setClearedDrawerSearch("");
+        }}
+        widthClass="w-[95vw] md:w-[920px] lg:w-[1000px]"
+        backdropZ="z-[39000]"
+        panelZ="z-[39001]"
+        icon={
+          clearedDrawerFilter === "failed"
+            ? t("icon_error", "error")
+            : clearedDrawerFilter === "unstable"
+              ? t("icon_warning", "warning")
+              : clearedDrawerFilter === "passed"
+                ? t("icon_check_circle", "check_circle")
+                : t("icon_fact_check", "fact_check")
+        }
+        iconColorClass={
+          clearedDrawerFilter === "failed"
+            ? "text-[var(--danger)]"
+            : clearedDrawerFilter === "unstable"
+              ? "text-[var(--warning)]"
+              : clearedDrawerFilter === "passed"
+                ? "text-[var(--success)]"
+                : "text-[var(--accent)]"
+        }
+        title={
+          clearedDrawerFilter === "failed"
+            ? t("diag_cleared_failed_title", "Failed")
+            : clearedDrawerFilter === "unstable"
+              ? t("status_unstable", "Unstable")
+              : clearedDrawerFilter === "passed"
+                ? t("diag_cleared_passed_title", "Passed")
+                : t("cleared", "Cleared")
+        }
+        subtitle={`${clearedDrawerReports.length} / ${allCompletedReports.length} ${t("cleared", "Cleared")}`}
+      >
+        <div className="flex flex-col gap-4 w-full pb-10">
+          <SidePanelFilterBar className="sm:grid-cols-4">
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_fact_check", "fact_check")}
+              label={t("all", "All")}
+              number={allCompletedReports.length}
+              isActive={clearedDrawerFilter === "all"}
+              onClick={() => setClearedDrawerFilter("all")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_check_circle", "check_circle")}
+              label={t("diag_cleared_passed_title", "Passed")}
+              number={allPassedReports.length}
+              isActive={clearedDrawerFilter === "passed"}
+              onClick={() => setClearedDrawerFilter("passed")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_warning", "warning")}
+              label={t("status_unstable", "Unstable")}
+              number={allUnstableReports.length}
+              isActive={clearedDrawerFilter === "unstable"}
+              onClick={() => setClearedDrawerFilter("unstable")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_error", "error")}
+              label={t("diag_cleared_failed_title", "Failed")}
+              number={allFailedReports.length}
+              isActive={clearedDrawerFilter === "failed"}
+              onClick={() => setClearedDrawerFilter("failed")}
+            />
+          </SidePanelFilterBar>
+
+          <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus-within:border-[color-mix(in_srgb,var(--text)_28%,transparent)] flex items-center gap-2.5 transition-colors w-full">
+            <span className="material-symbols-outlined !text-[18px] text-[var(--subtext)] shrink-0">
+              {t("icon_search", "search")}
+            </span>
+            <input
+              type="text"
+              value={clearedDrawerSearch}
+              onChange={(e) => setClearedDrawerSearch(e.target.value)}
+              placeholder={t("search_ph", "Search {mods}...") as string}
+              className="bg-transparent border-none outline-none text-xs font-semibold text-[var(--text)] placeholder:text-[var(--subtext)] placeholder:opacity-65 w-full min-w-0"
+            />
+            {clearedDrawerSearch.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={() => setClearedDrawerSearch("")}
+                className="w-6 h-6 rounded-lg glass-panel border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <span className="material-symbols-outlined !text-[14px]">
+                  {t("icon_close", "close")}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {clearedDrawerReports.length === 0 ? (
+            <EmptyState
+              icon={t("icon_search_off", "search_off")}
+              title={t("no_matches", "No matches found")}
+              action={
+                clearedDrawerSearch || clearedDrawerFilter !== "all" ? (
+                  <ActionButton
+                    variant="glass"
+                    icon={t("icon_filter_alt_off", "filter_alt_off")}
+                    label={t("clear", "Clear")}
+                    onClick={() => {
+                      setClearedDrawerSearch("");
+                      setClearedDrawerFilter("all");
+                    }}
+                  />
+                ) : undefined
+              }
+              className="py-12"
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {clearedDrawerReports.map((mod: any) =>
+                renderDiagnosticCard(mod, true)
+              )}
+            </div>
+          )}
+        </div>
+      </SidePanel>
+
       <SidePanel
         isOpen={isMissingArtifactPanelOpen}
         onClose={() => setIsMissingArtifactPanelOpen(false)}
+        backdropZ="z-[40100]"
+        panelZ="z-[40101]"
         title={t("missing_artifacts", "Missing {Mods}")}
         subtitle={t("missing_dependency_desc", "Missing Dependency or {Mod}")}
         icon={t("icon_download", "download")}

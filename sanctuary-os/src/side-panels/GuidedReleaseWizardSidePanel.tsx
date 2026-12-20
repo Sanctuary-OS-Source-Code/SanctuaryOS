@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { isDesktop } from "../utils/envUtils";
+import { isUuid, flattenStructureNodesToPaths } from "../components/artifact-studio/artifactStudioUtils";
 import {
   ActionButton,
   CustomDropdown,
@@ -86,6 +88,7 @@ export function GuidedReleaseWizardSidePanel({
   masonName,
   isVerifiedMason = false,
   vaultPath,
+  initialMetadataOnlyMode = false,
   onReleaseCompleted,
 }: {
   isOpen: boolean;
@@ -96,6 +99,7 @@ export function GuidedReleaseWizardSidePanel({
   masonName?: string;
   isVerifiedMason?: boolean;
   vaultPath?: string;
+  initialMetadataOnlyMode?: boolean;
   onReleaseCompleted?: (res: GuidedReleaseResult) => void;
 }) {
   const { t } = useLexicon();
@@ -122,7 +126,11 @@ export function GuidedReleaseWizardSidePanel({
   const [rotationReason, setRotationReason] = useState("");
   const [isRotatingKey, setIsRotatingKey] = useState(false);
 
-  // Stage 4: Multi-Host Binary & .sanctuary.catalog.json Destinations
+  // Stage 4: Multi-Host Binary & .sanctuary.catalog.json Destinations + Direct CDN Mirrors
+  const [metadataOnlyMode, setMetadataOnlyMode] = useState(initialMetadataOnlyMode);
+  const [directDownloadConsent, setDirectDownloadConsent] = useState(true);
+  const [directDownloadUrlInput, setDirectDownloadUrlInput] = useState("");
+  const [extraMirrorsText, setExtraMirrorsText] = useState("");
   const [primaryHost, setPrimaryHost] = useState<HostConfigState>(DEFAULT_HOST_CONFIG);
   const [enableMirrorHost, setEnableMirrorHost] = useState(false);
   const [mirrorHost, setMirrorHost] = useState<HostConfigState>({
@@ -171,11 +179,12 @@ export function GuidedReleaseWizardSidePanel({
   useEffect(() => {
     if (!isOpen || !mod) return;
     setReleaseReceipt(null);
-    setStage("preflight");
+    setMetadataOnlyMode(Boolean(initialMetadataOnlyMode));
+    setStage(initialMetadataOnlyMode ? "hosts" : "preflight");
     setVersionInput(String(mod.latest_version || "1.0.0").trim() || "1.0.0");
     setGameVersionInput(
       Array.isArray(mod.compatible_versions) && mod.compatible_versions.length > 0
-        ? String(mod.compatible_versions[0] || "")
+        ? mod.compatible_versions.join(", ")
         : ""
     );
 
@@ -185,6 +194,18 @@ export function GuidedReleaseWizardSidePanel({
       const k = mod.hash || mod.id;
       if (k && savedAll[k]) savedSandboxMod = savedAll[k];
     } catch {}
+    setDirectDownloadConsent(
+      (mod.direct_download_consent ?? savedSandboxMod.direct_download_consent) !== false
+    );
+    setDirectDownloadUrlInput(
+      String(mod.download_url || savedSandboxMod.download_url || "").trim()
+    );
+    const savedMirrors = Array.isArray(mod.mirrors)
+      ? mod.mirrors
+      : Array.isArray(savedSandboxMod.mirrors)
+        ? savedSandboxMod.mirrors
+        : [];
+    setExtraMirrorsText(savedMirrors.join("\n"));
     const ch = String(savedSandboxMod.edge_channel || mod.edge_channel || "stable").toLowerCase();
     setChannelInput(ch === "alpha" || ch === "beta" ? ch : "stable");
     setChangelogText(
@@ -236,7 +257,7 @@ export function GuidedReleaseWizardSidePanel({
 
     void runPreflightInspection();
     void refreshSigningKeys();
-  }, [isOpen, mod?.id, mod?.hash]);
+  }, [isOpen, mod?.id, mod?.hash, initialMetadataOnlyMode]);
 
   const activeSpokeAttestedKey = useMemo(() => {
     if (!localKey?.public_key_b64) return null;
@@ -420,31 +441,73 @@ export function GuidedReleaseWizardSidePanel({
         : parseCsvList(mod.required_dlc_str);
 
       const highlander = resolveModHighlanderSlot(mod);
+      const compatVersionsList = parseCsvList(gameVersionInput).length > 0
+        ? parseCsvList(gameVersionInput)
+        : Array.isArray(mod.compatible_versions)
+          ? mod.compatible_versions.map((v: any) => String(v || "").trim()).filter(Boolean)
+          : [];
+      const extraMirrors = extraMirrorsText
+        .split(/\r?\n/)
+        .map((m) => m.trim())
+        .filter((m) => /^https:\/\//i.test(m));
+      const explicitDirectUrl = directDownloadUrlInput.trim();
+      const nowIso = new Date().toISOString();
+      const normStatus = String(mod.status || "stable").trim() || "stable";
+      const cleanStatusReason =
+        normStatus.toLowerCase() === "stable"
+          ? undefined
+          : String(mod.status_reason || "").trim() || undefined;
+      const injectedFolders = Array.isArray(mod.folder_structure)
+        ? typeof mod.folder_structure[0] === "string"
+          ? parseCsvList(mod.folder_structure)
+          : flattenStructureNodesToPaths(mod.folder_structure)
+        : parseCsvList(mod.injected_folders_str);
+      const targetArtifactId =
+        mod.linked_target_edge_id ||
+        (isUuid(mod.id) ? mod.id : isUuid(mod.linked_target_mod_id) ? mod.linked_target_mod_id : null) ||
+        mod.id ||
+        safeNameSlug ||
+        "artifact";
+      const cleanArtifactName = ((mod.name || "Artifact").split(/[\\/]/).pop() || "Artifact").replace(
+        /\.[^/.]+$/,
+        ""
+      );
+      const resolvedPrimaryHash =
+        mod.hash || mod.mod_versions?.[0]?.dna_hash || "";
 
       const manifest = {
         schema_version: "1.0",
         manifest_url: customManifestUrl || undefined,
         artifact: {
-          id: mod.id || safeNameSlug || "artifact",
-          name: ((mod.name || "Artifact").split(/[\\/]/).pop() || "Artifact").replace(
-            /\.[^/.]+$/,
-            ""
-          ),
-          author: masonName || masonId || "Creator",
+          id: targetArtifactId,
+          name: cleanArtifactName,
+          author: masonName || mod.master_author || masonId || "Creator",
           version: cleanVer,
-          game_version: gameVersionInput.trim(),
-          compatible_versions: gameVersionInput.trim() ? [gameVersionInput.trim()] : [],
-          release_date: new Date().toISOString(),
+          game_version: compatVersionsList[0] || "",
+          compatible_versions: compatVersionsList,
+          release_date: nowIso,
           game_id:
             useStore.getState().activeGameSchema?.id ||
             useStore.getState().activeWorkspaceId ||
             "universal",
           channel: channelInput,
+          status: normStatus,
+          status_reason: cleanStatusReason,
+          description: String(mod.description || "").trim() || undefined,
+          category: String(mod.category_override || "").trim() || undefined,
+          sub_type: String(mod.sub_type || "").trim() || undefined,
+          image_url: String(mod.image_url || "").trim() || undefined,
+          is_paid: Boolean(mod.is_paid),
+          is_early_access: Boolean(mod.is_early_access),
+          direct_download_consent: directDownloadConsent,
+          metadata_revision: Date.now(),
+          metadata_updated_at: nowIso,
         },
         payload: {
-          download_url: String(mod.download_url || mod.url || "").trim(),
-          sha256: mod.hash || "",
+          download_url: explicitDirectUrl,
+          sha256: resolvedPrimaryHash,
           archive_type: "zip",
+          mirrors: extraMirrors,
         },
         atomic_logic: {
           required_dlc: requiredDlcList,
@@ -465,25 +528,198 @@ export function GuidedReleaseWizardSidePanel({
         },
         virtual_filesystem: {
           overrides: [],
-          injected_folders: parseCsvList(mod.injected_folders_str || mod.folder_structure),
+          injected_folders: injectedFolders,
         },
         changelog:
           changelogLines.length > 0
             ? changelogLines
-            : [t("edge_initial_release", "Initial Release")],
+            : [
+                metadataOnlyMode
+                  ? t("edge_metadata_sync_note", "Metadata & compatibility rules updated")
+                  : t("edge_initial_release", "Initial Release"),
+              ],
         previous_hashes: prevHashes,
       };
 
+      const effectiveUploadBinary = !metadataOnlyMode && primaryHost.upload_binary_release;
       const pushConfig =
         primaryHost.provider && primaryHost.provider !== "manual"
           ? {
               ...primaryHost,
+              upload_binary_release: effectiveUploadBinary,
               mirror_targets:
                 enableMirrorHost && mirrorHost.provider && mirrorHost.provider !== "manual"
-                  ? [{ ...mirrorHost, mirror_targets: [] }]
+                  ? [
+                      {
+                        ...mirrorHost,
+                        upload_binary_release:
+                          !metadataOnlyMode && mirrorHost.upload_binary_release,
+                        mirror_targets: [],
+                      },
+                    ]
                   : [],
             }
           : undefined;
+
+      const linkedSpokeUuid = isUuid(mod.id)
+        ? mod.id
+        : isUuid(mod.linked_target_mod_id)
+          ? mod.linked_target_mod_id
+          : null;
+
+      if (metadataOnlyMode) {
+        let resolvedEdgeUrl = customManifestUrl;
+        if (pushConfig) {
+          const pushRes = await invoke<{
+            resolved_manifest_url: string;
+            provider_ref: string;
+            message: string;
+          }>("push_static_edge_manifest", {
+            manifest,
+            customUrl: customManifestUrl,
+            pushConfig,
+            vaultPath: vaultPath || null,
+          });
+          if (pushRes?.resolved_manifest_url) {
+            resolvedEdgeUrl = pushRes.resolved_manifest_url;
+          }
+          if (
+            pushConfig.provider === "github_gist" &&
+            pushRes?.provider_ref &&
+            !primaryHost.repo_or_project
+          ) {
+            updatePrimaryHost({ repo_or_project: pushRes.provider_ref });
+          }
+        }
+
+        if (vaultPath && resolvedEdgeUrl) {
+          await invoke("fetch_and_sync_edge_manifest", {
+            vaultPath,
+            artifactId: targetArtifactId,
+          }).catch(() => null);
+        }
+
+        try {
+          const edgeLogicMap = JSON.parse(localStorage.getItem("sanctuary_edge_logic") || "{}");
+          const familyHashes = Array.from(
+            new Set([resolvedPrimaryHash, ...prevHashes].filter(Boolean))
+          );
+          for (const h of familyHashes) {
+            const nextEntry: Record<string, any> = {
+              ...(edgeLogicMap[h] || {}),
+              ...manifest.atomic_logic,
+              manifest_url: resolvedEdgeUrl || edgeLogicMap[h]?.manifest_url,
+              artifact_id: targetArtifactId,
+              name: cleanArtifactName,
+              author: manifest.artifact.author,
+              version: cleanVer,
+              game_version: compatVersionsList[0] || "",
+              compatible_versions: compatVersionsList,
+              status: normStatus,
+              status_reason: cleanStatusReason || "",
+              description: manifest.artifact.description,
+              category: manifest.artifact.category,
+              sub_type: manifest.artifact.sub_type,
+              image_url: manifest.artifact.image_url,
+              is_paid: manifest.artifact.is_paid,
+              is_early_access: manifest.artifact.is_early_access,
+              direct_download_consent: directDownloadConsent,
+              metadata_revision: manifest.artifact.metadata_revision,
+              metadata_updated_at: nowIso,
+              ...(explicitDirectUrl ? { download_url: explicitDirectUrl } : {}),
+              ...(extraMirrors.length > 0 ? { mirrors: extraMirrors } : {}),
+              changelog: manifest.changelog,
+            };
+            if (!highlander) {
+              delete nextEntry.highlander_group;
+              delete nextEntry.exclusive_slot;
+            }
+            edgeLogicMap[h] = nextEntry;
+          }
+          localStorage.setItem("sanctuary_edge_logic", JSON.stringify(edgeLogicMap));
+        } catch {}
+
+        if (syncToSpokeRegistry && isVerifiedMason && linkedSpokeUuid) {
+          await supabase
+            .from("mods")
+            .update({
+              name: mod.name || cleanArtifactName,
+              description: mod.description || "",
+              image_url: mod.image_url || null,
+              url: mod.url || explicitDirectUrl || null,
+              category_override: mod.category_override || null,
+              sub_type: mod.sub_type || null,
+              status: normStatus,
+              status_reason: cleanStatusReason || null,
+              is_paid: Boolean(mod.is_paid),
+              is_early_access: Boolean(mod.is_early_access),
+              highlander_group_id: mod.highlander_group_id || null,
+              latest_version: cleanVer,
+              compatible_versions: compatVersionsList,
+              requiredDLC: requiredDlcList,
+              updated_at: nowIso,
+            })
+            .eq("id", linkedSpokeUuid);
+        }
+
+        const nextModState = {
+          ...mod,
+          latest_version: cleanVer,
+          compatible_versions: compatVersionsList,
+          edge_channel: channelInput,
+          changelog_cache: changelogText,
+          direct_download_consent: directDownloadConsent,
+          mirrors: extraMirrors,
+          ...(explicitDirectUrl ? { download_url: explicitDirectUrl } : {}),
+          static_manifest_url: resolvedEdgeUrl || customManifestUrl,
+          manifest_url: resolvedEdgeUrl || customManifestUrl,
+        };
+        try {
+          const modKey = mod.hash || mod.id;
+          if (modKey) {
+            const savedAll = JSON.parse(localStorage.getItem("sanctuary_sandbox_configs") || "{}");
+            savedAll[modKey] = {
+              ...(savedAll[modKey] || {}),
+              direct_download_consent: directDownloadConsent,
+              download_url: explicitDirectUrl,
+              mirrors: extraMirrors,
+              static_manifest_url: resolvedEdgeUrl || customManifestUrl,
+              manifest_url: resolvedEdgeUrl || customManifestUrl,
+            };
+            localStorage.setItem("sanctuary_sandbox_configs", JSON.stringify(savedAll));
+          }
+        } catch {}
+        onUpdateMod(nextModState);
+
+        const syntheticReceipt: GuidedReleaseResult = {
+          release_dir: vaultPath || "",
+          zip_path: t("guided_rel_metadata_only_preserved_zip", "Existing remote binary preserved"),
+          zip_filename: "",
+          primary_dna_hash: resolvedPrimaryHash,
+          archive_sha256: "",
+          resolved_manifest_url: resolvedEdgeUrl,
+          resolved_download_url: explicitDirectUrl,
+          mirrors: extraMirrors,
+          signer_pubkey_b64: localKey?.public_key_b64 || "",
+          key_fingerprint: localKey?.key_fingerprint || "",
+          manifest_sig_b64: "",
+          signed_payload_sha256: "",
+          prev_signature_sha256: null,
+        };
+        setReleaseReceipt(syntheticReceipt);
+        onReleaseCompleted?.(syntheticReceipt);
+        window.dispatchEvent(new CustomEvent("sanctuary-trigger-radar-sweep"));
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              "guided_rel_metadata_sync_success_toast",
+              "Pushed signed metadata-only update while keeping existing binary payload intact!"
+            ),
+            "success"
+          );
+        return;
+      }
 
       const res = await invoke<GuidedReleaseResult>("export_guided_creator_release", {
         vaultPath,
@@ -495,15 +731,21 @@ export function GuidedReleaseWizardSidePanel({
 
       setReleaseReceipt(res);
 
+      const mergedMirrors = Array.from(
+        new Set([...(res.mirrors || []), ...extraMirrors].filter(Boolean))
+      );
       const nextModState = {
         ...mod,
         latest_version: cleanVer,
+        compatible_versions: compatVersionsList,
         edge_channel: channelInput,
         changelog_cache: changelogText,
+        direct_download_consent: directDownloadConsent,
+        mirrors: mergedMirrors,
         static_manifest_url: res.resolved_manifest_url || customManifestUrl,
         manifest_url: res.resolved_manifest_url || customManifestUrl,
         ...(res.resolved_download_url && !res.resolved_download_url.includes("example.com")
-          ? { url: res.resolved_download_url, download_url: res.resolved_download_url }
+          ? { url: mod.url || res.resolved_download_url, download_url: res.resolved_download_url }
           : {}),
       };
       onUpdateMod(nextModState);
@@ -512,12 +754,12 @@ export function GuidedReleaseWizardSidePanel({
         syncToSpokeRegistry &&
         isVerifiedMason &&
         Number(mod.compliance_tier || 0) === 0 &&
-        mod.id
+        linkedSpokeUuid
       ) {
         await syncSignedReleaseLineageToSpoke({
-          modId: String(mod.id),
+          modId: String(linkedSpokeUuid),
           versionLabel: cleanVer,
-          gameVersion: gameVersionInput.trim() || undefined,
+          gameVersion: compatVersionsList.join(", ") || undefined,
           release: res,
         });
       }
@@ -1416,6 +1658,19 @@ export function GuidedReleaseWizardSidePanel({
                   )}
                 </p>
 
+                <SidePanelPillToggle
+                  label={t(
+                    "guided_rel_metadata_only_toggle",
+                    "Metadata-Only Sync (Keep Existing Binary)"
+                  )}
+                  description={t(
+                    "guided_rel_metadata_only_desc",
+                    "Updates game compatibility, status, dependencies, conflicts, and hash-chained Ed25519 signature across all configured Static Edge hosts and Spoke Registry without repackaging or re-uploading .zip binaries."
+                  )}
+                  checked={metadataOnlyMode}
+                  onChange={setMetadataOnlyMode}
+                />
+
                 {renderHostFields(primaryHost, updatePrimaryHost, false)}
 
                 <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3">
@@ -1433,6 +1688,89 @@ export function GuidedReleaseWizardSidePanel({
                       {renderHostFields(mirrorHost, updateMirrorHost, true)}
                     </div>
                   )}
+                </div>
+
+                <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
+                        {t("icon_verified_user", "verified_user")}
+                      </span>
+                      <span className="text-xs font-black uppercase tracking-wider text-[var(--text)]">
+                        {t(
+                          "guided_rel_direct_cdn_section_title",
+                          "Verified Automated Direct Download & Failover Mirrors"
+                        )}
+                      </span>
+                    </div>
+                    <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t("icon_lock", "lock")}
+                      </span>
+                      <span>
+                        {t("guided_rel_direct_cdn_chip", "SHA-256 & Creator Sealed")}
+                      </span>
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] font-semibold text-[var(--subtext)] leading-relaxed">
+                    {t(
+                      "guided_rel_direct_cdn_policy_notice",
+                      "Automated background direct downloads are enabled exclusively for Verified {Masons} and Ed25519-signed Static Edge manifests with SHA-256 verification. Unlinked community catalog entries always route {Citizens} to the creator's public landing page."
+                    )}
+                  </p>
+
+                  <SidePanelPillToggle
+                    label={t(
+                      "guided_rel_direct_consent_toggle",
+                      "Allow Automated Direct Binary Updates & Lockfile Hydration"
+                    )}
+                    description={t(
+                      "guided_rel_direct_consent_desc",
+                      "Turn off if you prefer {Citizens} to always visit your public landing page in the Guided Browser instead of downloading directly from your CDN."
+                    )}
+                    checked={directDownloadConsent}
+                    onChange={setDirectDownloadConsent}
+                  />
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                        {t(
+                          "guided_rel_direct_url_override_label",
+                          "Direct CDN Binary URL (Blank = Auto-Resolved from Host)"
+                        )}
+                      </label>
+                      <input
+                        value={directDownloadUrlInput}
+                        onChange={(e) => setDirectDownloadUrlInput(e.target.value)}
+                        placeholder={t(
+                          "guided_rel_direct_url_override_ph",
+                          "https://cdn.example.org/releases/artifact_v1.0.0.zip"
+                        )}
+                        className="h-11 glass-surface rounded-xl px-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[color-mix(in_srgb,var(--text)_32%,transparent)]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] ml-1">
+                        {t(
+                          "guided_rel_extra_mirrors_label",
+                          "Additional Failover CDN Mirrors (One HTTPS URL per Line)"
+                        )}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={extraMirrorsText}
+                        onChange={(e) => setExtraMirrorsText(e.target.value)}
+                        placeholder={t(
+                          "guided_rel_extra_mirrors_ph",
+                          "https://mirror.example.org/releases/artifact_v1.0.0.zip"
+                        )}
+                        className="glass-surface rounded-xl p-2.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[color-mix(in_srgb,var(--text)_32%,transparent)] resize-y"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex justify-end pt-1">
@@ -1481,7 +1819,22 @@ export function GuidedReleaseWizardSidePanel({
                 />
               </div>
 
-              {isVerifiedMason && Number(mod?.compliance_tier || 0) === 0 && mod?.id && (
+              <SidePanelPillToggle
+                label={t(
+                  "guided_rel_metadata_only_toggle",
+                  "Metadata-Only Sync (Keep Existing Binary)"
+                )}
+                description={t(
+                  "guided_rel_metadata_only_desc",
+                  "Updates game compatibility, status, dependencies, conflicts, and hash-chained Ed25519 signature across all configured Static Edge hosts and Spoke Registry without repackaging or re-uploading .zip binaries."
+                )}
+                checked={metadataOnlyMode}
+                onChange={setMetadataOnlyMode}
+              />
+
+              {isVerifiedMason &&
+                Number(mod?.compliance_tier || 0) === 0 &&
+                (isUuid(mod?.id) || isUuid(mod?.linked_target_mod_id)) && (
                 <SidePanelPillToggle
                   label={t(
                     "guided_rel_sync_spoke_toggle",
@@ -1502,14 +1855,24 @@ export function GuidedReleaseWizardSidePanel({
                 icon={
                   isPublishing
                     ? t("icon_hourglass_top", "hourglass_top")
-                    : t("icon_rocket_launch", "rocket_launch")
+                    : metadataOnlyMode
+                      ? t("icon_cloud_sync", "cloud_sync")
+                      : t("icon_rocket_launch", "rocket_launch")
                 }
-                disabled={isPublishing || Boolean(preflight && !preflight.bytehound_clean)}
+                disabled={
+                  isPublishing ||
+                  (!metadataOnlyMode && Boolean(preflight && !preflight.bytehound_clean)) ||
+                  (metadataOnlyMode && primaryHost.provider === "manual" && !(isVerifiedMason && (isUuid(mod?.id) || isUuid(mod?.linked_target_mod_id))))
+                }
                 onClick={() => void handleExecuteAtomicRelease()}
               >
                 {isPublishing
-                  ? t("guided_rel_btn_publishing", "Packaging, Signing & Uploading...")
-                  : t("guided_rel_btn_execute", "Sign, Package & Push Release Now")}
+                  ? metadataOnlyMode
+                    ? t("guided_rel_btn_syncing_meta", "Signing & Syncing Metadata...")
+                    : t("guided_rel_btn_publishing", "Packaging, Signing & Uploading...")
+                  : metadataOnlyMode
+                    ? t("guided_rel_btn_execute_meta", "Sign & Push Metadata-Only Sync Now")
+                    : t("guided_rel_btn_execute", "Sign, Package & Push Release Now")}
               </ActionButton>
 
               {releaseReceipt && (

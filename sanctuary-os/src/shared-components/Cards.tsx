@@ -7,6 +7,7 @@ import { openModDossier, isScriptExtension } from "./modUtils";
 import { handleOpenUrl } from "./misc";
 import { VAULT_CHIP_CLASS } from "./constants";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "./ContextMenu";
+import { getModBadgePresentation } from "../utils/modSyncAndStatus";
 
 export { VAULT_CHIP_CLASS };
 
@@ -77,33 +78,14 @@ export function ArtifactCard({
     rawStatus === "under_review" ||
     openTickets.length > 0;
 
+  const { sourceBadge, statusBadge: derivedStatusBadge } = getModBadgePresentation(mod, t);
+
   const statusMeta = (() => {
-    if (rawStatus === "corrupted" || rawStatus === "broken") {
-      return {
-        label: t("status_corrupted", "Corrupted"),
-        icon: t("icon_error", "error"),
-        iconColor: "text-[var(--danger)]",
-      };
-    }
     if (rawStatus === "rejected") {
       return {
         label: t("rejected", "Rejected"),
         icon: t("icon_block", "block"),
         iconColor: "text-[var(--danger)]",
-      };
-    }
-    if (rawStatus === "unstable") {
-      return {
-        label: t("label_unstable", "Unstable"),
-        icon: t("icon_warning", "warning"),
-        iconColor: "text-[var(--warning)]",
-      };
-    }
-    if (rawStatus === "under review" || rawStatus === "under_review" || rawStatus === "pending") {
-      return {
-        label: t("status_dd_review", "Under Review"),
-        icon: t("icon_schedule", "schedule"),
-        iconColor: "text-[var(--accent)]",
       };
     }
     if (openTickets.length > 0) {
@@ -113,25 +95,18 @@ export function ArtifactCard({
         iconColor: "text-[var(--danger)]",
       };
     }
-    if (rawStatus === "unverified" || rawStatus === "unknown") {
+    if (derivedStatusBadge) {
       return {
-        label: t("unverified", "Unverified"),
-        icon: t("icon_help", "help"),
-        iconColor: "text-[var(--subtext)]",
+        label: derivedStatusBadge.label,
+        icon: derivedStatusBadge.icon,
+        iconColor: derivedStatusBadge.iconColorClass,
       };
     }
-    if (rawStatus === "synced" || mod?._isSyncedSandbox) {
+    if (mod?._isLocalSandbox) {
       return {
-        label: t("synced_badge", "Synced"),
-        icon: t("icon_cloud_done", "cloud_done"),
-        iconColor: "text-[var(--success)]",
-      };
-    }
-    if (mod?._isLocalSandbox || rawStatus === "local") {
-      return {
-        label: t("studio_badge_sandbox", "Sandbox"),
-        icon: t("icon_science", "science"),
-        iconColor: "text-[var(--accent)]",
+        label: t("mason_badge_pending_sync", "Pending Sync"),
+        icon: t("icon_schedule", "schedule"),
+        iconColor: "text-[var(--warning)]",
       };
     }
     return null;
@@ -220,6 +195,15 @@ export function ArtifactCard({
 
   const chipClass = VAULT_CHIP_CLASS;
 
+  const sourceChip = (
+    <div className={chipClass}>
+      <span className={`material-symbols-outlined !text-[12px] ${sourceBadge.iconColorClass}`}>
+        {sourceBadge.icon}
+      </span>
+      <span>{sourceBadge.label}</span>
+    </div>
+  );
+
   const statusChip = statusMeta ? (
     <div className={chipClass}>
       <span className={`material-symbols-outlined !text-[12px] ${statusMeta.iconColor}`}>
@@ -231,12 +215,13 @@ export function ArtifactCard({
 
   const hasVerticalBadges = Boolean(
     layout !== "vertical"
-      ? statusChip || categoryLabel || roleBadgeLabel || versionCount > 1 || (extClean && String(categoryLabel).toLowerCase() !== extClean) || (typeof mod?.compliance_tier === "number" && mod.compliance_tier > 0)
+      ? sourceChip || statusChip || categoryLabel || roleBadgeLabel || versionCount > 1 || (extClean && String(categoryLabel).toLowerCase() !== extClean) || (typeof mod?.compliance_tier === "number" && mod.compliance_tier > 0)
       : categoryLabel || roleBadgeLabel || versionCount > 1 || (typeof mod?.compliance_tier === "number" && mod.compliance_tier > 0)
   );
 
   const cardBadges = hasVerticalBadges ? (
     <>
+      {layout !== "vertical" && sourceChip}
       {layout !== "vertical" && statusChip}
 
       <div className={chipClass}>
@@ -415,8 +400,9 @@ export function ArtifactCard({
         ) : undefined
       }
       imageOverlay={
-        layout === "vertical" && statusChip ? (
-          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+        layout === "vertical" ? (
+          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[82%] z-30 pointer-events-none">
+            {sourceChip}
             {statusChip}
           </div>
         ) : undefined

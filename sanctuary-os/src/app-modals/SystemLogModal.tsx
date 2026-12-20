@@ -972,20 +972,22 @@ export function SystemLogModal({
       backdropZ="z-[16000]"
       panelZ="z-[16001]"
       headerActions={
-        <PanelHeaderGroup>
-          <PanelHeaderButton
-            icon={t("icon_memory", "memory")}
-            tooltip={t("system_status", "System Status")}
-            tooltipSubtitle={t(
-              "sys_panel_desc",
-              "Hardware & Environment Telemetry"
-            )}
-            onClick={() => {
-              setIsSystemStatusOpen(true);
-            }}
-          />
+        <>
+          <PanelHeaderGroup>
+            <PanelHeaderButton
+              icon={t("icon_memory", "memory")}
+              tooltip={t("system_status", "System Status")}
+              tooltipSubtitle={t(
+                "sys_panel_desc",
+                "Hardware & Environment Telemetry"
+              )}
+              onClick={() => {
+                setIsSystemStatusOpen(true);
+              }}
+            />
+          </PanelHeaderGroup>
           {enrichedLogs.length > 0 && (
-            <>
+            <PanelHeaderGroup overflow>
               <PanelHeaderButton
                 icon={
                   copiedAll
@@ -1023,9 +1025,9 @@ export function SystemLogModal({
                   clearStatusLog?.();
                 }}
               />
-            </>
+            </PanelHeaderGroup>
           )}
-        </PanelHeaderGroup>
+        </>
       }
     >
       <div className="flex flex-col gap-5 pb-8">

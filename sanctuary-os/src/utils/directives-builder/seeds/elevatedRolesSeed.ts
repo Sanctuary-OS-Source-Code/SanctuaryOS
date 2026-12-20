@@ -64,17 +64,17 @@ export function getElevatedRolesCards(
       footerMeta: t("dir_proto_r2_tier", "Tier 2 • Verified Creator"),
       desc: t(
         "dir_proto_r2_scope",
-        "Inherits all {Citizen} & Open Workshop tools + FIDO2 Passkey {Vault} gate, Direct Nexus {Mod} Publishing, Verified {Mason} Queue Fast-Lane (bypasses Scout threshold), Public {Mason} Profile Showcase, {Mason} Comm-Link Broadcasts, and 0%-Cut Supporter Bridge."
+        "Inherits all {Citizen} & Open Workshop tools + FIDO2 Passkey {Vault} gate, 3-Tab {Mods} & Reports Hubs, Verified-{Mason}-Only Automated Direct CDN Consent (mirrors[]), Direct {Nexus} Publishing, Verified {Mason} Queue Fast-Lane, Public {Mason} Profile Showcase, {Mason} Comm-Link Broadcasts, and 0%-Cut Supporter Bridge."
       ),
       status: "passkey",
       subCards: [
         {
           id: "role_mas_s1",
           icon: t("icon_rocket_launch", "rocket_launch"),
-          title: t("dir_role_mas_s1_title", "Verified Fast-Lane & Direct Nexus Publishing"),
+          title: t("dir_role_mas_s1_title", "Verified Fast-Lane, 3-Tab Hubs & Direct CDN"),
           desc: t(
             "dir_role_mas_s1_desc",
-            "Bypass crowd Scout vote thresholds to submit verified Tier-0 {mods}, Lexicons, Chameleons, and Workbench Templates straight to Architect triage."
+            "Manage releases in the 3-Tab {Mods} Hub (Pending-Only Sandbox, {Nexus}, and Static Edge lanes + Metadata-Only sync) and 3-Tab Reports Hub (1-click Groundhog repro cloning), unlock Automated Direct CDN Downloads (canUseAutomatedDirectDownload + mirrors[]), and submit verified Tier-0 {mods}, Creation Kits, Lexicons, Chameleons, and Config Templates."
           ),
         },
         {

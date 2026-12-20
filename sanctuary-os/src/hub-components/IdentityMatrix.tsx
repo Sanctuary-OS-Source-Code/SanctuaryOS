@@ -1396,8 +1396,7 @@ export function IdentityMatrix({
 
   const fetchData = async () => {
     setLoading(true);
-    const { getActiveGameClient } = await import("../supabase");
-    const client = isKeepers ? supabaseAuth : getActiveGameClient() || supabase;
+    const client = isKeepers ? supabaseAuth : supabase;
 
     const [profRes, masonRes, appsRes, spokeMasonApps, spokeStaffRes] = await Promise.all([
       client.from("profiles").select("*").order("username"),

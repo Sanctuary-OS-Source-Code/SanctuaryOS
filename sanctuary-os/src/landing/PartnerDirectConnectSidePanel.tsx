@@ -296,46 +296,63 @@ export function PartnerDirectConnectSidePanel({
       backdropZ="z-[100040]"
       panelZ="z-[100041]"
       headerActions={
-        <PanelHeaderGroup>
-          {liveTicket && onOpenTicketDossier && (
-            <PanelHeaderButton
-              icon={t("icon_forum", "forum")}
-              tooltip={t("spoke_onboard_open_dossier_btn", "Open Dossier & Replies")}
-              onClick={() => {
-                const tk = liveTicket;
-                onClose();
-                onOpenTicketDossier(tk);
-              }}
-            />
+        <>
+          {(isApprovedForDirectConnect || Boolean(liveTicket && onOpenTicketDossier)) && (
+            <PanelHeaderGroup>
+              {isApprovedForDirectConnect ? (
+                <PanelHeaderButton
+                  icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
+                  variant="accent"
+                  disabled={
+                    connecting ||
+                    !approvedGameId ||
+                    !supabaseUrl.trim() ||
+                    !supabaseAnonKey.trim() ||
+                    !spokeGatewayToken.trim()
+                  }
+                  tooltip={t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
+                  onClick={handleDirectConnect}
+                />
+              ) : (
+                <PanelHeaderButton
+                  icon={t("icon_forum", "forum")}
+                  tooltip={t("spoke_onboard_open_dossier_btn", "Open Dossier & Replies")}
+                  variant="accent"
+                  onClick={() => {
+                    const tk = liveTicket;
+                    onClose();
+                    onOpenTicketDossier?.(tk);
+                  }}
+                />
+              )}
+            </PanelHeaderGroup>
           )}
-          <PanelHeaderButton
-            icon={t("icon_content_copy", "content_copy")}
-            tooltip={t("spoke_btn_copy_bootstrap_sql", "Copy Full schema.sql Bootstrap")}
-            onClick={handleCopyBootstrapSql}
-          />
-          {sqlEditorUrl && (
+          <PanelHeaderGroup overflow>
+            {isApprovedForDirectConnect && liveTicket && onOpenTicketDossier && (
+              <PanelHeaderButton
+                icon={t("icon_forum", "forum")}
+                tooltip={t("spoke_onboard_open_dossier_btn", "Open Dossier & Replies")}
+                onClick={() => {
+                  const tk = liveTicket;
+                  onClose();
+                  onOpenTicketDossier(tk);
+                }}
+              />
+            )}
             <PanelHeaderButton
-              icon={t("icon_open_in_new", "open_in_new")}
-              tooltip={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
-              onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
+              icon={t("icon_content_copy", "content_copy")}
+              tooltip={t("spoke_btn_copy_bootstrap_sql", "Copy Full schema.sql Bootstrap")}
+              onClick={handleCopyBootstrapSql}
             />
-          )}
-          {isApprovedForDirectConnect && (
-            <PanelHeaderButton
-              icon={connecting ? t("icon_sync", "sync") : t("icon_rocket_launch", "rocket_launch")}
-              variant="accent"
-              disabled={
-                connecting ||
-                !approvedGameId ||
-                !supabaseUrl.trim() ||
-                !supabaseAnonKey.trim() ||
-                !spokeGatewayToken.trim()
-              }
-              tooltip={t("spoke_direct_connect_submit_btn", "Verify Health & Connect Spoke")}
-              onClick={handleDirectConnect}
-            />
-          )}
-        </PanelHeaderGroup>
+            {sqlEditorUrl && (
+              <PanelHeaderButton
+                icon={t("icon_open_in_new", "open_in_new")}
+                tooltip={t("spoke_health_btn_open_sql_editor", "Open Supabase SQL Editor")}
+                onClick={() => window.open(sqlEditorUrl, "_blank", "noopener,noreferrer")}
+              />
+            )}
+          </PanelHeaderGroup>
+        </>
       }
     >
       <div className="flex flex-col gap-4 mt-2 pb-8 relative z-10 w-full">

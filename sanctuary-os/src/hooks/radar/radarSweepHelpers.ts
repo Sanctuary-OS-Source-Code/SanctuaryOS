@@ -5,6 +5,7 @@ import {
   formatHighlanderSlotLabel,
 } from "../../shared";
 import { normalizeComplianceHash } from "../../utils/complianceHashTiers";
+import { isValidEnrolledEdgeManifestUrl } from "../../utils/modSyncAndStatus";
 
 export function buildRadarPhysicalMods({
   selectedVersion,
@@ -62,7 +63,13 @@ export function buildRadarPhysicalMods({
         const dbMod = isRestrictedCloud ? null : rawDbMod;
         const dbId = dbMod?.id ? String(dbMod.id) : null;
         const modEdgeLogic = mod.hash ? edgeLogic[String(mod.hash)] : null;
-        const modLocalOvr = mod.hash ? earlyLocalOvr[String(mod.hash)] : null;
+        const rawModLocalOvr = mod.hash ? earlyLocalOvr[String(mod.hash)] : null;
+        const isUserDossierOvr = rawModLocalOvr?.is_user_dossier === true;
+        const modLocalOvr = modEdgeLogic
+          ? isUserDossierOvr
+            ? rawModLocalOvr
+            : null
+          : rawModLocalOvr;
 
         const mySetRel = dbId ? setRelMap.get(dbId) : undefined;
         const myFlavor = isRestrictedCloud ? undefined : flavorMap.get(String(mod.hash));
@@ -364,10 +371,11 @@ export function buildRadarPhysicalMods({
               : (effectiveDbMod?.image_url || mod.preview_data_url));
 
         const candidateStaticManifestUrl =
-          modLocalOvr?.manifest_url !== undefined
-            ? (String(modLocalOvr.manifest_url || "").trim() || undefined)
+          isUserDossierOvr && rawModLocalOvr?.manifest_url !== undefined
+            ? (String(rawModLocalOvr.manifest_url || "").trim() || undefined)
             : [
               modEdgeLogic?.manifest_url,
+              rawModLocalOvr?.manifest_url,
               mod.manifest_url,
               typeof rawDbMod?.url === "string" && /\.json(\?.*)?$/i.test(rawDbMod.url.trim())
                 ? rawDbMod.url.trim()
@@ -535,7 +543,28 @@ export function buildRadarPhysicalMods({
           is_paid: modLocalOvr?.is_paid !== undefined ? modLocalOvr.is_paid : (effectiveDbMod?.is_paid || false),
           is_early_access: modLocalOvr?.is_early_access !== undefined ? modLocalOvr.is_early_access : (effectiveDbMod?.is_early_access || false),
           compliance_tier: detectedComplianceTier,
-          mason_id: isHashRestricted ? null : (dbMod?.mason_id || null),
+          mason_id: isHashRestricted
+            ? null
+            : (dbMod?.mason_id ||
+              (Array.isArray(effectiveDbMod?.masons)
+                ? effectiveDbMod.masons[0]?.id
+                : effectiveDbMod?.masons?.id) ||
+              null),
+          mason_is_verified: isHashRestricted
+            ? false
+            : Boolean(
+              (Array.isArray(effectiveDbMod?.masons)
+                ? effectiveDbMod.masons[0]
+                : effectiveDbMod?.masons)?.is_verified
+            ),
+          mason_profile_id: isHashRestricted
+            ? null
+            : ((Array.isArray(effectiveDbMod?.masons)
+              ? effectiveDbMod.masons[0]
+              : effectiveDbMod?.masons)?.profile_id || null),
+          lineage_root_pubkey: isHashRestricted
+            ? null
+            : (effectiveDbMod?.lineage_root_pubkey || dbMod?.lineage_root_pubkey || null),
           ...(isEdgeOutdated
             ? {
               hasUpdate: true,
@@ -544,6 +573,12 @@ export function buildRadarPhysicalMods({
               download_url: modEdgeLogic?.download_url || candidateStaticManifestUrl,
             }
             : {}),
+          syncSource:
+            isValidEnrolledEdgeManifestUrl(candidateStaticManifestUrl) || Boolean(modEdgeLogic)
+              ? "edge"
+              : dbMod
+                ? "nexus"
+                : "local",
           status:
             localStatusNorm === "corrupted" || localStatusNorm === "broken"
               ? "corrupted"
@@ -558,14 +593,12 @@ export function buildRadarPhysicalMods({
                       : edgeStatusNorm === "unstable"
                         ? "unstable"
                         : dbMod
-                          ? dbMod.status === "stable" || dbMod.status === "verified"
-                            ? t("status_stable", "STABLE")
-                            : dbMod.status === "unverified"
-                              ? (modEdgeLogic || candidateStaticManifestUrl)
-                                ? t("status_stable", "STABLE")
-                                : t("unverified", "Unverified")
-                              : dbMod.status
-                          : (modEdgeLogic || candidateStaticManifestUrl)
+                          ? dbMod.status === "broken" || dbMod.status === "corrupted" || dbMod.status === "obsolete"
+                            ? "corrupted"
+                            : dbMod.status === "unstable"
+                              ? "unstable"
+                              : t("status_stable", "STABLE")
+                          : (modEdgeLogic || isValidEnrolledEdgeManifestUrl(candidateStaticManifestUrl))
                             ? t("status_stable", "STABLE")
                             : t("badge_local", "Local"),
           status_reason: (() => {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { supabase } from "../supabase";
+import { supabase, fetchActiveSpokeDisplayHandle } from "../supabase";
 import {
   ViewHeader,
   CustomDropdown,
@@ -50,7 +50,7 @@ if (!window.__sanctuaryCache!.nexus || (window.__sanctuaryCache!.nexus as any).s
     assetResultsMap: {},
     lastAssetFetch: 0,
     homeStats: null,
-
+    homeSections: null,
     recentFeed: [],
     lastHomeFetch: 0,
     schemaRev: NEXUS_CACHE_SCHEMA_REV,
@@ -285,8 +285,31 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
     if (memFeed.length > 0) return memFeed;
     return readPersistedNexusRecentFeed(useStore.getState().activeWorkspaceId, true);
   });
+  const [homeSections, setHomeSections] = useState<{
+    artifacts: any[];
+    blueprints: any[];
+    aesthetics: any[];
+    templates: any[];
+    creationKits: any[];
+  } | null>(() => {
+    const cache = window.__sanctuaryCache!.nexus as any;
+    if (!cache?.homeSections || !(cache?.lastHomeFetch > 0)) return null;
+    const cleanLane = (arr: any[]) =>
+      Array.isArray(arr)
+        ? arr.filter((item: any) => item?.is_public !== false && item?.has_pending_flag !== true)
+        : [];
+    return {
+      artifacts: cleanLane(cache.homeSections.artifacts),
+      blueprints: cleanLane(cache.homeSections.blueprints),
+      aesthetics: cleanLane(cache.homeSections.aesthetics),
+      templates: cleanLane(cache.homeSections.templates),
+      creationKits: cleanLane(cache.homeSections.creationKits),
+    };
+  });
+  const [homeRefreshTick, setHomeRefreshTick] = useState(0);
   const [loadingHome, setLoadingHome] = useState(() => {
-    const hasMemFeed = (window.__sanctuaryCache!.nexus?.recentFeed?.length || 0) > 0;
+    const cache = window.__sanctuaryCache!.nexus as any;
+    const hasMemFeed = (cache?.recentFeed?.length || 0) > 0 || Boolean(cache?.homeSections && cache?.lastHomeFetch > 0);
     if (hasMemFeed) return false;
     return readPersistedNexusRecentFeed(useStore.getState().activeWorkspaceId, true).length === 0;
   });
@@ -301,6 +324,9 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
   useEffect(() => {
     const syncFreshCatalogSummary = () => {
       invalidateNexusCatalogCache({ dispatchEvent: false });
+      if (window.__sanctuaryCache?.nexus) {
+        (window.__sanctuaryCache.nexus as any).homeSections = null;
+      }
       if (!isOffline) {
         fetchNexusTier0CatalogSummary(supabase, { forceRefresh: true })
           .then((s) => {
@@ -314,9 +340,11 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
             });
           })
           .catch(() => {});
-        if (marketTab === "MODS") {
+        if (marketTab === "HOME") {
+          setHomeRefreshTick((n) => n + 1);
+        } else if (marketTab === "MODS") {
           fetchNexus(true, false);
-        } else if (marketTab !== "HOME") {
+        } else {
           fetchNexusAssets(true, false);
         }
       }
@@ -333,6 +361,22 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           (item: any) => String(item?.id) !== idStr
         );
       }
+      setHomeSections((prev) => {
+        if (!prev) return prev;
+        const filterLane = (arr: any[]) =>
+          Array.isArray(arr) ? arr.filter((item: any) => String(item?.id) !== idStr) : [];
+        const next = {
+          artifacts: filterLane(prev.artifacts),
+          blueprints: filterLane(prev.blueprints),
+          aesthetics: filterLane(prev.aesthetics),
+          templates: filterLane(prev.templates),
+          creationKits: filterLane(prev.creationKits),
+        };
+        if (window.__sanctuaryCache?.nexus) {
+          (window.__sanctuaryCache.nexus as any).homeSections = next;
+        }
+        return next;
+      });
       if (targetType === "mod") {
         setResults((prev) => prev.filter((m: any) => String(m?.id) !== idStr));
         if (window.__sanctuaryCache?.nexus?.nexusItems) {
@@ -423,22 +467,44 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
     if (marketTab === 'HOME' && !isOffline) {
       const fetchHomeData = async () => {
         const wsId = useStore.getState().activeWorkspaceId;
-        const memFeed = window.__sanctuaryCache!.nexus!.recentFeed || [];
+        const nexusCache = window.__sanctuaryCache!.nexus as any;
+        const memFeed = nexusCache.recentFeed || [];
+        const memSections = nexusCache.lastHomeFetch > 0 ? nexusCache.homeSections : null;
         const cachedFeed =
           memFeed.length > 0 ? memFeed : readPersistedNexusRecentFeed(wsId, true);
-        const hasIncompleteSuiteCache = cachedFeed.some(
-          (item: any) => (item.familyCount || 0) > 1 && (item.flavors?.length || 0) < 2
-        );
+        const hasIncompleteSuiteCache =
+          cachedFeed.some(
+            (item: any) => (item.familyCount || 0) > 1 && (item.flavors?.length || 0) < 2
+          ) ||
+          (Array.isArray(memSections?.artifacts) &&
+            memSections.artifacts.some(
+              (item: any) => (item.familyCount || 0) > 1 && (item.flavors?.length || 0) < 2
+            ));
         const isCacheFresh =
           !hasIncompleteSuiteCache &&
+          Boolean(memSections) &&
           memFeed.length > 0 &&
-          window.__sanctuaryCache!.nexus!.homeStats &&
-          window.__sanctuaryCache!.nexus!.lastHomeFetch > 0 &&
-          (performance.now() - window.__sanctuaryCache!.nexus!.lastHomeFetch < CACHE_TTL);
+          nexusCache.homeStats &&
+          nexusCache.lastHomeFetch > 0 &&
+          (performance.now() - nexusCache.lastHomeFetch < CACHE_TTL);
 
         // Stale-While-Revalidate: Show memory or persisted recent feed + stats immediately on frame 0
-        if (window.__sanctuaryCache!.nexus!.homeStats) {
-          setStats(window.__sanctuaryCache!.nexus!.homeStats);
+        if (nexusCache.homeStats) {
+          setStats(nexusCache.homeStats);
+        }
+        if (memSections && !hasIncompleteSuiteCache) {
+          const cleanLane = (arr: any[]) =>
+            Array.isArray(arr)
+              ? arr.filter((item: any) => item?.is_public !== false && item?.has_pending_flag !== true)
+              : [];
+          setHomeSections({
+            artifacts: cleanLane(memSections.artifacts),
+            blueprints: cleanLane(memSections.blueprints),
+            aesthetics: cleanLane(memSections.aesthetics),
+            templates: cleanLane(memSections.templates),
+            creationKits: cleanLane(memSections.creationKits),
+          });
+          setLoadingHome(false);
         }
         if (cachedFeed.length > 0 && !hasIncompleteSuiteCache) {
           setRecentFeed(
@@ -475,14 +541,34 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
             console.warn("NEXUS LOG WARN: Catalog summary fetch failed:", err);
           });
 
-        if (cachedFeed.length === 0) setLoadingHome(true);
+        if (cachedFeed.length === 0 && !memSections) setLoadingHome(true);
         try {
+          const toActivityTs = (obj: any): number => {
+            const raw = obj?.updated_at || obj?.created_at;
+            if (!raw) return 0;
+            const ts = new Date(raw).getTime();
+            return Number.isFinite(ts) ? ts : 0;
+          };
+
           const selectFields = "*";
           const [
-            { data: recentModsRawData },
+            recentModsUpdatedRes,
+            recentModsCreatedRes,
             { data: recentBps },
-            { data: recentAssets }
+            { data: recentAestheticsRaw },
+            { data: recentTemplatesRaw },
+            { data: recentCreationKitsRaw }
           ] = await Promise.all([
+            Promise.resolve(
+              supabase
+                .from('mods')
+                .select(selectFields)
+                .eq('compliance_tier', 0)
+                .eq('has_pending_flag', false)
+                .in('status', [...NEXUS_ELIGIBLE_MOD_STATUSES])
+                .order('updated_at', { ascending: false, nullsFirst: false })
+                .limit(30)
+            ).catch(() => ({ data: [] as any[] })),
             supabase
               .from('mods')
               .select(selectFields)
@@ -490,15 +576,80 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               .eq('has_pending_flag', false)
               .in('status', [...NEXUS_ELIGIBLE_MOD_STATUSES])
               .order('created_at', { ascending: false })
-              .limit(40),
-            supabase.from('blueprints').select('*').eq('is_public', true).eq('is_market_listed', true).eq('compliance_tier', 0).eq('has_pending_flag', false).order('created_at', { ascending: false }).limit(12),
-            supabase.from('nexus_assets').select('*').eq('has_pending_flag', false).or('is_public.eq.true,is_public.is.null').order('created_at', { ascending: false }).limit(12)
+              .limit(30),
+            supabase
+              .from('blueprints')
+              .select('*')
+              .eq('is_public', true)
+              .eq('is_market_listed', true)
+              .eq('compliance_tier', 0)
+              .eq('has_pending_flag', false)
+              .order('created_at', { ascending: false })
+              .limit(8),
+            supabase
+              .from('nexus_assets')
+              .select('*')
+              .in('asset_type', ['chameleon', 'lexicon'])
+              .eq('has_pending_flag', false)
+              .or('is_public.eq.true,is_public.is.null')
+              .order('created_at', { ascending: false })
+              .limit(8),
+            supabase
+              .from('nexus_assets')
+              .select('*')
+              .eq('asset_type', 'workbench_template')
+              .eq('has_pending_flag', false)
+              .or('is_public.eq.true,is_public.is.null')
+              .order('created_at', { ascending: false })
+              .limit(8),
+            supabase
+              .from('nexus_assets')
+              .select('*')
+              .eq('asset_type', 'creation_kit')
+              .eq('has_pending_flag', false)
+              .or('is_public.eq.true,is_public.is.null')
+              .order('created_at', { ascending: false })
+              .limit(8)
           ]);
 
-          const visibleRecentBps = (recentBps || []).filter((b: any) => b?.has_pending_flag !== true && isStrictTier0Value(b?.compliance_tier));
-          const visibleRecentAssets = (recentAssets || []).filter((a: any) => a?.has_pending_flag !== true && a?.is_public !== false);
+          const mergedRecentModsMap = new Map<string, any>();
+          for (const row of [
+            ...((recentModsUpdatedRes as any)?.data || []),
+            ...(recentModsCreatedRes?.data || []),
+          ]) {
+            if (row?.id && !mergedRecentModsMap.has(String(row.id))) {
+              mergedRecentModsMap.set(String(row.id), row);
+            }
+          }
+          const recentModsRaw = Array.from(mergedRecentModsMap.values())
+            .filter((m) => isNexusTier0EligibleMod(m))
+            .sort((a, b) => toActivityTs(b) - toActivityTs(a))
+            .slice(0, 50);
 
-          let recentModsRaw = recentModsRawData ? recentModsRawData.filter(m => isNexusTier0EligibleMod(m)).slice(0, 50) : [];
+          const visibleRecentBps = (recentBps || [])
+            .filter(
+              (b: any) =>
+                b?.is_public !== false &&
+                b?.has_pending_flag !== true &&
+                isStrictTier0Value(b?.compliance_tier)
+            )
+            .map((b: any) => ({ ...b, feed_type: 'blueprint' }))
+            .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a));
+
+          const visibleRecentAesthetics = (recentAestheticsRaw || [])
+            .filter((a: any) => a?.has_pending_flag !== true && a?.is_public !== false)
+            .map((a: any) => ({ ...a, feed_type: a.asset_type }))
+            .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a));
+
+          const visibleRecentTemplates = (recentTemplatesRaw || [])
+            .filter((a: any) => a?.has_pending_flag !== true && a?.is_public !== false)
+            .map((a: any) => ({ ...a, feed_type: 'template' }))
+            .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a));
+
+          const visibleRecentCreationKits = (recentCreationKitsRaw || [])
+            .filter((a: any) => a?.has_pending_flag !== true && a?.is_public !== false)
+            .map((a: any) => ({ ...a, feed_type: 'creation_kit' }))
+            .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a));
 
           let processedRecentMods: any[] = [];
           if (recentModsRaw && recentModsRaw.length > 0) {
@@ -584,6 +735,13 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               flavorsArr.push(candidate);
             };
 
+            const bumpGroupTimestamp = (entry: any, candidate: any) => {
+              if (!entry || !candidate) return;
+              if (toActivityTs(candidate) > toActivityTs(entry)) {
+                entry.updated_at = candidate.updated_at || candidate.created_at;
+              }
+            };
+
             recentModsRaw.forEach(mod => {
               const colMember = collections?.find(c => c.mod_id === mod.id);
               const rawCol = Array.isArray(colMember?.collections) ? colMember?.collections[0] : colMember?.collections;
@@ -601,6 +759,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                     master_author: colMasonName || col.creator_name || mod.master_author || "Unknown Creator",
                     description: col.description || null,
                     created_at: mod.created_at,
+                    updated_at: mod.updated_at || mod.created_at,
                     isCollection: true,
                     isVirtual: true,
                     isParent: true,
@@ -608,7 +767,9 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                     flavors: [mod]
                   });
                 } else {
-                  pushUniqueFlavor(groupedMods.get(`collection_${col.id}`).flavors, mod);
+                  const existingCol = groupedMods.get(`collection_${col.id}`);
+                  pushUniqueFlavor(existingCol.flavors, mod);
+                  bumpGroupTimestamp(existingCol, mod);
                 }
               } else {
                 const rel = relationsAsChild?.find(r => r.child_id === mod.id);
@@ -619,9 +780,14 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                       const initFlavors: any[] = [];
                       pushUniqueFlavor(initFlavors, { ...parent });
                       pushUniqueFlavor(initFlavors, mod);
+                      const latestTs =
+                        toActivityTs(mod) >= toActivityTs(parent)
+                          ? mod.updated_at || mod.created_at
+                          : parent.updated_at || parent.created_at;
                       groupedMods.set(parent.id, {
                         ...parent,
-                        created_at: mod.created_at,
+                        created_at: mod.created_at || parent.created_at,
+                        updated_at: latestTs,
                         isParent: true,
                         isVirtual: true,
                         familyCount: (trueFamilyCounts.get(parent.id) || 0) + 1,
@@ -635,6 +801,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                         existingParent.isVirtual = true;
                       }
                       pushUniqueFlavor(existingParent.flavors, mod);
+                      bumpGroupTimestamp(existingParent, mod);
                     }
                   }
                 } else {
@@ -643,6 +810,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                     if (!groupedMods.has(mod.id)) {
                       groupedMods.set(mod.id, {
                         ...mod,
+                        updated_at: mod.updated_at || mod.created_at,
                         isParent: true,
                         isVirtual: true,
                         familyCount: (trueFamilyCounts.get(mod.id) || 0) + 1,
@@ -656,6 +824,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                       if (!existingParent.flavors.some((f: any) => String(f.id) === String(mod.id))) {
                         existingParent.flavors.unshift({ ...mod });
                       }
+                      bumpGroupTimestamp(existingParent, mod);
                     }
                   } else {
                     if (!groupedMods.has(mod.id)) groupedMods.set(mod.id, mod);
@@ -669,6 +838,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
               const sibMod = modMap.get(s.child_id);
               if (parentEntry && parentEntry.flavors && sibMod) {
                 pushUniqueFlavor(parentEntry.flavors, sibMod);
+                bumpGroupTimestamp(parentEntry, sibMod);
               }
             });
 
@@ -684,31 +854,60 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                   // keep existing
                 } else if (!(existing.isVirtual || existing.isParent) && (item.isVirtual || item.isParent)) {
                   nameMap.set(name, item);
+                } else if (toActivityTs(item) > toActivityTs(existing)) {
+                  nameMap.set(name, item);
                 }
               }
             });
 
-            processedRecentMods = Array.from(nameMap.values()).slice(0, 20);
+            processedRecentMods = Array.from(nameMap.values())
+              .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a))
+              .slice(0, 20);
           }
 
-          let combined = [
-            ...(processedRecentMods).map((m: any) => ({ ...m, feed_type: 'artifact' })),
-            ...visibleRecentBps.map((b: any) => ({ ...b, feed_type: 'blueprint' })),
-            ...visibleRecentAssets.map((a: any) => ({ ...a, feed_type: a.asset_type === 'workbench_template' ? 'template' : a.asset_type }))
-          ];
-
-          combined = combined.filter((item: any) => {
-            if (item.is_public === false || item.has_pending_flag === true) return false;
-            if (item.feed_type === 'blueprint' && !isStrictTier0Value(item.compliance_tier)) return false;
-            if (item.feed_type === 'artifact') {
+          const visibleRecentArtifacts = processedRecentMods
+            .map((m: any) => ({ ...m, feed_type: 'artifact' }))
+            .filter((item: any) => {
+              if (item.is_public === false || item.has_pending_flag === true) return false;
               if (!isStrictTier0Value(item.compliance_tier)) return false;
               if (!item.isCollection && !isNexusTier0EligibleMod(item)) return false;
               return !item.name?.toLowerCase().includes("manual flag");
-            }
-            return true;
-          });
+            })
+            .sort((a: any, b: any) => toActivityTs(b) - toActivityTs(a));
 
-          combined.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+          const nextHomeSections = {
+            artifacts: visibleRecentArtifacts,
+            blueprints: visibleRecentBps,
+            aesthetics: visibleRecentAesthetics,
+            templates: visibleRecentTemplates,
+            creationKits: visibleRecentCreationKits,
+          };
+
+          setHomeSections(nextHomeSections);
+          (window.__sanctuaryCache!.nexus as any).homeSections = nextHomeSections;
+
+          const laneSlices = [
+            ...visibleRecentArtifacts.slice(0, 3),
+            ...visibleRecentBps.slice(0, 3),
+            ...visibleRecentAesthetics.slice(0, 3),
+            ...visibleRecentTemplates.slice(0, 3),
+            ...visibleRecentCreationKits.slice(0, 3),
+            ...visibleRecentArtifacts.slice(3),
+            ...visibleRecentBps.slice(3),
+            ...visibleRecentAesthetics.slice(3),
+            ...visibleRecentTemplates.slice(3),
+            ...visibleRecentCreationKits.slice(3),
+          ];
+          const seenCombinedKeys = new Set<string>();
+          const combined: any[] = [];
+          for (const item of laneSlices) {
+            const k = `${item.feed_type}::${item.id}`;
+            if (seenCombinedKeys.has(k)) continue;
+            seenCombinedKeys.add(k);
+            combined.push(item);
+            if (combined.length >= 20) break;
+          }
+          combined.sort((a, b) => toActivityTs(b) - toActivityTs(a));
 
           const finalFeed = combined.slice(0, 20);
           setRecentFeed(finalFeed);
@@ -724,7 +923,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
       };
       fetchHomeData();
     }
-  }, [marketTab, isOffline]);
+  }, [marketTab, isOffline, homeRefreshTick]);
 
   useEffect(() => {
     const fetchLocalTemplates = async () => {
@@ -1020,6 +1219,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
         syncedContent = themeData;
       }
 
+      const resolvedSpokeAuthor = await fetchActiveSpokeDisplayHandle('Citizen');
       const payload: any = {
         asset_type:
           marketTab === 'CHAMELEONS'
@@ -1031,7 +1231,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
                 : 'lexicon',
         name: uploadState.name,
         version: uploadState.version,
-        author: session?.user?.user_metadata?.username || 'Citizen',
+        author: resolvedSpokeAuthor,
         author_id: session?.user?.id,
         description: uploadState.description,
         release_notes: uploadState.releaseNotes,
@@ -1969,6 +2169,7 @@ export default function Nexus({ ownedHashes, onSetStatus, onOpenMasonProfile, on
           setDrawerSearchQuery={setDrawerSearchQuery}
           stats={stats}
           recentFeed={recentFeed}
+          homeSections={homeSections}
           loadingHome={loadingHome}
           totalPages={totalPages}
           paginatedResults={paginatedResults}

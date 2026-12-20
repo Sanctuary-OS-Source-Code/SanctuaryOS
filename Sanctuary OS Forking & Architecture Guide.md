@@ -1,9 +1,9 @@
 # Sanctuary OS: Forking & Spoke Architecture Guide
 
 Sanctuary OS is architected to support three seamless deployment and forking models across **Windows**, **macOS**, and **Linux / SteamOS (Steam Deck)**:
-1. **Official Hub-and-Spoke Partner Network (Zero Code Edits):** Connect your community's Supabase Spoke database ([`schema.sql`](./schema.sql)) to the official Sanctuary OS Hub ([`schema_os.sql`](./schema_os.sql)) using a `SANCTUARY-UPLINK://` bundle.
-2. **True Standalone Codebase Fork (1 Database — `sanctuary.fork.json`):** Run your own completely independent desktop/web build of Sanctuary OS backed by **a single Supabase database ([`schema.sql`](./schema.sql) — 64 tables)**—requiring **no separate Hub database**, **no Edge Functions (`game-gateway`)**, and configured via the zero-merge-conflict **`sanctuary.fork.json` overlay + `npm run fork:configure`** (`scripts/configure-fork.mjs`), rather than editing tracked [`sanctuary-os/src/supabase.ts`](./sanctuary-os/src/supabase.ts) or `tauri.conf.json` directly.
-3. **Full Hub-and-Spoke Multi-Game Federation Fork (Hub DB + Multiple Spoke DBs):** Fork the entire multi-game Hub-and-Spoke ecosystem—running your own Central Core OS Hub ([`schema_os.sql`](./schema_os.sql) — **32 tables** + [`sanctuary-os/supabase/functions/game-gateway`](./sanctuary-os/supabase/functions/game-gateway) Edge Function) connected to multiple independent community Spoke databases ([`schema.sql`](./schema.sql)).
+1. **Official Hub-and-Spoke Partner Network (Zero Code Edits):** Connect your community's Supabase Spoke database ([`schema.sql`](./schema.sql) — `v16`, `64` tables) to the official Sanctuary OS Hub ([`schema_os.sql`](./schema_os.sql) — `v9`, `32` tables) using a `SANCTUARY-UPLINK://` bundle.
+2. **True Standalone Codebase Fork (1 Database — `sanctuary.fork.json`):** Run your own completely independent desktop/web build of Sanctuary OS backed by **a single Supabase database ([`schema.sql`](./schema.sql) — `v16`, 64 tables)**—requiring **no separate Hub database**, **no Edge Functions (`game-gateway`)**, and configured via the zero-merge-conflict **`sanctuary.fork.json` overlay + `npm run fork:configure`** (`scripts/configure-fork.mjs`), rather than editing tracked [`sanctuary-os/src/supabase.ts`](./sanctuary-os/src/supabase.ts) or `tauri.conf.json` directly.
+3. **Full Hub-and-Spoke Multi-Game Federation Fork (Hub DB + Multiple Spoke DBs):** Fork the entire multi-game Hub-and-Spoke ecosystem—running your own Central Core OS Hub ([`schema_os.sql`](./schema_os.sql) — **`v9`, 32 tables** + [`sanctuary-os/supabase/functions/game-gateway`](./sanctuary-os/supabase/functions/game-gateway) Edge Function) connected to multiple independent community Spoke databases ([`schema.sql`](./schema.sql) — **`v16`, 64 tables**).
 
 ---
 
@@ -15,7 +15,7 @@ If your community wants to fork Sanctuary OS into a standalone desktop/web appli
 1. Create a free project at [supabase.com](https://supabase.com).
 2. Open the **SQL Editor** in your Supabase Dashboard.
 3. Copy and paste the entire contents of [`schema.sql`](./schema.sql) (64 tables — 61 `public` + 3 `sanctuary_internal`; available via the **Copy `schema.sql`** button inside **Wayfinder Operations -> Spoke Control -> Forking Help & Walkthrough**, on the Landing Page Forking Matrix, or in the repository root) and click **Run**. For existing databases, run incremental upgrades in [`migrations/spoke/`](./migrations/spoke) (`v1..v16`, or use Wayfinder's 1-click **Run Live Self-Repair** via `repair_spoke_database_health()`).
-   - This single script provisions all 64 Spoke tables, foreign-key indexes, triggers, `sanctuary_internal` RBAC helpers, non-permissive Row-Level Security (RLS) policies (`223` policies verified by `validate_spoke_application_readiness()`), `spoke_relink_commitments`, `dmca_compliance_notices`, `mason_signing_keys`, `sanctuary_ticket_internal_notes`, `counter_shards`, `schema_migrations`, and the `on_auth_user_created_spoke` trigger (which automatically promotes the **very first user who signs up** in your forked app to `role = 'wayfinder'`).
+   - This single script provisions all 64 Spoke tables, foreign-key indexes, triggers, `sanctuary_internal` RBAC helpers, non-permissive Row-Level Security (RLS) policies (`223` policies verified by `validate_spoke_application_readiness()`), `spoke_relink_commitments`, `mason_signing_keys`, `sanctuary_ticket_internal_notes`, `counter_shards`, `schema_migrations`, Spoke-local `scrub_spoke_auth_session_pii_trigger` + `execute_spoke_statutory_and_retention_watchdog()`, and the hardened `on_auth_user_created_spoke` trigger (which promotes the very first registered user to `role = 'wayfinder'` **strictly on a brand-new, never-federated greenfield database** where `public.profiles` has `0` Wayfinders and `spoke_gateway_tokens` / `spoke_relink_commitments` are empty).
 
 ### Step 2: Configure `sanctuary-os/sanctuary.fork.json` (Zero-Conflict CLI)
 Copy [`sanctuary-os/sanctuary.fork.example.json`](./sanctuary-os/sanctuary.fork.example.json) to `sanctuary-os/sanctuary.fork.json` (or edit the fallback defaults in `sanctuary-os/src/supabase.ts` only if not using `sanctuary.fork.json`):
@@ -37,11 +37,12 @@ Copy [`sanctuary-os/sanctuary.fork.example.json`](./sanctuary-os/sanctuary.fork.
    npm install
    npm run tauri dev
    ```
-2. If this is a brand-new database, register the **first account** on the Sign-Up screen.
-   - Both the PostgreSQL `on_auth_user_created_spoke` trigger in `schema.sql` and the Standalone RPC engine in `src/supabase.ts` detect when a standalone database has `0` Wayfinders and **automatically promote the first registered user to `wayfinder`** (granting full access to **Wayfinder Operations -> Spoke Control & Spoke Aesthetics** as well as Master Schema, Lexicon, and Theme tools).
-3. **Connecting an Existing Spin-Off Spoke Database & `SRK1` Legacy Profile Claiming:**
-   - Enable Supabase Auth on your Spoke project; all of your existing `mods`, `masons`, `blueprints`, `collections`, `flavor_groups`, `sanctuary_schemas`, `sanctuary_lexicons`, `sanctuary_themes`, `system_broadcasts`, and `audit_logs` are immediately live.
-   - To prevent username hijacking after severance, Sanctuary OS binds returning Citizens, Masons, and Staff using **Cryptographic `SRK1` Spoke Relink Commitments** (`SRK1.<hub_uuid>.<relink_secret>`, stored as a domain-separated SHA-256 commitment `sha256("sanctuary-spoke-relink-v1:" || lower(hub_uuid) || ":" || relink_secret)` inside `sanctuary_internal.spoke_relink_commitments`). Users copy their **Spoke Relink Token** from **Settings -> Account & System -> System ID** and paste it into **Claim Legacy Spoke Profile** during Standalone Sign-Up (or post-signup inside Settings) to cryptographically re-bind their historical Spoke role, Mason profile, Blueprints, and tickets to their new Standalone UUID.
+2. If this is a **brand-new greenfield standalone database** (never previously federated), register the **first account** on the Sign-Up screen.
+   - Both the PostgreSQL `on_auth_user_created_spoke` trigger in `schema.sql` and the Standalone RPC engine in `src/supabase.ts` verify that `public.profiles` contains `0` Wayfinders and zero prior federation tokens/commitments before **automatically promoting the first registered user to `wayfinder`** (preventing unauthorized privilege escalation on federated or severed Spokes).
+3. **Connecting an Existing Spin-Off Spoke Database, `SRK1` Relinking & Self-Service Creator Recovery:**
+   - Enable Supabase Auth on your Spoke project; all of your existing `mods`, `masons`, `blueprints`, `collections`, `flavor_groups`, `sanctuary_schemas`, `sanctuary_lexicons`, `sanctuary_themes`, `system_broadcasts`, and `audit_logs` are immediately live, and `execute_spoke_statutory_and_retention_watchdog()` + `scrub_spoke_auth_session_pii_trigger()` continue running Zero-PII retention and local statutory sweeps automatically inside PostgreSQL.
+   - To prevent username hijacking after severance, Sanctuary OS binds returning Citizens, Masons, and Staff using **Cryptographic `SRK1` Spoke Relink Commitments** (`SRK1.<spoke_profile_uuid>.<relink_secret>`, stored as `sha256("sanctuary-spoke-relink-v1:" || lower(spoke_profile_uuid) || ":" || relink_secret)` inside `sanctuary_internal.spoke_relink_commitments`). Users copy their **Spoke Relink Token** from **Settings -> Account & System -> System ID** and paste it into **Claim Legacy Spoke Profile** to atomically re-bind their historical Spoke role, `mason_signing_keys`, Mason profile, applications, Blueprints, and tickets to their new Standalone UUID.
+   - **Self-Service Creator Fallback If `SRK1` Was Lost:** Verified Masons who misplaced their `SRK1` token after severance can still self-recover their orphaned Mason profile without manual DB surgery by proving authorship via their **local Ed25519 Mod Lineage Signing Key (`public.mason_signing_keys`)** or placing a **Static Edge Manifest Relink Challenge** at their mod's canonical `.sanctuary.manifest.json` / `.sanctuary.catalog.json` origin.
 
 ### How Standalone Mode Works Under the Hood (`src/supabase.ts`)
 When `isStandaloneFork` (`mode === "standalone"`) is active:
@@ -55,8 +56,8 @@ When `isStandaloneFork` (`mode === "standalone"`) is active:
 
 If you want to fork Sanctuary OS to operate your own **multi-game federation** (1 central Hub database for SSO, FIDO2 Passkeys, Keepers Core Default Schema, and Global Heuristics + multiple separate Spoke databases for each game community):
 
-1. **Step 1 — Provision Your Central Core Hub Database (`schema_os.sql` — 31 Tables):**
-   - Create a central Supabase project for your Hub, open the SQL Editor, and run [`schema_os.sql`](./schema_os.sql) (or incremental upgrades in [`migrations/hub/`](./migrations/hub)).
+1. **Step 1 — Provision Your Central Core Hub Database (`schema_os.sql` `v9` — 32 Tables):**
+   - Create a central Supabase project for your Hub, open the SQL Editor, and run [`schema_os.sql`](./schema_os.sql) (`29` `public` + `3` `sanctuary_internal` tables, or incremental upgrades `0001`–`0009` in [`migrations/hub/`](./migrations/hub)).
    - Register your admin account and set `role = 'keeper'` in `public.profiles` on the Hub database.
 2. **Step 2 — Set `SPOKE_VAULT_MASTER_KEY` & Deploy the `game-gateway` Edge Function to Your Hub:**
    - Generate a 256-bit (32-byte) Split-Custody envelope key, set it on your Hub project's Edge secrets, and deploy [`sanctuary-os/supabase/functions/game-gateway`](./sanctuary-os/supabase/functions/game-gateway) from inside `sanctuary-os/`:
@@ -91,15 +92,15 @@ If you want to fork Sanctuary OS to operate your own **multi-game federation** (
 
 If you are joining the official Sanctuary OS multi-game network rather than forking the client, **zero code edits are required**. Sanctuary OS separates global identity and core infrastructure from community-owned game registries:
 
-1. **The Core OS Hub ([`schema_os.sql`](./schema_os.sql) — 31 Tables) — Governed by Keepers Core:**
-   - **Zero-Knowledge Seal, FIDO2 Security Vault & CNSA 1.0 Cross-Device Sign-In:** Citizens authenticate once against the Core OS Hub (`profiles` holds global `id`, `username`, `role = 'citizen' | 'keeper'`, and protected Supporter / **Nuclear Override** ledger state; `user_passkeys` & `device_login_handshakes` back WebAuthn/FIDO2 hardware passkeys and phishing-proof **ECDH P-384 + HKDF-SHA-384 + AES-256-GCM** `QR + 6-Digit Rig Code` sign-in with 2-digit reverse number matching).
-   - **Mirror Uplink, Wayfinder Alert Pipeline & Assets:** Hosts the baseline `default.json` **Universal Master Schema** in `sanctuary_schemas`, `system_directives` (bidirectionally synced via **Mirror Uplink** with codebase `.md` files), `keeper_system_broadcasts` (including clean attachable `forwardable_template` Citizen copy for Wayfinders), immutable `dmca_compliance_notices` + `spoke_compliance_infractions` SLA ledgers, core `sanctuary_lexicons` (`en-default`, `en-sanctuary`), the 7 universal Core OS `sanctuary_themes`, and `keeper_heuristic_signatures` (**Bytecode Hound**).
-   - **Spoke Directory, 4-Stage Launch Visibility & Split-Custody Vault (`sanctuary_games` & `sanctuary_internal.spoke_credentials`):** `public.sanctuary_games` maps each active community workspace (`schema_id`, `supabase_url`, `supabase_anon_key`, 4-stage `launch_stage` across `keepers_only` / `staff_testing` / `live` / `hidden` with `spoke_onboarding_staff` pre-launch access, and Wayfinder-governed non-custodial `donation_url` / `payment_processor`), while Spoke `spk_gw_*` gateway tokens are sealed via **HKDF-SHA256 + AES-256-GCM** bound AAD (`SPOKE_VAULT_MASTER_KEY`) and Supabase Vault (`vault.secrets`) inside `service_role`-only `sanctuary_internal.spoke_credentials` so neither DB leaks nor client queries can expose usable Spoke credentials.
-   - **Batch-Coalesced API Gateway (`game-gateway` Edge Function):** Validates the Citizen's Hub JWT (with local WebCrypto JWKS verification + rate limiting), enforces 5-tier Spoke RBAC across `spoke_query` and sub-second `spoke_query_batch` requests, computes Zero-Tattle `scout_suggestions` blind HMAC dedup tags (`dedup_blind_tag`), issues Spoke-owned wallpaper Storage URLs, forwards Tier 1 DMCA & Tier 2 TAKE IT DOWN holds under the `48h` SLA (with Hour-36 TAKE IT DOWN duplicate-hash auto-purge and 1-year encrypted Tier 7 REPORT Act preservation), and executes bilateral severance.
+1. **The Core OS Hub ([`schema_os.sql`](./schema_os.sql) `v9` — 32 Tables) — Governed by Keepers Core:**
+   - **Zero-Knowledge Seal, FIDO2 Security Vault & CNSA 1.0 Cross-Device Sign-In:** Citizens authenticate once against the Core OS Hub (`profiles` holds global `id`, `username`, `role = 'citizen' | 'keeper'`, and protected quantized Supporter state redeemed via burn-on-redeem `bdv1_*` Blind Donation Vouchers; direct `SELECT` on `hardware_bans` is revoked and checked via boolean `check_hardware_ban` RPC; `user_passkeys` & `device_login_handshakes` back WebAuthn/FIDO2 hardware passkeys and phishing-proof **ECDH P-384 + HKDF-SHA-384 + AES-256-GCM** `QR + 6-Digit Rig Code` sign-in with 2-digit reverse number matching).
+   - **Mirror Uplink, Wayfinder Alert Pipeline & Assets:** Hosts the baseline `default.json` **Universal Master Schema** in `sanctuary_schemas`, `system_directives` (bidirectionally synced via **Mirror Uplink** with codebase `.md` files), `keeper_system_broadcasts` (including clean attachable `forwardable_template` Citizen copy for Wayfinders), immutable `dmca_compliance_notices` + `report_act_preservations` (`1-year` encrypted vault) + `spoke_compliance_infractions` SLA ledgers, core `sanctuary_lexicons` (`en-default`, `en-sanctuary`), the 7 universal Core OS `sanctuary_themes`, and `keeper_heuristic_signatures` (**Bytecode Hound v4**).
+   - **Spoke Directory, 4-Stage Launch Visibility & Split-Custody Vault (`sanctuary_games` & `sanctuary_internal.spoke_credentials`):** `public.sanctuary_games` maps each active community workspace (`schema_id`, `supabase_url`, `supabase_anon_key`, 4-stage `launch_stage` across `keepers_only` / `staff_testing` / `live` / `hidden` with `spoke_onboarding_staff` pre-launch access automatically purged by `internal_execute_zero_pii_retention_sweep()` once `live`, and Wayfinder-governed non-custodial `donation_url` / `payment_processor`), while Spoke `spk_gw_*` gateway tokens are sealed via **HKDF-SHA256 + AES-256-GCM** bound AAD (`SPOKE_VAULT_MASTER_KEY`) and Supabase Vault (`vault.secrets`) inside `service_role`-only `sanctuary_internal.spoke_credentials` so neither DB leaks nor client queries can expose usable Spoke credentials.
+   - **Batch-Coalesced API Gateway (`game-gateway` Edge Function):** Validates the Citizen's Hub JWT (with local WebCrypto JWKS verification + rate limiting), derives **Pairwise Per-Spoke Blinded UUIDs (`UUIDv8`)** (`HKDF-SHA256` + `HMAC-SHA256` via `SPOKE_VAULT_MASTER_KEY`) and per-Spoke `Citizen_<8hex>` pseudonymous handles so zero raw Hub UUIDs or Hub Citizen usernames reach Partner Spokes, nullifies `actor_id` on cross-domain `writeDualAuditLog` mirror rows, enforces 5-tier Spoke RBAC across `spoke_query` and sub-second `spoke_query_batch` requests, computes Zero-Tattle `scout_suggestions` blind HMAC dedup tags (`dedup_blind_tag`), issues Spoke-owned wallpaper Storage URLs, forwards **Tier 5 DMCA** & **Tier 6 TAKE IT DOWN** holds under the `48h` SLA (with Hour-36 TAKE IT DOWN duplicate-hash auto-purge and 1-year encrypted **Tier 7 REPORT Act** preservation), and executes bilateral severance.
 
-2. **The Community Spoke ([`schema.sql`](./schema.sql)) — Owned 100% by the Community (Wayfinder):**
-   - **Sovereign Supabase Instance:** The community creates and owns their own Supabase project, with community donation fields protected by Postgres triggers (`protect_spoke_donation_fields`) so only the Spoke's Wayfinder can modify them.
-   - **Spoke-Scoped 5-Tier Roles:** Each Spoke has its own `profiles` table where community roles (`wayfinder`, `oversight`, `architect`, `mason`, `citizen`) and communications bans (`is_comm_banned`) are assigned independently per game.
+2. **The Community Spoke ([`schema.sql`](./schema.sql) `v16` — 64 Tables) — Owned 100% by the Community (Wayfinder):**
+   - **Sovereign Supabase Instance:** The community creates and owns their own Supabase project (`61` `public` + `3` `sanctuary_internal` tables across migrations `0001`–`0016`), with community donation fields protected by Postgres triggers (`protect_spoke_donation_fields`) so only the Spoke's Wayfinder can modify them.
+   - **Spoke-Scoped 5-Tier Roles & Column-Level Grant Lockdown:** Each Spoke has its own `profiles` table storing Pairwise Blinded `UUIDv8` IDs where public `SELECT` is restricted strictly to `(id, username, role, role_scopes)` (disciplinary/strike columns restricted to `service_role` / `gateway_select_spoke_profiles`), `hardware_bans` revokes direct `SELECT` (`check_hardware_ban` RPC with per-Spoke `sanctuary-spoke-hwid-v2:<spokeId>:<hwidHash>` salting), and `mason_followers` (`get_mason_follower_count`), `mason_post_likes`, and `dispatch_poll_votes` protect Citizen social graphs.
    - **Spoke Control & Spoke Aesthetics:** Hosts the community's own game Master Schema, **Code-Switch** Sparse Delta Spoke Lexicons, **Liquid Glass Optics** Chameleon Themes, `mods`, `mod_versions`, `flavor_groups` (**The Highlander Rule** Exclusive Slots), `blueprints`, `collections`, Verified-Mason-governed `nexus_assets`, `citizen_staging_queue` (10 MB GZIP + AES-256-GCM **Beam to Rig** sync), `mason_posts`, `system_broadcasts`, `heuristic_signatures`, `sanctuary_tickets`, and immutable `audit_logs`.
 
 ### Quick Reference Cheat Sheet: Linking, Rotating & Re-Linking a Spoke
@@ -118,7 +119,7 @@ Under **Sovereign Covenants** ([Partners Agreement](./Partners%20Agreement.md)),
   2. Click **Copy Uplink Bundle** in **Pre-Severance Uplink Backup** if you plan to paste it into `src/supabase.ts` for a standalone fork.
   3. Enter an audit reason, type **`CUT THE CORD`** to unlock the verification gate, and complete the 2-step 6-second armed confirmation.
   4. The `game-gateway` Edge Function logs the severance in both the Spoke and Hub `audit_logs`, sets `is_active = false` on `sanctuary_games`, revokes all active Spoke Gateway Tokens via `revoke_spoke_gateway_tokens()`, and **permanently purges the Spoke's sealed Vault credential from `sanctuary_internal.spoke_credentials`**.
-  5. The community retains 100% ownership and control of their standalone Supabase database, and returning users can claim their historical profiles using their **`SRK1` Spoke Relink Token**.
+  5. The community retains 100% ownership and control of their standalone Supabase database (with Spoke-local `execute_spoke_statutory_and_retention_watchdog()` and `scrub_spoke_auth_session_pii_trigger()` remaining active inside PostgreSQL), returning users reclaim historical profiles via **`SRK1` Spoke Relink Tokens** (or Verified Mason Ed25519 / Static Edge Manifest recovery), and the independent Wayfinder assumes sole operational and legal responsibility for the severed services previously handled by Keepers Core (global SSO, Hub directory listing, `game-gateway` proxy, and independent `17 U.S.C. § 512(c)(2)` Copyright Office DMCA Agent / `18 U.S.C. § 2258A` NCMEC registration).
 
 ---
 
@@ -237,8 +238,8 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
             {
               "id": "fork_spoke_s1",
               "icon": "database",
-              "title": "Step 1: Initialize Your Supabase Spoke (schema.sql) & Mint Token",
-              "desc": "Create a free Supabase project, open the SQL Editor, run schema.sql (61 tables, RLS, and gateway auth) plus migrations/spoke/0003 if upgrading, then run SELECT public.mint_spoke_gateway_token(); to mint your one-time spk_gw_... token."
+              "title": "Step 1: Initialize Your Supabase Spoke (schema.sql v16) & Mint Token",
+              "desc": "Create a free Supabase project, open the SQL Editor, run schema.sql (v16, 64 tables across 61 public + 3 sanctuary_internal, 223 RLS policies, column-level grant lockdown, and gateway auth; or incremental migrations/spoke/ 0001–0016), then run SELECT public.mint_spoke_gateway_token(); to mint your one-time spk_gw_... token."
             },
             {
               "id": "fork_spoke_s2",
@@ -310,7 +311,7 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
               "id": "fork_m1_s2",
               "icon": "verified",
               "title": "2. Founding Wayfinder & Cryptographic Spoke Profile Relinking",
-              "desc": "In federated mode, auth.users lives on the Hub while Spokes store public.profiles and zero-PII SHA-256 relink commitments. When transitioning a severed Spoke to a Standalone Fork, on_auth_user_created_spoke promotes the first local auth.users signup to Wayfinder, and Citizens or Masons verify their Spoke Relink Token (SRK1.<uuid>.<secret>) at sign-up or in System Preferences -> System ID to cryptographically reclaim their legacy Spoke profile, Mason studio, and Blueprints without username hijacking."
+              "desc": "In federated mode, auth.users lives on the Hub while Spokes store Pairwise Per-Spoke Blinded UUIDs (UUIDv8) in public.profiles and zero-PII SHA-256 relink commitments. On a brand-new greenfield standalone database (zero Wayfinders and zero prior federation tokens), on_auth_user_created_spoke promotes the first signup to Wayfinder; on a severed Spoke, returning Wayfinders, Masons, and Citizens verify their Spoke Relink Token (SRK1.<spoke_uuid>.<secret>)—or self-recover orphaned Mason studios via their attested Ed25519 Mod Lineage Key or Static Edge Manifest proof—without username hijacking."
             },
             {
               "id": "fork_m1_s3",
@@ -466,27 +467,27 @@ One unified codebase powers your native **Desktop client (Windows / macOS / Linu
         {
           "id": "fork_sql_spoke",
           "icon": "storage",
-          "overline": "Spoke & Standalone DB • 61 Tables",
+          "overline": "Spoke & Standalone DB • 64 Tables (v16)",
           "badge": "schema.sql",
-          "title": "schema.sql (61 Tables)",
-          "footerMeta": "Community Spoke & Standalone Fork SQL",
-          "desc": "Idempotent copy-paste community registry schema (mods, taxonomy, playsets, tickets, heuristics, dmca_compliance_notices, counter_shards, schema_migrations, pending-flag triggers, RLS policies, and Founding Wayfinder trigger), upgradable via migrations/spoke/.",
+          "title": "schema.sql (v16 • 64 Tables)",
+          "footerMeta": "Community Spoke & Standalone Fork SQL (migrations 0001–0016)",
+          "desc": "Idempotent copy-paste community registry schema (61 public + 3 sanctuary_internal tables, 223 RLS policies, Pairwise Blinded UUIDv8 migration RPC, column-level profile/social-graph grant lockdown, check_hardware_ban RPC, mason_signing_keys, validate_spoke_application_readiness, and 15m statutory/Zero-PII watchdog), upgradable via migrations/spoke/ (0001–0016).",
           "subCards": []
         },
         {
           "id": "fork_sql_hub",
           "icon": "dns",
-          "overline": "Core Hub Federation DB • 28 Tables",
+          "overline": "Core Hub Federation DB • 32 Tables (v9)",
           "badge": "schema_os.sql",
-          "title": "schema_os.sql (28 Tables)",
-          "footerMeta": "Central Multi-Game Federation SQL",
-          "desc": "Central multi-game federation schema (global SSO profiles, FIDO2 passkeys, sanctuary_games directory, master schemas, encrypted_keyrings, dmca_compliance_notices audit ledger, global lexicons/themes, and core heuristics), upgradable via migrations/hub/.",
+          "title": "schema_os.sql (v9 • 32 Tables)",
+          "footerMeta": "Central Multi-Game Federation SQL (migrations 0001–0009)",
+          "desc": "Central multi-game federation schema (29 public + 3 sanctuary_internal tables: zk-* blinded SSO profiles, FIDO2 passkeys, sanctuary_games directory, Split-Custody spoke_credentials, burn-on-redeem donation_blind_vouchers, dmca_compliance_notices & 1-yr report_act_preservations vaults, and internal_execute_zero_pii_retention_sweep), upgradable via migrations/hub/ (0001–0009).",
           "subCards": []
         }
       ]
     }
   ],
-  "_bodySig": 126190561,
+  "_bodySig": 2999130134,
   "isActive": true
 }
 -->

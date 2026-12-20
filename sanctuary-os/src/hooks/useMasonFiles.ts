@@ -1201,7 +1201,7 @@ export function useMasonFiles({
         const client = isKeepers ? supabaseMod.supabaseAuth : supabaseMod.supabase;
         const resolvedAuthor = isKeepers
           ? "Sanctuary Foundry"
-          : session?.user?.user_metadata?.username || spokeDisplayName;
+          : await supabaseMod.fetchActiveSpokeDisplayHandle(spokeDisplayName);
         const baseDefaultSchema = getCachedOrBundledDefaultSchema();
         const contentToSave = isLexiconCreation
           ? buildInitialLexiconDict(

@@ -149,7 +149,12 @@ export function useAppLabAndWorkbenchActions({
           });
         } catch {}
         setStatus(t("status_igniting", "Starting Engines..."));
-        await invoke("launch_game", { livePath: config.live_path, modsPath: config.mods_path });
+        await invoke("launch_game", {
+          livePath: config.live_path,
+          modsPath: config.mods_path,
+          disabledDlc: useStore.getState().maskedDLC,
+          gameSchema: useStore.getState().activeGameSchema,
+        });
         setTestErrorFound(false);
         setTestLogSnippet("");
         if (logWatcherRef.current) {
@@ -1036,7 +1041,12 @@ export function useAppLabAndWorkbenchActions({
         });
       } else {
         setStatus(t("status_igniting", "Starting Engines..."));
-        await invoke("launch_game", { livePath: config.live_path, modsPath: config.mods_path });
+        await invoke("launch_game", {
+          livePath: config.live_path,
+          modsPath: config.mods_path,
+          disabledDlc: useStore.getState().maskedDLC,
+          gameSchema: useStore.getState().activeGameSchema,
+        });
       }
 
       setTestErrorFound(false);

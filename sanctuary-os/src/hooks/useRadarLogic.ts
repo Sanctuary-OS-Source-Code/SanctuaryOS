@@ -3,13 +3,25 @@ import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
 import { useLexicon } from "../LexiconContext";
 import { invoke } from "@tauri-apps/api/core";
-import { supabase, supabaseAuth, getActiveGameClient, submitThreatManifestToSpoke } from "../supabase";
+import {
+  supabase,
+  supabaseAuth,
+  getActiveGameClient,
+  submitThreatManifestToSpoke,
+  deriveDomainSaltedSpokeHwid,
+  insertSpokeDomainSaltedHardwareBan,
+  isStandaloneOrExternalActive,
+} from "../supabase";
 import {
   getExtensionRegex,
   isScriptExtension,
   isConfigOrCompanionExtension,
   formatDisplayName,
   toHighlanderSlotSlug,
+  getKnownDlcCatalog,
+  applyUserDlcOverrides,
+  recordDetectedPhysicalDlc,
+  extractMaskedDlcFromLaunchArgs,
 } from "../shared";
 import { hashString } from "../lib/cryptoUtils";
 import { useState, useEffect, useRef } from "react";
@@ -21,7 +33,45 @@ import { syncDesktopCompanionRadarSnapshot } from "../utils/stagingCrypto";
 import { resolveComplianceHashTiers, getCachedComplianceHashTiers, normalizeComplianceHash } from "../utils/complianceHashTiers";
 
 import { buildRadarPhysicalMods } from "./radar/radarSweepHelpers";
+import {
+  getUngroupedGroupKeys,
+  LOCAL_UNGROUP_CHANGED_EVENT,
+} from "../utils/localUngroupedCollections";
+import {
+  isStrictTier0VerifiedNexusMod,
+  isValidEnrolledEdgeManifestUrl,
+} from "../utils/modSyncAndStatus";
 const recentlyShreddedSet = new Set<string>();
+
+function computeWorkspaceGroupingSignature(wsId?: string | null): string {
+  const cleanWs = String(wsId || "default").trim() || "default";
+  const ungrouped = Array.from(getUngroupedGroupKeys(cleanWs)).sort();
+  let folderEntries: string[] = [];
+  if (typeof localStorage !== "undefined") {
+    try {
+      const rawSets = JSON.parse(
+        localStorage.getItem(`sanctuary_${cleanWs}_playsets`) || "[]"
+      );
+      if (Array.isArray(rawSets)) {
+        folderEntries = rawSets
+          .filter(
+            (s: any) =>
+              s &&
+              s.id &&
+              (String(s.id).startsWith("f_") || String(s.id).startsWith("local_")) &&
+              Array.isArray(s.items) &&
+              !Array.isArray(s.mods)
+          )
+          .map((s: any) => {
+            const itemsSig = [...s.items].map(String).sort().join(",");
+            return `${s.id}:${String(s.name || "").trim()}:${Boolean(s.isCollection)}:[${itemsSig}]`;
+          })
+          .sort();
+      }
+    } catch {}
+  }
+  return JSON.stringify({ v: 2, u: ungrouped, f: folderEntries });
+}
 
 export const RADAR_CLOUD_SYNC_TTL_MS = 20 * 60 * 1000;
 export const NET_UPDATES_BOOT_SYNC_TTL_MS = 10 * 60 * 1000;
@@ -120,6 +170,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
   const setScoutQueue = useModalStore((s) => s.setScoutQueue);
   const [malwareAlert, setMalwareAlert] = useState<any[]>([]);
   const { t } = useLexicon();
+  const pendingSilentResweepRef = useRef(false);
 
   async function fetchVault(): Promise<any[]> {
     if (!isDesktop()) return [];
@@ -264,7 +315,10 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
   async function runRadarSweep(isSilent: boolean = false, quickScan: boolean = isSilent) {
     if (activeGameSchema?.features?.has_cc === false) return;
     if (!isDesktop()) return;
-    if (useModalStore.getState().isScanning || useModalStore.getState().isSilentScanning) return;
+    if (useModalStore.getState().isScanning || useModalStore.getState().isSilentScanning) {
+      if (isSilent) pendingSilentResweepRef.current = true;
+      return;
+    }
 
     useModalStore.getState().setIsScanning(!isSilent);
     useModalStore.getState().setIsSilentScanning(isSilent);
@@ -289,8 +343,8 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const config: any = await invoke("get_saved_coordinates");
       const isOfflineMode = !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true";
 
-      let currentOwnedDLC = ownedDLC;
-      let currentMaskedDLC = maskedDLC;
+      let currentOwnedDLC = useStore.getState().ownedDLC || ownedDLC;
+      let currentMaskedDLC = useStore.getState().maskedDLC || maskedDLC;
 
       // Refresh security definitions from cloud (or localStorage when offline) BEFORE scanning disk.
       // STRICT LOCAL FILE SOVEREIGNTY: Only Tier 8 (Malware) is eligible for local desktop quarantine/shred.
@@ -358,28 +412,25 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       const backgroundMaintenancePromise = (async () => {
         if (quickScan) return;
         try {
+          const sweepWsId = String(useStore.getState().activeWorkspaceId || "default").trim();
+          const currentSchema = useStore.getState().activeGameSchema || activeGameSchema;
+          const knownDlcIds = getKnownDlcCatalog(sweepWsId).map((d) => d.id);
           const physicalDLC = await invoke<string[]>("scan_installed_dlc", {
             livePath: config.live_path,
+            knownDlcIds,
+            gameSchema: currentSchema,
           });
-          setOwnedDLC(physicalDLC);
-          currentOwnedDLC = physicalDLC;
+          recordDetectedPhysicalDlc(physicalDLC, sweepWsId);
+          const effectiveOwnedDLC = applyUserDlcOverrides(physicalDLC, sweepWsId);
+          setOwnedDLC(effectiveOwnedDLC);
+          currentOwnedDLC = effectiveOwnedDLC;
 
           if (config.launch_args) {
-            const tpl = activeGameSchema?.launch_args_dlc_mask_template;
-            let maskRegex: RegExp | null = null;
-            if (typeof tpl === "string" && tpl.includes("{packs}")) {
-              const escaped = tpl
-                .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-                .replace("\\{packs\\}", "([\\w,.-]+)");
-              try {
-                maskRegex = new RegExp(escaped, "i");
-              } catch { }
-            }
-            const maskMatch = maskRegex ? config.launch_args.match(maskRegex) : null;
-            if (maskMatch?.[1]) {
-              const masked = maskMatch[1]
-                .split(",")
-                .map((s: string) => s.trim().toUpperCase());
+            const masked = extractMaskedDlcFromLaunchArgs(
+              config.launch_args,
+              currentSchema?.launch_args_dlc_mask_template,
+            );
+            if (masked.length > 0) {
               setMaskedDLC(masked);
               currentMaskedDLC = masked;
             }
@@ -414,7 +465,11 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           if (!rawHwid) throw new Error("Missing HWID");
           const hwid = await hashString(rawHwid);
 
-          await supabase.from('hardware_bans').insert({ hwid_hash: hwid, reason: 'Malware Evasion' });
+          const targetHash = isStandaloneOrExternalActive()
+            ? await deriveDomainSaltedSpokeHwid(hwid)
+            : hwid;
+          await supabase.from('hardware_bans').insert({ hwid_hash: targetHash, reason: 'Malware Evasion' });
+          await insertSpokeDomainSaltedHardwareBan(hwid, 'Malware Evasion');
 
           const { data: sessionData } = await supabase.auth.getSession();
           if (sessionData?.session?.user) {
@@ -457,11 +512,15 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       // all frame-0 alerts, broken counts, and statuses completely untouched!
       const activeWsKey = String(useStore.getState().activeWorkspaceId || "default").trim();
       const radarSyncKey = `sanctuary_last_radar_cloud_sync_${activeWsKey}`;
+      const radarGroupingSigKey = `sanctuary_last_radar_grouping_sig_${activeWsKey}`;
+      const currentGroupingSig = computeWorkspaceGroupingSignature(activeWsKey);
       const netSyncKey = `sanctuary_last_net_updates_sync_${activeWsKey}`;
       const existingHydratedList = useStore.getState().modList;
       if (isSilent && quickScan && persistentQuarantineItems.length === 0) {
         const lastRadarCloudSync = Number(localStorage.getItem(radarSyncKey) || 0);
+        const lastGroupingSig = localStorage.getItem(radarGroupingSigKey) || "";
         if (
+          lastGroupingSig === currentGroupingSig &&
           canReuseHydratedVaultMasterCache(
             existingHydratedList,
             localMods,
@@ -586,7 +645,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             const [verRes, fRes, cRes] = await Promise.all([
               supabase
                 .from("mod_versions")
-                .select("dna_hash, version_label, game_version, download_url, mods (id, name, status, status_reason, compatible_versions, file_extension, requiredDLC, category_override, sub_type, image_url, url, master_author, allow_write, compliance_tier, highlander_group_id, mason_id, created_at, updated_at, folder_structure, masons(name))")
+                .select("dna_hash, version_label, game_version, download_url, mods (id, name, status, status_reason, compatible_versions, file_extension, requiredDLC, category_override, sub_type, image_url, url, master_author, allow_write, compliance_tier, highlander_group_id, mason_id, lineage_root_pubkey, created_at, updated_at, folder_structure, masons(id, name, is_verified, profile_id))")
                 .in("dna_hash", chunk),
               supabase
                 .from("flavor_group_members")
@@ -639,6 +698,10 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             }
             return false;
           }
+          // Strict Tier-0 Nexus Gate: do NOT transmit or treat Scout-queue / pending / unverified / under_review items as Nexus syncs
+          if (tVal < 8 && !isStrictTier0VerifiedNexusMod(dbM)) {
+            return false;
+          }
           return true;
         });
         allCloudData.push(...safeCloudRows);
@@ -652,7 +715,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         if (!dbM) return true;
         const tier = Number(dbM.compliance_tier ?? 0);
         if (tier >= 1 && tier <= 7) return true;
-        if (String(dbM.status || "").toLowerCase() === "unverified") return true;
+        if (tier < 8 && !isStrictTier0VerifiedNexusMod(dbM)) return true;
         return false;
       };
       try {
@@ -742,7 +805,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
                 const [gRes, cgRes, pRes] = await Promise.all([
                   supabase.from("flavor_groups").select("id, name, slug").in("id", chunk),
                   supabase.from("community_groups").select("id, name").in("id", chunk),
-                  supabase.from("mods").select("id, name, status, status_reason, master_author, mason_id, highlander_group_id, masons(name), image_url, url, description, category_override, compatible_versions, created_at").in("id", chunk)
+                  supabase.from("mods").select("id, name, status, status_reason, master_author, mason_id, lineage_root_pubkey, highlander_group_id, masons(id, name, is_verified, profile_id), image_url, url, description, category_override, compatible_versions, created_at").in("id", chunk)
                 ]);
                 if (gRes.error) {
                   const fallbackGRes = await supabase.from("flavor_groups").select("id, name").in("id", chunk);
@@ -751,7 +814,12 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
                   gResults.push(...((gRes.data as any[]) || []));
                 }
                 cgResults.push(...((cgRes.data as any[]) || []));
-                pResults.push(...((pRes.data as any[]) || []));
+                if (pRes.error) {
+                  const fallbackPRes = await supabase.from("mods").select("id, name, status, status_reason, master_author, mason_id, masons(name), image_url, url, description, category_override, compatible_versions, created_at").in("id", chunk);
+                  pResults.push(...((fallbackPRes.data as any[]) || []));
+                } else {
+                  pResults.push(...((pRes.data as any[]) || []));
+                }
               });
 
               gResults.forEach((g: any) => {
@@ -762,13 +830,17 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
                 communityGroupNames[String(g.id)] = g.name;
               });
               pResults.flat().forEach((pm: any) => {
-                const pmMasonName = Array.isArray(pm.masons) ? pm.masons[0]?.name : pm.masons?.name;
+                const pmMasonObj = Array.isArray(pm.masons) ? pm.masons[0] : pm.masons;
+                const pmMasonName = pmMasonObj?.name;
                 parentNameMap[String(pm.id)] = {
                   name: pm.name,
                   status: pm.status || null,
                   status_reason: pm.status_reason || null,
                   author: pmMasonName || pm.master_author || null,
-                  mason_id: pm.mason_id,
+                  mason_id: pm.mason_id || pmMasonObj?.id || null,
+                  mason_is_verified: Boolean(pmMasonObj?.is_verified),
+                  mason_profile_id: pmMasonObj?.profile_id || null,
+                  lineage_root_pubkey: pm.lineage_root_pubkey || null,
                   image_url: pm.image_url,
                   url: pm.url,
                   description: pm.description || null,
@@ -814,7 +886,7 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           await runInBatches(pIds, 200, 0, async (chunk) => {
             let { data, error } = await supabase
               .from("mods")
-              .select("id, name, status, status_reason, master_author, mason_id, highlander_group_id, masons(name), image_url, url, description, category_override, compatible_versions, created_at")
+              .select("id, name, status, status_reason, master_author, mason_id, lineage_root_pubkey, highlander_group_id, masons(id, name, is_verified, profile_id), image_url, url, description, category_override, compatible_versions, created_at")
               .in("id", chunk);
             if (error) {
               const fb = await supabase
@@ -825,7 +897,8 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             }
 
             ((data as any[]) || []).forEach((pm: any) => {
-              const pmMasonName = Array.isArray(pm.masons) ? pm.masons[0]?.name : pm.masons?.name;
+              const pmMasonObj = Array.isArray(pm.masons) ? pm.masons[0] : pm.masons;
+              const pmMasonName = pmMasonObj?.name;
               if (pm.highlander_group_id && !flavorGroupNames[String(pm.highlander_group_id)]) {
                 extraHighlanderIds.add(String(pm.highlander_group_id));
               }
@@ -834,7 +907,10 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
                 status: pm.status || null,
                 status_reason: pm.status_reason || null,
                 author: pmMasonName || pm.master_author || null,
-                mason_id: pm.mason_id,
+                mason_id: pm.mason_id || pmMasonObj?.id || null,
+                mason_is_verified: Boolean(pmMasonObj?.is_verified),
+                mason_profile_id: pmMasonObj?.profile_id || null,
+                lineage_root_pubkey: pm.lineage_root_pubkey || null,
                 highlander_group_id: pm.highlander_group_id || null,
                 image_url: pm.image_url,
                 url: pm.url,
@@ -1002,38 +1078,26 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             }
 
             for (const h of familyHashes) {
-              if (row.manifest_url && (!earlyLocalOvr[h] || !earlyLocalOvr[h].manifest_url)) {
-                if (earlyLocalOvr[h]?.is_user_dossier) {
-                  earlyLocalOvr[h] = {
-                    ...earlyLocalOvr[h],
-                    manifest_url: earlyLocalOvr[h].manifest_url || row.manifest_url,
-                  };
-                } else {
-                  const canonicalName = parsedMeta?.artifact?.name || row.artifact_id || undefined;
-                  earlyLocalOvr[h] = {
-                    ...(earlyLocalOvr[h] || {}),
-                    ...(isMultiModule
-                      ? { parentName: canonicalName }
-                      : { displayName: earlyLocalOvr[h]?.displayName || canonicalName }),
-                    author: earlyLocalOvr[h]?.author || parsedMeta?.artifact?.author || row.mason_id || "Unknown",
-                    version: earlyLocalOvr[h]?.version || parsedMeta?.artifact?.version || undefined,
-                    url: earlyLocalOvr[h]?.url || parsedMeta?.payload?.download_url || row.manifest_url,
-                    manifest_url: row.manifest_url,
-                    requiredDLC: earlyLocalOvr[h]?.requiredDLC || parsedMeta?.atomic_logic?.required_dlc,
-                    compatible_versions: earlyLocalOvr[h]?.compatible_versions || (parsedMeta?.artifact?.game_version
-                      ? [parsedMeta.artifact.game_version]
-                      : undefined),
-                  };
-                }
+              if (
+                row.manifest_url &&
+                earlyLocalOvr[h]?.is_user_dossier === true &&
+                !earlyLocalOvr[h].manifest_url
+              ) {
+                earlyLocalOvr[h] = {
+                  ...earlyLocalOvr[h],
+                  manifest_url: row.manifest_url,
+                };
                 ovrChanged = true;
               }
               if (parsedMeta?.atomic_logic || row.manifest_url) {
+                const canonicalName = parsedMeta?.artifact?.name || row.artifact_id || undefined;
                 edgeLogic[h] = {
                   ...(edgeLogic[h] || {}),
                   ...(parsedMeta?.atomic_logic || {}),
                   manifest_url: row.manifest_url,
                   artifact_id: parsedMeta?.artifact?.id || row.artifact_id,
-                  name: parsedMeta?.artifact?.name || row.artifact_id,
+                  name: canonicalName,
+                  ...(isMultiModule && canonicalName ? { parentName: canonicalName } : {}),
                   author: parsedMeta?.artifact?.author || row.mason_id,
                   version: parsedMeta?.artifact?.version,
                   game_version: parsedMeta?.artifact?.game_version,
@@ -1074,7 +1138,12 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           const resolveCompVersions = (hashStr: string, fallbackArr?: string[]): string[] => {
             if (!hashStr) return fallbackArr || [];
             const ovr = earlyLocalOvr[hashStr];
-            if (Array.isArray(ovr?.compatible_versions) && ovr.compatible_versions.length > 0) {
+            const edge = edgeLogic[hashStr];
+            if (
+              (!edge || ovr?.is_user_dossier === true) &&
+              Array.isArray(ovr?.compatible_versions) &&
+              ovr.compatible_versions.length > 0
+            ) {
               return ovr.compatible_versions.map((v: any) => String(v).trim()).filter(Boolean);
             }
             const rawCm = cloudMap.get(String(hashStr));
@@ -1082,7 +1151,6 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             const isRestricted = isCloudMetadataRestricted(rawDbM);
             const cm = isRestricted ? null : rawCm;
             const dbM = isRestricted ? null : rawDbM;
-            const edge = edgeLogic[hashStr];
             const raw =
               cm?.game_version ||
               dbM?.compatible_versions ||
@@ -1419,9 +1487,14 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       if (!isOfflineMode && session && !isBanned) {
         setScoutQueue(unidentified);
       }
+      const ungroupedKeys = getUngroupedGroupKeys(activeWsKey);
       const virtualCards: any[] = [];
       const setMembersMap = new Map<string, any[]>();
       physicalMods.forEach((m: any) => {
+        m._ungroupedSetId = undefined;
+        m._ungroupedSetName = undefined;
+        m._ungroupedFamilyId = undefined;
+        m._ungroupedFamilyName = undefined;
         if (m.setId) {
           const sid = String(m.setId);
           if (!setMembersMap.has(sid)) setMembersMap.set(sid, []);
@@ -1429,36 +1502,47 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         }
       });
       collectionsMetadata.forEach((set) => {
-        const setMembers = setMembersMap.get(String(set.id)) || [];
+        const setIdStr = String(set.id);
+        const setMembers = setMembersMap.get(setIdStr) || [];
         if (setMembers.length > 0) {
-          const brokenCount = setMembers.filter((m) => typeof m.status === 'string' && m.status.toLowerCase().includes("broken")).length;
+          if (ungroupedKeys.has(`set:${setIdStr}`)) {
+            setMembers.forEach((m: any) => {
+              m.setId = null;
+              m._ungroupedSetId = setIdStr;
+              m._ungroupedSetName = set.name || setIdStr;
+            });
+            return;
+          }
+          const brokenCount = setMembers.filter((m) => typeof m.status === 'string' && (m.status.toLowerCase().includes("broken") || m.status.toLowerCase().includes("corrupted"))).length;
           const unstableCount = setMembers.filter((m) => typeof m.status === 'string' && m.status.toLowerCase().includes("unstable")).length;
-          const stableCount = setMembers.filter((m) => m.status === (t("status_stable", "STABLE"))).length;
-          const isAllStable = stableCount === setMembers.length;
-          const isNoneStable = stableCount === 0;
+          const stableCount = setMembers.filter((m) => {
+            const s = String(m.status || "").toLowerCase();
+            return s === t("status_stable", "STABLE").toLowerCase() || s === "stable" || s === "verified";
+          }).length;
+          const hasSyncedSetMember = setMembers.some((m) => Boolean(m.isSynced));
+          const setEdgeManifestUrl = setMembers.find((m) => isValidEnrolledEdgeManifestUrl(m.manifest_url))?.manifest_url;
 
           let folderStatus = "";
           if (brokenCount > 0) {
             folderStatus = t("status_corrupted", "Corrupted");
           } else if (unstableCount > 0) {
             folderStatus = t("label_unstable", "Unstable");
-          } else if (isAllStable) {
+          } else if (stableCount > 0 || hasSyncedSetMember) {
             folderStatus = t("status_stable", "STABLE");
-          } else if (isNoneStable) {
-            folderStatus = t("unverified", "Unverified");
           } else {
-            folderStatus = t("status_mixed", "Mixed Status");
+            folderStatus = t("badge_local", "Local");
           }
 
           virtualCards.push({
             hash: "set_" + set.id,
             name: "SET_" + set.id,
-            dbId: String(set.id),
+            dbId: setIdStr,
             displayName: set.name.toUpperCase(),
             author: set.masons?.name || set.creator_name || "Unknown Architect",
             mason_id: set.mason_id || set.creator_id,
             compliance_tier: Math.max(0, ...setMembers.map((m: any) => Number(m?.compliance_tier ?? 0))),
             status: folderStatus,
+            manifest_url: setEdgeManifestUrl,
             color: "var(--accent)",
             isSynced: true,
             isVirtual: true,
@@ -1495,6 +1579,12 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         const fid = String(m.familyId || "");
         const bfid = fid.split("@")[0];
         if (
+          ungroupedKeys.has(`family:${fid}`) ||
+          ungroupedKeys.has(`family:${bfid}`)
+        ) {
+          continue;
+        }
+        if (
           (initialFamCounts.get(fid) || 0) > 1 ||
           communityGroupNames[bfid]
         ) {
@@ -1524,6 +1614,23 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           bucket[0];
         const unifiedFamId = String(primary.familyId);
         const unifiedBaseFamId = String(primary.baseFamilyId || unifiedFamId.split("@")[0]);
+        if (
+          ungroupedKeys.has(`family:${unifiedFamId}`) ||
+          ungroupedKeys.has(`family:${unifiedBaseFamId}`)
+        ) {
+          const parentDisplayName =
+            parentNameMap[unifiedBaseFamId]?.name ||
+            primary.displayName ||
+            primary.name ||
+            unifiedBaseFamId;
+          for (const bm of bucket) {
+            bm.familyId = `local_${bm.hash}`;
+            bm.baseFamilyId = `local_${bm.hash}`;
+            bm._ungroupedFamilyId = String(unifiedBaseFamId || unifiedFamId);
+            bm._ungroupedFamilyName = parentDisplayName;
+          }
+          return;
+        }
         for (const bm of bucket) {
           bm.familyId = unifiedFamId;
           bm.baseFamilyId = unifiedBaseFamId;
@@ -1559,26 +1666,41 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           familyMembers.find((fm: any) => fm.isLocalOverride && fm.is_user_dossier) ||
           familyMembers.find((fm: any) => fm.isLocalOverride);
         const safeName = virtualOvr?.displayName || pData.name || t("status_unknown_folder", "Unknown Folder");
+
+        if (
+          ungroupedKeys.has(`family:${String(fId)}`) ||
+          ungroupedKeys.has(`family:${String(baseFId)}`)
+        ) {
+          const parentDisplayName = String(virtualOvr?.displayName || safeName);
+          familyMembers.forEach((fm: any) => {
+            fm.familyId = `local_${fm.hash}`;
+            fm.baseFamilyId = `local_${fm.hash}`;
+            fm._ungroupedFamilyId = String(baseFId || fId);
+            fm._ungroupedFamilyName = parentDisplayName;
+          });
+          return;
+        }
         const brokenCount = familyMembers.filter((m) => {
           const s = typeof m.status === "string" ? m.status.toLowerCase() : "";
           return s.includes("broken") || s.includes("corrupted") || s.includes("obsolete");
         }).length;
         const unstableCount = familyMembers.filter((m) => typeof m.status === 'string' && m.status.toLowerCase().includes("unstable")).length;
-        const stableCount = familyMembers.filter((m) => m.status === (t("status_stable", "STABLE"))).length;
-        const isAllStable = stableCount === familyMembers.length;
-        const isNoneStable = stableCount === 0;
+        const stableCount = familyMembers.filter((m) => {
+          const s = String(m.status || "").toLowerCase();
+          return s === t("status_stable", "STABLE").toLowerCase() || s === "stable" || s === "verified";
+        }).length;
+        const hasSyncedFamilyMember = familyMembers.some((m) => Boolean(m.isSynced));
+        const familyEdgeManifestUrl = familyMembers.find((fm: any) => isValidEnrolledEdgeManifestUrl(fm.manifest_url))?.manifest_url;
 
         let folderStatus = "";
         if (brokenCount > 0) {
           folderStatus = t("status_corrupted", "Corrupted");
         } else if (unstableCount > 0) {
           folderStatus = t("label_unstable", "Unstable");
-        } else if (isAllStable) {
+        } else if (stableCount > 0 || hasSyncedFamilyMember) {
           folderStatus = t("status_stable", "STABLE");
-        } else if (isNoneStable) {
-          folderStatus = t("unverified", "Unverified");
         } else {
-          folderStatus = t("status_mixed", "Mixed Status");
+          folderStatus = t("badge_local", "Local");
         }
 
         const baseFIdKey = String(baseFId);
@@ -1665,6 +1787,21 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             familyMembers[0]?.version ||
             "v.Local",
           mason_id: pData.mason_id || (familyMembers.length > 0 ? familyMembers[0].mason_id : null),
+          mason_is_verified: Boolean(
+            pData.mason_is_verified || familyMembers.some((fm: any) => fm.mason_is_verified)
+          ),
+          mason_profile_id:
+            pData.mason_profile_id ||
+            familyMembers.find((fm: any) => fm.mason_profile_id)?.mason_profile_id ||
+            null,
+          lineage_root_pubkey:
+            pData.lineage_root_pubkey ||
+            familyMembers.find((fm: any) => fm.lineage_root_pubkey)?.lineage_root_pubkey ||
+            null,
+          _ungroupedSetId:
+            familyMembers.find((fm: any) => fm._ungroupedSetId)?._ungroupedSetId || undefined,
+          _ungroupedSetName:
+            familyMembers.find((fm: any) => fm._ungroupedSetName)?._ungroupedSetName || undefined,
           compliance_tier: Math.max(0, ...familyMembers.map((m: any) => Number(m?.compliance_tier ?? 0))),
           status: folderStatus,
           status_reason: (() => {
@@ -1678,8 +1815,9 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
             if (!trimmed || /^\[ARCHITECT\b/i.test(trimmed)) return undefined;
             return trimmed;
           })(),
+          manifest_url: virtualOvr?.manifest_url || dossierMember?.manifest_url || familyEdgeManifestUrl,
           color: "var(--accent)",
-          isSynced: true,
+          isSynced: hasSyncedFamilyMember,
           isLocalOverride: !!(virtualOvr || dossierMember),
           isVirtual: true,
           isParent: true,
@@ -1721,24 +1859,45 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
         } catch {}
         useStore.getState().setPlaySets(localSts);
       }
-      let overriddenMods = physicalMods.map((m: any) =>
-        localOvr[m.hash]
-          ? { ...m, ...localOvr[m.hash], isLocalOverride: true }
-          : m,
-      );
+      let overriddenMods = physicalMods.map((m: any) => {
+        const ovr = localOvr[m.hash];
+        const hasEdge = Boolean(m.hash && edgeLogic[String(m.hash)]);
+        if (ovr && (!hasEdge || ovr.is_user_dossier === true)) {
+          return { ...m, ...ovr, isLocalOverride: true };
+        }
+        return m;
+      });
       const localVirtualCards: any[] = [];
       const modToPlaysetMap = new Map<string, any>();
+      const validLocalFolderSets: any[] = [];
       localSts.forEach((set: any) => {
         if (!set || !set.id || !Array.isArray(set.items) || Array.isArray(set.mods)) return;
         const setIdStr = String(set.id);
         if (!setIdStr.startsWith("f_") && !setIdStr.startsWith("local_")) return;
         const cleanSetName = String(set.name || "").trim();
         const setItemHashes = new Set<string>(set.items);
+        const hasMatchingMember = overriddenMods.some((m: any) => setItemHashes.has(m.hash));
+        if (!cleanSetName && !hasMatchingMember) return;
+        setItemHashes.forEach((h) => modToPlaysetMap.set(h, set.id));
+        validLocalFolderSets.push({ set, setItemHashes });
+      });
+      overriddenMods = overriddenMods.map((m: any) => {
+        const assignedSetId = modToPlaysetMap.get(m.hash);
+        return assignedSetId
+          ? {
+              ...m,
+              localFolderId: String(assignedSetId),
+              setId: m.setId || String(assignedSetId),
+            }
+          : {
+              ...m,
+              localFolderId: undefined,
+            };
+      });
+      validLocalFolderSets.forEach(({ set, setItemHashes }) => {
         const setMembers = overriddenMods.filter((m: any) =>
           setItemHashes.has(m.hash),
         );
-        if (!cleanSetName && setMembers.length === 0) return;
-        setItemHashes.forEach((h) => modToPlaysetMap.set(h, set.id));
         const isSet = !!set.isCollection;
         const brokenCount = setMembers.filter((m: any) => typeof m.status === 'string' && m.status.toLowerCase().includes("broken")).length;
         const unstableCount = setMembers.filter((m: any) => typeof m.status === 'string' && m.status.toLowerCase().includes("unstable")).length;
@@ -1774,14 +1933,6 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           flavors: setMembers,
         });
       });
-      if (modToPlaysetMap.size > 0) {
-        overriddenMods = overriddenMods.map((m: any) => {
-          const assignedSetId = modToPlaysetMap.get(m.hash);
-          return assignedSetId
-            ? { ...m, setId: assignedSetId, familyId: assignedSetId }
-            : m;
-        });
-      }
       const rawMasterList = [
         ...virtualCards.map((m: any) => localOvr[m.hash] ? { ...m, ...localOvr[m.hash], isLocalOverride: true } : m),
         ...localVirtualCards.map((m: any) => localOvr[m.hash] ? { ...m, ...localOvr[m.hash], isLocalOverride: true } : m),
@@ -2057,11 +2208,12 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
       await yieldToMain();
       setModList(finalMasterList);
       useStore.setState({ isGlobalConfigLoaded: true });
-      if (!isOfflineMode) {
-        try {
+      try {
+        localStorage.setItem(radarGroupingSigKey, currentGroupingSig);
+        if (!isOfflineMode) {
           localStorage.setItem(radarSyncKey, String(Date.now()));
-        } catch {}
-      }
+        }
+      } catch {}
       if (!isSilent) {
         setScanProgress({ current: 100, total: 100, message: t("status_done", "Done.") });
         setTimeout(() => setScanProgress({ current: 0, total: 100, message: "" }), 2000);
@@ -2108,8 +2260,27 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
     } finally {
       useModalStore.getState().setIsScanning(false);
       useModalStore.getState().setIsSilentScanning(false);
+      if (pendingSilentResweepRef.current) {
+        pendingSilentResweepRef.current = false;
+        setTimeout(() => {
+          runRadarSweep(true);
+        }, 50);
+      }
     }
   }
+
+  const runRadarSweepRef = useRef(runRadarSweep);
+  runRadarSweepRef.current = runRadarSweep;
+  useEffect(() => {
+    if (!isDesktop() || typeof window === "undefined") return;
+    const onUngroupChanged = () => {
+      runRadarSweepRef.current(true);
+    };
+    window.addEventListener(LOCAL_UNGROUP_CHANGED_EVENT, onUngroupChanged);
+    return () => {
+      window.removeEventListener(LOCAL_UNGROUP_CHANGED_EVENT, onUngroupChanged);
+    };
+  }, []);
 
   const prevSelectedVersionRef = useRef<string>("");
   useEffect(() => {

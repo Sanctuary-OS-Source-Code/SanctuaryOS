@@ -649,7 +649,7 @@ export default function VersionTimeline({
         for (const k of keys) {
           if (flatA[k] !== flatB[k]) diff++;
         }
-        return Math.max(1, diff);
+        return diff;
       }
       const linesA = (otherContent || '').split(/\r?\n/);
       const linesB = (currentContent || '').split(/\r?\n/);
@@ -822,7 +822,7 @@ export default function VersionTimeline({
                     onClick={openUnsavedDiff}
                     className={`group relative overflow-hidden p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all cursor-pointer ${
                       isDiffPanelOpen && selectedMode === 'unsaved'
-                        ? 'glass-panel !border-[color-mix(in_srgb,var(--accent)_55%,transparent)]'
+                        ? 'glass-panel sa-glass-active border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
                         : 'glass-panel border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
                     }`}
                   >
@@ -840,7 +840,7 @@ export default function VersionTimeline({
                           </span>
                         </div>
                         <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                          <span className="text-[13px] font-black tracking-normal text-[var(--text)] group-hover:text-[var(--accent)] transition-colors truncate pr-1">
+                          <span className="text-[13px] font-black tracking-normal text-[var(--text)] truncate pr-1">
                             {t('diff_unsaved_vs_saved_title', 'Current Edits vs. Saved')}
                           </span>
                           <span className="text-[10.5px] text-[var(--subtext)] opacity-75 line-clamp-1">
@@ -890,7 +890,7 @@ export default function VersionTimeline({
                                 e.stopPropagation();
                                 onUndoAllUnsaved();
                               }}
-                              className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--warning)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--warning)] flex items-center justify-center transition-all cursor-pointer"
+                              className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--warning)] flex items-center justify-center transition-all cursor-pointer"
                             >
                               <span className="material-symbols-outlined !text-[14px]">{t('icon_undo', 'undo')}</span>
                             </button>
@@ -904,7 +904,7 @@ export default function VersionTimeline({
                               e.stopPropagation();
                               openUnsavedDiff();
                             }}
-                            className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] group-hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] group-hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
+                            className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] group-hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] group-hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
                           >
                             <span className="material-symbols-outlined !text-[14px]">
                               {t('icon_difference', 'difference')}
@@ -934,7 +934,7 @@ export default function VersionTimeline({
                       onClick={() => openSnapshotDiff(entry)}
                       className={`group relative overflow-hidden p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all cursor-pointer ${
                         isSelected
-                          ? 'glass-panel !border-[color-mix(in_srgb,var(--accent)_60%,transparent)]'
+                          ? 'glass-panel sa-glass-active border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
                           : 'glass-panel border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
                       }`}
                     >
@@ -977,12 +977,12 @@ export default function VersionTimeline({
                                     else if (e.key === 'Escape') setEditingTimestamp(null);
                                   }}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="bg-transparent border-b border-[var(--accent)] text-[13px] font-black tracking-tight outline-none text-[var(--text)] w-full placeholder:opacity-30"
+                                  className="bg-transparent border-b border-[color-mix(in_srgb,var(--text)_30%,transparent)] text-[13px] font-black tracking-tight outline-none text-[var(--text)] w-full placeholder:opacity-30"
                                   placeholder={t('rename_snapshot', 'Rename snapshot...')}
                                 />
                               ) : (
                                 <span
-                                  className="text-[13px] font-black tracking-normal text-[var(--text)] group-hover:text-[var(--accent)] transition-colors flex items-center gap-1.5 min-w-0 flex-1"
+                                  className="text-[13px] font-black tracking-normal text-[var(--text)] flex items-center gap-1.5 min-w-0 flex-1"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setEditingTimestamp(entry.timestamp);
@@ -1065,7 +1065,7 @@ export default function VersionTimeline({
                                     setConfirmRestore(null);
                                     onClose();
                                   }}
-                                  className="w-7 h-7 rounded-lg glass-surface border !border-[color-mix(in_srgb,var(--warning)_50%,transparent)] text-[var(--warning)] flex items-center justify-center cursor-pointer"
+                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--warning)] flex items-center justify-center cursor-pointer"
                                 >
                                   <span className="material-symbols-outlined !text-[14px]">
                                     {t('icon_check', 'check')}
@@ -1080,7 +1080,7 @@ export default function VersionTimeline({
                                     e.stopPropagation();
                                     setConfirmRestore(entry.timestamp);
                                   }}
-                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
+                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
                                 >
                                   <span className="material-symbols-outlined !text-[14px]">
                                     {t('icon_restore', 'restore')}
@@ -1099,7 +1099,7 @@ export default function VersionTimeline({
                               }}
                               className={`w-7 h-7 rounded-lg glass-surface border flex items-center justify-center transition-all cursor-pointer ${
                                 entry.pinned
-                                  ? 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--accent)]'
+                                  ? 'border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--accent)]'
                                   : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
                               }`}
                             >
@@ -1125,7 +1125,7 @@ export default function VersionTimeline({
                                 <button
                                   type="button"
                                   onClick={() => deleteVersion(entry.timestamp)}
-                                  className="w-7 h-7 rounded-lg glass-surface border !border-[color-mix(in_srgb,var(--danger)_45%,transparent)] flex items-center justify-center text-[var(--danger)] cursor-pointer"
+                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_24%,transparent)] flex items-center justify-center text-[var(--danger)] cursor-pointer"
                                 >
                                   <span className="material-symbols-outlined !text-[14px]">
                                     {t('icon_delete', 'delete')}
@@ -1140,7 +1140,7 @@ export default function VersionTimeline({
                                     e.stopPropagation();
                                     setConfirmDelete(entry.timestamp);
                                   }}
-                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--danger)] transition-all cursor-pointer"
+                                  className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--danger)] transition-all cursor-pointer"
                                 >
                                   <span className="material-symbols-outlined !text-[14px]">
                                     {t('icon_delete', 'delete')}
@@ -1188,46 +1188,68 @@ export default function VersionTimeline({
         backdropZ="z-[70002]"
         panelZ="z-[70003]"
         headerActions={
-          <PanelHeaderGroup>
-            <PanelHeaderButton
-              icon={t('icon_tune', 'tune')}
-              tooltip={t('diff_mode_visual', 'Visual Diff')}
-              isActive={diffViewMode === 'visual'}
-              onClick={() => setDiffViewMode('visual')}
-            />
-            <PanelHeaderButton
-              icon={t('icon_code', 'code')}
-              tooltip={t('diff_mode_raw', 'Raw Code Diff')}
-              isActive={diffViewMode === 'raw'}
-              onClick={() => setDiffViewMode('raw')}
-            />
+          <>
+            {((selectedMode === 'unsaved' && hasUnsavedChanges && Boolean(onUndoAllUnsaved)) ||
+              (selectedMode === 'snapshot' && Boolean(selectedEntry) && !isRawIdentical)) && (
+              <PanelHeaderGroup>
+                {selectedMode === 'unsaved' && hasUnsavedChanges && onUndoAllUnsaved && (
+                  <PanelHeaderButton
+                    icon={t('icon_undo', 'undo')}
+                    tooltip={t('workbench_undo_all_unsaved', 'Revert Edits')}
+                    variant="warning"
+                    onClick={() => onUndoAllUnsaved()}
+                  />
+                )}
 
-            {selectedMode === 'unsaved' && hasUnsavedChanges && onUndoAllUnsaved && (
-              <PanelHeaderButton
-                icon={t('icon_undo', 'undo')}
-                tooltip={t('workbench_undo_all_unsaved', 'Revert Edits')}
-                onClick={() => onUndoAllUnsaved()}
-              />
+                {selectedMode === 'snapshot' &&
+                  selectedEntry &&
+                  !isRawIdentical &&
+                  (confirmRestore === selectedEntry.timestamp ? (
+                    <>
+                      <PanelHeaderButton
+                        icon={t('icon_check', 'check')}
+                        tooltip={t('confirm', 'Confirm')}
+                        variant="warning"
+                        className="animate-pulse"
+                        onClick={() => {
+                          onRestore(selectedEntry.content, selectedEntry.timestamp);
+                          setConfirmRestore(null);
+                          setIsDiffPanelOpen(false);
+                          onClose();
+                        }}
+                      />
+                      <PanelHeaderButton
+                        icon={t('icon_undo', 'undo')}
+                        tooltip={t('cancel', 'Cancel')}
+                        onClick={() => setConfirmRestore(null)}
+                      />
+                    </>
+                  ) : (
+                    <PanelHeaderButton
+                      icon={t('icon_restore', 'restore')}
+                      tooltip={t('restore_btn', 'Restore Snapshot')}
+                      variant="accent"
+                      onClick={() => setConfirmRestore(selectedEntry.timestamp)}
+                    />
+                  ))}
+              </PanelHeaderGroup>
             )}
 
-            {selectedMode === 'snapshot' && selectedEntry && !isRawIdentical && (
+            <PanelHeaderGroup overflow>
               <PanelHeaderButton
-                icon={t('icon_restore', 'restore')}
-                tooltip={t('restore_btn', 'Restore Snapshot')}
-                isActive={confirmRestore === selectedEntry.timestamp}
-                onClick={() => {
-                  if (confirmRestore === selectedEntry.timestamp) {
-                    onRestore(selectedEntry.content, selectedEntry.timestamp);
-                    setConfirmRestore(null);
-                    setIsDiffPanelOpen(false);
-                    onClose();
-                  } else {
-                    setConfirmRestore(selectedEntry.timestamp);
-                  }
-                }}
+                icon={t('icon_tune', 'tune')}
+                tooltip={t('diff_mode_visual', 'Visual Diff')}
+                isActive={diffViewMode === 'visual'}
+                onClick={() => setDiffViewMode('visual')}
               />
-            )}
-          </PanelHeaderGroup>
+              <PanelHeaderButton
+                icon={t('icon_code', 'code')}
+                tooltip={t('diff_mode_raw', 'Raw Code Diff')}
+                isActive={diffViewMode === 'raw'}
+                onClick={() => setDiffViewMode('raw')}
+              />
+            </PanelHeaderGroup>
+          </>
         }
       >
         <div
@@ -1318,7 +1340,7 @@ export default function VersionTimeline({
                       <button
                         type="button"
                         onClick={() => jumpToRawDiff('prev')}
-                        className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer"
+                        className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center transition-all cursor-pointer"
                       >
                         <span className="material-symbols-outlined !text-[16px]">
                           {t('icon_keyboard_arrow_up', 'keyboard_arrow_up')}
@@ -1329,7 +1351,7 @@ export default function VersionTimeline({
                     <button
                       type="button"
                       onClick={() => jumpToRawDiff('next')}
-                      className="h-8 px-3 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:!border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[10px] font-bold text-[var(--text)] flex items-center gap-1 transition-all cursor-pointer"
+                      className="h-8 px-3 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[10px] font-bold text-[var(--text)] flex items-center gap-1 transition-all cursor-pointer"
                     >
                       <span>{t('diff_next_change', 'Next Change')}</span>
                       <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
@@ -1344,7 +1366,7 @@ export default function VersionTimeline({
 
           {/* VISUAL DIFF MODE */}
           {diffViewMode === 'visual' && (
-            <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 flex flex-col gap-2.5 min-h-0 pb-6">
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 min-h-0 pb-6">
               {filteredDiffItems.length === 0 ? (
                 <EmptyState
                   icon={t('icon_check_circle', 'check_circle')}
@@ -1356,92 +1378,140 @@ export default function VersionTimeline({
                 />
               ) : (
                 <>
-                  {visibleDiffItems.map((item) => {
-                    const baseLabel =
-                      selectedMode === 'unsaved'
-                        ? t('btn_saved', 'Saved')
-                        : t('diff_snapshot_label', 'Snapshot');
-                    const baseStr = formatDisplayValue(item.baseVal);
-                    const currStr = formatDisplayValue(item.currentVal);
-                    const isLongValue =
-                      baseStr.length > 28 ||
-                      currStr.length > 28 ||
-                      baseStr.length + currStr.length > 44 ||
-                      baseStr.includes('\n') ||
-                      currStr.includes('\n');
-                    const showApplyButton =
-                      item.canApply !== false &&
-                      item.isChanged &&
-                      item.baseVal !== undefined &&
-                      Boolean(onApplySettingValue);
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full content-start">
+                    {visibleDiffItems.map((item) => {
+                      const baseLabel =
+                        selectedMode === 'unsaved'
+                          ? t('btn_saved', 'Saved')
+                          : t('diff_snapshot_label', 'Snapshot');
+                      const baseStr = formatDisplayValue(item.baseVal);
+                      const currStr = formatDisplayValue(item.currentVal);
+                      const isLongValue =
+                        baseStr.length > 22 ||
+                        currStr.length > 22 ||
+                        baseStr.length + currStr.length > 32 ||
+                        baseStr.includes('\n') ||
+                        currStr.includes('\n');
+                      const showApplyButton =
+                        item.canApply !== false &&
+                        item.isChanged &&
+                        item.baseVal !== undefined &&
+                        Boolean(onApplySettingValue);
+                      const statusIcon =
+                        item.status === 'added'
+                          ? t('icon_add_circle', 'add_circle')
+                          : item.status === 'removed'
+                            ? t('icon_remove_circle', 'remove_circle')
+                            : item.isChanged
+                              ? t('icon_edit_note', 'edit_note')
+                              : t('icon_tune', 'tune');
+                      const statusToneClass =
+                        item.status === 'added'
+                          ? 'text-[var(--success)]'
+                          : item.status === 'removed'
+                            ? 'text-[var(--danger)]'
+                            : item.isChanged
+                              ? 'text-[var(--warning)]'
+                              : 'text-[var(--accent)]';
 
-                    return (
-                      <div
-                        key={item.dataPath}
-                        className={`shrink-0 rounded-2xl border px-4 py-3 flex flex-col gap-2.5 transition-colors overflow-hidden ${
-                          item.isChanged
-                            ? 'glass-panel border-[color-mix(in_srgb,var(--text)_16%,transparent)]'
-                            : 'glass-surface border-[color-mix(in_srgb,var(--text)_8%,transparent)] opacity-75'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3 w-full min-w-0">
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap min-w-0">
-                              <span className="text-xs font-black text-[var(--text)] break-words leading-snug">
-                                {item.label}
-                                <HoverTooltip title={item.label} />
-                              </span>
-                              {item.isChanged && (
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span
-                                    className={`material-symbols-rounded !text-[12px] shrink-0 ${
-                                      item.status === 'added'
-                                        ? 'text-[var(--success)]'
-                                        : item.status === 'removed'
-                                          ? 'text-[var(--danger)]'
-                                          : 'text-[var(--warning)]'
-                                    }`}
-                                  >
-                                    {item.status === 'added'
-                                      ? t('icon_add_circle', 'add_circle')
-                                      : item.status === 'removed'
-                                        ? t('icon_remove_circle', 'remove_circle')
-                                        : t('icon_edit_note', 'edit_note')}
+                      return (
+                        <div
+                          key={item.dataPath}
+                          className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-all ${
+                            item.isChanged
+                              ? 'glass-panel border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
+                              : 'glass-panel border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-85 hover:opacity-100'
+                          }`}
+                        >
+                          {/* Top Row: Icon Well + Title/Meta + Status Chip */}
+                          <div className="flex items-start justify-between gap-2.5 min-w-0">
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <div
+                                className={`w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${statusToneClass}`}
+                              >
+                                <span className="material-symbols-outlined !text-[18px]">
+                                  {statusIcon}
+                                </span>
+                              </div>
+                              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                                <div className="relative group/difftitle min-w-0 w-fit max-w-full">
+                                  <span className="text-xs sm:text-sm font-black text-[var(--text)] tracking-tight leading-snug line-clamp-2 break-words">
+                                    {item.label}
                                   </span>
+                                  <HoverTooltip
+                                    className="z-[100]"
+                                    onlyWhenTruncated={true}
+                                    title={item.label}
+                                    icon={statusIcon}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-semibold text-[var(--subtext)] opacity-75">
+                                  {item.categoryLabel && (
+                                    <span className="truncate max-w-full">{item.categoryLabel}</span>
+                                  )}
+                                  {item.categoryLabel && item.defaultVal !== undefined && (
+                                    <span className="opacity-50">&bull;</span>
+                                  )}
+                                  {item.defaultVal !== undefined && (
+                                    <span className="font-mono truncate max-w-full">
+                                      {t('type_default', 'Default')}: {formatDisplayValue(item.defaultVal)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {item.isChanged && (
+                              <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
+                                <span
+                                  className={`material-symbols-rounded !text-[12px] shrink-0 ${statusToneClass}`}
+                                >
+                                  {statusIcon}
+                                </span>
+                                <span>
                                   {item.status === 'added'
                                     ? t('staging_btn_added', 'Added')
                                     : item.status === 'removed'
                                       ? t('diff_status_removed', 'Removed')
                                       : t('diff_status_modified', 'Changed')}
                                 </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 flex-wrap text-[10px] font-semibold text-[var(--subtext)] opacity-75">
-                              {item.categoryLabel && <span className="break-words">{item.categoryLabel}</span>}
-                              {item.categoryLabel && item.defaultVal !== undefined && <span>&bull;</span>}
-                              {item.defaultVal !== undefined && (
-                                <span className="font-mono break-all">
-                                  {t('type_default', 'Default')}: {formatDisplayValue(item.defaultVal)}
-                                </span>
-                              )}
-                            </div>
+                              </span>
+                            )}
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0 max-w-[58%] min-w-0">
-                            {!isLongValue && (
-                              <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] min-w-0 max-w-full">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-[10px] font-semibold text-[var(--subtext)] opacity-75 shrink-0">
+                          {/* Bottom Row: Value Diff + Restore Button */}
+                          <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 min-w-0">
+                            {!isLongValue ? (
+                              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] min-w-0 flex-1">
+                                <span className="text-[10px] font-semibold text-[var(--subtext)] opacity-75 shrink-0">
+                                  {baseLabel}:
+                                </span>
+                                <span className="text-xs font-mono font-bold text-[var(--subtext)] truncate">
+                                  {baseStr}
+                                </span>
+                                <span className="text-xs text-[var(--subtext)] opacity-50 shrink-0">&rarr;</span>
+                                <span className="text-xs font-mono font-black text-[var(--text)] truncate">
+                                  {currStr}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col gap-1.5 px-3 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] min-w-0 flex-1">
+                                <div className="flex items-baseline gap-1.5 min-w-0">
+                                  <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-70 shrink-0">
                                     {baseLabel}:
                                   </span>
-                                  <span className="text-xs font-mono font-bold text-[var(--subtext)] break-all">
+                                  <span className="text-[11px] font-mono font-bold text-[var(--subtext)] [overflow-wrap:anywhere] leading-snug">
                                     {baseStr}
                                   </span>
                                 </div>
-                                <span className="text-xs text-[var(--subtext)] opacity-50 shrink-0">&rarr;</span>
-                                <span className="text-xs font-mono font-black text-[var(--text)] break-all">
-                                  {currStr}
-                                </span>
+                                <div className="flex items-baseline gap-1.5 min-w-0">
+                                  <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-90 shrink-0">
+                                    {t('diff_current_label', 'Current')}:
+                                  </span>
+                                  <span className="text-[11px] font-mono font-black text-[var(--text)] [overflow-wrap:anywhere] leading-snug">
+                                    {currStr}
+                                  </span>
+                                </div>
                               </div>
                             )}
 
@@ -1451,10 +1521,10 @@ export default function VersionTimeline({
                                 <button
                                   type="button"
                                   onClick={() => onApplySettingValue!(item.dataPath, item.baseVal)}
-                                  className={`w-8 h-8 rounded-lg glass-surface border flex items-center justify-center transition-all cursor-pointer ${
+                                  className={`w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] flex items-center justify-center transition-all cursor-pointer ${
                                     selectedMode === 'unsaved'
-                                      ? '!border-[color-mix(in_srgb,var(--warning)_42%,transparent)] hover:!border-[color-mix(in_srgb,var(--warning)_65%,transparent)] text-[var(--warning)]'
-                                      : '!border-[color-mix(in_srgb,var(--accent)_42%,transparent)] hover:!border-[color-mix(in_srgb,var(--accent)_65%,transparent)] text-[var(--accent)]'
+                                      ? 'text-[var(--warning)]'
+                                      : 'text-[var(--subtext)] hover:text-[var(--text)]'
                                   }`}
                                 >
                                   <span className="material-symbols-outlined !text-[15px]">
@@ -1464,6 +1534,7 @@ export default function VersionTimeline({
                                   </span>
                                 </button>
                                 <HoverTooltip
+                                  className="!right-0 !translate-x-0 !left-auto"
                                   title={`${
                                     selectedMode === 'unsaved'
                                       ? t('diff_undo_value', 'Undo to Saved')
@@ -1474,33 +1545,9 @@ export default function VersionTimeline({
                             )}
                           </div>
                         </div>
-
-                        {isLongValue && (
-                          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-2 px-3.5 py-2 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full min-w-0">
-                            <div className="flex flex-col gap-0.5 min-w-0">
-                              <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-70">
-                                {baseLabel}
-                              </span>
-                              <span className="text-[11px] font-mono font-bold text-[var(--subtext)] [overflow-wrap:anywhere] leading-relaxed">
-                                {baseStr}
-                              </span>
-                            </div>
-                            <span className="text-xs text-[var(--subtext)] opacity-50 hidden md:inline shrink-0">
-                              &rarr;
-                            </span>
-                            <div className="flex flex-col gap-0.5 min-w-0">
-                              <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--accent)] opacity-85">
-                                {t('diff_current_label', 'Current')}
-                              </span>
-                              <span className="text-[11px] font-mono font-black text-[var(--text)] [overflow-wrap:anywhere] leading-relaxed">
-                                {currStr}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                   {visibleLimit < filteredDiffItems.length && (
                     <div ref={loadMoreRef} className="shrink-0 h-8 w-full" />
                   )}

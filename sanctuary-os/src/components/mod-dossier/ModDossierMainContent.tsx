@@ -25,6 +25,13 @@ import { LabReportDiagnosticCards } from "../KnownExceptionRules";
 import { getComplianceTierDisplay } from "../../mod-dossier/dossierHelpersAndFetch";
 import { DossierModuleCard } from "../../mod-dossier/DossierModuleCard";
 import { resolveAgnosticArtifactTypeLabel } from "../../utils/conflictEngine";
+import { getModBadgePresentation } from "../../utils/modSyncAndStatus";
+import { useStore } from "../../store";
+import {
+  ungroupLocalCollectionOrFamily,
+  regroupLocalCollectionOrFamily,
+  LOCAL_UNGROUP_CHANGED_EVENT,
+} from "../../utils/localUngroupedCollections";
 
 export function buildModDossierHeaderActions({
   onResetMetadata,
@@ -287,6 +294,128 @@ export function buildModDossierHeaderActions({
                     disabled={isSaving}
                   />
                 )}
+                {mod?.isVirtual && !isNexusView && (
+                  <PanelHeaderButton
+                    icon={t("icon_call_split", "call_split")}
+                    tooltip={
+                      mod.name?.startsWith("LOCAL_SET_") ||
+                      (mod.isVirtual && mod.isLocalOverride && !mod.isCollection)
+                        ? t("dissolve_local_folder", "Break Up Local Folder")
+                        : mod.isCollection
+                          ? t("break_up_collection", "Break Up Collection Locally")
+                          : t("ungroup_mod_suite", "Break Up {Mod} Suite Locally")
+                    }
+                    variant="warning"
+                    onClick={() => {
+                      const wsId = useStore.getState().activeWorkspaceId;
+                      const isLocalSet = Boolean(
+                        mod.name?.startsWith("LOCAL_SET_") ||
+                          (mod.isVirtual && mod.isLocalOverride && !mod.isCollection)
+                      );
+                      if (isLocalSet) {
+                        const folderId = String(
+                          mod.dbId || String(mod.name || "").replace(/^LOCAL_SET_/, "")
+                        ).trim();
+                        if (folderId) {
+                          const storageKey = `sanctuary_${wsId}_playsets`;
+                          try {
+                            const fromLs = JSON.parse(
+                              localStorage.getItem(storageKey) || "[]"
+                            );
+                            const currentSets = useStore.getState().playSets || [];
+                            const seenIds = new Set(
+                              currentSets
+                                .map((s: any) => String(s?.id || ""))
+                                .filter(Boolean)
+                            );
+                            const merged = [
+                              ...currentSets,
+                              ...(Array.isArray(fromLs)
+                                ? fromLs.filter(
+                                    (s: any) => s?.id && !seenIds.has(String(s.id))
+                                  )
+                                : []),
+                            ].filter((s: any) => String(s?.id || "") !== folderId);
+                            useStore.getState().setPlaySets(merged);
+                            localStorage.setItem(storageKey, JSON.stringify(merged));
+                          } catch {}
+                          window.dispatchEvent(
+                            new CustomEvent(LOCAL_UNGROUP_CHANGED_EVENT)
+                          );
+                          useStore
+                            .getState()
+                            .pushStatus(
+                              `${t("vault_deleted_local_nodes_toast", "Removed local nodes:")} 1`,
+                              "info"
+                            );
+                        }
+                      } else if (mod.isCollection) {
+                        ungroupLocalCollectionOrFamily(
+                          wsId,
+                          `set:${String(mod.dbId)}`
+                        );
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "collection_broken_up_toast",
+                              "Collection broken up locally on this machine."
+                            ),
+                            "info"
+                          );
+                      } else {
+                        ungroupLocalCollectionOrFamily(
+                          wsId,
+                          `family:${String(mod.baseFamilyId || mod.dbId)}`
+                        );
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t(
+                              "mod_suite_broken_up_toast",
+                              "{Mod} suite broken up locally on this machine."
+                            ),
+                            "info"
+                          );
+                      }
+                      handleClose();
+                    }}
+                  />
+                )}
+                {!isNexusView && (mod?._ungroupedFamilyId || mod?._ungroupedSetId) && (
+                  <PanelHeaderButton
+                    icon={t("icon_merge", "merge")}
+                    tooltip={t(
+                      "regroup_collection_or_suite",
+                      "Restore Original Grouping"
+                    )}
+                    variant="success"
+                    onClick={() => {
+                      const wsId = useStore.getState().activeWorkspaceId;
+                      if (mod._ungroupedFamilyId) {
+                        regroupLocalCollectionOrFamily(
+                          wsId,
+                          `family:${String(mod._ungroupedFamilyId)}`
+                        );
+                      } else if (mod._ungroupedSetId) {
+                        regroupLocalCollectionOrFamily(
+                          wsId,
+                          `set:${String(mod._ungroupedSetId)}`
+                        );
+                      }
+                      useStore
+                        .getState()
+                        .pushStatus(
+                          t(
+                            "grouping_restored_toast",
+                            "Original grouping restored on this machine."
+                          ),
+                          "success"
+                        );
+                      handleClose();
+                    }}
+                  />
+                )}
                 <PanelHeaderButton
                   icon={webOrSourceIcon}
                   tooltip={webOrSourceLabel}
@@ -428,34 +557,42 @@ export function ModDossierMainContent({
                     resolveAgnosticArtifactTypeLabel(mod.name || "", activeGameSchema, t)
             }
             badgeIcon={t("icon_inventory_2", "inventory_2")}
-            badges={[
-              ...(resolveModHighlanderSlot(mod)
-                ? [
-                  {
-                    label: `${t("highlander_exclusive_slot", "Exclusive Slot")}: ${resolveModHighlanderSlot(mod)!.name}`,
-                    icon: t("icon_swap_horiz", "swap_horiz"),
-                    colorClass: "text-[var(--accent)]",
-                  },
-                ]
-                : []),
-              ...((editMode ? metaInputs.is_early_access : mod.is_early_access)
-                ? [
-                  {
-                    label: t("badge_early_access", "Early Access"),
-                    icon: t("icon_science", "science"),
-                  },
-                ]
-                : []),
-              ...((editMode ? metaInputs.is_paid : mod.is_paid)
-                ? [
-                  {
-                    label: t("badge_paid", "Paid"),
-                    icon: t("icon_monetization_on", "monetization_on"),
-                    colorClass: "text-[var(--warning)]",
-                  },
-                ]
-                : []),
-            ]}
+            badges={(() => {
+              const syncPres = getModBadgePresentation(mod, t);
+              return [
+                {
+                  label: syncPres.sourceBadge.label,
+                  icon: syncPres.sourceBadge.icon,
+                  colorClass: syncPres.sourceBadge.iconColorClass,
+                },
+                ...(resolveModHighlanderSlot(mod)
+                  ? [
+                    {
+                      label: `${t("highlander_exclusive_slot", "Exclusive Slot")}: ${resolveModHighlanderSlot(mod)!.name}`,
+                      icon: t("icon_swap_horiz", "swap_horiz"),
+                      colorClass: "text-[var(--accent)]",
+                    },
+                  ]
+                  : []),
+                ...((editMode ? metaInputs.is_early_access : mod.is_early_access)
+                  ? [
+                    {
+                      label: t("badge_early_access", "Early Access"),
+                      icon: t("icon_science", "science"),
+                    },
+                  ]
+                  : []),
+                ...((editMode ? metaInputs.is_paid : mod.is_paid)
+                  ? [
+                    {
+                      label: t("badge_paid", "Paid"),
+                      icon: t("icon_monetization_on", "monetization_on"),
+                      colorClass: "text-[var(--warning)]",
+                    },
+                  ]
+                  : []),
+              ];
+            })()}
             variant={statusVariant}
           >
             <div className="flex flex-col gap-3">

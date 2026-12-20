@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLexicon } from '../LexiconContext';
 import { useTheme } from '../ThemeContext';
 import { useStore } from '../store';
@@ -418,6 +418,31 @@ export default function AestheticsTab({ config }: any) {
   const openCardSizePanel = () => {
     setCardSizeState({ open: true, mounted: true });
   };
+
+  useEffect(() => {
+    const triggerAestheticsPanel = (panel?: string | null) => {
+      if (!panel) return;
+      if (panel === 'chameleon_vault') openChameleonPanel('vault');
+      else if (panel === 'chameleon_workspaces') openChameleonPanel('workspaces');
+      else if (panel === 'theme_forge') openForgePanel();
+      else if (panel === 'lexicon_vault') openLexiconPanel('vault');
+      else if (panel === 'lexicon_workspaces') openLexiconPanel('workspaces');
+      else if (panel === 'date_format') openDateFormatPanel();
+      else if (panel === 'card_size') openCardSizePanel();
+    };
+    try {
+      const pending = sessionStorage.getItem('sanctuary_pending_aesthetics_panel');
+      if (pending) {
+        sessionStorage.removeItem('sanctuary_pending_aesthetics_panel');
+        triggerAestheticsPanel(pending);
+      }
+    } catch {}
+    const onOpenPanel = (e: Event) => {
+      triggerAestheticsPanel((e as CustomEvent)?.detail?.panel);
+    };
+    window.addEventListener('sanctuary-open-aesthetics-panel', onOpenPanel);
+    return () => window.removeEventListener('sanctuary-open-aesthetics-panel', onOpenPanel);
+  }, []);
 
   const cardSizeMeta = getCardSizeSummaryMeta(cardSize, t);
 

@@ -758,6 +758,31 @@ export function SystemQueuesSidePanel({
                 }}
               />
             )}
+
+            {isDesktop() && (
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_extension", "extension")}
+                label={t("dlc_manager_title", "DLC Manager")}
+                value={(() => {
+                  const s = useStore.getState();
+                  const owned = Array.isArray(s.ownedDLC) ? s.ownedDLC.length : 0;
+                  const masked = Array.isArray(s.maskedDLC) ? s.maskedDLC.length : 0;
+                  return masked > 0
+                    ? `${owned} ${t("dlc_filter_owned", "Owned")} • ${masked} ${t("disabled", "Disabled")}`
+                    : `${owned} ${t("dlc_filter_owned", "Owned")}`;
+                })()}
+                colorClass={
+                  (useStore.getState().maskedDLC?.length || 0) > 0
+                    ? "text-[var(--warning)]"
+                    : undefined
+                }
+                onClick={() => {
+                  onClose();
+                  useModalStore.getState().setIsDlcManagerOpen(true);
+                }}
+              />
+            )}
           </div>
         </UniversalGroup>
       </div>

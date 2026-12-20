@@ -48,13 +48,13 @@ export function SpokeApplicationValidationCard({
     pushStatus(
       patch.mode === "full_bootstrap"
         ? t(
-            "spoke_bootstrap_sql_copied_toast",
-            "Full Spoke schema.sql bootstrap script copied to clipboard."
-          )
+          "spoke_bootstrap_sql_copied_toast",
+          "Full Spoke schema.sql bootstrap script copied to clipboard."
+        )
         : t(
-            "spoke_upgrade_sql_copied_toast",
-            "Incremental Spoke Upgrade & Self-Repair SQL copied to clipboard."
-          ),
+          "spoke_upgrade_sql_copied_toast",
+          "Incremental Spoke Upgrade & Self-Repair SQL copied to clipboard."
+        ),
       "success"
     );
   };
@@ -85,13 +85,12 @@ export function SpokeApplicationValidationCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`material-symbols-outlined !text-[18px] shrink-0 ${
-              validation?.is_ready
+            className={`material-symbols-outlined !text-[18px] shrink-0 ${validation?.is_ready
                 ? "text-[var(--success)]"
                 : validation
                   ? "text-[var(--warning)]"
                   : "text-[var(--accent)]"
-            }`}
+              }`}
           >
             {validation?.is_ready
               ? t("icon_verified", "verified")
@@ -108,9 +107,8 @@ export function SpokeApplicationValidationCard({
         {validation && (
           <span className={`${VAULT_CHIP_CLASS} ml-auto`}>
             <span
-              className={`material-symbols-outlined !text-[12px] ${
-                validation.is_ready ? "text-[var(--success)]" : "text-[var(--warning)]"
-              }`}
+              className={`material-symbols-outlined !text-[12px] ${validation.is_ready ? "text-[var(--success)]" : "text-[var(--warning)]"
+                }`}
             >
               {validation.is_ready
                 ? t("icon_check_circle", "check_circle")
@@ -124,9 +122,9 @@ export function SpokeApplicationValidationCard({
               {validation.is_ready
                 ? t("spoke_val_chip_passed", "DB & RLS Verified")
                 : `${validation.issues.length} ${t(
-                    "spoke_health_issues_short",
-                    "Attention Needed"
-                  )}`}
+                  "spoke_health_issues_short",
+                  "Attention Needed"
+                )}`}
             </span>
           </span>
         )}
@@ -150,13 +148,11 @@ export function SpokeApplicationValidationCard({
               label={t("spoke_val_stat_tables", "Schema & Tables")}
               value={
                 tablesOk
-                  ? `v${validation.schema_version} • ${validation.present_public_tables}/${
-                      Math.max(61, validation.required_tables_total - 3)
-                    } ${t("verified", "Verified")}`
-                  : `${
-                      (validation.missing_tables?.length || 0) +
-                      (validation.missing_columns?.length || 0)
-                    } ${t("missing_short", "Missing")}`
+                  ? `v${validation.schema_version} • ${validation.present_public_tables}/${Math.max(61, validation.required_tables_total - 3)
+                  } ${t("verified", "Verified")}`
+                  : `${(validation.missing_tables?.length || 0) +
+                  (validation.missing_columns?.length || 0)
+                  } ${t("missing_short", "Missing")}`
               }
               icon={t("icon_table_chart", "table_chart")}
               iconColorClass={
@@ -170,14 +166,13 @@ export function SpokeApplicationValidationCard({
                   ? t("spoke_val_run_schema_sql_short", "Run Latest schema.sql")
                   : rlsOk
                     ? `${validation.total_rls_policies} ${t(
-                        "spoke_val_policies_enforced",
-                        "Policies Enforced"
-                      )}`
-                    : `${
-                        (validation.rls_disabled_tables?.length || 0) +
-                        (validation.tables_without_policies?.length || 0) +
-                        (validation.rls_boundary_issues?.length || 0)
-                      } ${t("spoke_health_drift_short", "Drift Found")}`
+                      "spoke_val_policies_enforced",
+                      "Policies Enforced"
+                    )}`
+                    : `${(validation.rls_disabled_tables?.length || 0) +
+                    (validation.tables_without_policies?.length || 0) +
+                    (validation.rls_boundary_issues?.length || 0)
+                    } ${t("spoke_health_drift_short", "Drift Found")}`
               }
               icon={t("icon_shield_lock", "shield_lock")}
               iconColorClass={
@@ -189,9 +184,9 @@ export function SpokeApplicationValidationCard({
               value={
                 userProbeOk
                   ? `${validation.latency_ms} ms • ${t(
-                      "spoke_val_reads_writes_ok",
-                      "Reads OK / Writes Blocked"
-                    )}`
+                    "spoke_val_reads_writes_ok",
+                    "Reads OK / Writes Blocked"
+                  )}`
                   : t("spoke_val_user_probe_failed", "Failed External Probe")
               }
               icon={t("icon_person_check", "person_check")}
@@ -217,11 +212,10 @@ export function SpokeApplicationValidationCard({
 
           {validation.checked_at && (
             <div
-              className={`px-3 py-2 rounded-xl glass-surface border flex items-center justify-between gap-2 text-[11px] font-bold ${
-                validation.is_ready
+              className={`px-3 py-2 rounded-xl glass-surface border flex items-center justify-between gap-2 text-[11px] font-bold ${validation.is_ready
                   ? "border-[color-mix(in_srgb,var(--success)_28%,transparent)] text-[var(--success)]"
                   : "border-[color-mix(in_srgb,var(--warning)_28%,transparent)] text-[var(--warning)]"
-              }`}
+                }`}
             >
               <span className="flex items-center gap-1.5 min-w-0 truncate">
                 <span className="material-symbols-outlined !text-[15px] shrink-0">
@@ -232,13 +226,13 @@ export function SpokeApplicationValidationCard({
                 <span className="truncate">
                   {validation.is_ready
                     ? `${t(
-                        "spoke_val_verified_banner",
-                        "Live Probe Passed — Ready for External {Citizen} Test & Submission"
-                      )}`
+                      "spoke_val_verified_banner",
+                      "Live Probe Passed — Ready for External {Citizen} Test & Submission"
+                    )}`
                     : `${validation.issues.length} ${t(
-                        "spoke_health_issues_short",
-                        "Attention Needed"
-                      )}`}
+                      "spoke_health_issues_short",
+                      "Attention Needed"
+                    )}`}
                 </span>
               </span>
               <span className="text-[10px] font-mono text-[var(--subtext)] shrink-0">
@@ -431,7 +425,7 @@ export function PartnerOnboardingChecklistCard({
     } catch (err: any) {
       pushStatus(
         err?.message ||
-          t("spoke_onboard_update_err", "Failed to update onboarding checklist."),
+        t("spoke_onboard_update_err", "Failed to update onboarding checklist."),
         "error"
       );
     } finally {
@@ -457,19 +451,19 @@ export function PartnerOnboardingChecklistCard({
       pushStatus(
         requestLive
           ? t(
-              "spoke_onboard_golive_requested_toast",
-              "Pre-Launch setup marked complete! Keepers Core has been notified for final Go-Live review."
-            )
+            "spoke_onboard_golive_requested_toast",
+            "Pre-Launch setup marked complete! Keepers Core has been notified for final Go-Live review."
+          )
           : t(
-              "spoke_onboard_golive_withdrawn_toast",
-              "Returned checklist to Pre-Launch Workspace Setup."
-            ),
+            "spoke_onboard_golive_withdrawn_toast",
+            "Returned checklist to Pre-Launch Workspace Setup."
+          ),
         "success"
       );
     } catch (err: any) {
       pushStatus(
         err?.message ||
-          t("spoke_onboard_update_err", "Failed to update onboarding checklist."),
+        t("spoke_onboard_update_err", "Failed to update onboarding checklist."),
         "error"
       );
     } finally {
@@ -480,33 +474,33 @@ export function PartnerOnboardingChecklistCard({
   const waitingChip =
     model.waitingOn === "complete"
       ? {
-          icon: t("icon_verified", "verified"),
-          color: "text-[var(--success)]",
-          label: t("spoke_onboard_chip_live", "Live Public Spoke"),
-        }
+        icon: t("icon_verified", "verified"),
+        color: "text-[var(--success)]",
+        label: t("spoke_onboard_chip_live", "Live Public Spoke"),
+      }
       : model.waitingOn === "closed"
         ? {
-            icon: t("icon_cancel", "cancel"),
-            color: "text-[var(--danger)]",
-            label: t("spoke_onboard_chip_closed", "Application Closed"),
-          }
+          icon: t("icon_cancel", "cancel"),
+          color: "text-[var(--danger)]",
+          label: t("spoke_onboard_chip_closed", "Application Closed"),
+        }
         : model.waitingOn === "keepers"
           ? {
-              icon: t("icon_admin_panel_settings", "admin_panel_settings"),
-              color: "text-[var(--warning)]",
-              label: `${t("spoke_onboard_next_prefix", "Active:")} ${t(
-                "keepers_title",
-                "Keepers Core"
-              )}`,
-            }
+            icon: t("icon_admin_panel_settings", "admin_panel_settings"),
+            color: "text-[var(--warning)]",
+            label: `${t("spoke_onboard_next_prefix", "Active:")} ${t(
+              "keepers_title",
+              "Keepers Core"
+            )}`,
+          }
           : {
-              icon: t("icon_explore", "explore"),
-              color: "text-[var(--accent)]",
-              label: `${t("spoke_onboard_next_prefix", "Active:")} ${t(
-                "spoke_onboard_owner_applicant",
-                "Founding Wayfinder"
-              )}`,
-            };
+            icon: t("icon_explore", "explore"),
+            color: "text-[var(--accent)]",
+            label: `${t("spoke_onboard_next_prefix", "Active:")} ${t(
+              "spoke_onboard_owner_applicant",
+              "Founding Wayfinder"
+            )}`,
+          };
 
   const renderCalloutMessage = () => {
     if (model.onboardingStatus === "draft") {
@@ -530,45 +524,45 @@ export function PartnerOnboardingChecklistCard({
     if (model.onboardingStatus === "pending_review") {
       return viewerRole === "keeper"
         ? t(
-            "spoke_onboard_callout_s2_keeper",
-            "Keepers Core Action: Connect externally as a regular {Citizen} (user-only mode) to test live external operation, confirm DB/RLS validation, then approve to unlock Founder Direct Connect."
-          )
+          "spoke_onboard_callout_s2_keeper",
+          "Keepers Core Action: Connect externally as a regular {Citizen} (user-only mode) to test live external operation, confirm DB/RLS validation, then approve to unlock Founder Direct Connect."
+        )
         : t(
-            "spoke_onboard_callout_s2_applicant",
-            "Keepers Core is reviewing your dossier and testing your Spoke externally as a regular {Citizen} (zero special permissions). You will be notified here as soon as Direct Connect unlocks."
-          );
+          "spoke_onboard_callout_s2_applicant",
+          "Keepers Core is reviewing your dossier and testing your Spoke externally as a regular {Citizen} (zero special permissions). You will be notified here as soon as Direct Connect unlocks."
+        );
     }
     if (model.onboardingStatus === "approved_awaiting_connect") {
       return viewerRole === "keeper"
         ? t(
-            "spoke_onboard_callout_s3_keeper",
-            "Waiting on Founding Wayfinder: Onboarding slot is provisioned. The Founder is minting and sealing their one-time spk_gw_... Gateway Token via Partner Direct Connect."
-          )
+          "spoke_onboard_callout_s3_keeper",
+          "Waiting on Founding Wayfinder: Onboarding slot is provisioned. The Founder is minting and sealing their one-time spk_gw_... Gateway Token via Partner Direct Connect."
+        )
         : t(
-            "spoke_onboard_callout_s3_applicant",
-            "Your Action: Application approved! Open Partner Direct Connect to seal your one-time spk_gw_... Gateway Token and mount your workspace in Pre-Launch Testing."
-          );
+          "spoke_onboard_callout_s3_applicant",
+          "Your Action: Application approved! Open Partner Direct Connect to seal your one-time spk_gw_... Gateway Token and mount your workspace in Pre-Launch Testing."
+        );
     }
     if (model.onboardingStatus === "connected") {
       return viewerRole === "keeper"
         ? t(
-            "spoke_onboard_callout_s4_keeper",
-            "Pre-Launch Testing Active: Gateway Token is sealed. The Founding Wayfinder is configuring their Master Schema, categories, branding, and moderation team before requesting Go-Live review."
-          )
+          "spoke_onboard_callout_s4_keeper",
+          "Pre-Launch Testing Active: Gateway Token is sealed. The Founding Wayfinder is configuring their Master Schema, categories, branding, and moderation team before requesting Go-Live review."
+        )
         : t(
-            "spoke_onboard_callout_s4_applicant",
-            "Your Action (Pre-Launch Testing): Publish your Game Master Schema, categories, {Chameleon} aesthetics, and moderation team in Wayfinder Operations, then check off Stage 4 below to request Go-Live."
-          );
+          "spoke_onboard_callout_s4_applicant",
+          "Your Action (Pre-Launch Testing): Publish your Game Master Schema, categories, {Chameleon} aesthetics, and moderation team in Wayfinder Operations, then check off Stage 4 below to request Go-Live."
+        );
     }
     return viewerRole === "keeper"
       ? t(
-          "spoke_onboard_callout_s5_keeper",
-          "Keepers Core Action: The Founding Wayfinder completed Pre-Launch Setup and requested Go-Live! Verify database health & Master Schema, then promote Launch Stage to Live Public Spoke."
-        )
+        "spoke_onboard_callout_s5_keeper",
+        "Keepers Core Action: The Founding Wayfinder completed Pre-Launch Setup and requested Go-Live! Verify database health & Master Schema, then promote Launch Stage to Live Public Spoke."
+      )
       : t(
-          "spoke_onboard_callout_s5_applicant",
-          "Waiting on Keepers Core: Your Pre-Launch Setup is marked complete! Keepers Core is running the final Go-Live check to switch your Spoke to Live Public Spoke."
-        );
+        "spoke_onboard_callout_s5_applicant",
+        "Waiting on Keepers Core: Your Pre-Launch Setup is marked complete! Keepers Core is running the final Go-Live check to switch your Spoke to Live Public Spoke."
+      );
   };
 
   return (
@@ -627,7 +621,7 @@ export function PartnerOnboardingChecklistCard({
                 icon={t("icon_person_check", "person_check")}
                 label={t(
                   "spoke_preview_connect_user_btn",
-                  "Connect as {Citizen} (User Mode)"
+                  "Connect as {Citizen}"
                 )}
                 onClick={onConnectExternalUserPreview}
                 className="shrink-0 justify-center"
@@ -645,22 +639,20 @@ export function PartnerOnboardingChecklistCard({
             return (
               <div
                 key={stage.id}
-                className={`rounded-2xl p-3.5 glass-panel border transition-all flex flex-col gap-2.5 ${
-                  isCurrent
+                className={`rounded-2xl p-3.5 glass-panel border transition-all flex flex-col gap-2.5 ${isCurrent
                     ? "border-[color-mix(in_srgb,var(--accent)_42%,transparent)]"
                     : "border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                }`}
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center shrink-0 ${
-                        isDone
+                      className={`w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center shrink-0 ${isDone
                           ? "text-[var(--success)]"
                           : isCurrent
                             ? "text-[var(--accent)]"
                             : "text-[var(--subtext)] opacity-70"
-                      }`}
+                        }`}
                     >
                       <span className="material-symbols-outlined !text-[17px]">
                         {isDone
@@ -689,13 +681,12 @@ export function PartnerOnboardingChecklistCard({
                     </span>
                     <span className={VAULT_CHIP_CLASS}>
                       <span
-                        className={`material-symbols-outlined !text-[12px] ${
-                          isDone
+                        className={`material-symbols-outlined !text-[12px] ${isDone
                             ? "text-[var(--success)]"
                             : isCurrent
                               ? "text-[var(--accent)]"
                               : "text-[var(--subtext)]"
-                        }`}
+                          }`}
                       >
                         {isDone
                           ? t("icon_verified", "verified")
@@ -755,29 +746,27 @@ export function PartnerOnboardingChecklistCard({
                             />
                           ) : (
                             <span
-                              className={`material-symbols-outlined !text-[16px] shrink-0 mt-0.5 ${
-                                item.done
+                              className={`material-symbols-outlined !text-[16px] shrink-0 mt-0.5 ${item.done
                                   ? "text-[var(--success)]"
                                   : isCurrent
                                     ? "text-[var(--accent)]"
                                     : "text-[var(--subtext)] opacity-50"
-                              }`}
+                                }`}
                             >
                               {item.done
                                 ? t("icon_check_circle", "check_circle")
                                 : t(
-                                    "icon_radio_button_unchecked",
-                                    "radio_button_unchecked"
-                                  )}
+                                  "icon_radio_button_unchecked",
+                                  "radio_button_unchecked"
+                                )}
                             </span>
                           )}
                           <div className="flex flex-col gap-0.5 min-w-0">
                             <span
-                              className={`text-xs font-bold leading-snug ${
-                                item.done
+                              className={`text-xs font-bold leading-snug ${item.done
                                   ? "text-[var(--text)]"
                                   : "text-[var(--text)] opacity-90"
-                              }`}
+                                }`}
                             >
                               {t(item.labelKey, item.labelFallback)}
                             </span>
@@ -806,13 +795,13 @@ export function PartnerOnboardingChecklistCard({
                     <span className="text-[11px] font-medium text-[var(--subtext)]">
                       {model.onboardingStatus === "ready_for_live_review"
                         ? t(
-                            "spoke_onboard_s4_sent_hint",
-                            "Go-Live Review requested! Keepers Core has been alerted."
-                          )
+                          "spoke_onboard_s4_sent_hint",
+                          "Go-Live Review requested! Keepers Core has been alerted."
+                        )
                         : t(
-                            "spoke_onboard_s4_ready_hint",
-                            "Check all 3 Pre-Launch items above to notify Keepers Core that your workspace is ready to go live."
-                          )}
+                          "spoke_onboard_s4_ready_hint",
+                          "Check all 3 Pre-Launch items above to notify Keepers Core that your workspace is ready to go live."
+                        )}
                     </span>
                     {model.onboardingStatus === "ready_for_live_review" ? (
                       <ActionButton

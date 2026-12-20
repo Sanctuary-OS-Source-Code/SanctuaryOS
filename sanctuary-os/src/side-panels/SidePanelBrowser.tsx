@@ -314,10 +314,12 @@ export default function SidePanelBrowser() {
   wvBgTupleRef.current = browserThemeColors.wvBgTuple;
 
   // Park native child HWND off-screen whenever a React modal (DNA match, FOMOD wizard, confirm) opens,
-  // WITHOUT closing or destroying the user's Side Browser session or Guided Update Queue.
+  // WITHOUT closing or destroying the user's Side Browser session.
+  // During an active Guided Update Queue, intercept reviews batch silently in dnaMatchQueue until the queue finishes.
+  const isGuidedBatchActive = guidedBrowserQueue.length > 0;
   const isBlockingModalOpen =
-    dnaMatchQueue.length > 0 ||
-    edgeOverrideQueue.length > 0 ||
+    (!isGuidedBatchActive && dnaMatchQueue.length > 0) ||
+    (!isGuidedBatchActive && edgeOverrideQueue.length > 0) ||
     installerWizardQueue.length > 0 ||
     !!confirmDialog ||
     bulkModal ||
@@ -1007,14 +1009,19 @@ export default function SidePanelBrowser() {
       const prev = lastAppliedBoundsRef.current.get(label);
       if (!shouldShow) {
         if (!prev || prev.visible) {
-          await wv.hide().catch(() => {});
-          lastAppliedBoundsRef.current.set(label, {
-            x: prev?.x ?? 0,
-            y: prev?.y ?? 0,
-            w: prev?.w ?? 0,
-            h: prev?.h ?? 0,
-            visible: false,
+          let hidOk = true;
+          await wv.hide().catch(() => {
+            hidOk = false;
           });
+          if (hidOk) {
+            lastAppliedBoundsRef.current.set(label, {
+              x: prev?.x ?? 0,
+              y: prev?.y ?? 0,
+              w: prev?.w ?? 0,
+              h: prev?.h ?? 0,
+              visible: false,
+            });
+          }
         }
         return;
       }
@@ -1182,18 +1189,42 @@ export default function SidePanelBrowser() {
             visible: true,
           });
           if (!isTabActive) {
-            wv.hide().catch(() => {});
-            lastAppliedBoundsRef.current.set(label, {
-              x: initX,
-              y: initY,
-              w: initW,
-              h: initH,
-              visible: false,
-            });
+            wv.hide()
+              .then(() => {
+                lastAppliedBoundsRef.current.set(label, {
+                  x: initX,
+                  y: initY,
+                  w: initW,
+                  h: initH,
+                  visible: false,
+                });
+              })
+              .catch(() => {});
           }
           wv.once('tauri://created', () => {
+            const modalNow = useModalStore.getState();
+            const stillVisible =
+              modalNow.isSideBrowserOpen &&
+              !blockingModalRef.current &&
+              modalNow.activeBrowserTabId === tab.id;
+            if (!stillVisible) {
+              wv?.hide()
+                .then(() => {
+                  const cur = lastAppliedBoundsRef.current.get(label);
+                  lastAppliedBoundsRef.current.set(label, {
+                    x: cur?.x ?? initX,
+                    y: cur?.y ?? initY,
+                    w: cur?.w ?? initW,
+                    h: cur?.h ?? initH,
+                    visible: false,
+                  });
+                })
+                .catch(() => {});
+              return;
+            }
             const script = buildInjectedScript();
             setTimeout(() => {
+              if (!useModalStore.getState().isSideBrowserOpen) return;
               invoke('webview_eval', { label, script }).catch(() => {});
             }, 90);
           });
@@ -1571,7 +1602,12 @@ export default function SidePanelBrowser() {
       <SidePanel
         isOpen={isSideBrowserOpen}
         keepMounted={true}
-        onClose={() => setIsSideBrowserOpen(false)}
+        onClose={() => {
+          if (guidedBrowserQueue.length > 0) {
+            clearGuidedBrowserQueue();
+          }
+          setIsSideBrowserOpen(false);
+        }}
         backdropZ="z-[999999]"
         panelZ="z-[1000000]"
         hideHeader={true}
@@ -2147,13 +2183,18 @@ export default function SidePanelBrowser() {
                           const res = advanceGuidedBrowserQueue('skipped');
                           if (res.done) {
                             clearGuidedBrowserQueue();
+                            if (useModalStore.getState().dnaMatchQueue.length > 0) {
+                              setIsSideBrowserOpen(false);
+                            }
                           }
                         }}
-                        className="h-9 px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--text)] hover:text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
+                        className="h-9 px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
                       >
                         <span>
                           {stepNum >= totalCount
-                            ? t('guided_queue_finish_btn', 'Finish Queue')
+                            ? dnaMatchQueue.length > 0
+                              ? `${t('guided_queue_finish_review_btn', 'Finish & Review')} (${dnaMatchQueue.length})`
+                              : t('guided_queue_finish_btn', 'Finish Queue')
                             : t('guided_queue_skip_btn', 'Skip')}
                         </span>
                         <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
@@ -2162,6 +2203,24 @@ export default function SidePanelBrowser() {
                             : t('icon_chevron_right', 'chevron_right')}
                         </span>
                       </button>
+
+                      {dnaMatchQueue.length > 0 && stepNum < totalCount && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearGuidedBrowserQueue();
+                            setIsSideBrowserOpen(false);
+                          }}
+                          className="h-9 px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          <span className="material-symbols-outlined !text-[14px] text-[var(--success)]">
+                            {t('icon_fact_check', 'fact_check')}
+                          </span>
+                          <span>
+                            {`${t('guided_queue_review_now_btn', 'Review')} (${dnaMatchQueue.length})`}
+                          </span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -2208,7 +2267,12 @@ export default function SidePanelBrowser() {
 
                       <button
                         type="button"
-                        onClick={clearGuidedBrowserQueue}
+                        onClick={() => {
+                          clearGuidedBrowserQueue();
+                          if (useModalStore.getState().dnaMatchQueue.length > 0) {
+                            setIsSideBrowserOpen(false);
+                          }
+                        }}
                         className="relative group/gclose h-9 w-8 text-[var(--subtext)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] flex items-center justify-center transition-all cursor-pointer"
                       >
                         <span className="material-symbols-outlined !text-[15px]">
@@ -2267,9 +2331,11 @@ export default function SidePanelBrowser() {
                         {t('icon_bolt', 'bolt')}
                       </span>
                       <span>
-                        {completedCount > 0
-                          ? `${completedCount} ${t('installed', 'Installed')}`
-                          : t('guided_queue_auto_advance_badge', 'Auto-Advances on Download')}
+                        {dnaMatchQueue.length > 0
+                          ? `${dnaMatchQueue.length} ${t('guided_staged_for_intercept_badge', 'Staged for Review')}`
+                          : completedCount > 0
+                            ? `${completedCount} ${t('installed', 'Installed')}`
+                            : t('guided_queue_auto_advance_badge', 'Auto-Advances on Download')}
                       </span>
                     </span>
                   </div>

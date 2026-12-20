@@ -2,8 +2,13 @@
 import { UUID_REGEX, createSpokeClient } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { assertServerPasskeyClearance } from './rateLimitAndAuth.ts'
+import {
+  derivePairwiseSpokeUserId,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
 
 const HEX_64_REGEX = /^[0-9a-f]{64}$/i
+const BLIND_VOUCHER_REGEX = /^bdv1_[0-9a-f]{16,64}$/i
 
 async function sha256HexUtf8(raw: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
@@ -155,12 +160,51 @@ export async function handleAuthenticatedAccountErasureActions(ctx: {
     corsHeaders,
   } = ctx
 
-  if (action !== 'shred_citizen_identity' && action !== 'export_citizen_account_json') {
+  if (
+    action !== 'shred_citizen_identity' &&
+    action !== 'export_citizen_account_json' &&
+    action !== 'redeem_blind_donation_voucher'
+  ) {
     return null
   }
 
   if (!v_user_id || !UUID_REGEX.test(v_user_id)) {
     throw new Error('Authenticated account required.')
+  }
+
+  // Burn-on-Redeem Blind Donation Voucher (`bdv1_*`) — atomic DELETE with zero redeemed_by / redeemed_at trail
+  if (action === 'redeem_blind_donation_voucher') {
+    if (hubIsBanned) {
+      throw new Error('Forbidden: Suspended accounts cannot redeem supporter vouchers.')
+    }
+    const cleanVoucher = String(payload?.voucher_code || payload?.voucher || '')
+      .trim()
+      .toLowerCase()
+    if (!BLIND_VOUCHER_REGEX.test(cleanVoucher)) {
+      throw new Error('Invalid Blind Voucher format. Expected bdv1_...')
+    }
+
+    const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
+      'redeem_blind_donation_voucher',
+      {
+        p_voucher_code: cleanVoucher,
+        p_user_id: v_user_id,
+      }
+    )
+    if (rpcErr) {
+      throw new Error(rpcErr.message || 'Blind voucher redemption failed.')
+    }
+
+    return new Response(
+      JSON.stringify({
+        ok: Boolean(rpcRes?.redeemed),
+        ...(rpcRes && typeof rpcRes === 'object' ? rpcRes : {}),
+      }),
+      {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      }
+    )
   }
 
   // GDPR Art. 15 / Art. 20 Zero-PII Account Metadata Export
@@ -256,44 +300,60 @@ export async function handleAuthenticatedAccountErasureActions(ctx: {
           resolved.serviceKey
         )
 
-        // Check if user is security-banned on this Spoke (GDPR Art. 17(3) anti-abuse tombstone retention)
-        const { data: spokeProf } = await spokeDb
-          .from('profiles')
-          .select('id, is_banned, dmca_strike_count, cloud_publishing_revoked')
-          .eq('id', v_user_id)
-          .maybeSingle()
+        const spokeUserId = await derivePairwiseSpokeUserId(String(g.id), v_user_id)
+        const spokePushHash = await sha256HexUtf8(`sanctuary_push_user_v1:${spokeUserId}`)
 
+        // Check if user has a profile or security ban on this Spoke strictly by pairwise spokeUserId
+        // (NEVER pass raw Hub v_user_id to federated Spokes so PostgREST logs cannot link (spokeUserId, hubUserId)).
+        const { data: spokeProfs } = await selectSpokeProfilesViaGateway(spokeDb, {
+          ids: [spokeUserId],
+          select: 'id, is_banned, dmca_strike_count, cloud_publishing_revoked',
+          limit: 1,
+        })
+
+        const matchedProfs = Array.isArray(spokeProfs) ? spokeProfs : []
         const keepSecurityTombstone = Boolean(
           hubIsBanned ||
-            spokeProf?.is_banned ||
-            spokeProf?.cloud_publishing_revoked ||
-            Number(spokeProf?.dmca_strike_count || 0) > 0 ||
+            matchedProfs.some(
+              (sp: any) =>
+                sp?.is_banned ||
+                sp?.cloud_publishing_revoked ||
+                Number(sp?.dmca_strike_count || 0) > 0
+            ) ||
             activeStatutoryHold?.id
         )
 
-        // Purge blind staging rows & push subscriptions
+        // Purge blind staging rows & push subscriptions strictly using pairwise spokeUserId
         if (rawStagingTokens.length > 0) {
           await spokeDb
             .from('citizen_staging_queue')
             .delete()
             .in('user_token', rawStagingTokens)
         }
+
+        await Promise.resolve(
+          spokeDb.rpc('gateway_purge_citizen_social_rows', {
+            p_user_id: spokeUserId,
+          })
+        ).catch(() => {})
+
+        const notifOrExpr = `user_id.eq.${spokeUserId},actor_id.eq.${spokeUserId}`
         await Promise.allSettled([
-          spokeDb.from('pwa_push_subscriptions').delete().eq('user_id', v_user_id),
-          spokeDb.from('pwa_push_subscriptions').delete().eq('user_hash', pushUserHash),
+          spokeDb.from('pwa_push_subscriptions').delete().eq('user_id', spokeUserId),
+          spokeDb.from('pwa_push_subscriptions').delete().eq('user_hash', spokePushHash),
           ...(pushEndpoint
             ? [spokeDb.from('pwa_push_subscriptions').delete().eq('endpoint', pushEndpoint)]
             : []),
-          spokeDb.from('user_encrypted_keyrings').delete().eq('user_id', v_user_id),
-          spokeDb.from('notifications').delete().or(`user_id.eq.${v_user_id},actor_id.eq.${v_user_id}`),
-          spokeDb.from('mason_followers').delete().eq('user_id', v_user_id),
-          spokeDb.from('mason_post_likes').delete().eq('user_id', v_user_id),
-          spokeDb.from('mason_post_views').delete().eq('user_id', v_user_id),
-          spokeDb.from('dispatch_poll_votes').delete().eq('user_id', v_user_id),
-          spokeDb.from('homestead_lab_logs').delete().eq('author_id', v_user_id),
-          spokeDb.from('mason_applications').delete().eq('applicant_profile_id', v_user_id),
-          spokeDb.from('spoke_staff_applications').delete().eq('applicant_profile_id', v_user_id),
-          spokeDb.from('mason_post_comments').delete().eq('author_id', v_user_id),
+          spokeDb.from('user_encrypted_keyrings').delete().eq('user_id', spokeUserId),
+          spokeDb.from('mason_signing_keys').delete().eq('profile_id', spokeUserId),
+          spokeDb.from('notifications').delete().or(notifOrExpr),
+          spokeDb.from('mason_followers').delete().eq('user_id', spokeUserId),
+          spokeDb.from('mason_post_likes').delete().eq('user_id', spokeUserId),
+          spokeDb.from('mason_post_views').delete().eq('user_id', spokeUserId),
+          spokeDb.from('dispatch_poll_votes').delete().eq('user_id', spokeUserId),
+          spokeDb.from('mason_applications').delete().eq('applicant_profile_id', spokeUserId),
+          spokeDb.from('spoke_staff_applications').delete().eq('applicant_profile_id', spokeUserId),
+          spokeDb.from('mason_post_comments').delete().eq('author_id', spokeUserId),
         ])
 
         // Scrub Spoke support tickets
@@ -304,48 +364,49 @@ export async function handleAuthenticatedAccountErasureActions(ctx: {
             description: '[REDACTED — CITIZEN ACCOUNT SHREDDED]',
             metadata: { erased_tombstone: true, erased_at: new Date().toISOString().slice(0, 10) },
           })
-          .eq('author_id', v_user_id)
+          .eq('author_id', spokeUserId)
 
         // Delete private blueprints; delete or anonymize public blueprints
         if (deletePublicBlueprints) {
-          await spokeDb.from('blueprints').delete().eq('mason_id', v_user_id)
+          await spokeDb.from('blueprints').delete().eq('mason_id', spokeUserId)
         } else {
           await spokeDb
             .from('blueprints')
             .delete()
-            .eq('mason_id', v_user_id)
+            .eq('mason_id', spokeUserId)
             .eq('is_public', false)
           await spokeDb
             .from('blueprints')
             .update({ mason_id: null })
-            .eq('mason_id', v_user_id)
+            .eq('mason_id', spokeUserId)
         }
 
         // Unlink verified Mason catalog profile_id while preserving anonymous technical mod hashes
         await spokeDb
           .from('masons')
           .update({ profile_id: null, is_verified: false })
-          .eq('profile_id', v_user_id)
+          .eq('profile_id', spokeUserId)
 
         // Tombstone actor references in Spoke audit logs
         await spokeDb
           .from('audit_logs')
           .update({ actor_id: null })
-          .eq('actor_id', v_user_id)
+          .eq('actor_id', spokeUserId)
 
-        if (keepSecurityTombstone && spokeProf) {
-          await spokeDb
-            .from('profiles')
-            .update({
-              username: `erased_${v_user_id.slice(0, 8)}`,
+        if (keepSecurityTombstone && matchedProfs.length > 0) {
+          await spokeDb.from('profiles').upsert(
+            {
+              id: spokeUserId,
+              username: `erased_${spokeUserId.slice(0, 8)}`,
               role: 'citizen',
               role_scopes: null,
               is_banned: true,
               blacklist_reason: 'Terms of Service / Account Tombstone',
-            })
-            .eq('id', v_user_id)
-        } else {
-          await spokeDb.from('profiles').delete().eq('id', v_user_id)
+            },
+            { onConflict: 'id' }
+          )
+        } else if (matchedProfs.length > 0) {
+          await spokeDb.from('profiles').delete().eq('id', spokeUserId)
         }
 
         spokeErasureResults.push({ spoke_id: String(g.id), status: 'purged' })
@@ -394,9 +455,9 @@ export async function handleAuthenticatedAccountErasureActions(ctx: {
     throw new Error(`Failed to purge authentication record: ${delAuthErr.message}`)
   }
 
-  // Post-delete sweep of GoTrue auth.audit_log_entries
+  // Post-delete sweep of GoTrue auth.sessions, auth.audit_log_entries, and rolling Zero-PII retention tables
   await supabaseAdmin
-    .rpc('internal_scrub_auth_session_and_audit_pii')
+    .rpc('internal_execute_zero_pii_retention_sweep')
     .catch(() => {})
 
   return new Response(

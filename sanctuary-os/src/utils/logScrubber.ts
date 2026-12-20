@@ -207,6 +207,30 @@ export function scrubLogUserData(rawText?: string | null): string {
 }
 
 /**
+ * Returns a UTC hour-bucketed ISO-8601 timestamp (`YYYY-MM-DDTHH:00Z`) so diagnostic bundles
+ * never leak local OS timezone/locale formatting or sub-hour correlation timestamps.
+ */
+export function formatZeroPiiUtcHourTimestamp(date: Date = new Date()): string {
+  return `${date.toISOString().slice(0, 13)}:00Z`;
+}
+
+/**
+ * Quantizes browser/window viewport dimensions into 4 coarse display classes
+ * (`<=768px Mobile`, `<=1440px HD`, `<=2160px QHD`, `>2160px UHD`) so exact pixel
+ * dimensions cannot be used to fingerprint citizen displays across tickets.
+ */
+export function quantizeZeroPiiViewportClass(
+  width: number = typeof window !== "undefined" ? window.innerWidth : 1280,
+  height: number = typeof window !== "undefined" ? window.innerHeight : 720
+): string {
+  const effectiveWidth = Math.max(Number(width) || 0, Math.min(Number(width) || 0, Number(height) || 0));
+  if (effectiveWidth <= 768) return "<=768px Mobile";
+  if (effectiveWidth <= 1440) return "<=1440px HD";
+  if (effectiveWidth <= 2160) return "<=2160px QHD";
+  return ">2160px UHD";
+}
+
+/**
  * Converts scrubbed log text into clean, human-readable multi-line text for the UI Execution Logs box
  * and the bottom section of `Lab_Report_#.txt` by replacing `&#13;&#10;` / `&#13; &#10;` XML entities
  * with real `\n` line breaks while leaving `extractCleanRealLogContent` untouched for raw XML exports.

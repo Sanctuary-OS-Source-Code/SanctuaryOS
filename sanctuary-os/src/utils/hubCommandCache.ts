@@ -80,6 +80,9 @@ export function setCachedMasonProfile(userId: string, scopeId: string, profile: 
     updatedAt: Date.now(),
     profile,
   });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("sanctuary-mason-profile-updated"));
+  }
 }
 
 export function isStaffOrCoreRole(userRole?: string | null, osRole?: string | null): boolean {

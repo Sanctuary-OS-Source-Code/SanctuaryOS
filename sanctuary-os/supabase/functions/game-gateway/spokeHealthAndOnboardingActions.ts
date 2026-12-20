@@ -18,8 +18,14 @@ import {
   syncSpokeOnboardingStaffMembership,
 } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
+import {
+  derivePairwiseSpokeDefaultUsername,
+  derivePairwiseSpokeUserId,
+  ensurePairwiseSpokeProfileMigrated,
+  selectSpokeProfilesViaGateway,
+} from './pairwiseSpokeIdentity.ts'
 
-export const EXPECTED_SPOKE_SCHEMA_VERSION = 15;
+export const EXPECTED_SPOKE_SCHEMA_VERSION = 16;
 export const MIN_SUPPORTED_SPOKE_SCHEMA_VERSION = 14;
 
 export const FALLBACK_REQUIRED_SPOKE_TABLES = [
@@ -937,13 +943,23 @@ async function isCallerAuthorizedWayfinderForGame(params: {
       const client = gameServiceKey
         ? createSpokeClient(gameRow.supabase_url, gameRow.supabase_anon_key, gameServiceKey)
         : createClient(gameRow.supabase_url, gameRow.supabase_anon_key, SERVER_AUTH_OPTS);
-      const { data: prof } = await client
-        .from('profiles')
-        .select('role, is_banned')
-        .eq('id', userId)
-        .maybeSingle();
-      if (!prof?.is_banned && ['wayfinder', 'admin'].includes(String(prof?.role || '').toLowerCase())) {
-        return true;
+      const spokeUid = await derivePairwiseSpokeUserId(String(gameRow.id), String(userId)).catch(
+        () => null
+      );
+      if (spokeUid) {
+        const { data: profs } = await selectSpokeProfilesViaGateway(client, {
+          ids: [spokeUid],
+          select: 'id, role, is_banned',
+          limit: 1,
+        });
+        if (
+          (profs || []).some(
+            (prof: any) =>
+              !prof?.is_banned && ['wayfinder', 'admin'].includes(String(prof?.role || '').toLowerCase())
+          )
+        ) {
+          return true;
+        }
       }
     } catch {}
   }
@@ -1124,11 +1140,15 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
       } catch {}
     }
 
+    const repairSpokeActorId = await derivePairwiseSpokeUserId(String(resolvedGame.id), v_user_id).catch(
+      () => null
+    );
     await writeDualAuditLog({
       supabaseAdmin,
       gameDb: spokeDb,
       gameName: resolvedGame.name || resolvedGame.schema_id || 'Partner Spoke',
-      actorId: v_user_id,
+      hubActorId: v_user_id,
+      spokeActorId: repairSpokeActorId,
       action: 'Executed Spoke Database Self-Repair',
       hubTable: 'sanctuary_games',
       spokeTable: 'spoke_node_status',
@@ -1562,10 +1582,30 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
       );
     } catch {}
 
+    const founderSpokeUserId = await derivePairwiseSpokeUserId(String(targetGame.id), v_user_id);
+    await ensurePairwiseSpokeProfileMigrated({
+      gameDb: spokeDb,
+      hubUserId: v_user_id,
+      spokeUserId: founderSpokeUserId,
+    });
+
+    const { data: existingFounderSpoke } = await spokeDb
+      .from('profiles')
+      .select('id, username')
+      .eq('id', founderSpokeUserId)
+      .maybeSingle();
+    const defaultFounderHandle = derivePairwiseSpokeDefaultUsername(founderSpokeUserId);
+    const existingFounderHandle = String(existingFounderSpoke?.username || '').trim();
+    const safeFounderSpokeUsername =
+      existingFounderHandle &&
+      existingFounderHandle.toLowerCase() !== String(hubUsername || '').trim().toLowerCase()
+        ? existingFounderHandle
+        : defaultFounderHandle;
+
     await spokeDb.from('profiles').upsert(
       {
-        id: v_user_id,
-        username: hubUsername,
+        id: founderSpokeUserId,
+        username: safeFounderSpokeUsername,
         role: 'wayfinder',
         is_banned: false,
       },
@@ -1653,7 +1693,8 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
       supabaseAdmin,
       gameDb: spokeDb,
       gameName: updatedGame.name || updatedGame.schema_id,
-      actorId: v_user_id,
+      hubActorId: v_user_id,
+      spokeActorId: founderSpokeUserId,
       action: 'Completed Partner Spoke Direct Connect & Vault Seal',
       hubTable: 'sanctuary_games',
       spokeTable: 'spoke_node_status',

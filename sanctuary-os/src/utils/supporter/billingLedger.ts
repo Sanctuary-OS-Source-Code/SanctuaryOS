@@ -1,10 +1,228 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../envUtils";
-import { supabaseAuth, supabasePublicHub, supabase } from "../../supabase";
+import { supabaseAuth, supabasePublicHub, supabase, isStandaloneFork } from "../../supabase";
 import { useStore } from "../../store";
-import { fnv1aHashHex } from "../../lib/cryptoUtils";
-import { lastCloudSupporterPullByUser, NONCE_STORAGE_KEY, estimateStripeFeeCents, formatCycleMonthLabel, hasDevBuildAccessClearance, MONTHLY_SERVER_POOL_STORAGE_KEY, getCurrentMonthKey, formatCentsToUsdString, readFallbackVault, writeFallbackVault, getLocalPartnerDonationOverride, type KeepersPipelineConfig, type SpokeCostBreakdown, type TransparentCostReportLineItem, type TransparentGoalStatus, type LocalMasonSupporter, type LocalSpokeSupporter, type LocalDevBuildStatus, type LocalSupporterStatePayload } from "./typesAndHelpers";
+import {
+  lastCloudSupporterPullByUser,
+  estimateStripeFeeCents,
+  formatCycleMonthLabel,
+  hasDevBuildAccessClearance,
+  MONTHLY_SERVER_POOL_STORAGE_KEY,
+  getCurrentMonthKey,
+  formatCentsToUsdString,
+  readFallbackVault,
+  writeFallbackVault,
+  getLocalPartnerDonationOverride,
+  coarsenUnixToUtcDayStart,
+  coarsenUnixToUtcDayEnd,
+  quantizeSupporterEntitlementCents,
+  getPendingBlindDonationVouchers,
+  removePendingBlindDonationVoucher,
+  extractBlindDonationVoucherCode,
+  type KeepersPipelineConfig,
+  type SpokeCostBreakdown,
+  type TransparentCostReportLineItem,
+  type TransparentGoalStatus,
+  type LocalMasonSupporter,
+  type LocalSpokeSupporter,
+  type LocalDevBuildStatus,
+  type LocalSupporterStatePayload,
+} from "./typesAndHelpers";
 import { syncSupporterVaultWithCloud, getSupporterState } from "./vaultSync";
+
+function sleepWithCsprngJitter(minMs: number, maxMs: number): Promise<void> {
+  const span = Math.max(1, maxMs - minMs);
+  let offset = Math.floor(span / 2);
+  try {
+    if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      offset = buf[0] % span;
+    }
+  } catch {}
+  return new Promise((resolve) => setTimeout(resolve, minMs + offset));
+}
+
+export interface BlindVoucherRedeemResult {
+  redeemed: boolean;
+  reason?: string;
+  months_added: number;
+  target_id?: string | null;
+  dev_build_until?: string | null;
+  total_months_unlocked?: number;
+}
+
+export async function redeemBlindDonationVoucher(
+  voucherCode: string
+): Promise<BlindVoucherRedeemResult> {
+  const cleanCode = extractBlindDonationVoucherCode(voucherCode);
+  if (!cleanCode) {
+    return { redeemed: false, reason: "invalid_voucher_format", months_added: 0 };
+  }
+  if (
+    (typeof localStorage !== "undefined" &&
+      localStorage.getItem("sanctuary_local_only") === "true") ||
+    (typeof navigator !== "undefined" && !navigator.onLine)
+  ) {
+    return { redeemed: false, reason: "offline", months_added: 0 };
+  }
+
+  const session = useStore.getState().session;
+  const token = session?.access_token || "";
+  if (!session?.user?.id || !token) {
+    return { redeemed: false, reason: "unauthenticated", months_added: 0 };
+  }
+
+  if (!isStandaloneFork) {
+    try {
+      const gwRes = await supabaseAuth.functions.invoke("game-gateway", {
+        headers: { Authorization: `Bearer ${token}` },
+        body: {
+          action: "redeem_blind_donation_voucher",
+          payload: { voucher_code: cleanCode },
+        },
+      });
+      if (!gwRes.error && gwRes.data && !gwRes.data.error) {
+        const d = gwRes.data;
+        if (d.redeemed) {
+          removePendingBlindDonationVoucher(cleanCode);
+        }
+        return {
+          redeemed: Boolean(d.redeemed),
+          reason: d.reason ? String(d.reason) : undefined,
+          months_added: Number(d.months_added || 0),
+          target_id: d.target_id ? String(d.target_id) : null,
+          dev_build_until: d.dev_build_until ? String(d.dev_build_until) : null,
+          total_months_unlocked:
+            typeof d.total_months_unlocked === "number"
+              ? d.total_months_unlocked
+              : undefined,
+        };
+      }
+    } catch {
+      // Fall through to direct Hub RPC fallback
+    }
+  }
+
+  const client = supabaseAuth || supabase;
+  const { data, error } = await client.rpc("redeem_blind_donation_voucher", {
+    p_voucher_code: cleanCode,
+  });
+  if (error) {
+    throw new Error(error.message || "Failed to redeem blind donation voucher.");
+  }
+  const resObj = (data || {}) as Record<string, unknown>;
+  if (resObj.redeemed) {
+    removePendingBlindDonationVoucher(cleanCode);
+  }
+  return {
+    redeemed: Boolean(resObj.redeemed),
+    reason: resObj.reason ? String(resObj.reason) : undefined,
+    months_added: Number(resObj.months_added || 0),
+    target_id: resObj.target_id ? String(resObj.target_id) : null,
+    dev_build_until: resObj.dev_build_until ? String(resObj.dev_build_until) : null,
+    total_months_unlocked:
+      typeof resObj.total_months_unlocked === "number"
+        ? (resObj.total_months_unlocked as number)
+        : undefined,
+  };
+}
+
+let inFlightVoucherDrain: Promise<{
+  redeemedCount: number;
+  monthsAdded: number;
+  lastTargetId: string | null;
+}> | null = null;
+
+export async function drainPendingBlindDonationVouchers(options?: {
+  immediate?: boolean;
+  explicitVoucherCode?: string;
+}): Promise<{
+  redeemedCount: number;
+  monthsAdded: number;
+  lastTargetId: string | null;
+}> {
+  const explicit = extractBlindDonationVoucherCode(options?.explicitVoucherCode);
+  const pendingEntries = getPendingBlindDonationVouchers();
+  if (!explicit && pendingEntries.length === 0) {
+    return { redeemedCount: 0, monthsAdded: 0, lastTargetId: null };
+  }
+
+  const session = useStore.getState().session;
+  if (
+    !session?.user?.id ||
+    (typeof localStorage !== "undefined" &&
+      localStorage.getItem("sanctuary_local_only") === "true") ||
+    (typeof navigator !== "undefined" && !navigator.onLine)
+  ) {
+    return { redeemedCount: 0, monthsAdded: 0, lastTargetId: null };
+  }
+
+  if (inFlightVoucherDrain && !explicit) {
+    return inFlightVoucherDrain;
+  }
+
+  const task = (async () => {
+    const queue = new Map<string, number>();
+    if (explicit) {
+      queue.set(explicit, Date.now());
+    }
+    for (const item of pendingEntries) {
+      if (!queue.has(item.id)) {
+        queue.set(item.id, item.ts);
+      }
+    }
+
+    let redeemedCount = 0;
+    let monthsAdded = 0;
+    let lastTargetId: string | null = null;
+
+    for (const [code, createdTs] of queue.entries()) {
+      // Randomized timing jitter decouples checkout webhook arrival from authenticated Hub redemption
+      if (options?.immediate) {
+        await sleepWithCsprngJitter(45, 185);
+      } else {
+        await sleepWithCsprngJitter(320, 1450);
+      }
+
+      try {
+        const res = await redeemBlindDonationVoucher(code);
+        if (res.redeemed) {
+          redeemedCount += 1;
+          monthsAdded += Math.max(0, Number(res.months_added || 0));
+          if (res.target_id) lastTargetId = res.target_id;
+          removePendingBlindDonationVoucher(code);
+        } else if (
+          res.reason === "voucher_not_found_or_expired" &&
+          code !== explicit &&
+          Date.now() - createdTs > 72 * 60 * 60 * 1000
+        ) {
+          // Prune abandoned checkout commitments older than 72 hours that never completed payment
+          removePendingBlindDonationVoucher(code);
+        } else if (code === explicit && !res.redeemed) {
+          throw new Error(
+            "Blind voucher (bdv1_...) was not found, has not been confirmed by the payment webhook yet, or was already burned on redemption."
+          );
+        }
+      } catch (err) {
+        if (code === explicit) throw err;
+      }
+    }
+
+    return { redeemedCount, monthsAdded, lastTargetId };
+  })();
+
+  if (!explicit) {
+    inFlightVoucherDrain = task;
+  }
+  try {
+    return await task;
+  } finally {
+    if (inFlightVoucherDrain === task) {
+      inFlightVoucherDrain = null;
+    }
+  }
+}
 
 export async function syncLocalMasonSupporterBridge(params: {
   masonId: string;
@@ -54,6 +272,7 @@ export async function syncLocalMasonSupporterBridge(params: {
 export async function stackGlobalDevBuildDonation(params: {
   amountUsd?: number;
   txNonce?: string;
+  voucherCode?: string;
   targetId?: string;
   spokeName?: string;
   provider?: string;
@@ -66,34 +285,49 @@ export async function stackGlobalDevBuildDonation(params: {
   const now = Math.floor(Date.now() / 1000);
   const currentState = await getSupporterState(vaultPath, userId);
 
-  // 1. Sync authoritative webhook-verified supporter balance from Hub User Database — NEVER locally mint clearance!
+  // 1. Burn-on-redeem any explicit or locally queued `bdv1_*` blind vouchers, then read UTC-day bucketed Hub profile
   const localOnly = localStorage.getItem("sanctuary_local_only") === "true";
   if (localOnly || !navigator.onLine || !userId || userId === "local_citizen") {
     throw new Error(
-      "Online authentication is required to verify and sync Dev Build supporter access.",
+      "Online authentication is required to redeem blind vouchers and sync Dev Build supporter access.",
     );
   }
+
+  const rawExplicitInput = String(params.voucherCode || params.txNonce || "").trim();
+  const explicitVoucher = extractBlindDonationVoucherCode(rawExplicitInput);
+  if (
+    rawExplicitInput &&
+    rawExplicitInput !== "webhook_sync" &&
+    !explicitVoucher &&
+    /^(?:stripe_|cs_|pi_|ch_|py_|in_|rcpt_|https?:\/\/)/i.test(rawExplicitInput)
+  ) {
+    throw new Error(
+      "Raw payment receipt IDs are not accepted under Sanctuary Zero-PII unlinkability. Enter a Blind Supporter Voucher (bdv1_...) or click Redeem & Sync if checkout was started on this device.",
+    );
+  }
+
+  const drainRes = await drainPendingBlindDonationVouchers({
+    immediate: true,
+    explicitVoucherCode: explicitVoucher || undefined,
+  });
 
   const client = supabaseAuth || supabase;
   const { data: profileRow, error: profileErr } = await client
     .from("profiles")
-    .select("dev_build_until, donation_credit_cents, total_months_unlocked")
+    .select("dev_build_until, total_months_unlocked")
     .eq("id", userId)
     .maybeSingle();
 
   if (profileErr || !profileRow) {
     throw new Error(
-      profileErr?.message || "Failed to fetch webhook-verified supporter status from Hub.",
+      profileErr?.message || "Failed to fetch supporter status from Hub.",
     );
   }
 
-  const finalUntil = profileRow.dev_build_until
+  const rawUntilSecs = profileRow.dev_build_until
     ? Math.floor(new Date(profileRow.dev_build_until).getTime() / 1000)
     : 0;
-  const finalCredit =
-    typeof profileRow.donation_credit_cents === "number"
-      ? profileRow.donation_credit_cents
-      : 0;
+  const finalUntil = rawUntilSecs > 0 ? coarsenUnixToUtcDayEnd(rawUntilSecs) : 0;
   const finalTotalMonths =
     typeof profileRow.total_months_unlocked === "number"
       ? profileRow.total_months_unlocked
@@ -101,28 +335,29 @@ export async function stackGlobalDevBuildDonation(params: {
 
   if (!Number.isFinite(finalUntil) || finalUntil <= now) {
     throw new Error(
-      "No active webhook-confirmed Dev Build time was found on your Hub account yet. Payment processors usually confirm within a few seconds after checkout.",
+      "No active Blind Voucher or Dev Build time was found yet. Payment webhooks typically mint your blind voucher within a few seconds of checkout.",
     );
   }
 
   const prevUntil = currentState.dev_build.dev_build_until || 0;
   const prevMonths = currentState.dev_build.total_months_unlocked || 0;
   const inferredDeltaMonths = Math.max(
+    drainRes.monthsAdded,
     finalTotalMonths - prevMonths,
     finalUntil > Math.max(now, prevUntil)
       ? Math.max(1, Math.round((finalUntil - Math.max(now, prevUntil)) / (30 * 86400)))
       : 1,
   );
 
-  // 2. Cache server-verified state in local SQLite + fallback storage
+  // 2. Cache UTC-day coarsened state in local SQLite + fallback storage (zero odd-cent remainder fingerprinting)
   let updatedDevBuild: LocalDevBuildStatus = {
     user_id: userId,
     dev_build_until: finalUntil,
-    donation_credit_cents: finalCredit,
+    donation_credit_cents: 0,
     total_months_unlocked: finalTotalMonths,
     channel_enabled:
       finalUntil > now ? true : currentState.dev_build.channel_enabled,
-    updated_at: now,
+    updated_at: coarsenUnixToUtcDayStart(now),
   };
 
   if (isDesktop() && vaultPath && vaultPath !== "web") {
@@ -136,7 +371,7 @@ export async function stackGlobalDevBuildDonation(params: {
           channelEnabled:
             finalUntil > now ? true : currentState.dev_build.channel_enabled,
           overrideUntil: finalUntil,
-          overrideCreditCents: finalCredit,
+          overrideCreditCents: 0,
           overrideTotalMonths: finalTotalMonths,
         },
       );
@@ -148,16 +383,20 @@ export async function stackGlobalDevBuildDonation(params: {
   currentState.dev_build = updatedDevBuild;
   writeFallbackVault(currentState);
 
-  const cleanNonce = String(params.txNonce || "").trim();
-  if (cleanNonce && cleanNonce !== "webhook_sync") {
-    try {
-      const redeemedRaw = localStorage.getItem(NONCE_STORAGE_KEY);
-      const redeemed: string[] = redeemedRaw ? JSON.parse(redeemedRaw) : [];
-      if (!redeemed.includes(cleanNonce)) {
-        redeemed.push(cleanNonce);
-        localStorage.setItem(NONCE_STORAGE_KEY, JSON.stringify(redeemed));
-      }
-    } catch {}
+  const resolvedSpokeTarget =
+    drainRes.lastTargetId && drainRes.lastTargetId !== "keepers_core"
+      ? drainRes.lastTargetId
+      : params.targetId && params.targetId !== "keepers_core"
+        ? params.targetId
+        : null;
+  if (resolvedSpokeTarget) {
+    await recordLocalSpokeSupporterPass({
+      spokeId: resolvedSpokeTarget,
+      spokeName: params.spokeName || resolvedSpokeTarget,
+      provider: params.provider || "blind_voucher",
+      monthsAdded: Math.max(1, inferredDeltaMonths),
+      expiresAt: finalUntil,
+    }).catch(() => {});
   }
 
   if (updatedDevBuild.channel_enabled) {
@@ -166,6 +405,7 @@ export async function stackGlobalDevBuildDonation(params: {
 
   lastCloudSupporterPullByUser.delete(userId);
   void syncSupporterVaultWithCloud(currentState, vaultPath, userId, false);
+  void syncMonthlyDonationLedgersFromCloud(true);
 
   return {
     devBuild: updatedDevBuild,
@@ -177,7 +417,7 @@ export async function stackGlobalDevBuildDonation(params: {
 export function recordMonthlyServerGoalContribution(
   amountCents: number,
   targetId = "keepers_core",
-  txNonce?: string,
+  _txNonce?: string,
 ): void {
   if (!amountCents || amountCents <= 0) return;
   const monthKey = getCurrentMonthKey();
@@ -224,82 +464,10 @@ export function recordMonthlyServerGoalContribution(
     // ignore storage errors
   }
 
-  // Also sync to cloud MonthlyDonationLedger (deduplicated by txNonce) so all clients see the automated monthly total
-  const localOnly =
-    typeof localStorage !== "undefined" &&
-    localStorage.getItem("sanctuary_local_only") === "true";
-  if (!localOnly && typeof navigator !== "undefined" && navigator.onLine) {
-    (async () => {
-      try {
-        const client = supabaseAuth || supabase;
-        const ledgerTitle = `LEDGER_${monthKey}_${normTarget.toUpperCase()}`;
-        const rawNonceKey = txNonce || `client_${Date.now()}`;
-        const nonceKey = `tx_${fnv1aHashHex(rawNonceKey)}`;
-        const { data: existingLedger } = await client
-          .from("keeper_system_broadcasts")
-          .select("id, description, message")
-          .eq("category", "MonthlyDonationLedger")
-          .eq("title", ledgerTitle)
-          .limit(1)
-          .maybeSingle();
-
-        let prevCents = 0;
-        let prevFeeCents = 0;
-        let nonces: string[] = [];
-        if (existingLedger) {
-          try {
-            const p = JSON.parse(
-              existingLedger.description || existingLedger.message || "{}",
-            );
-            if (p.month_key === monthKey) {
-              prevCents = Math.max(0, Number(p.covered_cents || 0));
-              prevFeeCents = Math.max(0, Number(p.stripe_fees_cents || 0));
-              if (Array.isArray(p.tx_nonces)) nonces = p.tx_nonces;
-            }
-          } catch {
-            // ignore
-          }
-        }
-        if (!nonces.includes(nonceKey)) {
-          const nextCents = prevCents + amountCents;
-          const nextFeeCents = prevFeeCents + txFeeCents;
-          const payloadStr = JSON.stringify({
-            month_key: monthKey,
-            target_id: normTarget,
-            covered_cents: nextCents,
-            stripe_fees_cents: nextFeeCents,
-            net_received_cents: Math.max(0, nextCents - nextFeeCents),
-            updated_at: new Date().toISOString(),
-          });
-          if (existingLedger?.id) {
-            await client
-              .from("keeper_system_broadcasts")
-              .update({
-                description: payloadStr,
-                message: payloadStr,
-                target_audience: "Internal_Pipeline",
-                is_active: true,
-              })
-              .eq("id", existingLedger.id);
-          } else {
-            await client.from("keeper_system_broadcasts").insert([
-              {
-                title: ledgerTitle,
-                category: "MonthlyDonationLedger",
-                description: payloadStr,
-                message: payloadStr,
-                target_audience: "Internal_Pipeline",
-                is_active: true,
-                is_pinned: false,
-              },
-            ]);
-          }
-        }
-      } catch {
-        // non-fatal
-      }
-    })();
-  }
+  // Zero-PII Donation Unlinkability: Never write directly from an authenticated user session
+  // to public `keeper_system_broadcasts` (which would correlate user JWTs and `tx_nonces` with goal updates).
+  // Authoritative aggregate totals are recorded exclusively by `partner-donation-webhook` into `monthly_donation_ledgers`.
+  void syncMonthlyDonationLedgersFromCloud(true);
 }
 
 let inFlightLedgerSync: Promise<void> | null = null;
@@ -1026,7 +1194,7 @@ export async function recordLocalSpokeSupporterPass(params: {
     (s) => String(s?.spoke_id || "").trim().toLowerCase() === spokeId
   );
   const prev = prevIdx >= 0 ? existingList[prevIdx] : undefined;
-  const computedExpiry =
+  const rawExpiry =
     params.expiresAt && params.expiresAt > now
       ? params.expiresAt
       : Math.max(now, Number(prev?.expires_at || 0)) +
@@ -1036,10 +1204,11 @@ export async function recordLocalSpokeSupporterPass(params: {
     spoke_id: spokeId,
     spoke_name: String(params.spokeName || prev?.spoke_name || params.spokeId).trim(),
     provider: String(params.provider || prev?.provider || "partner_donation"),
-    pledge_cents: Number(params.pledgeCents ?? prev?.pledge_cents ?? 500),
-    verified_at: now,
-    expires_at: computedExpiry,
-    tx_nonce: params.txNonce || prev?.tx_nonce,
+    pledge_cents: quantizeSupporterEntitlementCents(
+      params.pledgeCents ?? prev?.pledge_cents ?? 500
+    ),
+    verified_at: coarsenUnixToUtcDayStart(now),
+    expires_at: coarsenUnixToUtcDayEnd(rawExpiry),
   };
 
   if (prevIdx >= 0) {

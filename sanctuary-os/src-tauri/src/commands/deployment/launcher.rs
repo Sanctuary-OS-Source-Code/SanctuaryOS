@@ -741,7 +741,7 @@ pub(super) fn build_dlc_mask_launch_args(
         .unwrap_or_default()
         .into_iter()
         .map(|c| c.trim().to_string())
-        .filter(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+        .filter(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.'))
         .collect();
 
     if codes.is_empty() {
@@ -892,10 +892,45 @@ pub fn launch_game(
     disabled_dlc: Option<Vec<String>>,
     auto_purge_caches: Option<bool>,
     cleanup_symlinks_on_exit: Option<bool>,
+    game_schema: Option<crate::schema::GameSchema>,
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
-    let game_schema = &state.active_schema.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let state_schema = state
+        .active_schema
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let effective_schema: Option<crate::schema::GameSchema> = match (state_schema, game_schema) {
+        (Some(mut s), Some(passed)) => {
+            let state_is_placeholder = s.game_id.trim().is_empty()
+                || (s.game_id == "default_schema" && passed.game_id != "default_schema")
+                || (s.executable_names.is_empty() && !passed.executable_names.is_empty());
+            if state_is_placeholder {
+                Some(passed)
+            } else {
+                let state_lacks_mask_tpl = s
+                    .launch_args_dlc_mask_template
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty();
+                let passed_has_mask_tpl = passed
+                    .launch_args_dlc_mask_template
+                    .as_deref()
+                    .map(str::trim)
+                    .map_or(false, |t| !t.is_empty());
+                if state_lacks_mask_tpl && passed_has_mask_tpl {
+                    s.launch_args_dlc_mask_template = passed.launch_args_dlc_mask_template;
+                }
+                Some(s)
+            }
+        }
+        (Some(s), None) => Some(s),
+        (None, Some(passed)) => Some(passed),
+        (None, None) => None,
+    };
+    let game_schema = &effective_schema;
     let saved_coords = get_saved_coordinates();
     let doc_dir = if let Some(explicit_docs) = saved_coords
         .docs_path
@@ -932,11 +967,34 @@ pub fn launch_game(
             (default_exe_path, Vec::new(), false)
         };
 
-    launch_args.extend(build_dlc_mask_launch_args(
+    let has_non_empty_disabled_dlc = disabled_dlc
+        .as_ref()
+        .map_or(false, |list| list.iter().any(|c| !c.trim().is_empty()));
+    if let Some(ref explicit_disabled) = disabled_dlc {
+        if !saved_coords.vault_path.trim().is_empty() {
+            if let Ok(serialized) = serde_json::to_string(explicit_disabled) {
+                crate::utils::set_vault_kv(&saved_coords.vault_path, "disabled_dlc", &serialized);
+            }
+        }
+    }
+    let dlc_mask_args = build_dlc_mask_launch_args(
         disabled_dlc,
         &saved_coords.vault_path,
         game_schema,
-    ));
+    );
+    if has_non_empty_disabled_dlc {
+        if !dlc_mask_args.is_empty() {
+            eprintln!(
+                "[Sanctuary OS] Applied DLC mask launch arguments: {}",
+                dlc_mask_args.join(" ")
+            );
+        } else {
+            eprintln!(
+                "[Sanctuary OS] Disabled DLC requested, but schema defines no launch_args_dlc_mask_template (Compatibility Simulation Mode only)."
+            );
+        }
+    }
+    launch_args.extend(dlc_mask_args);
 
     let capture_enabled = game_schema
         .as_ref()

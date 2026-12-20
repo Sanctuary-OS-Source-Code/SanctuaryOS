@@ -986,7 +986,7 @@ export const DynamicBlueprintPreviewBanner = React.memo(function DynamicBlueprin
   );
 });
 
-export function DynamicTemplatePreviewBanner({
+export const DynamicTemplatePreviewBanner = React.memo(function DynamicTemplatePreviewBanner({
   data,
   heightClass = 'h-32',
   children,
@@ -1073,9 +1073,9 @@ export function DynamicTemplatePreviewBanner({
       {children}
     </div>
   );
-}
+});
 
-export function DynamicCreationKitPreviewBanner({
+export const DynamicCreationKitPreviewBanner = React.memo(function DynamicCreationKitPreviewBanner({
   data,
   heightClass = 'h-32',
   children,
@@ -1154,9 +1154,9 @@ export function DynamicCreationKitPreviewBanner({
       {children}
     </div>
   );
-}
+});
 
-export function DynamicArtifactPreviewBanner({
+export const DynamicArtifactPreviewBanner = React.memo(function DynamicArtifactPreviewBanner({
   data,
   icon,
   compact = false,
@@ -1172,11 +1172,12 @@ export function DynamicArtifactPreviewBanner({
   children?: React.ReactNode;
 }) {
   const { t } = useLexicon();
+  const activeGameSchema = useStore((s) => s.activeGameSchema);
 
   const rawName = String(
     data?.displayName || data?.name || data?.suggested_name || data?.artifact_name || 'Artifact'
   );
-  const extRegex = getExtensionRegex(useStore.getState().activeGameSchema);
+  const extRegex = getExtensionRegex(activeGameSchema);
   const cleanBaseName = rawName
     .replace(extRegex, '')
     .replace(/_/g, ' ')
@@ -1192,7 +1193,7 @@ export function DynamicArtifactPreviewBanner({
   );
   const isScript =
     !isSuite &&
-    (isScriptExtension(rawName, useStore.getState().activeGameSchema) ||
+    (isScriptExtension(rawName, activeGameSchema) ||
       rawName.toLowerCase().includes('script') ||
       catStr.toLowerCase().includes('script'));
 
@@ -1204,11 +1205,14 @@ export function DynamicArtifactPreviewBanner({
         ? t('icon_terminal', 'terminal')
         : t('icon_deployed_code', 'deployed_code'));
 
-  const typeCode = isSuite
-    ? t('badge_suite', 'SUITE')
-    : isScript
-      ? t('scr_short', 'SCR')
-      : t('pkg_short', 'PKG');
+  const customTypeCode = String(data?.custom_type_code || '').trim();
+  const typeCode = customTypeCode
+    ? customTypeCode
+    : isSuite
+      ? t('badge_suite', 'SUITE')
+      : isScript
+        ? t('scr_short', 'SCR')
+        : t('pkg_short', 'PKG');
 
   const rawVer = String(data?.latest_version || data?.version || data?.local_version || '').trim();
   const isLocalVer = /^(v?\.?local|vv\.?local|local node|unknown|v\.?unknown)$/i.test(rawVer);
@@ -1219,15 +1223,18 @@ export function DynamicArtifactPreviewBanner({
     return /^\d/.test(stripped) ? `v${stripped.slice(0, 7)}` : stripped.slice(0, 8);
   };
 
-  const cleanVer = rawVer
-    ? formatVerBadge(rawVer)
-    : isCollection
-      ? `${moduleCount} ${moduleCount === 1 ? t('term_mod', '{Mod}').toUpperCase() : t('term_mods', '{Mods}').toUpperCase()}`
-      : isSuite && moduleCount > 1
-        ? `${moduleCount} ${t('pkg_short', 'MOD')}`
-        : isScript
-          ? t('scr_short_label', 'Script').toUpperCase()
-          : (useStore.getState().activeGameSchema?.extensions?.supported?.[0] || t('module', 'Module')).toUpperCase();
+  const customSubCode = String(data?.custom_sub_code || '').trim();
+  const cleanVer = customSubCode
+    ? customSubCode
+    : rawVer
+      ? formatVerBadge(rawVer)
+      : isCollection
+        ? `${moduleCount} ${moduleCount === 1 ? t('term_mod', '{Mod}').toUpperCase() : t('term_mods', '{Mods}').toUpperCase()}`
+        : isSuite && moduleCount > 1
+          ? `${moduleCount} ${t('pkg_short', 'MOD')}`
+          : isScript
+            ? t('scr_short_label', 'Script').toUpperCase()
+            : (activeGameSchema?.extensions?.supported?.[0] || t('module', 'Module')).toUpperCase();
 
   // Category / Role pill
   const categoryLabel = (() => {
@@ -1400,7 +1407,7 @@ export function DynamicArtifactPreviewBanner({
           >
             {resolvedIcon}
           </span>
-          <span className="text-[8.5px] font-black uppercase tracking-wider text-[var(--text)] leading-none mt-0.5">
+          <span className="text-[8.5px] font-black uppercase tracking-wider text-[var(--text)] leading-none mt-0.5 truncate max-w-full">
             {typeCode}
           </span>
           {!compact && (
@@ -1465,7 +1472,7 @@ export function DynamicArtifactPreviewBanner({
       {children}
     </div>
   );
-}
+});
 
 export const ThemeCard = React.memo(function ThemeCard({ id, data, theme, isDev = false, isFav = false, isCloud = false, isFlagged = false, flagReason = '', isSelected, activeThemeId, setActiveThemeId, onClick, CORE_THEMES, handleOpenThemeEditor, toggleFavoriteTheme, handleExportTheme, setNewThemeName, setEditingThemeId, editingThemeId, newThemeName, renameTheme, confirmDelete, setConfirmDelete, deleteTheme, onDelete }: any) {
   const { t } = useLexicon();

@@ -13,7 +13,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
   * **Tier-0 Blueprint Support & Unrestricted OS Bug Reports:** Submit Community Mod Support when the **active Blueprint** contains only verified Tier-0 mods (never deleting Vault files), or file **OS Bug Reports** (`keeper_tickets`) directly to Keepers with zero mod telemetry.
 * **Tier 2 — Verified Mason (`userRole = 'mason'` / `isVerifiedMason = true` • Verified Creator Tier):**
   * Protected by the **Zero-Knowledge Seal (`12-Hour Device Seal`, FIDO2 Passkeys, Touch ID & Companion Handshake)**.
-  * **Verified Fast-Lane & Nexus Publishing:** Direct Nexus publishing for Tier-0 **Mods**, **Lexicons**, **Chameleons** (`<= 250 KB` WebP or external HTTPS URL), and **Workbench Templates**, bypassing crowd Scout vote thresholds.
+  * **Verified Fast-Lane, 3-Tab Creator Hubs & Direct CDN Consent:** Direct Nexus publishing for Tier-0 **Mods**, **Creation Kits**, **Lexicons**, **Chameleons** (`<= 250 KB` WebP or external HTTPS URL), and **Config Templates**, **Verified-`{Mason}`-Only Automated Direct CDN Downloads** (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover), and `{Mason} Workshop`'s **3-Tab `{Mods}` Hub** (`Overview` | `{Mods}` | `Registry` Pending-Only lanes + Metadata-Only Static Edge sync) and **3-Tab `Reports` Hub** (`Overview` | `Bug Reports` | `Issues` with 1-click Groundhog `{Blueprint}` repro cloning).
   * **Public Mason Profile & Suite Showcases:** Manage verified creator banners, featured downloads, **The Highlander Rule** Exclusive Slots, dependency trees, and multi-range game compatibility rules.
   * **Creator Comm-Link Dispatches & 0%-Cut Supporter Bridge:** Publish release dispatches/polls, file creator bug dossiers, contest DMCA claims (`§ 512(g)(3)`) or FCL compliance flags in-app, link Patreon/Ko-fi memberships with **0% OS cut** + Zero-PII E2EE Multi-Rig perk sync, and publish FCL Tiers 1–4 or self-hosted Tier 0 creations via **Edge Pulse** static manifests.
 * **Tier 3 — Architect (`userRole = 'architect'` • Tier-0 Registry & Conflict Moderator):**
@@ -51,9 +51,9 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 * **Deck Overdrive:** Unifies Gamescope XWayland surface binding (`GDK_BACKEND=x11`), decodes `SteamDeckStatePacket_t` `hidraw` + `evdev` inputs into a **60 FPS Chameleon Virtual Pointer**, 2D Spatial Focus, `L1`/`R1` tab cycling, Trackpad scroll, and Steam OSK auto-summon while auto-resolving Valve Proton `compatdata/<AppID>/pfx/` prefixes across internal storage and SD cards.
 * **Gatekeeper Clearance:** Native Apple Touch ID WebAuthn Passkeys, macOS Full Disk Access TCC diagnostics, System Settings deep-linking, and `com.apple.quarantine` stripping on verified Vault projections.
 * **Liquid Glass Optics:** 1:1 physical-pixel WebGL2 refraction (`layer2` floating menus & hovertips), `SHA-256` content-addressed `<= 250 KB` WebP Chameleon wallpapers (`{Vault}/Data/Themes/` offline cache + external HTTPS URLs), 6 live Theme Forge sliders, Per-Space Aesthetics Matrix, and responsive mobile filter drawers.
-* **Universal Master Schema:** 100% game-agnostic declarative engine (`sanctuary_schemas`) with **27 Engine Presets**, multi-folder asset trees, `archive_containers`, secondary `install_routes`, structured `load_order` templates, and declarative `conflict_analyzers` paired with DB-driven Spoke `public.taxonomy` categories.
-* **Code-Switch:** Auto-extracts `7,400+` Standard English keys into `en-default.json`, stores non-default packs as lightweight Sparse Delta Overrides with 21 Dynamic `{Glossary}` Tokens, and translates packs across 28+ languages in 1 click.
-* **Cut the Cord:** Seals Scoped Spoke Gateway Tokens (`spk_gw_*`, verified via per-token HMAC-SHA256 hashes inside `sanctuary_internal.spoke_gateway_tokens`) using Split-Custody Double-Envelope encryption (`HKDF-SHA256` + `AES-256-GCM` bound AAD + Supabase Vault) inside `sanctuary_internal.spoke_credentials`, guards irreversible Hub/Spoke severance behind `"CUT THE CORD"` phrase verification (revoking tokens & purging Vault credentials atomically), and binds returning Spin-Off Spoke Citizens via `SRK1.<hub_uuid>.<relink_secret>` commitments alongside zero-conflict Standalone Forking (`sanctuary.fork.json` + `npm run fork:configure`).
+* **Universal Master Schema:** 100% game-agnostic declarative engine (`sanctuary_schemas`) with **27 Engine Presets**, multi-folder asset trees, `archive_containers`, secondary `install_routes`, universal schema-driven `DLC Manager` masking (`GameSchema.launch_args_dlc_mask_template` + two-panel card UI + `Required DLC` `{Vault}` filtering), structured `load_order` templates, and Spoke Creation Rules paired with DB-driven Spoke `public.taxonomy` categories.
+* **Code-Switch:** Auto-extracts `10,400+` Standard English keys into `en-default.json`, stores non-default packs as lightweight Sparse Delta Overrides with 21 Dynamic `{Glossary}` Tokens, and translates packs across 28+ languages in 1 click.
+* **Cut the Cord:** Seals Scoped Spoke Gateway Tokens (`spk_gw_*`, verified via per-token HMAC-SHA256 hashes inside `sanctuary_internal.spoke_gateway_tokens` across `schema.sql v16`) using Split-Custody Double-Envelope encryption (`HKDF-SHA256` + `AES-256-GCM` bound AAD + Supabase Vault) inside `sanctuary_internal.spoke_credentials` (`schema_os.sql v9`), isolates federated users via **Pairwise Per-Spoke Blinded UUIDs (`UUIDv8`)** (`SPOKE_VAULT_MASTER_KEY`) and per-Spoke `Citizen_<8hex>` pseudonymous handles (with column-level grant lockdown on Spoke `profiles`, `mason_post_likes`, & `dispatch_poll_votes` + `get_mason_follower_count` and cross-domain `writeDualAuditLog` mirror `actor_id` nullification), guards irreversible Hub/Spoke severance behind `"CUT THE CORD"` phrase verification (revoking tokens & purging Vault credentials atomically while Spoke-local statutory & Zero-PII watchdogs remain active), and binds returning Spin-Off Spoke Citizens via `SRK1.<spoke_profile_uuid>.<relink_secret>` commitments (plus Verified Mason Ed25519 / Static Edge Manifest self-service recovery) alongside zero-conflict Standalone Forking (`sanctuary.fork.json` + `npm run fork:configure`).
 * **Mirror Uplink:** Bilateral codebase-to-Keepers-Core asset, directive, schema, and legal sync between repository Markdown/JSON files and Keepers Core—enabling zero-rebuild OS updates while guaranteeing full offline resilience.
 * **Zero-Copy Exodus:** Zero-reinstall out-of-tree migration from external mod managers (MO2, Vortex, staging folders) via **ByteHound** screening, OS hardlink absorption, and automatic Blueprint reconstruction.
 
@@ -61,13 +61,13 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 
 ## 3. Vault Airgap & Mason Pipeline Protocols (10 Protocols)
 
-* **Symlink Airgap:** Projects active modules from `Vault/Mods/` via zero-copy OS symlinks and secondary `install_routes`, rescues untracked files dropped into live `Mods/` directories before deployment, and deduplicates stray root config copies back into their owning mod subfolders.
+* **Symlink Airgap:** Projects active modules from the **5-Tab `{Vault}`** (`Overview` | `{Vault}` | `In {Blueprint}` | `Not Equipped` | `Archives` evaluated across active + backed-up Engine versions, with two-axis `[ {Nexus} | Edge | Local ]` + status badges, strict Tier-0 `{Nexus}` sync privacy, and local Break-Up / Restore Grouping) via zero-copy OS symlinks and secondary `install_routes`, rescues untracked files dropped into live `Mods/` directories before deployment, and deduplicates stray root config copies back into their owning mod subfolders.
 * **Patch Fire Drill:** Evaluates Saved Blueprints against any game version with 1-to-1 deduplicated `{Mod}` parity, multi-pass Atomic Logic & dependency checks, family/twin coupling, local `Auto-Swap Ready` matching, 1-click Get Dependency links, and 1-click **Clone Ready**.
 * **Echo Archive:** Archives every installed module binary from Version #1 using zero-extra-byte OS hardlinks inside `Backups/Mods/`, supporting `Keep Multiple` vs. `Keep One`, automatic game-version Auto-Swap, and whole-family Suite Revision Matrix rollbacks.
 * **Beam to Rig:** Concurrent GZIP + AES-256-GCM Zero-PII Personal Rig transfers (`10 MB` `citizen_staging_queue`), paired with `Public`/`Unlisted`/`Private` Blueprint Sync, settled SHA-256 self-healing, **Pocket Radar** mobile monitoring, and **Jump Gate** command navigation.
 * **Edge Pulse:** Polls creator `.sanctuary.manifest.json`, `.sanctuary.override.json`, and multi-mod `catalog.json` endpoints concurrently in Rust with `ETag` / `If-Modified-Since` `304` caching, `previous_hashes` lineage rollover, 6-provider **Edge Direct Push**, and HTTPS SSRF protection.
-* **Browser Autoloader:** Automates multi-part mod updates through an embedded side browser (`1 of N` Guided Batch Updater) alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (`sanctuary://`, `nxm://`, `ror2mm://`, `curseforge://`), and an optional hardware-sealed local DPAPI **BYO-API-Key Broker**.
-* **Live-Wire Workbench:** 2-column 60 FPS Visual Config Editor (`.sanctuary.template.json` + lossless INI/TOML/YAML/XML/JSONC round-trips) with bidirectional `[In-Game Engine Edit]` Live-Wire Diff timelines and Unified 3-Tile Artifact Studio workflows (`Stable`/`Beta`/`Alpha` channels + Ed25519 signing).
+* **Browser Autoloader:** Enforces **Verified-`{Mason}`-Only Automated Direct CDN Downloads** (`canUseAutomatedDirectDownload` + SHA-256 + `mirrors[]` failover) while routing unverified/unlinked `{Nexus}` entries strictly to creator landing pages through the **Two-Stage Download Intercept Queue** (`Auto-Download Review` -> `Batched Guided Browser Stepper` inside the embedded Side Browser -> `Final Keep/Disregard Summary`), alongside tri-OS Deep Links (`sanctuary://`, `nxm://`, `ror2mm://`, `curseforge://`) and an optional hardware-sealed local DPAPI **BYO-API-Key Broker**.
+* **Live-Wire Workbench:** 2-column 60 FPS Visual Config Editor (`.sanctuary.template.json` + lossless INI/TOML/YAML/XML/JSONC round-trips) with bidirectional `[In-Game Engine Edit]` Live-Wire Diff timelines, paired with `{Mason} Workshop`'s **3-Tab `{Mods}` Hub** (`Overview` | `{Mods}` | `Registry` Pending-Only `Sandbox`, `{Nexus}`, and `Static Edge` lanes + Metadata-Only Static Edge sync) and **3-Tab `Reports` Hub** (`Overview` | `Bug Reports` | `Issues` with 1-click Groundhog `{Blueprint}` repro cloning).
 * **The Quartermaster:** Guided `.fomod` (`ModuleConfig.xml` UTF-8/UTF-16LE, `<gameDependency>`/`<fommDependency>`) & BAIN subpackage wizard supporting nested roots and non-destructive reconfiguration without re-downloading.
 * **The Rosetta Protocol:** Cross-platform modlist translator compiling Modrinth `.mrpack`, CurseForge `manifest.json`, Nexus `collection.json`, and `.wabbajack` archives into deterministic `.sanctuary-blueprint.lock.json` 1-click parallel hydration plans with BSDiff/xdelta binary patching.
 * **Cloud-Sync Folder Sentinel:** Monitors `Vault`, Staging, and target save/mod roots for active OneDrive, Dropbox, iCloud Drive, or Google Drive reparse locks and warns before symlink/hardlink projection can corrupt data.
@@ -77,11 +77,11 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 ## 4. Load Order, Atomic Logic & Sandbox Protocols (9 Protocols)
 
 * **Priority Compiler:** Compiles deployment priority across `folder_priority`, `manifest_list`, `numeric_prefix`, and `timestamp` strategies with topological sorting, strategy-aware tiers, scoped scans, and 1-click DFS cycle resolution.
-* **Deterministic Conflict Radar:** Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (`Exclusive Slots`, `.sanctuary.manifest.json`, and verified Spoke `logical_conflicts`), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across `S5–S1` lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution.
+* **Deterministic Conflict Radar:** Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (`Exclusive Slots`, `.sanctuary.manifest.json`, and verified Spoke `logical_conflicts`), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across `S5–S1` lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution (deliberately trading noisy sub-file binary-chunk guessing for zero false positives, while surfacing internal record clashes via creator manifests, Spoke rules, and Groundhog Sandbox testing).
 * **The Highlander Rule:** Enforces mutually exclusive slots (`highlander_group_id` & `atomic_logic.highlander_group`) with explicit **Swap / Keep Both / Cancel** prompts—never silently evicting equipped `{Mods}`—and routes intentional co-equips to Conflict Radar at Severity 3.
 * **Nuclear Family Cohesion:** Automatically couples multi-module sibling files across the same suite folder so enabling, disabling, hot-swapping, or cloning never splits critical frameworks from their runtime companions.
 * **Deep Yeet:** Performs complete lifecycle teardown across active symlinks, secondary `install_routes`, isolated `Vault/Mods/` archives, override rules, and active Blueprints without stranding orphaned files.
-* **Groundhog Sandbox:** Pairs `SanctuarySaveVault` externalized **Save Doctor** Golden Baselines with **Homestead Save Airgap** isolation, Stage 4 magic-byte corruption auditing, 1v1 conflict pairing, passive 4-stage launch timing, **Crash Autopsy** log matching, and automatic post-test save rewind.
+* **Groundhog Sandbox:** Pairs `SanctuarySaveVault` externalized **Save Doctor** Golden Baselines with **Homestead Save Airgap** isolation, ephemeral per-process in-memory Ed25519 `{Lab}` attestation keys (no persistent `lab_attestation_ed25519_v2.json` machine key on disk) and redacted `save_checkpoint_verified` tokens, Stage 4 magic-byte corruption auditing, 1v1 conflict pairing, passive 4-stage launch timing, **Crash Autopsy** log matching, and automatic post-test save rewind.
 * **Time Capsule:** Multi-threaded `rayon` delta-math and zero-copy OS hardlink pointer indexing across Engine Core (pink — instant version pointer swaps without redownloading patches, keeping shared files writable for launchers and automatically excluding deployed mods) and World State (purple — strictly additive save slot restoration and delta-aware cap pruning).
 * **Creator Airlock:** Save-airgapped external modding tool runner inside **Homestead Lab** launching authoring suites (via host or Steam Proton) without risking live player saves (distinct from the in-app **Open Mason Workshop**).
 * **Save Doctor:** Records per-save mod DNA manifests (`.sanctuary-save-manifest.json`) and performs sub-second pre-launch checks paired with SQLite `<10ms` **Crash Autopsy** exception correlation.
@@ -92,11 +92,11 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 
 * **Zero-Knowledge Seal:** Hardware-bound FIDO2 Passkey & TOTP Vault (`12-Hour Device Seal`, Apple Touch ID, Windows Hello, and Live Companion Passkey Handshake via W3C Web Push) paired with `600,000`-iteration PBKDF2-SHA256 password/email blinding and per-tier RBAC without storing biometric PII on remote servers.
 * **Echo Suppressor:** Suppresses repetitive startup banners, already-read announcement popups, and redundant system alerts across multi-rig desktop and PWA sessions via Zero-PII AES-256-GCM state sync (`notification_state_sync`) with per-Spoke muting (`Pocket Radar` sync defaults strict opt-in OFF).
-* **Ghost Scrubber:** Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (never mutating live open game logs) before diagnostics leave your rig.
+* **Ghost Scrubber:** Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, `<memdump>` RAM blobs, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (with UTC hour-bucketed `YYYY-MM-DDTHH:00Z` & coarse viewport-class ticket diagnostics), paired with 15-minute `auth.sessions` IP/UA scrubbers and 90-day closed `keeper_tickets` / `keeper_email_dispatches` retention watchdogs (`internal_execute_zero_pii_retention_sweep` & `execute_spoke_statutory_and_retention_watchdog`).
 * **Bytecode Hound Dual-Tier Heuristics:** Merges Keepers Core (`keeper_heuristic_signatures`) and community Spoke (`heuristic_signatures`) regexes with Zlib/Zstd decompression and terminal extension anti-masquerading to inspect archives, scripts, `.pyc` bytecode, and native plugins.
 * **Zero-Choice Lockdown (`Tier 8 Malware ONLY`):** Enforces instant OS workspace lock and isolated Move-mode Quarantine strictly whenever **Compliance Tier 8 (Confirmed Malware)** triggers **Bytecode Hound v4** or SHA-256 blacklists (`compliance_tier = 8`), requiring explicit Citizen confirmation for zero-fill Secure Shred (`Tiers 1–7` never inspect, quarantine, or delete local Citizen files).
-* **Tiered Surface Isolation & Active Blueprint Support Lock (`Compliance Tiers 0–8`):** Restricts **The Nexus**, **Comm-Link**, **Architect Console**, and **Community Mod Support** to **Tier 0 Clean**, while isolating **Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo)**, **Tier 5 (DMCA Soft-Hide)**, **Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub)**, and **Tier 7 (Federal REPORT Act Lockdown)** (`NOT IN (1, 2, 3, 4, 5, 6, 7)` / `Pending` flags via `has_pending_flag`) from public discovery (`trg_purge_flagged_hash_from_blueprints` auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive **Active Blueprint Support Lock** (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).
-* **DEFCON 1 Shield & Bidirectional Nuclear Override:** Evaluates active Spoke alerts, `audit_logs` DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (`Auto Backup`, `Alert`, or `Lone Wolf`)—smartly skipping redundant backups if the active build was already indexed when it dropped and guiding post-update pointer indexing—alongside the hidden 5-click System Preferences **Nuclear Override** that toggles offline airgap mode bidirectionally.
+* **Tiered Surface Isolation & Active Blueprint Support Lock (`Compliance Tiers 0–8`):** Restricts **The Nexus**, **Comm-Link**, **Architect Console**, and **Community Mod Support** to **Tier 0 Clean** (with volatile-RAM-only client compliance hash-tier caching and anti-griefing FCL Tier 1–4 Citizen flag routing via `content_flags`), while isolating **Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo)**, **Tier 5 (DMCA Soft-Hide)**, **Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub)**, and **Tier 7 (Federal REPORT Act Lockdown)** (`NOT IN (1, 2, 3, 4, 5, 6, 7)` / `Pending` flags via `has_pending_flag`) from public discovery (`trg_purge_flagged_hash_from_blueprints` auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive **Active Blueprint Support Lock** (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).
+* **DEFCON 1 Shield & Bidirectional Nuclear Override:** Evaluates active Spoke alerts, `audit_logs` DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (`Auto Backup`, `Alert`, or `Lone Wolf`)—smartly skipping redundant backups if the active build was already indexed when it dropped—alongside the hidden 5-click System Preferences **Nuclear Override** (with direct `SELECT` revoked on `hardware_bans` across Hub & Spokes, checked solely via `check_hardware_ban` RPC using per-Spoke `sanctuary-spoke-hwid-v2:<spokeId>:<hwidHash>` domain salting, and burn-on-redeem quantized `$5` `bdv1_*` Blind Donation Vouchers).
 * **Statutory Tier 5 DMCA, Tier 6 TAKE IT DOWN Hour-36 Auto-Purge & Tier 7 Federal REPORT Act Vault (`17 U.S.C. § 512`, `47 U.S.C. § 223a` & `18 U.S.C. § 2258A`):** Sworn DMCA (`Tier 5`) and Federal TAKE IT DOWN (`Tier 6` + Spoke-wide duplicate SHA-256 sweep & Hour-36 Keepers Core auto-purge watchdog) filings immediately auto-soft-hide target suites (`mod_relationships`) under a `48h` Spoke SLA (`public.dmca_compliance_notices` with sealed contact PII), while Tier 7 REPORT Act (`18 U.S.C. § 2258A`) escalations enforce strict zero tip-off and 1-year encrypted NCMEC preservation in Keepers Core (`public.report_act_preservations`). Zero local files are ever deleted by a Tier 5 or Tier 6 hold.
 
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
@@ -429,7 +429,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "badge": "NUCLEAR OVERRIDE",
           "title": "Nuclear Override",
           "footerMeta": "hardware_bans • Zero-PII Threat Manifest",
-          "desc": "Sanctuary OS never tracks Hardware IDs on normal users. Quarantined payloads offer an opt-in Zero-PII Threat Manifest report (SHA-256 + matched rule IDs only), while invoking the 5-click Nuclear Override in Settings toggles offline airgap mode bidirectionally (writing or clearing local airgap state cleanly offline without permanent cloud lockouts unless explicitly reported).",
+          "desc": "Sanctuary OS never tracks Hardware IDs on normal users, revokes direct SELECT on public.hardware_bans across Hub and Spokes (checking solely via boolean check_hardware_ban RPC with per-Spoke sanctuary-spoke-hwid-v2:<spokeId>:<hwidHash> salting), offers opt-in Zero-PII Threat Manifests, and lets the 5-click Nuclear Override toggle offline airgap mode bidirectionally.",
           "subCards": []
         }
       ]
@@ -493,7 +493,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d1_r6",
               "icon": "schema",
               "title": "Universal Master Schema",
-              "desc": "100% game-agnostic declarative engine (sanctuary_schemas) with 27 Engine Presets, multi-folder asset trees, archive_containers, secondary install_routes, structured load_order templates, and declarative conflict_analyzers paired with DB-driven Spoke public.taxonomy categories.",
+              "desc": "100% game-agnostic declarative engine (sanctuary_schemas) with 27 Engine Presets, multi-folder asset trees, archive_containers, secondary install_routes, universal schema-driven DLC Manager masking (GameSchema.launch_args_dlc_mask_template + two-panel card UI + Required DLC Vault filtering), structured load_order templates, and Spoke Creation Rules paired with DB-driven Spoke public.taxonomy categories.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -501,7 +501,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d1_r7",
               "icon": "translate",
               "title": "Code-Switch",
-              "desc": "Auto-extracts 7,400+ Standard English keys into en-default.json, stores non-default packs as lightweight Sparse Delta Overrides with 21 Dynamic Glossary Tokens, and translates packs across 28+ languages in 1 click.",
+              "desc": "Auto-extracts 10,400+ Standard English keys into en-default.json, stores non-default packs as lightweight Sparse Delta Overrides with 21 Dynamic Glossary Tokens, and translates packs across 28+ languages in 1 click.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -509,7 +509,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d1_r8",
               "icon": "link_off",
               "title": "Cut the Cord",
-              "desc": "Seals Scoped Spoke Gateway Tokens (spk_gw_*, verified via per-token HMAC-SHA256 hashes inside sanctuary_internal.spoke_gateway_tokens) using Split-Custody Double-Envelope encryption (HKDF-SHA256 + AES-256-GCM bound AAD + Supabase Vault) inside sanctuary_internal.spoke_credentials, guards irreversible Hub/Spoke severance behind \"CUT THE CORD\" phrase verification (revoking tokens & purging Vault credentials atomically), and binds returning Spin-Off Spoke Citizens via SRK1.<hub_uuid>.<relink_secret> commitments alongside zero-conflict Standalone Forking (sanctuary.fork.json + npm run fork:configure).",
+              "desc": "Seals Scoped Spoke Gateway Tokens (spk_gw_*, verified via per-token HMAC-SHA256 hashes inside sanctuary_internal.spoke_gateway_tokens across schema.sql v16) using Split-Custody Double-Envelope encryption (HKDF-SHA256 + AES-256-GCM bound AAD + Supabase Vault) inside sanctuary_internal.spoke_credentials (schema_os.sql v9), isolates federated users via Pairwise Per-Spoke Blinded UUIDs (UUIDv8) (SPOKE_VAULT_MASTER_KEY) and per-Spoke Citizen_<8hex> pseudonymous handles (with column-level grant lockdown on Spoke profiles, mason_post_likes, & dispatch_poll_votes + get_mason_follower_count and cross-domain writeDualAuditLog mirror actor_id nullification), guards irreversible Hub/Spoke severance behind \"CUT THE CORD\" phrase verification (revoking tokens & purging Vault credentials atomically while Spoke-local statutory & Zero-PII watchdogs remain active), and binds returning Spin-Off Spoke Citizens via SRK1.<spoke_profile_uuid>.<relink_secret> commitments (plus Verified Mason Ed25519 / Static Edge Manifest self-service recovery) alongside zero-conflict Standalone Forking (sanctuary.fork.json + npm run fork:configure).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -544,7 +544,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d2_r1",
               "icon": "inventory_2",
               "title": "Symlink Airgap",
-              "desc": "Projects active modules from Vault/Mods/ via zero-copy OS symlinks and secondary install_routes, rescues untracked files dropped into live Mods/ directories before deployment, and deduplicates stray root config copies back into their owning mod subfolders.",
+              "desc": "Projects active modules from the 5-Tab Vault (Overview | Vault | In Blueprint | Not Equipped | Archives evaluated across active + backed-up Engine versions, with two-axis [ The Nexus | Edge | Local ] + status badges, strict Tier-0 The Nexus sync privacy, and local Break-Up / Restore Grouping) via zero-copy OS symlinks and secondary install_routes, rescues untracked files dropped into live Mods/ directories before deployment, and deduplicates stray root config copies back into their owning mod subfolders.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -584,7 +584,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d2_r6",
               "icon": "cloud_download",
               "title": "Browser Autoloader",
-              "desc": "Automates multi-part mod updates through an embedded side browser (1 of N Guided Batch Updater) alongside direct SHA-256 HTTPS streaming, tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://), and an optional hardware-sealed local DPAPI BYO-API-Key Broker.",
+              "desc": "Enforces Verified-Mason-Only Automated Direct CDN Downloads (canUseAutomatedDirectDownload + SHA-256 + mirrors[] failover) while routing unverified/unlinked The Nexus entries strictly to creator landing pages through the Two-Stage Download Intercept Queue (Auto-Download Review -> Batched Guided Browser Stepper inside the embedded Side Browser -> Final Keep/Disregard Summary), alongside tri-OS Deep Links (sanctuary://, nxm://, ror2mm://, curseforge://) and an optional hardware-sealed local DPAPI BYO-API-Key Broker.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -592,7 +592,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d2_r7",
               "icon": "tune",
               "title": "Live-Wire Workbench",
-              "desc": "2-column 60 FPS Visual Config Editor (.sanctuary.template.json + lossless INI/TOML/YAML/XML/JSONC round-trips) with bidirectional [In-Game Engine Edit] Live-Wire Diff timelines and Unified 3-Tile Artifact Studio workflows (Stable/Beta/Alpha channels + Ed25519 signing).",
+              "desc": "2-column 60 FPS Visual Config Editor (.sanctuary.template.json + lossless INI/TOML/YAML/XML/JSONC round-trips) with bidirectional [In-Game Engine Edit] Live-Wire Diff timelines, paired with Mason Workshop's 3-Tab Artifacts Hub (Overview | Artifacts | Registry Pending-Only Sandbox, The Nexus, and Static Edge lanes + Metadata-Only Static Edge sync) and 3-Tab Reports Hub (Overview | Bug Reports | Issues with 1-click Groundhog Blueprint repro cloning).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -643,7 +643,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d3_r2",
               "icon": "radar",
               "title": "Deterministic Conflict Radar",
-              "desc": "Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (Exclusive Slots, .sanctuary.manifest.json, and verified Spoke logical_conflicts), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across S5–S1 lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution.",
+              "desc": "Eliminates heuristic binary/XML guesswork, evaluating strictly Authoritative Rules (Exclusive Slots, .sanctuary.manifest.json, and verified Spoke logical_conflicts), Exact Physical/VFS File Path Overwrites, and True SHA-256 / Multi-Version Duplicates across S5–S1 lanes with frame-0 stale-while-revalidate persistence and Card-Select + Confirm resolution (deliberately trading noisy sub-file binary-chunk guessing for zero false positives, while surfacing internal record clashes via creator manifests, Spoke rules, and Groundhog Sandbox testing).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -675,7 +675,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d3_r6",
               "icon": "science",
               "title": "Groundhog Sandbox",
-              "desc": "Pairs SanctuarySaveVault externalized Save Doctor Golden Baselines with Homestead Save Airgap isolation, Stage 4 magic-byte corruption auditing, 1v1 conflict pairing, passive 4-stage launch timing, Crash Autopsy log matching, and automatic post-test save rewind.",
+              "desc": "Pairs SanctuarySaveVault externalized Save Doctor Golden Baselines with Homestead Save Airgap isolation, ephemeral per-process in-memory Ed25519 Homestead attestation keys (no persistent lab_attestation_ed25519_v2.json machine key on disk) and redacted save_checkpoint_verified tokens, Stage 4 magic-byte corruption auditing, 1v1 conflict pairing, passive 4-stage launch timing, Crash Autopsy log matching, and automatic post-test save rewind.",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -734,7 +734,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d4_r3",
               "icon": "cleaning_services",
               "title": "Ghost Scrubber",
-              "desc": "Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (never mutating live open game logs) before diagnostics leave your rig.",
+              "desc": "Multi-OS Zero-PII sanitizer stripping usernames, filesystem home paths, <memdump> RAM blobs, hardware IDs, IP addresses, and machine tokens strictly in-memory on read (with UTC hour-bucketed YYYY-MM-DDTHH:00Z & coarse viewport-class ticket diagnostics), paired with 15-minute auth.sessions IP/UA scrubbers and 90-day closed keeper_tickets / keeper_email_dispatches retention watchdogs (internal_execute_zero_pii_retention_sweep & execute_spoke_statutory_and_retention_watchdog).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -758,7 +758,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d4_r6",
               "icon": "warning",
               "title": "Tiered Surface Isolation & Active Blueprint Support Lock (Compliance Tiers 0–8)",
-              "desc": "Restricts The Nexus, Comm-Link, Architect Console, and Community Mod Support to Tier 0 Clean, while isolating Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo), Tier 5 (DMCA Soft-Hide), Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub), and Tier 7 (Federal REPORT Act Lockdown) (NOT IN (1, 2, 3, 4, 5, 6, 7) / Pending flags via has_pending_flag) from public discovery (trg_purge_flagged_hash_from_blueprints auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive Active Blueprint Support Lock (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).",
+              "desc": "Restricts The Nexus, Comm-Link, Architect Console, and Community Mod Support to Tier 0 Clean (with volatile-RAM-only client compliance hash-tier caching and anti-griefing FCL Tier 1–4 Citizen flag routing via content_flags), while isolating Tiers 1–4 (FCL: Explicit, Illicit, Extreme Violence, Taboo), Tier 5 (DMCA Soft-Hide), Tier 6 (Federal TAKE IT DOWN 48h Hold + Duplicate-Hash Scrub), and Tier 7 (Federal REPORT Act Lockdown) (NOT IN (1, 2, 3, 4, 5, 6, 7) / Pending flags via has_pending_flag) from public discovery (trg_purge_flagged_hash_from_blueprints auto-strips confirmed non-Tier-0 hashes from Cloud Blueprints). Equipping Tiers 1–6 or Unknown engages a non-destructive Active Blueprint Support Lock (1-click unequip without deleting Vault files; Keeper OS Bug Reports stay open).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -766,7 +766,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
               "id": "proto_d4_r7",
               "icon": "policy",
               "title": "DEFCON 1 Shield & Bidirectional Nuclear Override",
-              "desc": "Evaluates active Spoke alerts, audit_logs DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (Auto Backup, Alert, or Lone Wolf)—smartly skipping redundant backups if the active build was already indexed when it dropped and guiding post-update pointer indexing—alongside the hidden 5-click System Preferences Nuclear Override that toggles offline airgap mode bidirectionally.",
+              "desc": "Evaluates active Spoke alerts, audit_logs DEFCON 1 notices, pending storefront updates, and 100% offline patch landings (Auto Backup, Alert, or Lone Wolf)—smartly skipping redundant backups if the active build was already indexed when it dropped—alongside the hidden 5-click System Preferences Nuclear Override (with direct SELECT revoked on hardware_bans across Hub & Spokes, checked solely via check_hardware_ban RPC using per-Spoke sanctuary-spoke-hwid-v2:<spokeId>:<hwidHash> domain salting, and burn-on-redeem quantized $5 bdv1_* Blind Donation Vouchers).",
               "pending": false,
               "roadmapStatus": "completed"
             },
@@ -783,7 +783,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
       ]
     }
   ],
-  "_bodySig": 2343021415,
+  "_bodySig": 2297996114,
   "isActive": true
 }
 -->

@@ -962,13 +962,21 @@ nav.firefox-safe-glass .glass-surface:not(.portal-glass-fix):not(.sa-dropdown-po
     var(--glass-surface-inset-highlight) !important;
 }
 
+/* Trim outer 18px Gaussian blur drop-shadow on small non-button nested glass chips/tiles inside cards
+   while preserving their crisp top specular inset highlight */
+.glass-panel .glass-surface:not(button):not(a):not([role="button"]):not(.portal-glass-fix):not(.sa-dropdown-popover):not(.sa-glass-active) {
+  box-shadow:
+    var(--glass-surface-inset-highlight, inset 0 1px 0 0 rgba(255, 255, 255, 0.34), inset 1px 0 0 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 0 rgba(255, 255, 255, 0.10)) !important;
+}
+
 /* When a glass-surface badge floats inside imageOverlay over an opaque card banner <img>,
-   keep it as a sheer translucent liquid-glass lens so it matches non-banner cards */
+   use a crisp translucent smoked-glass tint + specular inset highlight instead of a per-chip
+   `backdrop-filter: blur(8px)` RenderPass so scrolling dozens of banner cards stays single-pass */
 .glass-panel .sa-card-has-banner-img .glass-surface:not(.portal-glass-fix) {
-  background-color: var(--glass-surface-fill, rgba(255, 255, 255, 0.06)) !important;
+  background-color: color-mix(in srgb, var(--bg, #070b14) 68%, rgba(255, 255, 255, 0.12)) !important;
   background-image: var(--glass-surface-sheen) !important;
-  -webkit-backdrop-filter: blur(8px) saturate(140%) !important;
-  backdrop-filter: blur(8px) saturate(140%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* Prevent any nested Tailwind `backdrop-blur-*` badge, pill, or tooltip inside a glass card
@@ -2712,6 +2720,12 @@ html[data-sa-deck="true"] {
     --sa-card-banner-h: 7rem;
     --sa-card-pad: 1rem;
   }
+}
+
+/* Suppress hover transform/layer/tooltip churn on cards passing underneath a stationary cursor during active scroll */
+#sanctuary-main-scroll[data-sa-scrolling="true"] .sa-card-grid,
+#sanctuary-main-scroll[data-sa-scrolling="true"] #vault-grid-container {
+  pointer-events: none !important;
 }
 
 .sa-card-grid {

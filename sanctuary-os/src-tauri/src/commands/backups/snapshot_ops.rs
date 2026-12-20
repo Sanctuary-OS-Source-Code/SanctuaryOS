@@ -979,22 +979,6 @@ pub async fn backup_engine_full(
             // Also include schema-declared DLC pack directories (`dlc_folder_prefixes` / `dlc_subdirs` / `dlc_catalog`)
             // and root-level build/version files so expansion binary patches are never missed.
             if let Some(schema) = &game_schema {
-                let dlc_prefixes: Vec<String> = schema
-                    .dlc_folder_prefixes
-                    .as_ref()
-                    .map(|list| {
-                        list.iter()
-                            .map(|p| p.trim().to_lowercase())
-                            .filter(|p| !p.is_empty())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let dlc_catalog_keys: std::collections::HashSet<String> = schema
-                    .dlc_catalog
-                    .as_ref()
-                    .map(|m| m.keys().map(|k| k.trim().to_lowercase()).collect())
-                    .unwrap_or_default();
-
                 let mut scan_roots = vec![base_path.clone()];
                 if let Some(ref dlc_subs) = schema.dlc_subdirs {
                     for sub in dlc_subs {
@@ -1017,18 +1001,13 @@ pub async fn backup_engine_full(
                             if fname.starts_with('.') {
                                 continue;
                             }
-                            let fname_low = fname.to_lowercase();
                             if p.is_file() && s_root == base_path {
                                 targets.push((fname, p));
                             } else if p.is_dir() {
-                                let matches_dlc = dlc_catalog_keys.contains(&fname_low)
-                                    || dlc_prefixes.iter().any(|pref| {
-                                        fname_low.starts_with(pref)
-                                            && fname_low[pref.len()..]
-                                                .chars()
-                                                .next()
-                                                .map_or(false, |c| c.is_ascii_digit())
-                                    });
+                                let matches_dlc = crate::game_logic::is_dlc_folder(
+                                    &game_schema,
+                                    &fname.to_uppercase(),
+                                );
                                 if matches_dlc {
                                     targets.push((fname, p));
                                 }

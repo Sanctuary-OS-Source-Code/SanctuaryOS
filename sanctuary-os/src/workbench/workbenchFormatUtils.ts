@@ -124,18 +124,27 @@ export function detectWorkbenchFormat(fileName?: string | null, rawText?: string
    if (lower.endsWith('.xml') || lower.endsWith('.lsx') || lower.endsWith('.plist') || lower.endsWith('.config') || lower.endsWith('.xaml')) {
       return 'xml';
    }
+
+   // Generic config extensions (.cfg, .conf, .txt, .ini, .properties) frequently store JSON/JSONC or XML payloads across game engines.
+   // Sniff content structure before falling back to INI.
+   const trimmed = (rawText || '').replace(/^\uFEFF/, '').trim();
+   if (trimmed.startsWith('{')) {
+      return 'jsonc';
+   }
+   if (trimmed.startsWith('[')) {
+      if (!/^\[\s*[A-Za-z0-9_.\s-]+\s*\](?:\s*[#;].*)?(\r?\n|$)/.test(trimmed)) {
+         return 'jsonc';
+      }
+      return 'ini';
+   }
+   if (trimmed.startsWith('<?xml') || /^<[A-Za-z_][\w:-]*(?:\s|>|\/)/.test(trimmed)) {
+      return 'xml';
+   }
+
    if (lower.endsWith('.ini') || lower.endsWith('.cfg') || lower.endsWith('.conf') || lower.endsWith('.properties') || lower.endsWith('.txt')) {
       return 'ini';
    }
 
-   const trimmed = (rawText || '').trim();
-   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      if (/^\[\s*[A-Za-z0-9_.-]+\s*\](\r?\n|$)/.test(trimmed)) {
-         return 'ini';
-      }
-      return 'jsonc';
-   }
-   if (trimmed.startsWith('<')) return 'xml';
    return 'ini';
 }
 

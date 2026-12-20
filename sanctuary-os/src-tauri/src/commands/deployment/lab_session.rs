@@ -1134,7 +1134,7 @@ pub(super) fn tick_lab_verification_session_sync(
                                             .cumulative_disk_read_bytes
                                             .saturating_sub(session.baseline_disk_read_bytes)
                                             / (1024 * 1024),
-                                        save_file_verified: cand.display_name.clone(),
+                                        save_file_verified: "save_checkpoint_verified".to_string(),
                                         seal_pubkey: String::new(),
                                         seal_sig: String::new(),
                                         local_seal_sig: String::new(),

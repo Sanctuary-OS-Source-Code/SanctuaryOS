@@ -98,6 +98,7 @@ export interface OpenSanctuaryCodexOptions {
 }
 
 export const SANCTUARY_OPEN_CODEX_EVENT = "sanctuary-open-codex";
+export const SANCTUARY_CLOSE_CODEX_EVENT = "sanctuary-close-codex";
 
 export function openSanctuaryCodex(options: OpenSanctuaryCodexOptions = {}) {
   if (typeof window === "undefined") return;
@@ -348,10 +349,17 @@ export function SanctuaryCodexSidePanel() {
       }
     };
 
+    const handleCloseCodex = () => {
+      setIsDirectoryOpen(false);
+      setSelectedDoc(null);
+    };
+
     window.addEventListener(SANCTUARY_OPEN_CODEX_EVENT, handleOpenCodex);
+    window.addEventListener(SANCTUARY_CLOSE_CODEX_EVENT, handleCloseCodex);
     window.addEventListener("open_legal_doc", handleOpenLegalEvent);
     return () => {
       window.removeEventListener(SANCTUARY_OPEN_CODEX_EVENT, handleOpenCodex);
+      window.removeEventListener(SANCTUARY_CLOSE_CODEX_EVENT, handleCloseCodex);
       window.removeEventListener("open_legal_doc", handleOpenLegalEvent);
     };
   }, []);
@@ -471,7 +479,7 @@ export function SanctuaryCodexSidePanel() {
         ),
         description: t(
           "codex_card_forking_v2_desc",
-          "5-stage Partner Spoke onboarding, 64-table schema.sql v15 live RLS validator, and zero-conflict sanctuary.fork.json forks."
+          "5-stage Partner Spoke onboarding, 64-table schema.sql v16 live RLS validator, and zero-conflict sanctuary.fork.json forks."
         ),
         chipLabel: t("codex_chip_sql", "SQL & Setup"),
         bannerLabel: t("wf_tab_spoke_node", "Spoke Node"),
@@ -587,7 +595,7 @@ export function SanctuaryCodexSidePanel() {
         ),
         description: t(
           "codex_card_privacy_v2_desc",
-          "Mandatory zk-* blinded aliases, client-wrapped keyrings, de-linked push, blind vouchers, and zero local file telemetry."
+          "Mandatory zk-* blinded aliases, pairwise per-Spoke blinded UUIDv8, client-wrapped keyrings, de-linked push, blind vouchers, and zero local file telemetry."
         ),
         chipLabel: `v${stableVersion}`,
         bannerLabel: t("codex_domain_legal", "Legal & Covenants"),
@@ -686,10 +694,13 @@ export function SanctuaryCodexSidePanel() {
           "codex_sop_migration_title",
           "Spoke Schema Migration & Trademark Policy"
         ),
-        subtitle: "SOP-GOV-04 • Migrations v1–v15 & GPLv3 Forks",
+        subtitle: t(
+          "codex_sop_migration_sub",
+          "SOP-GOV-04 • Migrations v1–v16 & GPLv3 Forks"
+        ),
         description: t(
           "codex_sop_migration_desc",
-          "Incremental Spoke SQL migration runbook (v1–v15), live 1-click self-repair, and open-source fork branding boundaries."
+          "Incremental Spoke SQL migration runbook (v1–v16) & Hub migrations (v1–v9), live 1-click self-repair, and open-source fork branding boundaries."
         ),
         chipLabel: "SOP-04",
         bannerLabel: t("codex_tab_sops", "Governance SOPs"),
@@ -990,42 +1001,49 @@ export function SanctuaryCodexSidePanel() {
         backdropZ="z-[73000]"
         panelZ="z-[73001]"
         headerActions={
-          !isDirectoryOpen || supportsRawDocToggle ? (
-            <PanelHeaderGroup>
-              {!isDirectoryOpen && (
-                <PanelHeaderButton
-                  icon={t("icon_grid_view", "grid_view")}
-                  tooltip={t("codex_panel_title", "Guides & Legal")}
-                  onClick={() => {
-                    setIsDirectoryOpen(true);
-                    setSelectedDoc(null);
-                  }}
-                />
-              )}
-              {selectedDoc === "forking" && (
-                <PanelHeaderButton
-                  icon={t("icon_database", "database")}
-                  tooltip={t("wf_btn_copy_spoke_sql", "Copy schema.sql")}
-                  onClick={handleCopySpokeSql}
-                />
+          !isDirectoryOpen || selectedDoc === "forking" || supportsRawDocToggle ? (
+            <>
+              {(!isDirectoryOpen || selectedDoc === "forking") && (
+                <PanelHeaderGroup>
+                  {!isDirectoryOpen && (
+                    <PanelHeaderButton
+                      icon={t("icon_grid_view", "grid_view")}
+                      tooltip={t("codex_panel_title", "Guides & Legal")}
+                      onClick={() => {
+                        setIsDirectoryOpen(true);
+                        setSelectedDoc(null);
+                      }}
+                    />
+                  )}
+                  {selectedDoc === "forking" && (
+                    <PanelHeaderButton
+                      icon={t("icon_database", "database")}
+                      tooltip={t("wf_btn_copy_spoke_sql", "Copy schema.sql")}
+                      variant="accent"
+                      onClick={handleCopySpokeSql}
+                    />
+                  )}
+                </PanelHeaderGroup>
               )}
               {supportsRawDocToggle && (
-                <>
+                <PanelHeaderGroup overflow>
                   <PanelHeaderButton
                     icon={t("icon_dashboard", "dashboard")}
                     tooltip={t("tab_visual", "Visual")}
                     onClick={() => setViewMode("ui")}
                     variant={viewMode === "ui" ? "accent" : "default"}
+                    isActive={viewMode === "ui"}
                   />
                   <PanelHeaderButton
                     icon={t("icon_article", "article")}
                     tooltip={t("codex_mode_document", "Document")}
                     onClick={() => setViewMode("normal")}
                     variant={viewMode === "normal" ? "accent" : "default"}
+                    isActive={viewMode === "normal"}
                   />
-                </>
+                </PanelHeaderGroup>
               )}
-            </PanelHeaderGroup>
+            </>
           ) : undefined
         }
       >

@@ -262,6 +262,150 @@ pub fn get_install_routes(schema: &Option<GameSchema>) -> Vec<crate::schema::Sch
         .unwrap_or_default()
 }
 
+pub fn normalize_dlc_token(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+pub fn has_dlc_folder_prefixes(schema: &Option<GameSchema>) -> bool {
+    schema
+        .as_ref()
+        .and_then(|s| s.dlc_folder_prefixes.as_ref())
+        .map_or(false, |list| list.iter().any(|p| !p.trim().is_empty()))
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DlcKnownLookup {
+    pub exact_upper: std::collections::HashMap<String, String>,
+    pub compact_upper: std::collections::HashMap<String, String>,
+}
+
+impl DlcKnownLookup {
+    pub fn build(schema: &Option<GameSchema>, known_dlc_ids: Option<&[String]>) -> Self {
+        let mut lookup = Self::default();
+        let mut register = |raw_id: &str| {
+            let trimmed = raw_id.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let canonical = trimmed.to_uppercase();
+            lookup
+                .exact_upper
+                .entry(canonical.clone())
+                .or_insert_with(|| canonical.clone());
+            let compact = normalize_dlc_token(&canonical);
+            if !compact.is_empty() {
+                lookup
+                    .compact_upper
+                    .entry(compact)
+                    .or_insert(canonical);
+            }
+        };
+
+        if let Some(ids) = known_dlc_ids {
+            for id in ids {
+                register(id);
+            }
+        }
+        if let Some(s) = schema {
+            if let Some(catalog) = &s.dlc_catalog {
+                for key in catalog.keys() {
+                    register(key);
+                }
+            }
+        }
+        lookup
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact_upper.is_empty()
+    }
+
+    pub fn match_name_or_stem(&self, candidate: &str) -> Option<String> {
+        let upper = candidate.trim().to_uppercase();
+        if upper.is_empty() {
+            return None;
+        }
+        if let Some(found) = self.exact_upper.get(&upper) {
+            return Some(found.clone());
+        }
+        let compact = normalize_dlc_token(&upper);
+        if !compact.is_empty() {
+            if let Some(found) = self.compact_upper.get(&compact) {
+                return Some(found.clone());
+            }
+        }
+        None
+    }
+
+    pub fn match_manifest_token(&self, candidate: &str) -> Option<String> {
+        let upper = candidate.trim().to_uppercase();
+        if upper.len() < 2 {
+            return None;
+        }
+        if let Some(found) = self.exact_upper.get(&upper) {
+            return Some(found.clone());
+        }
+        if upper.len() >= 3 {
+            let compact = normalize_dlc_token(&upper);
+            if compact.len() >= 3 {
+                if let Some(found) = self.compact_upper.get(&compact) {
+                    return Some(found.clone());
+                }
+            }
+        }
+        None
+    }
+}
+
+pub fn collect_base_engine_stems(
+    schema: &Option<GameSchema>,
+    root_dir: &Path,
+) -> std::collections::HashSet<String> {
+    let mut stems = std::collections::HashSet::new();
+    let mut add_stem = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let upper = trimmed.to_uppercase();
+        stems.insert(upper.clone());
+        let compact = normalize_dlc_token(&upper);
+        if !compact.is_empty() {
+            stems.insert(compact);
+        }
+    };
+
+    if let Some(leaf) = root_dir.file_name().and_then(|n| n.to_str()) {
+        add_stem(leaf);
+    }
+    if let Some(s) = schema {
+        if !s.game_id.trim().is_empty() && s.game_id != "default_schema" {
+            add_stem(&s.game_id);
+        }
+        if !s.display_name.trim().is_empty() {
+            add_stem(&s.display_name);
+        }
+        for exe in &s.executable_names {
+            let p = Path::new(exe.trim());
+            if let Some(stem) = p.file_stem().and_then(|st| st.to_str()) {
+                add_stem(stem);
+            } else {
+                add_stem(exe);
+            }
+        }
+        if let Some(folders) = &s.install_folder_names {
+            for f in folders {
+                add_stem(f);
+            }
+        }
+    }
+    stems
+}
+
 pub fn is_dlc_folder(schema: &Option<GameSchema>, folder_name: &str) -> bool {
     let Some(s) = schema else {
         return false;

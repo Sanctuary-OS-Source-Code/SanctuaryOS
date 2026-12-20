@@ -939,35 +939,71 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
             title={editingPostId ? t("update_transmission", "Update {Dispatch}") : t("post_broadcast", "New {Dispatch}")}
             subtitle={editingPostId ? t("editing_record", "Editing {Dispatch}") : t("composing_broadcast", "Create New {Dispatch}")}
             headerActions={
-              <PanelHeaderGroup>
-                <PanelHeaderButton
-                  onClick={() => setIsActive(!isActive)}
-                  tooltip={isActive ? t("mark_inactive", "Mark Inactive") : t("mark_active", "Mark Active")}
-                  icon={isActive ? t("icon_sensors", "sensors") : t("icon_sensors_off", "sensors_off")}
-                  variant={isActive ? "success" : "default"}
-                  isActive={isActive}
-                />
-                {Boolean((editingPostId || 'new') && wayfinderDrafts[editingPostId || 'new']) && (
-                  <PanelHeaderButton
-                    onClick={handleDiscardChanges}
-                    disabled={isSubmitting}
-                    tooltip={confirmDiscard ? t("ui_confirm_discard", "Confirm Discard") : t("ui_btn_discard_edits", "Discard Edits")}
-                    icon={confirmDiscard ? t("icon_warning", "warning") : t("icon_undo", "undo")}
-                    variant="danger"
-                    className={confirmDiscard ? "animate-pulse" : ""}
-                  />
-                )}
-                {editingPostId && (
-                  confirmDelete === editingPostId ? (
-                    <PanelHeaderButton
-                      onClick={(e: any) => { e.stopPropagation(); handleDelete(editingPostId); setConfirmDelete(null); closeEditor(); }}
-                      disabled={isSubmitting}
-                      tooltip={t("confirm", "Confirm")}
-                      icon={t("icon_delete_forever", "delete_forever")}
-                      variant="danger"
-                      className="animate-pulse"
-                    />
+              <>
+                <PanelHeaderGroup>
+                  {editingPostId && confirmDelete === editingPostId ? (
+                    <>
+                      <PanelHeaderButton
+                        onClick={(e: any) => { e.stopPropagation(); handleDelete(editingPostId); setConfirmDelete(null); closeEditor(); }}
+                        disabled={isSubmitting}
+                        tooltip={t("confirm", "Confirm")}
+                        icon={t("icon_delete_forever", "delete_forever")}
+                        variant="danger"
+                        className="animate-pulse"
+                      />
+                      <PanelHeaderButton
+                        onClick={(e: any) => { e.stopPropagation(); setConfirmDelete(null); }}
+                        disabled={isSubmitting}
+                        tooltip={t("cancel", "Cancel")}
+                        icon={t("icon_undo", "undo")}
+                      />
+                    </>
+                  ) : confirmDiscard ? (
+                    <>
+                      <PanelHeaderButton
+                        onClick={handleDiscardChanges}
+                        disabled={isSubmitting}
+                        tooltip={t("ui_confirm_discard", "Confirm Discard")}
+                        icon={t("icon_warning", "warning")}
+                        variant="danger"
+                        className="animate-pulse"
+                      />
+                      <PanelHeaderButton
+                        onClick={() => setConfirmDiscard(false)}
+                        disabled={isSubmitting}
+                        tooltip={t("cancel", "Cancel")}
+                        icon={t("icon_undo", "undo")}
+                      />
+                    </>
                   ) : (
+                    <PanelHeaderButton
+                      onClick={handleSubmit}
+                      disabled={isSubmitting || !title || !content}
+                      tooltip={isSubmitting ? t("btn_saving", "Saving...") : (editingPostId ? t("save", "Save Changes") : t("btn_publish", "Publish"))}
+                      icon={isSubmitting ? t("icon_sync", "sync") : t("icon_send", "send")}
+                      variant={((editingPostId || 'new') && wayfinderDrafts[editingPostId || 'new']) ? "warning" : "accent"}
+                      className={isSubmitting ? "animate-pulse" : ""}
+                    />
+                  )}
+                </PanelHeaderGroup>
+                <PanelHeaderGroup overflow>
+                  <PanelHeaderButton
+                    onClick={() => setIsActive(!isActive)}
+                    tooltip={isActive ? t("mark_inactive", "Mark Inactive") : t("mark_active", "Mark Active")}
+                    icon={isActive ? t("icon_sensors", "sensors") : t("icon_sensors_off", "sensors_off")}
+                    variant={isActive ? "success" : "default"}
+                    isActive={isActive}
+                  />
+                  {Boolean((editingPostId || 'new') && wayfinderDrafts[editingPostId || 'new']) && !confirmDiscard && (
+                    <PanelHeaderButton
+                      onClick={handleDiscardChanges}
+                      disabled={isSubmitting}
+                      tooltip={t("ui_btn_discard_edits", "Discard Edits")}
+                      icon={t("icon_undo", "undo")}
+                      variant="danger"
+                    />
+                  )}
+                  {editingPostId && confirmDelete !== editingPostId && (
                     <PanelHeaderButton
                       onClick={(e: any) => { e.stopPropagation(); setConfirmDelete(editingPostId); }}
                       disabled={isSubmitting}
@@ -975,17 +1011,9 @@ export function WayfinderPostsEditor({ authorId, authorProfileId, handleOpenWayf
                       icon={t("icon_delete", "delete")}
                       variant="danger"
                     />
-                  )
-                )}
-                <PanelHeaderButton
-                  onClick={handleSubmit}
-                  disabled={isSubmitting || !title || !content}
-                  tooltip={isSubmitting ? t("btn_saving", "Saving...") : (editingPostId ? t("save", "Save Changes") : t("btn_publish", "Publish"))}
-                  icon={isSubmitting ? t("icon_sync", "sync") : t("icon_send", "send")}
-                  variant={((editingPostId || 'new') && wayfinderDrafts[editingPostId || 'new']) ? "warning" : "accent"}
-                  className={isSubmitting ? "animate-pulse" : ""}
-                />
-              </PanelHeaderGroup>
+                  )}
+                </PanelHeaderGroup>
+              </>
             }
           >
             <div className="flex flex-col gap-4 mt-1 relative z-10 w-full pb-8 animate-in fade-in slide-in-from-bottom-2 duration-300">

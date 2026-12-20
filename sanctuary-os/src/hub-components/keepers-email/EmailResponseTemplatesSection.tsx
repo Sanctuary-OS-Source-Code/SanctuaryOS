@@ -5,6 +5,7 @@ import {
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
+  SidePanelHeroCard,
   VAULT_CHIP_CLASS,
 } from "../../shared";
 import { UniversalCard } from "../../components/universal/UniversalCard";
@@ -237,33 +238,38 @@ export default function EmailResponseTemplatesSection({
         }
         subtitle={t("keepers_foundry_label", "Sanctuary Foundry")}
         icon={t("icon_quickreply", "quickreply")}
-        widthClass="w-[90vw] md:w-[620px]"
-        headerActions={
-          <PanelHeaderGroup>
-            {editingId && (
-              <PanelHeaderButton
-                icon={t("icon_delete", "delete")}
-                tooltip={t("delete", "Delete")}
-                isDestructive={true}
-                onClick={() => handleDeleteTemplate(editingId)}
-              />
-            )}
-            <PanelHeaderButton
-              icon={isSaving ? t("icon_sync", "sync") : t("icon_save", "save")}
-              tooltip={t("save", "Save Changes")}
-              onClick={handleSaveDraft}
-            />
-          </PanelHeaderGroup>
-        }
+        widthClass="w-[90vw] md:w-[700px]"
       >
-        <div className="flex flex-col gap-4 pb-6">
-          <UniversalGroup
-            title={
+        <div className="flex flex-col gap-4 mt-2 pb-8">
+          <SidePanelHeroCard
+            icon={t("icon_quickreply", "quickreply")}
+            overline={
               editingId
                 ? t("keepers_email_tpl_edit_title", "Edit Response Template")
                 : t("keepers_email_tpl_create_title", "Create Response Template")
             }
-            icon={t("icon_edit_note", "edit_note")}
+            title={
+              draftName.trim() ||
+              t("keepers_email_tpl_name_ph", "Direct Keeper Follow-Up")
+            }
+            description={
+              draftSubject.trim() ||
+              t(
+                "keepers_email_human_tpl_desc",
+                "Create reusable human outreach and support replies to load into Compose or Ticket Dossiers."
+              )
+            }
+            badge={
+              draftCategory.trim() ||
+              t("keepers_email_tpl_default_cat", "Support")
+            }
+            badgeIcon={t("icon_drafts", "drafts")}
+            variant="accent"
+          />
+
+          <UniversalGroup
+            title={t("details", "Details")}
+            icon={t("icon_tune", "tune")}
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <UniversalInput
@@ -287,54 +293,62 @@ export default function EmailResponseTemplatesSection({
                 "keepers_email_subject_placeholder",
                 "Official Sanctuary OS Correspondence"
               )}
+              className="no-text-case"
             />
+          </UniversalGroup>
+
+          <UniversalGroup
+            title={t("keepers_email_body_label", "Message Body")}
+            icon={t("icon_edit_note", "edit_note")}
+          >
             <UniversalTextArea
-              label={t("keepers_email_body_label", "Message Body")}
               value={draftBody}
               onChange={setDraftBody}
               placeholder={t(
                 "keepers_email_tpl_body_ph",
                 "Write the reusable human response body..."
               )}
-              className="min-h-[200px] no-text-case"
+              rows={12}
+              className="!min-h-[300px] !font-medium no-text-case leading-relaxed"
             />
-            <div className="flex flex-wrap gap-2 justify-between items-center pt-1">
-              {editingId ? (
-                <ActionButton
-                  onClick={() => handleDeleteTemplate(editingId)}
-                  disabled={isSaving}
-                  variant="glass"
-                  className="text-[var(--danger)] w-auto shrink-0"
-                  icon={t("icon_delete", "delete")}
-                  label={t("delete", "Delete")}
-                />
-              ) : (
-                <span />
-              )}
-              <div className="flex flex-wrap gap-2 justify-end">
-                <ActionButton
-                  onClick={resetForm}
-                  variant="glass"
-                  className="w-auto shrink-0"
-                  icon={t("icon_close", "close")}
-                  label={t("cancel", "Cancel")}
-                />
-                <ActionButton
-                  onClick={handleSaveDraft}
-                  disabled={
-                    isSaving ||
-                    !draftName.trim() ||
-                    !draftSubject.trim() ||
-                    !draftBody.trim()
-                  }
-                  variant="accent"
-                  className="flex-1 sm:flex-initial"
-                  icon={isSaving ? t("icon_sync", "sync") : t("icon_save", "save")}
-                  label={t("save", "Save Changes")}
-                />
-              </div>
-            </div>
           </UniversalGroup>
+
+          <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
+            {editingId ? (
+              <ActionButton
+                onClick={() => handleDeleteTemplate(editingId)}
+                disabled={isSaving}
+                variant="danger"
+                className="!px-4 !py-2.5"
+                icon={t("icon_delete", "delete")}
+                label={t("delete", "Delete")}
+              />
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+              <ActionButton
+                onClick={resetForm}
+                variant="glass"
+                className="!px-4 !py-2.5"
+                icon={t("icon_close", "close")}
+                label={t("cancel", "Cancel")}
+              />
+              <ActionButton
+                onClick={handleSaveDraft}
+                disabled={
+                  isSaving ||
+                  !draftName.trim() ||
+                  !draftSubject.trim() ||
+                  !draftBody.trim()
+                }
+                variant="accent"
+                className="!px-5 !py-2.5"
+                icon={isSaving ? t("icon_sync", "sync") : t("icon_save", "save")}
+                label={t("save", "Save Changes")}
+              />
+            </div>
+          </div>
         </div>
       </SidePanel>
     </div>
