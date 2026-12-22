@@ -23,6 +23,16 @@ import {
   handleListSpokeDmcaNotices,
 } from './dmcaComplianceActions.ts'
 import {
+  parseHybridPublicBundle,
+  sealAsym2WithHybridPublicBundle,
+  serializeHybridPublicBundle,
+} from './statutoryOfflineSeal.ts'
+import {
+  STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET,
+  STATUTORY_OFFLINE_LEGACY_PUBLIC_KEY_SECRET,
+  runStatutoryAndRetentionWatchdog,
+} from './statutoryHelpers.ts'
+import {
   handleKeeperPushSpokeDmcaAlert,
   handleKeeperRecordSpokeInfraction,
   handleKeeperUpdateSpokeInfraction,
@@ -35,7 +45,6 @@ import {
 } from './reportActActions.ts'
 import { runSpokeDatabaseHealthProbe } from './spokeHealthAndOnboardingActions.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
-import { runStatutoryAndRetentionWatchdog } from './statutoryHelpers.ts'
 import {
   derivePairwiseSpokeDefaultUsername,
   derivePairwiseSpokeUserId,
@@ -66,9 +75,67 @@ export async function handleKeeperHubActions(ctx: {
       })
     }
 
+    if (action === 'keeper_get_statutory_offline_key_status') {
+      if (hubRole !== 'keeper' || hubIsBanned) {
+        throw new Error('Forbidden: Only Keepers Core may inspect offline statutory sealing key status.')
+      }
+      const readSecret = async (key: string) => {
+        const fromEnv = String(Deno.env.get(key) || '').trim()
+        if (fromEnv) return { value: fromEnv, source: 'env' }
+        try {
+          const { data } = await supabaseAdmin.rpc('internal_get_runtime_secret', { p_key: key })
+          const v = typeof data === 'string' ? data.trim() : ''
+          return { value: v, source: v ? 'runtime_secret' : null }
+        } catch {
+          return { value: '', source: null }
+        }
+      }
+      const hybrid = await readSecret(STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET)
+      const legacy = await readSecret(STATUTORY_OFFLINE_LEGACY_PUBLIC_KEY_SECRET)
+      const hybridBundle = hybrid.value ? await parseHybridPublicBundle(hybrid.value) : null
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          active_envelope: hybridBundle ? 'asym2' : legacy.value ? 'asym1' : null,
+          hybrid_kid: hybridBundle?.kid || null,
+          hybrid_source: hybridBundle ? hybrid.source : null,
+          hybrid_invalid: Boolean(hybrid.value && !hybridBundle),
+          legacy_configured: Boolean(legacy.value),
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+      )
+    }
+
     if (action === 'keeper_set_statutory_offline_public_key') {
       if (hubRole !== 'keeper' || hubIsBanned) {
         throw new Error('Forbidden: Only Keepers Core may configure the offline statutory public key.')
+      }
+      // Red-Team MED-01: hybrid post-quantum (ML-KEM-1024 + P-384) public bundle → `enc:asym2:` sealing.
+      if (payload?.public_key_bundle) {
+        const bundle = await parseHybridPublicBundle(payload.public_key_bundle)
+        if (!bundle) {
+          throw new Error(
+            'Expected a hybrid ML-KEM-1024 + P-384 public key bundle (without private parameters).'
+          )
+        }
+        // Trial encapsulation validates the ML-KEM encapsulation key (FIPS 203 modulus check).
+        await sealAsym2WithHybridPublicBundle({ probe: true }, 'keeper_key_probe', bundle)
+        await supabaseAdmin.rpc('internal_set_runtime_secret', {
+          p_key: STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET,
+          p_value: serializeHybridPublicBundle(bundle),
+        })
+        await writeSafeAuditLog(supabaseAdmin, {
+          action: 'Configured Offline Statutory Hybrid Post-Quantum Sealing Key (ML-KEM-1024 + P-384)',
+          target_table: 'runtime_secrets',
+          target_name: `${STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET}#${bundle.kid}`,
+          actor_id: v_user_id,
+          game_name: 'Core OS',
+          reason: 'Activated hybrid post-quantum enc:asym2 offline-private-key encryption for statutory compliance envelopes',
+        })
+        return new Response(JSON.stringify({ ok: true, envelope: 'asym2', kid: bundle.kid }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          status: 200,
+        })
       }
       const pubJwkStr =
         typeof payload?.public_key_jwk === 'string'

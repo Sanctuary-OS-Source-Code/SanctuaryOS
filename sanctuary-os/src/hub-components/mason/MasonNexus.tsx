@@ -42,7 +42,7 @@ import {
   BlueprintComplianceViolation,
 } from "../../side-panels/NexusSidePanels";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../../utils/scopedFs";
 
 export function MasonNexus({
   masonProfile,

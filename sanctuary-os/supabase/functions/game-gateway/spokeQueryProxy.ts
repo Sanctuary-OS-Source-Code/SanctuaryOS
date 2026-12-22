@@ -145,6 +145,12 @@ export async function handleSpokeQueryAction(ctx: {
               if (!isCallerStaff && !isValidSelfBan) {
                 throw new Error('Forbidden: Invalid hardware ban payload')
               }
+              // Red-Team CRIT-02: a non-staff self-ban is only accepted once the caller's OWN Hub account is already
+              // suspended (via the atomic `submit_self_hardware_ban` Hub RPC). Injecting a hash therefore costs the
+              // attacker their account, capping pollution at one hash per sacrificed identity.
+              if (!isCallerStaff && !isCallerBanned) {
+                throw new Error('Forbidden: Self hardware bans require a suspended caller account')
+              }
               const { error: hbErr } = await gameDb.from('hardware_bans').insert({
                 hwid_hash: cleanHash,
                 reason: isCallerStaff ? (cleanReason || 'Malware / Security Violation') : cleanReason,

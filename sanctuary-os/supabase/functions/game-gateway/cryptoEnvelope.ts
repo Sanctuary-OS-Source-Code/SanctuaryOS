@@ -138,11 +138,16 @@ export function buildSpokeAad(meta: { gameId: string; schemaId: string; supabase
   return new TextEncoder().encode(aadStr);
 }
 
+// Envelope versions: `v1` = HKDF-SHA-256 (legacy, decrypt-only); `v2` = HKDF-SHA-384 (CNSA 2.0 / FIPS 180-4 hash
+// floor, Red-Team MED-04). New seals always emit `enc:v2:`; rows re-seal to v2 on their next credential rotation.
+export type SpokeEnvelopeVersion = 'v1' | 'v2';
+
 export async function deriveRowAesKey(
   masterBytes: Uint8Array,
   salt: Uint8Array,
   gameId: string,
-  usages: KeyUsage[]
+  usages: KeyUsage[],
+  version: SpokeEnvelopeVersion = 'v1'
 ): Promise<CryptoKey> {
   const ikm = await crypto.subtle.importKey(
     'raw',
@@ -152,12 +157,12 @@ export async function deriveRowAesKey(
     ['deriveKey']
   );
   const info = new TextEncoder().encode(
-    `sanctuary-spoke-vault:v1:${String(gameId || '').trim().toLowerCase()}`
+    `sanctuary-spoke-vault:${version}:${String(gameId || '').trim().toLowerCase()}`
   );
   return crypto.subtle.deriveKey(
     {
       name: 'HKDF',
-      hash: 'SHA-256',
+      hash: version === 'v2' ? 'SHA-384' : 'SHA-256',
       salt: salt as BufferSource,
       info: info as BufferSource,
     },
@@ -178,7 +183,7 @@ export async function sealSpokeEnvelope(
   const primary = ring[0];
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aesKey = await deriveRowAesKey(primary.key, salt, meta.gameId, ['encrypt']);
+  const aesKey = await deriveRowAesKey(primary.key, salt, meta.gameId, ['encrypt'], 'v2');
   const aad = buildSpokeAad(meta);
   const ctBuf = await crypto.subtle.encrypt(
     {
@@ -191,13 +196,13 @@ export async function sealSpokeEnvelope(
   );
   const envelope = [
     'enc',
-    'v1',
+    'v2',
     primary.kid,
     bytesToB64Url(salt),
     bytesToB64Url(iv),
     bytesToB64Url(new Uint8Array(ctBuf)),
   ].join(':');
-  return { envelope, keyVersion: `v1:${primary.kid}` };
+  return { envelope, keyVersion: `v2:${primary.kid}` };
 }
 
 export async function openSpokeEnvelope(
@@ -205,14 +210,15 @@ export async function openSpokeEnvelope(
   meta: { gameId: string; schemaId: string; supabaseUrl: string }
 ): Promise<string> {
   const clean = String(envelope || '').trim();
-  if (!clean.startsWith('enc:v1:')) {
+  if (!clean.startsWith('enc:v1:') && !clean.startsWith('enc:v2:')) {
     throw new Error('Unsupported or unsealed Spoke credential format');
   }
   const parts = clean.split(':');
   if (parts.length !== 6) {
     throw new Error('Malformed Spoke credential envelope');
   }
-  const [, , kid, saltB64, ivB64, ctB64] = parts;
+  const [, rawVersion, kid, saltB64, ivB64, ctB64] = parts;
+  const envVersion: SpokeEnvelopeVersion = rawVersion === 'v2' ? 'v2' : 'v1';
   const ring = getMasterKeyRing();
   const ordered = [...ring.filter((r) => r.kid === kid), ...ring.filter((r) => r.kid !== kid)];
   const salt = b64UrlToBytes(saltB64);
@@ -222,7 +228,7 @@ export async function openSpokeEnvelope(
 
   for (const entry of ordered) {
     try {
-      const aesKey = await deriveRowAesKey(entry.key, salt, meta.gameId, ['decrypt']);
+      const aesKey = await deriveRowAesKey(entry.key, salt, meta.gameId, ['decrypt'], envVersion);
       const ptBuf = await crypto.subtle.decrypt(
         {
           name: 'AES-GCM',

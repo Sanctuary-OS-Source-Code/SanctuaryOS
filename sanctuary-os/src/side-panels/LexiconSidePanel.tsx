@@ -6,7 +6,7 @@ import {
   useDeferredValue,
 } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../utils/scopedFs";
 import {
   useLexicon,
   getLoadedBuiltinLexicon,

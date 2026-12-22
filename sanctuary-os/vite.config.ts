@@ -740,6 +740,16 @@ export default defineConfig(async () => ({
   },
 
   clearScreen: false,
+  resolve: {
+    alias: [
+      // Deno edge functions pin `npm:@noble/post-quantum@<ver>/*`; Vitest resolves the same pinned
+      // package from node_modules so statutory hybrid-seal tests exercise the real ML-KEM code.
+      {
+        find: /^npm:@noble\/post-quantum@[0-9.]+\/(.*)$/,
+        replacement: "@noble/post-quantum/$1",
+      },
+    ],
+  },
   server: {
     port: 1420,
     strictPort: true,

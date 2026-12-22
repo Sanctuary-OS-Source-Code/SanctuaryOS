@@ -468,7 +468,9 @@ export function useRadarLogic(checkNetworkUpdates: (currentModList: any[], isMan
           const targetHash = isStandaloneOrExternalActive()
             ? await deriveDomainSaltedSpokeHwid(hwid)
             : hwid;
-          await supabase.from('hardware_bans').insert({ hwid_hash: targetHash, reason: 'Malware Evasion' });
+          // Red-Team CRIT-02: atomic self-ban RPC (suspends caller + records hash) replaces direct hardware_bans INSERT
+          const selfBanClient: any = isStandaloneOrExternalActive() ? supabase : supabaseAuth;
+          await selfBanClient.rpc('submit_self_hardware_ban', { p_hwid_hash: targetHash, p_reason: 'Malware Evasion' });
           await insertSpokeDomainSaltedHardwareBan(hwid, 'Malware Evasion');
 
           const { data: sessionData } = await supabase.auth.getSession();

@@ -31,13 +31,14 @@ const VALID_INFRACTION_TYPES = new Set([
   'report_act_escalation',
   'malware_sla',
   'compliance_covenant',
+  'schema_update_overdue',
   'other',
 ])
 
 const VALID_SEVERITIES = new Set(['warning', 'strike', 'critical'])
 const VALID_STATUSES = new Set(['open', 'acknowledged', 'resolved'])
 
-async function notifySpokeWayfindersBestEffort(params: {
+export async function notifySpokeWayfindersBestEffort(params: {
   supabaseAdmin: any
   spokeId: string
   referenceId: string | null
@@ -266,7 +267,6 @@ export async function handleKeeperPushSpokeDmcaAlert(ctx: {
       ? String(payload.full_markdown_override).trim()
       : bodyLines.join('\n')
 
-  const isUrgent = payload?.is_urgent !== false
   const actionRequired = String(
     payload?.action_required || 'Immediate DMCA / SLA Triage Required'
   )
@@ -433,7 +433,6 @@ export async function handleKeeperRecordSpokeInfraction(ctx: {
 
   let alertBroadcastId: string | null = null
   if (payload?.push_wayfinder_alert === true) {
-    const targetAudience = `${spokeName} Wayfinders`
     const { data: createdBroadcast, error: bcastErr } = await supabaseAdmin
       .from('keeper_system_broadcasts')
       .insert({

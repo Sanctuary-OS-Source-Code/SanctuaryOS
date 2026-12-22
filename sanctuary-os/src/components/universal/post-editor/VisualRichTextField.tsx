@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useLayoutEffect, useState } from "react";
+import DOMPurify from "dompurify";
 
 export interface ActiveVisualRichFieldController {
   element: HTMLDivElement;
@@ -105,7 +106,14 @@ function renderInlineMarkdownSegmentToHtml(raw: string): string {
 export function markdownToEditableHtml(markdown: string): string {
   if (!markdown) return "";
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  return lines.map((line) => renderInlineMarkdownSegmentToHtml(line)).join("<br>");
+  const html = lines.map((line) => renderInlineMarkdownSegmentToHtml(line)).join("<br>");
+  // Red-Team LOW-02: defense-in-depth allowlist sanitization before any innerHTML assignment, so a future parser
+  // bypass can never smuggle event handlers or script-capable markup into the privileged main webview.
+  return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ["span", "a", "code", "strong", "em", "br"],
+    ALLOWED_ATTR: ["href", "class", "contenteditable", "data-sa-icon", "data-sa-link"],
+    ALLOWED_URI_REGEXP: /^https?:\/\//i,
+  }) as unknown as string;
 }
 
 function wrapMarkdownMarkerPreservingEdgeSpaces(

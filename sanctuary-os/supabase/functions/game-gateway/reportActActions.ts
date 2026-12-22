@@ -14,9 +14,10 @@ import {
   selectSpokeProfilesViaGateway,
 } from './pairwiseSpokeIdentity.ts'
 import {
+  assertNoOfflinePrivateKeyInPayload,
   enforceHubAssetTakedown,
   enforceNonModSpokeUgcTakedown,
-  tryOpenWithOfflinePrivateKey,
+  isOfflineAsymEnvelope,
   trySealWithOfflinePublicKey,
 } from './statutoryHelpers.ts'
 
@@ -51,19 +52,20 @@ function normalizeIdentifiers(raw: unknown): string[] {
   return deduped
 }
 
+// Red-Team HIGH-01: forensic sealing derives ONLY from the dedicated `SPOKE_VAULT_MASTER_KEY` ring (+ rotation
+// `SPOKE_VAULT_PREVIOUS_KEYS`). The former unsalted SHA-256(`SUPABASE_SERVICE_ROLE_KEY`) `srk1` fallback was removed:
+// it collapsed split custody onto a rotatable auth credential and would orphan 1-year vaults on key rotation.
 async function resolveReportActKeyRing(): Promise<Array<{ kid: string; key: Uint8Array }>> {
+  let ring: Array<{ kid: string; key: Uint8Array }> = []
   try {
-    const ring = getMasterKeyRing()
-    if (ring.length > 0) return ring
+    ring = getMasterKeyRing()
   } catch {
-    // Fallback to HKDF over service role key when dedicated master key env is absent
+    ring = []
   }
-  const fallbackSecret = String(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim()
-  if (!fallbackSecret) {
-    throw new Error('Server configuration missing REPORT Act forensic sealing key material')
+  if (ring.length === 0) {
+    throw new Error('Server configuration missing REPORT Act forensic sealing key material (SPOKE_VAULT_MASTER_KEY)')
   }
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(fallbackSecret))
-  return [{ kid: 'srk1', key: new Uint8Array(digest) }]
+  return ring
 }
 
 async function deriveReportActAesKey(masterKeyBytes: Uint8Array, preservationId: string) {
@@ -127,17 +129,11 @@ export async function sealReportActForensicCapsule(
 
 export async function openReportActForensicCapsule(
   sealed: string,
-  preservationId: string,
-  offlinePrivateKeyJwk?: Record<string, any> | string | null
+  preservationId: string
 ): Promise<Record<string, any> | null> {
   if (!sealed) return null
-  if (sealed.startsWith('enc:asym1:')) {
-    return await tryOpenWithOfflinePrivateKey(
-      sealed,
-      `report_act:${preservationId}`,
-      offlinePrivateKeyJwk
-    )
-  }
+  // Red-Team MED-01: offline-sealed capsules are never decrypted server-side (local browser unseal only).
+  if (isOfflineAsymEnvelope(sealed)) return null
   if (!sealed.startsWith('enc:rep1:')) return null
   const parts = sealed.split(':')
   if (parts.length !== 5) return null
@@ -928,6 +924,9 @@ export async function handleKeeperListReportActPreservations(ctx: {
             }
           : null,
         retention_days_remaining: remainingDays,
+        requires_offline_unseal:
+          row.preservation_status !== 'RETENTION_EXPIRED_PURGED' &&
+          isOfflineAsymEnvelope(row.sealed_forensic_capsule),
         can_purge_expired: canPurgeExpired,
       }
     })
@@ -951,6 +950,7 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
   const preservationId = String(payload?.preservation_id || '').trim()
   const subAction = String(payload?.sub_action || '').trim().toUpperCase()
   const notes = String(payload?.notes || '').trim().slice(0, 1500)
+  assertNoOfflinePrivateKeyInPayload(payload)
   if (!UUID_REGEX.test(preservationId)) {
     throw new Error('Valid preservation_id is required')
   }
@@ -965,11 +965,36 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
   const nowIso = new Date().toISOString()
   const prevTrail = Array.isArray(row.audit_trail) ? row.audit_trail : []
 
+  const sealedCapsule = String(row.sealed_forensic_capsule || '')
+  const capsuleIsOfflineSealed = isOfflineAsymEnvelope(sealedCapsule)
+
+  if (subAction === 'RELEASE_SEALED_CAPSULE') {
+    if (!capsuleIsOfflineSealed) {
+      throw new Error('This preservation capsule is not offline-sealed; no local unseal is required.')
+    }
+    await writeSafeAuditLog(supabaseAdmin, {
+      action: 'Released Sealed REPORT Act Forensic Capsule for Local Unseal',
+      target_table: 'report_act_preservations',
+      target_name: `#${preservationId.slice(0, 8)} (${sealedCapsule.slice(0, 10)})`,
+      actor_id: v_user_id,
+      game_name: row.target_spoke_name || 'Core OS',
+      reason: notes || 'Keeper requested sealed forensic capsule for offline-key browser unseal',
+    })
+    return {
+      ok: true,
+      preservation_id: preservationId,
+      requires_local_unseal: true,
+      sealed_envelope: sealedCapsule,
+      aad_context: `report_act:${preservationId}`,
+      envelope_version: sealedCapsule.split(':')[1] || null,
+      capsule_sha256: row.capsule_sha256,
+    }
+  }
+
   if (subAction === 'EXPORT_NCMEC_PACKET') {
-    const decrypted = await openReportActForensicCapsule(
-      String(row.sealed_forensic_capsule || ''),
-      preservationId
-    )
+    const decrypted = capsuleIsOfflineSealed
+      ? null
+      : await openReportActForensicCapsule(sealedCapsule, preservationId)
     const packet = {
       schema: 'sanctuary-os.ncmec-cybertipline-esp-packet.v1',
       statutory_basis: '18 U.S.C. § 2258A & § 2258A(h) (REPORT Act, Pub. L. 118-59)',
@@ -999,9 +1024,11 @@ export async function handleKeeperUpdateReportActPreservation(ctx: {
       target_name: `#${preservationId.slice(0, 8)} (${row.target_spoke_name || 'Keepers Core'})`,
       actor_id: v_user_id,
       game_name: row.target_spoke_name || 'Core OS',
-      reason: 'Exported encrypted NCMEC CyberTipline ESP submission packet',
+      reason: capsuleIsOfflineSealed
+        ? 'Exported NCMEC CyberTipline ESP packet metadata; offline-sealed forensic evidence to be merged after local browser unseal'
+        : 'Exported encrypted NCMEC CyberTipline ESP submission packet',
     })
-    return { ok: true, packet }
+    return { ok: true, packet, requires_local_unseal: capsuleIsOfflineSealed }
   }
 
   if (subAction === 'RECORD_NCMEC_REPORT') {

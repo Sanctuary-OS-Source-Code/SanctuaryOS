@@ -11,6 +11,7 @@ export type SpokeInfractionType =
   | "take_it_down_36h_auto_purge"
   | "malware_sla"
   | "compliance_covenant"
+  | "schema_update_overdue"
   | "other";
 
 export type SpokeInfractionSeverity = "warning" | "strike" | "critical";
@@ -212,6 +213,8 @@ export function formatInfractionTypeLabel(
       return t("infraction_type_malware_sla", "Malware Triage SLA Violation");
     case "compliance_covenant":
       return t("infraction_type_covenant", "Partner Covenant Violation");
+    case "schema_update_overdue":
+      return t("infraction_type_schema_update", "Spoke Schema Update Overdue");
     default:
       return t("infraction_type_other", "Compliance Infraction");
   }

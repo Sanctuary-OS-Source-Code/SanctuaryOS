@@ -4,6 +4,7 @@ import { useModalStore } from "../store/modalStore";
 import { useLexicon } from "../LexiconContext";
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../utils/envUtils";
+import { clearDefconSnapshotGap, normalizeDefconWorkspaceScope } from "../utils/defconSnapshotGap";
 
 function deriveDocsFallbackFromConfig(stateDocsPath: string | undefined, config: any): string {
   const explicit =
@@ -132,6 +133,8 @@ export function useBackupLogic(detectGameVersion: () => void) {
           .setCompletedBackups((prev) =>
             prev.includes(cleanName) ? prev : [...prev, cleanName]
           );
+        // Post-Dev.21 Audit §3.4: a manual Engine Core snapshot also closes the DEFCON "No Pre-Patch Snapshot" gap
+        clearDefconSnapshotGap(normalizeDefconWorkspaceScope(useStore.getState().activeWorkspaceId));
       }
       fetchBackups();
     } catch (err) {

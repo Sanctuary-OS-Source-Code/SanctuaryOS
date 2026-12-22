@@ -312,6 +312,20 @@ export function CommandScreenMain({ children }: any) {
 
 export function CommandScreenSidebar({ title, subtitle: _subtitle, icon, children, metrics, metricsTitle, metricsSubtitle, metricsIcon }: any) {
     const { t } = useLexicon();
+    const rawChildren = React.Children.toArray(children).filter(Boolean);
+    const getAlertRank = (child: any): number => {
+        if (!React.isValidElement(child)) return 3;
+        const props: any = child.props || {};
+        if (!props.isAlert) return 3;
+        const tone = props.alertTone || "danger";
+        if (tone === "danger") return 0;
+        if (tone === "warning") return 1;
+        return 2;
+    };
+    const sortedChildren = rawChildren
+        .map((child, idx) => ({ child, idx, rank: getAlertRank(child) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+        .map((item) => item.child);
     return (
         <div className="w-full lg:w-[380px] xl:w-[400px] shrink-0 flex flex-col gap-8 sa-command-sidebar">
             <div className="flex flex-col gap-4">
@@ -320,7 +334,7 @@ export function CommandScreenSidebar({ title, subtitle: _subtitle, icon, childre
                     icon={icon || t("icon_bolt", "bolt")}
                 />
                 <div className="flex flex-col gap-4">
-                    {children}
+                    {sortedChildren}
                 </div>
             </div>
             {metrics && (() => {
@@ -438,9 +452,15 @@ export function CommandScreenMetricTile({ icon, value, label, valueColorClass = 
     );
 }
 
-export function CommandScreenQuickLink({ icon, title, subtitle, onClick, dotColorClass = "bg-[var(--accent)] shadow-[0_0_8px_rgba(var(--accent-rgb),0.8)]", textColorClass = "text-[var(--accent)]", hoverTextColorClass = "text-[var(--accent)]", iconShadowClass = "drop-shadow-[0_0_8px_rgba(var(--accent-rgb),0.5)]", iconBorderHoverClass = "", iconColorClass = "", isActive = false, isAlert = false }: any) {
+export function CommandScreenQuickLink({ icon, title, subtitle, onClick, dotColorClass = "bg-[var(--accent)] shadow-[0_0_8px_rgba(var(--accent-rgb),0.8)]", textColorClass = "text-[var(--accent)]", hoverTextColorClass = "text-[var(--accent)]", iconShadowClass = "drop-shadow-[0_0_8px_rgba(var(--accent-rgb),0.5)]", iconBorderHoverClass = "", iconColorClass = "", isActive = false, isAlert = false, alertTone = "danger" }: any) {
+    const alertColorClass =
+        alertTone === "accent"
+            ? "text-[var(--accent)]"
+            : alertTone === "warning"
+                ? "text-[var(--warning)]"
+                : "text-[var(--danger)]";
     const resolvedIconColor = isAlert
-        ? 'text-[var(--danger)]'
+        ? (iconColorClass || alertColorClass)
         : iconColorClass
             ? iconColorClass
             : isActive
@@ -452,11 +472,11 @@ export function CommandScreenQuickLink({ icon, title, subtitle, onClick, dotColo
 
             <div className="flex items-center gap-4 h-full relative z-10">
                 <div className={`w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-all duration-500 group-hover:scale-105 ${resolvedIconColor}`}>
-                    <span className={`material-symbols-outlined !text-[25px] opacity-85 group-hover:opacity-100 transition-all duration-300 ${isAlert ? 'animate-pulse' : ''}`}>{icon}</span>
+                    <span className={`material-symbols-outlined !text-[25px] opacity-85 group-hover:opacity-100 transition-all duration-300 ${isAlert && alertTone === "danger" ? 'animate-pulse' : ''}`}>{icon}</span>
                 </div>
                 <div className="flex flex-col gap-1 flex-1 min-w-0 justify-center">
-                    <h3 className={`text-[11px] font-[900] uppercase tracking-widest leading-snug break-words transition-colors duration-500 ${isAlert ? 'text-[var(--danger)] group-hover:brightness-125' : 'text-[var(--text)] group-hover:brightness-125'}`}>{title}</h3>
-                    <span className={`text-[9px] capitalize font-bold opacity-75 group-hover:opacity-100 transition-opacity duration-500 tracking-widest leading-snug break-words flex items-center gap-2 ${isAlert ? 'text-[var(--danger)]' : 'text-[var(--subtext)]'}`}>{subtitle}</span>
+                    <h3 className={`text-[11px] font-[900] uppercase tracking-widest leading-snug break-words transition-colors duration-500 ${isAlert ? `${alertColorClass} group-hover:brightness-125` : 'text-[var(--text)] group-hover:brightness-125'}`}>{title}</h3>
+                    <span className={`text-[9px] capitalize font-bold opacity-75 group-hover:opacity-100 transition-opacity duration-500 tracking-widest leading-snug break-words flex items-center gap-2 ${isAlert ? alertColorClass : 'text-[var(--subtext)]'}`}>{subtitle}</span>
                 </div>
             </div>
         </button>

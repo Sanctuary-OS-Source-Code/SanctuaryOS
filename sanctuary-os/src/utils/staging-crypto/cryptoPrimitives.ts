@@ -866,12 +866,7 @@ export async function pullEncryptedSupporterVault(
     const salt = base64ToBytes(row.salt);
     const iv = base64ToBytes(row.iv);
     const ciphertext = base64ToBytes(row.encrypted_payload);
-    const key = await deriveAesGcmKey(session.user.id, session.user.email, salt);
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
+    const decryptedBuffer = await decryptWithStagingKeyFallback(session.user.id, session.user.email, salt, iv, ciphertext);
     const decompressedBytes = await maybeDecompressBytes(new Uint8Array(decryptedBuffer));
     const parsed = JSON.parse(
       new TextDecoder().decode(decompressedBytes)
@@ -1010,12 +1005,7 @@ export async function pullEncryptedNotificationSyncState(
     const salt = base64ToBytes(row.salt);
     const iv = base64ToBytes(row.iv);
     const ciphertext = base64ToBytes(row.encrypted_payload);
-    const key = await deriveAesGcmKey(session.user.id, session.user.email, salt);
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
+    const decryptedBuffer = await decryptWithStagingKeyFallback(session.user.id, session.user.email, salt, iv, ciphertext);
     const decompressedBytes = await maybeDecompressBytes(new Uint8Array(decryptedBuffer));
     const parsed = JSON.parse(
       new TextDecoder().decode(decompressedBytes)
@@ -1079,14 +1069,19 @@ export async function collectAllCitizenStagingTokens(
   }
 }
 
+// Red-Team MED-02: staging keys use 600,000 PBKDF2 iterations; 100,000 is a decrypt-only fallback for legacy rows.
+export const STAGING_PBKDF2_ITERATIONS = 600_000;
+export const LEGACY_STAGING_PBKDF2_ITERATIONS = 100_000;
+
 export async function deriveAesGcmKey(
   userId: string,
   email: string | undefined,
   salt: Uint8Array,
-  explicitSecret?: string
+  explicitSecret?: string,
+  iterations: number = STAGING_PBKDF2_ITERATIONS
 ): Promise<CryptoKey> {
   const secret = await resolveStagingVaultSecret(userId, explicitSecret);
-  const cacheKey = `${userId}|${(email || "").trim().toLowerCase()}|${bytesToBase64(salt)}|${secret.slice(0, 16)}`;
+  const cacheKey = `${iterations}|${userId}|${(email || "").trim().toLowerCase()}|${bytesToBase64(salt)}|${secret.slice(0, 16)}`;
   const existingKeyPromise = derivedAesKeyCache.get(cacheKey);
   if (existingKeyPromise) {
     return existingKeyPromise;
@@ -1106,7 +1101,7 @@ export async function deriveAesGcmKey(
       {
         name: "PBKDF2",
         salt: salt as unknown as BufferSource,
-        iterations: 100000,
+        iterations,
         hash: "SHA-256",
       },
       keyMaterial,
@@ -1125,6 +1120,33 @@ export async function deriveAesGcmKey(
   }
   derivedAesKeyCache.set(cacheKey, keyPromise);
   return keyPromise;
+}
+
+/**
+ * Decrypts an AES-256-GCM staging/companion ciphertext, trying the current 600k-iteration key first and the
+ * legacy 100k-iteration key second (Red-Team MED-02 versionless migration path for rows sealed pre-upgrade).
+ */
+export async function decryptWithStagingKeyFallback(
+  userId: string,
+  email: string | undefined,
+  salt: Uint8Array,
+  iv: Uint8Array,
+  ciphertext: Uint8Array
+): Promise<ArrayBuffer> {
+  let lastErr: unknown = null;
+  for (const iterations of [STAGING_PBKDF2_ITERATIONS, LEGACY_STAGING_PBKDF2_ITERATIONS]) {
+    try {
+      const key = await deriveAesGcmKey(userId, email, salt, undefined, iterations);
+      return await window.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: iv as unknown as BufferSource },
+        key,
+        ciphertext as unknown as BufferSource
+      );
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
 }
 
 export async function encryptStagingPayload(
@@ -1162,13 +1184,7 @@ export async function decryptStagingPayload(
     const salt = base64ToBytes(saltB64);
     const iv = base64ToBytes(ivB64);
     const ciphertext = base64ToBytes(encrypted_payload);
-    const key = await deriveAesGcmKey(userId, email, salt);
-
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
+    const decryptedBuffer = await decryptWithStagingKeyFallback(userId, email, salt, iv, ciphertext);
     const decompressedBytes = await maybeDecompressBytes(new Uint8Array(decryptedBuffer));
     const jsonStr = new TextDecoder().decode(decompressedBytes);
     return JSON.parse(jsonStr) as StagedCloudPayload;

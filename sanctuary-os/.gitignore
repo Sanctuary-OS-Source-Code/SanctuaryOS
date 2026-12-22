@@ -28,3 +28,6 @@ supabase/.temp
 *.njsproj
 *.sln
 *.sw?
+
+# Offline Spoke schema release signing key (never commit)
+.secrets/

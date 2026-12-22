@@ -7,7 +7,7 @@ import {
   getBundledSchema,
   getCachedOrBundledDefaultSchema,
 } from "../utils/bundledSchemas";
-import { readDir, readTextFile, writeTextFile, exists, remove } from "@tauri-apps/plugin-fs";
+import { readDir, readTextFile, writeTextFile, exists, remove } from "../utils/scopedFs";
 import { open } from "@tauri-apps/plugin-dialog";
 import enDefault from "../lexicons/en-default.json";
 import { normalizeSchemaSlot, normalizeTestMinRole } from "../utils/schemaChannel";

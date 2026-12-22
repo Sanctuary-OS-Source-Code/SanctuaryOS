@@ -87,11 +87,17 @@ async function deriveLegacyV2HandshakeToken(
   );
 }
 
+// Red-Team MED-02: handshake keys now use the same 600,000-iteration PBKDF2-HMAC-SHA256 work factor as the rest of
+// the zero-knowledge stack. 100,000 is retained ONLY as a decrypt fallback for in-flight legacy handshakes.
+const HANDSHAKE_PBKDF2_ITERATIONS = 600_000;
+const LEGACY_HANDSHAKE_PBKDF2_ITERATIONS = 100_000;
+
 async function deriveHandshakeAesKey(
   userId: string,
   email: string | undefined,
   salt: Uint8Array,
-  useLegacyV2 = false
+  useLegacyV2 = false,
+  iterations: number = HANDSHAKE_PBKDF2_ITERATIONS
 ): Promise<CryptoKey> {
   const vaultSecret = await resolveStagingVaultSecret(userId);
   const passphrase = useLegacyV2
@@ -108,7 +114,7 @@ async function deriveHandshakeAesKey(
     {
       name: "PBKDF2",
       salt: salt as unknown as BufferSource,
-      iterations: 100000,
+      iterations,
       hash: "SHA-256",
     },
     keyMaterial,
@@ -150,9 +156,14 @@ async function decryptHandshakePayload(
     const salt = base64ToBytesSafe(saltB64);
     const iv = base64ToBytesSafe(ivB64);
     const ciphertext = base64ToBytesSafe(encrypted_payload);
-    for (const useLegacyV2 of [false, true]) {
+    const attempts: Array<[boolean, number]> = [
+      [false, HANDSHAKE_PBKDF2_ITERATIONS],
+      [false, LEGACY_HANDSHAKE_PBKDF2_ITERATIONS],
+      [true, LEGACY_HANDSHAKE_PBKDF2_ITERATIONS],
+    ];
+    for (const [useLegacyV2, iterations] of attempts) {
       try {
-        const key = await deriveHandshakeAesKey(userId, email, salt, useLegacyV2);
+        const key = await deriveHandshakeAesKey(userId, email, salt, useLegacyV2, iterations);
         const decryptedBuffer = await window.crypto.subtle.decrypt(
           { name: "AES-GCM", iv: iv as unknown as BufferSource },
           key,

@@ -1,6 +1,6 @@
 import { EmptyState, VAULT_CHIP_CLASS } from "../shared";
 import { useState, useEffect } from "react";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../utils/scopedFs";
 import { UniversalCard } from "../components/universal/UniversalCard";
 import { openSanctuaryContextMenu, SanctuaryContextMenuItem } from "../shared-components/ContextMenu";
 import { hasIdeCachedDraft } from "../hooks/useMasonFiles";

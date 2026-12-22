@@ -19,7 +19,8 @@ import {
   enforceHubAssetTakedown,
   enforceNonModSpokeUgcTakedown,
   runStatutoryAndRetentionWatchdog,
-  tryOpenWithOfflinePrivateKey,
+  assertNoOfflinePrivateKeyInPayload,
+  isOfflineAsymEnvelope,
   trySealWithOfflinePublicKey,
 } from './statutoryHelpers.ts'
 
@@ -204,19 +205,19 @@ function parseDirectUrlIdentifierHints(rawTokens: string[]): {
   }
 }
 
+// Red-Team HIGH-01: DMCA contact vaults derive ONLY from the dedicated `SPOKE_VAULT_MASTER_KEY` ring. The former
+// unsalted SHA-256(`SUPABASE_SERVICE_ROLE_KEY`) `srk1` fallback was removed (split-custody collapse + rotation data loss).
 async function resolveDmcaKeyRing(): Promise<Array<{ kid: string; key: Uint8Array }>> {
+  let ring: Array<{ kid: string; key: Uint8Array }> = []
   try {
-    const ring = getMasterKeyRing()
-    if (ring.length > 0) return ring
+    ring = getMasterKeyRing()
   } catch {
-    // Fallback to HKDF over service role key when dedicated master key env is absent
+    ring = []
   }
-  const fallbackSecret = String(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim()
-  if (!fallbackSecret) {
-    throw new Error('Server configuration missing DMCA sealing key material')
+  if (ring.length === 0) {
+    throw new Error('Server configuration missing DMCA sealing key material (SPOKE_VAULT_MASTER_KEY)')
   }
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(fallbackSecret))
-  return [{ kid: 'srk1', key: new Uint8Array(digest) }]
+  return ring
 }
 
 async function deriveDmcaAesKey(masterKeyBytes: Uint8Array, noticeId: string) {
@@ -269,13 +270,12 @@ async function sealLegalContact(
 
 async function openLegalContact(
   sealed: string,
-  noticeId: string,
-  offlinePrivateKeyJwk?: Record<string, any> | string | null
+  noticeId: string
 ): Promise<Record<string, any> | null> {
   if (!sealed) return null
-  if (sealed.startsWith('enc:asym1:')) {
-    return await tryOpenWithOfflinePrivateKey(sealed, `dmca:${noticeId}`, offlinePrivateKeyJwk)
-  }
+  // Red-Team MED-01: offline-sealed envelopes are NEVER decrypted server-side; they are released sealed
+  // to authorized Keepers and unsealed locally in the browser.
+  if (isOfflineAsymEnvelope(sealed)) return null
   if (!sealed.startsWith('enc:dmca1:')) return null
   const parts = sealed.split(':')
   if (parts.length !== 5) return null
@@ -1253,7 +1253,7 @@ export async function handleSubmitDmcaOrLegalNotice(ctx: {
         claimant_company_or_agent: companyOrAgent || null,
         claimant_email_domain: replyDomain || null,
         statutory_signature_verified: true,
-        offline_public_key_sealed: sealedContact.startsWith('enc:asym1:'),
+        offline_public_key_sealed: isOfflineAsymEnvelope(sealedContact),
         auto_flagged: autoFlagged,
         auto_hidden_tier1: autoFlagged,
         auto_hidden_tier: autoFlagged ? (noticeType === 'take_it_down_ncii' ? 6 : 5) : null,
@@ -2007,7 +2007,7 @@ export async function handleListSpokeDmcaNotices(ctx: {
       const safeContactPayload = {
         company_or_agent: storedOrg,
         has_sealed_contact: hasSealedEnvelope,
-        requires_offline_private_key: String(row.sealed_legal_contact || '').startsWith('enc:asym1:'),
+        requires_offline_private_key: isOfflineAsymEnvelope(row.sealed_legal_contact),
         statutory_signature_verified: Boolean(
           row.metadata?.statutory_signature_verified || row.electronic_signature
         ),
@@ -2074,6 +2074,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
   const subAction = String(payload?.triage_action || '').trim().toUpperCase()
   const resolutionNotes = String(payload?.resolution_notes || '').trim().slice(0, 1500)
 
+  assertNoOfflinePrivateKeyInPayload(payload)
   if (!UUID_REGEX.test(noticeId)) throw new Error('Invalid notice_id')
   if (
     ![
@@ -2140,11 +2141,28 @@ export async function handleExecuteDmcaTriageAction(ctx: {
     if (!isKeeper) {
       throw new Error('Forbidden: Only Keepers Core may unseal statutory contact custody envelopes.')
     }
-    const decrypted = await openLegalContact(
-      String(notice.sealed_legal_contact || ''),
-      noticeId,
-      payload?.offline_private_key_jwk || null
-    )
+    const sealedContact = String(notice.sealed_legal_contact || '')
+    if (isOfflineAsymEnvelope(sealedContact)) {
+      // Release the SEALED envelope + AAD context only; the Keeper unseals locally with the offline key.
+      await writeSafeAuditLog(supabaseAdmin, {
+        action: 'Released Sealed Statutory Legal Contact Envelope for Local Unseal',
+        target_table: 'dmca_compliance_notices',
+        target_name: `#${noticeId.slice(0, 8)} (${sealedContact.slice(0, 10)})`,
+        actor_id: hubActorId,
+        game_name: 'Core OS',
+        reason: resolutionNotes,
+      })
+      return {
+        ok: true,
+        notice_id: noticeId,
+        decrypted_contact: null,
+        requires_local_unseal: true,
+        sealed_envelope: sealedContact,
+        aad_context: `dmca:${noticeId}`,
+        envelope_version: sealedContact.split(':')[1] || null,
+      }
+    }
+    const decrypted = await openLegalContact(sealedContact, noticeId)
     await writeSafeAuditLog(supabaseAdmin, {
       action: 'Audited Statutory Legal Contact Unseal',
       target_table: 'dmca_compliance_notices',
@@ -2157,8 +2175,7 @@ export async function handleExecuteDmcaTriageAction(ctx: {
       ok: true,
       notice_id: noticeId,
       decrypted_contact: decrypted,
-      requires_offline_private_key:
-        !decrypted && String(notice.sealed_legal_contact || '').startsWith('enc:asym1:'),
+      requires_local_unseal: false,
     }
   }
 

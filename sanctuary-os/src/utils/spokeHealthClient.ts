@@ -8,6 +8,8 @@ import spokeMigV14Raw from "../../../migrations/spoke/0013_cryptographic_mod_lin
 import spokeMigV15Raw from "../../../migrations/spoke/0014_spoke_application_readiness_validator.sql?raw";
 import spokeMigV15bRaw from "../../../migrations/spoke/0015_homestead_telemetry_dedup_and_retention.sql?raw";
 import spokeMigV16Raw from "../../../migrations/spoke/0016_zero_pii_uuid_blinding_audit_and_watchdog.sql?raw";
+import spokeMigV17Raw from "../../../migrations/spoke/0017_statutory_watchdog_flood_drain.sql?raw";
+import spokeMigV18Raw from "../../../migrations/spoke/0018_red_team_hardening.sql?raw";
 import { supabaseAuth, SANCTUARY_CONFIG, getActiveGameClient } from "../supabase";
 
 export const EXPECTED_SPOKE_SCHEMA_VERSION = 16;
@@ -37,6 +39,12 @@ export interface SpokeHealthSnapshot {
   active_gateway_tokens: number;
   applied_migrations: Array<{ version: number; name: string; applied_at?: string }>;
   checked_at: string;
+  /** Newest published Spoke schema release (may exceed the v16 readiness baseline). */
+  latest_schema_version?: number;
+  /** Gateway-computed releases newer than `schema_version` (an available update, not breakage). */
+  pending_schema_releases?: Array<{ version: number; migration: string; publishedAt: string; security: boolean }>;
+  /** Partners Agreement escalation currently owed for ignoring a release past its grace window. */
+  schema_escalation?: { stage: string; target_version: number | null; days_overdue: number };
 }
 
 export interface SpokeApplicationValidationReport {
@@ -148,6 +156,14 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
     chunks.push(spokeMigV15bRaw);
     chunks.push(spokeMigV16Raw);
     steps.push("v16 Homestead Telemetry Dedup, Pairwise Blinded UUIDs & Statutory Watchdog");
+  }
+  if (ver > 0 && ver < 17) {
+    chunks.push(spokeMigV17Raw);
+    steps.push("v17 Statutory Watchdog Flood Drain");
+  }
+  if (ver > 0 && ver < 18) {
+    chunks.push(spokeMigV18Raw);
+    steps.push("v18 Red-Team Hardening (Self-Ban RPC & Scrubber Status)");
   }
 
   // If unexpected core baseline tables or policies are missing, fall back to full idempotent schema.sql
@@ -392,6 +408,8 @@ export function buildApplyingSpokeUpgradeSql(
     chunks.push(spokeMigV15bRaw);
     chunks.push(spokeMigV16Raw);
   }
+  if (ver > 0 && ver < 17) chunks.push(spokeMigV17Raw);
+  if (ver > 0 && ver < 18) chunks.push(spokeMigV18Raw);
   if (chunks.length === 0) {
     return {
       mode: "full_bootstrap",

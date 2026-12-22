@@ -23,6 +23,11 @@ import {
   UniversalTextArea,
 } from "../../components/universal/UniversalLayout";
 import { CommandScreenSectionHeading } from "../SharedCommandScreenLayout";
+import { StatutoryVaultKeyCustodyCard } from "./StatutoryVaultKeyCustodyCard";
+import {
+  detectOfflinePrivateKeyFormat,
+  unsealStatutoryEnvelopeLocally,
+} from "../../lib/statutoryHybridVaultKeys";
 import { SidePanelPillToggle } from "../../components/layouts/ElevatedHubLayout";
 import { invalidateHubCommandCache } from "../../utils/hubCommandCache";
 import { formatSanctuaryDate } from "../../utils/dateUtils";
@@ -1157,12 +1162,14 @@ export function DmcaNoticeReviewSidePanel({
       setShowSealedLegalPii(true);
       return;
     }
-    if (notice.metadata?.offline_public_key_sealed && !offlinePrivKeyJwk.trim()) {
+    if (notice.metadata?.offline_public_key_sealed && !detectOfflinePrivateKeyFormat(offlinePrivKeyJwk)) {
       setShowOfflineKeyPrompt(true);
       return;
     }
     setIsUnsealingContact(true);
     try {
+      // Red-Team MED-01: the offline private key is NEVER sent to the gateway. The gateway releases the
+      // sealed envelope (audited) and we decrypt locally with a client-computed AAD context.
       const token = useStore.getState().session?.access_token || "";
       const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -1175,31 +1182,52 @@ export function DmcaNoticeReviewSidePanel({
               resolutionNotes.trim() ||
               "Audited Keepers Core statutory legal service unseal",
             caller_context: "keepers_core",
-            ...(offlinePrivKeyJwk.trim()
-              ? { offline_private_key_jwk: offlinePrivKeyJwk.trim() }
-              : {}),
           },
         },
       });
-      if (data?.requires_offline_private_key) {
-        setShowOfflineKeyPrompt(true);
-        useStore
-          .getState()
-          .pushStatus(
-            t(
-              "dmca_offline_privkey_required_toast",
-              "Offline P-256 Private Key JWK required to unseal this asymmetric statutory envelope."
-            ),
-            "warning"
-          );
-        return;
-      }
-      if (error || data?.error || !data?.decrypted_contact) {
+      if (error || data?.error) {
         throw new Error(
-          error?.message || data?.error || "Failed to unseal statutory contact envelope"
+          error?.message ||
+            data?.error ||
+            t("dmca_unseal_failed_toast", "Failed to unseal the statutory contact envelope.")
         );
       }
-      setUnsealedContact(data.decrypted_contact);
+      let contact = data?.decrypted_contact || null;
+      if (data?.requires_local_unseal && data?.sealed_envelope) {
+        if (!detectOfflinePrivateKeyFormat(offlinePrivKeyJwk)) {
+          setShowOfflineKeyPrompt(true);
+          useStore
+            .getState()
+            .pushStatus(
+              t(
+                "dmca_offline_privkey_bundle_required_toast",
+                "Offline private key required to unseal this asymmetric statutory envelope (hybrid bundle or legacy P-256 JWK)."
+              ),
+              "warning"
+            );
+          return;
+        }
+        contact = await unsealStatutoryEnvelopeLocally({
+          sealedEnvelope: String(data.sealed_envelope),
+          expectedAadContext: `dmca:${notice.id}`,
+          serverAadContext: data.aad_context,
+          privateKeyMaterial: offlinePrivKeyJwk,
+        });
+        if (!contact) {
+          throw new Error(
+            t(
+              "statutory_local_unseal_failed_toast",
+              "Local unseal failed. Check that this is the offline private key matching the envelope."
+            )
+          );
+        }
+      }
+      if (!contact) {
+        throw new Error(
+          t("dmca_unseal_failed_toast", "Failed to unseal the statutory contact envelope.")
+        );
+      }
+      setUnsealedContact(contact);
       setShowSealedLegalPii(true);
       setShowOfflineKeyPrompt(false);
       setOfflinePrivKeyJwk("");
@@ -1391,15 +1419,24 @@ export function DmcaNoticeReviewSidePanel({
                 <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col gap-2.5 no-text-case">
                   <UniversalTextArea
                     label={t(
-                      "dmca_offline_privkey_jwk_label",
-                      "Offline Statutory P-256 Private Key (JWK)"
+                      "dmca_offline_privkey_bundle_label",
+                      "Offline Statutory Private Key (Hybrid Bundle or Legacy P-256 JWK)"
                     )}
                     value={offlinePrivKeyJwk}
                     onChange={setOfflinePrivKeyJwk}
                     rows={3}
-                    placeholder='{"kty":"EC","crv":"P-256","d":"..."}'
+                    placeholder={t(
+                      "dmca_offline_privkey_bundle_placeholder",
+                      "Paste the ssv2priv. bundle or a legacy P-256 private JWK"
+                    )}
                     className="font-mono text-xs"
                   />
+                  <span className="text-[11px] text-[var(--subtext)]">
+                    {t(
+                      "statutory_local_unseal_hint",
+                      "Decrypted locally in your browser. The private key is never sent to the server."
+                    )}
+                  </span>
                   <div className="flex justify-end gap-2">
                     <ActionButton
                       variant="glass"
@@ -1412,7 +1449,9 @@ export function DmcaNoticeReviewSidePanel({
                     <ActionButton
                       variant="accent"
                       icon={t("icon_lock_open", "lock_open")}
-                      disabled={!offlinePrivKeyJwk.trim() || isUnsealingContact}
+                      disabled={
+                        !detectOfflinePrivateKeyFormat(offlinePrivKeyJwk) || isUnsealingContact
+                      }
                       label={t("dmca_decrypt_envelope_btn", "Unseal Envelope")}
                       onClick={handleToggleAuditedUnseal}
                     />
@@ -2671,6 +2710,8 @@ export default function DmcaOversightQueueSection({
             </div>
           </div>
         )}
+
+        {isKeepersView && noticeTypeFilter === "dmca_only" && <StatutoryVaultKeyCustodyCard />}
       </div>
 
       <DmcaAllNoticesSidePanel

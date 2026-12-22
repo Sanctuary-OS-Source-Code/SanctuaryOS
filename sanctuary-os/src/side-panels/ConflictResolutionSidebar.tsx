@@ -30,6 +30,8 @@ import {
   resolveAgnosticArtifactTypeLabel,
 } from "../utils/conflictEngine";
 import { formatCleanModTitle } from "./incompatible-panel/issueEvaluator";
+import { useModalStore } from "../store/modalStore";
+import { computeYeetCascadeForTarget, type AtomicAffectedModItem } from "../utils/atomicEquipLogic";
 
 const cleanModName = (name: string) => {
   let cleaned = formatDisplayName(String(name).split("/").pop()?.split("\\").pop() || name);
@@ -85,6 +87,7 @@ export default function ConflictResolutionSidebar({
   const playSets = useStore((state) => state.playSets);
   const setPlaySets = useStore((state) => state.setPlaySets);
   const vaultPath = useStore((state) => state.vaultPath);
+  const anarchyRules = useStore((state) => state.anarchyRules);
   const [selectedMod, setSelectedMod] = useState<string | null>(null);
   const [fileWinnerState, setFileWinnerState] = useState<Record<string, "A" | "B">>({});
 
@@ -157,7 +160,52 @@ export default function ConflictResolutionSidebar({
     return stripped.split("/")[0] || stripped;
   };
 
-  const applyPerFileWinner = async (relFile: string, winnerSide: "A" | "B") => {
+  const toNormModPath = (rawName: string) =>
+    stripPriorityTierPrefix(String(rawName || ""), activeGameSchema)
+      .replace(/\\/g, "/")
+      .replace(/^\/+/, "")
+      .toLowerCase();
+
+  // Resolves the physical {Mod} entry being masked and runs the same deterministic Yeet Cascade engine used for
+  // unequips, returning every OTHER equipped Twin / suite member / dependent that would lose this file.
+  const findCoupledCasualtiesForMaskedFile = (
+    loserFolder: string,
+    normFile: string,
+    matchedSet: any
+  ): AtomicAffectedModItem[] => {
+    const list: any[] = Array.isArray(modList) ? modList : [];
+    if (list.length === 0) return [];
+    const fullRel = `${loserFolder.toLowerCase()}/${normFile}`;
+    const target = list.find((m: any) => {
+      if (!m || m.isVirtual || !m.name) return false;
+      const n = toNormModPath(m.name);
+      return n === fullRel || n === normFile || n.endsWith(`/${fullRel}`);
+    });
+    if (!target) return [];
+
+    const scopedNames: Set<string> | null =
+      matchedSet && Array.isArray(matchedSet.mods)
+        ? new Set(matchedSet.mods.map((n: string) => toNormModPath(n)))
+        : null;
+    const equippedPhysicalMods = list.filter(
+      (m: any) => m && !m.isVirtual && m.name && (!scopedNames || scopedNames.has(toNormModPath(m.name)))
+    );
+
+    try {
+      return computeYeetCascadeForTarget({
+        targetMod: target,
+        equippedPhysicalMods,
+        activeGameSchema,
+        playSets: Array.isArray(playSets) ? playSets : [],
+        familyRulesEnabled: anarchyRules?.family !== false,
+        dependenciesRulesEnabled: anarchyRules?.dependencies !== false,
+      }).filter((c) => c.rawName !== target.name);
+    } catch {
+      return [];
+    }
+  };
+
+  const applyPerFileWinner = async (relFile: string, winnerSide: "A" | "B", confirmedCohesion = false) => {
     const normFile = relFile.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
     const winnerFolder = toCleanFolderKey(winnerSide === "A" ? conflict.modA : conflict.modB);
     const loserFolder = toCleanFolderKey(winnerSide === "A" ? conflict.modB : conflict.modA);
@@ -165,13 +213,28 @@ export default function ConflictResolutionSidebar({
       return;
     }
 
-    setFileWinnerState((prev) => ({ ...prev, [normFile]: winnerSide }));
-
     const matchedSet = Array.isArray(playSets)
       ? playSets.find(
           (s: any) => scanScope && s.name.toLowerCase() === scanScope.toLowerCase()
         )
       : null;
+
+    // Post-Dev.21 Audit §3.1: per-file VFS masks keep the parent {Mod} equipped, so Yeet Cascade never fires.
+    // Before hiding, check whether the masked file is a coupled Twin / suite / prerequisite and warn first.
+    if (!confirmedCohesion && anarchyRules?.intercept !== false) {
+      const coupled = findCoupledCasualtiesForMaskedFile(loserFolder, normFile, matchedSet);
+      if (coupled.length > 0) {
+        useModalStore.getState().setYeetConfirmPending({
+          mode: "vfs_mask_cohesion",
+          targetTitle: formatDisplayName(relFile.split(/[\\/]/).pop() || relFile),
+          casualties: coupled,
+          onConfirm: () => void applyPerFileWinner(relFile, winnerSide, true),
+        });
+        return;
+      }
+    }
+
+    setFileWinnerState((prev) => ({ ...prev, [normFile]: winnerSide }));
 
     if (matchedSet) {
       setPlaySets((prevSets: any[]) =>

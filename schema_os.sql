@@ -532,7 +532,7 @@ CREATE TABLE IF NOT EXISTS public.spoke_compliance_infractions (
     dmca_notice_id UUID REFERENCES public.dmca_compliance_notices(id) ON DELETE SET NULL,
     alert_broadcast_id UUID REFERENCES public.keeper_system_broadcasts(id) ON DELETE SET NULL,
     infraction_type TEXT NOT NULL DEFAULT 'dmca_sla_overdue'
-        CHECK (infraction_type IN ('dmca_sla_overdue', 'dmca_counter_overdue', 'take_it_down_sla_overdue', 'take_it_down_36h_auto_purge', 'report_act_escalation', 'malware_sla', 'compliance_covenant', 'other')),
+        CHECK (infraction_type IN ('dmca_sla_overdue', 'dmca_counter_overdue', 'take_it_down_sla_overdue', 'take_it_down_36h_auto_purge', 'report_act_escalation', 'malware_sla', 'compliance_covenant', 'schema_update_overdue', 'other')),
     severity TEXT NOT NULL DEFAULT 'strike'
         CHECK (severity IN ('warning', 'strike', 'critical')),
     title TEXT NOT NULL,
@@ -1408,8 +1408,8 @@ BEGIN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
-    IF left(v_clean_env, 7) <> 'enc:v1:' THEN
-        RAISE EXCEPTION 'Spoke credential must be sealed in an enc:v1 envelope before DB storage';
+    IF left(v_clean_env, 7) NOT IN ('enc:v1:', 'enc:v2:') THEN
+        RAISE EXCEPTION 'Spoke credential must be sealed in an enc:v1 / enc:v2 envelope before DB storage';
     END IF;
 
     SELECT vault_secret_id INTO v_existing_vault_id
@@ -2449,15 +2449,7 @@ GRANT ALL ON TABLE public.hardware_bans TO service_role;
 DROP POLICY IF EXISTS "hub_hardware_bans_insert" ON public.hardware_bans;
 CREATE POLICY "hub_hardware_bans_insert" ON public.hardware_bans
     FOR INSERT TO authenticated
-    WITH CHECK (
-        sanctuary_internal.is_hub_keeper()
-        OR (
-            (SELECT auth.uid()) IS NOT NULL
-            AND length(btrim(hwid_hash)) = 64
-            AND banned_by IS NULL
-            AND reason IN ('Nuclear Override', 'Malware Evasion')
-        )
-    );
+    WITH CHECK (sanctuary_internal.is_hub_keeper());
 DROP POLICY IF EXISTS "hub_hardware_bans_update" ON public.hardware_bans;
 CREATE POLICY "hub_hardware_bans_update" ON public.hardware_bans
     FOR UPDATE TO authenticated USING (sanctuary_internal.is_hub_keeper()) WITH CHECK (sanctuary_internal.is_hub_keeper());
@@ -2555,6 +2547,19 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.author_id IS NOT NULL AND NEW.author_id IS DISTINCT FROM (SELECT auth.uid()) THEN
+            RAISE EXCEPTION 'Forbidden: Tickets can only be filed under your own author_id';
+        END IF;
+        NEW.assigned_to := NULL;
+        NEW.specialist_ids := '{}'::uuid[];
+        NEW.escalated_scope := NULL;
+        IF upper(COALESCE(NEW.status, 'NEW')) NOT IN ('NEW', 'OPEN') THEN
+            NEW.status := 'NEW';
+        END IF;
+        RETURN NEW;
+    END IF;
+
     IF NEW.author_id IS DISTINCT FROM OLD.author_id THEN
         RAISE EXCEPTION 'Forbidden: Only Keepers Core Staff can reassign ticket author_id';
     END IF;
@@ -2583,7 +2588,7 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_guard_keeper_ticket_columns ON public.keeper_tickets;
 CREATE TRIGGER trg_guard_keeper_ticket_columns
-    BEFORE UPDATE ON public.keeper_tickets
+    BEFORE INSERT OR UPDATE ON public.keeper_tickets
     FOR EACH ROW
     EXECUTE FUNCTION sanctuary_internal.guard_keeper_ticket_columns();
 
@@ -3343,11 +3348,21 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 DO $$
+DECLARE
+    v_status TEXT;
 BEGIN
-    EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_auth_session_pii ON auth.sessions';
-    EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_auth_session_pii_trigger()';
-EXCEPTION WHEN OTHERS THEN
-    NULL;
+    BEGIN
+        EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_auth_session_pii ON auth.sessions';
+        EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_auth_session_pii_trigger()';
+        v_status := 'attached';
+    EXCEPTION WHEN OTHERS THEN
+        v_status := 'unavailable:' || SQLSTATE;
+        RAISE WARNING 'Sanctuary OS: auth.sessions PII scrubber trigger could not be attached (%: %). The 15-minute watchdog sweep remains the fallback.', SQLSTATE, SQLERRM;
+    END;
+    INSERT INTO sanctuary_internal.runtime_secrets (key, value, vault_secret_id, updated_at)
+    VALUES ('auth_session_scrub_trigger_status', v_status, NULL, NOW())
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value, vault_secret_id = NULL, updated_at = NOW();
 END $$;
 
 -- Federated Account Erasure Helper (Service-Role Only)
@@ -3564,6 +3579,320 @@ $$;
 REVOKE ALL ON FUNCTION public.internal_execute_zero_pii_retention_sweep() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.internal_execute_zero_pii_retention_sweep() TO service_role;
 
+-- ============================================================================
+-- HUB 0010: PERSISTENT STATUTORY WATCHDOG CADENCE (Post-Dev.21 Audit)
+-- ============================================================================
+-- Atomic sweep-slot claim: a single UPSERT guarded by the interval predicate, so two concurrent isolates
+-- cannot both win the same 15-minute window.
+CREATE OR REPLACE FUNCTION public.claim_hub_watchdog_sweep_slot(
+    p_min_interval_seconds INTEGER DEFAULT 900,
+    p_force BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_now_epoch BIGINT := EXTRACT(EPOCH FROM NOW())::BIGINT;
+    v_interval BIGINT := GREATEST(60, COALESCE(p_min_interval_seconds, 900));
+    v_claimed_epoch TEXT;
+    v_last_epoch BIGINT := 0;
+BEGIN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    INSERT INTO sanctuary_internal.runtime_secrets AS rs (key, value, vault_secret_id, updated_at)
+    VALUES ('last_hub_watchdog_sweep_epoch', v_now_epoch::TEXT, NULL, NOW())
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value,
+        vault_secret_id = NULL,
+        updated_at = NOW()
+    WHERE COALESCE(p_force, false)
+       OR rs.value !~ '^[0-9]+$'
+       OR (v_now_epoch - rs.value::BIGINT) >= v_interval
+    RETURNING rs.value INTO v_claimed_epoch;
+
+    IF v_claimed_epoch IS NOT NULL THEN
+        RETURN jsonb_build_object('claimed', true, 'last_sweep_epoch', v_now_epoch);
+    END IF;
+
+    SELECT CASE WHEN value ~ '^[0-9]+$' THEN value::BIGINT ELSE 0 END
+    INTO v_last_epoch
+    FROM sanctuary_internal.runtime_secrets
+    WHERE key = 'last_hub_watchdog_sweep_epoch';
+
+    RETURN jsonb_build_object('claimed', false, 'last_sweep_epoch', COALESCE(v_last_epoch, 0));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_hub_watchdog_sweep_slot(INTEGER, BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_hub_watchdog_sweep_slot(INTEGER, BOOLEAN) TO service_role;
+
+-- pg_cron dispatcher: posts the cron action to game-gateway via pg_net. No-op when pg_net or secrets are absent.
+CREATE OR REPLACE FUNCTION sanctuary_internal.dispatch_hub_statutory_watchdog()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_url TEXT;
+    v_secret TEXT;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'net') THEN
+        RETURN;
+    END IF;
+
+    v_url := sanctuary_internal.read_runtime_secret('hub_watchdog_gateway_url');
+    v_secret := sanctuary_internal.read_runtime_secret('hub_watchdog_cron_secret');
+    IF COALESCE(v_url, '') = '' OR length(COALESCE(v_secret, '')) < 32 THEN
+        RETURN;
+    END IF;
+
+    EXECUTE 'SELECT net.http_post(url := $1, headers := $2, body := $3, timeout_milliseconds := $4)'
+    USING
+        v_url,
+        jsonb_build_object('Content-Type', 'application/json', 'x-sanctuary-watchdog-secret', v_secret),
+        jsonb_build_object('action', 'cron_statutory_and_retention_watchdog'),
+        120000;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.dispatch_hub_statutory_watchdog() FROM PUBLIC, anon, authenticated;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron')
+       AND to_regnamespace('cron') IS NOT NULL THEN
+        BEGIN
+            PERFORM cron.unschedule('sanctuary_hub_statutory_watchdog');
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+        PERFORM cron.schedule(
+            'sanctuary_hub_statutory_watchdog',
+            '*/15 * * * *',
+            $cron$SELECT sanctuary_internal.dispatch_hub_statutory_watchdog();$cron$
+        );
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+-- Backs the Hour-36 drain loop (`notice_type = take_it_down_ncii AND metadata->>auto_purged_36h_at IS NULL`).
+CREATE INDEX IF NOT EXISTS idx_dmca_notices_take_it_down_36h_due
+    ON public.dmca_compliance_notices (created_at)
+    WHERE notice_type = 'take_it_down_ncii' AND (metadata ->> 'auto_purged_36h_at') IS NULL;
+
+-- ============================================================================
+-- HUB 0011: RED-TEAM HARDENING (atomic self hardware-ban RPC + Zero-PII scrubber status)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.submit_self_hardware_ban(
+    p_hwid_hash TEXT,
+    p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_uid UUID := (SELECT auth.uid());
+    v_hash TEXT := lower(btrim(COALESCE(p_hwid_hash, '')));
+    v_reason TEXT := btrim(COALESCE(p_reason, ''));
+    v_already_banned BOOLEAN := false;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+    IF v_hash !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'Invalid hardware hash';
+    END IF;
+    IF v_reason NOT IN ('Nuclear Override', 'Malware Evasion') THEN
+        RAISE EXCEPTION 'Invalid self-ban reason';
+    END IF;
+
+    SELECT COALESCE(is_banned, false) INTO v_already_banned
+    FROM public.profiles
+    WHERE id = v_uid
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    -- One self-submitted hash per identity: an already-suspended account cannot keep injecting hashes.
+    IF v_already_banned THEN
+        RETURN jsonb_build_object('ok', true, 'recorded', false, 'reason', 'already_suspended');
+    END IF;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+    UPDATE public.profiles
+    SET is_banned = true,
+        blacklist_reason = v_reason
+    WHERE id = v_uid;
+    PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+
+    INSERT INTO public.hardware_bans (hwid_hash, reason, banned_by)
+    VALUES (v_hash, v_reason, NULL)
+    ON CONFLICT (hwid_hash) DO NOTHING;
+
+    RETURN jsonb_build_object('ok', true, 'recorded', true);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.submit_self_hardware_ban(TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_self_hardware_ban(TEXT, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_zero_pii_scrubber_status()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_trigger_attached BOOLEAN := false;
+    v_pii_rows INTEGER := NULL;
+    v_last_sweep BIGINT := 0;
+    v_recorded TEXT := NULL;
+BEGIN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role')
+       AND NOT sanctuary_internal.is_hub_staff() THEN
+        RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    SELECT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = to_regclass('auth.sessions')
+          AND tgname = 'trg_sanctuary_scrub_auth_session_pii'
+          AND NOT tgisinternal
+    ) INTO v_trigger_attached;
+
+    BEGIN
+        SELECT COUNT(*)::INTEGER INTO v_pii_rows
+        FROM auth.sessions
+        WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+    EXCEPTION WHEN OTHERS THEN
+        v_pii_rows := NULL;
+    END;
+
+    SELECT value INTO v_recorded FROM sanctuary_internal.runtime_secrets WHERE key = 'auth_session_scrub_trigger_status';
+    SELECT CASE WHEN value ~ '^[0-9]+$' THEN value::BIGINT ELSE 0 END INTO v_last_sweep
+    FROM sanctuary_internal.runtime_secrets WHERE key = 'last_hub_watchdog_sweep_epoch';
+
+    RETURN jsonb_build_object(
+        'session_trigger_attached', v_trigger_attached,
+        'session_trigger_recorded_status', COALESCE(v_recorded, 'unknown'),
+        'sessions_with_pii', v_pii_rows,
+        'last_watchdog_sweep_epoch', COALESCE(v_last_sweep, 0),
+        'mode', CASE WHEN v_trigger_attached THEN 'realtime_trigger' ELSE 'watchdog_sweep_15m' END
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_zero_pii_scrubber_status() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_zero_pii_scrubber_status() TO authenticated, service_role;
+
+-- ============================================================================
+-- HUB 0012: SPOKE SCHEMA UPDATE LIFECYCLE
+-- ============================================================================
+ALTER TABLE public.spoke_compliance_infractions
+    DROP CONSTRAINT IF EXISTS spoke_compliance_infractions_infraction_type_check;
+ALTER TABLE public.spoke_compliance_infractions
+    ADD CONSTRAINT spoke_compliance_infractions_infraction_type_check
+    CHECK (infraction_type IN (
+        'dmca_sla_overdue', 'dmca_counter_overdue', 'take_it_down_sla_overdue', 'take_it_down_36h_auto_purge',
+        'report_act_escalation', 'malware_sla', 'compliance_covenant', 'schema_update_overdue', 'other'
+    ));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_spoke_infractions_schema_update_open
+    ON public.spoke_compliance_infractions (spoke_id, severity, ((metadata ->> 'target_schema_version')))
+    WHERE infraction_type = 'schema_update_overdue' AND status <> 'resolved';
+
+ALTER TABLE IF EXISTS public.sanctuary_games
+    ADD COLUMN IF NOT EXISTS spoke_schema_checked_at TIMESTAMPTZ;
+
+-- ============================================================================
+-- HUB 0013: SPOKE SCHEMA RELEASES REGISTRY
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.spoke_schema_releases (
+    version INTEGER PRIMARY KEY CHECK (version > 16),
+    migration_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    changes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'high', 'critical')),
+    published_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    warning_after_days INTEGER NOT NULL DEFAULT 21 CHECK (warning_after_days >= 0),
+    strike_after_days INTEGER NOT NULL DEFAULT 45 CHECK (strike_after_days >= 1),
+    skip_warning_step BOOLEAN NOT NULL DEFAULT false,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.spoke_schema_releases ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "hub_spoke_schema_releases_select" ON public.spoke_schema_releases;
+CREATE POLICY "hub_spoke_schema_releases_select" ON public.spoke_schema_releases
+    FOR SELECT TO public USING (true);
+
+DROP POLICY IF EXISTS "hub_spoke_schema_releases_insert" ON public.spoke_schema_releases;
+CREATE POLICY "hub_spoke_schema_releases_insert" ON public.spoke_schema_releases
+    FOR INSERT TO authenticated WITH CHECK (sanctuary_internal.is_hub_staff());
+
+DROP POLICY IF EXISTS "hub_spoke_schema_releases_update" ON public.spoke_schema_releases;
+CREATE POLICY "hub_spoke_schema_releases_update" ON public.spoke_schema_releases
+    FOR UPDATE TO authenticated
+    USING (sanctuary_internal.is_hub_staff())
+    WITH CHECK (sanctuary_internal.is_hub_staff());
+
+DROP POLICY IF EXISTS "hub_spoke_schema_releases_delete" ON public.spoke_schema_releases;
+CREATE POLICY "hub_spoke_schema_releases_delete" ON public.spoke_schema_releases
+    FOR DELETE TO authenticated USING (sanctuary_internal.is_hub_staff());
+
+GRANT SELECT ON public.spoke_schema_releases TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.spoke_schema_releases TO authenticated;
+GRANT ALL ON public.spoke_schema_releases TO service_role;
+
+INSERT INTO public.spoke_schema_releases (
+    version, migration_name, title, summary, changes, priority, published_at,
+    warning_after_days, strike_after_days, skip_warning_step, is_active
+) VALUES
+    (
+        17,
+        '0017_statutory_watchdog_flood_drain',
+        'Statutory Watchdog Flood Drain',
+        'Lets the automatic 36-hour takedown safeguard clear up to 500 pending notices per pass, oldest first, so a sudden flood of filings is handled in one sweep.',
+        '["Updates the background watchdog function only — no tables, columns, or community data change.", "Takedown holds now process oldest-first, up to 500 per 15-minute pass (was 25)."]'::jsonb,
+        'normal',
+        '2026-12-20T00:00:00Z',
+        21,
+        45,
+        false,
+        true
+    ),
+    (
+        18,
+        '0018_red_team_hardening',
+        'Security Hardening',
+        'Closes a hardware-ban injection path, reports whether session IP scrubbing is active, adds signature algorithm tags for future post-quantum keys, and fixes the health check falsely reporting locked-down tables as missing permissions.',
+        '["Hardware bans: only staff and the Hub gateway can add entries; self-bans go through a new atomic RPC that suspends the caller.", "Adds two columns (signing key algorithm, lineage root algorithm) defaulting to Ed25519 — existing rows are kept.", "Records whether the session IP/User-Agent scrubber trigger is attached and exposes a status check.", "Refreshes the health inspector, readiness validator, and self-repair RPCs (fixes the false permission drift).", "Installs one-click updates: future releases apply with a single button after Keepers'' signature is verified inside your database."]'::jsonb,
+        'high',
+        '2026-12-21T00:00:00Z',
+        14,
+        30,
+        false,
+        true
+    )
+ON CONFLICT (version) DO NOTHING;
+
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_hub_baseline'),
     (2, '0002_hub_schema_versioning_and_staging_scale'),
@@ -3573,7 +3902,11 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (6, '0006_report_act_preservations_and_statutory_tiers'),
     (7, '0007_take_it_down_36h_auto_purge_infraction'),
     (8, '0008_zero_pii_and_statutory_hardening'),
-    (9, '0009_blind_voucher_redemption_and_donation_unlinkability')
+    (9, '0009_blind_voucher_redemption_and_donation_unlinkability'),
+    (10, '0010_persistent_statutory_watchdog_cadence'),
+    (11, '0011_red_team_hardening'),
+    (12, '0012_spoke_schema_update_lifecycle'),
+    (13, '0013_spoke_schema_releases_registry')
 ON CONFLICT (version) DO NOTHING;
 
 SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.16 Initialized Successfully' AS status;

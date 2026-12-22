@@ -15,7 +15,6 @@
   "permissions": [
     "core:default",
     "dialog:default",
-    "fs:default",
     "opener:default",
     "core:window:allow-close",
     "core:window:allow-show",

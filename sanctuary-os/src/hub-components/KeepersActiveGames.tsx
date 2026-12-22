@@ -36,6 +36,9 @@ import { maskEmailsInText } from "../utils/sanctuaryEmailTemplates";
 import { resolveEffectiveLaunchStage } from "../utils/roleScopes";
 
 import { ActiveGamesSidePanels } from "./active-games/ActiveGamesSidePanels";
+import { SpokeDatabaseReleasesSection } from "./active-games/SpokeDatabaseReleasesSection";
+import { CommandScreenSectionHeading } from "./SharedCommandScreenLayout";
+import { SPOKE_SCHEMA_RELEASES } from "../utils/spokeSchemaReleases";
 import { fetchSpokeComplianceInfractions } from "../utils/spokeInfractionsClient";
 import { formatCompactSpokeHost } from "../utils/spokeHealthClient";
 import { computePartnerOnboardingModel } from "../utils/partnerOnboardingChecklist";
@@ -62,6 +65,7 @@ export default function KeepersActiveGames({
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [auditLogsCount, setAuditLogsCount] = useState<number>(0);
+  const [dbReleasesCount, setDbReleasesCount] = useState<number>(SPOKE_SCHEMA_RELEASES.length);
 
   const [activeTab, setActiveTab] = useState<
     "overview" | "workspaces" | "applications" | "schemas" | "audit_logs"
@@ -978,9 +982,9 @@ export default function KeepersActiveGames({
     },
     {
       id: "schemas",
-      label: t("tab_schemas", "Master Schemas"),
-      icon: t("icon_data_object", "data_object"),
-      number: String(schemaFiles?.length || 0),
+      label: t("keepers_tab_spoke_logic", "Spoke Logic"),
+      icon: t("icon_schema", "schema"),
+      number: String((schemaFiles?.length || 0) + dbReleasesCount),
     },
     {
       id: "audit_logs",
@@ -1644,6 +1648,7 @@ export default function KeepersActiveGames({
       }
       tabs={tabs}
       activeTab={activeTab}
+      hideActiveTabHeading={activeTab === "schemas"}
       onTabChange={(v) => setActiveTab(v as any)}
       actions={getHeaderActions()}
       primaryPopover={getPrimaryPopover()}
@@ -1690,10 +1695,10 @@ export default function KeepersActiveGames({
             },
             {
               id: "qa_master_schemas",
-              icon: t("icon_data_object", "data_object"),
+              icon: t("icon_schema", "schema"),
               iconColorClass: "text-[var(--accent)]",
-              title: t("keepers_sec_default_schemas", "Default Master Schemas"),
-              subtitle: `${schemaFiles.length} ${t("tab_schemas", "Master Schemas")}${dirtyOrInvalidSchemas.length > 0
+              title: t("keepers_tab_spoke_logic", "Spoke Logic"),
+              subtitle: `${dbReleasesCount} ${t("spoke_logic_db_releases_short", "DB Releases")} • ${schemaFiles.length} ${t("master_schema_default_template", "Master Schema Default")}${dirtyOrInvalidSchemas.length > 0
                   ? ` • ${dirtyOrInvalidSchemas.length} ${t(
                     "unsaved_changes",
                     "Unsaved"
@@ -1834,27 +1839,44 @@ export default function KeepersActiveGames({
           )}
         </div>
       ) : activeTab === "schemas" ? (
-        <MasonFileBrowser
-          t={t}
-          isCloudMode={true}
-          internalCloudTarget="sanctuary_schemas"
-          files={schemaFiles}
-          searchQuery={searchQuery}
-          fileTypeFilter="all"
-          fetchError={mason.fetchError}
-          openFile={openFile}
-          renamingFile={renamingFile}
-          setRenamingFile={setRenamingFile}
-          renameInput={renameInput}
-          setRenameInput={setRenameInput}
-          renameExt={renameExt}
-          setRenameExt={setRenameExt}
-          handleRenameSubmit={handleRenameSubmit}
-          deleteConfirmPath={deleteConfirmPath}
-          setDeleteConfirmPath={setDeleteConfirmPath}
-          handleDeleteFile={handleDeleteFile}
-          openFiles={openFiles}
-        />
+        <div className="flex flex-col gap-8 pb-16">
+          <SpokeDatabaseReleasesSection
+            searchQuery={searchQuery}
+            onCountChange={setDbReleasesCount}
+          />
+          <div className="flex flex-col gap-4">
+            <CommandScreenSectionHeading
+              icon={t("icon_data_object", "data_object")}
+              iconColorClass="text-[var(--accent)]"
+              title={t("spoke_logic_master_schema_truth_title", "Master Schema Truth")}
+              subtitle={t(
+                "keepers_default_schemas_sub",
+                "Universal baseline engine schema definitions synced across Keepers Core."
+              )}
+            />
+            <MasonFileBrowser
+              t={t}
+              isCloudMode={true}
+              internalCloudTarget="sanctuary_schemas"
+              files={schemaFiles}
+              searchQuery={searchQuery}
+              fileTypeFilter="all"
+              fetchError={mason.fetchError}
+              openFile={openFile}
+              renamingFile={renamingFile}
+              setRenamingFile={setRenamingFile}
+              renameInput={renameInput}
+              setRenameInput={setRenameInput}
+              renameExt={renameExt}
+              setRenameExt={setRenameExt}
+              handleRenameSubmit={handleRenameSubmit}
+              deleteConfirmPath={deleteConfirmPath}
+              setDeleteConfirmPath={setDeleteConfirmPath}
+              handleDeleteFile={handleDeleteFile}
+              openFiles={openFiles}
+            />
+          </div>
+        </div>
       ) : (
         <AuditLogViewer
           isKeepers={true}

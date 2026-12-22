@@ -8,7 +8,7 @@ import { isScriptExtension } from "../../shared";
 import { sanitizeComplianceTierForLocal } from "../blueprintOverrideUtils";
 
 import type { StagedArtifactItem, StagedCloudPayload, VaultCompanionArtifact, VaultCompanionDesktopBlueprint, VaultCompanionSnapshot, ResolvedStagedPayload } from "./types";
-import { bytesToBase64, maybeCompressBytes, maybeDecompressBytes, base64ToBytes, resolveStagingVaultSecret, deriveUserStagingToken, derivePushWakeupChannelTokens, deriveAesGcmKey, encryptStagingPayload, decryptStagingPayload } from "./cryptoPrimitives";
+import { bytesToBase64, maybeCompressBytes, maybeDecompressBytes, base64ToBytes, resolveStagingVaultSecret, deriveUserStagingToken, derivePushWakeupChannelTokens, deriveAesGcmKey, decryptWithStagingKeyFallback, encryptStagingPayload, decryptStagingPayload } from "./cryptoPrimitives";
 import { normalizeBpKey, recordMobileBlueprintEdit, applyMobileEditsToBlueprints } from "./payloadResolver";
 
 export async function pushEncryptedStagingPayload(
@@ -613,12 +613,7 @@ export async function fetchEncryptedVaultCompanionSnapshots(
     const salt = base64ToBytes(row.salt);
     const iv = base64ToBytes(row.iv);
     const ciphertext = base64ToBytes(row.encrypted_payload);
-    const key = await deriveAesGcmKey(session.user.id, session.user.email, salt);
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
+    const decryptedBuffer = await decryptWithStagingKeyFallback(session.user.id, session.user.email, salt, iv, ciphertext);
     const decompressedBytes = await maybeDecompressBytes(new Uint8Array(decryptedBuffer));
     const parsed = JSON.parse(
       new TextDecoder().decode(decompressedBytes)

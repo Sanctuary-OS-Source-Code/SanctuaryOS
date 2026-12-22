@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { mkdir, writeFile, readFile, exists } from '@tauri-apps/plugin-fs';
+import { mkdir, writeFile, readFile, exists } from './utils/scopedFs';
 import { joinLocalPath } from './utils/localTemplateInspector';
 import { supabaseAuth } from './supabase';
 import { createClient } from '@supabase/supabase-js';

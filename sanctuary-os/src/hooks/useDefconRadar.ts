@@ -18,6 +18,7 @@ import {
   clearDeliveredNotification,
   syncCrossDeviceNotificationState,
 } from "../utils/notificationHelper";
+import { clearDefconSnapshotGap, recordDefconSnapshotGap } from "../utils/defconSnapshotGap";
 
 const MAX_HANDLED_INCIDENTS = 30;
 const AUDIT_NET_DEDUP_WINDOW_MS = 2 * 60 * 1000;
@@ -197,6 +198,10 @@ export function useDefconRadar(
       }
 
       const nowStr = String(Date.now());
+      // Post-Dev.21 Audit §3.4: an Engine Core snapshot for this build closes any standing "No Pre-Patch Snapshot" gap
+      if (runEngine || plan?.engineAlreadySealedForBuild) {
+        clearDefconSnapshotGap(wsScope);
+      }
       try {
         localStorage.setItem(`sanctuary_defcon_backup_done_${wsScope}`, "true");
         localStorage.setItem(`sanctuary_defcon_last_backup_at_${wsScope}`, nowStr);
@@ -364,8 +369,18 @@ export function useDefconRadar(
       };
 
       if (agency === 0) {
-        // LONE WOLF: Zero alerts, zero toasts, zero modals
+        // LONE WOLF: Zero alerts, zero toasts, zero modals — but keep a silent, persistent gap marker so the
+        // {Backups} view can show "No Pre-Patch Snapshot" until this build is indexed (Post-Dev.21 Audit §3.4).
         finalizeIncidentState();
+        if (plan.alreadyFullyProtected) {
+          clearDefconSnapshotGap(wsScope);
+        } else {
+          recordDefconSnapshotGap(wsScope, {
+            version: effectiveVer,
+            buildFingerprint: effectiveFp,
+            reason: "lone_wolf",
+          });
+        }
         return;
       }
 
@@ -373,6 +388,7 @@ export function useDefconRadar(
       // when it first dropped (and saves have zero unindexed drift), never waste the user's time!
       if (plan.alreadyFullyProtected) {
         finalizeIncidentState();
+        clearDefconSnapshotGap(wsScope);
         try {
           localStorage.setItem(`sanctuary_defcon_backup_done_${wsScope}`, "true");
           localStorage.setItem("sanctuary_defcon_backup_done", "true");
@@ -467,6 +483,13 @@ export function useDefconRadar(
 
           if (proceed && !cancelled) {
             await runConfiguredDefconBackups(config, plan);
+          } else if (!proceed) {
+            // Dismissed once: DEFCON will not re-prompt for this incident, so record the standing gap instead.
+            recordDefconSnapshotGap(wsScope, {
+              version: effectiveVer,
+              buildFingerprint: effectiveFp,
+              reason: "dismissed",
+            });
           }
         } finally {
           if (promptOpenForScopeRef.current === wsScope) {

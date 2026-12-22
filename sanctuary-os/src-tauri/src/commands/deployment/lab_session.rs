@@ -926,6 +926,7 @@ pub(super) fn tick_lab_verification_session_sync(
                             seal_pubkey: String::new(),
                             seal_sig: String::new(),
                             local_seal_sig: String::new(),
+                            seal_alg: String::new(),
                         };
                         seal_lab_certificate(&mut cert);
                         persist_certificate_to_vault(&session.vault_path, &cert);
@@ -1138,6 +1139,7 @@ pub(super) fn tick_lab_verification_session_sync(
                                         seal_pubkey: String::new(),
                                         seal_sig: String::new(),
                                         local_seal_sig: String::new(),
+                                        seal_alg: String::new(),
                                     };
                                     seal_lab_certificate(&mut cert);
                                     persist_certificate_to_vault(&session.vault_path, &cert);

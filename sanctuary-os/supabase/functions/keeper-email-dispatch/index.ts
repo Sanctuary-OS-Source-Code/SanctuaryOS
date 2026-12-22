@@ -117,42 +117,51 @@ function b64UrlToBytesEmail(input: string) {
   return out;
 }
 
+// Envelope versions: `enc:v1:` = HKDF-SHA-256 (legacy, decrypt-only); `enc:v2:` = HKDF-SHA-384 (CNSA 2.0 hash floor,
+// Red-Team MED-04). New seals always emit v2.
+const RUNTIME_VAULT_HKDF_HASH: Record<string, "SHA-256" | "SHA-384"> = { v1: "SHA-256", v2: "SHA-384" };
+
 async function sealRuntimeSecretWithMaster(keyName: string, plaintext: string): Promise<string> {
   const clean = String(plaintext || "").trim();
   if (!clean) return "";
   const masterBytes = parseVaultMasterKeyBytes(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "");
-  if (!masterBytes) return clean;
+  // Red-Team HIGH-02: never fail open. A missing/invalid master key must abort the write instead of
+  // persisting the plaintext credential where an `enc:` envelope is expected.
+  if (!masterBytes) {
+    throw new Error("Refusing to store runtime secret: SPOKE_VAULT_MASTER_KEY is missing or invalid.");
+  }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ikm = await crypto.subtle.importKey("raw", masterBytes, "HKDF", false, ["deriveKey"]);
   const aesKey = await crypto.subtle.deriveKey(
     {
       name: "HKDF",
-      hash: "SHA-256",
+      hash: RUNTIME_VAULT_HKDF_HASH.v2,
       salt,
-      info: new TextEncoder().encode(`sanctuary-runtime-vault:v1:${keyName}`),
+      info: new TextEncoder().encode(`sanctuary-runtime-vault:v2:${keyName}`),
     },
     ikm,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt"]
   );
-  const aad = new TextEncoder().encode(`sanctuary-runtime-aad:v1|${keyName}`);
+  const aad = new TextEncoder().encode(`sanctuary-runtime-aad:v2|${keyName}`);
   const ctBuf = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: aad },
     aesKey,
     new TextEncoder().encode(clean)
   );
-  return `enc:v1:master:${bytesToB64UrlEmail(salt)}:${bytesToB64UrlEmail(iv)}:${bytesToB64UrlEmail(new Uint8Array(ctBuf))}`;
+  return `enc:v2:master:${bytesToB64UrlEmail(salt)}:${bytesToB64UrlEmail(iv)}:${bytesToB64UrlEmail(new Uint8Array(ctBuf))}`;
 }
 
 async function openRuntimeSecretWithMaster(keyName: string, stored: string): Promise<string> {
   const clean = String(stored || "").trim();
   if (!clean) return "";
-  if (!clean.startsWith("enc:v1:")) return clean;
+  if (!clean.startsWith("enc:v1:") && !clean.startsWith("enc:v2:")) return clean;
   const parts = clean.split(":");
   if (parts.length !== 6) throw new Error("Malformed encrypted runtime secret envelope");
-  const [, , kid, saltB64, ivB64, ctB64] = parts;
+  const [, envVersion, kid, saltB64, ivB64, ctB64] = parts;
+  const hkdfHash = RUNTIME_VAULT_HKDF_HASH[envVersion] || "SHA-256";
   const candidates: Array<{ kid: string; key: NonNullable<ReturnType<typeof parseVaultMasterKeyBytes>> }> = [];
   const primary = parseVaultMasterKeyBytes(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "");
   if (primary) candidates.push({ kid: "master", key: primary });
@@ -173,16 +182,16 @@ async function openRuntimeSecretWithMaster(keyName: string, stored: string): Pro
   const salt = b64UrlToBytesEmail(saltB64);
   const iv = b64UrlToBytesEmail(ivB64);
   const ct = b64UrlToBytesEmail(ctB64);
-  const aad = new TextEncoder().encode(`sanctuary-runtime-aad:v1|${keyName}`);
+  const aad = new TextEncoder().encode(`sanctuary-runtime-aad:${envVersion}|${keyName}`);
   for (const c of ordered) {
     try {
       const ikm = await crypto.subtle.importKey("raw", c.key, "HKDF", false, ["deriveKey"]);
       const aesKey = await crypto.subtle.deriveKey(
         {
           name: "HKDF",
-          hash: "SHA-256",
+          hash: hkdfHash,
           salt,
-          info: new TextEncoder().encode(`sanctuary-runtime-vault:v1:${keyName}`),
+          info: new TextEncoder().encode(`sanctuary-runtime-vault:${envVersion}:${keyName}`),
         },
         ikm,
         { name: "AES-GCM", length: 256 },
@@ -1940,15 +1949,12 @@ Deno.serve(async (req: Request) => {
             "Content-Type": "image/png",
             "Content-Length": String(bytes.byteLength),
             "Cache-Control": "public, max-age=31536000, immutable",
-            "Access-Control-Allow-Origin": "*",
+            // Red-Team LOW-01: email image assets load via <img>, which needs no CORS grant; no wildcard ACAO.
           },
         });
       }
     }
-    return new Response("Not Found", {
-      status: 404,
-      headers: { "Access-Control-Allow-Origin": "*" },
-    });
+    return new Response("Not Found", { status: 404 });
   }
 
   try {

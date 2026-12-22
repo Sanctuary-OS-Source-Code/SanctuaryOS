@@ -3,7 +3,7 @@ import { supabase } from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import { CustomDropdown, CustomComplianceDropdown, SidePanel, SidePanelHeroCard, UniversalGroup, StatBox, ActionButton, PanelHeaderGroup, PanelHeaderButton } from "../../shared";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../../utils/scopedFs";
 import { useStore } from "../../store";
 import { DynamicThemePreviewBanner } from "../../chameleon-components/ThemeCard";
 import { importThemeWithAssets, getLuminance } from "../../chameleon-components/ChameleonShared";

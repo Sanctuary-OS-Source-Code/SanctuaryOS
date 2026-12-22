@@ -1465,9 +1465,18 @@ export default function ModDossier({
     ]);
 
     if (error) {
+      // Post-Dev.21 Audit §2.2: Keepers Core fails closed on unmigrated Spokes lacking blind Scout deduplication
+      const isUnmigratedSpoke = /SCOUT_DEDUP_UNMIGRATED/.test(String(error.message || ""));
       useStore
         .getState()
-        .pushStatus(`Failed to submit to Vault: ${error.message}`);
+        .pushStatus(
+          isUnmigratedSpoke
+            ? t(
+                "scout_dedup_unmigrated_spoke",
+                "Unmigrated Spoke — Deduplication Disabled: this community's database must apply the latest schema migration before Scout Queue submissions are accepted. Ask the Wayfinder to run Database Self-Repair."
+              )
+            : `${t("scout_submit_failed", "Failed to submit to {Vault}:")} ${error.message}`
+        );
     } else {
       if (verRes?.cert) {
         await recordVerifiedCertificate(verRes.cert);

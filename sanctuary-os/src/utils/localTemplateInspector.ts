@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { exists, mkdir, writeTextFile } from "@tauri-apps/plugin-fs";
+import { exists, mkdir, writeTextFile } from "./scopedFs";
 import { isDesktop } from "./envUtils";
 
 export interface LocalInstalledTemplateSummary {

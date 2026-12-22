@@ -74,6 +74,13 @@ import {
   CommandScreenSectionHeading,
 } from "../SharedCommandScreenLayout";
 import { UniversalCard } from "../../components/universal/UniversalCard";
+import { LiquidGlassAlertCard } from "../../components/patch-readiness/LiquidGlassReadinessWidgets";
+import { SpokeSchemaUpdateSidePanel } from "../../side-panels/SpokeSchemaUpdateSidePanel";
+import { useSpokeSchemaUpdateStatus } from "../../hooks/useSpokeSchemaUpdateStatus";
+import { OPEN_SPOKE_SCHEMA_UPDATE_EVENT, resolveSpokeUpdateTone } from "../../utils/spokeSchemaReleases";
+import { MasterSchemaUpdateSidePanel } from "../../side-panels/MasterSchemaUpdateSidePanel";
+import { useMasterSchemaBaselineStatus } from "../../hooks/useMasterSchemaBaselineStatus";
+import { OPEN_MASTER_SCHEMA_UPDATE_EVENT } from "../../utils/masterSchemaBaseline";
 import { formatSanctuaryDate } from "../../utils/dateUtils";
 import {
   getHubCommandCache,
@@ -190,6 +197,30 @@ export function WayfinderCommandScreen({
   );
 
   const [healthOpen, setHealthOpen] = useState(false);
+  const [isSchemaUpdateOpen, setIsSchemaUpdateOpen] = useState(false);
+  const spokeGameId = String(activeWs?.game_id || activeWs?.id || activeWorkspaceId || "");
+  // Sovereign self-service schema updates: a lagging Spoke is not broken, it is behind a published release.
+  const schemaStatus = useSpokeSchemaUpdateStatus(spokeGameId, Boolean(spokeGameId && activeWs?.supabase_url));
+  const hasSchemaUpdate = schemaStatus.pending.length > 0;
+  useEffect(() => {
+    const open = () => setIsSchemaUpdateOpen(true);
+    window.addEventListener(OPEN_SPOKE_SCHEMA_UPDATE_EVENT, open);
+    return () => window.removeEventListener(OPEN_SPOKE_SCHEMA_UPDATE_EVENT, open);
+  }, []);
+  // Keepers own the Master Schema SHAPE; a Spoke missing new baseline keys gets a one-click additive update.
+  const [isMasterSchemaUpdateOpen, setIsMasterSchemaUpdateOpen] = useState(false);
+  const masterSchemaStatus = useMasterSchemaBaselineStatus(
+    spokeGameId,
+    activeWs?.schema_id || null,
+    Boolean(spokeGameId && activeWs?.supabase_url)
+  );
+  const hasMasterSchemaUpdate = masterSchemaStatus.updateAvailable;
+  const masterSchemaMissingCount = masterSchemaStatus.missingPaths.length;
+  useEffect(() => {
+    const open = () => setIsMasterSchemaUpdateOpen(true);
+    window.addEventListener(OPEN_MASTER_SCHEMA_UPDATE_EVENT, open);
+    return () => window.removeEventListener(OPEN_MASTER_SCHEMA_UPDATE_EVENT, open);
+  }, []);
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
   const [isKeeperSupportOpen, setIsKeeperSupportOpen] = useState(false);
   const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState(false);
@@ -571,11 +602,36 @@ export function WayfinderCommandScreen({
     dmcaLanes.active.length > 0 ? dmcaLanes.active : dmcaLanes.settled
   ).slice(0, 2);
 
+  const openSchemaEscalations = (snapshot.spokeInfractions || []).filter(
+    (inf) => inf.infraction_type === "schema_update_overdue" && inf.status !== "resolved"
+  );
+  const schemaUpdateTone = hasSchemaUpdate
+    ? resolveSpokeUpdateTone(schemaStatus.timeline, openSchemaEscalations)
+    : "success";
+  const schemaUpdateColorClass =
+    schemaUpdateTone === "danger"
+      ? "text-[var(--danger)]"
+      : schemaUpdateTone === "warning"
+        ? "text-[var(--warning)]"
+        : "text-[var(--accent)]";
+  const schemaUpdateAccentVar =
+    schemaUpdateTone === "danger"
+      ? "var(--danger)"
+      : schemaUpdateTone === "warning"
+        ? "var(--warning)"
+        : "var(--accent)";
+  const schemaUpdateAlertTone: "accent" | "warning" | "danger" =
+    schemaUpdateTone === "danger"
+      ? "danger"
+      : schemaUpdateTone === "warning"
+        ? "warning"
+        : "accent";
+
   return (
     <CommandScreenLayout>
       {/* 1. TOP STAT TILES */}
       <CommandScreenStats>
-        {urgentBroadcast ? (
+        {urgentBroadcast && (
           <AlertStatTile
             broadcast={urgentBroadcast}
             active={true}
@@ -590,7 +646,28 @@ export function WayfinderCommandScreen({
               })
             }
           />
-        ) : (
+        )}
+        {/* Global Alert always leads; a pending schema update keeps its own tile right after it */}
+        {hasSchemaUpdate ? (
+          <DashboardStatTile
+            icon={t("icon_system_update_alt", "system_update_alt")}
+            number={`v${schemaStatus.currentVersion} → v${schemaStatus.latestVersion}`}
+            label={
+              schemaStatus.timeline.highestPriority === "critical" || schemaStatus.timeline.skipsWarningStep
+                ? t("spoke_db_critical_update_available", "Critical DB Update")
+                : schemaStatus.timeline.hasSecurityRelease
+                  ? t("spoke_db_security_update_available", "Database Security Update")
+                  : t("spoke_db_update_title", "Spoke Database Update")
+            }
+            colorClass={schemaUpdateColorClass}
+            onClick={() => setIsSchemaUpdateOpen(true)}
+            tooltipTitle={t("spoke_db_update_title", "Spoke Database Update")}
+            tooltipSubtitle={t(
+              "spoke_schema_tile_hover",
+              "Your Spoke database is healthy but behind a newer published SQL release. Click to review and apply it."
+            )}
+          />
+        ) : !urgentBroadcast ? (
           <DashboardStatTile
             icon={t("icon_dns", "dns")}
             number={`${stats.networkLatency}ms`}
@@ -603,6 +680,24 @@ export function WayfinderCommandScreen({
             onClick={() => setHealthOpen(true)}
             tooltipTitle={t("spoke_health_tile", "Spoke Health")}
             tooltipSubtitle={`${t("status", "Status")}: ${stats.networkStatus} • ${stats.networkLatency}ms`}
+          />
+        ) : null}
+        {hasMasterSchemaUpdate && (
+          <DashboardStatTile
+            icon={t("icon_schema", "schema")}
+            number={
+              masterSchemaMissingCount > 0
+                ? `+${masterSchemaMissingCount}`
+                : `v${masterSchemaStatus.baselineVersion}`
+            }
+            label={t("master_schema_update_title", "Master Schema Update")}
+            colorClass="text-[var(--accent)]"
+            onClick={() => setIsMasterSchemaUpdateOpen(true)}
+            tooltipTitle={t("master_schema_update_title", "Master Schema Update")}
+            tooltipSubtitle={t(
+              "master_schema_tile_hover",
+              "Keepers Core added new Master Schema Default sections. Click to add them in one step — your existing values stay unchanged."
+            )}
           />
         )}
         <DashboardStatTile
@@ -670,6 +765,128 @@ export function WayfinderCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
+          {/* Updates lane: Spoke Schema Update (self-service; Keepers Core never patches a sovereign Spoke) + Keepers Master Schema baseline */}
+          {(hasSchemaUpdate || hasMasterSchemaUpdate) && (
+            <div className="flex flex-col gap-4">
+              {hasSchemaUpdate && hasMasterSchemaUpdate ? (
+                <CommandScreenSectionHeading
+                  icon={t("icon_system_update_alt", "system_update_alt")}
+                  iconColorClass={schemaUpdateColorClass}
+                  title={t("command_updates_available_heading", "Updates Available")}
+                  subtitle={t(
+                    "command_updates_available_sub",
+                    "A newer Spoke database schema and new Master Schema Default sections are ready. Your data is safe."
+                  )}
+                />
+              ) : hasSchemaUpdate ? (
+                <CommandScreenSectionHeading
+                  icon={t("icon_system_update_alt", "system_update_alt")}
+                  iconColorClass={schemaUpdateColorClass}
+                  title={t("spoke_db_update_title", "Spoke Database Update")}
+                  subtitle={t(
+                    "spoke_schema_section_sub",
+                    "A newer Spoke database SQL release is published. Your data is safe — apply it in one click."
+                  )}
+                  onJump={() => setIsSchemaUpdateOpen(true)}
+                  jumpTooltip={t("spoke_schema_review_apply", "Review & Apply")}
+                />
+              ) : (
+                <CommandScreenSectionHeading
+                  icon={t("icon_schema", "schema")}
+                  iconColorClass="text-[var(--accent)]"
+                  title={t("master_schema_update_title", "Master Schema Update")}
+                  subtitle={t(
+                    "master_schema_section_sub",
+                    "Keepers Core added new Master Schema Default sections. Add them in one click — your existing values stay unchanged."
+                  )}
+                  onJump={() => setIsMasterSchemaUpdateOpen(true)}
+                  jumpTooltip={t("spoke_schema_review_apply", "Review & Apply")}
+                />
+              )}
+              <div className="sa-card-grid w-full">
+                {hasSchemaUpdate && (
+                <LiquidGlassAlertCard
+                  icon={t("icon_system_update_alt", "system_update_alt")}
+                  accentVar={schemaUpdateAccentVar}
+                  iconColorClass={schemaUpdateColorClass}
+                  badgeIcon={
+                    schemaStatus.timeline.highestPriority === "critical" || schemaStatus.timeline.skipsWarningStep
+                      ? t("icon_gpp_maybe", "gpp_maybe")
+                      : schemaStatus.timeline.hasSecurityRelease
+                        ? t("icon_shield", "shield")
+                        : t("icon_new_releases", "new_releases")
+                  }
+                  badgeLabel={
+                    schemaStatus.timeline.highestPriority === "critical" || schemaStatus.timeline.skipsWarningStep
+                      ? t("spoke_schema_priority_critical", "Critical Security")
+                      : schemaStatus.timeline.hasSecurityRelease
+                        ? t("spoke_schema_priority_high", "High Priority")
+                        : t("spoke_schema_improvement_chip", "Improvement")
+                  }
+                  overline={t("spoke_db_update_title", "Spoke Database Update")}
+                  title={`${t("spoke_db_label", "Spoke Database")} v${schemaStatus.currentVersion} → v${schemaStatus.latestVersion}`}
+                  description={
+                    schemaStatus.timeline.skipsWarningStep && schemaStatus.timeline.strikeDueAt
+                      ? `${t(
+                          "spoke_schema_card_desc_fasttrack",
+                          "High-priority security release. Apply to stay compliant."
+                        )} ${t("spoke_schema_strike_on", "Compliance Strike on")} ${formatSanctuaryDate(
+                          schemaStatus.timeline.strikeDueAt,
+                          dateFormat
+                        )}.`
+                      : schemaStatus.timeline.warningDueAt
+                        ? `${t(
+                            "spoke_schema_card_desc",
+                            "Nothing is broken. Apply the latest schema release to pick up new fixes."
+                          )} ${t("spoke_schema_warning_on", "Compliance Warning on")} ${formatSanctuaryDate(
+                            schemaStatus.timeline.warningDueAt,
+                            dateFormat
+                          )}.`
+                        : t(
+                            "spoke_schema_card_desc",
+                            "Nothing is broken. Apply the latest schema release to pick up new fixes."
+                          )
+                  }
+                  actionLabel={t("spoke_schema_review_apply", "Review & Apply")}
+                  actionIcon={t("icon_arrow_forward", "arrow_forward")}
+                  actionVariant={
+                    schemaUpdateTone === "danger"
+                      ? "danger"
+                      : schemaUpdateTone === "warning"
+                        ? "warning"
+                        : "accent"
+                  }
+                  onAction={() => setIsSchemaUpdateOpen(true)}
+                  onClick={() => setIsSchemaUpdateOpen(true)}
+                />
+                )}
+                {hasMasterSchemaUpdate && (
+                  <LiquidGlassAlertCard
+                    icon={t("icon_schema", "schema")}
+                    accentVar="var(--accent)"
+                    iconColorClass="text-[var(--accent)]"
+                    badgeIcon={t("icon_add_circle", "add_circle")}
+                    badgeLabel={
+                      masterSchemaMissingCount > 0
+                        ? `${masterSchemaMissingCount} ${t("missing_keys_stat", "Missing Keys")}`
+                        : t("spoke_schema_improvement_chip", "Improvement")
+                    }
+                    overline={t("spoke_schema_update_available", "Update Available")}
+                    title={`${t("master_schema_default_template", "Master Schema Default")} v${masterSchemaStatus.baselineVersion}`}
+                    description={t(
+                      "master_schema_card_desc",
+                      "Nothing is broken. Keepers Core added new Master Schema Default sections; add them with one click and your existing values stay exactly as they are."
+                    )}
+                    actionLabel={t("spoke_schema_review_apply", "Review & Apply")}
+                    actionIcon={t("icon_arrow_forward", "arrow_forward")}
+                    actionVariant="accent"
+                    onAction={() => setIsMasterSchemaUpdateOpen(true)}
+                    onClick={() => setIsMasterSchemaUpdateOpen(true)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
           {/* Pending Verified {Mason} & Staff Zero-PII Applications */}
           {(pendingMasonApps.length > 0 || pendingStaffApps.length > 0) && (
             <div className="flex flex-col gap-4">
@@ -1115,13 +1332,36 @@ export function WayfinderCommandScreen({
             </>
           }
         >
-          <CommandScreenQuickLink
-            icon={t("icon_dns", "dns")}
-            title={t("spoke_health_tile", "Spoke Server Health")}
-            subtitle={`${stats.networkStatus} • ${stats.networkLatency}ms`}
-            isActive={stats.networkStatus === "ONLINE"}
-            onClick={() => setHealthOpen(true)}
-          />
+          {hasSchemaUpdate ? (
+            <CommandScreenQuickLink
+              icon={t("icon_system_update_alt", "system_update_alt")}
+              title={t("spoke_health_tile", "Spoke Server Health")}
+              subtitle={`${t("spoke_schema_update_available", "Update Available")} • v${schemaStatus.currentVersion} → v${schemaStatus.latestVersion}`}
+              isAlert
+              alertTone={schemaUpdateAlertTone}
+              iconColorClass={schemaUpdateColorClass}
+              onClick={() => setIsSchemaUpdateOpen(true)}
+            />
+          ) : (
+            <CommandScreenQuickLink
+              icon={t("icon_dns", "dns")}
+              title={t("spoke_health_tile", "Spoke Server Health")}
+              subtitle={`${stats.networkStatus} • ${stats.networkLatency}ms`}
+              isActive={stats.networkStatus === "ONLINE"}
+              onClick={() => setHealthOpen(true)}
+            />
+          )}
+          {hasMasterSchemaUpdate && (
+            <CommandScreenQuickLink
+              icon={t("icon_schema", "schema")}
+              title={t("master_schema_update_title", "Master Schema Update")}
+              subtitle={`${t("spoke_schema_update_available", "Update Available")} • ${t("master_schema_default_template", "Master Schema Default")} v${masterSchemaStatus.baselineVersion}`}
+              isAlert
+              alertTone="accent"
+              iconColorClass="text-[var(--accent)]"
+              onClick={() => setIsMasterSchemaUpdateOpen(true)}
+            />
+          )}
           {onOpenDefcon && (
             <CommandScreenQuickLink
               icon={defconLevel === 1 ? t("icon_warning", "warning") : t("icon_security", "security")}
@@ -1197,6 +1437,34 @@ export function WayfinderCommandScreen({
       </CommandScreenBody>
 
       {/* DIRECT SIDE PANELS */}
+      <SpokeSchemaUpdateSidePanel
+        isOpen={isSchemaUpdateOpen}
+        onClose={() => setIsSchemaUpdateOpen(false)}
+        gameId={spokeGameId}
+        supabaseUrl={activeWs?.supabase_url || ""}
+        currentVersion={schemaStatus.currentVersion}
+        latestVersion={schemaStatus.latestVersion}
+        pending={schemaStatus.pending}
+        timeline={schemaStatus.timeline}
+        openEscalations={(snapshot.spokeInfractions || []).filter(
+          (inf) => inf.infraction_type === "schema_update_overdue" && inf.status !== "resolved"
+        )}
+      />
+      <MasterSchemaUpdateSidePanel
+        isOpen={isMasterSchemaUpdateOpen}
+        onClose={() => setIsMasterSchemaUpdateOpen(false)}
+        gameId={spokeGameId}
+        schemaIdHint={activeWs?.schema_id || null}
+        spokeName={activeWs?.name || null}
+        status={masterSchemaStatus}
+        onOpenVisualStudio={() => {
+          setIsMasterSchemaUpdateOpen(false);
+          try {
+            sessionStorage.setItem("sanctuary_open_live_schema_editor", "1");
+          } catch { }
+          setTab("schemas");
+        }}
+      />
       <ServerHealthSidePanel
         isOpen={healthOpen}
         onClose={() => setHealthOpen(false)}

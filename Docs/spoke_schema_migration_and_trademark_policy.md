@@ -1,14 +1,14 @@
 # Spoke Schema Migration Runbook & Fork / Trademark Policy
 
-**Effective Date:** December 20, 2026 | **Document ID:** `SOP-GOV-04 (V1.3)`
+**Effective Date:** December 21, 2026 | **Document ID:** `SOP-GOV-04 (V1.4)`
 
 ---
 
 ## 1. Incremental Hub & Spoke SQL Migrations
 
-Sanctuary OS tracks database schema compatibility automatically using `public.schema_migrations`, `public.get_spoke_schema_version()` (`v16` across `64` Spoke tables), `schema_os.sql` (`v9` across `32` Hub tables), and incremental SQL scripts inside [`migrations/spoke/`](../migrations/spoke) (`0001`–`0016`) and [`migrations/hub/`](../migrations/hub) (`0001`–`0009`):
+Sanctuary OS tracks database schema compatibility automatically using `public.schema_migrations`, `public.get_spoke_schema_version()` (`v16` readiness baseline / `v18` latest across `64` Spoke tables), `schema_os.sql` (`v13` across `33` Hub tables), and incremental SQL scripts inside [`migrations/spoke/`](../migrations/spoke) (`0001`–`0018`) and [`migrations/hub/`](../migrations/hub) (`0001`–`0013`):
 
-### 1A. Community Spoke Migrations (`schema.sql` `v1`–`v16`)
+### 1A. Community Spoke Migrations (`schema.sql` `v1`–`v18`)
 
 | Version | Migration Filename | Summary |
 | --- | --- | --- |
@@ -28,8 +28,12 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 | `14` | `0013_cryptographic_mod_lineage_and_signing_keys.sql` | FIDO2-attested Ed25519 rig signing keys (`public.mason_signing_keys`) and immutable genesis mod lineage (`mods.lineage_root_pubkey`). |
 | `15` | `0014_spoke_application_readiness_validator.sql` | Live 64-table / 223-policy public-key RLS application validator (`public.validate_spoke_application_readiness()`). |
 | `16` | `0015_homestead_telemetry_dedup_and_retention.sql` & `0016_zero_pii_uuid_blinding_audit_and_watchdog.sql` | Homestead `{Lab}` crash `signature_hash` deduplication & non-destructive raw-log slimming (`slim_homestead_raw_telemetry_bloat`), Pairwise Per-Spoke Blinded `UUIDv8` atomic 19-table migration (`migrate_spoke_profile_to_blinded_uuid`), column-level grant lockdown (`profiles`, `mason_post_likes`, `dispatch_poll_votes`), `hardware_bans` `SELECT` revocation (`check_hardware_ban`), anti-griefing Tier-0 `flag_mod_for_compliance`, UTC-day donation nonce bucketing, and 15-minute `execute_spoke_statutory_and_retention_watchdog()`. |
+| `17` | `0017_statutory_watchdog_flood_drain.sql` | **Additive hotfix (baseline readiness stays `v16`).** Post-Dev.21 Audit §2.1: raises the Spoke-local TAKE IT DOWN Hour-36 hold loops from `25` → `500` rows per pass and drains oldest-first (`ORDER BY created_at ASC`) so a coordinated flood is safeguarded in a single 15-minute sweep. |
+| `18` | `0018_red_team_hardening.sql` | **Additive (baseline stays `v16`).** Red-Team CRIT-02 / MED-01 / MED-03: restricts `hardware_bans` INSERT to the Hub gateway + Spoke staff, adds the atomic `submit_self_hardware_ban()` RPC, adds post-quantum algorithm tags (`mason_signing_keys.key_algorithm`, `mods.lineage_root_algorithm`), records `auth.sessions` scrubber status (`get_spoke_zero_pii_scrubber_status()`), refreshes the health inspector/self-repair RPCs, and installs `public.apply_signed_spoke_schema_release()` (`pgsodium` Ed25519-verified one-click updates). |
 
-### 1B. Core OS Hub Migrations (`schema_os.sql` `v1`–`v9`)
+> **Scout Queue gate (Post-Dev.21 Audit §2.2):** Keepers Core now **refuses** non-staff Scout Queue submissions on any Spoke missing `scout_suggestions.dedup_blind_tag` (added in `0007`) rather than silently dropping blind vote-stuffing protection. The Readiness Validator surfaces this as *Unmigrated Spoke — Scout Deduplication Disabled*; run **Database Self-Repair** or apply the pending migrations to re-enable submissions.
+
+### 1B. Core OS Hub Migrations (`schema_os.sql` `v1`–`v13`)
 
 | Version | Migration Name / Script | Summary |
 | --- | --- | --- |
@@ -42,6 +46,21 @@ Sanctuary OS tracks database schema compatibility automatically using `public.sc
 | `7` | `0007_take_it_down_36h_auto_purge_infraction.sql` | Hour-36 Federal TAKE IT DOWN (`47 U.S.C. § 223a`) duplicate-hash auto-purge watchdog & infraction tracking. |
 | `8` | `0008_zero_pii_and_statutory_hardening` (`schema_os.sql`) | Drops `profiles.email`, adds `user_encrypted_keyrings`, de-links Web Push, scrubs `auth.sessions` IP/UA, and installs `internal_execute_zero_pii_retention_sweep()`. |
 | `9` | `0009_blind_voucher_redemption_and_donation_unlinkability.sql` | Burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`, `DELETE ... RETURNING`, UTC-day bucketing, zero `tx_hash` / zero odd-cent remainders), `hardware_bans` `SELECT` revocation (`check_hardware_ban`), 90-day closed `keeper_tickets` contact scrubbing, and post-`live` `spoke_onboarding_staff` purge. |
+| `10` | `0010_persistent_statutory_watchdog_cadence.sql` | Post-Dev.21 Audit §2.1: replaces the per-isolate in-memory 15-minute watchdog throttle with an atomic DB-persisted sweep slot (`public.claim_hub_watchdog_sweep_slot`), adds a `pg_cron` + `pg_net` dispatcher (`sanctuary_internal.dispatch_hub_statutory_watchdog`) authenticated by a least-privilege `HUB_WATCHDOG_CRON_SECRET`, and indexes the TAKE IT DOWN Hour-36 drain loop. **One-time setup:** set the `HUB_WATCHDOG_CRON_SECRET` Edge secret (≥ 32 chars), then `SELECT sanctuary_internal.write_runtime_secret('hub_watchdog_gateway_url', '<game-gateway URL>');` and `SELECT sanctuary_internal.write_runtime_secret('hub_watchdog_cron_secret', '<same secret>');`. |
+| `11` | `0011_red_team_hardening.sql` | Red-Team CRIT-02 / HIGH-03 / MED-03 / MED-04: keeper-only `hardware_bans` INSERT + atomic `submit_self_hardware_ban()` RPC, `BEFORE INSERT OR UPDATE` `keeper_tickets` column guard, recorded `auth.sessions` scrubber status + `get_zero_pii_scrubber_status()`, and HKDF-SHA-384 `enc:v2:` Split-Custody envelopes accepted by `internal_upsert_spoke_credential()`. **Apply before deploying the matching `game-gateway`** (new credential rotations emit `enc:v2:`). |
+| `12` | `0012_spoke_schema_update_lifecycle.sql` | Adds the `schema_update_overdue` infraction type, a partial unique index preventing duplicate open schema escalations, and `sanctuary_games.spoke_schema_checked_at` for the daily read-only Spoke schema probe. |
+| `13` | `0013_spoke_schema_releases_registry.sql` | Creates `public.spoke_schema_releases` (public read, Keeper-only write RLS) so **Keepers Core → Partner Spokes → Spoke Logic** controls published Spoke SQL release notes, priority tiers (`normal` / `high` / `critical`), publication dates, Warning/Strike day windows, and `skip_warning_step` fast-tracking dynamically. |
+
+### Spoke Schema Update Lifecycle (Self-Service & One-Click Signed Releases)
+- A Spoke behind the newest published release is **healthy with an update available** — Wayfinder Operations displays an Update Available tile, card, and `<SpokeSchemaUpdateSidePanel>`. Keepers Core never applies SQL to a Partner Spoke without explicit Wayfinder authorization.
+- **One-Click Signed Apply (`v18+`):** Once a Spoke has run its one-time `v18` SQL Editor setup, `public.apply_signed_spoke_schema_release()` lets Wayfinders apply future releases in one click (`Update Now`). The Spoke database itself verifies sequential version order and Keepers Core's offline Ed25519 signature (`migrations/spoke/release-signatures.json`, signed via `npm run spoke:sign-releases`) using `pgsodium` before executing a single statement.
+- **Priority Tiers & Grace Windows (Managed in Keepers Core → Partner Spokes → Spoke Logic):**
+  - **Normal (`normal`):** Blue → Amber (within 5 days of Warning / Warning active) → Red (Strike). Default: Warning after 21 days, Strike after 45 days.
+  - **High Priority (`high`):** Starts Amber with tighter grace windows (default: Warning after 7–14 days, Strike after 14–30 days).
+  - **Critical Security (`critical` / `skip_warning_step`):** Starts Red immediately and escalates directly to a Compliance Strike if unapplied past its tight window (e.g., 7 days).
+  - The Hub watchdog probes `get_spoke_schema_version()` daily and auto-resolves open schema escalations the moment the update is detected.
+
+> **Master-key rotation & Pairwise identities:** Pairwise `UUIDv8` Spoke identities are derived deterministically from `SPOKE_IDENTITY_ROOT_KEY` when set, otherwise `SPOKE_VAULT_MASTER_KEY`. **Before rotating `SPOKE_VAULT_MASTER_KEY`, set `SPOKE_IDENTITY_ROOT_KEY` (on `game-gateway` and `pwa-web-push`) to the CURRENT master value** so every returning Citizen keeps the same per-Spoke UUID; then move the old master into `SPOKE_VAULT_PREVIOUS_KEYS` for envelope decryption.
 
 ### Zero-Downtime Upgrade Checklist for Wayfinders & Standalone Forks
 1. **Snapshot First:** Create a manual Supabase database backup / point-in-time checkpoint in your Supabase Dashboard before running migrations.

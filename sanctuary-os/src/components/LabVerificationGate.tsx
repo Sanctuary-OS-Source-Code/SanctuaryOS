@@ -43,6 +43,7 @@ export interface LabVerificationCertificate {
   seal_pubkey?: string;
   seal_sig?: string;
   local_seal_sig?: string;
+  seal_alg?: string;
 }
 
 export interface LabVerificationStatus {

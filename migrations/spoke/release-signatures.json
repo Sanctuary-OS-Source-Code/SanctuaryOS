@@ -1,0 +1,16 @@
+{
+  "key_id": "srk-ed25519-2026a",
+  "public_key_hex": "a4369aa6a3191fc7c7b27726b981f9bf1faf05087c2b03e82bd3e1f0afb6babc",
+  "releases": {
+    "17": {
+      "file": "0017_statutory_watchdog_flood_drain.sql",
+      "sha256": "80e5a88f7c640070c7ba8db4383072806e84119ec7b90af1e46d319e38278e43",
+      "signature_b64": "3nm+CcTe+qn3TdGHD5Romob0NVwC8l+Vbl0ynpcWUcXvQvYIacguWxCKlVv4hmY/FVrnoDo/XRbpWrPyMfE4DA=="
+    },
+    "18": {
+      "file": "0018_red_team_hardening.sql",
+      "sha256": "1554f69b3dc711ef985d23e65dfa25bc50812196a4a8d714032576ef283cce8a",
+      "signature_b64": "lRuSTyOnuydvV2mlsbkj0BVuIfWOns5krb0eJiw1K7hehkzKaklYvuAPpzkXLiy8hPG4KtpyHsgD7499bTyXDQ=="
+    }
+  }
+}

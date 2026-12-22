@@ -191,6 +191,13 @@ export async function handleEnrollMasonSigningKey(ctx: {
 
   const publicKeyB64 = String(payload?.public_key_b64 || '').trim()
   const attestationSigB64 = String(payload?.attestation_sig_b64 || '').trim()
+  // Red-Team MED-01 signature agility: algorithm is an explicit, versioned field. Only Ed25519 verifiers ship today,
+  // so any other tag (e.g. a future 'ml-dsa-87') fails closed instead of being stored unverified. Rows inherit the
+  // `mason_signing_keys.key_algorithm` DB default ('ed25519') so unmigrated (< v18) Spokes keep working.
+  const requestedKeyAlgorithm = String(payload?.key_algorithm || 'ed25519').trim().toLowerCase()
+  if (requestedKeyAlgorithm !== 'ed25519') {
+    throw new Error(`Unsupported signing key algorithm: ${requestedKeyAlgorithm}`)
+  }
   const slotLabel =
     sanitizeZeroPiiCreatorText(payload?.key_slot_label || 'Primary Studio Rig', 64) ||
     'Primary Studio Rig'

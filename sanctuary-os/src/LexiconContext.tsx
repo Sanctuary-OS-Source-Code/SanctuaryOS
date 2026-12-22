@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, useMemo, useCallback, u
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from './utils/envUtils';
 import { isRootDomain } from './utils/routingUtils';
-import { mkdir, writeTextFile, remove, exists } from '@tauri-apps/plugin-fs';
+import { mkdir, writeTextFile, remove, exists } from './utils/scopedFs';
 import { joinLocalPath } from './utils/localTemplateInspector';
 import enDefault from './lexicons/en-default.json';
 import { supabase, supabaseAuth, isStandaloneFork, getBrandConfig } from './supabase';

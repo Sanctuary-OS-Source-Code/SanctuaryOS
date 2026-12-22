@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLexicon } from "../LexiconContext";
 import { ActionButton, EmptyState, InlineFilterGroup, ActionPill, HeaderActionPortal } from "../shared";
 import {
@@ -8,7 +8,8 @@ import {
 } from "../components/universal/SupportTicketCard";
 import { LiquidGlassAlertCard } from "../components/BlueprintPatchReadiness";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
-import { supabaseAuth } from "../supabase";
+import { supabaseAuth, findWorkspaceByIdentifier } from "../supabase";
+import { filterTicketsForActiveSpoke } from "../utils/spokeTicketScope";
 import { useStore } from "../store";
 import {
   getSupporterState,
@@ -40,49 +41,6 @@ interface WayfinderKeeperTicketsProps {
   onTicketsLoaded?: (tickets: Ticket[]) => void;
 }
 
-function isExcludedFromSpokeWayfinderSupportQueue(
-  ticket: Ticket,
-  activeWorkspaceId?: string | null
-): boolean {
-  const typeStr = String(ticket.ticket_type || "").toLowerCase();
-  const catStr = String(ticket.metadata?.category || "").toLowerCase();
-  const titleStr = String(ticket.title || "").toLowerCase();
-  const descStr = String(ticket.description || "").toLowerCase();
-  if (ticket.metadata?.dmca_notice_id) return true;
-  if (typeStr.includes("legal & compliance") || catStr.includes("legal & compliance")) {
-    return true;
-  }
-  if (
-    (typeStr.includes("direct contact") || catStr.includes("direct contact")) &&
-    (descStr.includes("512(c)(3)") || descStr.includes("dmca") || titleStr.includes("dmca"))
-  ) {
-    return true;
-  }
-  if (
-    Boolean(ticket.metadata?.keeper_application) ||
-    typeStr === "keeper application" ||
-    titleStr.startsWith("[keeper application]")
-  ) {
-    return true;
-  }
-  if (
-    Boolean(ticket.metadata?.partner_application) ||
-    typeStr === "partner spoke application" ||
-    titleStr.startsWith("[partner spoke]")
-  ) {
-    const pApp = ticket.metadata?.partner_application || {};
-    const wsUpper = String(activeWorkspaceId || "").trim().toUpperCase();
-    const appSchemaUpper = String(
-      pApp.approved_schema_id || pApp.proposed_schema_id || ""
-    )
-      .trim()
-      .toUpperCase();
-    if (!wsUpper || !appSchemaUpper || wsUpper !== appSchemaUpper) {
-      return true;
-    }
-  }
-  return false;
-}
 
 export default function WayfinderKeeperTickets({
   userId,
@@ -98,8 +56,21 @@ export default function WayfinderKeeperTickets({
   const { t } = useLexicon();
   const sessionUserId = useStore((state) => state.session?.user?.id);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
+  const workspaces = useStore((state: any) => state.workspaces);
+  const activeWs = findWorkspaceByIdentifier(workspaces, activeWorkspaceId);
   const modList = useStore((state) => state.modList);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [rawTickets, setRawTickets] = useState<Ticket[]>([]);
+  const viewerId = userId || sessionUserId || null;
+  // Scope every Keepers ticket to the ACTIVE Spoke (never leak another Spoke's tickets).
+  const tickets = useMemo(
+    () =>
+      filterTicketsForActiveSpoke(
+        rawTickets,
+        { activeWorkspaceId, activeWs },
+        viewerId
+      ),
+    [rawTickets, activeWorkspaceId, activeWs?.id, activeWs?.game_id, activeWs?.schema_id, viewerId]
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState<"all" | "open" | "pending" | "closed">("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -137,15 +108,16 @@ export default function WayfinderKeeperTickets({
       const cache = window.__sanctuaryCache?.support;
       
       if (cache?.tickets && cache.tickets.length > 0) {
-        const cleanCached = (cache.tickets as Ticket[]).filter(
-          (tk) => !isExcludedFromSpokeWayfinderSupportQueue(tk, activeWorkspaceId)
+        // Shared cache holds the viewer's raw (unscoped) Keepers tickets; Spoke scoping happens in `tickets`.
+        const cachedRows = (cache.tickets as Ticket[]).filter(
+          (tk) => !userId || tk.author_id === userId
         );
         if (performance.now() - cache.lastFetch < CACHE_TTL) {
-          setTickets(cleanCached);
+          setRawTickets(cachedRows);
           setIsLoading(false);
           return;
         }
-        setTickets(cleanCached);
+        setRawTickets(cachedRows);
       }
 
       if (!cache?.tickets || cache.tickets.length === 0) setIsLoading(true);
@@ -156,12 +128,10 @@ export default function WayfinderKeeperTickets({
         .order('created_at', { ascending: false });
 
       if (data && !error) {
-        const cleanRows = (data as Ticket[]).filter(
-          (tk) => !isExcludedFromSpokeWayfinderSupportQueue(tk, activeWorkspaceId)
-        );
-        setTickets(cleanRows);
+        const rows = data as Ticket[];
+        setRawTickets(rows);
         if (window.__sanctuaryCache) {
-          window.__sanctuaryCache.support.tickets = cleanRows;
+          window.__sanctuaryCache.support.tickets = rows;
           window.__sanctuaryCache.support.lastFetch = performance.now();
         }
       }

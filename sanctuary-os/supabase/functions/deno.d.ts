@@ -33,6 +33,18 @@ declare module "https://deno.land/std@0.177.0/http/server.ts" {
   ): void;
 }
 
+declare module "npm:@noble/post-quantum@0.8.0/ml-kem.js" {
+  // Mirrors the audited `@noble/post-quantum` ML-KEM (FIPS 203) surface used by statutoryOfflineSeal.ts.
+  export const ml_kem1024: {
+    keygen(seed?: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array };
+    encapsulate(
+      publicKey: Uint8Array,
+      msg?: Uint8Array,
+    ): { cipherText: Uint8Array; sharedSecret: Uint8Array };
+    decapsulate(cipherText: Uint8Array, secretKey: Uint8Array): Uint8Array;
+  };
+}
+
 declare module "npm:web-push@3.6.7" {
   const webpush: {
     setVapidDetails(

@@ -19,6 +19,13 @@ import {
 } from './spokeAccessAndOwnership.ts'
 import { writeDualAuditLog, writeSafeAuditLog } from './gatewayAuditLogger.ts'
 import {
+  LATEST_SPOKE_SCHEMA_VERSION,
+  pendingSpokeSchemaReleases,
+  resolveSchemaEscalation,
+  type SpokeSchemaRelease,
+} from './spokeSchemaReleases.ts'
+import { reconcileSpokeSchemaInfractions } from './spokeSchemaLifecycle.ts'
+import {
   derivePairwiseSpokeDefaultUsername,
   derivePairwiseSpokeUserId,
   ensurePairwiseSpokeProfileMigrated,
@@ -77,6 +84,7 @@ export interface SpokeHealthSnapshot {
   latency_ms: number;
   schema_version: number;
   expected_schema_version: number;
+  zero_pii_scrubber?: Record<string, any> | null;
   required_tables_total: number;
   present_public_tables: number;
   missing_tables: string[];
@@ -91,6 +99,27 @@ export interface SpokeHealthSnapshot {
   active_gateway_tokens: number;
   applied_migrations: Array<{ version: number; name: string; applied_at?: string }>;
   checked_at: string;
+  /** Newest published Spoke schema release (may exceed the v16 readiness baseline). */
+  latest_schema_version?: number;
+  /** Releases newer than `schema_version` the Wayfinder has not applied yet (an available update, not breakage). */
+  pending_schema_releases?: SpokeSchemaRelease[];
+  /** Partners Agreement escalation currently owed for ignoring a release past its grace window. */
+  schema_escalation?: { stage: string; target_version: number | null; days_overdue: number };
+}
+
+function annotateSchemaUpdateStatus(health: SpokeHealthSnapshot): SpokeHealthSnapshot {
+  const current = Number(health.schema_version || 0);
+  const esc = resolveSchemaEscalation(current);
+  return {
+    ...health,
+    latest_schema_version: LATEST_SPOKE_SCHEMA_VERSION,
+    pending_schema_releases: current > 0 ? pendingSpokeSchemaReleases(current) : [],
+    schema_escalation: {
+      stage: esc.stage,
+      target_version: esc.release?.version ?? null,
+      days_overdue: esc.daysOverdue,
+    },
+  };
 }
 
 export interface SpokeApplicationValidationReport {
@@ -105,6 +134,7 @@ export interface SpokeApplicationValidationReport {
   latency_ms: number;
   schema_version: number;
   expected_schema_version: number;
+  zero_pii_scrubber?: Record<string, any> | null;
   required_tables_total: number;
   present_public_tables: number;
   present_internal_tables: number;
@@ -387,6 +417,11 @@ export async function runApplyingSpokeValidationProbe(params: {
   if (missingColumns.length > 0) {
     issues.push(`Missing required columns (${missingColumns.length}): ${missingColumns.join(', ')}`);
   }
+  if (missingColumns.some((c) => /scout_suggestions\.dedup_blind_tag/i.test(String(c)))) {
+    issues.push(
+      'Unmigrated Spoke — Scout Deduplication Disabled: scout_suggestions.dedup_blind_tag is missing, so Keepers Core is refusing all non-staff Scout Queue submissions until this Spoke applies the latest schema migration (run Database Self-Repair).'
+    );
+  }
   if (rlsDisabledTables.length > 0) {
     issues.push(`Row-Level Security (RLS) is disabled on: ${rlsDisabledTables.join(', ')}`);
   }
@@ -421,6 +456,24 @@ export async function runApplyingSpokeValidationProbe(params: {
     issues.push(`Spoke schema version v${detectedVersion} is below required baseline v${EXPECTED_SPOKE_SCHEMA_VERSION}.`);
   }
 
+  // Red-Team MED-03: surface auth.sessions PII scrubbing state instead of trusting a silently-swallowed trigger.
+  // Aggregate counts only. Blocking only when raw IP/UA rows persist AND neither the realtime trigger nor a fresh
+  // (< 30 min) watchdog sweep is protecting them; otherwise reported as an advisory mode.
+  let zeroPiiScrubber: Record<string, any> | null = null;
+  try {
+    const { data: scrubData, error: scrubErr } = await userSpokeClient.rpc('get_spoke_zero_pii_scrubber_status');
+    if (!scrubErr && scrubData && typeof scrubData === 'object') {
+      zeroPiiScrubber = scrubData as Record<string, any>;
+      const sweepAgeSec = Math.floor(Date.now() / 1000) - Number(scrubData.last_watchdog_sweep_epoch || 0);
+      const piiRows = Number(scrubData.sessions_with_pii ?? 0);
+      if (!scrubData.session_trigger_attached && piiRows > 0 && sweepAgeSec > 30 * 60) {
+        issues.push(
+          `Zero-PII scrubber inactive: ${piiRows} auth.sessions row(s) still hold IP/User-Agent data, the realtime scrub trigger is not attached, and the 15-minute watchdog has not swept recently. Enable pg_cron or run Database Self-Repair.`
+        );
+      }
+    }
+  } catch {}
+
   const isReady =
     urlAvailable &&
     validatorRpcInstalled &&
@@ -449,6 +502,7 @@ export async function runApplyingSpokeValidationProbe(params: {
     latency_ms: Date.now() - startMs,
     schema_version: detectedVersion,
     expected_schema_version: EXPECTED_SPOKE_SCHEMA_VERSION,
+    zero_pii_scrubber: zeroPiiScrubber,
     required_tables_total: requiredTablesTotal,
     present_public_tables: presentPublicTables,
     present_internal_tables: presentInternalTables,
@@ -1042,12 +1096,170 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
           .eq('id', resolvedGame.id);
         invalidateSpokeGameConfigCache();
       } catch {}
+      // Auto-resolve satisfied `schema_update_overdue` infractions the moment the Wayfinder's update is detected.
+      try {
+        await reconcileSpokeSchemaInfractions({
+          supabaseAdmin,
+          spokeId: String(resolvedGame.id),
+          spokeName: String(resolvedGame.name || ''),
+          currentVersion: health.schema_version,
+        });
+      } catch {}
     }
 
-    return new Response(JSON.stringify({ success: true, health }), {
+    return new Response(JSON.stringify({ success: true, health: annotateSchemaUpdateStatus(health) }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 200,
     });
+  }
+
+  // 1b. One-Click Signed Spoke Schema Release Apply (Wayfinder-initiated only)
+  // The gateway only RELAYS the Wayfinder's request; the Spoke's own `apply_signed_spoke_schema_release()` verifies the
+  // Keepers offline Ed25519 signature in-database before executing, so neither the gateway nor a hijacked client can
+  // run unsigned SQL. Keepers (keeper_hub context) can never trigger this on a Partner Spoke.
+  if (action === 'apply_spoke_schema_release') {
+    if (hubIsBanned) throw new Error('Forbidden: Account is suspended');
+    const targetId = String(payload?.game_id || game_id || '').trim();
+    if (!targetId) throw new Error('Missing target Spoke game_id');
+    if (payload?.caller_context === 'keeper_hub') {
+      throw new Error('Forbidden: Partner Spokes are sovereign — only the Spoke Wayfinder can apply schema releases.');
+    }
+
+    const lookup = await resolveGameWithServiceKey(supabaseAdmin, targetId);
+    const resolvedGame = lookup.game;
+    const resolvedServiceKey = lookup.serviceKey;
+    if (!resolvedGame) throw new Error('Target Spoke not found');
+
+    const allowed = await isCallerAuthorizedWayfinderForGame({
+      supabaseAdmin,
+      gameRow: resolvedGame,
+      gameServiceKey: resolvedServiceKey,
+      userId: v_user_id,
+    });
+    if (!allowed) {
+      throw new Error('Forbidden: Only this Spoke\'s Wayfinder can apply schema releases.');
+    }
+    if (!resolvedServiceKey || !resolvedGame.supabase_url || !resolvedGame.supabase_anon_key) {
+      throw new Error('Spoke Gateway Token must be connected before applying schema releases');
+    }
+
+    const rawReleases: any[] = Array.isArray(payload?.releases) ? payload.releases : [];
+    const releases = rawReleases
+      .map((r) => ({
+        version: Math.trunc(Number(r?.version || 0)),
+        sql: String(r?.sql || ''),
+        signature_b64: String(r?.signature_b64 || '').trim(),
+      }))
+      .filter((r) => r.version > 0 && r.sql.length > 0 && r.signature_b64.length > 0)
+      .sort((a, b) => a.version - b.version);
+    if (releases.length === 0 || releases.length > 10) {
+      throw new Error('Invalid schema release bundle');
+    }
+    if (releases.some((r) => r.sql.length > 1_500_000)) {
+      throw new Error('Schema release payload too large');
+    }
+
+    // Defense-in-depth pre-relay Ed25519 verification against the pinned Keepers offline release public key.
+    // The Spoke database STILL independently re-verifies inside Postgres via pgsodium; this blocks tampered or
+    // unsigned payloads at the gateway edge before ever touching the Spoke.
+    const PINNED_RELEASE_PUBKEY_HEX = 'a4369aa6a3191fc7c7b27726b981f9bf1faf05087c2b03e82bd3e1f0afb6babc';
+    const rawPubBytes = new Uint8Array(
+      PINNED_RELEASE_PUBKEY_HEX.match(/.{2}/g)!.map((h) => parseInt(h, 16))
+    );
+    const releaseVerifyKey = await crypto.subtle.importKey('raw', rawPubBytes, { name: 'Ed25519' }, false, ['verify']);
+    for (const rel of releases) {
+      let sigBytes: Uint8Array<ArrayBuffer>;
+      try {
+        const bin = atob(rel.signature_b64);
+        sigBytes = new Uint8Array(new ArrayBuffer(bin.length));
+        for (let i = 0; i < bin.length; i++) sigBytes[i] = bin.charCodeAt(i);
+      } catch {
+        throw new Error(`INVALID_RELEASE_SIGNATURE: malformed signature for release v${rel.version}`);
+      }
+      if (sigBytes.length !== 64) {
+        throw new Error(`INVALID_RELEASE_SIGNATURE: invalid signature length for release v${rel.version}`);
+      }
+      const digestBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rel.sql));
+      const shaHex = Array.from(new Uint8Array(digestBuf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const msgBytes = new TextEncoder().encode(`sanctuary-spoke-release:v1|${rel.version}|${shaHex}`);
+      const sigOk = await crypto.subtle.verify({ name: 'Ed25519' }, releaseVerifyKey, sigBytes, msgBytes);
+      if (!sigOk) {
+        throw new Error(`INVALID_RELEASE_SIGNATURE: release v${rel.version} failed pre-relay signature verification`);
+      }
+    }
+
+    const spokeDb = createSpokeClient(resolvedGame.supabase_url, resolvedGame.supabase_anon_key, resolvedServiceKey);
+    const applied: number[] = [];
+    let failure: { version: number; code: string; message: string } | null = null;
+    for (const rel of releases) {
+      const { error: applyErr } = await spokeDb.rpc('apply_signed_spoke_schema_release', {
+        p_version: rel.version,
+        p_sql: rel.sql,
+        p_signature_b64: rel.signature_b64,
+      });
+      if (applyErr) {
+        const msg = String(applyErr.message || '');
+        const code =
+          String(applyErr.code || '') === 'PGRST202' || /could not find the function/i.test(msg)
+            ? 'ONE_CLICK_NOT_INSTALLED'
+            : (msg.match(/^(SIGNED_RELEASES_UNAVAILABLE|INVALID_RELEASE_SIGNATURE|OUT_OF_ORDER_RELEASE)/)?.[1] ??
+              'RELEASE_FAILED');
+        failure = { version: rel.version, code, message: msg.slice(0, 400) };
+        break;
+      }
+      applied.push(rel.version);
+    }
+
+    let health: SpokeHealthSnapshot | null = null;
+    try {
+      health = await runSpokeDatabaseHealthProbe({
+        supabaseUrl: resolvedGame.supabase_url,
+        supabaseAnonKey: resolvedGame.supabase_anon_key,
+        spokeCredential: resolvedServiceKey,
+      });
+      if (health.schema_version > 0) {
+        await supabaseAdmin
+          .from('sanctuary_games')
+          .update({ spoke_schema_version: health.schema_version })
+          .eq('id', resolvedGame.id);
+        invalidateSpokeGameConfigCache();
+        await reconcileSpokeSchemaInfractions({
+          supabaseAdmin,
+          spokeId: String(resolvedGame.id),
+          spokeName: String(resolvedGame.name || ''),
+          currentVersion: health.schema_version,
+        }).catch(() => null);
+      }
+    } catch {}
+
+    if (applied.length > 0) {
+      const actorId = await derivePairwiseSpokeUserId(String(resolvedGame.id), v_user_id).catch(() => null);
+      await writeDualAuditLog({
+        supabaseAdmin,
+        gameDb: spokeDb,
+        gameName: resolvedGame.name || resolvedGame.schema_id || 'Partner Spoke',
+        hubActorId: v_user_id,
+        spokeActorId: actorId,
+        action: 'Applied Signed Spoke Schema Release (One-Click)',
+        hubTable: 'sanctuary_games',
+        spokeTable: 'schema_migrations',
+        hubTargetName: `${resolvedGame.name || 'Partner Spoke'} • v${applied.join(', v')}`,
+        spokeTargetName: `v${applied.join(', v')}`,
+        reason: 'Wayfinder-initiated one-click update; signature verified in the Spoke database.',
+      }).catch(() => null);
+    }
+
+    return new Response(
+      JSON.stringify({
+        success: failure === null,
+        applied_versions: applied,
+        failure,
+        health: health ? annotateSchemaUpdateStatus(health) : null,
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+    );
   }
 
   // 2. 1-Click Live Spoke Self-Repair (RLS, Data API Grants, Storage Buckets, Schema Cache)
@@ -1138,6 +1350,14 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
           .update({ spoke_schema_version: updatedHealth.schema_version })
           .eq('id', resolvedGame.id);
       } catch {}
+      try {
+        await reconcileSpokeSchemaInfractions({
+          supabaseAdmin,
+          spokeId: String(resolvedGame.id),
+          spokeName: String(resolvedGame.name || ''),
+          currentVersion: updatedHealth.schema_version,
+        });
+      } catch {}
     }
 
     const repairSpokeActorId = await derivePairwiseSpokeUserId(String(resolvedGame.id), v_user_id).catch(
@@ -1163,7 +1383,7 @@ export async function handleSpokeHealthAndOnboardingActions(ctx: {
       JSON.stringify({
         success: true,
         repairs_applied: Array.isArray(repairData?.repairs_applied) ? repairData.repairs_applied : [],
-        health: updatedHealth,
+        health: annotateSchemaUpdateStatus(updatedHealth),
       }),
       {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

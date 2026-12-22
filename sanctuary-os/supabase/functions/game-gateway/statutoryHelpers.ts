@@ -1,17 +1,20 @@
 /// <reference path="../deno.d.ts" />
 import {
   UUID_REGEX,
-  b64UrlToBytes,
-  bytesToB64Url,
   createSpokeClient,
 } from './cryptoEnvelope.ts'
 import { resolveGameWithServiceKey } from './spokeAccessAndOwnership.ts'
 import { derivePairwiseSpokeUserId } from './pairwiseSpokeIdentity.ts'
+import { runSpokeSchemaLagSweep } from './spokeSchemaLifecycle.ts'
+import {
+  assertNoOfflinePrivateKeyInPayload,
+  isOfflineAsymEnvelope,
+  sealWithConfiguredOfflineKeys,
+} from './statutoryOfflineSeal.ts'
+import { writeSafeAuditLog } from './gatewayAuditLogger.ts'
 
 const SHA256_REGEX = /^[0-9a-f]{64}$/i
 const URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i
-const encoder = new TextEncoder()
-const decoder = new TextDecoder()
 
 /**
  * Computes US Federal Holidays (`5 U.S.C. § 6103`, including Friday/Monday observed rules)
@@ -95,141 +98,88 @@ export function addUsBusinessDays(startDate: Date, businessDays: number): Date {
 }
 
 /**
- * Offline-Private-Key Asymmetric Public-Key Sealing (`enc:asym1:<ephem_pub>:<iv>:<ct>`)
- * Uses WebCrypto P-256 ECDH-ES + HKDF-SHA256 + AES-256-GCM when `STATUTORY_OFFLINE_PUBLIC_KEY_JWK`
- * is configured so the live server can encrypt statutory intake records while holding ZERO
- * decryption key material online.
+ * Offline-Private-Key Asymmetric Public-Key Sealing (Red-Team MED-01 Column 1).
+ *
+ * Preferred: `enc:asym2:` HYBRID post-quantum envelope (ML-KEM-1024 + ECDH P-384 → HKDF-SHA-384 → AES-256-GCM)
+ * whenever `STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY` (env or `runtime_secrets`) holds a hybrid public bundle.
+ * Legacy: `enc:asym1:` (P-256 ECDH-ES + HKDF-SHA-256 + AES-256-GCM) only while just the legacy
+ * `STATUTORY_OFFLINE_PUBLIC_KEY_JWK` is configured, so production never loses offline sealing mid-rotation.
+ * The live server holds ZERO decryption key material online in either mode.
  */
+export const STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET = 'STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY'
+export const STATUTORY_OFFLINE_LEGACY_PUBLIC_KEY_SECRET = 'STATUTORY_OFFLINE_PUBLIC_KEY_JWK'
+
+async function resolveOfflineSealingSecret(
+  secretKey: string,
+  supabaseAdmin?: any
+): Promise<string> {
+  const fromEnv = String(Deno.env.get(secretKey) || '').trim()
+  if (fromEnv) return fromEnv
+  if (!supabaseAdmin) return ''
+  try {
+    const { data } = await supabaseAdmin.rpc('internal_get_runtime_secret', { p_key: secretKey })
+    return typeof data === 'string' ? data.trim() : ''
+  } catch {
+    // Optional runtime secret lookup
+    return ''
+  }
+}
+
 export async function trySealWithOfflinePublicKey(
   payloadObj: Record<string, any>,
   aadContext: string,
   supabaseAdmin?: any
 ): Promise<string | null> {
-  let rawPubJwk = String(Deno.env.get('STATUTORY_OFFLINE_PUBLIC_KEY_JWK') || '').trim()
-  if (!rawPubJwk && supabaseAdmin) {
-    try {
-      const { data } = await supabaseAdmin.rpc('internal_get_runtime_secret', {
-        p_key: 'STATUTORY_OFFLINE_PUBLIC_KEY_JWK',
-      })
-      if (typeof data === 'string' && data.trim().startsWith('{')) {
-        rawPubJwk = data.trim()
-      }
-    } catch {
-      // Optional runtime secret lookup
-    }
-  }
-  if (!rawPubJwk) return null
-
-  try {
-    const recipientJwk = JSON.parse(rawPubJwk)
-    const recipientPubKey = await crypto.subtle.importKey(
-      'jwk',
-      recipientJwk,
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      []
-    )
-    const ephemeralPair = await crypto.subtle.generateKey(
-      { name: 'ECDH', namedCurve: 'P-256' },
-      true,
-      ['deriveBits']
-    )
-    const sharedBits = await crypto.subtle.deriveBits(
-      { name: 'ECDH', public: recipientPubKey },
-      ephemeralPair.privateKey,
-      256
-    )
-    const ephemRawPub = new Uint8Array(
-      await crypto.subtle.exportKey('raw', ephemeralPair.publicKey)
-    )
-    const hkdfBase = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey'])
-    const aesKey = await crypto.subtle.deriveKey(
-      {
-        name: 'HKDF',
-        hash: 'SHA-256',
-        salt: ephemRawPub as BufferSource,
-        info: encoder.encode(`sanctuary-os/offline-statutory-seal/v1:${aadContext}`) as BufferSource,
-      },
-      hkdfBase,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['encrypt']
-    )
-    const iv = crypto.getRandomValues(new Uint8Array(12))
-    const aad = encoder.encode(aadContext) as BufferSource
-    const ctBuf = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad },
-      aesKey,
-      encoder.encode(JSON.stringify(payloadObj)) as BufferSource
-    )
-    return `enc:asym1:${bytesToB64Url(ephemRawPub)}:${bytesToB64Url(iv)}:${bytesToB64Url(
-      new Uint8Array(ctBuf)
-    )}`
-  } catch (err) {
-    console.warn('Offline public-key seal fallback warning:', err)
-    return null
-  }
+  // Red-Team MED-01: once a hybrid key is configured we NEVER silently downgrade to asym1 or to
+  // server-held keys. A failure aborts the seal (and the intake) and alerts Keepers Core.
+  return await sealWithConfiguredOfflineKeys({
+    payloadObj,
+    aadContext,
+    hybridPublicBundleRaw: await resolveOfflineSealingSecret(
+      STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET,
+      supabaseAdmin
+    ),
+    legacyPublicJwkRaw: await resolveOfflineSealingSecret(
+      STATUTORY_OFFLINE_LEGACY_PUBLIC_KEY_SECRET,
+      supabaseAdmin
+    ),
+    onHybridFailure: (err) => reportHybridSealFailure(supabaseAdmin, aadContext, err),
+  })
 }
 
-export async function tryOpenWithOfflinePrivateKey(
-  sealed: string,
-  aadContext: string,
-  offlinePrivateKeyJwk?: Record<string, any> | string | null
-): Promise<Record<string, any> | null> {
-  if (!sealed || !sealed.startsWith('enc:asym1:') || !offlinePrivateKeyJwk) return null
-  const parts = sealed.split(':')
-  if (parts.length !== 5) return null
-  const [, , ephemPubB64, ivB64, ctB64] = parts
+async function reportHybridSealFailure(supabaseAdmin: any, aadContext: string, err: unknown) {
+  const recordKind = String(aadContext || '').split(':')[0] || 'statutory'
+  const detail = String((err as any)?.message || err || 'unknown error').slice(0, 300)
+  console.error('Hybrid post-quantum statutory seal FAILED (no downgrade):', recordKind, detail)
+  if (!supabaseAdmin) return
+  const message = `The configured ${STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET} hybrid (ML-KEM-1024 + P-384) public key failed to seal a ${recordKind} statutory record. The intake was rejected instead of downgrading to legacy or server-held keys. Re-activate a valid hybrid key from Keepers Hub → Compliance → Offline Statutory Vault Sealing Key. Error: ${detail}`
   try {
-    const privJwk =
-      typeof offlinePrivateKeyJwk === 'string'
-        ? JSON.parse(offlinePrivateKeyJwk)
-        : offlinePrivateKeyJwk
-    const privKey = await crypto.subtle.importKey(
-      'jwk',
-      privJwk,
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      ['deriveBits']
-    )
-    const ephemRaw = b64UrlToBytes(ephemPubB64)
-    const ephemPubKey = await crypto.subtle.importKey(
-      'raw',
-      ephemRaw as BufferSource,
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      []
-    )
-    const sharedBits = await crypto.subtle.deriveBits(
-      { name: 'ECDH', public: ephemPubKey },
-      privKey,
-      256
-    )
-    const hkdfBase = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey'])
-    const aesKey = await crypto.subtle.deriveKey(
-      {
-        name: 'HKDF',
-        hash: 'SHA-256',
-        salt: ephemRaw as BufferSource,
-        info: encoder.encode(`sanctuary-os/offline-statutory-seal/v1:${aadContext}`) as BufferSource,
-      },
-      hkdfBase,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt']
-    )
-    const iv = b64UrlToBytes(ivB64)
-    const ct = b64UrlToBytes(ctB64)
-    const pt = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: iv as BufferSource, additionalData: encoder.encode(aadContext) as BufferSource },
-      aesKey,
-      ct as BufferSource
-    )
-    return JSON.parse(decoder.decode(pt))
+    await writeSafeAuditLog(supabaseAdmin, {
+      action: 'Statutory Vault Hybrid Seal Failure (Fail-Closed, No Downgrade)',
+      target_table: 'runtime_secrets',
+      target_name: STATUTORY_OFFLINE_HYBRID_PUBLIC_KEY_SECRET,
+      actor_id: null,
+      game_name: 'Core OS',
+      reason: message,
+    })
   } catch {
-    return null
+    // Best-effort audit
+  }
+  try {
+    await supabaseAdmin.from('keeper_system_broadcasts').insert({
+      title: '[INTERNAL] Statutory Vault Hybrid Sealing Key Failure',
+      category: 'Compliance_Internal',
+      description: `Hybrid post-quantum statutory seal failed for a ${recordKind} record; intake rejected (fail-closed).`,
+      message,
+      target_audience: 'Internal_Pipeline',
+      is_active: false,
+    })
+  } catch {
+    // Best-effort internal broadcast
   }
 }
+
+export { assertNoOfflinePrivateKeyInPayload, isOfflineAsymEnvelope }
 
 /**
  * Extracts Storage object paths (`backgrounds` / `sanctuary_theme_images`) from pasted URLs or SHA-256 tokens
@@ -479,7 +429,48 @@ export async function enforceHubAssetTakedown(params: {
   return { affectedCount, firstAuthorId }
 }
 
+// In-memory throttle is ONLY a fallback for Hubs that have not yet applied Hub Migration 0010.
+// The authoritative 15-minute cadence lives in `sanctuary_internal.runtime_secrets` via the atomic
+// `public.claim_hub_watchdog_sweep_slot()` RPC so cold-started isolates never lose (or duplicate) a sweep.
 let lastOpportunisticWatchdogMs = 0
+const HUB_WATCHDOG_INTERVAL_SECONDS = 15 * 60
+// TAKE IT DOWN drain loop: page through every due notice per pass instead of a single 40-row slice so a
+// coordinated flood (e.g. 200 simultaneous filings) is cleared in ONE sweep rather than across multiple cycles.
+const TAKE_IT_DOWN_PAGE_SIZE = 40
+const TAKE_IT_DOWN_MAX_PAGES = 25
+const DMCA_RESTORE_PAGE_SIZE = 30
+const DMCA_RESTORE_MAX_PAGES = 10
+// Wall-clock budget so a drain loop never trips the Edge isolate execution limit; any remainder is picked
+// up by the next scheduled pg_cron tick (Hub Migration 0010) which force-claims the sweep slot.
+const WATCHDOG_TIME_BUDGET_MS = 100_000
+
+async function claimHubWatchdogSweepSlot(
+  supabaseAdmin: any,
+  nowMs: number,
+  force: boolean
+): Promise<{ claimed: boolean; persistent: boolean; lastSweepEpoch: number }> {
+  try {
+    const { data, error } = await supabaseAdmin.rpc('claim_hub_watchdog_sweep_slot', {
+      p_min_interval_seconds: HUB_WATCHDOG_INTERVAL_SECONDS,
+      p_force: force,
+    })
+    if (!error && data && typeof data === 'object') {
+      if (data.claimed) lastOpportunisticWatchdogMs = nowMs
+      return {
+        claimed: Boolean(data.claimed),
+        persistent: true,
+        lastSweepEpoch: Number(data.last_sweep_epoch || 0),
+      }
+    }
+  } catch {}
+
+  // Fallback: unmigrated Hub (pre-0010) keeps legacy per-isolate behavior instead of halting enforcement.
+  if (!force && nowMs - lastOpportunisticWatchdogMs < HUB_WATCHDOG_INTERVAL_SECONDS * 1000) {
+    return { claimed: false, persistent: false, lastSweepEpoch: Math.floor(lastOpportunisticWatchdogMs / 1000) }
+  }
+  lastOpportunisticWatchdogMs = nowMs
+  return { claimed: true, persistent: false, lastSweepEpoch: Math.floor(nowMs / 1000) }
+}
 
 /**
  * Autonomous Statutory & Data-Retention Watchdog:
@@ -493,15 +484,24 @@ export async function runStatutoryAndRetentionWatchdog(
   opts?: { force?: boolean }
 ): Promise<Record<string, any>> {
   const nowMs = Date.now()
-  if (!opts?.force && nowMs - lastOpportunisticWatchdogMs < 15 * 60 * 1000) {
-    return { skipped: true, reason: 'throttled_15m' }
+  const slot = await claimHubWatchdogSweepSlot(supabaseAdmin, nowMs, Boolean(opts?.force))
+  if (!slot.claimed) {
+    return {
+      skipped: true,
+      reason: 'throttled_15m',
+      persistent_throttle: slot.persistent,
+      last_sweep_epoch: slot.lastSweepEpoch,
+    }
   }
-  lastOpportunisticWatchdogMs = nowMs
   const nowIso = new Date(nowMs).toISOString()
+  const budgetExpired = () => Date.now() - nowMs > WATCHDOG_TIME_BUDGET_MS
 
   const summary: Record<string, any> = {
     ran_at: nowIso,
+    persistent_throttle: slot.persistent,
     take_it_down_36h_purged: 0,
+    take_it_down_pages_drained: 0,
+    take_it_down_backlog_remaining: false,
     dmca_counter_auto_restored: 0,
     take_it_down_contacts_shredded: 0,
     hub_retention_purged: null,
@@ -510,15 +510,38 @@ export async function runStatutoryAndRetentionWatchdog(
   // 1. TAKE IT DOWN Act Hour-36 Watchdog (Hub + All Connected Spokes)
   try {
     const hour36CutoffIso = new Date(nowMs - 36 * 60 * 60 * 1000).toISOString()
-    const { data: urgentNcii } = await supabaseAdmin
-      .from('dmca_compliance_notices')
-      .select('*')
-      .eq('notice_type', 'take_it_down_ncii')
-      .in('relay_status', ['SPOKE_PENDING_SLA', 'OPEN'])
-      .lte('created_at', hour36CutoffIso)
-      .limit(40)
 
-    for (const row of urgentNcii || []) {
+    // Resolve the active Spoke roster ONCE per sweep (previously re-queried per notice).
+    const { data: allSpokes } = await supabaseAdmin
+      .from('sanctuary_games')
+      .select('id, name, schema_id')
+      .eq('is_active', true)
+      .limit(100)
+
+    const processedIds = new Set<string>()
+    for (let page = 0; page < TAKE_IT_DOWN_MAX_PAGES; page++) {
+      if (budgetExpired()) {
+        summary.take_it_down_backlog_remaining = true
+        break
+      }
+      // Exclude already-safeguarded rows at the query layer: previously a block of 40 purged-but-still-pending
+      // notices could starve every newer filing out of the single LIMIT 40 window indefinitely.
+      const { data: urgentNcii } = await supabaseAdmin
+        .from('dmca_compliance_notices')
+        .select('*')
+        .eq('notice_type', 'take_it_down_ncii')
+        .in('relay_status', ['SPOKE_PENDING_SLA', 'OPEN'])
+        .lte('created_at', hour36CutoffIso)
+        .is('metadata->>auto_purged_36h_at', null)
+        .order('created_at', { ascending: true })
+        .limit(TAKE_IT_DOWN_PAGE_SIZE)
+
+      const pageRows = (urgentNcii || []).filter((r: any) => !processedIds.has(String(r?.id)))
+      if (pageRows.length === 0) break
+      summary.take_it_down_pages_drained++
+
+    for (const row of pageRows) {
+      processedIds.add(String(row?.id))
       if (row?.metadata?.auto_purged_36h_at) continue
       const shortRef = `#${String(row.id).slice(0, 8)}`
       const tokens: string[] = Array.isArray(row.target_identifiers) ? row.target_identifiers : []
@@ -534,12 +557,6 @@ export async function runStatutoryAndRetentionWatchdog(
       }
 
       // Sweep ALL connected Partner Spokes for identical SHA-256 hashes (47 U.S.C. § 223a "known identical copies")
-      const { data: allSpokes } = await supabaseAdmin
-        .from('sanctuary_games')
-        .select('id, name, schema_id')
-        .eq('is_active', true)
-        .limit(100)
-
       let totalScrubbedMods = 0
       for (const sp of allSpokes || []) {
         const isPrimarySpoke = String(sp.id) === String(row.target_spoke_id || '')
@@ -628,22 +645,40 @@ export async function runStatutoryAndRetentionWatchdog(
         .eq('id', row.id)
       summary.take_it_down_36h_purged++
     }
+
+      if (pageRows.length < TAKE_IT_DOWN_PAGE_SIZE) break
+      if (page === TAKE_IT_DOWN_MAX_PAGES - 1) summary.take_it_down_backlog_remaining = true
+    }
   } catch (err) {
     console.warn('Watchdog TAKE IT DOWN 36h sweep warning:', err)
   }
 
   // 2. DMCA § 512(g)(2)(C) 10–14 Business-Day Counter-Notice Auto-Restoration
   try {
-    const { data: dueCounters } = await supabaseAdmin
-      .from('dmca_compliance_notices')
-      .select('*')
-      .eq('relay_status', 'COUNTER_NOTICE_PENDING_10_14D')
-      .not('counter_window_ends_at', 'is', null)
-      .lte('counter_window_ends_at', nowIso)
-      .limit(30)
+    const seenCounterIds = new Set<string>()
+    let courtHoldOffset = 0
+    for (let page = 0; page < DMCA_RESTORE_MAX_PAGES; page++) {
+      if (budgetExpired()) break
+      // Restored rows leave this filter (relay_status -> RESTORED); court-action holds stay behind, so offset
+      // ONLY by the retained court-hold count to page past them without skipping newly-due counter-notices.
+      const { data: dueCounters } = await supabaseAdmin
+        .from('dmca_compliance_notices')
+        .select('*')
+        .eq('relay_status', 'COUNTER_NOTICE_PENDING_10_14D')
+        .not('counter_window_ends_at', 'is', null)
+        .lte('counter_window_ends_at', nowIso)
+        .order('counter_window_ends_at', { ascending: true })
+        .range(courtHoldOffset, courtHoldOffset + DMCA_RESTORE_PAGE_SIZE - 1)
 
-    for (const notice of dueCounters || []) {
-      if (notice?.metadata?.court_action_filed) continue
+      const counterRows = (dueCounters || []).filter((n: any) => !seenCounterIds.has(String(n?.id)))
+      if (counterRows.length === 0) break
+
+    for (const notice of counterRows) {
+      seenCounterIds.add(String(notice?.id))
+      if (notice?.metadata?.court_action_filed) {
+        courtHoldOffset++
+        continue
+      }
       const tokens: string[] = Array.isArray(notice.target_identifiers) ? notice.target_identifiers : []
       const uuids = tokens.filter((t) => UUID_REGEX.test(t))
 
@@ -736,6 +771,9 @@ export async function runStatutoryAndRetentionWatchdog(
         .eq('id', notice.id)
       summary.dmca_counter_auto_restored++
     }
+
+      if (counterRows.length < DMCA_RESTORE_PAGE_SIZE) break
+    }
   } catch (err) {
     console.warn('Watchdog DMCA § 512(g) auto-restoration warning:', err)
   }
@@ -764,6 +802,16 @@ export async function runStatutoryAndRetentionWatchdog(
     const { data: retentionData } = await supabaseAdmin.rpc('internal_execute_zero_pii_retention_sweep')
     summary.hub_retention_purged = retentionData || null
   } catch {}
+
+  // 5. Daily Spoke Schema Lifecycle: observe each Partner Spoke's schema version and escalate ignored releases
+  // (Warning -> Strike). Read-only toward Spokes; never applies SQL to a Partner Spoke database.
+  if (!budgetExpired()) {
+    try {
+      summary.spoke_schema_lifecycle = await runSpokeSchemaLagSweep(supabaseAdmin, { nowMs: Date.now() })
+    } catch (err) {
+      console.warn('Watchdog Spoke schema lifecycle warning:', err)
+    }
+  }
 
   return summary
 }

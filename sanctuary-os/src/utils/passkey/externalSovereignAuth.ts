@@ -35,7 +35,10 @@ export function normalizeExternalOrigin(supabaseUrl: string): string {
   const clean = String(supabaseUrl || "").trim();
   const parsed = new URL(clean);
   const isHttps = parsed.protocol === "https:";
+  // Red-Team LOW-03: cleartext loopback origins are a dev-server convenience only; production builds require HTTPS
+  // so a malicious uplink bundle or local listener can never downgrade sovereign credential derivation.
   const isLocalHttp =
+    Boolean(import.meta.env?.DEV) &&
     parsed.protocol === "http:" &&
     (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
   if (!isHttps && !isLocalHttp) {

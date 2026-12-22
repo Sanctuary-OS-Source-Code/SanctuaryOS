@@ -14,6 +14,7 @@ import {
   countSpokeHealthIssues,
   type SpokeHealthSnapshot,
 } from "../utils/spokeHealthClient";
+import { LATEST_SPOKE_SCHEMA_VERSION, OPEN_SPOKE_SCHEMA_UPDATE_EVENT } from "../utils/spokeSchemaReleases";
 
 interface SpokeDatabaseHealthCardProps {
   gameId?: string;
@@ -194,6 +195,8 @@ export function SpokeDatabaseHealthCard({
   };
 
   const sqlEditorUrl = resolveSupabaseSqlEditorUrl(supabaseUrl);
+  // Newest published release: client registry is authoritative so this works even against an older gateway build.
+  const latestSchemaVersion = Math.max(Number(health?.latest_schema_version || 0), LATEST_SPOKE_SCHEMA_VERSION);
   const issueCount = countSpokeHealthIssues(health);
   const rlsAndGrantIssues =
     (health?.rls_disabled_tables?.length || 0) +
@@ -249,12 +252,18 @@ export function SpokeDatabaseHealthCard({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
               <StatBox
                 label={t("spoke_health_stat_schema_ver", "Schema Baseline")}
-                value={`v${health.schema_version} / v${health.expected_schema_version}`}
+                value={
+                  latestSchemaVersion > health.schema_version
+                    ? `v${health.schema_version} → v${latestSchemaVersion}`
+                    : `v${health.schema_version} / v${latestSchemaVersion}`
+                }
                 icon={t("icon_layers", "layers")}
                 iconColorClass={
-                  health.schema_version >= health.expected_schema_version
-                    ? "text-[var(--success)]"
-                    : "text-[var(--warning)]"
+                  health.schema_version < health.expected_schema_version
+                    ? "text-[var(--warning)]"
+                    : latestSchemaVersion > health.schema_version
+                      ? "text-[var(--accent)]"
+                      : "text-[var(--success)]"
                 }
               />
               <StatBox
@@ -302,6 +311,32 @@ export function SpokeDatabaseHealthCard({
                 }
               />
             </div>
+
+            {!isKeeperReadOnly && latestSchemaVersion > health.schema_version && (
+              <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center gap-3">
+                <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] shrink-0">
+                  {t("icon_system_update_alt", "system_update_alt")}
+                </span>
+                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  <span className="text-xs font-bold text-[var(--text)]">
+                    {`${t("spoke_schema_update_available", "Update Available")} • v${latestSchemaVersion}`}
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                    {t(
+                      "spoke_schema_health_card_note",
+                      "Not a problem with your database — a newer schema release is ready to apply."
+                    )}
+                  </span>
+                </div>
+                <ActionButton
+                  variant="accent"
+                  icon={t("icon_arrow_forward", "arrow_forward")}
+                  label={t("spoke_schema_review_apply", "Review & Apply")}
+                  onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SPOKE_SCHEMA_UPDATE_EVENT))}
+                  className="shrink-0 ml-auto"
+                />
+              </div>
+            )}
 
             {!health.is_healthy && (
               <div className="p-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--warning)_28%,transparent)] flex flex-col gap-2 text-xs">

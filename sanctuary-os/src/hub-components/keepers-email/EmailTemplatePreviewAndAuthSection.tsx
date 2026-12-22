@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import DOMPurify from "dompurify";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import {
@@ -45,7 +46,11 @@ function EmailHtmlPreviewSurface({ html }: { html: string }) {
     if (!host) return;
     const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
     const { css, markup } = extractPreviewShadowContent(html);
-    shadow.innerHTML = `<style>:host { display: block; width: 100%; background: transparent; } * { box-sizing: border-box; } .preview-root { width: 100%; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #f8fafc; }\n${css}</style><div class="preview-root">${markup}</div>`;
+    // Red-Team LOW-02: sanitize template markup (strips event handlers / scripts) and neutralize `</style` breakouts
+    // before writing into the shadow root inside the privileged main webview.
+    const safeMarkup = DOMPurify.sanitize(markup, { FORBID_TAGS: ["script", "iframe", "object", "embed"] }) as unknown as string;
+    const safeCss = String(css || "").replace(/<\/?\s*style/gi, "");
+    shadow.innerHTML = `<style>:host { display: block; width: 100%; background: transparent; } * { box-sizing: border-box; } .preview-root { width: 100%; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #f8fafc; }\n${safeCss}</style><div class="preview-root">${safeMarkup}</div>`;
   }, [html]);
 
   return <div ref={hostRef} className="w-full" />;

@@ -285,4 +285,56 @@ describe("Sovereign Uplink Bundles & Zero-PII Staging Cryptography", () => {
     expect(createTableMatch![1]).toMatch(/\bdedup_blind_tag\b/i);
     expect(SPOKE_SCHEMA_SQL).toMatch(/ALTER TABLE IF EXISTS public\.scout_suggestions\s+DROP COLUMN IF EXISTS submitter_id/i);
   });
+
+  it("fails closed on unmigrated Spokes missing dedup_blind_tag instead of silently dropping vote-stuffing protection", async () => {
+    const { bindBlindScoutDedupToWriteRow, SCOUT_DEDUP_UNMIGRATED_CODE } = await import(
+      "../../supabase/functions/game-gateway/scoutPrivacy"
+    );
+    const { sanitizeGatewayErrorMessage } = await import(
+      "../../supabase/functions/game-gateway/corsAndSanitization"
+    );
+    const hubSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const hash = "aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff66660000777788889999";
+    const user = "3fe881eb-6cf6-457f-b836-349b7ea28af7";
+
+    const makeDb = (result: { data: any; error: any }) => {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        limit: () => chain,
+        maybeSingle: async () => result,
+      };
+      return { from: () => chain };
+    };
+
+    const unmigratedRow: Record<string, any> = { dna_hash: hash };
+    let thrown: any = null;
+    try {
+      await bindBlindScoutDedupToWriteRow({
+        gameDb: makeDb({ data: null, error: { message: "column scout_suggestions.dedup_blind_tag does not exist" } }),
+        spokeId: "spoke-legacy",
+        row: unmigratedRow,
+        userId: user,
+        explicitSecret: hubSecret,
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).not.toBeNull();
+    expect(String(thrown?.message)).toContain(SCOUT_DEDUP_UNMIGRATED_CODE);
+    expect(unmigratedRow.dedup_blind_tag).toBeUndefined();
+    // Gateway sanitizer must forward the refusal verbatim so clients can localize it
+    expect(sanitizeGatewayErrorMessage(thrown)).toContain(SCOUT_DEDUP_UNMIGRATED_CODE);
+
+    const migratedRow: Record<string, any> = { dna_hash: hash };
+    const ok = await bindBlindScoutDedupToWriteRow({
+      gameDb: makeDb({ data: null, error: null }),
+      spokeId: "spoke-current",
+      row: migratedRow,
+      userId: user,
+      explicitSecret: hubSecret,
+    });
+    expect(ok.blindTag).toMatch(/^[0-9a-f]{64}$/);
+    expect(migratedRow.dedup_blind_tag).toBe(ok.blindTag);
+  });
 });

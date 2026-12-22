@@ -49,6 +49,7 @@ import {
   invalidateNexusCatalogCache,
 } from "../../utils/nexusCatalogStats";
 import { isValidEnrolledEdgeManifestUrl } from "../../utils/modSyncAndStatus";
+import { detectEdgeManifestMetadataDrift } from "../../utils/edgeMetadataDrift";
 import {
   ArtifactWorkspace,
   StudioTabId,
@@ -281,6 +282,16 @@ export function MasonSandbox({
       setEdgeManifestRows([]);
     }
   }, [vaultPath, activeGameSchema?.id, activeWorkspaceId]);
+
+  // Post-Dev.21 Audit §2.3: periodically re-read the locally cached Static Edge poll results so out-of-band
+  // manifest edits surface as Metadata Drift without requiring the creator to reopen the Workshop.
+  useEffect(() => {
+    if (!vaultPath || !isDesktop()) return;
+    const timer = window.setInterval(() => {
+      void fetchStaticEdgeManifests();
+    }, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [vaultPath, fetchStaticEdgeManifests]);
 
   const refreshRigVault = useCallback(async () => {
     const vaultRes = await loadMasonRigTelemetryVault(activeWorkspaceId);
@@ -1981,6 +1992,8 @@ export function MasonSandbox({
         _isStaticEdgeRecord: true,
         _matchedCloudMod: matchedCloud,
         _matchedSandboxMod: matchedSb,
+        // Post-Dev.21 Audit §2.3: flag out-of-band manifest edits that diverge from the Spoke catalog row
+        _metadataDrift: detectEdgeManifestMetadataDrift(parsed, matchedCloud),
       });
     }
 
@@ -2529,6 +2542,23 @@ export function MasonSandbox({
   ) => {
     const hasSignedKey = Boolean(edgeItem.creator_pubkey);
     const hasMirrors = Array.isArray(edgeItem.mirrors) && edgeItem.mirrors.length > 0;
+    const driftFields: string[] = Array.isArray(edgeItem._metadataDrift?.fields)
+      ? edgeItem._metadataDrift.fields
+      : [];
+    const driftNewerSide = edgeItem._metadataDrift?.newerSide || null;
+    const driftTooltip =
+      driftFields.length > 0
+        ? `${t(
+            "edge_metadata_drift_tooltip",
+            "The hosted Static Edge manifest no longer matches the {Nexus} catalog record. Run a Metadata-Only Sync to reconcile:"
+          )} ${driftFields.join(", ")}${
+            driftNewerSide === "edge"
+              ? ` • ${t("edge_metadata_drift_newer_edge", "Manifest edited more recently")}`
+              : driftNewerSide === "spoke"
+                ? ` • ${t("edge_metadata_drift_newer_spoke", "Catalog record edited more recently")}`
+                : ""
+          }`
+        : "";
     return (
       <UniversalCard
         key={`edge_${openTarget}_${edgeItem.artifact_id || edgeItem.id}`}
@@ -2580,6 +2610,16 @@ export function MasonSandbox({
                   {t("icon_dns", "dns")}
                 </span>
                 <span>{`${edgeItem.mirrors.length} ${t("mirrors_badge", "Mirrors")}`}</span>
+              </span>
+            )}
+            {driftFields.length > 0 && (
+              <span className={VAULT_CHIP_CLASS} title={driftTooltip}>
+                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                  {t("icon_sync_problem", "sync_problem")}
+                </span>
+                <span className="text-[var(--warning)]">
+                  {`${t("edge_metadata_drift_chip", "Metadata Drift")} (${driftFields.length})`}
+                </span>
               </span>
             )}
           </>

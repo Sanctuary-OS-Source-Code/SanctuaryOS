@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { getExtensionRegex } from "../shared";
 import { useStore } from "../store";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeTextFile } from "../utils/scopedFs";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { LabTestSaveStatus, saveLabSessionMemory } from "../components/LabVerificationGate";

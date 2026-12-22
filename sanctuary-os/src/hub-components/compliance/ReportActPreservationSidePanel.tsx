@@ -28,6 +28,10 @@ import {
 import type { LegalTargetItem } from "../../landing/DmcaAndLegalFlowSteps";
 import { normalizeExternalUrl } from "./dmcaQueueHelpers";
 import {
+  detectOfflinePrivateKeyFormat,
+  unsealStatutoryEnvelopeLocally,
+} from "../../lib/statutoryHybridVaultKeys";
+import {
   ComplianceQuickTemplatePicker,
   getReportActCustodyTemplates,
 } from "./complianceTemplates";
@@ -70,6 +74,7 @@ export interface ReportActPreservationRecord {
   updated_at?: string;
   retention_days_remaining?: number;
   can_purge_expired?: boolean;
+  requires_offline_unseal?: boolean;
   forensic_summary?: {
     statutory_authority?: string;
     reported_url?: string | null;
@@ -301,6 +306,11 @@ export function ReportActPreservationSidePanel({
   const [auditNote, setAuditNote] = useState("");
   const [legalHoldToggle, setLegalHoldToggle] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
+  const [offlinePrivKey, setOfflinePrivKey] = useState("");
+  const [showOfflineKeyPrompt, setShowOfflineKeyPrompt] = useState(false);
+  const [localForensic, setLocalForensic] = useState<
+    ReportActPreservationRecord["forensic_summary"]
+  >(null);
   const [dossierTarget, setDossierTarget] = useState<{
     item: LegalTargetItem;
     spokeGame: any | null;
@@ -313,9 +323,65 @@ export function ReportActPreservationSidePanel({
     setLegalHoldToggle(Boolean(record.legal_hold));
     setAuditNote("");
     setDossierTarget(null);
+    setOfflinePrivKey("");
+    setShowOfflineKeyPrompt(false);
+    setLocalForensic(null);
   }, [record?.id, record?.ncmec_report_id, record?.legal_hold]);
 
   if (!record) return null;
+
+  const forensicSummary = record.forensic_summary || localForensic || null;
+
+  const handleLocalUnseal = async () => {
+    if (isBusy || !detectOfflinePrivateKeyFormat(offlinePrivKey)) return;
+    setIsBusy(true);
+    try {
+      // Red-Team MED-01: fetch the SEALED capsule (audited) and decrypt in-browser; the key never leaves.
+      const token = useStore.getState().session?.access_token || "";
+      const { data, error } = await supabaseAuth.functions.invoke("game-gateway", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: {
+          action: "keeper_update_report_act_preservation",
+          payload: {
+            preservation_id: record.id,
+            sub_action: "RELEASE_SEALED_CAPSULE",
+            notes: auditNote.trim() || undefined,
+          },
+        },
+      });
+      if (error || data?.error || !data?.sealed_envelope) {
+        throw new Error(
+          error?.message ||
+            data?.error ||
+            t(
+              "statutory_local_unseal_failed_toast",
+              "Local unseal failed. Check that this is the offline private key matching the envelope."
+            )
+        );
+      }
+      const opened = await unsealStatutoryEnvelopeLocally({
+        sealedEnvelope: String(data.sealed_envelope),
+        expectedAadContext: `report_act:${record.id}`,
+        serverAadContext: data.aad_context,
+        privateKeyMaterial: offlinePrivKey,
+      });
+      if (!opened) {
+        throw new Error(
+          t(
+            "statutory_local_unseal_failed_toast",
+            "Local unseal failed. Check that this is the offline private key matching the envelope."
+          )
+        );
+      }
+      setLocalForensic(opened as ReportActPreservationRecord["forensic_summary"]);
+      setOfflinePrivKey("");
+      setShowOfflineKeyPrompt(false);
+    } catch (err: any) {
+      useStore.getState().pushStatus(err?.message || String(err), "error");
+    } finally {
+      setIsBusy(false);
+    }
+  };
 
   const statusMeta = getReportActStatusMeta(record.preservation_status, t);
   const categoryLabel = getReportActCategoryLabel(record.report_category, t);
@@ -325,8 +391,8 @@ export function ReportActPreservationSidePanel({
     record.target_spoke_name ||
     spokeGame?.name ||
     t("dmca_scope_core", "Keepers Core");
-  const commingled = record.forensic_summary?.commingled_account_context || null;
-  const matchedArtifacts = record.forensic_summary?.matched_artifacts || [];
+  const commingled = forensicSummary?.commingled_account_context || null;
+  const matchedArtifacts = forensicSummary?.matched_artifacts || [];
   const preservedHashes = Array.isArray(record.preserved_dna_hashes)
     ? record.preserved_dna_hashes
     : [];
@@ -364,7 +430,24 @@ export function ReportActPreservationSidePanel({
       }
 
       if (subAction === "EXPORT_NCMEC_PACKET" && data?.packet) {
-        const blob = new Blob([JSON.stringify(data.packet, null, 2)], {
+        const packet = { ...data.packet };
+        if (data?.requires_local_unseal) {
+          if (!localForensic) {
+            setShowOfflineKeyPrompt(true);
+            useStore
+              .getState()
+              .pushStatus(
+                t(
+                  "report_act_unseal_before_export_toast",
+                  "Unseal the forensic capsule locally with the offline private key before exporting."
+                ),
+                "warning"
+              );
+            return;
+          }
+          packet.forensic_and_commingled_evidence = localForensic;
+        }
+        const blob = new Blob([JSON.stringify(packet, null, 2)], {
           type: "application/json;charset=utf-8",
         });
         const dlUrl = URL.createObjectURL(blob);
@@ -632,7 +715,68 @@ export function ReportActPreservationSidePanel({
               </span>
             </div>
 
-            {record.forensic_summary?.report_narrative && (
+            {record.requires_offline_unseal && !localForensic && (
+              <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] flex flex-col gap-2.5 no-text-case">
+                {showOfflineKeyPrompt ? (
+                  <>
+                    <UniversalTextArea
+                      label={t(
+                        "dmca_offline_privkey_bundle_label",
+                        "Offline Statutory Private Key (Hybrid Bundle or Legacy P-256 JWK)"
+                      )}
+                      value={offlinePrivKey}
+                      onChange={setOfflinePrivKey}
+                      rows={3}
+                      placeholder={t(
+                        "dmca_offline_privkey_bundle_placeholder",
+                        "Paste the ssv2priv. bundle or a legacy P-256 private JWK"
+                      )}
+                      className="font-mono text-xs"
+                    />
+                    <span className="text-[11px] text-[var(--subtext)]">
+                      {t(
+                        "statutory_local_unseal_hint",
+                        "Decrypted locally in your browser. The private key is never sent to the server."
+                      )}
+                    </span>
+                    <div className="flex justify-end gap-2">
+                      <ActionButton
+                        variant="glass"
+                        label={t("cancel", "Cancel")}
+                        onClick={() => {
+                          setShowOfflineKeyPrompt(false);
+                          setOfflinePrivKey("");
+                        }}
+                      />
+                      <ActionButton
+                        variant="accent"
+                        icon={t("icon_lock_open", "lock_open")}
+                        disabled={!detectOfflinePrivateKeyFormat(offlinePrivKey) || isBusy}
+                        label={t("dmca_decrypt_envelope_btn", "Unseal Envelope")}
+                        onClick={handleLocalUnseal}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <span className="text-xs text-[var(--subtext)]">
+                      {t(
+                        "report_act_offline_sealed_note",
+                        "This forensic capsule is sealed to the offline statutory key. Unseal it locally to view the summary or export the full packet."
+                      )}
+                    </span>
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_lock_open", "lock_open")}
+                      label={t("dmca_decrypt_envelope_btn", "Unseal Envelope")}
+                      onClick={() => setShowOfflineKeyPrompt(true)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {forensicSummary?.report_narrative && (
               <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-1 text-xs no-text-case">
                 <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                   {t(
@@ -641,7 +785,7 @@ export function ReportActPreservationSidePanel({
                   )}
                 </span>
                 <p className="text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words m-0">
-                  {record.forensic_summary.report_narrative}
+                  {forensicSummary?.report_narrative}
                 </p>
               </div>
             )}
@@ -711,14 +855,14 @@ export function ReportActPreservationSidePanel({
               </div>
             )}
 
-            {record.forensic_summary?.reported_url && (
+            {forensicSummary?.reported_url && (
               <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-3 text-xs no-text-case">
                 <div className="flex flex-col gap-0.5 min-w-0">
                   <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
                     {t("report_act_reported_url_label", "Reported External / Catalog URL")}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--text)] truncate">
-                    {record.forensic_summary.reported_url}
+                    {forensicSummary?.reported_url}
                   </span>
                 </div>
                 <ActionButton
@@ -726,7 +870,7 @@ export function ReportActPreservationSidePanel({
                   icon={t("icon_open_in_new", "open_in_new")}
                   onClick={() => {
                     const safe = normalizeExternalUrl(
-                      record.forensic_summary?.reported_url
+                      forensicSummary?.reported_url
                     );
                     if (safe) handleOpenUrl(safe);
                   }}

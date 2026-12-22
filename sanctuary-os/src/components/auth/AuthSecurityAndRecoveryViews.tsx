@@ -609,6 +609,32 @@ export function AuthSignupSecurityView({
                     </div>
                   )}
 
+                  {/* Post-Dev.21 Audit §4: Zero-custody recovery cliffs are intentional — disclose them up front */}
+                  <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <span className="material-symbols-outlined !text-[16px] text-[var(--danger)] shrink-0 mt-0.5">
+                        {t("icon_lock_person", "lock_person")}
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                        {t(
+                          "auth_zero_custody_lockout_warn",
+                          "No backdoor, by design: if you lose your password, every enrolled passkey, AND your Sovereign Recovery Key, your account is permanently unrecoverable. Keepers Core stores no email and has no admin reset. Keep at least two of the three safe."
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <span className="material-symbols-outlined !text-[16px] text-[var(--warning)] shrink-0 mt-0.5">
+                        {t("icon_link_off", "link_off")}
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                        {t(
+                          "auth_dormant_spoke_relink_warn",
+                          "Community profiles link lazily: sign in to each Partner Spoke you care about at least once. If a Spoke disconnects from Keepers Core before you ever synced with it, your history there cannot be relinked."
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1 min-w-0">
                       <span className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">

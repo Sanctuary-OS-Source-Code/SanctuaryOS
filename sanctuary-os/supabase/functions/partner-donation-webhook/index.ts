@@ -6,8 +6,9 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// Red-Team LOW-01: Stripe / Ko-fi deliver server-to-server; browsers never call this endpoint, so no wildcard
+// Access-Control-Allow-Origin is granted (cross-origin browser reads are denied by default).
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, stripe-signature, x-partner-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useModalStore } from "../store/modalStore";
-import { readTextFile, writeTextFile, exists, mkdir } from '@tauri-apps/plugin-fs';
+import { readTextFile, writeTextFile, exists, mkdir } from '../utils/scopedFs';
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { useStore, syncMasterSchemas, syncGameDatabases, getSafeSchema } from "../store";
 import { isPlaceholderWorkspaceKey, findMatchingWorkspaceEntry } from "../utils/workspaceConfigMatch";

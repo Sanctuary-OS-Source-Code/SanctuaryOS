@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { readDir, writeTextFile, exists, remove } from "@tauri-apps/plugin-fs";
+import { readDir, writeTextFile, exists, remove } from "../utils/scopedFs";
 import { supabase } from "../supabase";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";

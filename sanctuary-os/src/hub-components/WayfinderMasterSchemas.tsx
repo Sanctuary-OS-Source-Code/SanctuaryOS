@@ -64,6 +64,7 @@ import { useStableReleaseMeta } from "../components/release-notes/ReleaseMarkdow
 import { AuditLogViewer } from "../side-panels/SAAuditLogViewer";
 import { isCoreOnlyAuditRow, logArchitectAction } from "../lib/audit";
 import WayfinderKeeperTickets from "./WayfinderKeeperTickets";
+import { filterTicketsForActiveSpoke } from "../utils/spokeTicketScope";
 import { postDevCoreAssetSync } from "../utils/devAssetSync";
 import {
   acknowledgeWayfinderSpokeInfraction,
@@ -75,6 +76,12 @@ import { fetchSpokeOnboardingChecklist } from "../utils/spokeHealthClient";
 import { useWayfinderOverviewCards } from "./wayfinder-schemas/useWayfinderOverviewCards";
 import { WayfinderSchemasSidePanels } from "./wayfinder-schemas/WayfinderSchemasSidePanels";
 import { openSanctuaryCodex } from "../side-panels/SanctuaryCodexSidePanel";
+import { MasterSchemaUpdateSidePanel } from "../side-panels/MasterSchemaUpdateSidePanel";
+import { useMasterSchemaBaselineStatus } from "../hooks/useMasterSchemaBaselineStatus";
+import {
+  MASTER_SCHEMA_BASELINE_CHANGED_EVENT,
+  OPEN_MASTER_SCHEMA_UPDATE_EVENT,
+} from "../utils/masterSchemaBaseline";
 export default function WayfinderMasterSchemas({
   initialTab = "overview",
 }: {
@@ -89,6 +96,18 @@ export default function WayfinderMasterSchemas({
   const workspaces = useStore((state: any) => state.workspaces);
   const activeWorkspaceId = useStore((state: any) => state.activeWorkspaceId);
   const activeWs = findWorkspaceByIdentifier(workspaces, activeWorkspaceId);
+  const baselineGameId = String(activeWs?.game_id || activeWs?.id || activeWorkspaceId || "");
+  const masterSchemaStatus = useMasterSchemaBaselineStatus(
+    baselineGameId,
+    activeWs?.schema_id || null,
+    Boolean(baselineGameId && activeWs?.supabase_url)
+  );
+  const [isMasterSchemaUpdateOpen, setIsMasterSchemaUpdateOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setIsMasterSchemaUpdateOpen(true);
+    window.addEventListener(OPEN_MASTER_SCHEMA_UPDATE_EVENT, open);
+    return () => window.removeEventListener(OPEN_MASTER_SCHEMA_UPDATE_EVENT, open);
+  }, []);
 
   const resolveInitialTab = (tab: string) => {
     if (tab === "audit_logs") return "audit_logs";
@@ -354,6 +373,20 @@ export default function WayfinderMasterSchemas({
     handleImport,
   } = mason;
 
+  useEffect(() => {
+    if (!Array.isArray(schemaFiles) || schemaFiles.length === 0) return;
+    try {
+      const shouldOpen = sessionStorage.getItem("sanctuary_open_live_schema_editor");
+      if (!shouldOpen) return;
+      sessionStorage.removeItem("sanctuary_open_live_schema_editor");
+      setActiveTab("schemas");
+      const target =
+        schemaFiles.find((f: any) => !String(f.name || "").toLowerCase().includes("test")) ||
+        schemaFiles[0];
+      if (target) openFile(target);
+    } catch { }
+  }, [schemaFiles]);
+
   const isResizing = useRef(false);
 
   useEffect(() => {
@@ -427,8 +460,13 @@ export default function WayfinderMasterSchemas({
             .eq("author_id", session.user.id)
             .order("created_at", { ascending: false });
           if (tData) {
-            setTicketsCount(tData.length);
-            setOverviewTickets(tData);
+            const spokeTickets = filterTicketsForActiveSpoke(
+              tData,
+              { activeWorkspaceId, activeWs },
+              session.user.id
+            );
+            setTicketsCount(spokeTickets.length);
+            setOverviewTickets(spokeTickets);
           }
         }
       } catch {}
@@ -450,7 +488,14 @@ export default function WayfinderMasterSchemas({
       } catch {}
     };
     preloadTelemetry();
-  }, [session?.user?.id, activeWorkspaceId, isCreateSupportOpen]);
+  }, [
+    session?.user?.id,
+    activeWorkspaceId,
+    activeWs?.id,
+    activeWs?.game_id,
+    activeWs?.schema_id,
+    isCreateSupportOpen,
+  ]);
 
   const loadDonationConfig = async () => {
     const { getLocalPartnerDonationOverride } = await import(
@@ -1217,6 +1262,15 @@ export default function WayfinderMasterSchemas({
     }
   };
 
+  // Refresh the schema file list after a Keepers baseline apply / stage / cleanup.
+  const fetchSchemaFilesRef = useRef(mason.fetchFiles);
+  fetchSchemaFilesRef.current = mason.fetchFiles;
+  useEffect(() => {
+    const onBaselineChanged = () => void fetchSchemaFilesRef.current?.();
+    window.addEventListener(MASTER_SCHEMA_BASELINE_CHANGED_EVENT, onBaselineChanged);
+    return () => window.removeEventListener(MASTER_SCHEMA_BASELINE_CHANGED_EVENT, onBaselineChanged);
+  }, []);
+
   const spokeNodeTabCount = canManageSpokeDonations ? 4 : 3;
   const schemasCount = schemaFiles?.length || 0;
 
@@ -1338,6 +1392,7 @@ export default function WayfinderMasterSchemas({
     activeSpokeInfractions.length +
     (missingSpokeUplink ? 1 : 0) +
     (missingDonationLink ? 1 : 0) +
+    (masterSchemaStatus.updateAvailable ? 1 : 0) +
     schemaAnomalies.length +
     openOrEscalatedTickets.length;
   const hasAnyAnomalies = activeIssueCount > 0;
@@ -1702,6 +1757,48 @@ export default function WayfinderMasterSchemas({
                     </UniversalCard>
                   )}
 
+                  {masterSchemaStatus.updateAvailable && (
+                    <UniversalCard
+                      key="anomaly_master_schema_update"
+                      layout="vertical"
+                      onClick={() => setIsMasterSchemaUpdateOpen(true)}
+                      icon={t("icon_schema", "schema")}
+                      title={t("master_schema_update_title", "Master Schema Update")}
+                      subtitle={`${t("master_schema_default_template", "Master Schema Default")} v${masterSchemaStatus.baselineVersion}`}
+                      statusColor="accent"
+                      imageOverlay={
+                        <div className={VAULT_CHIP_CLASS}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                            {t("icon_system_update_alt", "system_update_alt")}
+                          </span>
+                          <span className="text-[var(--accent)]">
+                            {t("spoke_schema_update_available", "Update Available")}
+                          </span>
+                        </div>
+                      }
+                      footer={
+                        <div className="flex items-center justify-between w-full">
+                          <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 truncate">
+                            {masterSchemaStatus.missingPaths.length > 0
+                              ? `${masterSchemaStatus.missingPaths.length} ${t("missing_keys_stat", "Missing Keys")}`
+                              : activeWs?.schema_id || ""}
+                          </span>
+                          <span className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 shrink-0">
+                            {t("spoke_schema_review_apply", "Review & Apply")}{" "}
+                            <span className="text-base leading-none">&rarr;</span>
+                          </span>
+                        </div>
+                      }
+                    >
+                      <p className="text-xs text-[var(--subtext)] opacity-80 line-clamp-2 leading-relaxed">
+                        {t(
+                          "master_schema_card_desc",
+                          "Nothing is broken. Keepers Core added new Master Schema sections; add them with one click and your existing values stay exactly as they are."
+                        )}
+                      </p>
+                    </UniversalCard>
+                  )}
+
                   {schemaAnomalies.map((item) => {
                     const {
                       file,
@@ -2057,6 +2154,23 @@ export default function WayfinderMasterSchemas({
       {/* ===================================================================== */}
       {/* RIGHT-HAND SIDEPANELS FOR SPOKE OPERATIONS & SUPPORT                  */}
       {/* ===================================================================== */}
+
+      <MasterSchemaUpdateSidePanel
+        isOpen={isMasterSchemaUpdateOpen}
+        onClose={() => setIsMasterSchemaUpdateOpen(false)}
+        gameId={baselineGameId}
+        schemaIdHint={activeWs?.schema_id || null}
+        spokeName={activeWs?.name || null}
+        status={masterSchemaStatus}
+        onOpenVisualStudio={() => {
+          setIsMasterSchemaUpdateOpen(false);
+          setActiveTab("schemas");
+          const target =
+            schemaFiles.find((f: any) => !String(f.name || "").toLowerCase().includes("test")) ||
+            schemaFiles[0];
+          if (target) openFile(target);
+        }}
+      />
 
       {/* SidePanel 1: Spoke Setup & Maintenance */}
       <WayfinderSchemasSidePanels

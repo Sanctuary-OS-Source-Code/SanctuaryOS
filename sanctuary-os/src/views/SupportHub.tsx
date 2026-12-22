@@ -25,7 +25,7 @@ import {
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../utils/scopedFs";
 import { invoke } from "@tauri-apps/api/core";
 import ArtifactResolutionSidePanel from "../side-panels/ArtifactResolutionSidePanel";
 import TicketLogViewer from "../side-panels/TicketLogViewer";

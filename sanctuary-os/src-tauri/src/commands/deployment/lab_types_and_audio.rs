@@ -41,6 +41,11 @@ pub struct LabVerificationCertificate {
     pub seal_sig: String,
     #[serde(default)]
     pub local_seal_sig: String,
+    /// Red-Team MED-01 signature agility: algorithm tag for `seal_pubkey` / `seal_sig` (`"ed25519"` today) so a
+    /// post-quantum ML-DSA-87 seal can be introduced as a new versioned value without breaking older certificates.
+    /// Legacy certificates without the field are treated as `ed25519`.
+    #[serde(default)]
+    pub seal_alg: String,
 }
 
 struct LabAttestationKeys {
@@ -113,13 +118,21 @@ pub(crate) fn seal_lab_certificate(cert: &mut LabVerificationCertificate) {
     cert.seal_pubkey = pub_hex;
     cert.seal_sig = sig_hex;
     cert.local_seal_sig = hex::encode(local_tag.as_ref());
+    cert.seal_alg = LAB_SEAL_ALG_ED25519.to_string();
 }
+
+pub(crate) const LAB_SEAL_ALG_ED25519: &str = "ed25519";
 
 pub(crate) fn has_valid_lab_cert_seal(cert: &LabVerificationCertificate) -> bool {
     use ring::hmac;
     use ring::signature::{UnparsedPublicKey, ED25519};
 
     let hash_clean = cert.dna_hash.trim();
+    let alg_clean = cert.seal_alg.trim();
+    if !alg_clean.is_empty() && !alg_clean.eq_ignore_ascii_case(LAB_SEAL_ALG_ED25519) {
+        // Unknown / not-yet-supported seal algorithm: fail closed.
+        return false;
+    }
     if hash_clean.len() != 64 || !hash_clean.chars().all(|c| c.is_ascii_hexdigit()) {
         return false;
     }
@@ -879,6 +892,7 @@ mod tests {
             seal_pubkey: String::new(),
             seal_sig: String::new(),
             local_seal_sig: String::new(),
+            seal_alg: String::new(),
         };
         assert!(!has_valid_lab_cert_seal(&cert));
         seal_lab_certificate(&mut cert);

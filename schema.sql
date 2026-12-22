@@ -2501,7 +2501,8 @@ BEGIN
               AND upper(COALESCE(status, 'OPEN')) IN ('OPEN', 'NEW', 'PENDING', 'IN_PROGRESS', 'ESCALATED')
               AND created_at <= (NOW() - INTERVAL '36 hours')
               AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
-            LIMIT 25
+            ORDER BY created_at ASC
+            LIMIT 500
         LOOP
             IF v_notice.target_mod_id IS NOT NULL THEN
                 UPDATE public.mods
@@ -2570,7 +2571,8 @@ BEGIN
                       AND relay_status IN ('HUB_PENDING_TRIAGE', 'SPOKE_PENDING_SLA', 'PENDING')
                       AND created_at <= (NOW() - INTERVAL '36 hours')
                       AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
-                    LIMIT 25
+                    ORDER BY created_at ASC
+                    LIMIT 500
                 $q$
             LOOP
                 IF v_notice.target_identifiers IS NOT NULL THEN
@@ -6211,12 +6213,6 @@ CREATE POLICY "spoke_hardware_bans_insert" ON public.hardware_bans
     WITH CHECK (
         (SELECT sanctuary_internal.is_verified_hub_gateway())
         OR sanctuary_internal.is_spoke_staff()
-        OR (
-            (SELECT auth.uid()) IS NOT NULL
-            AND length(btrim(hwid_hash)) = 64
-            AND banned_by IS NULL
-            AND reason IN ('Nuclear Override', 'Malware Evasion')
-        )
     );
 DROP POLICY IF EXISTS "spoke_hardware_bans_update" ON public.hardware_bans;
 CREATE POLICY "spoke_hardware_bans_update" ON public.hardware_bans
@@ -7142,11 +7138,22 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 DO $$
+DECLARE
+    v_status TEXT;
 BEGIN
-    EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_spoke_auth_session_pii ON auth.sessions';
-    EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_spoke_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger()';
-EXCEPTION WHEN OTHERS THEN
-    NULL;
+    BEGIN
+        EXECUTE 'DROP TRIGGER IF EXISTS trg_sanctuary_scrub_spoke_auth_session_pii ON auth.sessions';
+        EXECUTE 'CREATE TRIGGER trg_sanctuary_scrub_spoke_auth_session_pii BEFORE INSERT OR UPDATE ON auth.sessions FOR EACH ROW EXECUTE FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger()';
+        v_status := 'attached';
+    EXCEPTION WHEN OTHERS THEN
+        v_status := 'unavailable:' || SQLSTATE;
+        RAISE WARNING 'Sanctuary OS: auth.sessions PII scrubber trigger could not be attached (%: %). The 15-minute watchdog sweep remains the fallback.', SQLSTATE, SQLERRM;
+    END;
+    IF to_regclass('sanctuary_internal.runtime_secrets') IS NOT NULL THEN
+        INSERT INTO sanctuary_internal.runtime_secrets (key, value, updated_at)
+        VALUES ('auth_session_scrub_trigger_status', v_status, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
+    END IF;
 END $$;
 
 DO $$
@@ -7156,6 +7163,245 @@ EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;
 
+-- ============================================================================
+-- SPOKE 0018: RED-TEAM HARDENING (atomic self hardware-ban RPC + Zero-PII scrubber status)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.submit_self_hardware_ban(
+    p_hwid_hash TEXT,
+    p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_uid UUID := (SELECT auth.uid());
+    v_hash TEXT := lower(btrim(COALESCE(p_hwid_hash, '')));
+    v_reason TEXT := btrim(COALESCE(p_reason, ''));
+    v_already_banned BOOLEAN := false;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+    IF v_hash !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'Invalid hardware hash';
+    END IF;
+    IF v_reason NOT IN ('Nuclear Override', 'Malware Evasion') THEN
+        RAISE EXCEPTION 'Invalid self-ban reason';
+    END IF;
+
+    SELECT COALESCE(is_banned, false) INTO v_already_banned
+    FROM public.profiles
+    WHERE id = v_uid
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+    IF v_already_banned THEN
+        RETURN jsonb_build_object('ok', true, 'recorded', false, 'reason', 'already_suspended');
+    END IF;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+    UPDATE public.profiles
+    SET is_banned = true,
+        blacklist_reason = v_reason
+    WHERE id = v_uid;
+    PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+
+    INSERT INTO public.hardware_bans (hwid_hash, reason, banned_by)
+    VALUES (v_hash, v_reason, NULL)
+    ON CONFLICT (hwid_hash) DO NOTHING;
+
+    RETURN jsonb_build_object('ok', true, 'recorded', true);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.submit_self_hardware_ban(TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_self_hardware_ban(TEXT, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_spoke_zero_pii_scrubber_status()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_trigger_attached BOOLEAN := false;
+    v_pii_rows INTEGER := NULL;
+    v_last_sweep BIGINT := 0;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = to_regclass('auth.sessions')
+          AND tgname = 'trg_sanctuary_scrub_spoke_auth_session_pii'
+          AND NOT tgisinternal
+    ) INTO v_trigger_attached;
+
+    BEGIN
+        SELECT COUNT(*)::INTEGER INTO v_pii_rows
+        FROM auth.sessions
+        WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
+    EXCEPTION WHEN OTHERS THEN
+        v_pii_rows := NULL;
+    END;
+
+    BEGIN
+        v_last_sweep := COALESCE(NULLIF(sanctuary_internal.read_runtime_secret('last_spoke_watchdog_sweep_epoch'), '')::BIGINT, 0);
+    EXCEPTION WHEN OTHERS THEN
+        v_last_sweep := 0;
+    END;
+
+    -- Aggregate counts only (zero row-level PII is ever returned).
+    RETURN jsonb_build_object(
+        'session_trigger_attached', v_trigger_attached,
+        'sessions_with_pii', v_pii_rows,
+        'last_watchdog_sweep_epoch', v_last_sweep,
+        'mode', CASE WHEN v_trigger_attached THEN 'realtime_trigger' ELSE 'watchdog_sweep_15m' END
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_spoke_zero_pii_scrubber_status() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_spoke_zero_pii_scrubber_status() TO anon, authenticated, service_role;
+
+-- Red-Team MED-01 signature agility: versioned algorithm tags so ML-DSA-87 (FIPS 204) keys can drop in later without
+-- a schema break. Only 'ed25519' is accepted by game-gateway today (unknown algorithms fail closed). NOTE: future
+-- ML-DSA public keys (~3.5 KB base64) should de-duplicate on key_fingerprint rather than the public_key_b64 btree.
+ALTER TABLE IF EXISTS public.mason_signing_keys
+    ADD COLUMN IF NOT EXISTS key_algorithm TEXT NOT NULL DEFAULT 'ed25519';
+ALTER TABLE IF EXISTS public.mason_signing_keys DROP CONSTRAINT IF EXISTS chk_mason_signing_keys_algorithm;
+ALTER TABLE IF EXISTS public.mason_signing_keys
+    ADD CONSTRAINT chk_mason_signing_keys_algorithm
+    CHECK (key_algorithm IN ('ed25519', 'ml-dsa-87', 'hybrid-ed25519-ml-dsa-87'));
+ALTER TABLE IF EXISTS public.mason_signing_keys DROP CONSTRAINT IF EXISTS mason_signing_keys_public_key_b64_check;
+ALTER TABLE IF EXISTS public.mason_signing_keys DROP CONSTRAINT IF EXISTS chk_mason_signing_keys_pubkey_len;
+ALTER TABLE IF EXISTS public.mason_signing_keys
+    ADD CONSTRAINT chk_mason_signing_keys_pubkey_len CHECK (
+        (key_algorithm = 'ed25519' AND char_length(public_key_b64) BETWEEN 42 AND 48)
+        OR (key_algorithm <> 'ed25519' AND char_length(public_key_b64) BETWEEN 42 AND 8192)
+    );
+
+ALTER TABLE IF EXISTS public.mods
+    ADD COLUMN IF NOT EXISTS lineage_root_algorithm TEXT;
+ALTER TABLE IF EXISTS public.mods DROP CONSTRAINT IF EXISTS chk_mods_lineage_root_algorithm;
+ALTER TABLE IF EXISTS public.mods
+    ADD CONSTRAINT chk_mods_lineage_root_algorithm
+    CHECK (lineage_root_algorithm IS NULL OR lineage_root_algorithm IN ('ed25519', 'ml-dsa-87', 'hybrid-ed25519-ml-dsa-87'));
+UPDATE public.mods
+SET lineage_root_algorithm = 'ed25519'
+WHERE lineage_root_pubkey IS NOT NULL AND btrim(lineage_root_pubkey) <> '' AND lineage_root_algorithm IS NULL;
+-- 5. One-click signed schema releases. Future Spoke releases are applied by the Wayfinder with a single button:
+--    this RPC accepts ONLY SQL signed offline by the Keepers Ed25519 release key (verified in-database with
+--    pgsodium), only the next sequential version, and only when invoked by the verified Hub gateway relaying a
+--    Wayfinder-authorized request or by a local Spoke Wayfinder (Standalone). Keepers Core cannot run arbitrary
+--    SQL through it, and a hijacked session cannot either: unsigned or altered text is refused before execution.
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS pgsodium;
+EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Sanctuary OS: pgsodium unavailable (%); one-click signed Spoke updates fall back to the manual SQL Editor path.', SQLERRM;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.apply_signed_spoke_schema_release(
+    p_version INTEGER,
+    p_sql TEXT,
+    p_signature_b64 TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, extensions, pg_temp
+AS $$
+DECLARE
+    v_release_pubkey CONSTANT BYTEA := decode('a4369aa6a3191fc7c7b27726b981f9bf1faf05087c2b03e82bd3e1f0afb6babc', 'hex');
+    v_current INTEGER := 0;
+    v_sig BYTEA;
+    v_hash TEXT;
+    v_ok BOOLEAN := false;
+    v_is_gateway BOOLEAN := false;
+    v_is_local_wayfinder BOOLEAN := false;
+BEGIN
+    BEGIN
+        v_is_gateway := COALESCE(sanctuary_internal.is_verified_hub_gateway(), false);
+    EXCEPTION WHEN OTHERS THEN
+        v_is_gateway := false;
+    END;
+    v_is_local_wayfinder := EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE id = (SELECT auth.uid())
+          AND lower(COALESCE(role, '')) IN ('wayfinder', 'admin')
+          AND COALESCE(is_banned, false) = false
+    );
+    IF NOT (v_is_gateway OR v_is_local_wayfinder) THEN
+        RAISE EXCEPTION 'Forbidden: only the Spoke Wayfinder can apply schema releases';
+    END IF;
+
+    -- Serialize concurrent apply attempts so two Wayfinder clicks cannot race on v_current + 1.
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_apply_signed_spoke_schema_release'));
+
+    IF p_sql IS NULL OR octet_length(p_sql) = 0 OR octet_length(p_sql) > 1572864 THEN
+        RAISE EXCEPTION 'INVALID_RELEASE_PAYLOAD: release SQL must be between 1 byte and 1.5 MiB';
+    END IF;
+
+    SELECT COALESCE(MAX(version), 0) INTO v_current FROM public.schema_migrations;
+    IF p_version IS NULL OR p_version <> v_current + 1 THEN
+        RAISE EXCEPTION 'OUT_OF_ORDER_RELEASE: Spoke is on v%, expected release v%', v_current, v_current + 1;
+    END IF;
+
+    IF to_regnamespace('pgsodium') IS NULL THEN
+        RAISE EXCEPTION 'SIGNED_RELEASES_UNAVAILABLE: pgsodium is not installed on this Spoke';
+    END IF;
+
+    BEGIN
+        v_sig := decode(COALESCE(p_signature_b64, ''), 'base64');
+    EXCEPTION WHEN OTHERS THEN
+        RAISE EXCEPTION 'INVALID_RELEASE_SIGNATURE: malformed base64 signature';
+    END;
+    IF v_sig IS NULL OR octet_length(v_sig) <> 64 OR octet_length(v_release_pubkey) <> 32 THEN
+        RAISE EXCEPTION 'INVALID_RELEASE_SIGNATURE: Ed25519 signature must be 64 bytes';
+    END IF;
+
+    v_hash := encode(digest(convert_to(p_sql, 'UTF8'), 'sha256'), 'hex');
+    BEGIN
+        EXECUTE 'SELECT pgsodium.crypto_sign_verify_detached($1, $2, $3)'
+        INTO v_ok
+        USING v_sig,
+              convert_to('sanctuary-spoke-release:v1|' || p_version::text || '|' || v_hash, 'UTF8'),
+              v_release_pubkey;
+    EXCEPTION WHEN OTHERS THEN
+        v_ok := false;
+    END;
+    IF NOT COALESCE(v_ok, false) THEN
+        RAISE EXCEPTION 'INVALID_RELEASE_SIGNATURE: release v% is not signed by Keepers Core', p_version;
+    END IF;
+
+    EXECUTE p_sql;
+
+    IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = p_version) THEN
+        RAISE EXCEPTION 'Release v% executed but did not register in schema_migrations', p_version;
+    END IF;
+
+    IF to_regclass('public.audit_logs') IS NOT NULL THEN
+        INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason)
+        VALUES (
+            'Applied Signed Spoke Schema Release',
+            'schema_migrations',
+            'v' || p_version::text,
+            (SELECT auth.uid()),
+            'sha256 ' || v_hash || CASE WHEN v_is_gateway THEN ' (Wayfinder via Hub gateway)' ELSE ' (local Wayfinder)' END
+        );
+    END IF;
+
+    RETURN jsonb_build_object('ok', true, 'applied_version', p_version, 'sha256', v_hash);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.apply_signed_spoke_schema_release(INTEGER, TEXT, TEXT) FROM PUBLIC;
+-- `anon` is required so the verified Hub gateway (which connects with the anon key + x-sanctuary-gateway-token)
+-- can invoke this RPC; caller authorization is enforced strictly via `is_verified_hub_gateway()` or local Wayfinder JWT.
+GRANT EXECUTE ON FUNCTION public.apply_signed_spoke_schema_release(INTEGER, TEXT, TEXT) TO anon, authenticated, service_role;
 INSERT INTO public.schema_migrations (version, name) VALUES
     (1, '0001_spoke_baseline'),
     (2, '0002_spoke_batched_push_sharded_counters_and_storage'),
@@ -7172,7 +7418,9 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (13, '0013_zero_pii_and_statutory_hardening'),
     (14, '0014_cryptographic_mod_lineage_and_signing_keys'),
     (15, '0015_spoke_application_readiness_validator'),
-    (16, '0016_zero_pii_uuid_blinding_audit_and_watchdog')
+    (16, '0016_zero_pii_uuid_blinding_audit_and_watchdog'),
+    (17, '0017_statutory_watchdog_flood_drain'),
+    (18, '0018_red_team_hardening')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()

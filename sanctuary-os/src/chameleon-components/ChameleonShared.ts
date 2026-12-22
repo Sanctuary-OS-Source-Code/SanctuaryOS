@@ -1,7 +1,7 @@
 import { isDesktop } from "../utils/envUtils";
 import { invoke } from "@tauri-apps/api/core";
 import { save, open } from "@tauri-apps/plugin-dialog";
-import { writeTextFile, writeFile, readTextFile, readFile, exists } from "@tauri-apps/plugin-fs";
+import { writeTextFile, writeFile, readTextFile, readFile, exists } from "../utils/scopedFs";
 import { isStandaloneFork, supabaseAuth } from "../supabase";
 import { useStore } from "../store";
 import { joinLocalPath } from "../utils/localTemplateInspector";

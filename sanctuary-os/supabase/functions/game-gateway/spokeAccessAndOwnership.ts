@@ -451,6 +451,10 @@ export async function isValidPassingLabCertProof(proof: any, expectedHash: strin
   const saveVerified = String(proof.save_file_verified || '').trim();
   const sealPubkey = String(proof.seal_pubkey || '').trim().toLowerCase();
   const sealSig = String(proof.seal_sig || '').trim().toLowerCase();
+  // Red-Team MED-01 signature agility: legacy proofs without `seal_alg` are Ed25519; any other algorithm tag is
+  // refused until its verifier ships (fail closed, never downgrade).
+  const sealAlg = String(proof.seal_alg || 'ed25519').trim().toLowerCase();
+  if (sealAlg !== 'ed25519') return false;
   const nowSecs = Math.floor(Date.now() / 1000);
   if (
     !/^[0-9a-f]{64}$/.test(cleanExpected) ||

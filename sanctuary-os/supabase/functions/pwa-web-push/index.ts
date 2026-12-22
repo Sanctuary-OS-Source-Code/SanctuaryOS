@@ -114,7 +114,7 @@ function b64UrlToBytes(input: string): Uint8Array {
 }
 
 function resolvePairwiseMasterKeyBytes(): Uint8Array {
-  const raw = String(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "").trim();
+  const raw = String((Deno.env.get("SPOKE_IDENTITY_ROOT_KEY") || Deno.env.get("SPOKE_VAULT_MASTER_KEY")) || "").trim();
   if (!raw) {
     throw new Error("SPOKE_VAULT_MASTER_KEY is not configured in Supabase Edge Function secrets");
   }
@@ -141,7 +141,7 @@ function resolvePairwiseMasterKeyBytes(): Uint8Array {
 }
 
 async function getPairwiseSpokeUidSubkey(): Promise<CryptoKey> {
-  const raw = String(Deno.env.get("SPOKE_VAULT_MASTER_KEY") || "").trim();
+  const raw = String((Deno.env.get("SPOKE_IDENTITY_ROOT_KEY") || Deno.env.get("SPOKE_VAULT_MASTER_KEY")) || "").trim();
   if (cachedPairwiseHmacKeyPromise && cachedMasterKeyRaw === raw) {
     return cachedPairwiseHmacKeyPromise;
   }

@@ -4,7 +4,7 @@ import { useLexicon } from "../LexiconContext";
 import { CustomDropdown, SidePanel, SidePanelHeroCard, SidePanelPillToggle, PanelHeaderGroup, PanelHeaderButton } from "../shared";
 import { useStore } from "../store";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "../utils/scopedFs";
 import { invoke } from "@tauri-apps/api/core";
 import {
   scrubLogUserData,

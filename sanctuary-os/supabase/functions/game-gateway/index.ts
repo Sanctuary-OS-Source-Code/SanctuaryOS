@@ -88,8 +88,21 @@ serve(async (req) => {
     if (rateLimitRes) return rateLimitRes
 
     // Allow scheduled pg_cron / service_role watchdog invocations without a user JWT
+    // Accepts either the service-role bearer OR the least-privilege `HUB_WATCHDOG_CRON_SECRET` header sent by the
+    // Hub pg_cron dispatcher (`sanctuary_internal.dispatch_hub_statutory_watchdog`, Hub Migration 0010), so the
+    // service-role key never has to be copied into the database Vault just to keep statutory sweeps on schedule.
     if (action === 'cron_statutory_and_retention_watchdog') {
-      if (!token || token !== supabaseServiceKey) {
+      const cronSecret = Deno.env.get('HUB_WATCHDOG_CRON_SECRET') ?? ''
+      const presentedCronSecret = req.headers.get('x-sanctuary-watchdog-secret') ?? ''
+      const constantTimeEquals = (a: string, b: string): boolean => {
+        if (!a || !b || a.length !== b.length) return false
+        let diff = 0
+        for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+        return diff === 0
+      }
+      const serviceAuthorized = Boolean(token) && constantTimeEquals(token, supabaseServiceKey)
+      const cronSecretAuthorized = cronSecret.length >= 32 && constantTimeEquals(presentedCronSecret, cronSecret)
+      if (!serviceAuthorized && !cronSecretAuthorized) {
         throw new Error('Forbidden: Service-role authorization required for cron watchdog.')
       }
       const cronRes = await runStatutoryAndRetentionWatchdog(supabaseAdmin, { force: true })
@@ -150,6 +163,7 @@ serve(async (req) => {
       'keeper_record_partner_external_test',
       'inspect_spoke_health',
       'repair_spoke_health',
+      'apply_spoke_schema_release',
       'founder_complete_spoke_direct_connect',
       'list_spoke_dmca_notices',
       'execute_dmca_triage_action',

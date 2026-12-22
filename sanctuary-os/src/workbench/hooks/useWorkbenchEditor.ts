@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../../store';
 import { useLexicon } from '../../LexiconContext';
-import { readTextFile, exists } from '@tauri-apps/plugin-fs';
+import { readTextFile, exists } from '../../utils/scopedFs';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {

@@ -40,6 +40,7 @@ import { useStore } from "../store";
 import { tauriBridge } from "../lib/tauri-bridge";
 import { formatSanctuaryDate } from "../utils/dateUtils";
 import { isDesktop } from "../utils/envUtils";
+import { useDefconSnapshotGap } from "../utils/defconSnapshotGap";
 
 export default function TimeCapsule({
   selectedVersion,
@@ -58,6 +59,9 @@ export default function TimeCapsule({
   const activeGameSchema = useStore((s) => s.activeGameSchema);
   const storeDocsPath = useStore((s) => s.docsPath);
   const showDefconAlert = useModalStore((s) => s.showDefconAlert);
+  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
+  // Post-Dev.21 Audit §3.4: standing indicator when DEFCON was skipped / Lone Wolf left no Engine Core snapshot
+  const defconSnapshotGap = useDefconSnapshotGap(activeWorkspaceId);
 
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
   const [isDuplicatesDrawerOpen, setIsDuplicatesDrawerOpen] = useState(false);
@@ -1553,6 +1557,29 @@ export default function TimeCapsule({
                   subtitle={defconQuickSubtitle}
                   onClick={() => setIsDefconDrawerOpen(true)}
                 />
+
+                {defconSnapshotGap && (
+                  <CommandScreenQuickLink
+                    icon={t("icon_running_with_errors", "running_with_errors")}
+                    isAlert
+                    iconColorClass="text-[var(--warning)]"
+                    title={t("tc_qa_no_prepatch_snapshot_title", "No Pre-Patch Snapshot")}
+                    subtitle={(defconSnapshotGap.reason === "lone_wolf"
+                      ? t(
+                          "tc_qa_no_prepatch_snapshot_lone_wolf",
+                          "Lone Wolf skipped the DEFCON alert for build {0}. Index Engine Core now so a launcher update can be rolled back."
+                        )
+                      : t(
+                          "tc_qa_no_prepatch_snapshot_dismissed",
+                          "The DEFCON alert for build {0} was dismissed. Index Engine Core now so a launcher update can be rolled back."
+                        )
+                    ).replace(
+                      /\{0\}/g,
+                      defconSnapshotGap.version || t("active", "Active")
+                    )}
+                    onClick={() => void triggerFullEngineBackup?.()}
+                  />
+                )}
 
                 <CommandScreenQuickLink
                   icon={

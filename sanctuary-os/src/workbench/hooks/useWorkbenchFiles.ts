@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { readTextFile, writeTextFile, mkdir, exists, remove } from '@tauri-apps/plugin-fs';
+import { readTextFile, writeTextFile, mkdir, exists, remove } from '../../utils/scopedFs';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useStore } from '../../store';

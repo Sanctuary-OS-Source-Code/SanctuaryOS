@@ -507,26 +507,48 @@ export function YeetConfirmAlert({
     ? yeetConfirmPending.casualties
     : [];
 
+  // Post-Dev.21 Audit §3.1: per-file VFS masking leaves the parent {Mod} equipped, so Yeet Cascade never fires.
+  // This mode reuses the cascade layout to warn that coupled Twins / dependents will lose the masked file.
+  const isMaskCohesion = mode === "vfs_mask_cohesion";
+  const alertTitle = isMaskCohesion
+    ? t("vfs_mask_cohesion_title", "Hiding a Coupled File")
+    : t("yeet_cascade_detected", "Cascade Removal Detected");
+  const alertDescription = isMaskCohesion
+    ? t(
+        "vfs_mask_cohesion_desc",
+        "This file belongs to a coupled Twin, suite, or prerequisite chain. Hiding it keeps the parent {mod} equipped, so the {mods} below stay deployed without it and may break. Click any {mod} to inspect its Dossier."
+      )
+    : t(
+        "yeet_click_to_inspect_desc",
+        "These coupled Twins, Add-ons, or dependent {mods} will also be unequipped. Click any {mod} to inspect its Dossier."
+      );
+  const confirmIcon = isMaskCohesion ? t("icon_visibility_off", "visibility_off") : t("icon_delete", "delete");
+  const confirmLabel = isMaskCohesion
+    ? t("vfs_mask_cohesion_confirm", "Hide Anyway")
+    : t("yeet_btn_confirm", "Confirm Removal");
+  const confirmVariant = isMaskCohesion ? "warning" : "danger";
+  const accentVar: "--danger" | "--warning" = isMaskCohesion ? "--warning" : "--danger";
+
   return (
     <SidePanel
       isOpen={!!yeetConfirmPending}
       onClose={() => setYeetConfirmPending(null)}
-      title={t("yeet_cascade_detected", "Cascade Removal Detected")}
+      title={alertTitle}
       subtitle={
         yeetConfirmPending?.targetTitle ||
         t("yeet_removing_following", "Removing the following coupled or dependent {mods}")
       }
       icon={t("icon_warning_amber", "warning")}
-      iconColorClass="text-[var(--danger)] animate-pulse"
+      iconColorClass={`text-[var(${accentVar})] animate-pulse`}
       backdropZ="z-[125000]"
       panelZ="z-[125001]"
       widthClass="w-[90vw] md:w-[620px]"
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
-            icon={t("icon_delete", "delete")}
-            tooltip={t("yeet_btn_confirm", "Confirm Removal")}
-            variant="danger"
+            icon={confirmIcon}
+            tooltip={confirmLabel}
+            variant={confirmVariant as any}
             onClick={handleConfirm}
           />
         </PanelHeaderGroup>
@@ -536,14 +558,11 @@ export function YeetConfirmAlert({
         <SidePanelHeroCard
           icon={t("icon_warning_amber", "warning")}
           overline={t("protocol_override", "Protocol Override")}
-          title={t("yeet_cascade_detected", "Cascade Removal Detected")}
-          description={t(
-            "yeet_click_to_inspect_desc",
-            "These coupled Twins, Add-ons, or dependent {mods} will also be unequipped. Click any {mod} to inspect its Dossier."
-          )}
+          title={alertTitle}
+          description={alertDescription}
           badge={`${casualties.length} ${t("term_mods", "{Mods}")}`}
-          badgeIcon={t("icon_delete", "delete")}
-          variant="danger"
+          badgeIcon={confirmIcon}
+          variant={confirmVariant as any}
         >
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <ActionButton
@@ -553,9 +572,9 @@ export function YeetConfirmAlert({
               onClick={() => setYeetConfirmPending(null)}
             />
             <ActionButton
-              variant="danger"
-              icon={t("icon_delete", "delete")}
-              label={t("yeet_btn_confirm", "Confirm Removal")}
+              variant={confirmVariant as any}
+              icon={confirmIcon}
+              label={confirmLabel}
               onClick={handleConfirm}
             />
           </div>
@@ -563,8 +582,8 @@ export function YeetConfirmAlert({
 
         <UniversalGroup
           title={`${t("yeet_removing_following", "Affected {Mods}")} (${casualties.length})`}
-          icon={t("icon_delete", "delete")}
-          headerColorClass="text-[var(--danger)]"
+          icon={confirmIcon}
+          headerColorClass={`text-[var(${accentVar})]`}
         >
           <div className="flex flex-col gap-2.5">
             {casualties.map((c: any, i: number) =>
@@ -574,8 +593,8 @@ export function YeetConfirmAlert({
                 icon:
                   typeof c === "object" && c?.reasonKind === "twin"
                     ? t("icon_account_tree", "account_tree")
-                    : t("icon_delete", "delete"),
-                colorVar: "--danger",
+                    : confirmIcon,
+                colorVar: accentVar,
                 badgeLabel: getCascadeBadgeLabel(c),
               })
             )}

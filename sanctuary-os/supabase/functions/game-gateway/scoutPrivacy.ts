@@ -122,6 +122,28 @@ export function stripScoutIdentityFields<T>(payload: T): T {
   return payload;
 }
 
+/**
+ * Stable machine token embedded in the gateway error so Citizen clients can map it to a localized
+ * "Unmigrated Spoke — Deduplication Disabled" notice. Message intentionally begins with `Refusing` so
+ * `sanitizeGatewayErrorMessage()` forwards it verbatim instead of collapsing to a generic failure.
+ */
+export const SCOUT_DEDUP_UNMIGRATED_CODE = 'SCOUT_DEDUP_UNMIGRATED'
+
+function refuseUnmigratedScoutWrite(): never {
+  throw new Error(
+    `Refusing Scout submission [${SCOUT_DEDUP_UNMIGRATED_CODE}]: this Spoke database is missing scout_suggestions.dedup_blind_tag, so blind vote-stuffing protection is unavailable. The Wayfinder must apply the latest Spoke schema migration (Database Health > Self-Repair) before Scout Queue submissions are accepted.`
+  )
+}
+
+function isMissingDedupColumnError(msg: string): boolean {
+  return /dedup_blind_tag/i.test(msg)
+}
+
+/**
+ * Binds the Keepers-Core-keyed blind dedup tag onto a non-staff Scout write.
+ * Post-Dev.21 Audit §2.2: on unmigrated external Spokes lacking `dedup_blind_tag`, Scout writes now FAIL CLOSED
+ * (integrity over availability) instead of silently dropping vote-stuffing protection.
+ */
 export async function bindBlindScoutDedupToWriteRow(params: {
   gameDb: any;
   spokeId: string;
@@ -150,10 +172,9 @@ export async function bindBlindScoutDedupToWriteRow(params: {
 
     if (error) {
       const msg = String(error.message || '');
-      if (/dedup_blind_tag/i.test(msg)) {
-        // External unmigrated Spoke database does not yet have dedup_blind_tag; proceed gracefully without it
+      if (isMissingDedupColumnError(msg)) {
         delete row.dedup_blind_tag;
-        return { blindTag: null, existingPendingId: null };
+        refuseUnmigratedScoutWrite();
       }
       throw error;
     }
@@ -164,9 +185,11 @@ export async function bindBlindScoutDedupToWriteRow(params: {
       existingPendingId: existing?.id ? String(existing.id) : null,
     };
   } catch (err: any) {
-    if (/dedup_blind_tag/i.test(String(err?.message || ''))) {
+    const msg = String(err?.message || '');
+    if (msg.includes(SCOUT_DEDUP_UNMIGRATED_CODE)) throw err;
+    if (isMissingDedupColumnError(msg)) {
       delete row.dedup_blind_tag;
-      return { blindTag: null, existingPendingId: null };
+      refuseUnmigratedScoutWrite();
     }
     throw err;
   }

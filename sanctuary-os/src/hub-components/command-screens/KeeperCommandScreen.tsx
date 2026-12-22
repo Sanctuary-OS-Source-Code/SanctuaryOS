@@ -28,7 +28,6 @@ import {
   CommandScreenSidebar,
   CommandScreenStats,
   CommandScreenMain,
-  SystemBroadcastsGrid,
   CommandScreenMetricTile,
   CommandScreenQuickLink,
   DashboardStatTile,
@@ -305,7 +304,6 @@ export function KeeperCommandScreen({
 
   const {
     stats,
-    broadcasts = [],
     urgentBroadcast = null,
     spokeNodes = [],
     recentPartnerApps = [],
@@ -416,18 +414,6 @@ export function KeeperCommandScreen({
       {/* 2. BODY */}
       <CommandScreenBody>
         <CommandScreenMain>
-          {/* Core Dispatches */}
-          <div className="flex flex-col gap-4">
-            <CommandScreenSectionHeading
-              icon={t("icon_satellite_alt", "satellite_alt")}
-              title={t("wf_tab_dispatch", "Core {Dispatches}")}
-              subtitle={t("keeper_broadcasts_sub", "Global OS Broadcasts & Federated Wayfinder Advisories")}
-              onJump={() => setTab("keepers_comms")}
-              jumpTooltip={t("wf_tab_dispatch", "Core {Dispatches}")}
-            />
-            <SystemBroadcastsGrid broadcasts={broadcasts} setViewingPost={setViewingPost} />
-          </div>
-
           {/* DMCA & Legal Compliance -> Opens DmcaNoticeReviewSidePanel Directly */}
           <div className="flex flex-col gap-4">
             <CommandScreenSectionHeading
@@ -805,8 +791,30 @@ export function KeeperCommandScreen({
             title={t("core_hub_latency", "Core Hub Health")}
             subtitle={`${stats.networkStatus} • ${stats.networkLatency}ms`}
             isActive={stats.networkStatus === "ONLINE"}
+            isAlert={stats.networkStatus !== "ONLINE"}
+            alertTone="warning"
             onClick={() => setHealthOpen(true)}
           />
+          {stats.supportTickets > 0 && (
+            <CommandScreenQuickLink
+              icon={t("icon_support_agent", "support_agent")}
+              title={t("support_queue", "Support Queue")}
+              subtitle={`${stats.supportTickets} ${t("pending", "Pending")}`}
+              isAlert
+              alertTone="danger"
+              onClick={() => setTab("platform_support")}
+            />
+          )}
+          {stats.partnerApps > 0 && (
+            <CommandScreenQuickLink
+              icon={t("icon_handshake", "handshake")}
+              title={t("keepers_tab_partner_apps", "Partner Applications")}
+              subtitle={`${stats.partnerApps} ${t("pending", "Pending")}`}
+              isAlert
+              alertTone="warning"
+              onClick={() => setTab("partner_apps")}
+            />
+          )}
           <CommandScreenQuickLink
             icon={t("icon_rocket_launch", "rocket_launch")}
             title={t("keepers_pipeline_quicklink_title", "Release Pipeline & Foundry Funding")}
@@ -833,11 +841,16 @@ export function KeeperCommandScreen({
           <CommandScreenQuickLink
             icon={t("icon_gavel", "gavel")}
             title={t("keepers_tab_legal_compliance", "Legal & Compliance")}
-            subtitle={t(
-              "keepers_legal_jump_sub",
-              "REPORT Act, TAKE IT DOWN, DMCA & Spoke Infractions"
-            )}
-            isAlert={(stats.dmcaOverdue || 0) > 0}
+            subtitle={
+              (stats.dmcaOverdue || 0) > 0
+                ? `${stats.dmcaOverdue} ${t("dmca_sla_overdue_short", "Overdue Notices")}`
+                : t(
+                    "keepers_legal_jump_sub",
+                    "REPORT Act, TAKE IT DOWN, DMCA & Spoke Infractions"
+                  )
+            }
+            isAlert={(stats.dmcaOverdue || 0) > 0 || (stats.dmcaActive || 0) > 0}
+            alertTone={(stats.dmcaOverdue || 0) > 0 ? "danger" : "warning"}
             onClick={() => setTab("legal_compliance")}
           />
           <CommandScreenQuickLink
@@ -868,6 +881,7 @@ export function KeeperCommandScreen({
                 : t("view_active_advisories", "View Platform Advisories")
             }
             isAlert={Boolean(snapshot.hasActiveUrgentAlert || urgentBroadcast)}
+            alertTone="danger"
             onClick={() => setIsAlertsOpen(true)}
           />
         </CommandScreenSidebar>
