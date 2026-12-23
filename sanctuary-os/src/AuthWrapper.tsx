@@ -1781,12 +1781,15 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           {(() => {
             const activeExtAuth = getActiveExternalWorkspace();
             const hasUplink = Boolean(activeExtAuth || activeRuntimeUplink?.supabase_url);
+            const hasCompiledForkOverlay = Boolean(getCompiledForkOverlay()?.uplinkBundle);
+            if (!hasUplink && !hasCompiledForkOverlay) return null;
             const isUplinkExpanded = showUplinkConnector || hasUplink;
             return (
+              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-3 shrink-0">
               <div
                 className={`glass-panel rounded-2xl border transition-all flex flex-col shrink-0 overflow-hidden ${
                   isUplinkExpanded
-                    ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    ? "@sm:col-span-2 border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
                     : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
                 }`}
               >
@@ -1918,6 +1921,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         />
                     </div>
                   )}
+              </div>
               </div>
             );
           })()}
