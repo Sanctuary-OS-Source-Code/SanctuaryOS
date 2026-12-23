@@ -7,6 +7,7 @@ import {
   SidePanel,
   SidePanelHeroCard,
   StatBox,
+  UniversalGroup,
   VAULT_CHIP_CLASS,
 } from "../../shared";
 import { notifyOS } from "../../utils/notificationHelper";
@@ -33,10 +34,12 @@ export function CompanionPasskeyHandshakeRequester({
   targetScope,
   onVerified,
   autoStart = false,
+  onCancel,
 }: {
   targetScope?: string;
   onVerified?: () => void;
   autoStart?: boolean;
+  onCancel?: () => void;
 }) {
   const { t } = useLexicon();
   const [activeHandshake, setActiveHandshake] =
@@ -167,28 +170,13 @@ export function CompanionPasskeyHandshakeRequester({
         )}
 
         {!activeHandshake ? (
-          <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-              <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined !text-[18px]">
-                  {t("icon_devices", "devices")}
-                </span>
-              </div>
-              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                <span className="text-xs font-black text-[var(--text)] leading-snug">
-                  {t(
-                    "passkey_handshake_row_title",
-                    "Approve on Phone, Mac, or Companion Rig"
-                  )}
-                </span>
-                <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
-                  {t(
-                    "passkey_handshake_row_sub",
-                    "Generate a live 6-digit encrypted code and tap your FIDO2 Passkey on another signed-in device."
-                  )}
-                </span>
-              </div>
-            </div>
+          <div className="flex flex-col gap-3">
+            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+              {t(
+                "passkey_handshake_row_sub",
+                "Generate a live 6-digit encrypted code and tap your FIDO2 Passkey on another signed-in device."
+              )}
+            </p>
 
             <ActionButton
               onClick={handleStartHandshake}
@@ -203,7 +191,7 @@ export function CompanionPasskeyHandshakeRequester({
                     )
                   : t("passkey_handshake_btn_compact", "Start Handshake")
               }
-              className="shrink-0 !px-3.5 !py-2"
+              className="w-full"
             />
           </div>
         ) : (
@@ -249,6 +237,7 @@ export function CompanionPasskeyHandshakeRequester({
                 onClick={() => {
                   cancelCompanionPasskeyHandshake(activeHandshake.rowId);
                   setActiveHandshake(null);
+                  onCancel?.();
                 }}
                 variant="glass"
                 icon={t("icon_close", "close")}
@@ -293,6 +282,7 @@ export function CompanionPasskeyHandshakeApprover() {
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const hadActiveReqRef = useRef(false);
   const wasExplicitlyOpenedRef = useRef(false);
+  const inFlightCheckRef = useRef(false);
 
   const canApproveLocally = isNativeLocalPasskeySupported();
 
@@ -339,6 +329,8 @@ export function CompanionPasskeyHandshakeApprover() {
         setPendingList([]);
         return;
       }
+      if (inFlightCheckRef.current) return;
+      inFlightCheckRef.current = true;
       setIsChecking(true);
       try {
         const list = await fetchPendingCompanionPasskeyHandshakes(forceSync);
@@ -351,21 +343,25 @@ export function CompanionPasskeyHandshakeApprover() {
           if (hsId && !notifiedIdsRef.current.has(hsId)) {
             notifiedIdsRef.current.add(hsId);
             setIsPanelOpen(true);
-            notifyOS(
-              t(
-                "passkey_handshake_approve_banner_title",
-                "Approve Rig Passkey Handshake"
-              ),
-              `${top.payload.requestingDevice} (${top.payload.targetScope}) • ${top.payload.handshakeCode}`,
-              "PASSKEY_HANDSHAKE",
-              true,
-              `passkey_handshake_${hsId}`,
-              {
-                actionTypeId: "PASSKEY_HANDSHAKE",
-                handshakeId: hsId,
-                handshakeCode: top.payload.handshakeCode,
-              }
-            );
+            // Only emit a local OS notification if the tab/app is backgrounded; if the user is already
+            // looking at the app, the approval panel opens immediately without a delayed duplicate banner.
+            if (typeof document === "undefined" || document.visibilityState !== "visible") {
+              notifyOS(
+                t(
+                  "passkey_handshake_approve_banner_title",
+                  "Approve Rig Passkey Handshake"
+                ),
+                `${top.payload.requestingDevice} (${top.payload.targetScope}) • ${top.payload.handshakeCode}`,
+                "PASSKEY_HANDSHAKE",
+                true,
+                `passkey_handshake_${hsId}`,
+                {
+                  actionTypeId: "PASSKEY_HANDSHAKE",
+                  handshakeId: hsId,
+                  handshakeCode: top.payload.handshakeCode,
+                }
+              );
+            }
           }
         } else if (
           hadActiveReqRef.current &&
@@ -376,6 +372,7 @@ export function CompanionPasskeyHandshakeApprover() {
           setIsPanelOpen(false);
         }
       } finally {
+        inFlightCheckRef.current = false;
         setIsChecking(false);
       }
     },
@@ -669,67 +666,52 @@ export function CompanionPasskeyHandshakeApprover() {
               </div>
             </SidePanelHeroCard>
 
-            <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col">
-              <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined !text-[15px]">
-                      {t("icon_pin", "pin")}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                    {t(
-                      "auth_pair_rig_code_input_label",
-                      "Enter 6-Digit Rig Code"
-                    )}
-                  </span>
-                </div>
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_passkey", "passkey")}
-                  </span>
-                  <span>{t("auth_passkey_badge_fido", "FIDO2 Passkey")}</span>
-                </span>
+            <UniversalGroup
+              icon={t("icon_pin", "pin")}
+              title={t(
+                "auth_pair_rig_code_input_label",
+                "Enter 6-Digit Rig Code"
+              )}
+              subtitle={t("auth_passkey_badge_fido", "FIDO2 Passkey")}
+              className="!border-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-stretch sm:items-center gap-2.5">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={manualCodeInput}
+                  onChange={(e) => {
+                    const formatted = normalizeSixDigitHandshakeCode(
+                      e.target.value
+                    );
+                    setManualCodeInput(formatted);
+                    const digits = formatted.replace(/[^0-9]/g, "");
+                    if (digits.length === 6) {
+                      void handleLookupManualCode(digits);
+                    } else if (lookedUpDeviceLogin) {
+                      setLookedUpDeviceLogin(null);
+                    }
+                  }}
+                  placeholder="000-000"
+                  maxLength={7}
+                  className="w-full min-w-0 h-12 glass-surface rounded-xl px-4 text-lg font-mono font-black tracking-[0.28em] text-center text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_14%,transparent)] outline-none focus:border-[var(--accent)]"
+                />
+                <ActionButton
+                  onClick={() => handleLookupManualCode(manualCodeInput)}
+                  disabled={
+                    isLookingUpCode ||
+                    manualCodeInput.replace(/[^0-9]/g, "").length !== 6
+                  }
+                  variant="glass"
+                  icon={t("icon_search", "search")}
+                  label={
+                    isLookingUpCode
+                      ? t("loading", "Loading...")
+                      : t("auth_pair_rig_btn_verify_code", "Find Rig")
+                  }
+                  className="w-full sm:w-auto shrink-0"
+                />
               </div>
-
-              <div className="p-4 flex flex-col gap-3.5">
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={manualCodeInput}
-                    onChange={(e) => {
-                      const formatted = normalizeSixDigitHandshakeCode(
-                        e.target.value
-                      );
-                      setManualCodeInput(formatted);
-                      const digits = formatted.replace(/[^0-9]/g, "");
-                      if (digits.length === 6) {
-                        void handleLookupManualCode(digits);
-                      } else if (lookedUpDeviceLogin) {
-                        setLookedUpDeviceLogin(null);
-                      }
-                    }}
-                    placeholder="000-000"
-                    maxLength={7}
-                    className="flex-1 glass-surface rounded-xl px-4 py-3 text-lg font-mono font-black tracking-[0.28em] text-center text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_14%,transparent)] outline-none focus:border-[var(--accent)]"
-                  />
-                  <ActionButton
-                    onClick={() => handleLookupManualCode(manualCodeInput)}
-                    disabled={
-                      isLookingUpCode ||
-                      manualCodeInput.replace(/[^0-9]/g, "").length !== 6
-                    }
-                    variant="glass"
-                    icon={t("icon_search", "search")}
-                    label={
-                      isLookingUpCode
-                        ? t("loading", "Loading...")
-                        : t("auth_pair_rig_btn_verify_code", "Find Rig")
-                    }
-                    className="shrink-0"
-                  />
-                </div>
 
                 {lookedUpDeviceLogin && (
                   <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] flex flex-col gap-3">
@@ -772,18 +754,27 @@ export function CompanionPasskeyHandshakeApprover() {
                         <div className="grid grid-cols-3 gap-2.5">
                           {lookedUpDeviceLogin.confirmChoices.map((choice) => {
                             const isSelected = selectedConfirmChoice === choice;
+                            const hasAnySelection = Boolean(selectedConfirmChoice);
                             return (
                               <button
                                 key={choice}
                                 type="button"
+                                aria-pressed={isSelected}
                                 onClick={() => setSelectedConfirmChoice(choice)}
-                                className={`py-3 rounded-xl font-mono text-xl font-black tracking-[0.18em] transition-all cursor-pointer border ${
+                                className={`relative py-3.5 rounded-xl font-mono text-xl font-black tracking-[0.18em] transition-all cursor-pointer border flex items-center justify-center ${
                                   isSelected
-                                    ? "glass-surface border-[var(--accent)] text-[var(--accent)] sa-glass-pill-active"
-                                    : "glass-surface border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--text)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)]"
+                                    ? "glass-surface bg-[color-mix(in_srgb,var(--text)_10%,transparent)] border-[color-mix(in_srgb,var(--text)_32%,transparent)] text-[var(--text)]"
+                                    : hasAnySelection
+                                      ? "glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] opacity-50 hover:opacity-85"
+                                      : "glass-surface border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--text)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)]"
                                 }`}
                               >
-                                {choice}
+                                {isSelected && (
+                                  <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] absolute top-1.5 right-1.5 leading-none">
+                                    {t("icon_check_circle", "check_circle")}
+                                  </span>
+                                )}
+                                <span>{choice}</span>
                               </button>
                             );
                           })}
@@ -821,8 +812,7 @@ export function CompanionPasskeyHandshakeApprover() {
                     <span>{approveError}</span>
                   </div>
                 )}
-              </div>
-            </div>
+            </UniversalGroup>
           </>
         ) : (
           <>

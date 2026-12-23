@@ -578,7 +578,13 @@ serve(async (req: Request) => {
       subscriptions = batchDeliveries.map((d) => d.sub);
     } else if (pushType === "passkey_handshake") {
       const handshakeToken = String(body.handshake_token || "").trim();
-      if (handshakeToken.length < 16) {
+      const legacyHandshakeToken = String(body.legacy_handshake_token || "").trim();
+      const candidateTokens = Array.from(
+        new Set(
+          [handshakeToken, legacyHandshakeToken].filter((tok) => tok.length >= 16)
+        )
+      );
+      if (candidateTokens.length === 0) {
         return new Response(
           JSON.stringify({ sent: 0, reason: "missing_handshake_token" }),
           { headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -588,7 +594,7 @@ serve(async (req: Request) => {
       const { data } = await supabase
         .from("pwa_push_subscriptions")
         .select("*")
-        .eq("handshake_token", handshakeToken);
+        .in("handshake_token", candidateTokens);
 
       subscriptions = data || [];
       urgency = "high";

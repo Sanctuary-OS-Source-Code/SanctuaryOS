@@ -130,6 +130,7 @@ export function BlueprintPatchReadinessSidePanel({
         directUpdates: [] as PatchEvaluatedMod[],
         depUpdates: [] as PatchEvaluatedMod[],
         autoSwaps: [] as PatchEvaluatedMod[],
+        untrackedGroups: [] as PatchEvaluatedMod[],
         readyGroups: [] as PatchEvaluatedMod[],
       };
     }
@@ -171,10 +172,21 @@ export function BlueprintPatchReadinessSidePanel({
       activeGameSchema,
       t
     );
+    const untrackedGroups = groupPatchEvaluatedMods(
+      activeReport.untrackedMods || [],
+      modList,
+      activeGameSchema,
+      t
+    );
+    const trimmedQ = searchQuery.trim().toLowerCase();
     const readyGroups =
       bucketFilter === "ready"
         ? groupPatchEvaluatedMods(
-            activeReport.readyMods || [],
+            trimmedQ
+              ? (activeReport.readyMods || []).filter((m) =>
+                  matchesPatchSearchQuery(m, trimmedQ)
+                )
+              : (activeReport.readyMods || []).slice(0, 120),
             modList,
             activeGameSchema,
             t
@@ -188,9 +200,10 @@ export function BlueprintPatchReadinessSidePanel({
       directUpdates,
       depUpdates,
       autoSwaps,
+      untrackedGroups,
       readyGroups,
     };
-  }, [isOpen, activeReport, modList, activeGameSchema, bucketFilter, t]);
+  }, [isOpen, activeReport, modList, activeGameSchema, bucketFilter, searchQuery, t]);
 
   const guidedQueue = useMemo(
     () =>
@@ -224,6 +237,9 @@ export function BlueprintPatchReadinessSidePanel({
     return true;
   });
   const filteredBlockingDep = groupedBuckets.blockingDep.filter((g) =>
+    matchesPatchSearchQuery(g, q)
+  );
+  const filteredUntrackedGroups = groupedBuckets.untrackedGroups.filter((g) =>
     matchesPatchSearchQuery(g, q)
   );
   const filteredReadyGroups = groupedBuckets.readyGroups.filter((g) =>
@@ -324,7 +340,12 @@ export function BlueprintPatchReadinessSidePanel({
     isDesktop() &&
       activeReport &&
       activeReport.blockingMods.length + activeReport.updatableMods.length > 0 &&
-      activeReport.readyMods.length > 0
+      activeReport.readyMods.length + (activeReport.untrackedMods?.length || 0) > 0
+  );
+  const hasLockedSaves = Boolean(
+    activeReport?.blueprintObj?.isolateSaveFolder ||
+      (Array.isArray(activeReport?.blueprintObj?.lockedSaves) &&
+        activeReport.blueprintObj.lockedSaves.length > 0)
   );
   const showSwitchVersionAction = Boolean(
     activeReport &&
@@ -334,8 +355,12 @@ export function BlueprintPatchReadinessSidePanel({
   );
   const heroActionCount =
     (guidedQueue.length > 0 ? 1 : 0) +
-    (showCloneActions ? 2 : 0) +
+    (showCloneActions ? 1 : 0) +
     (showSwitchVersionAction ? 1 : 0);
+  const groupedUpdatesCount =
+    groupedBuckets.directUpdates.length +
+    groupedBuckets.depUpdates.length +
+    groupedBuckets.autoSwaps.length;
 
   return (
     <SidePanel
@@ -479,111 +504,110 @@ export function BlueprintPatchReadinessSidePanel({
                     </div>
                   )}
                 </div>
-
-                {heroActionCount > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full">
-                    {guidedQueue.length > 0 && (
-                      <ActionButton
-                        variant="primary"
-                        icon={t("icon_public", "public")}
-                        label={`${t(
-                          "patch_sim_btn_stage_guided",
-                          "Stage Updates"
-                        )} (${guidedQueue.length})`}
-                        onClick={() =>
-                          launchPatchGuidedUpdates(
-                            activeReport.directUpdateMods,
-                            activeGameSchema
-                          )
-                        }
-                        className={`w-full justify-center ${
-                          heroActionCount % 2 === 1 ? "sm:col-span-2" : ""
-                        }`}
-                      />
-                    )}
-                    {showCloneActions && (
-                      <>
-                        <ActionButton
-                          variant={clonedNameFeedback ? "success" : "glass"}
-                          icon={
-                            clonedNameFeedback
-                              ? t("icon_check_circle", "check_circle")
-                              : t("icon_content_copy", "content_copy")
-                          }
-                          label={
-                            clonedNameFeedback
-                              ? t("patch_sim_cloned_short", "Cloned!")
-                              : t("patch_sim_btn_clone_ready", "Clone Ready {Blueprint}")
-                          }
-                          onClick={() => {
-                            const res = clonePatchReadyBlueprint(
-                              activeReport,
-                              readiness.targetVersion,
-                              activeGameSchema,
-                              t
-                            );
-                            if (res) {
-                              setClonedNameFeedback(res.newName);
-                              setTimeout(() => setClonedNameFeedback(null), 3000);
-                            }
-                          }}
-                          className="w-full justify-center"
-                        />
-                        <ActionButton
-                          variant="glass"
-                          icon={t("icon_lock", "lock")}
-                          label={t(
-                            "patch_sim_btn_fire_drill_save_clone",
-                            "Fire Drill Clone (Save-Locked)"
-                          )}
-                          onClick={() => {
-                            const res = clonePatchReadyBlueprint(
-                              activeReport,
-                              readiness.targetVersion,
-                              activeGameSchema,
-                              t,
-                              { lockSaves: true, cloneSaves: true }
-                            );
-                            if (res) {
-                              setClonedNameFeedback(res.newName);
-                              setTimeout(() => setClonedNameFeedback(null), 3000);
-                            }
-                          }}
-                          className="w-full justify-center"
-                        />
-                      </>
-                    )}
-                    {showSwitchVersionAction && (
-                      <ActionButton
-                        variant="primary"
-                        icon={t("icon_check_circle", "check_circle")}
-                        label={`${t(
-                          "patch_sim_btn_apply_version",
-                          "Switch Active Version to"
-                        )} v${readiness.targetVersion}`}
-                        onClick={() => setSelectedVersion(readiness.targetVersion)}
-                        className={`w-full justify-center ${
-                          heroActionCount % 2 === 1 && guidedQueue.length === 0
-                            ? "sm:col-span-2"
-                            : ""
-                        }`}
-                      />
-                    )}
-                  </div>
-                )}
               </div>
             </SidePanelHeroCard>
 
+            {heroActionCount > 0 && (
+              <div className="flex flex-col gap-2 w-full">
+                <div
+                  className={`grid grid-cols-1 ${
+                    heroActionCount >= 2 ? "sm:grid-cols-2" : ""
+                  } gap-2.5 w-full`}
+                >
+                  {guidedQueue.length > 0 && (
+                    <ActionButton
+                      variant="primary"
+                      icon={t("icon_public", "public")}
+                      label={`${t(
+                        "patch_sim_btn_stage_guided",
+                        "Stage Updates"
+                      )} (${guidedQueue.length})`}
+                      onClick={() =>
+                        launchPatchGuidedUpdates(
+                          activeReport.directUpdateMods,
+                          activeGameSchema
+                        )
+                      }
+                      className="w-full justify-center"
+                    />
+                  )}
+                  {showCloneActions && (
+                    <ActionButton
+                      variant={clonedNameFeedback ? "success" : "glass"}
+                      icon={
+                        clonedNameFeedback
+                          ? t("icon_check_circle", "check_circle")
+                          : hasLockedSaves
+                            ? t("icon_lock", "lock")
+                            : t("icon_content_copy", "content_copy")
+                      }
+                      label={
+                        clonedNameFeedback
+                          ? t("patch_sim_cloned_short", "Cloned!")
+                          : hasLockedSaves
+                            ? t(
+                                "patch_sim_btn_clone_ready_with_saves",
+                                "Clone Ready {Blueprint} (+ Locked Saves)"
+                              )
+                            : t("patch_sim_btn_clone_ready", "Clone Ready {Blueprint}")
+                      }
+                      onClick={() => {
+                        const res = clonePatchReadyBlueprint(
+                          activeReport,
+                          readiness.targetVersion,
+                          activeGameSchema,
+                          t,
+                          hasLockedSaves
+                            ? { lockSaves: true, cloneSaves: true }
+                            : undefined
+                        );
+                        if (res) {
+                          setClonedNameFeedback(res.newName);
+                          setTimeout(() => setClonedNameFeedback(null), 3000);
+                        }
+                      }}
+                      className="w-full justify-center"
+                    />
+                  )}
+                  {showSwitchVersionAction && (
+                    <ActionButton
+                      variant="primary"
+                      icon={t("icon_check_circle", "check_circle")}
+                      label={`${t(
+                        "patch_sim_btn_apply_version",
+                        "Switch Active Version to"
+                      )} v${readiness.targetVersion}`}
+                      onClick={() => setSelectedVersion(readiness.targetVersion)}
+                      className="w-full justify-center"
+                    />
+                  )}
+                </div>
+                {showCloneActions && !hasLockedSaves && (
+                  <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 px-1 m-0 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined !text-[14px] text-[var(--subtext)] shrink-0">
+                      {t("icon_info", "info")}
+                    </span>
+                    <span>
+                      {t(
+                        "patch_sim_no_locked_save_hint",
+                        "No save is locked to this {Blueprint} — cloning copies ready {mods} only."
+                      )}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Primary Bucket Filter Tiles inside SidePanel */}
-            <SidePanelFilterBar className="grid-cols-3 gap-3">
+            <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-2.5">
               <DashboardStatTile
                 variant="filter"
                 icon={t("icon_gpp_bad", "gpp_bad")}
-                number={activeReport.blockingMods.length}
+                number={groupedBuckets.blockingAll.length}
                 label={t("patch_sim_awaiting_short", "Awaiting Patch")}
                 isActive={bucketFilter === "blocking"}
                 colorClass={
-                  activeReport.blockingMods.length > 0
+                  groupedBuckets.blockingAll.length > 0
                     ? "text-[var(--danger)]"
                     : "text-[var(--text)]"
                 }
@@ -597,17 +621,35 @@ export function BlueprintPatchReadinessSidePanel({
               <DashboardStatTile
                 variant="filter"
                 icon={t("icon_download", "download")}
-                number={activeReport.updatableMods.length}
+                number={groupedUpdatesCount}
                 label={t("updates_avail", "Updates Available")}
                 isActive={bucketFilter === "update_ready"}
                 colorClass={
-                  activeReport.updatableMods.length > 0
+                  groupedUpdatesCount > 0
                     ? "text-[var(--warning)]"
                     : "text-[var(--text)]"
                 }
                 onClick={() =>
                   startTransition(() => {
                     setBucketFilter("update_ready");
+                    setSubFilter("all");
+                  })
+                }
+              />
+              <DashboardStatTile
+                variant="filter"
+                icon={t("icon_folder_off", "folder_off")}
+                number={groupedBuckets.untrackedGroups.length}
+                label={t("patch_sim_untracked_local", "Local / Untracked")}
+                isActive={bucketFilter === "untracked"}
+                colorClass={
+                  groupedBuckets.untrackedGroups.length > 0
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--text)]"
+                }
+                onClick={() =>
+                  startTransition(() => {
+                    setBucketFilter("untracked");
                     setSubFilter("all");
                   })
                 }
@@ -785,6 +827,18 @@ export function BlueprintPatchReadinessSidePanel({
                     )}
                 </div>
               )
+            ) : bucketFilter === "untracked" ? (
+              <PatchCategorizedGroupSection
+                title={`${t("patch_sim_untracked_local", "Local / Untracked")} (${
+                  filteredUntrackedGroups.length
+                })`}
+                icon={t("icon_folder_off", "folder_off")}
+                items={filteredUntrackedGroups}
+                emptyTitle={t(
+                  "patch_sim_zero_untracked",
+                  "All {Mods} Tracked on {Nexus}"
+                )}
+              />
             ) : (
               <PatchCategorizedGroupSection
                 title={`${t("patch_sim_ready_in_vault", "Ready in {Vault}")} (${

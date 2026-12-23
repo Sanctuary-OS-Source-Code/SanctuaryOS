@@ -4,7 +4,9 @@ import { useStore } from "../store";
 import { findWorkspaceByIdentifier } from "../supabase";
 import {
   SidePanel,
+  SidePanelAccordion,
   SidePanelHeroCard,
+  SidePanelPillToggle,
   SidePanelTitleInput,
   UniversalGroup,
   StatBox,
@@ -13,7 +15,6 @@ import {
   ActionButton,
   handleOpenUrl,
 } from "../shared";
-import { SettingsToggle } from "../settings-tabs/shared";
 import {
   getSupporterState,
   stackGlobalDevBuildDonation,
@@ -561,6 +562,7 @@ export function CommunitySupportSidePanel({
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [blindVoucherInput, setBlindVoucherInput] = useState("");
+  const [showManualVoucherInput, setShowManualVoucherInput] = useState(false);
   const [isRedeemingVoucher, setIsRedeemingVoucher] = useState(false);
 
   const loadPanelData = async () => {
@@ -748,6 +750,46 @@ export function CommunitySupportSidePanel({
   const isPatron = isFoundryPatron(supporterState);
   const isSurplus = activeGoal.carryoverAfterCycleCents >= 0;
 
+  // Auto-redeem any settled local blind vouchers silently when opening the panel while signed in
+  useEffect(() => {
+    if (!isOpen || !session?.user?.id) return;
+    if (getPendingBlindDonationVouchers().length === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await stackGlobalDevBuildDonation({
+          targetId: selectedPartnerId,
+          spokeName: selectedPartner?.name || selectedPartnerId,
+          provider: selectedPartner?.payment_processor || "blind_voucher",
+        });
+        if (cancelled) return;
+        const refreshed = await getSupporterState(vaultPath, session.user.id);
+        if (cancelled) return;
+        setSupporterState(refreshed);
+        if (onSuccess) onSuccess(refreshed);
+        presentSupporterCelebrationModal({
+          devBuildUntil: res.devBuild.dev_build_until,
+          monthsAdded: Math.max(1, res.monthsAdded || 1),
+          t,
+        });
+        useStore
+          .getState()
+          .pushStatus(
+            t(
+              "supporter_blind_voucher_burned_toast",
+              "Blind Supporter Voucher redeemed and burned! Global Dev Build time stacked."
+            ),
+            "success"
+          );
+      } catch {
+        // Pending voucher not yet settled by Stripe webhook — will auto-redeem once settled
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, session?.user?.id]);
+
   const handleCheckout = async () => {
     if (!hasConfiguredUrl) return;
     const checkoutUrl = buildPartnerCheckoutUrl(
@@ -767,6 +809,18 @@ export function CommunitySupportSidePanel({
         return;
       }
       try {
+        // Automatically redeem & burn the local blind voucher as soon as Stripe webhook settles
+        if (session?.user?.id && getPendingBlindDonationVouchers().length > 0) {
+          try {
+            await stackGlobalDevBuildDonation({
+              targetId: selectedPartnerId,
+              spokeName: selectedPartner?.name || selectedPartnerId,
+              provider: selectedPartner?.payment_processor || "blind_voucher",
+            });
+          } catch {
+            // Webhook not settled yet — continue polling
+          }
+        }
         let latest = await getSupporterState(vaultPath, session?.user?.id);
         if ((latest.dev_build.dev_build_until || 0) > baselineUntil) {
           const addedMonths = Math.max(
@@ -1044,125 +1098,110 @@ export function CommunitySupportSidePanel({
           )}
         </SidePanelHeroCard>
 
-        {/* SUB-TAB NAVIGATION (COST REPORT VS DEV BUILD PERKS) */}
-        <SidePanelFilterBar className="grid-cols-2 gap-3">
-          <DashboardStatTile
-            variant="filter"
-            className="!w-full"
-            icon={t("icon_receipt_long", "receipt_long")}
-            label={t("report_tab_cost_breakdown", "Cost & Spending Report")}
-            isActive={activeSubTab === "report"}
-            onClick={() => setActiveSubTab("report")}
-          />
-          <DashboardStatTile
-            variant="filter"
-            className="!w-full"
-            icon={t("icon_workspace_premium", "workspace_premium")}
-            label={t("report_tab_dev_perks", "Dev Build Perks")}
-            isActive={activeSubTab === "perks"}
-            onClick={() => setActiveSubTab("perks")}
-          />
-        </SidePanelFilterBar>
+        {/* COLLAPSIBLE OUTLINE SECTIONS (ZERO DOUBLE TAB BARS) */}
+        <SidePanelAccordion
+          indexLabel="01"
+          title={t("report_tab_dev_perks", "Dev Build Perks")}
+          subtitle={
+            isDevBuildUnlocked
+              ? `${remainingDays} ${t("supporter_days_remaining_suffix", "Days Remaining")} • ${supporterState.dev_build.total_months_unlocked || 0} ${t("supporter_months_suffix", "Months")}`
+              : `${t("supporter_no_active_time", "No Active Time")} • ${t("supporter_rate_badge", "$5 = +30 Days")}`
+          }
+          icon={t("icon_workspace_premium", "workspace_premium")}
+          isOpen={activeSubTab === "perks"}
+          onToggle={() =>
+            setActiveSubTab((prev) => (prev === "perks" ? "report" : "perks"))
+          }
+          statusMeta={
+            <span
+              className={`text-[10px] font-black uppercase tracking-wider ${
+                isPatron ? "text-[var(--success)]" : "text-[var(--accent)]"
+              }`}
+            >
+              {isPatron
+                ? t("supporter_patron_badge_label", "Foundry Supporter")
+                : t("supporter_patron_locked_chip", "Supporter Badge")}
+            </span>
+          }
+        >
+          <div className="grid grid-cols-2 gap-2.5">
+            <StatBox
+              label={t(
+                "supporter_stat_time_remaining",
+                "Active Time Remaining"
+              )}
+              value={
+                isDevBuildUnlocked
+                  ? `${remainingDays} ${t("supporter_celebration_days_unit", "Days")}`
+                  : t("supporter_no_active_time", "No Active Time")
+              }
+              icon={t("icon_schedule", "schedule")}
+              iconColorClass="text-[var(--accent)]"
+            />
+            <StatBox
+              label={t("supporter_counter_months_lbl", "Months")}
+              value={`${supporterState.dev_build.total_months_unlocked || 0} ${t("supporter_months_suffix", "Months")}`}
+              icon={t("icon_confirmation_number", "confirmation_number")}
+              iconColorClass="text-[var(--accent)]"
+            />
+          </div>
 
-        {activeSubTab === "report" ? (
-          <TransparentCostReportBlock goal={activeGoal} />
-        ) : (
-          <UniversalGroup
-            title={t(
-              "supporter_dev_builds_channel_toggle",
-              "Dev Build Channel"
-            )}
+          <SidePanelPillToggle
             icon={t("icon_rocket_launch", "rocket_launch")}
-          >
-            <div className="grid grid-cols-2 gap-3">
-              <StatBox
-                label={t(
-                  "supporter_stat_time_remaining",
-                  "Active Time Remaining"
-                )}
-                value={
-                  isDevBuildUnlocked
-                    ? `${remainingDays} ${t("supporter_celebration_days_unit", "Days")}`
-                    : t("supporter_no_active_time", "No Active Time")
+            label={t("supporter_dev_builds_channel_toggle", "Dev Build Channel")}
+            description={t(
+              "supporter_dev_channel_toggle_desc",
+              "Receive daily Global Dev Builds while supporter time is active ($5 = +30 days)."
+            )}
+            disabled={!isDevBuildUnlocked}
+            checked={
+              isDevBuildUnlocked && supporterState.dev_build.channel_enabled
+            }
+            onChange={async (nextVal) => {
+              if (!isDevBuildUnlocked) return;
+              const updated = await setDevBuildChannelPreference(nextVal);
+              const nextState = {
+                ...supporterState,
+                dev_build: updated,
+              };
+              setSupporterState(nextState);
+              if (onSuccess) onSuccess(nextState);
+            }}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <ActionButton
+              variant="glass"
+              icon={
+                isSyncing
+                  ? t("icon_sync", "sync")
+                  : t("icon_refresh", "refresh")
+              }
+              label={
+                pendingVoucherCount > 0
+                  ? `${t("supporter_sync_and_check_btn", "Sync Status & Check Updates")} (${pendingVoucherCount})`
+                  : t("supporter_sync_and_check_btn", "Sync Status & Check Updates")
+              }
+              disabled={isSyncing || isRedeemingVoucher}
+              onClick={async () => {
+                if (session?.user?.id && getPendingBlindDonationVouchers().length > 0) {
+                  await handleRedeemBlindVoucher();
+                } else {
+                  await handleSyncStatus();
                 }
-                icon={t("icon_schedule", "schedule")}
-                iconColorClass="text-[var(--accent)]"
-              />
-              <StatBox
-                label={t(
-                  "supporter_counter_months_lbl",
-                  "Months"
-                )}
-                value={`${supporterState.dev_build.total_months_unlocked || 0} ${t("supporter_months_suffix", "Months")}`}
-                icon={t("icon_confirmation_number", "confirmation_number")}
-                iconColorClass="text-[var(--accent)]"
-              />
-            </div>
+              }}
+              className="w-full"
+            />
+            <ActionButton
+              variant="glass"
+              icon={t("icon_confirmation_number", "confirmation_number")}
+              label={t("supporter_manual_voucher_toggle", "Enter Voucher Code")}
+              onClick={() => setShowManualVoucherInput((v) => !v)}
+              className="w-full"
+            />
+          </div>
 
-            <div className="glass-surface px-4 py-3.5 rounded-xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-3">
-              <div className="flex flex-col gap-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-black text-[var(--text)] truncate">
-                    {isDevBuildUnlocked
-                      ? `${remainingDays} ${t("supporter_days_remaining_suffix", "Days Remaining")}`
-                      : t("supporter_no_active_time", "No Active Time")}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-lg border bg-transparent border-[color-mix(in_srgb,var(--text)_14%,transparent)] ${isPatron
-                        ? "text-[var(--success)]"
-                        : "text-[var(--accent)]"
-                      } text-[8px] font-black uppercase tracking-wider inline-flex items-center gap-1 shrink-0`}
-                  >
-                    <span className="material-symbols-outlined !text-[10px]">
-                      {t("icon_workspace_premium", "workspace_premium")}
-                    </span>
-                    <span>
-                      {isPatron
-                        ? t(
-                          "supporter_patron_badge_label",
-                          "Foundry Supporter"
-                        )
-                        : t(
-                          "supporter_patron_locked_chip",
-                          "Supporter Badge"
-                        )}
-                    </span>
-                  </span>
-                </div>
-                <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 truncate">
-                  {supporterState.dev_build.total_months_unlocked || 0}{" "}
-                  {t("supporter_months_suffix", "Months")} •{" "}
-                  {t("supporter_rate_badge", "$5 = +30 Days")}
-                </span>
-              </div>
-
-              <div
-                onClick={async () => {
-                  if (!isDevBuildUnlocked) return;
-                  const updated = await setDevBuildChannelPreference(
-                    !supporterState.dev_build.channel_enabled
-                  );
-                  const nextState = {
-                    ...supporterState,
-                    dev_build: updated,
-                  };
-                  setSupporterState(nextState);
-                  if (onSuccess) onSuccess(nextState);
-                }}
-                className={`flex flex-col items-end gap-1 shrink-0 ${isDevBuildUnlocked
-                    ? "cursor-pointer"
-                    : "opacity-50 cursor-not-allowed"
-                  }`}
-              >
-                <SettingsToggle
-                  checked={
-                    isDevBuildUnlocked &&
-                    supporterState.dev_build.channel_enabled
-                  }
-                />
-              </div>
-            </div>
-
+          {showManualVoucherInput && (
             <div className="glass-surface p-3.5 rounded-xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3">
               <SidePanelTitleInput
                 label={t(
@@ -1173,8 +1212,8 @@ export function CommunitySupportSidePanel({
                 value={blindVoucherInput}
                 onChange={setBlindVoucherInput}
                 placeholder={t(
-                  "supporter_blind_voucher_input_ph",
-                  "Paste bdv1_... voucher code (or leave blank to auto-redeem pending checkout)..."
+                  "supporter_blind_voucher_input_ph_short",
+                  "Paste bdv1_... voucher code"
                 )}
               />
               <ActionButton
@@ -1184,34 +1223,27 @@ export function CommunitySupportSidePanel({
                     ? t("icon_sync", "sync")
                     : t("icon_confirmation_number", "confirmation_number")
                 }
-                label={
-                  pendingVoucherCount > 0 && !blindVoucherInput.trim()
-                    ? `${t("supporter_redeem_blind_voucher_btn", "Redeem Blind Voucher (bdv1_...)")} (${pendingVoucherCount})`
-                    : t("supporter_redeem_blind_voucher_btn", "Redeem Blind Voucher (bdv1_...)")
-                }
-                disabled={isRedeemingVoucher}
+                label={t("supporter_redeem_blind_voucher_btn", "Redeem Blind Voucher (bdv1_...)")}
+                disabled={isRedeemingVoucher || !blindVoucherInput.trim()}
                 onClick={handleRedeemBlindVoucher}
                 className="w-full"
               />
             </div>
+          )}
+        </SidePanelAccordion>
 
-            <ActionButton
-              variant="glass"
-              icon={
-                isSyncing
-                  ? t("icon_sync", "sync")
-                  : t("icon_refresh", "refresh")
-              }
-              label={t(
-                "supporter_sync_and_check_btn",
-                "Sync Status & Check Updates"
-              )}
-              disabled={isSyncing}
-              onClick={handleSyncStatus}
-              className="w-full"
-            />
-          </UniversalGroup>
-        )}
+        <SidePanelAccordion
+          indexLabel="02"
+          title={t("report_tab_cost_breakdown", "Cost & Spending Report")}
+          subtitle={`${t("report_billing_cycle_badge", "Cycle")}: ${activeGoal.billingPeriodLabel} • ${formatUsdFromCents(activeGoal.totalOperatingCostCents)}/mo`}
+          icon={t("icon_receipt_long", "receipt_long")}
+          isOpen={activeSubTab === "report"}
+          onToggle={() =>
+            setActiveSubTab((prev) => (prev === "report" ? "perks" : "report"))
+          }
+        >
+          <TransparentCostReportBlock goal={activeGoal} />
+        </SidePanelAccordion>
 
         {onNavigateSettings && (
           <ActionButton

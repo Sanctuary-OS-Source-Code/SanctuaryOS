@@ -10,6 +10,10 @@ export * from "./shared-components/misc";
 export * from "./side-panels/LinkAssetSidePanel";
 export {
   UniversalGroup,
+  UniversalInput,
+  UniversalTextArea,
+  UniversalSearch,
+  SidePanelAccordion,
   StatBox,
   SidePanelHeroCard,
   SidePanelTitleInput,

@@ -2081,22 +2081,32 @@ export function ScreenshotTourSidePanel({
         </SidePanelHeroCard>
 
         {/* OUTPUT DIRECTORY, IN-PAGE TAB AUTO-STEPPER & SETTLE DELAY */}
-        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3">
+        <UniversalGroup
+          icon={t("icon_tune", "tune")}
+          title={t("settings", "Settings")}
+          innerClassName="flex flex-col gap-3"
+        >
           {scrubbedOutputDir && (
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-              <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-80">
-                  {t("screenshot_tour_output_dir", "Output Directory")}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span className="material-symbols-outlined !text-[18px] text-[var(--accent)] mt-0.5 shrink-0">
+                  {t("icon_folder", "folder")}
                 </span>
-                <span className="text-xs font-mono font-bold text-[var(--text)] truncate mt-0.5">
-                  {scrubbedOutputDir}
-                </span>
+                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] opacity-80 leading-snug">
+                    {t("screenshot_tour_output_dir", "Output Directory")}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-[var(--text)] break-all leading-snug">
+                    {scrubbedOutputDir}
+                  </span>
+                </div>
               </div>
               <ActionButton
                 variant="glass"
                 icon={t("icon_folder_open", "folder_open")}
                 label={t("screenshot_tour_open_folder", "Open Folder")}
                 onClick={handleOpenFolder}
+                className="shrink-0"
               />
             </div>
           )}
@@ -2107,14 +2117,14 @@ export function ScreenshotTourSidePanel({
               <span className="material-symbols-outlined !text-[18px] text-[var(--subtext)] mt-0.5 shrink-0">
                 {t("icon_tab", "tab")}
               </span>
-              <div className="flex flex-col min-w-0">
-                <span className="text-xs font-black text-[var(--text)]">
+              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                <span className="text-xs font-black text-[var(--text)] leading-snug break-words">
                   {t(
                     "screenshot_tour_auto_tabs_title",
                     "Auto-Capture In-Page Tabs"
                   )}
                 </span>
-                <span className="text-[11px] text-[var(--subtext)] leading-snug">
+                <span className="text-[11px] text-[var(--subtext)] leading-snug break-words">
                   {t(
                     "screenshot_tour_auto_tabs_desc",
                     "Automatically steps through every screen's tab carousel (Settings tabs, Vault tabs, Hub inner tabs, Landing sections) in left-to-right order."
@@ -2173,7 +2183,7 @@ export function ScreenshotTourSidePanel({
               ))}
             </div>
           </div>
-        </div>
+        </UniversalGroup>
 
         {/* 2-TILE MODE SWITCHER: PLAYBOOK CHAPTERS | THEMES */}
         <SidePanelFilterBar className="sm:grid-cols-2 gap-3">

@@ -79,6 +79,15 @@ export default function CoreTab() {
   const [shareMalwareReports, setShareMalwareReports] = useState(
     () => localStorage.getItem("sanctuary_share_malware_reports") === "true"
   );
+  const [shareLabReports, setShareLabReports] = useState(
+    () => localStorage.getItem("sanctuary_share_lab_reports") !== "false"
+  );
+  const [cloudBlueprintSync, setCloudBlueprintSync] = useState(
+    () => localStorage.getItem("sanctuary_cloud_blueprint_sync") !== "false"
+  );
+  const [edgeTelemetryPolling, setEdgeTelemetryPolling] = useState(
+    () => localStorage.getItem("sanctuary_edge_polling_enabled") !== "false"
+  );
   const [companionSyncEnabled, setCompanionSyncEnabled] = useState(
     () => localStorage.getItem("sanctuary_cloud_companion_sync") === "true"
   );
@@ -1324,17 +1333,31 @@ export default function CoreTab() {
                     const isPendingApp = latestStaffApp?.status === "pending";
                     const isApprovedApp = latestStaffApp?.status === "approved";
                     const isRejectedApp = latestStaffApp?.status === "rejected";
+                    const normalizedRole = String(userRole || "citizen")
+                      .trim()
+                      .toLowerCase();
+                    const normalizedOsRole = String(osRole || "")
+                      .trim()
+                      .toLowerCase();
+                    const hasOutrankingClearance =
+                      normalizedRole === "oversight" ||
+                      normalizedRole === "wayfinder" ||
+                      normalizedRole === "keeper" ||
+                      normalizedRole === "admin" ||
+                      normalizedOsRole === "keeper" ||
+                      normalizedOsRole === "admin";
                     const anyOpen = Boolean(
                       (myStaffAppState?.accepting_architect_applications ?? true) ||
                         myStaffAppState?.accepting_oversight_applications
                     );
-                    const tone: "success" | "warning" | "accent" | "neutral" = isApprovedApp
-                      ? "success"
-                      : isPendingApp || isRejectedApp
-                        ? "warning"
-                        : anyOpen
-                          ? "accent"
-                          : "neutral";
+                    const tone: "success" | "warning" | "accent" | "neutral" =
+                      hasOutrankingClearance || isApprovedApp
+                        ? "success"
+                        : isPendingApp || isRejectedApp
+                          ? "warning"
+                          : anyOpen
+                            ? "accent"
+                            : "neutral";
                     return (
                       <UniversalCard
                         onClick={() => setIsStaffAppDrawerOpen(true)}
@@ -1346,7 +1369,9 @@ export default function CoreTab() {
                           "settings_spoke_clearances_card_desc",
                           "Inspect your workspace clearance tier, track Zero-PII Architect or Oversight applications, or apply when recruiting is open."
                         )}
-                        isActive={Boolean(isPendingApp || isApprovedApp)}
+                        isActive={Boolean(
+                          isPendingApp || isApprovedApp || hasOutrankingClearance
+                        )}
                         customIcon={
                           <SettingsTelemetryBanner
                             icon={t("icon_admin_panel_settings", "admin_panel_settings")}
@@ -1359,13 +1384,15 @@ export default function CoreTab() {
                               },
                               {
                                 label: t("identity_section_applications", "Applications"),
-                                value: isPendingApp
-                                  ? `${String(latestStaffApp?.target_role || "").toUpperCase()} (${t("pending", "Pending")})`
-                                  : isRejectedApp
-                                    ? t("mason_app_status_feedback", "Feedback Ready")
-                                    : anyOpen
-                                      ? t("staff_recruiting_open", "Recruiting Open")
-                                      : t("staff_recruiting_closed", "Invite-Only"),
+                                value: hasOutrankingClearance
+                                  ? t("staff_clearance_active", "Clearance Active")
+                                  : isPendingApp
+                                    ? `${String(latestStaffApp?.target_role || "").toUpperCase()} (${t("pending", "Pending")})`
+                                    : isRejectedApp
+                                      ? t("mason_app_status_feedback", "Feedback Ready")
+                                      : anyOpen
+                                        ? t("staff_recruiting_open", "Recruiting Open")
+                                        : t("staff_recruiting_closed", "Invite-Only"),
                                 tone,
                               },
                             ]}
@@ -1376,11 +1403,13 @@ export default function CoreTab() {
                             tone={tone}
                             statusIcon={t("icon_verified_user", "verified_user")}
                             statusLabel={
-                              isPendingApp
-                                ? t("pending", "Pending")
-                                : anyOpen
-                                  ? t("staff_recruiting_open", "Recruiting Open")
-                                  : t("staff_recruiting_closed", "Invite-Only")
+                              hasOutrankingClearance
+                                ? t("staff_clearance_active", "Clearance Active")
+                                : isPendingApp
+                                  ? t("pending", "Pending")
+                                  : anyOpen
+                                    ? t("staff_recruiting_open", "Recruiting Open")
+                                    : t("staff_recruiting_closed", "Invite-Only")
                             }
                             actionIcon={t("icon_open_in_new", "open_in_new")}
                             actionTooltip={t(
@@ -1669,6 +1698,168 @@ export default function CoreTab() {
                 />
               )}
             </div>
+
+            <UniversalCard
+              className="w-full"
+              title={t("privacy_share_lab_reports_title", "Share {Lab} Diagnostic Reports")}
+              subtitle={t(
+                "privacy_share_lab_reports_desc",
+                "Allow PII-scrubbed crash and exception diagnostics from {Lab} to be submitted to help {Masons} fix broken {mods}."
+              )}
+              isActive={Boolean(shareLabReports && !isBanned && !localOnly)}
+              onClick={() => {
+                if (isBanned || localOnly) return;
+                const val = !shareLabReports;
+                setShareLabReports(val);
+                localStorage.setItem("sanctuary_share_lab_reports", val.toString());
+              }}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t("icon_biotech", "biotech")}
+                  tone={shareLabReports && !localOnly && !isBanned ? "success" : "neutral"}
+                  tileValue={shareLabReports && !localOnly && !isBanned ? t("on", "ON") : t("off", "OFF")}
+                  rows={[
+                    {
+                      label: t("telemetry", "Payload"),
+                      value: t("privacy_pii_scrubbed_short", "PII-Scrubbed"),
+                    },
+                    {
+                      label: t("status", "Status"),
+                      value:
+                        shareLabReports && !localOnly && !isBanned
+                          ? t("enabled", "Enabled")
+                          : t("disabled", "Disabled"),
+                      tone: shareLabReports && !localOnly && !isBanned ? "success" : "neutral",
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={shareLabReports && !localOnly && !isBanned ? "success" : "neutral"}
+                  statusIcon={
+                    shareLabReports && !localOnly && !isBanned
+                      ? t("icon_biotech", "biotech")
+                      : t("icon_lock", "lock")
+                  }
+                  statusLabel={
+                    shareLabReports && !localOnly && !isBanned
+                      ? t("enabled", "Enabled")
+                      : t("disabled", "Disabled")
+                  }
+                  toggleChecked={Boolean(shareLabReports && !localOnly && !isBanned)}
+                  toggleDisabled={Boolean(isBanned || localOnly)}
+                />
+              }
+            />
+
+            <UniversalCard
+              className="w-full"
+              title={t("privacy_blueprint_cloud_sync_title", "{Blueprint} Cloud Sync")}
+              subtitle={t(
+                "privacy_blueprint_cloud_sync_desc",
+                "Sync hash-only {Blueprint} manifests across your signed-in devices. Turn off to keep all {Blueprints} strictly on this device."
+              )}
+              isActive={Boolean(cloudBlueprintSync && session && !localOnly)}
+              onClick={() => {
+                if (!session || localOnly) return;
+                const val = !cloudBlueprintSync;
+                setCloudBlueprintSync(val);
+                localStorage.setItem("sanctuary_cloud_blueprint_sync", val.toString());
+              }}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t("icon_cloud_sync", "cloud_sync")}
+                  tone={cloudBlueprintSync && session && !localOnly ? "success" : "neutral"}
+                  tileValue={cloudBlueprintSync && session && !localOnly ? t("on", "ON") : t("off", "OFF")}
+                  rows={[
+                    {
+                      label: t("telemetry", "Payload"),
+                      value: t("privacy_hash_only_manifests", "Hash Manifests"),
+                    },
+                    {
+                      label: t("status", "Status"),
+                      value:
+                        cloudBlueprintSync && session && !localOnly
+                          ? t("enabled", "Enabled")
+                          : t("disabled", "Disabled"),
+                      tone: cloudBlueprintSync && session && !localOnly ? "success" : "neutral",
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={cloudBlueprintSync && session && !localOnly ? "success" : "neutral"}
+                  statusIcon={
+                    cloudBlueprintSync && session && !localOnly
+                      ? t("icon_cloud_done", "cloud_done")
+                      : t("icon_cloud_off", "cloud_off")
+                  }
+                  statusLabel={
+                    cloudBlueprintSync && session && !localOnly
+                      ? t("enabled", "Enabled")
+                      : t("disabled", "Disabled")
+                  }
+                  toggleChecked={Boolean(cloudBlueprintSync && session && !localOnly)}
+                  toggleDisabled={Boolean(!session || localOnly)}
+                />
+              }
+            />
+
+            <UniversalCard
+              className="w-full"
+              title={t("privacy_edge_polling_title", "Background Update & Catalog Sync")}
+              subtitle={t(
+                "privacy_edge_polling_desc",
+                "Poll static edge feeds for {Mod} updates, patch advisories, and safety notices. Disable for manual-only checks."
+              )}
+              isActive={Boolean(edgeTelemetryPolling && !localOnly)}
+              onClick={() => {
+                if (localOnly) return;
+                const val = !edgeTelemetryPolling;
+                setEdgeTelemetryPolling(val);
+                localStorage.setItem("sanctuary_edge_polling_enabled", val.toString());
+              }}
+              customIcon={
+                <SettingsTelemetryBanner
+                  icon={t("icon_sensors", "sensors")}
+                  tone={edgeTelemetryPolling && !localOnly ? "success" : "neutral"}
+                  tileValue={edgeTelemetryPolling && !localOnly ? t("on", "ON") : t("off", "OFF")}
+                  rows={[
+                    {
+                      label: t("network", "Network"),
+                      value: t("privacy_static_edge_short", "Static Edge"),
+                    },
+                    {
+                      label: t("status", "Status"),
+                      value:
+                        edgeTelemetryPolling && !localOnly
+                          ? t("enabled", "Enabled")
+                          : t("disabled", "Disabled"),
+                      tone: edgeTelemetryPolling && !localOnly ? "success" : "neutral",
+                    },
+                  ]}
+                />
+              }
+              imageOverlay={
+                <SettingsBannerOverlay
+                  tone={edgeTelemetryPolling && !localOnly ? "success" : "neutral"}
+                  statusIcon={
+                    edgeTelemetryPolling && !localOnly
+                      ? t("icon_sensors", "sensors")
+                      : t("icon_sensors_off", "sensors_off")
+                  }
+                  statusLabel={
+                    edgeTelemetryPolling && !localOnly
+                      ? t("enabled", "Enabled")
+                      : t("disabled", "Disabled")
+                  }
+                  toggleChecked={Boolean(edgeTelemetryPolling && !localOnly)}
+                  toggleDisabled={Boolean(localOnly)}
+                />
+              }
+            />
 
             {!isDesktop() && <SchemaChannelPreferenceCard />}
           </SettingsGrid>

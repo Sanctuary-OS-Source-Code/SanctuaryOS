@@ -7,7 +7,6 @@ import {
   ActionButton,
   ActionPill,
   EmptyState,
-  HoverTooltip,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
@@ -1284,45 +1283,33 @@ export default function VaultStorageTab({
         >
           <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
             <SidePanelHeroCard
-              icon={t('icon_delete_forever', 'delete_forever')}
+              icon={t('icon_tune', 'tune')}
               overline={t('settings_vault_storage_intake_section', '{Vault} Storage & Intake')}
-              title={t('btn_reset_all_local', 'Reset All Local Overrides')}
+              title={t('local_overrides_manager_title', 'Local Metadata Overrides')}
               description={t(
                 'reset_all_local_desc',
-                'Permanently clear all locally saved metadata overrides for all {mods}.'
+                'Manage or clear locally saved metadata overrides for individual {mods} without touching canonical {Nexus} records.'
               )}
               badge={`${localOverrideEntries.length} ${t('saved', 'Saved')}`}
               badgeIcon={t('icon_edit_note', 'edit_note')}
-              variant={localOverrideEntries.length > 0 ? 'danger' : 'accent'}
+              variant={confirmPurgeAllOverrides ? 'danger' : 'accent'}
             >
-              {localOverrideEntries.length > 0 && (
-                <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] w-full">
-                  {!confirmPurgeAllOverrides ? (
-                    <ActionButton
-                      variant="danger"
-                      className="w-full"
-                      icon={t('icon_delete_forever', 'delete_forever')}
-                      label={`${t('btn_reset_all_local', 'Reset All Local Overrides')} (${localOverrideEntries.length})`}
-                      onClick={() => setConfirmPurgeAllOverrides(true)}
-                    />
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2.5 w-full">
-                      <ActionButton
-                        variant="danger"
-                        className="w-full"
-                        icon={t('icon_check', 'check')}
-                        label={`${t('confirm_purge', 'Confirm Purge')} (${localOverrideEntries.length})`}
-                        onClick={executeResetAllLocalOverrides}
-                      />
-                      <ActionButton
-                        variant="glass"
-                        className="w-full"
-                        icon={t('icon_close', 'close')}
-                        label={t('cancel', 'Cancel')}
-                        onClick={() => setConfirmPurgeAllOverrides(false)}
-                      />
-                    </div>
-                  )}
+              {localOverrideEntries.length > 0 && confirmPurgeAllOverrides && (
+                <div className="grid grid-cols-2 gap-2.5 w-full">
+                  <ActionButton
+                    variant="danger"
+                    className="w-full"
+                    icon={t('icon_check', 'check')}
+                    label={`${t('confirm_purge', 'Confirm Purge')} (${localOverrideEntries.length})`}
+                    onClick={executeResetAllLocalOverrides}
+                  />
+                  <ActionButton
+                    variant="glass"
+                    className="w-full"
+                    icon={t('icon_close', 'close')}
+                    label={t('cancel', 'Cancel')}
+                    onClick={() => setConfirmPurgeAllOverrides(false)}
+                  />
                 </div>
               )}
             </SidePanelHeroCard>
@@ -1332,7 +1319,7 @@ export default function VaultStorageTab({
               icon={t('icon_edit_note', 'edit_note')}
               count={filteredLocalOverrides.length}
             >
-              {localOverrideEntries.length > 3 && (
+              {localOverrideEntries.length > 0 && (
                 <ActionPill
                   searchQuery={overrideSearchQuery}
                   setSearchQuery={setOverrideSearchQuery}
@@ -1362,21 +1349,29 @@ export default function VaultStorageTab({
                   minHeightClass="min-h-[220px]"
                 />
               ) : (
-                <div className="flex flex-col gap-2.5 w-full">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
                   {filteredLocalOverrides.map((entry) => (
                     <div
                       key={entry.key}
-                      className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_18%,transparent)] transition-colors flex items-start justify-between gap-3"
+                      className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] transition-colors flex flex-col justify-between gap-3 min-w-0"
                     >
-                      <div className="flex flex-col gap-2 min-w-0 flex-1">
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <span className="text-xs font-black text-[var(--text)] truncate">
-                            {entry.title}
-                          </span>
-                          <span className="text-[10.5px] font-mono text-[var(--subtext)] opacity-75 no-text-case truncate">
-                            {entry.subtitle}
-                          </span>
+                      <div className="flex flex-col gap-2.5 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined !text-[16px]">
+                              {t('icon_edit_note', 'edit_note')}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                            <span className="text-xs font-black text-[var(--text)] leading-snug break-words">
+                              {entry.title}
+                            </span>
+                            <span className="text-[10px] font-mono text-[var(--subtext)] opacity-75 no-text-case break-all">
+                              {entry.subtitle}
+                            </span>
+                          </div>
                         </div>
+
                         <div className="flex flex-wrap items-center gap-1.5">
                           {entry.fieldBadges.map((badge, idx) => (
                             <span key={`${entry.key}-b-${idx}`} className={VAULT_CHIP_CLASS}>
@@ -1386,16 +1381,15 @@ export default function VaultStorageTab({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => executeDeleteSingleLocalOverride(entry.key, entry.title)}
-                        className="w-8 h-8 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--subtext)] hover:text-[var(--danger)] flex items-center justify-center shrink-0 transition-colors cursor-pointer relative"
-                      >
-                        <span className="material-symbols-outlined !text-[16px]">
-                          {t('icon_delete', 'delete')}
-                        </span>
-                        <HoverTooltip title={t('remove', '{Remove}')} variant="danger" />
-                      </button>
+                      <div className="pt-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-end">
+                        <ActionButton
+                          variant="glass"
+                          icon={t('icon_delete', 'delete')}
+                          label={t('remove', '{Remove}')}
+                          onClick={() => executeDeleteSingleLocalOverride(entry.key, entry.title)}
+                          className="w-full !py-1.5 !text-[10.5px]"
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

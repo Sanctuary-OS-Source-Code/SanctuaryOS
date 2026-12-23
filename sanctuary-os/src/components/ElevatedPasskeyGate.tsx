@@ -13,6 +13,7 @@ import {
   SidePanelHeroCard,
   DashboardStatTile,
   SidePanelFilterBar,
+  UniversalGroup,
   VAULT_CHIP_CLASS,
 } from "../shared";
 import { isDesktop } from "../utils/envUtils";
@@ -65,6 +66,9 @@ export function ElevatedPasskeyGate({
     () => !getCachedMfaSecurityState(session?.user?.id)
   );
   const [mfaEnrollTab, setMfaEnrollTab] = useState<"passkey" | "totp">("passkey");
+  const [showCompanionHandshake, setShowCompanionHandshake] = useState<boolean>(
+    () => !isNativeLocalPasskeySupported()
+  );
   const [selectedPasskeyId, setSelectedPasskeyId] = useState<string>("");
   const [passkeyName, setPasskeyName] = useState("");
   const [enrollPasswordInput, setEnrollPasswordInput] = useState("");
@@ -542,8 +546,8 @@ export function ElevatedPasskeyGate({
           hideCloseButton={false}
           passthroughBackdrop={true}
           noBackdropDim={true}
-          title={t("passkey_gate_offline_locked_title", "Hub Locked — Online Passkey Verification Required")}
-          subtitle={t("auth_passkey_2fa_subtitle", "Manage FIDO2 Passkeys and Authenticator Apps")}
+          title={t("passkey_gate_clearance_title", "Command Clearance")}
+          subtitle={roleTitle}
           icon={t("icon_cloud_off", "cloud_off")}
           iconColorClass="text-[var(--warning)]"
         >
@@ -553,10 +557,10 @@ export function ElevatedPasskeyGate({
           >
             <SidePanelHeroCard
               icon={t("icon_shield_lock", "shield_lock")}
-              overline={roleTitle}
+              overline={t("passkey_gate_offline_overline", "Session / Uplink Required")}
               title={t(
                 "passkey_gate_offline_locked_title",
-                "Hub Locked — Online Passkey Verification Required"
+                "Network Connection Required for Elevated Hub"
               )}
               description={t(
                 "passkey_gate_offline_locked_desc",
@@ -564,8 +568,8 @@ export function ElevatedPasskeyGate({
               )}
               variant="warning"
             >
-              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto w-full pt-1">
-                {isLocalOnlyMode && (
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full pt-1">
+                {isLocalOnlyMode ? (
                   <ActionButton
                     onClick={() => {
                       localStorage.removeItem("sanctuary_local_only");
@@ -576,7 +580,17 @@ export function ElevatedPasskeyGate({
                     icon={t("icon_cloud_sync", "cloud_sync")}
                     label={t("passkey_gate_disable_local_only", "Reconnect Cloud & Verify Passkey")}
                   />
-                )}
+                ) : !session?.user ? (
+                  <ActionButton
+                    onClick={() => {
+                      handleExitLockedHub();
+                      window.dispatchEvent(new CustomEvent("sanctuary-open-auth"));
+                    }}
+                    variant="accent"
+                    icon={t("icon_login", "login")}
+                    label={t("auth_sign_in_btn", "Sign In")}
+                  />
+                ) : null}
                 <ActionButton
                   onClick={handleExitLockedHub}
                   variant="glass"
@@ -629,43 +643,29 @@ export function ElevatedPasskeyGate({
           className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8"
           onMouseEnter={() => useTooltipStore.getState().clearTooltip()}
         >
-          <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-3.5">
-              <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--warning)] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined !text-[22px]">
-                    {t("icon_shield", "shield")}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                  <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--accent)]">
-                    {roleTitle}
-                  </span>
-                  <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                    {isCitizenAccountLockdown
-                      ? t(
-                          "auth_policy_session_lock_desc",
-                          "Lock your entire {Citizen} account behind mandatory FIDO2 Passkey verification every session (identical to Elevated Hubs)."
-                        )
-                      : t(
-                          "auth_passkey_policy_elevated_desc",
-                          "Verified {Masons}, Architects, Oversight, Wayfinders, and Keepers must maintain at least one active FIDO2 Passkey to access elevated hubs."
-                        )}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleExitLockedHub}
-                className={`${VAULT_CHIP_CLASS} hover:sa-glass-pill-active transition-all cursor-pointer shrink-0`}
-              >
-                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                  {t("icon_arrow_back", "arrow_back")}
-                </span>
-                <span>{t("back", "Back")}</span>
-              </button>
-            </div>
-          </div>
+          <SidePanelHeroCard
+            icon={t("icon_shield", "shield")}
+            variant="warning"
+            overline={roleTitle}
+            title={
+              isCitizenAccountLockdown
+                ? t("auth_policy_session_lock_title", "Account Lockdown Active")
+                : t("auth_passkey_policy_elevated_title", "Elevated Hub Clearance")
+            }
+            description={
+              isCitizenAccountLockdown
+                ? t(
+                    "auth_policy_session_lock_desc",
+                    "Lock your entire {Citizen} account behind mandatory FIDO2 Passkey verification every session (identical to Elevated Hubs)."
+                  )
+                : t(
+                    "auth_passkey_policy_elevated_desc",
+                    "Verified {Masons}, Architects, Oversight, Wayfinders, and Keepers must maintain at least one active FIDO2 Passkey to access elevated hubs."
+                  )
+            }
+            badge={t("auth_hero_meta_badge", "FIDO2 • Zero-PII")}
+            badgeIcon={t("icon_verified_user", "verified_user")}
+          />
 
           <SidePanelFilterBar className="sm:grid-cols-2 gap-3">
             <DashboardStatTile
@@ -696,30 +696,13 @@ export function ElevatedPasskeyGate({
 
           {mfaEnrollTab === "passkey" ? (
             !hasPasskey ? (
-              <form
-                onSubmit={handleRegisterNow}
-                className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col"
-              >
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {t("icon_passkey", "passkey")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug truncate">
-                      {t("auth_passkey_register_section_title", "Register FIDO2 Passkey (Recommended)")}
-                    </span>
-                  </div>
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span>{t("auth_passkey_badge_fido", "FIDO2 Passkey")}</span>
-                  </span>
-                </div>
-
-                <div className="p-3.5 flex flex-col gap-3">
+              <form onSubmit={handleRegisterNow}>
+                <UniversalGroup
+                  icon={t("icon_passkey", "passkey")}
+                  title={t("auth_passkey_register_section_title", "Register FIDO2 Passkey (Recommended)")}
+                  subtitle={t("auth_passkey_badge_fido", "FIDO2 Passkey")}
+                  innerClassName="flex flex-col gap-3"
+                >
                   <p className="text-[11px] font-medium text-[var(--subtext)] leading-snug m-0">
                     {t(
                       "auth_passkey_register_section_desc",
@@ -791,111 +774,175 @@ export function ElevatedPasskeyGate({
                       className="shrink-0 !px-4 !py-2"
                     />
                   </div>
-                </div>
+                </UniversalGroup>
               </form>
             ) : (
               <div className="flex flex-col gap-3.5">
-                {isNativeLocalPasskeySupported() && (
-                  <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                    <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined !text-[15px]">
-                            {t("icon_passkey", "passkey")}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                          {t(
-                            "auth_passkey_stepup_required_title",
-                            "Existing Passkey Verification Required"
-                          )}
-                        </span>
-                      </div>
-                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                          {t("icon_passkey", "passkey")}
-                        </span>
-                        <span>{t("auth_passkey_badge_fido", "FIDO2 Passkey")}</span>
-                      </span>
-                    </div>
-
-                    <div className="p-4 flex flex-col gap-3.5">
-                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                        {t(
-                          "passkey_gate_verify_desc",
-                          "Your account has a registered FIDO2 Passkey, but this session needs to complete Passkey verification before opening this hub."
-                        )}
-                      </p>
-
-                      {errorMsg && (
-                        <div className="px-3.5 py-2.5 rounded-xl bg-transparent border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)] text-xs font-bold leading-relaxed flex items-start gap-2">
-                          <span className="material-symbols-outlined !text-[16px] shrink-0 mt-0.5">
-                            {t("icon_error", "error")}
-                          </span>
-                          <span>{errorMsg}</span>
-                        </div>
-                      )}
-
-                      <ActionButton
-                        onClick={handleVerifySessionPasskey}
-                        disabled={busy}
-                        variant="glass"
-                        icon={t("icon_passkey", "passkey")}
-                        label={
-                          busy
-                            ? t("btn_verifying_passkey", "Verifying Passkey...")
-                            : t("btn_verify_with_passkey", "Authenticate with Passkey")
-                        }
-                        className="w-full"
-                      />
-                    </div>
+                {errorMsg && (
+                  <div className="px-4 py-3 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--danger)] text-xs font-bold leading-relaxed flex items-start gap-2.5">
+                    <span className="material-symbols-outlined !text-[17px] shrink-0 mt-0.5 text-[var(--danger)]">
+                      {t("icon_error", "error")}
+                    </span>
+                    <span className="flex-1 min-w-0 break-words">{errorMsg}</span>
                   </div>
                 )}
 
-                <CompanionPasskeyHandshakeRequester
-                  targetScope={roleTitle}
-                  autoStart={!isNativeLocalPasskeySupported()}
-                  onVerified={refreshState}
-                />
+                <div
+                  className={`grid gap-3 shrink-0 ${
+                    isNativeLocalPasskeySupported()
+                      ? "grid-cols-1 @sm:grid-cols-2"
+                      : "grid-cols-1"
+                  }`}
+                >
+                  {isNativeLocalPasskeySupported() && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleVerifySessionPasskey}
+                      className="group glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-left transition-all cursor-pointer flex flex-col justify-between gap-4 min-w-0 disabled:opacity-50"
+                    >
+                      <div className="flex flex-col gap-3 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined !text-[22px]">
+                              {t("icon_passkey", "passkey")}
+                            </span>
+                          </div>
+                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                            <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                              {t("icon_shield", "shield")}
+                            </span>
+                            <span>{t("auth_method_card_passkey_sub", "FIDO2")}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <span className="text-sm font-black text-[var(--text)] leading-snug">
+                            {t(
+                              "auth_passkey_stepup_required_title",
+                              "Existing Passkey Verification Required"
+                            )}
+                          </span>
+                          <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                            {t(
+                              "passkey_gate_verify_desc",
+                              "Your account has a registered FIDO2 Passkey, but this session needs to complete Passkey verification before opening this hub."
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                          {t("auth_passkey_card_meta", "1-Click Sign-In")}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[var(--accent)] group-hover:translate-x-0.5 transition-transform">
+                          <span>
+                            {busy
+                              ? t("btn_verifying_passkey", "Verifying Passkey...")
+                              : t("auth_tile_signin_val", "Sign In")}
+                          </span>
+                          <span className="material-symbols-outlined !text-[15px]">
+                            {t("icon_arrow_forward", "arrow_forward")}
+                          </span>
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCompanionHandshake((prev) => !prev)}
+                    className={`group glass-panel rounded-2xl p-4 border text-left transition-all cursor-pointer flex flex-col justify-between gap-4 min-w-0 ${
+                      showCompanionHandshake
+                        ? "border-[color-mix(in_srgb,var(--text)_28%,transparent)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)]"
+                        : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]"
+                    }`}
+                  >
+                    <div className="flex flex-col gap-3 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                          <span className="material-symbols-outlined !text-[22px]">
+                            {t("icon_phonelink_lock", "phonelink_lock")}
+                          </span>
+                        </div>
+                        <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                          <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                            {t("icon_devices", "devices")}
+                          </span>
+                          <span>
+                            {t("passkey_handshake_short_badge", "Cross-Rig Companion 2FA")}
+                          </span>
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <span className="text-sm font-black text-[var(--text)] leading-snug">
+                          {t("passkey_handshake_title", "Companion Passkey Handshake")}
+                        </span>
+                        <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                          {t(
+                            "passkey_handshake_row_sub",
+                            "Generate a live 6-digit encrypted code and tap your FIDO2 Passkey on another signed-in device."
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                        {t("passkey_handshake_card_meta", "6-Digit Code")}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[var(--accent)]">
+                        <span>
+                          {showCompanionHandshake
+                            ? t("auth_device_card_hide", "Hide Code")
+                            : t("auth_device_card_show", "Show Code")}
+                        </span>
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {showCompanionHandshake
+                            ? t("icon_expand_less", "expand_less")
+                            : t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                {showCompanionHandshake && (
+                  <div className="animate-in fade-in duration-150">
+                    <CompanionPasskeyHandshakeRequester
+                      targetScope={roleTitle}
+                      autoStart={true}
+                      onVerified={refreshState}
+                      onCancel={() => setShowCompanionHandshake(false)}
+                    />
+                  </div>
+                )}
               </div>
             )
           ) : (
-            <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col">
-              <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined !text-[15px]">
-                      {t("icon_qr_code_scanner", "qr_code_scanner")}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                    {t("passkey_tile_totp_title", "Authenticator App")}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {!qrCode && !hasPendingMfaChallenge && (
-                    <button
-                      type="button"
-                      onClick={startTotpEnrollment}
-                      disabled={enrollingTotp}
-                      className={`${VAULT_CHIP_CLASS} hover:sa-glass-pill-active transition-all cursor-pointer disabled:opacity-50`}
-                    >
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_add", "add")}
-                      </span>
-                      <span>{t("btn_enroll_totp_app", "Set Up Authenticator App")}</span>
-                    </button>
-                  )}
-                  <span className={VAULT_CHIP_CLASS}>
+            <UniversalGroup
+              icon={t("icon_qr_code_scanner", "qr_code_scanner")}
+              title={t("passkey_tile_totp_title", "Authenticator App")}
+              count={totpFactors.length}
+              headerAction={
+                !qrCode && !hasPendingMfaChallenge ? (
+                  <button
+                    type="button"
+                    onClick={startTotpEnrollment}
+                    disabled={enrollingTotp}
+                    className={`${VAULT_CHIP_CLASS} hover:sa-glass-pill-active transition-all cursor-pointer disabled:opacity-50`}
+                  >
                     <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_qr_code_scanner", "qr_code_scanner")}
+                      {t("icon_add", "add")}
                     </span>
-                    <span>{totpFactors.length}</span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-3.5 flex flex-col gap-3">
+                    <span>{t("btn_enroll_totp_app", "Set Up Authenticator App")}</span>
+                  </button>
+                ) : undefined
+              }
+              innerClassName="flex flex-col gap-3"
+            >
                 {enrollError && !qrCode && (
                   <div className="px-3 py-2 rounded-xl bg-transparent border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)] text-xs font-bold leading-relaxed">
                     {enrollError}
@@ -1089,33 +1136,17 @@ export function ElevatedPasskeyGate({
                     </button>
                   )}
                 </div>
-              </div>
-            </div>
+            </UniversalGroup>
           )}
 
           {/* Enrolled FIDO2 Passkeys when on Passkey tab */}
           {mfaEnrollTab === "passkey" && passkeys.length > 0 && (
-            <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col">
-              <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined !text-[15px]">
-                      {t("icon_passkey", "passkey")}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                    {t("auth_passkey_badge_fido", "FIDO2 Passkey")}
-                  </span>
-                </div>
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_passkey", "passkey")}
-                  </span>
-                  <span>{passkeys.length}</span>
-                </span>
-              </div>
-
-              <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <UniversalGroup
+              icon={t("icon_passkey", "passkey")}
+              title={t("auth_passkey_badge_fido", "FIDO2 Passkey")}
+              count={passkeys.length}
+              innerClassName="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
                 {passkeys.map((f: any) => {
                   const isPasskey = true;
                   const isLastRequiredPasskey = passkeys.length <= 1;
@@ -1279,8 +1310,7 @@ export function ElevatedPasskeyGate({
                     </div>
                   );
                 })}
-              </div>
-            </div>
+            </UniversalGroup>
           )}
         </div>
       </SidePanel>

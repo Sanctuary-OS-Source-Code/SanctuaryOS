@@ -1193,28 +1193,6 @@ export function LandingSupportDrawers({
             </div>
           )}
 
-          {isStrictDmcaFlow && legalDraft.subType === 'take_it_down_ncii' && (
-            <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--accent)_28%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)] flex items-start gap-3">
-              <span className="material-symbols-outlined !text-[20px] text-[var(--accent)] shrink-0 mt-0.5">
-                {t('icon_shield_lock', 'shield_lock')}
-              </span>
-              <div className="flex flex-col gap-1.5 min-w-0 flex-1 no-text-case">
-                <span className="text-xs font-black text-[var(--accent)] leading-snug no-text-case">
-                  {t(
-                    'take_it_down_tier6_privacy_banner_title',
-                    'Federal TAKE IT DOWN Act (Pub. L. 119-12) • Immediate Tier 6 Soft-Hide & Victim Privacy Shield'
-                  )}
-                </span>
-                <p className="text-xs text-[var(--text)] opacity-90 leading-relaxed m-0 no-text-case">
-                  {t(
-                    'take_it_down_tier6_privacy_banner_body',
-                    'Reported authentic or AI-generated non-consensual intimate depictions are immediately soft-hidden at Tier 6 and scrubbed across identical SHA-256 hashes within the mandatory 48-hour statutory window. Your identity and contact information remain sealed in Keepers Core and are never disclosed to the uploader.'
-                  )}
-                </p>
-              </div>
-            </div>
-          )}
-
           {isStrictDmcaFlow && legalDraft.subType === 'report_act_csam' && (
             <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] flex items-start gap-3">
               <span className="material-symbols-outlined !text-[20px] text-[var(--danger)] shrink-0 mt-0.5">

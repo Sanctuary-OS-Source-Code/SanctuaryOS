@@ -11,7 +11,6 @@ import {
 } from '../utils/routingUtils';
 import WebNewsFeed from './WebNewsFeed';
 import WebDocumentFeed from './WebDocumentFeed';
-import WebLegalViewer from './WebLegalViewer';
 import { fetchSyncedLegalAndCovenants } from '../utils/directivesSync';
 import {
   ViewHeader,
@@ -2241,8 +2240,6 @@ export default function WebLandingPage() {
             refreshSupporterStatus();
           }}
         />
-
-        <WebLegalViewer />
       </CommandScreenLayout>
 
       {/* 3D Liquid Glass Footer Bar (Crisp Legibility Over Any Wallpaper) */}

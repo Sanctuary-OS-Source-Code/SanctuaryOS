@@ -28,12 +28,23 @@ pub async fn fetch_system_telemetry() -> Result<SystemTelemetry, String> {
         sys.refresh_cpu_usage();
 
         let disks = Disks::new_with_refreshed_list();
-        let mut disk_total = 0;
-        let mut disk_used = 0;
+        let mut disk_total: u64 = 0;
+        let mut disk_used: u64 = 0;
+        let mut seen_mounts = std::collections::HashSet::new();
 
         for disk in disks.list() {
-            disk_total += disk.total_space();
-            disk_used += disk.total_space() - disk.available_space();
+            let total = disk.total_space();
+            if total == 0 || disk.is_removable() {
+                continue;
+            }
+            let mount_key = disk.mount_point().to_string_lossy().to_lowercase();
+            let dev_key = disk.name().to_string_lossy().to_lowercase();
+            let dedup_key = if !dev_key.is_empty() { dev_key } else { mount_key };
+            if !seen_mounts.insert(dedup_key) {
+                continue;
+            }
+            disk_total = disk_total.saturating_add(total);
+            disk_used = disk_used.saturating_add(total.saturating_sub(disk.available_space()));
         }
 
         Ok(SystemTelemetry {
@@ -51,7 +62,7 @@ pub async fn fetch_system_telemetry() -> Result<SystemTelemetry, String> {
 }
 
 #[tauri::command]
-pub async fn get_directory_size(path: String) -> Result<u64, String> {
+pub async fn get_directory_size(path: String, exclude_dirs: Option<Vec<String>>) -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = std::path::PathBuf::from(path.trim());
         if p.as_os_str().is_empty() || !p.exists() {
@@ -64,24 +75,39 @@ pub async fn get_directory_size(path: String) -> Result<u64, String> {
         }
         let canon = crate::utils::ensure_path_within_roots(&p, &allowed_roots)?;
 
-        let mut total_size = 0;
+        let excluded_lower: std::collections::HashSet<String> = exclude_dirs
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut total_size: u64 = 0;
         let mut engine_core_seen = false;
 
         let mut walker = walkdir::WalkDir::new(&canon).follow_links(false).into_iter();
         while let Some(Ok(entry)) = walker.next() {
             let name = entry.file_name().to_string_lossy();
 
-            // Cheap hardlink deduplication: only count the first Engine_Core we see
-            if entry.file_type().is_dir() && name.starts_with("Engine_Core") {
-                if engine_core_seen {
+            if entry.depth() > 0 && entry.file_type().is_dir() {
+                if excluded_lower.contains(&name.to_lowercase()) {
                     walker.skip_current_dir();
                     continue;
                 }
-                engine_core_seen = true;
+                // Cheap hardlink deduplication: only count the first Engine_Core we see
+                if name.starts_with("Engine_Core") {
+                    if engine_core_seen {
+                        walker.skip_current_dir();
+                        continue;
+                    }
+                    engine_core_seen = true;
+                }
             }
 
-            if let Ok(metadata) = entry.metadata() {
-                total_size += metadata.len();
+            if entry.file_type().is_file() {
+                if let Ok(metadata) = entry.metadata() {
+                    total_size = total_size.saturating_add(metadata.len());
+                }
             }
         }
         Ok(total_size)

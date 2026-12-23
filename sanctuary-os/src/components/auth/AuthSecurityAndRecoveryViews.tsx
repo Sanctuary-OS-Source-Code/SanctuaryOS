@@ -565,7 +565,7 @@ export function AuthSignupSecurityView({
 
               {/* 2. Emergency Recovery Kit (Especially Critical for Zero-PII Blinded Email) */}
               <div className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col shrink-0">
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--warning)] flex items-center justify-center shrink-0">
                       <span className="material-symbols-outlined !text-[16px]">
@@ -576,22 +576,57 @@ export function AuthSignupSecurityView({
                       {t("auth_signup_recovery_kit_title", "Emergency Recovery Kit")}
                     </span>
                   </div>
-                  <ActionButton
-                    type="button"
-                    onClick={handleCopyRecoveryKit}
-                    variant="glass"
-                    icon={
-                      signupCopiedKit
-                        ? t("icon_check_circle", "check_circle")
-                        : t("icon_content_copy", "content_copy")
-                    }
-                    label={
-                      signupCopiedKit
-                        ? t("auto_copied_to_clipboard_45", "Copied to clipboard!")
-                        : t("auth_signup_copy_kit_btn", "Copy Recovery Kit")
-                    }
-                    className="!px-3.5 !py-2 !text-[10px] shrink-0"
-                  />
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
+                    <ActionButton
+                      type="button"
+                      onClick={() => {
+                        const kitText = [
+                          `=== ${t("sidebar_app_title", "Sanctuary OS")} • ${t("auth_signup_recovery_kit_title", "Emergency Recovery Kit")} ===`,
+                          `${t("auth_label_username", "Username")}: ${username}`,
+                          ...(email ? [`${t("auth_label_email", "Email Address")}: ${email}`] : []),
+                          `${
+                            generatedKeyPreview
+                              ? t("auth_sovereign_key_title", "256-Bit Sovereign Recovery Key")
+                              : t("auth_label_password", "Password")
+                          }: ${generatedKeyPreview || password}`,
+                          "",
+                          "Store this file offline in a password manager or encrypted USB drive.",
+                        ].join("\n");
+                        try {
+                          const blob = new Blob([kitText], { type: "text/plain;charset=utf-8" });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = url;
+                          const safeName = String(username || "citizen").replace(/[^a-z0-9_-]/gi, "_");
+                          a.download = `Sanctuary-OS-Recovery-Kit-${safeName}.txt`;
+                          document.body.appendChild(a);
+                          a.click();
+                          document.body.removeChild(a);
+                          URL.revokeObjectURL(url);
+                        } catch {}
+                      }}
+                      variant="accent"
+                      icon={t("icon_download", "download")}
+                      label={t("auth_signup_download_kit_btn", "Save .txt File")}
+                      className="!px-3.5 !py-2 !text-[10px] shrink-0"
+                    />
+                    <ActionButton
+                      type="button"
+                      onClick={handleCopyRecoveryKit}
+                      variant="glass"
+                      icon={
+                        signupCopiedKit
+                          ? t("icon_check_circle", "check_circle")
+                          : t("icon_content_copy", "content_copy")
+                      }
+                      label={
+                        signupCopiedKit
+                          ? t("auto_copied_to_clipboard_45", "Copied to clipboard!")
+                          : t("auth_signup_copy_kit_btn", "Copy Kit")
+                      }
+                      className="!px-3.5 !py-2 !text-[10px] shrink-0"
+                    />
+                  </div>
                 </div>
 
                 <div className="p-5 flex flex-col gap-3">

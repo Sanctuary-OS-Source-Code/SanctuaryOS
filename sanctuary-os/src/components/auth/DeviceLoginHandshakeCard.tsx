@@ -12,10 +12,12 @@ export function DeviceLoginHandshakeCard({
   targetScope,
   autoStart = false,
   onSignedIn,
+  onCancel,
 }: {
   targetScope?: string;
   autoStart?: boolean;
   onSignedIn?: (session: any, userId?: string) => void | Promise<void>;
+  onCancel?: () => void;
 }) {
   const { t } = useLexicon();
   const [activeHandshake, setActiveHandshake] =
@@ -118,31 +120,34 @@ export function DeviceLoginHandshakeCard({
           : "border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
       } flex flex-col shrink-0`}
     >
-      <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined !text-[15px]">
               {t("icon_phonelink_lock", "phonelink_lock")}
             </span>
           </div>
-          <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-            {t(
-              "auth_device_login_title",
-              "Sign In via Phone or PC (No Typing)"
-            )}
-          </span>
+          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+            <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
+              {t(
+                "auth_device_login_title",
+                "Sign In via Phone or PC (No Typing)"
+              )}
+            </span>
+            <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
+              {t("auth_device_login_badge", "QR + 6-Digit Code")}
+            </span>
+          </div>
         </div>
 
-        <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-          <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-            {t("icon_qr_code_2", "qr_code_2")}
+        {activeHandshake && (
+          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+              {t("icon_timer", "timer")}
+            </span>
+            <span>{formatCountdown(secondsLeft)}</span>
           </span>
-          <span>
-            {activeHandshake
-              ? formatCountdown(secondsLeft)
-              : t("auth_device_login_chip", "QR + 6-Digit Code")}
-          </span>
-        </span>
+        )}
       </div>
 
       <div className="p-4 flex flex-col gap-3.5">
@@ -156,8 +161,8 @@ export function DeviceLoginHandshakeCard({
         )}
 
         {!activeHandshake ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 flex-1">
+          <div className="flex flex-col gap-3">
+            <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
               {t(
                 "auth_device_login_desc",
                 "Blinded account or Steam Deck? Scan a QR code with your phone or enter a 6-digit code in the Sanctuary App / Website on another signed-in device on the same Wi-Fi—zero email or password typing needed."
@@ -177,7 +182,7 @@ export function DeviceLoginHandshakeCard({
                     )
                   : t("auth_device_login_btn_show", "Show QR & 6-Digit Code")
               }
-              className="shrink-0"
+              className="w-full"
             />
           </div>
         ) : (
@@ -206,11 +211,11 @@ export function DeviceLoginHandshakeCard({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-[124px_1fr] gap-3.5 items-center">
                 {activeHandshake.qrDataUrl && (
-                  <div className="bg-white p-2 rounded-2xl shadow-md flex items-center justify-center mx-auto sm:mx-0 shrink-0">
+                  <div className="bg-[color-mix(in_srgb,#dce6f5_88%,var(--accent)_12%)] p-2 rounded-2xl border border-white/25 shadow-inner flex items-center justify-center mx-auto sm:mx-0 shrink-0">
                     <img
                       src={activeHandshake.qrDataUrl}
                       alt={t("auth_2fa_scan_qr", "Scan QR Code")}
-                      className="w-[108px] h-[108px] object-contain"
+                      className="w-[108px] h-[108px] object-contain rounded-lg mix-blend-multiply"
                     />
                   </div>
                 )}
@@ -253,6 +258,7 @@ export function DeviceLoginHandshakeCard({
                 onClick={() => {
                   setConfirmNumber(null);
                   setActiveHandshake(null);
+                  onCancel?.();
                 }}
                 variant="glass"
                 icon={t("icon_close", "close")}

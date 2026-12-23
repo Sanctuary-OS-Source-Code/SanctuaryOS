@@ -215,11 +215,10 @@ export function CommandScreenSectionHeading({
                 {title}
               </h2>
               {breadcrumb && (
-                <div className="flex items-center gap-1.5 min-w-0 max-w-full">
-                  <span className="inline-flex items-center justify-center px-2.5 py-0.5 min-h-[22px] max-w-full rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)]">
-                    <span className="truncate leading-snug">{breadcrumb}</span>
-                  </span>
-                </div>
+                <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs font-bold text-[var(--subtext)] opacity-80">
+                  <span className="opacity-50">/</span>
+                  <span className="truncate leading-snug">{breadcrumb}</span>
+                </span>
               )}
             </div>
             {subtitle && (

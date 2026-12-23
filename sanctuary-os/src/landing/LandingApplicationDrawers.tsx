@@ -1654,14 +1654,14 @@ export function LandingApplicationDrawers({
                           setKeeperSkills([...keeperSkills, skill.id]);
                         }
                       }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-surface border text-[11px] font-black transition-all cursor-pointer ${
+                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
                         selected
-                          ? 'border-[var(--accent)] sa-glass-active text-[var(--text)]'
-                          : 'border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--subtext)] hover:text-[var(--text)]'
+                          ? 'bg-[color-mix(in_srgb,var(--text)_14%,transparent)] border-[color-mix(in_srgb,var(--text)_26%,transparent)] text-[var(--text)] shadow-sm'
+                          : 'glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--subtext)] opacity-60 hover:opacity-100 hover:text-[var(--text)]'
                       }`}
                     >
                       <span
-                        className={`material-symbols-outlined !text-[14px] ${
+                        className={`material-symbols-outlined !text-[15px] ${
                           selected
                             ? 'text-[var(--accent)]'
                             : 'text-[var(--subtext)] opacity-70'

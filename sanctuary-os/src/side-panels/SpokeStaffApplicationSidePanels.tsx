@@ -493,34 +493,36 @@ export function SpokeStaffApplicationSidePanel({
       )}
       icon={t("icon_admin_panel_settings", "admin_panel_settings")}
       headerActions={
-        <PanelHeaderGroup>
-          {activeRoleApp?.status === "pending" && (
+        currentRank >= Math.max(getRoleRank("architect"), getRoleRank("oversight")) ? undefined : (
+          <PanelHeaderGroup>
+            {activeRoleApp?.status === "pending" && (
+              <PanelHeaderButton
+                icon={t("icon_cancel", "cancel")}
+                variant="danger"
+                tooltip={
+                  withdrawing
+                    ? t("loading", "Loading...")
+                    : t("mason_apply_btn_withdraw", "Withdraw Application")
+                }
+                disabled={withdrawing || submitting}
+                onClick={handleWithdraw}
+              />
+            )}
             <PanelHeaderButton
-              icon={t("icon_cancel", "cancel")}
-              variant="danger"
+              icon={t("icon_check", "check")}
+              variant="success"
               tooltip={
-                withdrawing
+                submitting
                   ? t("loading", "Loading...")
-                  : t("mason_apply_btn_withdraw", "Withdraw Application")
+                  : activeRoleApp?.status === "pending"
+                    ? t("staff_app_btn_update", "Update Application")
+                    : t("mason_apply_btn_submit", "Submit Zero-PII Application")
               }
-              disabled={withdrawing || submitting}
-              onClick={handleWithdraw}
+              disabled={submitting || loading || !isSelectedRoleOpen}
+              onClick={handleSubmit}
             />
-          )}
-          <PanelHeaderButton
-            icon={t("icon_check", "check")}
-            variant="success"
-            tooltip={
-              submitting
-                ? t("loading", "Loading...")
-                : activeRoleApp?.status === "pending"
-                  ? t("staff_app_btn_update", "Update Application")
-                  : t("mason_apply_btn_submit", "Submit Zero-PII Application")
-            }
-            disabled={submitting || loading || !isSelectedRoleOpen}
-            onClick={handleSubmit}
-          />
-        </PanelHeaderGroup>
+          </PanelHeaderGroup>
+        )
       }
     >
       <div className="flex flex-col gap-5 w-full pb-10">
@@ -562,6 +564,36 @@ export function SpokeStaffApplicationSidePanel({
           </div>
         )}
 
+        {currentRank >= Math.max(getRoleRank("architect"), getRoleRank("oversight")) ? (
+          <UniversalGroup
+            icon={t("icon_verified_user", "verified_user")}
+            title={t("staff_app_outranks_title", "Higher Clearance Already Active")}
+            subtitle={t(
+              "staff_app_outranks_sub",
+              "Your current workspace role already outranks all open Spoke staff application tiers."
+            )}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <StatBox
+                label={t("staff_app_standing_role", "Assigned Role")}
+                value={String(userRole || "Wayfinder")}
+                icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+                iconColorClass="text-[var(--success)]"
+              />
+              <StatBox
+                label={t("mason_apply_auth_assurance", "Authentication Seal")}
+                value={
+                  passkeyEnrolled
+                    ? t("mason_apply_fido2_verified_val", "FIDO2 Public-Key Bound")
+                    : t("mason_apply_passkey_missing", "Enrollment Required")
+                }
+                icon={t("icon_passkey", "passkey")}
+                iconColorClass={passkeyEnrolled ? "text-[var(--success)]" : "text-[var(--warning)]"}
+              />
+            </div>
+          </UniversalGroup>
+        ) : (
+        <>
         {/* TARGET CLEARANCE TIER */}
         <UniversalGroup
           title={t("staff_app_select_tier_title", "Target Clearance Tier")}
@@ -848,6 +880,8 @@ export function SpokeStaffApplicationSidePanel({
             </div>
           </div>
         </UniversalGroup>
+        </>
+        )}
       </div>
     </SidePanel>
   );

@@ -1,7 +1,9 @@
 import {
   DashboardStatTile,
   SidePanelFilterBar,
+  SidePanelAccordion,
   ActionButton,
+  VAULT_CHIP_CLASS,
 } from "../../shared";
 import { renderCleanInlineText } from "../release-notes/ReleaseMarkdownViewer";
 import { BalancedCardColumns, renderDirectiveHeading } from "../InteractiveForkingGuideView";
@@ -133,9 +135,9 @@ export function WebGuideView({
           />
         </SidePanelFilterBar>
 
-        {/* Mode 1: 7-Stage Interactive UI Walkthrough (Single-Column Stacked Cards: Unselected Compact & Dimmed opacity-50, Active Expanded In-Place) */}
+        {/* Mode 1: 7-Stage Interactive UI Walkthrough */}
         {guideMode === "walkthrough" && (
-          <div className="flex flex-col gap-3.5 w-full">
+          <div className="flex flex-col gap-3 w-full">
             {effectiveWalkStages.map((stg: any, idx: any) => {
               const isActive = walkIdx === idx;
               const stageOverline =
@@ -145,208 +147,103 @@ export function WebGuideView({
                   .replace("{1}", String(effectiveWalkStages.length));
 
               return (
-                <div
+                <SidePanelAccordion
                   key={`${stg.num}-${idx}`}
-                  ref={isActive ? guideDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setWalkIdx(idx);
-                          scrollDrawerIntoCenter(guideDrawerRef);
-                        }
-                      : undefined
+                  containerRef={isActive ? guideDrawerRef : undefined}
+                  indexLabel={String(idx + 1).padStart(2, "0")}
+                  title={renderDirectiveHeading(stg.title)}
+                  subtitle={stg.sub || stageOverline}
+                  icon={stg.icon}
+                  iconColorClass={isActive ? "text-[var(--accent)]" : undefined}
+                  isOpen={isActive}
+                  onToggle={() => {
+                    if (isActive) {
+                      setWalkIdx(-1);
+                    } else {
+                      setWalkIdx(idx);
+                      scrollDrawerIntoCenter(guideDrawerRef);
+                    }
+                  }}
+                  statusMeta={
+                    stg.short ? (
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                        {isActive && (
+                          <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                            {t("icon_check_circle", "check_circle")}
+                          </span>
+                        )}
+                        <span>{stg.short}</span>
+                      </span>
+                    ) : undefined
                   }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setWalkIdx(idx);
-                            scrollDrawerIntoCenter(guideDrawerRef);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
                 >
-                  {!isActive ? (
-                    /* Compact Unselected Row */
-                    <div className="flex flex-col gap-2 min-w-0">
-                      <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                        <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                          <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--subtext)] group-hover:text-[var(--text)] flex items-center justify-center shrink-0 transition-colors">
-                            <span className="material-symbols-outlined !text-[20px]">
-                              {stg.icon}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <span className="text-[9px] font-black uppercase tracking-[0.18em] text-[var(--subtext)] opacity-80 leading-snug truncate">
-                              {stageOverline}
-                            </span>
-                            <h3 className="hidden md:block text-base font-black text-[var(--text)] tracking-tight leading-snug break-words m-0">
-                              {renderDirectiveHeading(stg.title)}
-                            </h3>
-                            <span className="hidden md:block text-[11px] font-normal text-[var(--subtext)] opacity-75 truncate">
-                              {stg.sub}
-                            </span>
-                          </div>
-                        </div>
+                  <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                    {renderCleanInlineText(stg.desc)}
+                  </p>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                            <span>{stg.short}</span>
-                          </span>
-                          <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                            <span className="material-symbols-outlined !text-[16px]">
-                              {t("icon_expand_more", "expand_more")}
-                            </span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex md:hidden flex-col gap-0.5 min-w-0">
-                        <h3 className="text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                          {renderDirectiveHeading(stg.title)}
-                        </h3>
-                        <span className="text-[11px] font-normal text-[var(--subtext)] opacity-75 break-words">
-                          {stg.sub}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    /* Expanded Active Card (100% Opaque) */
-                    <>
+                  <BalancedCardColumns
+                    items={stg.controls}
+                    columns={3}
+                    renderItem={(ctrl: any, cIdx: any) => (
                       <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setWalkIdx(-1)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setWalkIdx(-1);
-                          }
-                        }}
-                        className="flex flex-col gap-3 min-w-0 cursor-pointer"
+                        key={`${ctrl.name}-${cIdx}`}
+                        className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
                       >
-                        <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                          <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[20px] sm:!text-[22px]">
-                                {stg.icon}
-                              </span>
-                            </div>
-                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                              <span className="text-[10px] font-black uppercase tracking-[0.18em] leading-snug text-[var(--accent)] break-words">
-                                {stageOverline}
-                              </span>
-                              <h3 className="hidden md:block text-lg font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                                {renderDirectiveHeading(stg.title)}
-                              </h3>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                {t("icon_check_circle", "check_circle")}
-                              </span>
-                              <span>{stg.short}</span>
-                            </span>
-                            <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--text)]">
-                              <span className="material-symbols-outlined !text-[16px]">
-                                {t("icon_expand_less", "expand_less")}
-                              </span>
-                            </span>
-                          </div>
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
+                            {ctrl.icon}
+                          </span>
+                          <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
+                            {renderDirectiveHeading(ctrl.name)}
+                          </h4>
                         </div>
-
-                        <h3 className="md:hidden text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                          {renderDirectiveHeading(stg.title)}
-                        </h3>
-
-                        <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                          {renderCleanInlineText(stg.desc)}
+                        <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                          {renderCleanInlineText(ctrl.desc)}
                         </p>
                       </div>
+                    )}
+                  />
 
-                      <div className="flex flex-col gap-4 pt-3.5 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                        <BalancedCardColumns
-                          items={stg.controls}
-                          columns={3}
-                          renderItem={(ctrl: any, cIdx: any) => (
-                            <div
-                              key={`${ctrl.name}-${cIdx}`}
-                              className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                                  {ctrl.icon}
-                                </span>
-                                <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                                  {renderDirectiveHeading(ctrl.name)}
-                                </h4>
-                              </div>
-                              <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(ctrl.desc)}
-                              </p>
-                            </div>
-                          )}
-                        />
-
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                          <ActionButton
-                            variant="glass"
-                            className="shrink-0"
-                            icon={t("icon_navigate_before", "navigate_before")}
-                            disabled={walkIdx <= 0}
-                            onClick={() => {
-                              setWalkIdx((prev: any) => Math.max(0, prev - 1));
-                              scrollDrawerIntoCenter(guideDrawerRef);
-                            }}
-                          >
-                            {t("dir_walk_prev", "Previous Stage")}
-                          </ActionButton>
-                          <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
-                            {stg.sub}
-                          </span>
-                          <ActionButton
-                            variant="accent"
-                            className="shrink-0"
-                            icon={t("icon_navigate_next", "navigate_next")}
-                            disabled={
-                              walkIdx >= effectiveWalkStages.length - 1
-                            }
-                            onClick={() => {
-                              setWalkIdx((prev: any) =>
-                                Math.min(
-                                  effectiveWalkStages.length - 1,
-                                  prev + 1
-                                )
-                              );
-                              scrollDrawerIntoCenter(guideDrawerRef);
-                            }}
-                          >
-                            {t("dir_walk_next", "Next Stage")}
-                          </ActionButton>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                    <ActionButton
+                      variant="glass"
+                      className="shrink-0"
+                      icon={t("icon_navigate_before", "navigate_before")}
+                      disabled={walkIdx <= 0}
+                      onClick={() => {
+                        setWalkIdx((prev: any) => Math.max(0, prev - 1));
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("dir_walk_prev", "Previous Stage")}
+                    </ActionButton>
+                    <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
+                      {stg.sub}
+                    </span>
+                    <ActionButton
+                      variant="accent"
+                      className="shrink-0"
+                      icon={t("icon_navigate_next", "navigate_next")}
+                      disabled={walkIdx >= effectiveWalkStages.length - 1}
+                      onClick={() => {
+                        setWalkIdx((prev: any) =>
+                          Math.min(effectiveWalkStages.length - 1, prev + 1)
+                        );
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("dir_walk_next", "Next Stage")}
+                    </ActionButton>
+                  </div>
+                </SidePanelAccordion>
               );
             })}
           </div>
         )}
 
-        {/* Mode 2: 9 Citizen Modules Deep-Dive (Single-Column Stacked Cards: Unselected Compact & Dimmed opacity-50, Active Expanded In-Place) */}
+        {/* Mode 2: 9 Citizen Modules Deep-Dive */}
         {guideMode === "modules" && (
-          <div className="flex flex-col gap-3.5 w-full">
+          <div className="flex flex-col gap-3 w-full">
             {effectiveCitizenSteps.map((step: any, idx: any) => {
               const isActive = guideStepIdx === idx;
               const modOverline =
@@ -356,439 +253,234 @@ export function WebGuideView({
                   .replace("{1}", String(effectiveCitizenSteps.length));
 
               return (
-                <div
+                <SidePanelAccordion
                   key={`${step.short}-${idx}`}
-                  ref={isActive ? guideDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setGuideStepIdx(idx);
-                          scrollDrawerIntoCenter(guideDrawerRef);
-                        }
-                      : undefined
+                  containerRef={isActive ? guideDrawerRef : undefined}
+                  indexLabel={String(idx + 1).padStart(2, "0")}
+                  title={renderDirectiveHeading(step.title)}
+                  subtitle={step.badge || modOverline}
+                  icon={step.icon}
+                  iconColorClass={isActive ? "text-[var(--accent)]" : undefined}
+                  isOpen={isActive}
+                  onToggle={() => {
+                    if (isActive) {
+                      setGuideStepIdx(-1);
+                    } else {
+                      setGuideStepIdx(idx);
+                      scrollDrawerIntoCenter(guideDrawerRef);
+                    }
+                  }}
+                  statusMeta={
+                    step.short ? (
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                        {isActive && (
+                          <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                            {t("icon_check_circle", "check_circle")}
+                          </span>
+                        )}
+                        <span>{step.short}</span>
+                      </span>
+                    ) : undefined
                   }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setGuideStepIdx(idx);
-                            scrollDrawerIntoCenter(guideDrawerRef);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
                 >
-                  {!isActive ? (
-                    <div className="flex flex-col gap-2 min-w-0">
-                      <div className="flex items-center justify-between gap-2.5 sm:gap-3 min-w-0">
-                        <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
-                          <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--subtext)] group-hover:text-[var(--text)] flex items-center justify-center shrink-0 transition-colors">
-                            <span className="material-symbols-outlined !text-[20px]">
-                              {step.icon}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <span className="text-[9px] font-black uppercase tracking-[0.18em] text-[var(--subtext)] opacity-80 leading-snug truncate">
-                              {modOverline}
-                            </span>
-                            <h3 className="hidden sm:block text-base font-black text-[var(--text)] tracking-tight leading-snug truncate m-0">
-                              {renderDirectiveHeading(step.title)}
-                            </h3>
-                            <span className="hidden sm:block text-[11px] font-normal text-[var(--subtext)] opacity-75 truncate">
-                              {step.badge}
-                            </span>
-                          </div>
-                        </div>
+                  <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                    {renderCleanInlineText(step.desc)}
+                  </p>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                            <span>{step.short}</span>
-                          </span>
-                          <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                            <span className="material-symbols-outlined !text-[16px]">
-                              {t("icon_expand_more", "expand_more")}
-                            </span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex md:hidden flex-col gap-0.5 min-w-0">
-                        <h3 className="text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                          {renderDirectiveHeading(step.title)}
-                        </h3>
-                        <span className="text-[11px] font-normal text-[var(--subtext)] opacity-75 break-words">
-                          {step.badge}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
+                  <BalancedCardColumns
+                    items={step.cards}
+                    columns={2}
+                    renderItem={(card: any, cIdx: any) => (
                       <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setGuideStepIdx(-1)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setGuideStepIdx(-1);
-                          }
-                        }}
-                        className="flex flex-col gap-3 min-w-0 cursor-pointer"
+                        key={`${card.title}-${cIdx}`}
+                        className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
                       >
-                        <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                          <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[20px] sm:!text-[22px]">
-                                {step.icon}
-                              </span>
-                            </div>
-                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                              <span className="text-[10px] font-black uppercase tracking-[0.18em] leading-snug text-[var(--accent)] break-words">
-                                {modOverline}
-                              </span>
-                              <h3 className="hidden md:block text-lg font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                                {renderDirectiveHeading(step.title)}
-                              </h3>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                {t("icon_check_circle", "check_circle")}
-                              </span>
-                              <span>{step.short}</span>
-                            </span>
-                            <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--text)]">
-                              <span className="material-symbols-outlined !text-[16px]">
-                                {t("icon_expand_less", "expand_less")}
-                              </span>
-                            </span>
-                          </div>
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span
+                            className={`material-symbols-outlined !text-[16px] shrink-0 mt-0.5 ${
+                              (card as any).colorClass || "text-[var(--accent)]"
+                            }`}
+                          >
+                            {card.icon}
+                          </span>
+                          <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
+                            {renderDirectiveHeading(card.title)}
+                          </h4>
                         </div>
-
-                        <h3 className="md:hidden text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                          {renderDirectiveHeading(step.title)}
-                        </h3>
-
-                        <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                          {renderCleanInlineText(step.desc)}
+                        <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                          {renderCleanInlineText(card.desc)}
                         </p>
                       </div>
+                    )}
+                  />
 
-                      <div className="flex flex-col gap-4 pt-3.5 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                        <BalancedCardColumns
-                          items={step.cards}
-                          columns={2}
-                          renderItem={(card: any, cIdx: any) => (
-                            <div
-                              key={`${card.title}-${cIdx}`}
-                              className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span
-                                  className={`material-symbols-outlined !text-[16px] shrink-0 mt-0.5 ${
-                                    (card as any).colorClass ||
-                                    "text-[var(--accent)]"
-                                  }`}
-                                >
-                                  {card.icon}
-                                </span>
-                                <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                                  {renderDirectiveHeading(card.title)}
-                                </h4>
-                              </div>
-                              <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(card.desc)}
-                              </p>
-                            </div>
-                          )}
-                        />
-
-                        {step.tip && (
-                          <div className="glass-surface rounded-2xl p-4 flex items-start gap-2.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-                            <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                              {t("icon_lightbulb", "lightbulb")}
-                            </span>
-                            <div className="flex flex-col gap-1 min-w-0 flex-1">
-                              <span className="text-sm font-bold text-[var(--text)] leading-snug">
-                                {t("sd_guide_pro_tip_label", "{Citizen} Pro Tip")}
-                              </span>
-                              <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(step.tip)}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between gap-3 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                          <ActionButton
-                            variant="glass"
-                            className="shrink-0"
-                            icon={t("icon_navigate_before", "navigate_before")}
-                            disabled={guideStepIdx <= 0}
-                            onClick={() => {
-                              setGuideStepIdx((prev: any) => Math.max(0, prev - 1));
-                              scrollDrawerIntoCenter(guideDrawerRef);
-                            }}
-                          >
-                            {t("sd_btn_prev_step", "Previous Module")}
-                          </ActionButton>
-                          <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
-                            {step.badge}
-                          </span>
-                          <ActionButton
-                            variant="accent"
-                            className="shrink-0"
-                            icon={t("icon_navigate_next", "navigate_next")}
-                            disabled={
-                              guideStepIdx >= effectiveCitizenSteps.length - 1
-                            }
-                            onClick={() => {
-                              setGuideStepIdx((prev: any) =>
-                                Math.min(
-                                  effectiveCitizenSteps.length - 1,
-                                  prev + 1
-                                )
-                              );
-                              scrollDrawerIntoCenter(guideDrawerRef);
-                            }}
-                          >
-                            {t("sd_btn_next_step", "Next Module")}
-                          </ActionButton>
-                        </div>
+                  {step.tip && (
+                    <div className="glass-surface rounded-2xl p-4 flex items-start gap-2.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
+                      <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
+                        {t("icon_lightbulb", "lightbulb")}
+                      </span>
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        <span className="text-sm font-bold text-[var(--text)] leading-snug">
+                          {t("sd_guide_pro_tip_label", "{Citizen} Pro Tip")}
+                        </span>
+                        <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                          {renderCleanInlineText(step.tip)}
+                        </p>
                       </div>
-                    </>
+                    </div>
                   )}
-                </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                    <ActionButton
+                      variant="glass"
+                      className="shrink-0"
+                      icon={t("icon_navigate_before", "navigate_before")}
+                      disabled={guideStepIdx <= 0}
+                      onClick={() => {
+                        setGuideStepIdx((prev: any) => Math.max(0, prev - 1));
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("sd_btn_prev_step", "Previous Module")}
+                    </ActionButton>
+                    <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
+                      {step.badge}
+                    </span>
+                    <ActionButton
+                      variant="accent"
+                      className="shrink-0"
+                      icon={t("icon_navigate_next", "navigate_next")}
+                      disabled={
+                        guideStepIdx >= effectiveCitizenSteps.length - 1
+                      }
+                      onClick={() => {
+                        setGuideStepIdx((prev: any) =>
+                          Math.min(effectiveCitizenSteps.length - 1, prev + 1)
+                        );
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("sd_btn_next_step", "Next Module")}
+                    </ActionButton>
+                  </div>
+                </SidePanelAccordion>
               );
             })}
           </div>
         )}
 
-        {/* Mode 3: 6-Tier Role Hierarchy (Single-Column Stacked Cards: Unselected Compact & Dimmed opacity-50, Active Expanded In-Place) */}
+        {/* Mode 3: 6-Tier Role Hierarchy */}
         {guideMode === "roles" && (
-          <div className="flex flex-col gap-3.5 w-full">
+          <div className="flex flex-col gap-3 w-full">
             {effectiveRoles.map((role: any, rIdx: any) => {
               const isActive = roleTierIdx === rIdx;
 
               return (
-                <div
+                <SidePanelAccordion
                   key={`${role.short}-${rIdx}`}
-                  ref={isActive ? guideDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setRoleTierIdx(rIdx);
-                          scrollDrawerIntoCenter(guideDrawerRef);
-                        }
-                      : undefined
-                  }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setRoleTierIdx(rIdx);
-                            scrollDrawerIntoCenter(guideDrawerRef);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
-                >
-                  {!isActive ? (
-                    <div className="flex flex-col gap-2 min-w-0">
-                      <div className="flex items-center justify-between gap-2.5 sm:gap-3 min-w-0">
-                        <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
-                          <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--subtext)] group-hover:text-[var(--text)] flex items-center justify-center shrink-0 transition-colors">
-                            <span className="material-symbols-outlined !text-[20px]">
-                              {role.icon}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <span className="text-[9px] font-black uppercase tracking-[0.18em] text-[var(--subtext)] opacity-80 leading-snug truncate">
-                              {role.badge}
-                            </span>
-                            <h3 className="hidden sm:block text-base font-black text-[var(--text)] tracking-tight leading-snug truncate m-0">
-                              {renderDirectiveHeading(role.title)}
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                            <span
-                              className={`material-symbols-outlined !text-[12px] ${
-                                role.requiresPasskey
-                                  ? "text-[var(--warning)]"
-                                  : "text-[var(--success)]"
-                              }`}
-                            >
-                              {role.requiresPasskey
-                                ? t("icon_passkey", "passkey")
-                                : t("icon_check_circle", "check_circle")}
-                            </span>
-                            <span>
-                              {role.requiresPasskey
-                                ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
-                                : t("role_citizen", "{Citizen}")}
-                            </span>
-                          </span>
-                          <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                            <span className="material-symbols-outlined !text-[16px]">
-                              {t("icon_expand_more", "expand_more")}
-                            </span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <h3 className="md:hidden text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                        {renderDirectiveHeading(role.title)}
-                      </h3>
-                    </div>
-                  ) : (
-                    <>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setRoleTierIdx(-1)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setRoleTierIdx(-1);
-                          }
-                        }}
-                        className="flex flex-col gap-3 min-w-0 cursor-pointer"
+                  containerRef={isActive ? guideDrawerRef : undefined}
+                  indexLabel={String(rIdx + 1).padStart(2, "0")}
+                  title={renderDirectiveHeading(role.title)}
+                  subtitle={role.badge}
+                  icon={role.icon}
+                  iconColorClass={isActive ? "text-[var(--accent)]" : undefined}
+                  isOpen={isActive}
+                  onToggle={() => {
+                    if (isActive) {
+                      setRoleTierIdx(-1);
+                    } else {
+                      setRoleTierIdx(rIdx);
+                      scrollDrawerIntoCenter(guideDrawerRef);
+                    }
+                  }}
+                  statusMeta={
+                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                      <span
+                        className={`material-symbols-outlined !text-[11px] ${
+                          role.requiresPasskey
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                        }`}
                       >
-                        <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                          <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined !text-[20px] sm:!text-[22px]">
-                                {role.icon}
-                              </span>
-                            </div>
-                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                              <span className="text-[10px] font-black uppercase tracking-[0.18em] leading-snug text-[var(--accent)] break-words">
-                                {role.badge}
-                              </span>
-                              <h3 className="hidden md:block text-lg font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                                {renderDirectiveHeading(role.title)}
-                              </h3>
-                            </div>
-                          </div>
+                        {role.requiresPasskey
+                          ? t("icon_passkey", "passkey")
+                          : t("icon_check_circle", "check_circle")}
+                      </span>
+                      <span
+                        className={
+                          role.requiresPasskey
+                            ? "text-[var(--warning)]"
+                            : "text-[var(--success)]"
+                        }
+                      >
+                        {role.requiresPasskey
+                          ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
+                          : t("role_citizen", "{Citizen}")}
+                      </span>
+                    </span>
+                  }
+                >
+                  <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                    {renderCleanInlineText(role.desc)}
+                  </p>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                              <span
-                                className={`material-symbols-outlined !text-[12px] ${
-                                  role.requiresPasskey
-                                    ? "text-[var(--warning)]"
-                                    : "text-[var(--success)]"
-                                }`}
-                              >
-                                {role.requiresPasskey
-                                  ? t("icon_passkey", "passkey")
-                                  : t("icon_check_circle", "check_circle")}
-                              </span>
-                              <span>
-                                {role.requiresPasskey
-                                  ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
-                                  : t("role_citizen", "{Citizen}")}
-                              </span>
+                  {(role as any).subCards?.length > 0 && (
+                    <BalancedCardColumns
+                      items={(role as any).subCards as any[]}
+                      columns={2}
+                      renderItem={(sc: any, scIdx: number) => (
+                        <div
+                          key={`${sc.id || scIdx}`}
+                          className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
+                              {sc.icon || t("icon_check_circle", "check_circle")}
                             </span>
-                            <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--text)]">
-                              <span className="material-symbols-outlined !text-[16px]">
-                                {t("icon_expand_less", "expand_less")}
-                              </span>
-                            </span>
+                            <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
+                              {renderDirectiveHeading(sc.title)}
+                            </h4>
                           </div>
+                          <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                            {renderCleanInlineText(sc.desc)}
+                          </p>
                         </div>
-
-                        <h3 className="md:hidden text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                          {renderDirectiveHeading(role.title)}
-                        </h3>
-
-                        <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                          {renderCleanInlineText(role.desc)}
-                        </p>
-                      </div>
-
-                      {(role as any).subCards?.length > 0 && (
-                        <BalancedCardColumns
-                          items={(role as any).subCards as any[]}
-                          columns={2}
-                          className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                          renderItem={(sc: any, scIdx: number) => (
-                            <div
-                              key={`${sc.id || scIdx}`}
-                              className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                                  {sc.icon ||
-                                    t("icon_check_circle", "check_circle")}
-                                </span>
-                                <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                                  {renderDirectiveHeading(sc.title)}
-                                </h4>
-                              </div>
-                              <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(sc.desc)}
-                              </p>
-                            </div>
-                          )}
-                        />
                       )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                        <ActionButton
-                          variant="glass"
-                          className="shrink-0"
-                          icon={t("icon_navigate_before", "navigate_before")}
-                          disabled={roleTierIdx <= 0}
-                          onClick={() => {
-                            setRoleTierIdx((prev: any) => Math.max(0, prev - 1));
-                            scrollDrawerIntoCenter(guideDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_prev_tier", "Previous Tier")}
-                        </ActionButton>
-                        <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
-                          {role.badge}
-                        </span>
-                        <ActionButton
-                          variant="accent"
-                          className="shrink-0"
-                          icon={t("icon_navigate_next", "navigate_next")}
-                          disabled={roleTierIdx >= effectiveRoles.length - 1}
-                          onClick={() => {
-                            setRoleTierIdx((prev: any) =>
-                              Math.min(effectiveRoles.length - 1, prev + 1)
-                            );
-                            scrollDrawerIntoCenter(guideDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_next_tier", "Next Tier")}
-                        </ActionButton>
-                      </div>
-                    </>
+                    />
                   )}
-                </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                    <ActionButton
+                      variant="glass"
+                      className="shrink-0"
+                      icon={t("icon_navigate_before", "navigate_before")}
+                      disabled={roleTierIdx <= 0}
+                      onClick={() => {
+                        setRoleTierIdx((prev: any) => Math.max(0, prev - 1));
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("sd_proto_prev_tier", "Previous Tier")}
+                    </ActionButton>
+                    <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
+                      {role.badge}
+                    </span>
+                    <ActionButton
+                      variant="accent"
+                      className="shrink-0"
+                      icon={t("icon_navigate_next", "navigate_next")}
+                      disabled={roleTierIdx >= effectiveRoles.length - 1}
+                      onClick={() => {
+                        setRoleTierIdx((prev: any) =>
+                          Math.min(effectiveRoles.length - 1, prev + 1)
+                        );
+                        scrollDrawerIntoCenter(guideDrawerRef);
+                      }}
+                    >
+                      {t("sd_proto_next_tier", "Next Tier")}
+                    </ActionButton>
+                  </div>
+                </SidePanelAccordion>
               );
             })}
           </div>
@@ -950,240 +642,131 @@ export function WebRoadmapView({
           />
         </SidePanelFilterBar>
 
-        {/* Single-Column Stacked Phase Cards (Unselected Compact & Dimmed opacity-50, Active Expanded In-Place) */}
-        <div className="flex flex-col gap-3.5 w-full">
+        {/* Single-Column Stacked Phase Accordions */}
+        <div className="flex flex-col gap-3 w-full">
           {filteredPhases.map((phase: any, idx: any) => {
             const phaseMeta = getRoadmapStatusMeta(phase.status, t);
             const isExpanded = resolvedSelectedPhaseNum === phase.num;
 
             return (
-              <div
+              <SidePanelAccordion
                 key={`phase-${phase.num}-${idx}`}
-                ref={isExpanded ? roadmapDrawerRef : undefined}
-                role={!isExpanded ? "button" : undefined}
-                tabIndex={!isExpanded ? 0 : undefined}
-                onClick={
-                  !isExpanded
-                    ? () => {
-                        setSelectedPhaseNum(phase.num);
-                        scrollDrawerIntoCenter(roadmapDrawerRef);
-                      }
-                    : undefined
+                containerRef={isExpanded ? roadmapDrawerRef : undefined}
+                indexLabel={phase.code}
+                title={renderDirectiveHeading(phase.title)}
+                subtitle={phase.sub}
+                icon={phase.icon}
+                iconColorClass={isExpanded ? phaseMeta.colorClass : undefined}
+                isOpen={isExpanded}
+                onToggle={() => {
+                  if (isExpanded) {
+                    setSelectedPhaseNum(0);
+                  } else {
+                    setSelectedPhaseNum(phase.num);
+                    scrollDrawerIntoCenter(roadmapDrawerRef);
+                  }
+                }}
+                statusMeta={
+                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                    <span
+                      className={`material-symbols-outlined !text-[11px] ${phaseMeta.colorClass}`}
+                    >
+                      {phaseMeta.icon}
+                    </span>
+                    <span className={phaseMeta.colorClass}>
+                      {phaseMeta.label}
+                    </span>
+                  </span>
                 }
-                onKeyDown={
-                  !isExpanded
-                    ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedPhaseNum(phase.num);
+              >
+                <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                  {renderCleanInlineText(phase.desc)}
+                </p>
+
+                <BalancedCardColumns
+                  items={phase.milestones}
+                  columns={2}
+                  renderItem={(m: any, mIdx: any) => {
+                    const mStatus = resolveRoadmapSubCardStatus(m);
+                    const mMeta = getRoadmapStatusMeta(mStatus, t);
+                    return (
+                      <div
+                        key={mIdx}
+                        className="glass-surface rounded-2xl p-4 flex flex-col gap-2 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                          <span
+                            className={`material-symbols-outlined !text-[16px] shrink-0 ${mMeta.colorClass}`}
+                          >
+                            {mMeta.icon}
+                          </span>
+                          <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                            <span
+                              className={`material-symbols-outlined !text-[11px] ${mMeta.colorClass}`}
+                            >
+                              {mMeta.icon}
+                            </span>
+                            <span className={mMeta.colorClass}>
+                              {mMeta.label}
+                            </span>
+                          </span>
+                        </div>
+                        <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                          {renderDirectiveHeading(
+                            m.title.replace(/^(\u2705|\u23F3|\u{1F9EA})\s*/u, "")
+                          )}
+                        </h4>
+                        <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                          {renderCleanInlineText(m.desc)}
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+
+                {filteredPhases.length > 1 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_navigate_before", "navigate_before")}
+                      disabled={activePhaseIdx <= 0}
+                      onClick={() => {
+                        const prevPhase =
+                          filteredPhases[Math.max(0, activePhaseIdx - 1)];
+                        if (prevPhase) {
+                          setSelectedPhaseNum(prevPhase.num);
                           scrollDrawerIntoCenter(roadmapDrawerRef);
                         }
-                      }
-                    : undefined
-                }
-                className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                  isExpanded
-                    ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                    : "px-4 py-3.5 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                }`}
-              >
-                {!isExpanded ? (
-                  <div className="flex flex-col gap-2 min-w-0">
-                    <div className="flex items-center justify-between gap-2.5 sm:gap-3 min-w-0">
-                      <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
-                        <div className="w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--subtext)] group-hover:text-[var(--text)] flex items-center justify-center shrink-0 transition-colors">
-                          <span className="material-symbols-outlined !text-[20px]">
-                            {phase.icon}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                          <span className="text-[9px] font-black uppercase tracking-[0.18em] text-[var(--subtext)] opacity-80 leading-snug truncate">
-                            {phase.code}
-                          </span>
-                          <h3 className="hidden sm:block text-base font-black tracking-tight text-[var(--text)] leading-snug truncate m-0">
-                            {renderDirectiveHeading(phase.title)}
-                          </h3>
-                          <span className="hidden sm:block text-[11px] font-normal text-[var(--subtext)] opacity-75 truncate">
-                            {phase.sub}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                          <span
-                            className={`material-symbols-outlined !text-[12px] ${phaseMeta.colorClass}`}
-                          >
-                            {phaseMeta.icon}
-                          </span>
-                          <span>{phaseMeta.label}</span>
-                        </span>
-                        <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {t("icon_expand_more", "expand_more")}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex md:hidden flex-col gap-0.5 min-w-0">
-                      <h3 className="text-sm font-black tracking-tight text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-                        {renderDirectiveHeading(phase.title)}
-                      </h3>
-                      <span className="text-[11px] font-normal text-[var(--subtext)] opacity-75 break-words">
-                        {phase.sub}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedPhaseNum(0)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedPhaseNum(0);
+                      }}
+                    >
+                      {t("sd_roadmap_prev_phase", "Previous Phase")}
+                    </ActionButton>
+                    <span className="hidden sm:inline text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
+                      {phase.sub}
+                    </span>
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_navigate_next", "navigate_next")}
+                      disabled={activePhaseIdx >= filteredPhases.length - 1}
+                      onClick={() => {
+                        const nextPhase =
+                          filteredPhases[
+                            Math.min(
+                              filteredPhases.length - 1,
+                              activePhaseIdx + 1
+                            )
+                          ];
+                        if (nextPhase) {
+                          setSelectedPhaseNum(nextPhase.num);
+                          scrollDrawerIntoCenter(roadmapDrawerRef);
                         }
                       }}
-                      className="flex flex-col gap-3 min-w-0 cursor-pointer"
                     >
-                      <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                        <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                          <div
-                            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors ${phaseMeta.colorClass}`}
-                          >
-                            <span className="material-symbols-outlined !text-[20px] sm:!text-[22px]">
-                              {phase.icon}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                            <span
-                              className={`text-[10px] font-black uppercase tracking-[0.18em] leading-snug break-words ${phaseMeta.colorClass}`}
-                            >
-                              {phase.code}
-                            </span>
-                            <h3 className="hidden md:block text-lg font-black tracking-tight text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-                              {renderDirectiveHeading(phase.title)}
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                            <span
-                              className={`material-symbols-outlined !text-[12px] ${phaseMeta.colorClass}`}
-                            >
-                              {phaseMeta.icon}
-                            </span>
-                            <span>{phaseMeta.label}</span>
-                          </span>
-                          <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--text)]">
-                            <span className="material-symbols-outlined !text-[16px]">
-                              {t("icon_expand_less", "expand_less")}
-                            </span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <h3 className="md:hidden text-base font-black tracking-tight text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-                        {renderDirectiveHeading(phase.title)}
-                      </h3>
-
-                      <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                        {renderCleanInlineText(phase.desc)}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-col gap-4 pt-3.5 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                      <BalancedCardColumns
-                        items={phase.milestones}
-                        columns={2}
-                        renderItem={(m: any, mIdx: any) => {
-                          const mStatus = resolveRoadmapSubCardStatus(m);
-                          const mMeta = getRoadmapStatusMeta(mStatus, t);
-                          return (
-                            <div
-                              key={mIdx}
-                              className="glass-surface rounded-2xl p-4 flex flex-col gap-2 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                                <span
-                                  className={`material-symbols-outlined !text-[16px] shrink-0 ${mMeta.colorClass}`}
-                                >
-                                  {mMeta.icon}
-                                </span>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[8px] font-black uppercase tracking-wider shrink-0 whitespace-nowrap">
-                                  <span
-                                    className={`material-symbols-outlined !text-[11px] ${mMeta.colorClass}`}
-                                  >
-                                    {mMeta.icon}
-                                  </span>
-                                  <span>{mMeta.label}</span>
-                                </span>
-                              </div>
-                              <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderDirectiveHeading(
-                                  m.title.replace(/^(\u2705|\u23F3|\u{1F9EA})\s*/u, "")
-                                )}
-                              </h4>
-                              <p className="text-xs font-normal text-[color-mix(in_srgb,var(--text)_80%,transparent)] leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(m.desc)}
-                              </p>
-                            </div>
-                          );
-                        }}
-                      />
-
-                      {filteredPhases.length > 1 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                          <ActionButton
-                            variant="glass"
-                            icon={t("icon_navigate_before", "navigate_before")}
-                            disabled={activePhaseIdx <= 0}
-                            onClick={() => {
-                              const prevPhase =
-                                filteredPhases[Math.max(0, activePhaseIdx - 1)];
-                              if (prevPhase) {
-                                setSelectedPhaseNum(prevPhase.num);
-                                scrollDrawerIntoCenter(roadmapDrawerRef);
-                              }
-                            }}
-                          >
-                            {t("sd_roadmap_prev_phase", "Previous Phase")}
-                          </ActionButton>
-                          <span className="hidden sm:inline text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
-                            {phase.sub}
-                          </span>
-                          <ActionButton
-                            variant="accent"
-                            icon={t("icon_navigate_next", "navigate_next")}
-                            disabled={
-                              activePhaseIdx >= filteredPhases.length - 1
-                            }
-                            onClick={() => {
-                              const nextPhase =
-                                filteredPhases[
-                                  Math.min(
-                                    filteredPhases.length - 1,
-                                    activePhaseIdx + 1
-                                  )
-                                ];
-                              if (nextPhase) {
-                                setSelectedPhaseNum(nextPhase.num);
-                                scrollDrawerIntoCenter(roadmapDrawerRef);
-                              }
-                            }}
-                          >
-                            {t("sd_roadmap_next_phase", "Next Phase")}
-                          </ActionButton>
-                        </div>
-                      )}
-                    </div>
-                  </>
+                      {t("sd_roadmap_next_phase", "Next Phase")}
+                    </ActionButton>
+                  </div>
                 )}
-              </div>
+              </SidePanelAccordion>
             );
           })}
         </div>

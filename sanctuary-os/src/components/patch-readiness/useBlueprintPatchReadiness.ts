@@ -1156,13 +1156,27 @@ export function useBlueprintPatchReadiness(opts?: {
           !edgeMatchesTarget &&
           (isPatchDetected || (defconLevel > 0 && defconLevel <= 3));
 
-        let bucket: PatchModBucket = "ready";
-        let source: PatchEvaluatedMod["source"] = "vault_active";
+        const isTrackedOnNexus = Boolean(
+          m?.dbId ||
+            parentCloudMod ||
+            cloudCompatibleRow ||
+            edgeMatchesTarget ||
+            compatArr.length > 0
+        );
+
+        let bucket: PatchModBucket = isTrackedOnNexus ? "ready" : "untracked";
+        let source: PatchEvaluatedMod["source"] = isTrackedOnNexus
+          ? "vault_active"
+          : "local_untracked";
         let issueKind: PatchModIssueKind | undefined = undefined;
-        let reasonLabel =
-          compatArr.length > 0 &&
-          targetVersion &&
-          isVersionMatch(compatArr, targetVersion)
+        let reasonLabel = !isTrackedOnNexus
+          ? t(
+              "patch_sim_untracked_local_reason",
+              "Local / Untracked {Mod} — Not Tracked on {Nexus}"
+            )
+          : compatArr.length > 0 &&
+              targetVersion &&
+              isVersionMatch(compatArr, targetVersion)
             ? `${t("patch_sim_verified_for", "Verified for")} v${targetVersion}`
             : t("patch_sim_compatible_in_vault", "Compatible in {Vault}");
 
@@ -1507,6 +1521,7 @@ export function useBlueprintPatchReadiness(opts?: {
       const directUpdateMods: PatchEvaluatedMod[] = [];
       const depUpdateMods: PatchEvaluatedMod[] = [];
       const autoSwapMods: PatchEvaluatedMod[] = [];
+      const untrackedMods: PatchEvaluatedMod[] = [];
       const readyMods: PatchEvaluatedMod[] = [];
 
       for (let i = 0; i < allSuiteEntries.length; i++) {
@@ -1522,19 +1537,27 @@ export function useBlueprintPatchReadiness(opts?: {
           } else {
             directUpdateMods.push(entry);
           }
+        } else if (entry.bucket === "untracked") {
+          untrackedMods.push(entry);
         } else {
           readyMods.push(entry);
         }
       }
 
       const totalMods =
-        blockingMods.length + updatableMods.length + readyMods.length;
+        blockingMods.length +
+        updatableMods.length +
+        untrackedMods.length +
+        readyMods.length;
+      const nonBlockedReadyCount = readyMods.length + untrackedMods.length;
       const rawPct =
-        totalMods > 0 ? Math.round((readyMods.length / totalMods) * 100) : 100;
+        totalMods > 0
+          ? Math.round((nonBlockedReadyCount / totalMods) * 100)
+          : 100;
       const readinessPercent =
-        totalMods === 0 || readyMods.length === totalMods
+        totalMods === 0 || nonBlockedReadyCount === totalMods
           ? 100
-          : readyMods.length === 0
+          : nonBlockedReadyCount === 0
             ? 0
             : Math.min(99, Math.max(1, rawPct));
 
@@ -1558,6 +1581,7 @@ export function useBlueprintPatchReadiness(opts?: {
         directUpdateMods,
         depUpdateMods,
         autoSwapMods,
+        untrackedMods,
         readyMods,
         archiveSwapReadyCount,
         readinessPercent,

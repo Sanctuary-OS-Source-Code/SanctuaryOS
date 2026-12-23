@@ -287,18 +287,33 @@ export default function MasonEditorPanel({
     if (!activeFile) return null;
     return (
       <div className="flex-1 min-h-0 relative flex flex-col h-full w-full">
-        <div className="px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-              {activeFile.name?.endsWith(".json")
-                ? t("icon_data_object", "data_object")
-                : t("icon_description", "description")}
-            </span>
-            <span className="text-xs font-black text-[var(--text)] truncate font-mono">
-              {activeFile.name}
-            </span>
+        <div className="px-4 sm:px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined !text-[15px]">
+                {activeFile.name?.endsWith(".json")
+                  ? t("icon_data_object", "data_object")
+                  : t("icon_description", "description")}
+              </span>
+            </div>
+            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+              <span className="text-xs font-black text-[var(--text)] font-mono leading-snug break-words">
+                {activeFile.name}
+              </span>
+              <span
+                className={`text-[10px] font-bold leading-snug ${
+                  problemsList.length > 0 || isJsonParseError
+                    ? "text-[var(--danger)]"
+                    : isDirty
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--success)]"
+                }`}
+              >
+                {isDirty ? t("unsaved_changes", "Modified") : t("status_synced", "Synced")}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
             <button
               type="button"
               onClick={() => setWordWrap((w) => !w)}
@@ -351,24 +366,6 @@ export default function MasonEditorPanel({
                   )}
                 </>
               )}
-            <div className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  problemsList.length > 0 || isJsonParseError
-                    ? "text-[var(--danger)]"
-                    : isDirty
-                      ? "text-[var(--warning)]"
-                      : "text-[var(--success)]"
-                }`}
-              >
-                {problemsList.length > 0 || isJsonParseError
-                  ? t("icon_error", "error")
-                  : isDirty
-                    ? t("icon_edit_note", "edit_note")
-                    : t("icon_check_circle", "check_circle")}
-              </span>
-              <span>{isDirty ? t("unsaved_changes", "Modified") : t("status_synced", "Synced")}</span>
-            </div>
           </div>
         </div>
         <div className="monaco-wrapper flex-1 min-h-0 relative w-full">
@@ -643,15 +640,19 @@ export default function MasonEditorPanel({
                         className="flex-1 relative h-full min-w-0 border-l border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col transition-none bg-[color-mix(in_srgb,var(--bg)_30%,transparent)]"
                       >
                         <div className="flex-1 min-h-0 relative flex flex-col">
-                          <div className="px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 shrink-0">
-                            <span className="text-xs font-black text-[var(--text)] truncate font-mono">
-                              {referenceLabel || t("reference_schema", "Reference Schema")}
-                            </span>
-                            <div className={VAULT_CHIP_CLASS}>
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                          <div className="px-4 sm:px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5 shrink-0">
+                            <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                              <span className="material-symbols-outlined !text-[15px]">
                                 {t("icon_lock", "lock")}
                               </span>
-                              <span>{t("read_only", "Read Only")}</span>
+                            </div>
+                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                              <span className="text-xs font-black text-[var(--text)] font-mono leading-snug break-words">
+                                {referenceLabel || t("reference_schema", "Reference Schema")}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--subtext)] opacity-80 leading-snug">
+                                {t("read_only", "Read Only")}
+                              </span>
                             </div>
                           </div>
                           <div className="monaco-wrapper flex-1 min-h-0 relative w-full">

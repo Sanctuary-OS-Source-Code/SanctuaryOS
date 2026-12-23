@@ -34,11 +34,14 @@ import { isDesktop } from '../utils/envUtils';
 import {
   NotificationCategory,
   NotificationDeliveryMode,
+  NotificationDeviceRouting,
   SystemNotificationPermissionState,
   ALL_NOTIFICATION_CATEGORIES,
   getNotificationMode,
   setNotificationMode,
   setAllNotificationModes,
+  getNotificationDeviceRouting,
+  setNotificationDeviceRouting,
   getCrossWorkspaceNotificationsEnabled,
   setCrossWorkspaceNotificationsEnabled,
   getAllowedCrossWorkspaceSpokes,
@@ -84,6 +87,9 @@ export default function NotificationsTab() {
 
   const [crossWorkspaceEnabled, setCrossWorkspaceEnabledState] = useState<boolean>(() =>
     getCrossWorkspaceNotificationsEnabled()
+  );
+  const [deviceRouting, setDeviceRoutingState] = useState<NotificationDeviceRouting>(() =>
+    getNotificationDeviceRouting()
   );
 
   const readGlobalModes = useCallback(() => {
@@ -172,6 +178,7 @@ export default function NotificationsTab() {
   const syncState = useCallback(async () => {
     setModAlertsBpScopeState(getModAlertsBlueprintScope());
     setCrossWorkspaceEnabledState(getCrossWorkspaceNotificationsEnabled());
+    setDeviceRoutingState(getNotificationDeviceRouting());
     setModes(readGlobalModes());
     setMutedSpokesByCat(readMutedSpokesMap());
     setLastSyncedAt(getNotificationLastSyncedAt());
@@ -1061,6 +1068,109 @@ export default function NotificationsTab() {
                 />
               </div>
             </SidePanelHeroCard>
+
+            <UniversalGroup
+              title={t('notif_device_routing_title', 'Single-Device Delivery Routing')}
+              icon={t('icon_devices', 'devices')}
+            >
+              <div className="flex flex-col gap-2.5">
+                <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                  {t(
+                    'notif_device_routing_desc',
+                    'Control how alerts route across your PC and Phone so you are only notified once per account.'
+                  )}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                  {[
+                    {
+                      id: 'desktop_first' as NotificationDeviceRouting,
+                      icon: t('icon_desktop_windows', 'desktop_windows'),
+                      title: t('notif_routing_desktop_first', 'Desktop-First (PC Active → Phone Fallback)'),
+                      subtitle: t(
+                        'notif_routing_desktop_first_sub',
+                        'Deliver on PC when Desktop is active; automatically fall back to Phone push when you are away.'
+                      ),
+                    },
+                    {
+                      id: 'all_devices' as NotificationDeviceRouting,
+                      icon: t('icon_devices', 'devices'),
+                      title: t('notif_routing_all_devices', 'All Signed-In Devices'),
+                      subtitle: t(
+                        'notif_routing_all_devices_sub',
+                        'Deliver alerts to every active PC and Phone linked to your account.'
+                      ),
+                    },
+                    {
+                      id: 'this_device_only' as NotificationDeviceRouting,
+                      icon: t('icon_smartphone', 'smartphone'),
+                      title: t('notif_routing_this_device', 'This Device Only'),
+                      subtitle: t(
+                        'notif_routing_this_device_sub',
+                        'Keep alerts local to this device without forwarding cross-device pushes.'
+                      ),
+                    },
+                  ].map((opt) => {
+                    const active = deviceRouting === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setDeviceRoutingState(opt.id);
+                          setNotificationDeviceRouting(opt.id);
+                        }}
+                        className={`w-full text-left rounded-2xl p-3.5 border transition-all flex flex-col justify-between gap-3 min-w-0 cursor-pointer ${
+                          active
+                            ? 'bg-[color-mix(in_srgb,var(--text)_12%,transparent)] border-[color-mix(in_srgb,var(--text)_24%,transparent)]'
+                            : 'glass-surface border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)] opacity-80 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center shrink-0 ${
+                              active ? 'text-[var(--accent)]' : 'text-[var(--subtext)]'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined !text-[16px]">
+                              {active ? t('icon_check_circle', 'check_circle') : opt.icon}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-1 min-w-0 flex-1">
+                            <span className="text-xs font-black text-[var(--text)] leading-snug break-words">
+                              {opt.title}
+                            </span>
+                            <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug break-words">
+                              {opt.subtitle}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-end">
+                          <span className={`${VAULT_CHIP_CLASS} ml-auto`}>
+                            <span
+                              className={`material-symbols-outlined !text-[12px] ${
+                                active ? 'text-[var(--accent)]' : 'text-[var(--subtext)]'
+                              }`}
+                            >
+                              {active
+                                ? t('icon_check_circle', 'check_circle')
+                                : t('icon_radio_button_unchecked', 'radio_button_unchecked')}
+                            </span>
+                            <span
+                              className={
+                                active ? 'text-[var(--accent)]' : 'text-[var(--subtext)]'
+                              }
+                            >
+                              {active ? t('active', 'Active') : t('available', 'Available')}
+                            </span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </UniversalGroup>
 
             <UniversalGroup
               title={t('notify_sync_guide_overline', 'Cross-Device Deduplication')}

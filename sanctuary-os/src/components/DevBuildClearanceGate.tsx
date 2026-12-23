@@ -30,6 +30,7 @@ import {
   DashboardStatTile,
   SidePanelFilterBar,
   SidePanel,
+  UniversalGroup,
 } from "../shared";
 import {
   verifyDevBuildClearance,
@@ -765,29 +766,15 @@ export function DevBuildClearanceGate() {
 
               {mfaMode === "passkey" && mfaPasskeys.length > 0 ? (
                 <div className="flex flex-col gap-3.5">
-                  <form
-                    onSubmit={handlePasskeyMfaAuth}
-                    className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
-                    noValidate
-                  >
-                    <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                          {t("icon_passkey", "passkey")}
-                        </span>
-                        <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                          {t(
-                            "auth_mfa_passkey_required_title",
-                            "Passkey Verification Required",
-                          )}
-                        </span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--accent)]">
-                        {t("auth_passkey_badge_fido", "FIDO2 PASSKEY")}
-                      </span>
-                    </div>
-
-                    <div className="p-4 flex flex-col gap-3.5">
+                  <form onSubmit={handlePasskeyMfaAuth} noValidate>
+                    <UniversalGroup
+                      icon={t("icon_passkey", "passkey")}
+                      title={t(
+                        "auth_mfa_passkey_required_title",
+                        "Passkey Verification Required",
+                      )}
+                      subtitle={t("auth_passkey_badge_fido", "FIDO2 PASSKEY")}
+                    >
                       <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                         {t(
                           "auth_mfa_passkey_prompt_desc",
@@ -825,7 +812,7 @@ export function DevBuildClearanceGate() {
                           />
                         )}
                       </div>
-                    </div>
+                    </UniversalGroup>
                   </form>
 
                   <CompanionPasskeyHandshakeRequester
@@ -844,29 +831,15 @@ export function DevBuildClearanceGate() {
                   />
                 </div>
               ) : (
-                <form
-                  onSubmit={handleMfaAuth}
-                  className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
-                  noValidate
-                >
-                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                        {t("icon_qr_code_scanner", "qr_code_scanner")}
-                      </span>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                        {t(
-                          "auth_mfa_code_label",
-                          "6-Digit Authenticator Code",
-                        )}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider bg-transparent border border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)]">
-                      {t("auth_passkey_badge_totp", "AUTHENTICATOR APP")}
-                    </span>
-                  </div>
-
-                  <div className="p-4 flex flex-col gap-3.5">
+                <form onSubmit={handleMfaAuth} noValidate>
+                  <UniversalGroup
+                    icon={t("icon_qr_code_scanner", "qr_code_scanner")}
+                    title={t(
+                      "auth_mfa_code_label",
+                      "6-Digit Authenticator Code",
+                    )}
+                    subtitle={t("auth_passkey_badge_totp", "AUTHENTICATOR APP")}
+                  >
                     <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                       {t(
                         "auth_mfa_totp_prompt_desc",
@@ -919,75 +892,61 @@ export function DevBuildClearanceGate() {
                         className="w-full"
                       />
                     </div>
-                  </div>
+                  </UniversalGroup>
                 </form>
               )}
             </>
           ) : (
             <>
-              <form
-                onSubmit={handleAuth}
-                className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col"
-                noValidate
-              >
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                      {isResetPassword
-                        ? t("icon_vpn_key", "vpn_key")
-                        : isLogin
-                          ? t("icon_lock", "lock")
-                          : t("icon_person_add", "person_add")}
-                    </span>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                      {isResetPassword
-                        ? t("auth_panel_reset_title", "Reset Password")
-                        : isLogin
-                          ? t(
-                              "auth_card_credentials_title",
-                              "Account Credentials",
-                            )
-                          : t("auth_panel_signup_title", "Create Account")}
-                    </span>
-                  </div>
-
-                  {!isResetPassword ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsResetPassword(true);
-                        setAuthStatus("");
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[9px] font-mono font-black uppercase tracking-wider bg-transparent border border-[color-mix(in_srgb,var(--text)_18%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] transition-all flex items-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined !text-[12px]">
-                        {t("icon_vpn_key", "vpn_key")}
-                      </span>
-                      <span>
-                        {t("toggle_to_reset", "Forgot Password? Reset it")}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsResetPassword(false);
-                        setIsLogin(true);
-                        setAuthStatus("");
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[9px] font-mono font-black uppercase tracking-wider bg-transparent border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)] hover:border-[var(--accent)] transition-all flex items-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined !text-[12px]">
-                        {t("icon_arrow_back", "arrow_back")}
-                      </span>
-                      <span>
-                        {t("toggle_to_login_from_reset", "Back to Login")}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="p-4 flex flex-col gap-4">
+              <form onSubmit={handleAuth} noValidate>
+                <UniversalGroup
+                  icon={
+                    isResetPassword
+                      ? t("icon_vpn_key", "vpn_key")
+                      : isLogin
+                        ? t("icon_lock", "lock")
+                        : t("icon_person_add", "person_add")
+                  }
+                  title={
+                    isResetPassword
+                      ? t("auth_panel_reset_title", "Reset Password")
+                      : isLogin
+                        ? t(
+                            "auth_card_credentials_title",
+                            "Account Credentials",
+                          )
+                        : t("auth_panel_signup_title", "Create Account")
+                  }
+                  headerAction={
+                    !isResetPassword ? (
+                      <ActionButton
+                        type="button"
+                        variant="glass"
+                        icon={t("icon_vpn_key", "vpn_key")}
+                        label={t("toggle_to_reset", "Forgot Password? Reset it")}
+                        onClick={() => {
+                          setIsResetPassword(true);
+                          setAuthStatus("");
+                        }}
+                        className="!px-3 !py-1.5 !text-[10px]"
+                      />
+                    ) : (
+                      <ActionButton
+                        type="button"
+                        variant="glass"
+                        icon={t("icon_arrow_back", "arrow_back")}
+                        label={t("toggle_to_login_from_reset", "Back to Login")}
+                        onClick={() => {
+                          setIsResetPassword(false);
+                          setIsLogin(true);
+                          setAuthStatus("");
+                        }}
+                        className="!px-3 !py-1.5 !text-[10px]"
+                      />
+                    )
+                  }
+                  innerClassName="flex flex-col gap-4"
+                >
                   {!isLogin && !isResetPassword && (
                     <div className="flex flex-col gap-1.5">
                       <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
@@ -1086,7 +1045,7 @@ export function DevBuildClearanceGate() {
                     }
                     className="w-full"
                   />
-                </div>
+                </UniversalGroup>
               </form>
 
               {/* Zero-Typing QR + 6-Digit Cross-Device Sign-In Card */}
@@ -1105,101 +1064,79 @@ export function DevBuildClearanceGate() {
 
               {/* FIDO2 Passkey Verification Card (Sign In Mode) */}
               {isLogin && !isResetPassword && isNativeLocalPasskeySupported() && (
-                <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col">
-                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                        {t("icon_passkey", "passkey")}
-                      </span>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                        {t("auth_passkey_badge_fido", "FIDO2 Passkey")}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--accent)]">
-                      {t("auth_passkey_badge_fido", "FIDO2 PASSKEY")}
-                    </span>
-                  </div>
-
-                  <div className="p-4 flex flex-col gap-3.5">
-                    <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                      {t(
-                        "auth_passkey_login_card_desc",
-                        "Verify your session using Windows Hello, Touch ID, 1Password, Bitwarden, or a hardware security key.",
-                      )}
-                    </p>
-                    <ActionButton
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={() => handlePasskeyMfaAuth()}
-                      variant="glass"
-                      icon={t("icon_passkey", "passkey")}
-                      label={t(
-                        "btn_verify_with_passkey",
-                        "Authenticate with Passkey",
-                      )}
-                      className="w-full"
-                    />
-                  </div>
-                </div>
+                <UniversalGroup
+                  icon={t("icon_passkey", "passkey")}
+                  title={t("auth_passkey_badge_fido", "FIDO2 Passkey")}
+                >
+                  <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                    {t(
+                      "auth_passkey_login_card_desc",
+                      "Verify your session using Windows Hello, Touch ID, 1Password, Bitwarden, or a hardware security key.",
+                    )}
+                  </p>
+                  <ActionButton
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => handlePasskeyMfaAuth()}
+                    variant="glass"
+                    icon={t("icon_passkey", "passkey")}
+                    label={t(
+                      "btn_verify_with_passkey",
+                      "Authenticate with Passkey",
+                    )}
+                    className="w-full"
+                  />
+                </UniversalGroup>
               )}
 
               {/* Network & Privacy Guidelines Card (Create Account Mode) */}
               {!isLogin && !isResetPassword && (
-                <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col">
-                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
+                <UniversalGroup
+                  icon={t("icon_shield", "shield")}
+                  title={t(
+                    "network_access_guidelines_header",
+                    "Network & Privacy Guidelines",
+                  )}
+                  innerClassName="!p-0 divide-y divide-[color-mix(in_srgb,var(--text)_6%,transparent)]"
+                >
+                  <div className="px-4 py-3.5 flex items-start gap-3.5">
+                    <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--success)] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined !text-[18px]">
                         {t("icon_shield", "shield")}
                       </span>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-xs font-black tracking-wide text-[var(--text)]">
+                        {t("auth_privacy_title", "Zero-Knowledge Privacy")}
+                      </span>
+                      <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
                         {t(
-                          "network_access_guidelines_header",
-                          "Network & Privacy Guidelines",
+                          "auth_privacy_desc",
+                          "Your personal folders and machine paths are scrubbed locally before any diagnostic log leaves your device.",
                         )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-3.5 flex items-start gap-3.5">
+                    <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined !text-[18px]">
+                        {t("icon_visibility_off", "visibility_off")}
                       </span>
                     </div>
-                  </div>
-
-                  <div className="divide-y divide-[color-mix(in_srgb,var(--text)_6%,transparent)]">
-                    <div className="px-4 py-3.5 flex items-start gap-3.5">
-                      <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--success)] flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined !text-[18px]">
-                          {t("icon_shield", "shield")}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-xs font-black tracking-wide text-[var(--text)]">
-                          {t("auth_privacy_title", "Zero-Knowledge Privacy")}
-                        </span>
-                        <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
-                          {t(
-                            "auth_privacy_desc",
-                            "Your personal folders and machine paths are scrubbed locally before any diagnostic log leaves your device.",
-                          )}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="px-4 py-3.5 flex items-start gap-3.5">
-                      <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined !text-[18px]">
-                          {t("icon_visibility_off", "visibility_off")}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-xs font-black tracking-wide text-[var(--text)]">
-                          {t("auth_anon_title", "Pseudonymous Identity")}
-                        </span>
-                        <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
-                          {t(
-                            "auth_anon_desc",
-                            "Only your chosen handle is visible on community blueprints, comments, and reports.",
-                          )}
-                        </p>
-                      </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-xs font-black tracking-wide text-[var(--text)]">
+                        {t("auth_anon_title", "Pseudonymous Identity")}
+                      </span>
+                      <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                        {t(
+                          "auth_anon_desc",
+                          "Only your chosen handle is visible on community blueprints, comments, and reports.",
+                        )}
+                      </p>
                     </div>
                   </div>
-                </div>
+                </UniversalGroup>
               )}
             </>
           )}

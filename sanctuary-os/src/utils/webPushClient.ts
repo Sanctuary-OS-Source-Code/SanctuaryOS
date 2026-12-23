@@ -2,10 +2,12 @@ import { supabaseAuth } from "../supabase";
 import { useStore } from "../store";
 import { isDesktop } from "./envUtils";
 import { derivePushWakeupChannelTokens } from "./staging-crypto/cryptoPrimitives";
+import { resolveStagingVaultSecret } from "./stagingCrypto";
 import {
   ALL_NOTIFICATION_CATEGORIES,
   SPOKE_NOTIFICATION_CATEGORIES,
   getNotificationMode,
+  getNotificationDeviceRouting,
   getAllowedCrossWorkspaceSpokes,
 } from "./notificationHelper";
 
@@ -48,6 +50,7 @@ function buildNotificationPrefsSnapshot(spokeIds: string[]): Record<string, any>
       typeof localStorage !== "undefined"
         ? localStorage.getItem("sanctuary_os_notifications_enabled") !== "false"
         : true,
+    device_routing: getNotificationDeviceRouting(),
   };
   for (const cat of ALL_NOTIFICATION_CATEGORIES) {
     prefs[cat] = getNotificationMode(cat);
@@ -116,7 +119,6 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
       const { data: sessionData } = await supabaseAuth.auth.getSession();
       const user = sessionData?.session?.user || state.session?.user;
       const userId = user?.id || null;
-      const email = (user?.email || "").trim().toLowerCase();
 
       let userHash: string | null = null;
       let handshakeToken: string | null = null;
@@ -125,8 +127,9 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
 
       if (userId) {
         userHash = await sha256Hex(`sanctuary_push_user_v1:${userId}`);
+        const vaultSecret = await resolveStagingVaultSecret(userId);
         handshakeToken = await sha256Hex(
-          `sanctuary_citizen_passkey_handshake_v1:${userId}:${email}`
+          `sanctuary_citizen_passkey_handshake_v3:${userId}:${vaultSecret}`
         );
         const wakeupTokens = await derivePushWakeupChannelTokens(userId);
         stagingToken = wakeupTokens.stagingPushToken;

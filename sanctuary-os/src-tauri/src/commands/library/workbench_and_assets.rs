@@ -85,17 +85,25 @@ pub(super) fn collect_workbench_file_paths_sync(
         (vault_root.join("Templates"), "templates"),
         (vault_root.join("Data").join("Templates"), "templates"),
     ];
-    for (extra, src) in [(mods_path, "mods"), (docs_path, "docs")] {
-        if let Some(raw) = extra {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() {
-                let p_buf = PathBuf::from(trimmed);
-                if !scan_roots.iter().any(|(existing, _)| existing == &p_buf) {
-                    scan_roots.push((p_buf, src));
-                }
+    if let Some(raw) = mods_path {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p_buf = PathBuf::from(trimmed);
+            if !scan_roots.iter().any(|(existing, _)| existing == &p_buf) {
+                scan_roots.push((p_buf, "mods"));
             }
         }
     }
+    let _ = docs_path;
+    let schema_version_leaf_lower = active_schema
+        .as_ref()
+        .and_then(|s| s.version_extraction.as_ref())
+        .map(|v| v.relative_path.as_str())
+        .filter(|p| !p.trim().is_empty())
+        .and_then(|vf| Path::new(vf).file_name())
+        .and_then(|n| n.to_str())
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_default();
 
     let mut seen = HashSet::new();
     let mut results: Vec<(PathBuf, String)> = Vec::new();
@@ -138,6 +146,8 @@ pub(super) fn collect_workbench_file_paths_sync(
                             || is_edge_sidecar_filename(&name_lower)
                             || (!manifest_name_lower.is_empty()
                                 && name_lower == manifest_name_lower)
+                            || (!schema_version_leaf_lower.is_empty()
+                                && name_lower == schema_version_leaf_lower)
                         {
                             continue;
                         }
@@ -154,6 +164,20 @@ pub(super) fn collect_workbench_file_paths_sync(
                             .unwrap_or(false);
 
                         if is_sanctuary_template || ext_matches {
+                            if !is_sanctuary_template {
+                                let file_len = fs::metadata(&entry_path).map(|m| m.len()).unwrap_or(0);
+                                if file_len == 0 {
+                                    continue;
+                                }
+                                if file_len <= 64 {
+                                    if let Ok(raw) = fs::read_to_string(&entry_path) {
+                                        let trimmed = raw.trim();
+                                        if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
                             let canonical_key = crate::utils::resolve_canonical_target(&entry_path)
                                 .unwrap_or_else(|_| entry_path.clone())
                                 .to_string_lossy()

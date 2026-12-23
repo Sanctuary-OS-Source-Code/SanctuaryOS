@@ -11,6 +11,7 @@ import {
 } from './stagingCrypto';
 
 export type NotificationDeliveryMode = 'OS' | 'APP' | 'NONE';
+export type NotificationDeviceRouting = 'desktop_first' | 'all_devices' | 'this_device_only';
 
 export type NotificationCategory =
   | 'keepers_news'
@@ -61,6 +62,7 @@ const LEGACY_DISMISSED_ALERT_KEY = 'sanctuary_dismissed_alert_id';
 const CROSS_WORKSPACE_STORAGE_KEY = 'sanctuary_notify_cross_workspace';
 const CROSS_WORKSPACE_SPOKES_KEY = 'sanctuary_notify_cross_workspace_spokes';
 const SCOPE_PREF_STORAGE_KEY = 'sanctuary_notify_scope_pref';
+const DEVICE_ROUTING_STORAGE_KEY = 'sanctuary_notify_device_routing_v1';
 const PREFS_UPDATED_AT_KEY = 'sanctuary_notify_prefs_updated_at_v1';
 const LAST_SYNC_AT_KEY = 'sanctuary_notify_last_sync_at_v1';
 const MAX_DELIVERED_IDS = 600;
@@ -85,6 +87,25 @@ export function getNotificationLastSyncedAt(): string | null {
   } catch {
     return null;
   }
+}
+
+export function getNotificationDeviceRouting(): NotificationDeviceRouting {
+  if (typeof window === 'undefined') return 'desktop_first';
+  try {
+    const raw = localStorage.getItem(DEVICE_ROUTING_STORAGE_KEY);
+    if (raw === 'desktop_first' || raw === 'all_devices' || raw === 'this_device_only') {
+      return raw;
+    }
+  } catch {}
+  return 'desktop_first';
+}
+
+export function setNotificationDeviceRouting(routing: NotificationDeviceRouting): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(DEVICE_ROUTING_STORAGE_KEY, routing);
+  } catch {}
+  touchNotificationPrefsUpdatedAt();
 }
 
 function readTimestampMap(mapKey: string, legacySetKey?: string): Record<string, number> {

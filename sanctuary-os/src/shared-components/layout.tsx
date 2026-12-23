@@ -92,6 +92,7 @@ export const AccordionDrawer = ({
   );
 };
 export const SidePanelContext = React.createContext(false);
+export const SidePanelTitleContext = React.createContext<string>("");
 
 interface ExtractedPanelHeaderAction {
   key: string;
@@ -628,10 +629,16 @@ export function SidePanel({
       ? Math.max(calculatedPanelZ, parsedPanelZ, finalBackdropZ + 1)
       : parsedPanelZ;
 
+  const normalizedPanelTitle =
+    typeof title === "string"
+      ? title.trim().toLowerCase().replace(/\s+/g, " ")
+      : "";
+
   const panelContent = (
     <PanelDepthContext.Provider value={depth + 1}>
       <PanelParentZContext.Provider value={finalPanelZ}>
         <SidePanelContext.Provider value={true}>
+        <SidePanelTitleContext.Provider value={normalizedPanelTitle}>
         <div
           className={`sa-side-panel-wrapper ${!isPanelClosed ? "sa-panel-open" : ""}`}
           data-depth={depth}
@@ -736,7 +743,7 @@ export function SidePanel({
 
             {!hideHeader && (
               <div
-                className={`px-3.5 pt-3 pb-2.5 max-md:pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] max-md:border-b max-md:border-[color-mix(in_srgb,var(--text)_10%,transparent)] max-md:bg-[color-mix(in_srgb,var(--glass-drawer-bg,rgba(15,23,42,0.45))_65%,transparent)] sm:px-6 sm:pt-4 sm:pb-3 md:px-7 md:pt-5 md:pb-3.5 shrink-0 relative z-30 ${coverImage ? "pt-36 sm:pt-48" : ""} flex flex-row items-center justify-between gap-2.5 sm:gap-3 md:gap-5 w-full`}
+                className={`px-3 pt-2.5 pb-2.5 max-md:pt-[calc(env(safe-area-inset-top,0px)+0.65rem)] max-md:border-b max-md:border-[color-mix(in_srgb,var(--text)_10%,transparent)] max-md:bg-[color-mix(in_srgb,var(--glass-drawer-bg,rgba(15,23,42,0.45))_65%,transparent)] sm:px-5 sm:pt-4 sm:pb-3 md:px-6 md:pt-5 md:pb-3.5 shrink-0 relative z-30 ${coverImage ? "pt-36 sm:pt-48" : ""} flex flex-row items-center justify-between gap-2 sm:gap-3 md:gap-4 w-full`}
               >
                 {coverImage && (
                   <div className="absolute inset-0 overflow-hidden pointer-events-none z-[-1] rounded-tl-[inherit] rounded-tr-[inherit]">
@@ -748,24 +755,24 @@ export function SidePanel({
                   </div>
                 )}
 
-                <div className="glass-surface rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center gap-3 md:gap-3.5 relative z-10 flex-1 min-w-0">
+                <div className="glass-surface rounded-xl sm:rounded-2xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-center gap-2.5 sm:gap-3 relative z-10 flex-1 min-w-0">
                   {icon && (
                     <div
-                      className="w-9 h-9 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-xl border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 relative group/iconbox"
+                      className="w-8 h-8 sm:w-9 sm:h-9 md:w-10 md:h-10 rounded-lg sm:rounded-xl border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 relative group/iconbox"
                     >
                       <span
-                        className={`material-symbols-outlined !text-[18px] sm:!text-[20px] md:!text-[22px] opacity-90 group-hover/iconbox:opacity-100 group-hover/iconbox:scale-110 transition-all duration-300 ${(iconColorClass || "theme-text-accent").split(" ").filter((c: string) => !c.startsWith("border-") && !c.startsWith("bg-")).join(" ")}`}
+                        className={`material-symbols-outlined !text-[17px] sm:!text-[19px] md:!text-[21px] opacity-90 group-hover/iconbox:opacity-100 group-hover/iconbox:scale-110 transition-all duration-300 ${(iconColorClass || "theme-text-accent").split(" ").filter((c: string) => !c.startsWith("border-") && !c.startsWith("bg-")).join(" ")}`}
                       >
                         {icon}
                       </span>
                     </div>
                   )}
                   <div className="flex flex-col min-w-0 flex-1 justify-center">
-                    <h2 className="leading-snug md:leading-tight text-[15px] sm:text-lg md:text-xl font-black text-[var(--text)] capitalize tracking-tight line-clamp-2 md:truncate break-words w-full m-0">
+                    <h2 className="leading-snug text-sm sm:text-base md:text-lg font-black text-[var(--text)] capitalize tracking-tight line-clamp-1 sm:truncate break-words w-full m-0">
                       {title}
                     </h2>
                     {subtitle && (
-                      <span className="text-[9.5px] md:text-[10px] font-bold text-[var(--subtext)] opacity-80 mt-0.5 capitalize tracking-normal sm:tracking-wider md:tracking-[0.18em] leading-snug line-clamp-2 break-words">
+                      <span className="text-[9.5px] md:text-[10px] font-bold text-[var(--subtext)] opacity-80 mt-0.5 capitalize tracking-normal sm:tracking-wider leading-snug line-clamp-1 break-words">
                         {subtitle}
                       </span>
                     )}
@@ -785,16 +792,16 @@ export function SidePanel({
 
             {noScroll ? (
               <div
-                className={`flex-1 min-h-0 flex flex-col relative z-10 overflow-hidden ${noPadding ? "" : "p-4 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] sm:p-6 md:p-7"} ${isResizing ? "pointer-events-none select-none" : ""}`}
+                className={`flex-1 min-h-0 flex flex-col relative z-10 overflow-hidden [container-type:inline-size] ${noPadding ? "" : "p-3 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] sm:p-5 md:p-6"} ${isResizing ? "pointer-events-none select-none" : ""}`}
               >
                 {children}
               </div>
             ) : (
               <div
-                className={`sa-side-panel-scroll flex-1 min-h-0 relative z-10 overflow-x-hidden overflow-y-auto custom-scrollbar ${isResizing ? "pointer-events-none select-none overflow-hidden" : ""}`}
+                className={`sa-side-panel-scroll flex-1 min-h-0 relative z-10 overflow-x-hidden overflow-y-auto custom-scrollbar [container-type:inline-size] ${isResizing ? "pointer-events-none select-none overflow-hidden" : ""}`}
               >
                 <div
-                  className={`min-h-full flex flex-col ${noPadding ? "" : "px-4 pt-3 pb-7 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.75rem)] sm:px-6 sm:pt-4 sm:pb-8 md:px-7 md:pt-5 md:pb-9"}`}
+                  className={`min-h-full flex flex-col ${noPadding ? "" : "px-3 pt-2.5 pb-6 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] sm:px-5 sm:pt-4 sm:pb-7 md:px-6 md:pt-4 md:pb-8"}`}
                 >
                   {children}
                 </div>
@@ -803,7 +810,7 @@ export function SidePanel({
 
             {(footer || actions) && (
               <div
-                className={`px-4 sm:px-6 pb-4 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] pt-3.5 sm:pt-5 md:px-7 md:pb-7 flex flex-wrap justify-center items-center gap-2.5 sm:gap-4 shrink-0 relative z-30 border-t border-[color-mix(in_srgb,var(--text)_8%,rgba(255,255,255,0.14))] ${footerClass || ""}`}
+                className={`px-3 sm:px-5 pb-3.5 max-md:pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-3 sm:pt-4 md:px-6 md:pb-6 flex flex-wrap justify-center items-center gap-2.5 sm:gap-3.5 shrink-0 relative z-30 border-t border-[color-mix(in_srgb,var(--text)_8%,rgba(255,255,255,0.14))] ${footerClass || ""}`}
               >
                 {footer}
                 {actions}
@@ -811,6 +818,7 @@ export function SidePanel({
             )}
           </div>
         </div>
+        </SidePanelTitleContext.Provider>
         </SidePanelContext.Provider>
       </PanelParentZContext.Provider>
     </PanelDepthContext.Provider>
@@ -883,11 +891,10 @@ export function ViewHeader({
               {title}
             </h1>
             {breadcrumb && (
-              <div className="flex items-center min-w-0 max-w-full">
-                <span className="inline-flex items-center justify-center px-2.5 py-0.5 min-h-[22px] max-w-full rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] md:text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                  <span className="truncate leading-snug">{breadcrumb}</span>
-                </span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs md:text-sm font-bold text-[var(--subtext)] opacity-80">
+                <span className="opacity-50">/</span>
+                <span className="truncate leading-snug">{breadcrumb}</span>
+              </span>
             )}
           </div>
           {subtitle && (
@@ -1378,30 +1385,36 @@ export function DashboardStatTile({
   else if (strVal.length > 3) sizeClass = "text-base sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl";
 
   const paddingClass = isMetric
-    ? "py-2.5 px-3 sm:py-3 sm:px-3.5"
-    : variant === "tab" || variant === "filter" || isModal
-      ? "py-2.5 px-3 sm:py-3 sm:px-3.5 md:py-3.5 md:px-4"
-      : "py-2.5 px-3 sm:py-3 sm:px-4 md:py-4 md:px-5 lg:p-5";
+    ? "py-2 px-3 sm:py-2.5 sm:px-3.5"
+    : variant === "filter" || isModal
+      ? "py-2 px-2.5 sm:py-2.5 sm:px-3"
+      : variant === "tab"
+        ? "py-2.5 px-3 sm:py-3 sm:px-3.5 md:py-3.5 md:px-4"
+        : "py-2.5 px-3 sm:py-3 sm:px-4 md:py-4 md:px-5 lg:p-5";
   const iconSizeClass = isMetric
     ? "w-8 h-8 sm:w-9 sm:h-9"
-    : isFilter || isTextSpecial || (isSpecial && !hasValue)
-      ? "w-7 h-7 sm:w-8 sm:h-8 md:w-10 md:h-10"
-      : "w-8 h-8 sm:w-9 sm:h-9 md:w-12 md:h-12";
+    : isFilter
+      ? "w-7 h-7 sm:w-8 sm:h-8"
+      : isTextSpecial || (isSpecial && !hasValue)
+        ? "w-7 h-7 sm:w-8 sm:h-8 md:w-10 md:h-10"
+        : "w-8 h-8 sm:w-9 sm:h-9 md:w-12 md:h-12";
   const iconTextClass = isMetric
     ? "!text-[17px] sm:!text-[19px]"
-    : isFilter || isTextSpecial || (isSpecial && !hasValue)
-      ? "!text-[16px] sm:!text-[18px] md:!text-[20px]"
-      : "!text-[18px] sm:!text-[20px] md:!text-[26px]";
+    : isFilter
+      ? "!text-[15px] sm:!text-[17px]"
+      : isTextSpecial || (isSpecial && !hasValue)
+        ? "!text-[16px] sm:!text-[18px] md:!text-[20px]"
+        : "!text-[18px] sm:!text-[20px] md:!text-[26px]";
 
   const sizeConstraintClass =
     variant === "tab"
       ? "w-[calc(50vw-1.5rem)] md:w-[260px] min-h-[64px] md:min-h-[88px] shrink-0"
       : isMetric
-        ? "w-full min-w-0 min-h-[68px] sm:min-h-[74px]"
+        ? "w-full min-w-0 min-h-[64px] sm:min-h-[70px]"
         : variant === "filter"
-          ? "w-full min-w-0 min-h-[58px] sm:min-h-[64px] md:min-h-[80px]"
+          ? "w-full min-w-0 min-h-[50px] sm:min-h-[56px]"
           : isModal
-            ? "flex-1 min-w-0 min-h-[56px] sm:min-h-[60px] md:min-h-[76px]"
+            ? "flex-1 min-w-0 min-h-[52px] sm:min-h-[58px]"
             : "flex-1 min-w-0 min-h-[64px] md:min-h-[88px]";
 
   const mergedStyle = {
@@ -1566,22 +1579,8 @@ export interface SidePanelFilterBarProps {
 export function SidePanelFilterBar({
   children,
   className = "sm:grid-cols-3 gap-3",
-  overlineLabel,
 }: SidePanelFilterBarProps) {
-  const { t, td } = useLexicon();
-  const [isOpen, setIsOpen] = useState(false);
-  const instanceId = React.useId();
-  const triggerRef = useRef<HTMLDivElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const desktopScrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const [coords, setCoords] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    isDropUp: boolean;
-  }>({ top: 0, left: 0, width: 280, isDropUp: false });
+  const { td } = useLexicon();
 
   const flatChildren = React.useMemo(() => {
     const unwrap = (nodes: React.ReactNode): React.ReactNode[] =>
@@ -1610,68 +1609,6 @@ export function SidePanelFilterBar({
     [children, td],
   );
 
-  useEffect(() => {
-    if (!isOpen) return;
-    window.dispatchEvent(
-      new CustomEvent("sa-close-popovers", {
-        detail: { id: instanceId, triggerEl: triggerRef.current },
-      }),
-    );
-    const onOtherOpen = (e: any) => {
-      const detailId =
-        typeof e.detail === "object" && e.detail !== null ? e.detail.id : e.detail;
-      if (detailId === instanceId) return;
-      setIsOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
-    };
-    window.addEventListener("sa-close-popovers", onOtherOpen);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("sa-close-popovers", onOtherOpen);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [isOpen, instanceId]);
-
-  React.useLayoutEffect(() => {
-    if (!isOpen) return;
-    const updatePosition = () => {
-      if (window.innerWidth >= 768) {
-        setIsOpen(false);
-        return;
-      }
-      const triggerEl = triggerRef.current;
-      if (!triggerEl) return;
-      const rect = triggerEl.getBoundingClientRect();
-      const popWidth = Math.min(
-        Math.max(rect.width, 220),
-        window.innerWidth - 24,
-      );
-      const leftPos = Math.max(
-        12,
-        Math.min(rect.left, window.innerWidth - popWidth - 12),
-      );
-      const estHeight = Math.min(items.length * 48 + 16, window.innerHeight * 0.65);
-      const shouldDropUp =
-        rect.bottom + estHeight + 12 > window.innerHeight &&
-        rect.top > window.innerHeight - rect.bottom;
-      setCoords({
-        top: shouldDropUp ? rect.top : rect.bottom + 8,
-        left: leftPos,
-        width: popWidth,
-        isDropUp: shouldDropUp,
-      });
-    };
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [isOpen, items.length]);
-
   if (items.length === 0) return null;
 
   const cleanGridClass = className
@@ -1679,7 +1616,7 @@ export function SidePanelFilterBar({
     .filter((tok) => tok && tok !== "grid")
     .join(" ");
 
-  const mobileSpacingClass = className
+  const spacingClass = className
     .split(/\s+/)
     .filter((tok) =>
       /^(?:-?(?:m|mx|my|mt|mb|ml|mr)|p|px|py|pt|pb|pl|pr)-/.test(tok),
@@ -1690,401 +1627,36 @@ export function SidePanelFilterBar({
     return <div className={`grid w-full ${cleanGridClass}`}>{children}</div>;
   }
 
-  const activeIdx = items.findIndex((it) => it.isActive);
-  const activeItem = activeIdx >= 0 ? items[activeIdx] : items[0];
+  const hasLongLabel = items.some(
+    (it) => typeof it.label === "string" && it.label.trim().length > 20
+  );
 
-  const checkDesktopScroll = React.useCallback(() => {
-    const el = desktopScrollRef.current;
-    if (!el) return;
-    const { scrollLeft, scrollWidth, clientWidth } = el;
-    setCanScrollLeft(scrollLeft > 2);
-    setCanScrollRight(Math.ceil(scrollLeft + clientWidth) < scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    const el = desktopScrollRef.current;
-    if (!el) return;
-    checkDesktopScroll();
-    const timer = setTimeout(checkDesktopScroll, 80);
-    const ro =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => checkDesktopScroll())
-        : null;
-    ro?.observe(el);
-    const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth + 2) return;
-      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (delta === 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollLeft += delta;
-      checkDesktopScroll();
-    };
-    el.addEventListener("scroll", checkDesktopScroll, { passive: true });
-    el.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("resize", checkDesktopScroll);
-    return () => {
-      clearTimeout(timer);
-      ro?.disconnect();
-      el.removeEventListener("scroll", checkDesktopScroll);
-      el.removeEventListener("wheel", onWheel);
-      window.removeEventListener("resize", checkDesktopScroll);
-    };
-  }, [flatChildren.length, checkDesktopScroll]);
-
-  useEffect(() => {
-    const el = desktopScrollRef.current;
-    if (!el || activeIdx < 0) return;
-    if (el.scrollWidth <= el.clientWidth + 2) return;
-    const targetChild = el.children[activeIdx] as HTMLElement | undefined;
-    if (!targetChild) return;
-    const targetLeft =
-      targetChild.offsetLeft - el.clientWidth / 2 + targetChild.offsetWidth / 2;
-    el.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
-    const timer = setTimeout(checkDesktopScroll, 280);
-    return () => clearTimeout(timer);
-  }, [activeIdx, checkDesktopScroll]);
-
-  const labelCounts = new Map<string, number>();
-  for (const it of items) {
-    if (typeof it.label === "string" && it.label.trim()) {
-      const k = it.label.trim();
-      labelCounts.set(k, (labelCounts.get(k) || 0) + 1);
-    }
-  }
-  const allSameStringLabel =
-    labelCounts.size === 1 &&
-    items.every((it) => typeof it.label === "string" && it.hasValue);
-
-  const effectiveOverline =
-    overlineLabel ||
-    (allSameStringLabel && typeof items[0].label === "string"
-      ? normalizeAllCapsForThemeCase(items[0].label)
-      : t("filters", "Filters"));
-
-  const getMobileItemDisplay = (it: ExtractedFilterTileItem) => {
-    if (allSameStringLabel) {
-      return {
-        primaryLabel:
-          typeof it.displayValue === "string"
-            ? normalizeAllCapsForThemeCase(it.displayValue)
-            : it.displayValue,
-        showBadge: false,
-      };
-    }
-    if (
-      typeof it.label === "string" &&
-      (labelCounts.get(it.label.trim()) || 0) > 1 &&
-      it.hasValue
-    ) {
-      const baseLbl = normalizeAllCapsForThemeCase(it.label);
-      const valLbl =
-        typeof it.displayValue === "string"
-          ? normalizeAllCapsForThemeCase(it.displayValue)
-          : it.displayValue;
-      return {
-        primaryLabel: (
-          <span>
-            {baseLbl} &bull; {valLbl}
-          </span>
-        ),
-        showBadge: false,
-      };
-    }
-    if (
-      it.hasValue &&
-      typeof it.displayValue === "string" &&
-      it.displayValue.trim().length > 4 &&
-      !/^[+-]?\$?\d/.test(it.displayValue.trim())
-    ) {
-      const valLbl = normalizeAllCapsForThemeCase(it.displayValue.trim());
-      const subLbl =
-        typeof it.label === "string"
-          ? normalizeAllCapsForThemeCase(it.label)
-          : it.label;
-      return {
-        primaryLabel: (
-          <span className="flex flex-col gap-0.5 min-w-0">
-            <span className="font-black text-[var(--text)] leading-snug break-words">
-              {valLbl}
-            </span>
-            <span className="text-[10px] font-semibold text-[var(--subtext)] opacity-80 leading-snug break-words">
-              {subLbl}
-            </span>
-          </span>
-        ),
-        showBadge: false,
-      };
-    }
-    return {
-      primaryLabel:
-        typeof it.label === "string"
-          ? normalizeAllCapsForThemeCase(it.label)
-          : it.label,
-      showBadge: it.hasValue,
-    };
-  };
-
-  const activeMobileDisplay = getMobileItemDisplay(activeItem);
-
-  const resolveToneColor = (colorCls: string, active: boolean) => {
-    if (colorCls.includes("--danger") || colorCls.includes("red")) {
-      return "text-[var(--danger)]";
-    }
-    if (
-      colorCls.includes("--warning") ||
-      colorCls.includes("amber") ||
-      colorCls.includes("yellow") ||
-      colorCls.includes("orange")
-    ) {
-      return "text-[var(--warning)]";
-    }
-    if (
-      colorCls.includes("--success") ||
-      colorCls.includes("emerald") ||
-      colorCls.includes("green")
-    ) {
-      return "text-[var(--success)]";
-    }
-    return active ? "text-[var(--accent)]" : "text-[var(--subtext)]";
-  };
-
-  const renderTileIcon = (iconNode: React.ReactNode, sizeCls: string) => {
-    if (!iconNode) return null;
-    if (typeof iconNode === "string") {
-      return (
-        <span className={`material-symbols-outlined ${sizeCls} shrink-0`}>
-          {iconNode}
-        </span>
-      );
-    }
-    return iconNode;
-  };
-
-  const portalRoot =
-    typeof document !== "undefined"
-      ? document.getElementById("sa-portals") || document.body
-      : null;
-
-  const activeToneClass = resolveToneColor(activeItem.colorClass, true);
+  const resolvedGridClass =
+    flatChildren.length === 2
+      ? hasLongLabel
+        ? "grid-cols-1 sm:grid-cols-2"
+        : "grid-cols-2"
+      : flatChildren.length === 3
+        ? hasLongLabel
+          ? "grid-cols-1 sm:grid-cols-3"
+          : "grid-cols-2 sm:grid-cols-3"
+        : hasLongLabel
+          ? "grid-cols-1 sm:grid-cols-2"
+          : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4";
 
   return (
-    <>
-      <div
-        ref={triggerRef}
-        className={`flex md:hidden w-full shrink-0 relative z-20 ${mobileSpacingClass}`}
-      >
-        <button
-          type="button"
-          data-sa-filter-dropdown="true"
-          onClick={() => setIsOpen((prev) => !prev)}
-          style={
-            {
-              "--glass-outer-shadow": "0 0 #0000",
-              "--glass-nested-shadow": "0 0 #0000",
-            } as React.CSSProperties
-          }
-          className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl glass-panel border transition-all duration-200 flex items-center justify-between gap-3 text-left cursor-pointer ${
-            isOpen
-              ? "sa-glass-pill-active !border-[color-mix(in_srgb,var(--accent)_55%,rgba(255,255,255,0.28))]"
-              : "border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)]"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            {activeItem.icon && (
-              <div
-                className={`w-9 h-9 rounded-xl border border-[color-mix(in_srgb,var(--accent)_65%,rgba(255,255,255,0.45))] bg-[color-mix(in_srgb,var(--accent)_18%,var(--glass-card-icon-bg,rgba(255,255,255,0.1)))] shadow-[0_0_14px_color-mix(in_srgb,var(--accent)_22%,transparent),var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${activeToneClass}`}
-              >
-                {renderTileIcon(activeItem.icon, "!text-[18px]")}
-              </div>
-            )}
-            <div className="flex flex-col min-w-0 flex-1 justify-center">
-              <span className="text-[8.5px] font-black uppercase tracking-wider text-[var(--subtext)] opacity-75 leading-none mb-1">
-                {effectiveOverline} &bull;{" "}
-                {(activeIdx >= 0 ? activeIdx : 0) + 1}/{items.length}
-              </span>
-              <span className="text-[13px] font-black tracking-tight text-[var(--text)] leading-snug line-clamp-2 break-words">
-                {activeMobileDisplay.primaryLabel}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {activeMobileDisplay.showBadge && (
-              <span
-                className={`px-2.5 py-1 rounded-lg bg-transparent border border-[color-mix(in_srgb,var(--text)_16%,transparent)] text-[10.5px] font-black tabular-nums tracking-tight leading-none ${
-                  activeItem.colorClass &&
-                  activeToneClass !== "text-[var(--accent)]"
-                    ? activeToneClass
-                    : "text-[var(--text)]"
-                }`}
-              >
-                {typeof activeItem.displayValue === "string"
-                  ? normalizeAllCapsForThemeCase(activeItem.displayValue)
-                  : activeItem.displayValue}
-              </span>
-            )}
-            <span
-              className={`material-symbols-outlined !text-[18px] transition-transform duration-200 shrink-0 ${
-                isOpen
-                  ? "rotate-180 text-[var(--accent)]"
-                  : "text-[var(--subtext)] opacity-80"
-              }`}
-            >
-              {t("icon_expand_more", "expand_more")}
-            </span>
-          </div>
-        </button>
-
-        {isOpen &&
-          portalRoot &&
-          createPortal(
-            <>
-              <div
-                className="!fixed inset-0 pointer-events-auto"
-                style={{ zIndex: 200000 }}
-                onClick={() => setIsOpen(false)}
-              />
-              <div
-                ref={popoverRef}
-                onClick={(e) => e.stopPropagation()}
-                className="!fixed glass-panel portal-glass-fix sa-dropdown-popover pointer-events-auto animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[65vh] !rounded-2xl overflow-hidden text-[var(--text)] shadow-2xl"
-                style={
-                  {
-                    zIndex: 200001,
-                    top: coords.isDropUp ? "auto" : coords.top,
-                    bottom: coords.isDropUp
-                      ? window.innerHeight - coords.top + 8
-                      : "auto",
-                    left: coords.left,
-                    width: coords.width,
-                    margin: 0,
-                    transition: "none",
-                    "--glass-x": `${Math.round(coords.left)}px`,
-                    "--glass-y": `${Math.round(coords.top)}px`,
-                  } as React.CSSProperties
-                }
-              >
-                <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar flex flex-col p-1.5 gap-1 w-full max-h-[65vh]">
-                  {items.map((item, idx) => {
-                    const itemTone = resolveToneColor(
-                      item.colorClass,
-                      item.isActive,
-                    );
-                    const itemMobileDisplay = getMobileItemDisplay(item);
-                    return (
-                      <button
-                        key={`${item.key}-${idx}`}
-                        type="button"
-                        disabled={item.disabled}
-                        onClick={(e) => {
-                          if (item.disabled) return;
-                          setIsOpen(false);
-                          item.onClick?.(e);
-                        }}
-                        className={`sa-dropdown-item flex items-center justify-between gap-3 w-full px-3 py-2.5 rounded-xl text-left group/fitem relative overflow-hidden transition-all ${
-                          item.disabled
-                            ? "opacity-40 cursor-not-allowed"
-                            : "cursor-pointer"
-                        } ${
-                          item.isActive
-                            ? "is-selected sa-glass-active font-bold text-[var(--text)]"
-                            : "font-semibold text-[var(--subtext)] hover:text-[var(--text)]"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {item.icon && (
-                            <div
-                              className={`w-7 h-7 rounded-lg glass-surface border flex items-center justify-center shrink-0 transition-colors ${
-                                item.isActive
-                                  ? "sa-glass-pill-active"
-                                  : "border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
-                              } ${itemTone}`}
-                            >
-                              {renderTileIcon(item.icon, "!text-[15px]")}
-                            </div>
-                          )}
-                          <span className="text-xs leading-snug break-words min-w-0 flex-1">
-                            {itemMobileDisplay.primaryLabel}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {itemMobileDisplay.showBadge && (
-                            <span
-                              className={`px-2 py-0.5 rounded-lg bg-transparent border border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[10px] font-black tabular-nums leading-none ${
-                                item.isActive
-                                  ? "text-[var(--text)]"
-                                  : "text-[var(--subtext)] group-hover/fitem:text-[var(--text)]"
-                              }`}
-                            >
-                              {typeof item.displayValue === "string"
-                                ? normalizeAllCapsForThemeCase(item.displayValue)
-                                : item.displayValue}
-                            </span>
-                          )}
-                          {item.isActive && (
-                            <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-                              {t("icon_check", "check")}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </>,
-            portalRoot,
-          )}
-      </div>
-
-      <div className={`relative group/filterbar hidden md:flex items-center w-full shrink-0 ${mobileSpacingClass}`}>
-        {canScrollLeft && (
-          <div className="absolute -left-2 inset-y-0 z-20 flex items-center pointer-events-none">
-            <button
-              type="button"
-              onClick={() =>
-                desktopScrollRef.current?.scrollBy({ left: -240, behavior: "smooth" })
-              }
-              className="pointer-events-auto w-7 h-10 p-0 flex items-center justify-center glass-panel sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_18%,transparent)] rounded-xl shadow-xl text-[var(--text)] opacity-85 md:opacity-0 md:group-hover/filterbar:opacity-100 focus-visible:opacity-100 hover:!opacity-100 transition-all duration-200 cursor-pointer"
-            >
-              <span className="material-symbols-outlined !text-[17px] leading-none">
-                {t("icon_chevron_left", "chevron_left")}
-              </span>
-            </button>
-          </div>
-        )}
+    <div
+      className={`grid w-full shrink-0 gap-2 sm:gap-2.5 ${resolvedGridClass} ${spacingClass}`}
+    >
+      {flatChildren.map((child, idx) => (
         <div
-          ref={desktopScrollRef}
-          className="flex w-full overflow-x-auto items-stretch gap-3 py-0.5 hide-scrollbar"
+          key={(React.isValidElement(child) && child.key) || idx}
+          className="min-w-0 flex [&>*]:!w-full"
         >
-          {flatChildren.map((child, idx) => (
-            <div
-              key={(React.isValidElement(child) && child.key) || idx}
-              className="flex-1 min-w-[205px] shrink-0 flex [&>*]:!w-full"
-            >
-              {child}
-            </div>
-          ))}
+          {child}
         </div>
-        {canScrollRight && (
-          <div className="absolute -right-2 inset-y-0 z-20 flex items-center pointer-events-none">
-            <button
-              type="button"
-              onClick={() =>
-                desktopScrollRef.current?.scrollBy({ left: 240, behavior: "smooth" })
-              }
-              className="pointer-events-auto w-7 h-10 p-0 flex items-center justify-center glass-panel sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_18%,transparent)] rounded-xl shadow-xl text-[var(--text)] opacity-85 md:opacity-0 md:group-hover/filterbar:opacity-100 focus-visible:opacity-100 hover:!opacity-100 transition-all duration-200 cursor-pointer"
-            >
-              <span className="material-symbols-outlined !text-[17px] leading-none">
-                {t("icon_chevron_right", "chevron_right")}
-              </span>
-            </button>
-          </div>
-        )}
-      </div>
-    </>
+      ))}
+    </div>
   );
 }
 export function MobileSegmentedControl({

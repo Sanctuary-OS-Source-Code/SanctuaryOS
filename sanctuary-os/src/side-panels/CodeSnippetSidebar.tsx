@@ -253,19 +253,26 @@ export default function CodeSnippetSidebar({
 
   const renderMonacoPane = () => (
     <div className="flex-1 min-h-0 relative flex flex-col h-full w-full">
-      <div className="px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 shrink-0 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-            {detectedLanguage === "json"
-              ? t("icon_data_object", "data_object")
-              : t("icon_code", "code")}
-          </span>
-          <span className="text-xs font-black text-[var(--text)] truncate font-mono">
-            {title || t("code_snippet", "Code Snippet")}
-          </span>
+      <div className="px-4 sm:px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined !text-[15px]">
+              {detectedLanguage === "json"
+                ? t("icon_data_object", "data_object")
+                : t("icon_code", "code")}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+            <span className="text-xs font-black text-[var(--text)] font-mono leading-snug break-words">
+              {title || t("code_snippet", "Code Snippet")}
+            </span>
+            <span className="text-[10px] font-mono font-medium text-[var(--subtext)] opacity-80 leading-snug">
+              {`${detectedLanguage.toUpperCase()} • ${lines.length.toLocaleString()} ${t("lines", "Lines")} • ${(workingContent.length / 1024).toFixed(1)} KB`}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap ml-auto">
           <button
             type="button"
             onClick={() => setWrapLines((w) => !w)}
@@ -315,29 +322,6 @@ export default function CodeSnippetSidebar({
               )}
             </>
           )}
-
-          <span className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-              {t("icon_data_object", "data_object")}
-            </span>
-            <span>{detectedLanguage.toUpperCase()}</span>
-          </span>
-
-          <span className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-              {t("icon_format_list_numbered", "format_list_numbered")}
-            </span>
-            <span>
-              {lines.length.toLocaleString()} {t("lines", "Lines")}
-            </span>
-          </span>
-
-          <span className={VAULT_CHIP_CLASS}>
-            <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-              {t("icon_memory", "memory")}
-            </span>
-            <span>{`${(workingContent.length / 1024).toFixed(1)} KB`}</span>
-          </span>
         </div>
       </div>
 
@@ -508,13 +492,18 @@ export default function CodeSnippetSidebar({
               </div>
               {effectiveShowReference && (
                 <div className="w-1/2 relative h-full min-w-0 border-l border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col bg-[color-mix(in_srgb,var(--bg)_30%,transparent)]">
-                  <div className="px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined !text-[15px] text-[var(--subtext)]">
+                  <div className="px-4 sm:px-5 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5 shrink-0">
+                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--subtext)] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined !text-[15px]">
                         {t("icon_menu_book", "menu_book")}
                       </span>
-                      <span className="text-xs font-black text-[var(--subtext)] truncate font-mono">
-                        en-default.json ({t("reference", "Reference")})
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                      <span className="text-xs font-black text-[var(--text)] font-mono leading-snug break-words">
+                        en-default.json
+                      </span>
+                      <span className="text-[10px] font-medium text-[var(--subtext)] opacity-80 leading-snug">
+                        {t("reference", "Reference")}
                       </span>
                     </div>
                   </div>

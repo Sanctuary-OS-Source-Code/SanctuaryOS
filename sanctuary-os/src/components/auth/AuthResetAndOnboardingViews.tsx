@@ -1,6 +1,11 @@
+import { useState } from "react";
 import { DynamicThemePreviewBanner } from "../../chameleon-components/ThemeCard";
 import { SidePanelPillToggle } from "../universal/UniversalLayout";
-import { ActionButton, VAULT_CHIP_CLASS } from "../../shared";
+import {
+  ActionButton,
+  SidePanelHeroCard,
+  VAULT_CHIP_CLASS,
+} from "../../shared";
 import { isNativeLocalPasskeySupported } from "../../utils/passkeyUtils";
 import { DeviceLoginHandshakeCard } from "./DeviceLoginHandshakeCard";
 
@@ -28,28 +33,23 @@ export function AuthPasswordResetView({
             <div className="flex flex-col gap-3.5 shrink-0">
               {/* Card 1: Front & Center FIDO2 Passkey Account Recovery */}
               <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col shrink-0">
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {t("icon_passkey", "passkey")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
+                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_passkey", "passkey")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
                       {t(
                         "auth_reset_passkey_recovery_title",
                         "FIDO2 Passkey Account Recovery"
                       )}
                     </span>
-                  </div>
-                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
                       {t("auth_recovery_tab_passkey_sub", "Blinded Email Compatible")}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
                 <div className="p-4 flex flex-col gap-3.5">
@@ -87,35 +87,27 @@ export function AuthPasswordResetView({
                 className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
                 noValidate
               >
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {recoveryMode === "email"
-                          ? t("icon_mail", "mail")
-                          : t("icon_vpn_key", "vpn_key")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
+                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {recoveryMode === "email"
+                        ? t("icon_mail", "mail")
+                        : t("icon_vpn_key", "vpn_key")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
                       {t(
                         "auth_recovery_other_methods_title",
                         "Sovereign Key & Email Recovery"
                       )}
                     </span>
-                  </div>
-
-                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {recoveryMode === "email"
-                        ? t("icon_mail", "mail")
-                        : t("icon_vpn_key", "vpn_key")}
-                    </span>
-                    <span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
                       {recoveryMode === "email"
                         ? t("auth_recovery_tab_email_sub", "Standard Email Only")
                         : t("auth_recovery_tab_sovereign_sub", "Blinded Email Compatible")}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
                 <div className="p-4 flex flex-col gap-3.5">
@@ -366,183 +358,304 @@ export function AuthLoginFormView({
   onDeviceHandshakeSignedIn,
 }: any) {
   const localPasskeyAvailable = isNativeLocalPasskeySupported();
+  const [showQrHandshake, setShowQrHandshake] = useState(!localPasskeyAvailable);
+  const [showCredentials, setShowCredentials] = useState(false);
+
   return (
-            /* UNIFIED SIGN-IN FLOW: PASSKEY / CROSS-DEVICE HANDSHAKE + CREDENTIALS FORM */
+            /* META BLOCK + REAL PASSKEY & HANDSHAKE CARDS + COLLAPSED CREDENTIALS ACCORDION */
             <div className="flex flex-col gap-3.5 shrink-0">
-              {/* Card 1: Front & Center FIDO2 Passkey Authentication (when supported natively) */}
-              {localPasskeyAvailable && (
-                <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex flex-col shrink-0">
-                  <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined !text-[15px]">
-                          {t("icon_passkey", "passkey")}
+              {/* At-a-Glance Meta Block */}
+              <SidePanelHeroCard
+                icon={t("icon_shield_lock", "shield_lock")}
+                overline={t("sidebar_app_title", "Sanctuary OS")}
+                title={t("auth_hero_meta_title", "Zero-PII Sovereign Sign-In")}
+                description={t(
+                  "auth_hero_meta_desc",
+                  "Sign in with a FIDO2 Passkey, cross-device QR handshake, or your account credentials to sync cloud {blueprints} and supporter perks."
+                )}
+                badge={t("auth_hero_meta_badge", "FIDO2 • Zero-PII")}
+                badgeIcon={t("icon_verified_user", "verified_user")}
+              />
+
+              {/* Primary Sign-In Method Cards (Passkey + Phone / PC Handshake) */}
+              <div
+                className={`grid gap-3 shrink-0 ${
+                  localPasskeyAvailable ? "grid-cols-1 @sm:grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                {localPasskeyAvailable && (
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => handlePasskeyMfaAuth()}
+                    className="group glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-left transition-all cursor-pointer flex flex-col justify-between gap-4 min-w-0 disabled:opacity-50"
+                  >
+                    <div className="flex flex-col gap-3 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                          <span className="material-symbols-outlined !text-[22px]">
+                            {t("icon_passkey", "passkey")}
+                          </span>
+                        </div>
+                        <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                          <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                            {t("icon_shield", "shield")}
+                          </span>
+                          <span>{t("auth_method_card_passkey_sub", "FIDO2")}</span>
                         </span>
                       </div>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] truncate">
-                        {t("auth_passkey_hero_title", "1-Click FIDO2 Passkey")}
+
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <span className="text-sm font-black text-[var(--text)] leading-snug">
+                          {t("auth_passkey_hero_title", "1-Click FIDO2 Passkey")}
+                        </span>
+                        <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                          {t(
+                            "auth_passkey_card_desc",
+                            "Windows Hello, Touch ID, 1Password, Bitwarden, or YubiKey with zero shared secrets."
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                        {t("auth_passkey_card_meta", "1-Click Sign-In")}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[var(--accent)] group-hover:translate-x-0.5 transition-transform">
+                        <span>{t("auth_tile_signin_val", "Sign In")}</span>
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQrHandshake((prev) => !prev);
+                    setStatus("");
+                  }}
+                  className={`group glass-panel rounded-2xl p-4 border text-left transition-all cursor-pointer flex flex-col justify-between gap-4 min-w-0 ${
+                    showQrHandshake
+                      ? "border-[color-mix(in_srgb,var(--text)_28%,transparent)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)]"
+                      : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_26%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]"
+                  }`}
+                >
+                  <div className="flex flex-col gap-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[22px]">
+                          {t("icon_qr_code_2", "qr_code_2")}
+                        </span>
+                      </div>
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                        <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                          {t("icon_devices", "devices")}
+                        </span>
+                        <span>{t("auth_device_login_badge", "QR + 6-Digit Code")}</span>
                       </span>
                     </div>
 
-                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                        {t("icon_verified_user", "verified_user")}
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-sm font-black text-[var(--text)] leading-snug">
+                        {t("auth_device_card_title", "Phone / PC Handshake")}
                       </span>
-                      <span>
-                        {t("auth_login_passkey_chip", "Zero Shared Secret • FIDO2")}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="p-4 flex flex-col gap-3.5">
-                    <div className="flex items-start gap-3">
-                      <div className="w-11 h-11 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--accent)_40%,rgba(255,255,255,0.22))] bg-[color-mix(in_srgb,var(--accent)_12%,rgba(255,255,255,0.06))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined !text-[22px]">
-                          {t("icon_passkey", "passkey")}
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 pt-0.5">
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                         {t(
-                          "auth_passkey_hero_sub",
-                          "Phishing-resistant public-key sign-in via Windows Hello, Touch ID, 1Password, Bitwarden, or YubiKey—zero shared secrets transmitted."
+                          "auth_device_card_desc",
+                          "Scan a QR code or enter a 6-digit code from another signed-in device—zero typing."
                         )}
                       </p>
                     </div>
-
-                    <ActionButton
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={() => handlePasskeyMfaAuth()}
-                      variant="accent"
-                      icon={t("icon_passkey", "passkey")}
-                      label={t("btn_verify_with_passkey", "Authenticate with Passkey")}
-                      className="w-full"
-                    />
                   </div>
+
+                  <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                      {t("auth_device_card_meta", "No Typing")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[var(--accent)]">
+                      <span>
+                        {showQrHandshake
+                          ? t("auth_device_card_hide", "Hide Code")
+                          : t("auth_device_card_show", "Show Code")}
+                      </span>
+                      <span className="material-symbols-outlined !text-[15px]">
+                        {showQrHandshake
+                          ? t("icon_expand_less", "expand_less")
+                          : t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                </button>
+              </div>
+
+              {/* Inline Live QR / 6-Digit Code Card (when Handshake card is active) */}
+              {showQrHandshake && (
+                <div className="animate-in fade-in duration-150">
+                  <DeviceLoginHandshakeCard
+                    targetScope={t("auth_tile_signin_val", "Sign In")}
+                    autoStart={true}
+                    onSignedIn={onDeviceHandshakeSignedIn}
+                    onCancel={() => setShowQrHandshake(false)}
+                  />
                 </div>
               )}
 
-              {/* Card 1B / Steam Deck Hero: Zero-Typing QR + 6-Digit Cross-Device Sign-In */}
-              <DeviceLoginHandshakeCard
-                targetScope={t("auth_tile_signin_val", "Sign In")}
-                autoStart={!localPasskeyAvailable}
-                onSignedIn={onDeviceHandshakeSignedIn}
-              />
-
-              {/* Card 2: Account Credentials Form */}
-              <form
-                onSubmit={handleAuth}
-                className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
-                noValidate
+              {/* Collapsed by Default: Account Credentials Card */}
+              <div
+                className={`glass-panel rounded-2xl border transition-all flex flex-col shrink-0 overflow-hidden ${
+                  showCredentials
+                    ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                }`}
               >
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {t("icon_lock", "lock")}
+                <button
+                  type="button"
+                  onClick={() => setShowCredentials((prev) => !prev)}
+                  className="group p-4 text-left cursor-pointer flex flex-col justify-between gap-3.5 w-full hover:bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors"
+                >
+                  <div className="flex flex-col gap-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[22px]">
+                          {t("icon_lock", "lock")}
+                        </span>
+                      </div>
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                        <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
+                          {t("icon_key", "key")}
+                        </span>
+                        <span>{t("auth_badge_pbkdf2", "600k PBKDF2 + Bcrypt")}</span>
                       </span>
                     </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                      {t("auth_card_credentials_title", "Account Credentials")}
-                    </span>
-                  </div>
 
-                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_shield_lock", "shield_lock")}
-                    </span>
-                    <span>
-                      {t("auth_zk_password_badge", "600k PBKDF2 + Bcrypt")}
-                    </span>
-                  </span>
-                </div>
-
-                <div className="p-4 flex flex-col gap-3.5">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-                      {t("auth_label_username_or_email", "Username or Email Address")}
-                    </label>
-                    <div className="relative group/input">
-                      <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
-                        {t("icon_person", "person")}
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-sm font-black text-[var(--text)] leading-snug">
+                        {t("auth_card_credentials_title", "Account Credentials")}
                       </span>
-                      <input
-                        type="text"
-                        name="username"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        autoComplete="username"
-                        spellCheck="false"
-                        placeholder={t(
-                          "auth_label_username_or_email",
-                          "Username or Email Address"
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
+                        {t(
+                          "auth_credentials_card_desc",
+                          "Sign in with your Sanctuary Username or email and your passcode or 256-Bit Sovereign Key."
                         )}
-                        className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
-                      />
+                      </p>
                     </div>
-                    <span className="text-[10px] font-medium text-[var(--subtext)] opacity-80 px-1 leading-snug">
-                      {t(
-                        "auth_login_blind_username_hint",
-                        "Blinded Email Alias active? Enter your Sanctuary Username or normal email—never your zk-... alias. Password managers & autofill are supported."
-                      )}
-                    </span>
                   </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
-                      {t(
-                        "auth_login_password_or_key_label",
-                        "Passcode or 256-Bit Sovereign Key"
-                      )}
-                    </label>
-                    <div className="relative group/input">
-                      <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
-                        {t("icon_lock", "lock")}
+                  <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                      {t("auth_credentials_card_meta", "Password / Sovereign Key")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[var(--accent)]">
+                      <span>
+                        {showCredentials
+                          ? t("auth_credentials_card_hide", "Hide Form")
+                          : t("auth_credentials_card_open", "Use Credentials")}
                       </span>
-                      <input
-                        type="password"
-                        name="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        autoComplete="current-password"
-                        spellCheck="false"
-                        placeholder={t(
+                      <span className="material-symbols-outlined !text-[15px]">
+                        {showCredentials
+                          ? t("icon_expand_less", "expand_less")
+                          : t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                </button>
+
+                {showCredentials && (
+                  <form
+                    onSubmit={handleAuth}
+                    className="px-4 pb-4 pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-col gap-3.5 animate-in fade-in duration-150"
+                    noValidate
+                  >
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
+                        {t("auth_label_username_or_email", "Username or Email Address")}
+                      </label>
+                      <div className="relative group/input">
+                        <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
+                          {t("icon_person", "person")}
+                        </span>
+                        <input
+                          type="text"
+                          name="username"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          autoComplete="username"
+                          spellCheck="false"
+                          placeholder={t(
+                            "auth_label_username_or_email",
+                            "Username or Email Address"
+                          )}
+                          className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                        />
+                      </div>
+                      <span className="text-[10px] font-medium text-[var(--subtext)] opacity-80 px-1 leading-snug">
+                        {t(
+                          "auth_login_blind_username_hint",
+                          "Blinded Email Alias active? Enter your Sanctuary Username or normal email—never your zk-... alias. Password managers & autofill are supported."
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
+                        {t(
                           "auth_login_password_or_key_label",
                           "Passcode or 256-Bit Sovereign Key"
                         )}
-                        className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                      </label>
+                      <div className="relative group/input">
+                        <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtext)] opacity-60 group-focus-within/input:text-[var(--accent)] group-focus-within/input:opacity-100 transition-all !text-[17px]">
+                          {t("icon_lock", "lock")}
+                        </span>
+                        <input
+                          type="password"
+                          name="password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          autoComplete="current-password"
+                          spellCheck="false"
+                          placeholder={t(
+                            "auth_login_password_or_key_label",
+                            "Passcode or 256-Bit Sovereign Key"
+                          )}
+                          className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <ActionButton
+                        type="button"
+                        onClick={() => {
+                          setIsResetPassword(true);
+                          setRecoveryMode("sovereign");
+                          setStatus("");
+                        }}
+                        variant="glass"
+                        icon={t("icon_lock_reset", "lock_reset")}
+                        label={t("auth_btn_recover_account", "Forgot Password?")}
+                        className="w-full"
+                      />
+                      <ActionButton
+                        type="submit"
+                        disabled={isProcessing}
+                        variant="glass"
+                        icon={t("icon_login", "login")}
+                        label={
+                          isProcessing
+                            ? t("status_authenticating", "Authenticating...")
+                            : t("btn_login", "Login to Network")
+                        }
+                        className="w-full"
                       />
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <ActionButton
-                      type="button"
-                      onClick={() => {
-                        setIsResetPassword(true);
-                        setRecoveryMode("sovereign");
-                        setStatus("");
-                      }}
-                      variant="glass"
-                      icon={t("icon_lock_reset", "lock_reset")}
-                      label={t("auth_btn_recover_account", "Forgot Password?")}
-                      className="w-full"
-                    />
-                    <ActionButton
-                      type="submit"
-                      disabled={isProcessing}
-                      variant="glass"
-                      icon={t("icon_login", "login")}
-                      label={
-                        isProcessing
-                          ? t("status_authenticating", "Authenticating...")
-                          : t("btn_login", "Login to Network")
-                      }
-                      className="w-full"
-                    />
-                  </div>
-                </div>
-              </form>
+                  </form>
+                )}
+              </div>
             </div>
   );
 }
@@ -566,38 +679,38 @@ export function AuthOnboardingPersonalizeView({
   onboardingLexiconOptions,
   onboardingThemeOptions,
   currentThemeIsDark,
+  embedded = false,
 }: any) {
+  const [showAllThemes, setShowAllThemes] = useState(false);
+  const visibleThemes =
+    showAllThemes || onboardingThemeOptions.length <= 4
+      ? onboardingThemeOptions
+      : onboardingThemeOptions.slice(0, 4);
   return (
-            /* STEP 1 OF 4: VISUAL THEME (CHAMELEON) & TERMINOLOGY (LEXICON) SETUP */
-            <div className="flex flex-col gap-4 shrink-0">
-              {/* Card 1: Terminology & Lexicon Style */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_translate", "translate")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+            /* STEP 1: VISUAL THEME (CHAMELEON) & TERMINOLOGY (LEXICON) SETUP */
+            <div className={`flex flex-col ${embedded ? "gap-5" : "gap-4"} shrink-0`}>
+              {/* Section 1: Terminology & Lexicon Style */}
+              <div className={embedded ? "flex flex-col gap-3.5" : "glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"}>
+                <div className={embedded ? "flex items-center gap-2.5" : "px-4 sm:px-5 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5"}>
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_translate", "translate")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
                       {t(
                         "auth_personalize_lexicon_title",
                         "Terminology & {Lexicon} Style"
                       )}
                     </span>
-                  </div>
-
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {t("icon_bolt", "bolt")}
-                    </span>
-                    <span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
                       {t("auth_personalize_live_chip", "Live Instant Preview")}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
-                <div className="p-5 flex flex-col gap-4">
+                <div className={embedded ? "flex flex-col gap-3.5" : "p-4 sm:p-5 flex flex-col gap-4"}>
                   <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                     {t(
                       "auth_personalize_lexicon_desc",
@@ -605,7 +718,13 @@ export function AuthOnboardingPersonalizeView({
                     )}
                   </p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    className={`grid grid-cols-1 ${
+                      onboardingLexiconOptions.length === 3
+                        ? "sm:grid-cols-3"
+                        : "sm:grid-cols-2"
+                    } gap-2.5`}
+                  >
                     {onboardingLexiconOptions.map((opt: any) => {
                       const isSelected = activeLang === opt.id;
                       return (
@@ -684,40 +803,32 @@ export function AuthOnboardingPersonalizeView({
                 </div>
               </div>
 
-              {/* Card 2: Visual Mood & Chameleon Theme */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_palette", "palette")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+              {/* Section 2: Visual Mood & Chameleon Theme */}
+              <div className={embedded ? "pt-4 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-col gap-3.5" : "glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"}>
+                <div className={embedded ? "flex items-center gap-2.5" : "px-4 sm:px-5 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5"}>
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_palette", "palette")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
                       {t(
                         "auth_personalize_theme_title",
                         "Visual Mood & {Chameleon}"
                       )}
                     </span>
-                  </div>
-
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                      {currentThemeIsDark
-                        ? t("icon_dark_mode", "dark_mode")
-                        : t("icon_light_mode", "light_mode")}
-                    </span>
-                    <span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
                       {`${currentTheme?.name || activeThemeId} • ${
                         currentThemeIsDark
                           ? t("mode_dark", "Dark")
                           : t("mode_light", "Light")
                       }`}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
-                <div className="p-5 flex flex-col gap-4">
+                <div className={embedded ? "flex flex-col gap-3.5" : "p-4 sm:p-5 flex flex-col gap-4"}>
                   <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                     {t(
                       "auth_personalize_theme_desc",
@@ -725,8 +836,8 @@ export function AuthOnboardingPersonalizeView({
                     )}
                   </p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {onboardingThemeOptions.map((th: any) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {visibleThemes.map((th: any) => {
                       const isSelected = activeThemeId === th.id;
                       return (
                         <button
@@ -736,15 +847,15 @@ export function AuthOnboardingPersonalizeView({
                             setActiveThemeId(th.id);
                             setGlobalThemeId(th.id);
                           }}
-                          className={`glass-surface rounded-2xl overflow-hidden text-left border transition-all cursor-pointer flex flex-col group ${isSelected
+                          className={`glass-surface rounded-xl sm:rounded-2xl overflow-hidden text-left border transition-all cursor-pointer flex flex-col group ${isSelected
                               ? "border-[color-mix(in_srgb,var(--text)_28%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)]"
                               : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)]"
                             }`}
                         >
                           <DynamicThemePreviewBanner
                             data={th.data}
-                            heightClass="h-28"
-                            insetTopClass="top-2.5"
+                            heightClass="h-20"
+                            insetTopClass="top-2"
                           />
                           <div className="px-3.5 py-2.5 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 w-full">
                             <div className="flex items-center gap-2 min-w-0">
@@ -786,6 +897,28 @@ export function AuthOnboardingPersonalizeView({
                       );
                     })}
                   </div>
+
+                  {onboardingThemeOptions.length > 4 && (
+                    <ActionButton
+                      type="button"
+                      variant="glass"
+                      icon={
+                        showAllThemes
+                          ? t("icon_expand_less", "expand_less")
+                          : t("icon_expand_more", "expand_more")
+                      }
+                      label={
+                        showAllThemes
+                          ? t("btn_show_fewer_themes", "Show Fewer {Chameleons}")
+                          : t(
+                              "btn_show_all_themes",
+                              "Show All {Chameleons} ({count})"
+                            ).replace("{count}", String(onboardingThemeOptions.length))
+                      }
+                      onClick={() => setShowAllThemes((v) => !v)}
+                      className="w-full"
+                    />
+                  )}
 
                   <SidePanelPillToggle
                     label={t(
@@ -843,67 +976,30 @@ export function AuthOnboardingWelcomeView({
   setActiveOnboardingDrawerTab,
   setStatus,
   activeLexiconDisplayName,
+  embedded = false,
 }: any) {
   return (
-            /* STEP 2 OF 4: SANCTUARY OS ORIENTATION & LEGAL COVENANTS CLICKWRAP */
-            <div className="flex flex-col gap-4 shrink-0">
-              {/* Completed Step 1 Summary Card */}
-              <div className="glass-panel p-4 rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-3">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1.5">
-                    <span className="material-symbols-outlined !text-[14px] text-[var(--success)]">
-                      {t("icon_check_circle", "check_circle")}
-                    </span>
-                    <span>{t("step_completed", "Step Completed")}</span>
-                  </span>
-                  <h4 className="text-sm font-black text-[var(--text)] truncate m-0">
-                    {t(
-                      "auth_personalize_confirmed_strip",
-                      "{Chameleon} & {Lexicon} Configured"
-                    )}
-                  </h4>
-                  <p className="text-[11px] text-[var(--subtext)] opacity-80 truncate m-0">
-                    {`${currentTheme?.name || activeThemeId} • ${activeLexiconDisplayName}`}
-                  </p>
-                </div>
-                <ActionButton
-                  type="button"
-                  variant="glass"
-                  icon={t("icon_tune", "tune")}
-                  label={t("edit", "Edit")}
-                  onClick={() => {
-                    setSignupStep("personalize");
-                    setStatus("");
-                  }}
-                  className="!px-3.5 !py-2 shrink-0"
-                />
-              </div>
-
-              {/* Card 1: Meet Sanctuary OS (OS Introduction) */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_explore", "explore")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                      {t("auth_welcome_card_title", "Welcome to Sanctuary OS")}
+            /* STEP 2: SANCTUARY OS ORIENTATION & LEGAL COVENANTS CLICKWRAP */
+            <div className={`flex flex-col ${embedded ? "gap-5" : "gap-4"} shrink-0`}>
+              {/* Section 1: Meet Sanctuary OS (OS Introduction) */}
+              <div className={embedded ? "flex flex-col gap-3.5" : "glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"}>
+                <div className={embedded ? "flex items-center gap-2.5" : "px-4 sm:px-5 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5"}>
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_explore", "explore")}
                     </span>
                   </div>
-
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                      {t("icon_offline_bolt", "offline_bolt")}
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
+                      {t("auth_welcome_card_title", "Welcome to Sanctuary OS")}
                     </span>
-                    <span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug">
                       {t("auth_offline_ready_chip", "100% Offline Capable")}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
-                <div className="p-5 flex flex-col gap-4">
+                <div className={embedded ? "flex flex-col gap-3.5" : "p-4 sm:p-5 flex flex-col gap-4"}>
                   <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                     {t(
                       "auth_welcome_card_desc",
@@ -995,43 +1091,36 @@ export function AuthOnboardingWelcomeView({
                 </div>
               </div>
 
-              {/* Card 2: User Legal Covenants & Age Eligibility (Mandatory Clickwrap) */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_gavel", "gavel")}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
+              {/* Section 2: User Legal Covenants & Age Eligibility (Mandatory Clickwrap) */}
+              <div className={embedded ? "pt-4 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-col gap-3.5" : "glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"}>
+                <div className={embedded ? "flex items-center gap-2.5" : "px-4 sm:px-5 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center gap-2.5"}>
+                  <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined !text-[15px]">
+                      {t("icon_gavel", "gavel")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)] leading-snug break-words">
                       {t(
                         "auth_legal_card_title",
                         "User Legal Covenants & Eligibility"
                       )}
                     </span>
-                  </div>
-
-                  <span className={VAULT_CHIP_CLASS}>
                     <span
-                      className={`material-symbols-outlined !text-[11px] ${signupLegalAccepted && signupAgeConfirmed
-                        ? "text-[var(--success)]"
-                        : "text-[var(--accent)]"
-                        }`}
+                      className={`text-[11px] font-bold leading-snug ${
+                        signupLegalAccepted && signupAgeConfirmed
+                          ? "text-[var(--success)]"
+                          : "text-[var(--subtext)] opacity-85"
+                      }`}
                     >
-                      {signupLegalAccepted && signupAgeConfirmed
-                        ? t("icon_check_circle", "check_circle")
-                        : t("icon_verified", "verified")}
-                    </span>
-                    <span>
                       {signupLegalAccepted && signupAgeConfirmed
                         ? t("partner_covenants_agreed_badge", "Agreed & Verified")
                         : t("partner_covenants_review_badge", "Review Required")}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
-                <div className="p-5 flex flex-col gap-4">
+                <div className={embedded ? "flex flex-col gap-3.5" : "p-4 sm:p-5 flex flex-col gap-4"}>
                   <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                     {t(
                       "auth_legal_card_desc",
@@ -1098,7 +1187,7 @@ export function AuthOnboardingWelcomeView({
                             }));
                             setActiveOnboardingDrawerTab(doc.key);
                           }}
-                          className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-left flex flex-col justify-between gap-3 cursor-pointer transition-all group"
+                          className="glass-surface rounded-xl sm:rounded-2xl p-3 sm:p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-left flex flex-col justify-between gap-2.5 sm:gap-3 cursor-pointer transition-all group"
                         >
                           <div className="flex flex-col gap-2 w-full">
                             <div className="flex items-start justify-between gap-2 w-full">
@@ -1200,7 +1289,7 @@ export function AuthOnboardingWelcomeView({
                         signupLegalAccepted && signupAgeConfirmed
                           ? t(
                             "auth_signup_to_step2_btn",
-                            "Continue to Identity & Credentials"
+                            "Continue to Credentials"
                           )
                           : t(
                             "auth_signup_accept_required_btn",

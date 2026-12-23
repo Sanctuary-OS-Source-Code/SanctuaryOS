@@ -2442,32 +2442,34 @@ export default function TicketDossierSidePanel<
                             : "border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
                           }`}
                       >
-                        <div className="px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className={`w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${r._isInternalNote ? "text-[var(--warning)]" : "text-[var(--accent)]"}`}>
+                        <div className="px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className={`w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 ${r._isInternalNote ? "text-[var(--warning)]" : "text-[var(--accent)]"}`}>
                               <span className="text-xs font-black">
                                 {(r.author || "U").charAt(0).toUpperCase()}
                               </span>
                             </div>
-                            <span className="text-xs font-black text-[var(--text)] truncate">
-                              {r.author}
-                            </span>
-                            {r._isInternalNote && (
-                              <span className={VAULT_CHIP_CLASS}>
-                                <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
-                                  {t("icon_lock", "lock")}
-                                </span>
-                                <span className="text-[var(--warning)]">
-                                  {t("ticket_internal_staff_note", "Internal Staff Note")}
-                                </span>
+                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                              <span className="text-xs font-black text-[var(--text)] leading-snug break-words">
+                                {r.author}
                               </span>
-                            )}
+                              <span className="text-[10px] font-mono font-medium text-[var(--subtext)] opacity-80 leading-snug">
+                                {r.time
+                                  ? new Date(r.time).toLocaleString()
+                                  : t("date_unknown", "Unknown Date")}
+                              </span>
+                            </div>
                           </div>
-                          <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-75 shrink-0">
-                            {r.time
-                              ? new Date(r.time).toLocaleString()
-                              : t("date_unknown", "Unknown Date")}
-                          </span>
+                          {r._isInternalNote && (
+                            <span className={`${VAULT_CHIP_CLASS} ml-auto shrink-0`}>
+                              <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                                {t("icon_lock", "lock")}
+                              </span>
+                              <span className="text-[var(--warning)]">
+                                {t("ticket_internal_staff_note", "Internal Staff Note")}
+                              </span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="p-4">

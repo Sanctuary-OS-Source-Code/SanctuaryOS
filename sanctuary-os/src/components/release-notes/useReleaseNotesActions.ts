@@ -145,7 +145,7 @@ export function useReleaseNotesActions({
   const handlePushLocalChannelMdLive = async (
     channel: "stable" | "dev",
     e?: React.MouseEvent
-  ) => {
+  ): Promise<boolean> => {
     if (e) e.stopPropagation();
     const postSlot = localMdBySlot[`${channel}:post` as ReleaseDocSlotKey];
     const clSlot = localMdBySlot[`${channel}:changelog` as ReleaseDocSlotKey];
@@ -181,9 +181,9 @@ export function useReleaseNotesActions({
       return next;
     });
 
-    await handlePublishChannel(channel, undefined, nextPost, nextCl);
+    const ok = await handlePublishChannel(channel, undefined, nextPost, nextCl);
 
-    if (editorChannel === channel) {
+    if (ok && editorChannel === channel) {
       if (editorDocType === "changelog") {
         setDraftBody(nextCl);
       } else {
@@ -197,10 +197,14 @@ export function useReleaseNotesActions({
       setEditorSyncSeq((n: any) => n + 1);
       setIsDirty(false);
     }
+    return ok;
   };
 
   const handlePushLocalReleaseMdLive = async () => {
-    await handlePushLocalChannelMdLive(editorChannel);
+    const ok = await handlePushLocalChannelMdLive(editorChannel);
+    if (ok) {
+      setIsEditorOpen(false);
+    }
   };
 
   const handleLoadLatestReleaseFromHub = async () => {
@@ -435,11 +439,17 @@ export function useReleaseNotesActions({
     e?: React.MouseEvent,
     overridePost?: KeepersReleasePostRecord,
     overrideCl?: string
-  ) => {
+  ): Promise<boolean> => {
     if (e) e.stopPropagation();
     setIsPublishing(true);
     try {
       const isDev = channel === "dev";
+      // When only one slot is explicitly passed (e.g. publishing Release Notes from the editor without touching
+      // the Changelog, or vice versa), only publish and write that slot so a stale cloud draft in the OTHER slot
+      // can NEVER clobber local `changelog.md` or `Release Notes (Dev).md`.
+      const publishPost = !(overrideCl !== undefined && overridePost === undefined);
+      const publishCl = !(overridePost !== undefined && overrideCl === undefined);
+
       const targetPost = overridePost || (isDev ? workingDevPost : workingPublicPost);
       const targetCl = overrideCl ?? (isDev ? workingDevChangelog : workingStableChangelog);
       const prevPublishedPost = isDev ? publishedDevPost : publishedPublicPost;
@@ -450,199 +460,250 @@ export function useReleaseNotesActions({
         : PUBLIC_CHANGELOG_BROADCAST_CATEGORY;
       const nowIso = new Date().toISOString();
 
-      const serializedPostMsg = serializeReleasePostMessage(targetPost);
+      let postId = targetPost.id;
+      let nextPostRev = 1;
 
-      // 1. Publish Release Post row (reading full current row first so outgoing published builds archive automatically)
-      const { data: existingPostRow } = await supabaseAuth
-        .from("keeper_system_broadcasts")
-        .select("*")
-        .eq("category", postCat)
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      if (publishPost) {
+        const serializedPostMsg = serializeReleasePostMessage(targetPost);
 
-      // Archive outgoing published version before overwriting the active broadcast row
-      if (existingPostRow) {
-        const prevRowPost = deserializeReleasePostRow(
-          existingPostRow,
-          isDev ? defaultDevPost : defaultPublicPost,
-          true
-        );
-        if (
-          normalizeReleaseVersionKey(prevRowPost.version) &&
-          normalizeReleaseVersionKey(prevRowPost.version) !==
+        // 1. Publish Release Post row (reading full current row first so outgoing published builds archive automatically)
+        const { data: existingPostRow } = await supabaseAuth
+          .from("keeper_system_broadcasts")
+          .select("*")
+          .eq("category", postCat)
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        // Archive outgoing published version before overwriting the active broadcast row
+        if (existingPostRow) {
+          const prevRowPost = deserializeReleasePostRow(
+            existingPostRow,
+            isDev ? defaultDevPost : defaultPublicPost,
+            true
+          );
+          if (
+            normalizeReleaseVersionKey(prevRowPost.version) &&
+            normalizeReleaseVersionKey(prevRowPost.version) !==
+              normalizeReleaseVersionKey(targetPost.version)
+          ) {
+            await upsertReleaseArchiveSnapshot(
+              channel,
+              prevRowPost,
+              prevPublishedCl || targetCl,
+              existingPostRow.published_at || existingPostRow.updated_at || nowIso
+            );
+          }
+        } else if (
+          normalizeReleaseVersionKey(prevPublishedPost.version) &&
+          normalizeReleaseVersionKey(prevPublishedPost.version) !==
             normalizeReleaseVersionKey(targetPost.version)
         ) {
-          await upsertReleaseArchiveSnapshot(
-            channel,
-            prevRowPost,
-            prevPublishedCl || targetCl,
-            existingPostRow.published_at || existingPostRow.updated_at || nowIso
-          );
+          await upsertReleaseArchiveSnapshot(channel, prevPublishedPost, prevPublishedCl, nowIso);
         }
-      } else if (
-        normalizeReleaseVersionKey(prevPublishedPost.version) &&
-        normalizeReleaseVersionKey(prevPublishedPost.version) !==
-          normalizeReleaseVersionKey(targetPost.version)
-      ) {
-        await upsertReleaseArchiveSnapshot(channel, prevPublishedPost, prevPublishedCl, nowIso);
+
+        postId = existingPostRow?.id || targetPost.id;
+        nextPostRev = Number(existingPostRow?.revision || 1) + 1;
+
+        if (postId) {
+          const { data: pubData } = await supabaseAuth
+            .from("keeper_system_broadcasts")
+            .update({
+              title: targetPost.title,
+              description: targetPost.summary || null,
+              message: serializedPostMsg,
+              published_title: targetPost.title,
+              published_description: targetPost.summary || null,
+              published_message: serializedPostMsg,
+              published_at: nowIso,
+              updated_at: nowIso,
+              updated_by: resolvedKeeperName,
+              revision: nextPostRev,
+            })
+            .eq("id", postId)
+            .select("id, revision");
+          if (pubData?.[0]?.revision) nextPostRev = Number(pubData[0].revision);
+        } else {
+          nextPostRev = 1;
+          const { data } = await supabaseAuth
+            .from("keeper_system_broadcasts")
+            .insert({
+              title: targetPost.title,
+              description: targetPost.summary || null,
+              category: postCat,
+              target_audience: isDev ? "Dev" : "Public",
+              message: serializedPostMsg,
+              published_title: targetPost.title,
+              published_description: targetPost.summary || null,
+              published_message: serializedPostMsg,
+              published_at: nowIso,
+              updated_at: nowIso,
+              updated_by: resolvedKeeperName,
+              revision: 1,
+              is_active: false,
+              is_pinned: "false",
+            })
+            .select("id");
+          if (data?.[0]?.id) postId = data[0].id;
+        }
       }
 
-      let postId = existingPostRow?.id || targetPost.id;
-      let nextPostRev = Number(existingPostRow?.revision || 1) + 1;
+      // 2. Publish Changelog row (only when publishing changelog or full channel)
+      let clId = isDev ? devChangelogRowId : stableChangelogRowId;
+      let nextClRev = 1;
 
-      if (postId) {
-        const { data: pubData } = await supabaseAuth
+      if (publishCl) {
+        const { data: existingClRow } = await supabaseAuth
           .from("keeper_system_broadcasts")
-          .update({
-            title: targetPost.title,
-            description: targetPost.summary || null,
-            message: serializedPostMsg,
-            published_title: targetPost.title,
-            published_description: targetPost.summary || null,
-            published_message: serializedPostMsg,
-            published_at: nowIso,
-            updated_at: nowIso,
-            updated_by: resolvedKeeperName,
-            revision: nextPostRev,
-          })
-          .eq("id", postId)
-          .select("id, revision");
-        if (pubData?.[0]?.revision) nextPostRev = Number(pubData[0].revision);
-      } else {
-        nextPostRev = 1;
-        const { data } = await supabaseAuth
-          .from("keeper_system_broadcasts")
-          .insert({
-            title: targetPost.title,
-            description: targetPost.summary || null,
-            category: postCat,
-            target_audience: isDev ? "Dev" : "Public",
-            message: serializedPostMsg,
-            published_title: targetPost.title,
-            published_description: targetPost.summary || null,
-            published_message: serializedPostMsg,
-            published_at: nowIso,
-            updated_at: nowIso,
-            updated_by: resolvedKeeperName,
-            revision: 1,
-            is_active: false,
-            is_pinned: "false",
-          })
-          .select("id");
-        if (data?.[0]?.id) postId = data[0].id;
+          .select("id, revision")
+          .eq("category", clCat)
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        clId = existingClRow?.id || clId;
+        nextClRev = Number(existingClRow?.revision || 1) + 1;
+
+        if (clId) {
+          const { data: clUpd } = await supabaseAuth
+            .from("keeper_system_broadcasts")
+            .update({
+              message: targetCl,
+              published_message: targetCl,
+              published_at: nowIso,
+              updated_at: nowIso,
+              updated_by: resolvedKeeperName,
+              revision: nextClRev,
+            })
+            .eq("id", clId)
+            .select("id, revision");
+          if (clUpd?.[0]?.revision) nextClRev = Number(clUpd[0].revision);
+        } else {
+          nextClRev = 1;
+          const { data } = await supabaseAuth
+            .from("keeper_system_broadcasts")
+            .insert({
+              title: isDev ? "Full Change Log (Dev)" : "Full Change Log (Stable)",
+              description: isDev
+                ? "Current Dev Build technical changelog"
+                : "Running changelog across dev builds since last stable release",
+              category: clCat,
+              target_audience: isDev ? "Dev" : "Public",
+              message: targetCl,
+              published_title: isDev ? "Full Change Log (Dev)" : "Full Change Log (Stable)",
+              published_message: targetCl,
+              published_at: nowIso,
+              updated_at: nowIso,
+              updated_by: resolvedKeeperName,
+              revision: 1,
+              is_active: false,
+              is_pinned: "false",
+            })
+            .select("id");
+          if (data?.[0]?.id) clId = data[0].id;
+        }
       }
 
-      // 2. Publish Changelog row
-      const { data: existingClRow } = await supabaseAuth
-        .from("keeper_system_broadcasts")
-        .select("id, revision")
-        .eq("category", clCat)
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      let clId = existingClRow?.id || (isDev ? devChangelogRowId : stableChangelogRowId);
-      let nextClRev = Number(existingClRow?.revision || 1) + 1;
-
-      if (clId) {
-        const { data: clUpd } = await supabaseAuth
-          .from("keeper_system_broadcasts")
-          .update({
-            message: targetCl,
-            published_message: targetCl,
-            published_at: nowIso,
-            updated_at: nowIso,
-            updated_by: resolvedKeeperName,
-            revision: nextClRev,
-          })
-          .eq("id", clId)
-          .select("id, revision");
-        if (clUpd?.[0]?.revision) nextClRev = Number(clUpd[0].revision);
-      } else {
-        nextClRev = 1;
-        const { data } = await supabaseAuth
-          .from("keeper_system_broadcasts")
-          .insert({
-            title: isDev ? "Full Change Log (Dev)" : "Full Change Log (Stable)",
-            description: isDev
-              ? "Current Dev Build technical changelog"
-              : "Running changelog across dev builds since last stable release",
-            category: clCat,
-            target_audience: isDev ? "Dev" : "Public",
-            message: targetCl,
-            published_title: isDev ? "Full Change Log (Dev)" : "Full Change Log (Stable)",
-            published_message: targetCl,
-            published_at: nowIso,
-            updated_at: nowIso,
-            updated_by: resolvedKeeperName,
-            revision: 1,
-            is_active: false,
-            is_pinned: "false",
-          })
-          .select("id");
-        if (data?.[0]?.id) clId = data[0].id;
-      }
-
-      // 3. Downstream Local .md Fallback Write + Content-Hash Mark ONLY ON PUBLISH
+      // 3. Downstream Local .md Fallback Write + Content-Hash Mark ONLY FOR THE PUBLISHED SLOT(S)
       if (isDesktop() || import.meta.env.DEV) {
         const postSlug: LocalDocSlug = isDev ? "release_notes_dev" : "release_notes_public";
         const clSlug: LocalDocSlug = isDev ? "changelog_dev" : "changelog_running";
-        const postMd = formatReleasePostToMarkdownFile(targetPost);
-        const clMd = `${targetCl.trim()}\n`;
-        await Promise.all([
-          writeLocalDirectiveFile(postSlug, postMd),
-          writeLocalDirectiveFile(clSlug, clMd),
-        ]);
-        markLocalDocSyncedHash(postSlug, postMd);
-        markLocalDocSyncedHash(clSlug, clMd);
+        const writes: Promise<any>[] = [];
+        const localPatch: Record<string, any> = {};
 
-        setLocalMdBySlot((prev: any) => ({
-          ...prev,
-          [`${channel}:post`]: {
-            ...prev[`${channel}:post`],
+        // Protect any slot that has unimported local edits on disk unless explicitly overridden.
+        const postLocalAhead = !overridePost && Boolean(localMdBySlot?.[`${channel}:post`]?.hasLocalChanges);
+        const clLocalAhead = !overrideCl && Boolean(localMdBySlot?.[`${channel}:changelog`]?.hasLocalChanges);
+
+        if (publishPost && !postLocalAhead) {
+          const postMd = formatReleasePostToMarkdownFile(targetPost);
+          writes.push(
+            writeLocalDirectiveFile(postSlug, postMd).then(() => {
+              markLocalDocSyncedHash(postSlug, postMd);
+            })
+          );
+          localPatch[`${channel}:post`] = {
+            ...(localMdBySlot?.[`${channel}:post`] || {}),
             hasLocalChanges: false,
             localContent: postMd,
-          },
-          [`${channel}:changelog`]: {
-            ...prev[`${channel}:changelog`],
+          };
+        }
+
+        if (publishCl && !clLocalAhead) {
+          const clMd = `${targetCl.trim()}\n`;
+          writes.push(
+            writeLocalDirectiveFile(clSlug, clMd).then(() => {
+              markLocalDocSyncedHash(clSlug, clMd);
+            })
+          );
+          localPatch[`${channel}:changelog`] = {
+            ...(localMdBySlot?.[`${channel}:changelog`] || {}),
             hasLocalChanges: false,
             localContent: clMd,
-          },
-        }));
+          };
+        }
+
+        if (writes.length > 0) {
+          await Promise.all(writes);
+          setLocalMdBySlot((prev: any) => ({
+            ...prev,
+            ...localPatch,
+          }));
+        }
       }
 
       setRevisionsBySlot((prev: any) => ({
         ...prev,
-        [`${channel}:post`]: {
-          revision: nextPostRev,
-          updatedBy: resolvedKeeperName,
-          updatedAt: nowIso,
-        },
-        [`${channel}:changelog`]: {
-          revision: nextClRev,
-          updatedBy: resolvedKeeperName,
-          updatedAt: nowIso,
-        },
+        ...(publishPost
+          ? {
+              [`${channel}:post`]: {
+                revision: nextPostRev,
+                updatedBy: resolvedKeeperName,
+                updatedAt: nowIso,
+              },
+            }
+          : {}),
+        ...(publishCl
+          ? {
+              [`${channel}:changelog`]: {
+                revision: nextClRev,
+                updatedBy: resolvedKeeperName,
+                updatedAt: nowIso,
+              },
+            }
+          : {}),
       }));
 
-      const nextPubPublished = isDev ? publishedPublicPost : { ...targetPost, id: postId };
-      const nextDevPublished = isDev ? { ...targetPost, id: postId } : publishedDevPost;
-      const nextStableClPublished = isDev ? publishedStableChangelog : targetCl;
-      const nextDevClPublished = isDev ? targetCl : publishedDevChangelog;
+      const nextPubPublished =
+        !isDev && publishPost ? { ...targetPost, id: postId } : publishedPublicPost;
+      const nextDevPublished =
+        isDev && publishPost ? { ...targetPost, id: postId } : publishedDevPost;
+      const nextStableClPublished =
+        !isDev && publishCl ? targetCl : publishedStableChangelog;
+      const nextDevClPublished =
+        isDev && publishCl ? targetCl : publishedDevChangelog;
 
       if (isDev) {
-        setPublishedDevPost(nextDevPublished);
-        setPublishedDevChangelog(nextDevClPublished);
-        setDevChangelogRowId(clId);
+        if (publishPost) setPublishedDevPost(nextDevPublished);
+        if (publishCl) {
+          setPublishedDevChangelog(nextDevClPublished);
+          setDevChangelogRowId(clId);
+        }
       } else {
-        setPublishedPublicPost(nextPubPublished);
-        setPublishedStableChangelog(nextStableClPublished);
-        setStableChangelogRowId(clId);
+        if (publishPost) setPublishedPublicPost(nextPubPublished);
+        if (publishCl) {
+          setPublishedStableChangelog(nextStableClPublished);
+          setStableChangelogRowId(clId);
+        }
       }
 
       // Also preserve/update the newly published version in permanent release archives
-      await upsertReleaseArchiveSnapshot(channel, targetPost, targetCl, nowIso);
+      await upsertReleaseArchiveSnapshot(
+        channel,
+        publishPost ? targetPost : prevPublishedPost,
+        publishCl ? targetCl : prevPublishedCl,
+        nowIso
+      );
       await loadPostsAndReleases(false, "hub_only");
 
       persistReleaseStateCache({
@@ -656,20 +717,37 @@ export function useReleaseNotesActions({
         publishedDevChangelog: nextDevClPublished,
       });
 
-      activePresence.broadcastDocSaved({
-        docKey: getReleaseDocKey(channel, "post"),
-        revision: nextPostRev,
-        updatedBy: resolvedKeeperName,
-        updatedAt: nowIso,
-        published: true,
-      });
-      activePresence.broadcastDocSaved({
-        docKey: getReleaseDocKey(channel, "changelog"),
-        revision: nextClRev,
-        updatedBy: resolvedKeeperName,
-        updatedAt: nowIso,
-        published: true,
-      });
+      if (publishPost) {
+        activePresence.broadcastDocSaved({
+          docKey: getReleaseDocKey(channel, "post"),
+          revision: nextPostRev,
+          updatedBy: resolvedKeeperName,
+          updatedAt: nowIso,
+          published: true,
+        });
+        import("../../utils/webPushClient")
+          .then(({ triggerPwaWebPush }) =>
+            triggerPwaWebPush({
+              type: "broadcast",
+              broadcast_type: "patch_update_logs",
+              target_scope: "hub",
+              title: targetPost.title || `Sanctuary OS ${targetPost.version || ""}`.trim(),
+              body:
+                targetPost.summary ||
+                `New ${isDev ? "Dev" : "Stable"} release notes published (${targetPost.version || "latest"}).`,
+            })
+          )
+          .catch(() => {});
+      }
+      if (publishCl) {
+        activePresence.broadcastDocSaved({
+          docKey: getReleaseDocKey(channel, "changelog"),
+          revision: nextClRev,
+          updatedBy: resolvedKeeperName,
+          updatedAt: nowIso,
+          published: true,
+        });
+      }
 
       window.dispatchEvent(
         new CustomEvent("keepers_release_posts_updated", {
@@ -685,6 +763,15 @@ export function useReleaseNotesActions({
           ),
           "success"
         );
+      return true;
+    } catch (err: any) {
+      useStore
+        .getState()
+        .pushStatus(
+          err?.message || t("alert_error", "Error"),
+          "error"
+        );
+      return false;
     } finally {
       setIsPublishing(false);
     }

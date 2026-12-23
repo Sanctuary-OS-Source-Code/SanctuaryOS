@@ -86,11 +86,11 @@ fn authorize_scoped_path(
         return Err("Blocked: relative paths are not permitted.".into());
     }
     let resolved = crate::utils::resolve_canonical_target(&target)?;
-    if crate::utils::is_blocked_sensitive_or_system_path(&resolved) {
-        return Err("Blocked: protected system or sensitive path.".into());
-    }
 
-    // Narrow app-data allowance: only `sanctuary_<workspace>_playsets.json` directly inside appDataDir.
+    // Narrow app-data allowance: ONLY `sanctuary_<workspace>_playsets.json` directly inside `appDataDir()`.
+    // Checked BEFORE `is_blocked_sensitive_or_system_path` because on Windows `appDataDir()` is
+    // `%APPDATA%\sanctuary-os`, which is identical to `dirs::config_dir().join("sanctuary-os")` and would
+    // otherwise be blocked as Sanctuary's config root.
     if let Ok(app_data) = app.path().app_data_dir() {
         let app_data_canon = canonical_or_raw(&app_data);
         if allow_app_data_root && is_within(&resolved, &app_data_canon) && is_within(&app_data_canon, &resolved) {
@@ -104,6 +104,10 @@ fn authorize_scoped_path(
                 return Ok(resolved);
             }
         }
+    }
+
+    if crate::utils::is_blocked_sensitive_or_system_path(&resolved) {
+        return Err("Blocked: protected system or sensitive path.".into());
     }
 
     for protected in protected_app_dirs() {

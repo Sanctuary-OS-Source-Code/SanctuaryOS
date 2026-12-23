@@ -166,9 +166,6 @@ const CommandCenter = React.memo(function CommandCenter({
     setIsQueuesPanelOpen,
     setIsSystemStatusOpen,
     setIsLogExpanded,
-    useInternalBrowser,
-    browserTabs,
-    setIsSideBrowserOpen,
     showDefconAlert,
     openCloudSyncGuard,
   } = useModalStore(
@@ -193,9 +190,6 @@ const CommandCenter = React.memo(function CommandCenter({
       setIsQueuesPanelOpen: s.setIsQueuesPanelOpen,
       setIsSystemStatusOpen: s.setIsSystemStatusOpen,
       setIsLogExpanded: s.setIsLogExpanded,
-      useInternalBrowser: s.useInternalBrowser,
-      browserTabs: s.browserTabs,
-      setIsSideBrowserOpen: s.setIsSideBrowserOpen,
       showDefconAlert: s.showDefconAlert,
       openCloudSyncGuard: s.openCloudSyncGuard,
     }))
@@ -987,9 +981,6 @@ const CommandCenter = React.memo(function CommandCenter({
   const backupCount = Array.isArray(backupList) ? backupList.length : 0;
   const unsavedWorkbenchCount = cwUnsavedEdits
     ? Object.keys(cwUnsavedEdits).length
-    : 0;
-  const openBrowserTabCount = Array.isArray(browserTabs)
-    ? browserTabs.length
     : 0;
 
   const jumpToPatchReadinessTool = () => {
@@ -2210,24 +2201,7 @@ const CommandCenter = React.memo(function CommandCenter({
               />
             )}
 
-            {isDesktop() ? (
-              <CommandScreenQuickLink
-                icon={t("icon_public", "public")}
-                title={t("sidebar_web_browser", "Sanctuary Browser")}
-                subtitle={
-                  openBrowserTabCount > 0
-                    ? `${openBrowserTabCount} ${t("active", "Active")} • ${useInternalBrowser
-                      ? t("cmd_browser_integrated", "Integrated Intake Ready")
-                      : t("open", "Open")
-                    }`
-                    : t(
-                      "cmd_browser_quick_sub",
-                      "Browse & Auto-Stage {Mods} Into {Vault}"
-                    )
-                }
-                onClick={() => setIsSideBrowserOpen(true)}
-              />
-            ) : (
+            {!isDesktop() && (
               <CommandScreenQuickLink
                 icon={t("icon_phonelink_ring", "phonelink_ring")}
                 title={t("sig_queue_title", "Signature Queue")}
@@ -2276,19 +2250,6 @@ const CommandCenter = React.memo(function CommandCenter({
                 />
               </div>
             </div>
-
-            {isDesktop() && (
-              <CommandScreenQuickLink
-                icon={t("icon_extension", "extension")}
-                title={t("dlc_manager_title", "DLC Manager")}
-                subtitle={t(
-                  "dlc_manager_quick_sub",
-                  "Correct installed DLC packs and mask selected DLC on game launch"
-                )}
-                onClick={() => useModalStore.getState().setIsDlcManagerOpen(true)}
-                iconColorClass="text-[var(--accent)]"
-              />
-            )}
 
             <CommandScreenQuickLink
               icon={t("icon_history", "history")}

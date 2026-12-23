@@ -742,11 +742,7 @@ export function UpdateSidePanel() {
                         ? t("icon_system_update_alt", "system_update_alt")
                         : t("icon_download", "download")
                   }
-                  label={
-                    isInstalling && downloadProgress !== null
-                      ? `${installStatusText} (${downloadProgress}%)`
-                      : installStatusText
-                  }
+                  label={installStatusText}
                   disabled={isInstalling}
                   onClick={handleInstallUpdate}
                 />

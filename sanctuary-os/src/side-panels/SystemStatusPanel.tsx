@@ -51,12 +51,21 @@ export function SystemStatusPanel({
   const { t } = useLexicon();
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const selectedVersion = useStore((state) => state.selectedVersion);
-  const { updatePayload, setIsUpdatePanelOpen, setUpdatePayload, openCloudSyncGuard } = useModalStore(
+  const ownedDLC = useStore((state) => state.ownedDLC || []);
+  const maskedDLC = useStore((state) => state.maskedDLC || []);
+  const {
+    updatePayload,
+    setIsUpdatePanelOpen,
+    setUpdatePayload,
+    openCloudSyncGuard,
+    setIsDlcManagerOpen,
+  } = useModalStore(
     useShallow((s) => ({
       updatePayload: s.updatePayload,
       setIsUpdatePanelOpen: s.setIsUpdatePanelOpen,
       setUpdatePayload: s.setUpdatePayload,
       openCloudSyncGuard: s.openCloudSyncGuard,
+      setIsDlcManagerOpen: s.setIsDlcManagerOpen,
     }))
   );
   const cloudSyncGuard = useCloudSyncGuard(activeWorkspaceId);
@@ -151,35 +160,53 @@ export function SystemStatusPanel({
         .then(async (config: any) => {
           if (config && config.vault_path) {
             try {
-              const { join } = await import("@tauri-apps/api/path");
-              const [modsPath, dataPath, devPath] = await Promise.all([
-                join(config.vault_path, "Mods"),
-                join(config.vault_path, "Data"),
-                join(config.vault_path, "Dev"),
+              const { join, dirname } = await import("@tauri-apps/api/path");
+              const vaultRoot = String(config.vault_path);
+              const parentRoot = await dirname(vaultRoot).catch(() => vaultRoot);
+              const [
+                dataInVault,
+                dataInParent,
+                devInVault,
+                devInParent,
+              ] = await Promise.all([
+                join(vaultRoot, "Data"),
+                join(parentRoot, "Data"),
+                join(vaultRoot, "Dev"),
+                join(parentRoot, "Dev"),
               ]);
 
-              const [aSize, dSize, sSize, backups] = await Promise.all([
-                invoke("get_directory_size", { path: modsPath }).catch(() => 0),
-                invoke("get_directory_size", { path: dataPath }).catch(() => 0),
-                invoke("get_directory_size", { path: devPath }).catch(() => 0),
+              const [aSize, dSizeLocal, dSizeParent, sSizeLocal, sSizeParent, backups] = await Promise.all([
+                // Active workspace Vault mods: exclude Backups, Data, Dev so nothing is double-counted
+                invoke<number>("get_directory_size", {
+                  path: vaultRoot,
+                  excludeDirs: ["Backups", "Data", "Dev", "Quarantine"],
+                }).catch(() => 0),
+                invoke<number>("get_directory_size", { path: dataInVault }).catch(() => 0),
+                dataInParent !== dataInVault
+                  ? invoke<number>("get_directory_size", { path: dataInParent }).catch(() => 0)
+                  : Promise.resolve(0),
+                invoke<number>("get_directory_size", { path: devInVault }).catch(() => 0),
+                devInParent !== devInVault
+                  ? invoke<number>("get_directory_size", { path: devInParent }).catch(() => 0)
+                  : Promise.resolve(0),
                 invoke<any[]>("get_backups", {
-                  vaultPath: config.vault_path,
+                  vaultPath: vaultRoot,
                 }).catch(() => []),
               ]);
+              const dSize = Number(dSizeLocal || 0) || Number(dSizeParent || 0);
+              const sSize = Number(sSizeLocal || 0) || Number(sSizeParent || 0);
               const bSize = backups.reduce(
                 (acc, b) => acc + (b.size_mb || 0) * 1048576,
                 0
               );
 
-              setArtifactsSize(aSize as number);
-              setDataSize(dSize as number);
-              setSandboxSize(sSize as number);
-              setTimeCapsuleSize(bSize as number);
+              setArtifactsSize(Number(aSize || 0));
+              setDataSize(dSize);
+              setSandboxSize(sSize);
+              setTimeCapsuleSize(bSize);
 
-              // Total Vault Footprint is the sum of all components
-              setVaultSize(
-                (aSize as number) + (dSize as number) + (sSize as number) + bSize
-              );
+              // Total Vault Footprint is the exact sum of non-overlapping components
+              setVaultSize(Number(aSize || 0) + dSize + sSize + bSize);
             } catch (err) {
               console.error("Failed to get vault sub-sizes", err);
             }
@@ -227,10 +254,41 @@ export function SystemStatusPanel({
         />
 
         <UniversalGroup
-          title={t("sys_info_app", "Application")}
-          icon={t("icon_desktop_windows", "desktop_windows")}
+          title={t("sys_info_game_dlc", "Game Version & DLC")}
+          icon={t("icon_sports_esports", "sports_esports")}
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <StatBox
+              label={t("target_patch", "Detected Game Version")}
+              value={selectedVersion || t("unknown", "Unknown")}
+              icon={t("icon_verified_user", "verified_user")}
+              iconColorClass="text-[var(--success)]"
+            />
+            <StatBox
+              label={t("dlc_manager_title", "Owned DLC Packs")}
+              value={
+                maskedDLC.length > 0
+                  ? `${ownedDLC.length} (${maskedDLC.length} ${t("disabled", "Disabled")})`
+                  : `${ownedDLC.length} ${t("dlc_packs_short", "Packs")}`
+              }
+              icon={t("icon_extension", "extension")}
+              iconColorClass={maskedDLC.length > 0 ? "text-[var(--warning)]" : "text-[var(--accent)]"}
+              tooltipTitle={t("dlc_manager_title", "DLC Manager")}
+              tooltipSubtitle={t(
+                "sys_stat_dlc_click_desc",
+                "Click to inspect detected DLC packs, manage ownership, or toggle packs off on launch."
+              )}
+              onClick={() => setIsDlcManagerOpen(true)}
+            />
+          </div>
+        </UniversalGroup>
+
+        <UniversalGroup
+          title={t("sys_info_os", "System Environment")}
+          icon={t("icon_devices", "devices")}
+          delayClass="delay-100"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {(() => {
               const activeUpdatePayload = isDesktop() ? updatePayload : null;
               const installedVersion = String(packageJson.version || "")
@@ -317,36 +375,11 @@ export function SystemStatusPanel({
               );
             })()}
             <StatBox
-              label={t("sys_stat_online", "Uplink Status")}
-              value={
-                telemetry
-                  ? t("sys_stat_connected_status", "Connected")
-                  : t("sys_stat_scanning_status", "Scanning...")
-              }
-              icon={t("icon_cloud", "cloud")}
-              iconColorClass={telemetry ? "text-[var(--success)]" : "text-[var(--warning)]"}
-            />
-          </div>
-        </UniversalGroup>
-
-        <UniversalGroup
-          title={t("sys_info_os", "System Environment")}
-          icon={t("icon_devices", "devices")}
-          delayClass="delay-100"
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <StatBox
               label={t("sys_stat_os_name", "Operating System")}
               value={telemetry?.host_os || navigator.userAgent}
               tooltipSubtitle={telemetry?.host_os || navigator.userAgent}
               icon={t("icon_devices", "devices")}
               iconColorClass="text-[var(--accent)]"
-            />
-            <StatBox
-              label={t("target_patch", "Detected Patch")}
-              value={selectedVersion || t("unknown", "Unknown")}
-              icon={t("icon_verified_user", "verified_user")}
-              iconColorClass="text-[var(--success)]"
             />
             <StatBox
               label={t("sys_stat_cores", "Logical Cores")}
@@ -383,13 +416,13 @@ export function SystemStatusPanel({
 
         {isDesktop() && (
           <UniversalGroup
-            title={t("sys_checks_group_title", "System Checks & Airgap Health")}
+            title={t("sys_checks_group_title", "Projection & Folder Safety")}
             icon={t("icon_verified_user", "verified_user")}
             delayClass="delay-150"
           >
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <StatBox
-                label={t("sys_check_symlink_label", "Symlink Clearance")}
+                label={t("sys_check_symlink_label", "Symlink Projection")}
                 value={
                   hasSymlinkPerms === null
                     ? t("scanning", "Scanning...")
@@ -436,7 +469,7 @@ export function SystemStatusPanel({
                 }
               />
               <StatBox
-                label={t("sys_check_cloud_label", "Cloud-Sync Check")}
+                label={t("sys_check_cloud_label", "OneDrive / Cloud Guard")}
                 value={
                   cloudSyncGuard.isLoading && !cloudSyncGuard.report
                     ? t("scanning", "Scanning...")

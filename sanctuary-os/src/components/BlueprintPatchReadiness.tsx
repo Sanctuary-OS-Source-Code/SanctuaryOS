@@ -169,57 +169,58 @@ export function BlueprintPatchReadinessView({
               focusedReport.blockingMods.length +
                 focusedReport.updatableMods.length >
                 0 &&
-              focusedReport.readyMods.length > 0 && (
-                <>
+              focusedReport.readyMods.length +
+                (focusedReport.untrackedMods?.length || 0) >
+                0 && (() => {
+                const hasLockedSaves = Boolean(
+                  focusedReport.blueprintObj?.isolateSaveFolder ||
+                    (Array.isArray(focusedReport.blueprintObj?.lockedSaves) &&
+                      focusedReport.blueprintObj.lockedSaves.length > 0)
+                );
+                return (
                   <CommandScreenQuickLink
-                    icon={t("icon_content_copy", "content_copy")}
-                    title={t(
-                      "patch_sim_btn_clone_ready",
-                      "Clone Ready {Blueprint}"
-                    )}
-                    subtitle={t(
-                      "patch_sim_clone_ready_tooltip",
-                      "Create a patch-ready copy omitting {0} {mods} requiring updates"
-                    ).replace(
-                      "{0}",
-                      String(
-                        focusedReport.blockingMods.length +
-                          focusedReport.updatableMods.length
-                      )
-                    )}
-                    onClick={() =>
-                      clonePatchReadyBlueprint(
-                        focusedReport,
-                        readiness.targetVersion,
-                        activeGameSchema,
-                        t
-                      )
+                    icon={
+                      hasLockedSaves
+                        ? t("icon_lock", "lock")
+                        : t("icon_content_copy", "content_copy")
                     }
-                    iconColorClass="text-[var(--accent)]"
-                  />
-                  <CommandScreenQuickLink
-                    icon={t("icon_lock", "lock")}
-                    title={t(
-                      "patch_sim_btn_fire_drill_save_clone",
-                      "Fire Drill Clone (Save-Locked)"
-                    )}
-                    subtitle={t(
-                      "patch_sim_fire_drill_save_clone_desc",
-                      "Clone ready {mods} plus an isolated copy of your saves so main saves cannot brick"
-                    )}
+                    title={
+                      hasLockedSaves
+                        ? t(
+                            "patch_sim_btn_clone_ready_with_saves",
+                            "Clone Ready {Blueprint} (+ Locked Saves)"
+                          )
+                        : t(
+                            "patch_sim_btn_clone_ready",
+                            "Clone Ready {Blueprint}"
+                          )
+                    }
+                    subtitle={
+                      hasLockedSaves
+                        ? t(
+                            "patch_sim_fire_drill_save_clone_desc",
+                            "Clone ready {mods} plus an isolated copy of your saves so main saves cannot brick"
+                          )
+                        : t(
+                            "patch_sim_no_locked_save_hint",
+                            "No save is locked to this {Blueprint} — cloning copies ready {mods} only."
+                          )
+                    }
                     onClick={() =>
                       clonePatchReadyBlueprint(
                         focusedReport,
                         readiness.targetVersion,
                         activeGameSchema,
                         t,
-                        { lockSaves: true, cloneSaves: true }
+                        hasLockedSaves
+                          ? { lockSaves: true, cloneSaves: true }
+                          : undefined
                       )
                     }
-                    iconColorClass="text-[var(--warning)]"
+                    iconColorClass="text-[var(--accent)]"
                   />
-                </>
-              )}
+                );
+              })()}
 
             {guidedUpdateQueue.length > 0 && focusedReport && (
               <CommandScreenQuickLink

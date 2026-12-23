@@ -145,6 +145,10 @@ async function encryptHandshakePayload(
   };
 }
 
+// Cache already-decrypted handshake rows in volatile memory so 4s polls on mobile
+// never re-run 600,000-iteration PBKDF2 for the same ciphertext.
+const decryptedHandshakeRowCache = new Map<string, CompanionPasskeyHandshakePayload>();
+
 async function decryptHandshakePayload(
   encrypted_payload: string,
   ivB64: string,
@@ -152,6 +156,9 @@ async function decryptHandshakePayload(
   userId: string,
   email?: string
 ): Promise<CompanionPasskeyHandshakePayload | null> {
+  const cacheKey = `${userId}:${ivB64}:${saltB64}:${encrypted_payload.slice(0, 32)}`;
+  const cached = decryptedHandshakeRowCache.get(cacheKey);
+  if (cached) return cached;
   try {
     const salt = base64ToBytesSafe(saltB64);
     const iv = base64ToBytesSafe(ivB64);
@@ -170,7 +177,12 @@ async function decryptHandshakePayload(
           ciphertext as unknown as BufferSource
         );
         const jsonStr = new TextDecoder().decode(decryptedBuffer);
-        return JSON.parse(jsonStr) as CompanionPasskeyHandshakePayload;
+        const parsed = JSON.parse(jsonStr) as CompanionPasskeyHandshakePayload;
+        if (decryptedHandshakeRowCache.size > 40) {
+          decryptedHandshakeRowCache.clear();
+        }
+        decryptedHandshakeRowCache.set(cacheKey, parsed);
+        return parsed;
       } catch {
         // try next key derivation version
       }
@@ -386,9 +398,13 @@ export async function startCompanionPasskeyHandshake(
       })();
     }
 
+    const legacyV1PushToken = await sha256Hex(
+      `sanctuary_citizen_passkey_handshake_v1:${user.id}:${(user.email || "").trim().toLowerCase()}`
+    );
     triggerPwaWebPush({
       type: "passkey_handshake",
       handshake_token: userToken,
+      legacy_handshake_token: legacyV1PushToken,
       title: "Approve Rig Passkey Handshake",
       body: `${payload.requestingDevice} (${payload.targetScope}) • Code: ${payload.handshakeCode}`,
       data: {

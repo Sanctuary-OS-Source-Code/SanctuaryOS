@@ -396,42 +396,72 @@ export function LandingLegalSection({
           title={t('no_results', 'No matching items found.')}
         />
       ) : (
-        <div className="sa-card-grid gap-6 w-full">
+        <div className="flex flex-col gap-8 w-full">
           {showDmcaAgent && (
-            <LiquidGlassAlertCard
-              isAlertCard={true}
-              tintedBorder={true}
-              icon={t('icon_policy', 'policy')}
-              accentVar="var(--accent)"
-              iconColorClass="text-[var(--accent)]"
-              badgeIcon={t('icon_verified_user', 'verified_user')}
-              badgeLabel={t(
-                'dmca_designated_agent_badge',
-                '17 U.S.C. § 512(c)(2) • 47 U.S.C. § 223a'
-              )}
-              overline={t(
-                'dmca_designated_agent_overline',
-                'Designated DMCA Agent, Statutory Abuse Intake & Non-Affiliation'
-              )}
-              title={t(
-                'dmca_designated_agent_card_title',
-                'Copyright (DMCA), TAKE IT DOWN Act & Publisher Non-Affiliation Notice'
-              )}
-              description={t(
-                'dmca_designated_agent_card_desc',
-                'Sanctuary Foundry operates a non-custodial metadata index and open-source local {mod} manager. Sanctuary OS is an independent software platform and is not affiliated with, endorsed by, or sponsored by any video game publisher or trademark holder. File sworn § 512(c)(3) takedowns, § 512(g)(3) counter-notices, 48-hour TAKE IT DOWN Act removals, or 18 U.S.C. § 2258A reports directly through our statutory intake.'
-              )}
-              actionLabel={
-                onOpenLegalNoticeFlow
-                  ? t('landing_open_dmca_report_btn', 'Submit DMCA / Statutory Abuse Notice')
-                  : undefined
-              }
-              actionIcon={t('icon_gavel', 'gavel')}
-              actionVariant="glass"
-              onAction={onOpenLegalNoticeFlow}
-              onClick={onOpenLegalNoticeFlow}
-            />
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                icon={t('icon_policy', 'policy')}
+                iconColorClass="text-[var(--warning)]"
+                title={t('legal_statutory_intake_heading', 'Statutory Intake & Abuse Reporting')}
+                subtitle={t(
+                  'legal_statutory_intake_sub',
+                  'DMCA § 512 takedowns, 48-hour TAKE IT DOWN Act removals, and 18 U.S.C. § 2258A reports'
+                )}
+              />
+              <div className="sa-card-grid gap-6 w-full">
+                <UniversalCard
+                  layout="vertical"
+                  onClick={onOpenLegalNoticeFlow}
+                  icon={t('icon_policy', 'policy')}
+                  bannerTopLabel={t('dmca_designated_agent_badge', '17 U.S.C. § 512 • 47 U.S.C. § 223a')}
+                  bannerBottomLabel={t('legal_statutory_intake_short', 'Statutory Intake')}
+                  title={t(
+                    'dmca_designated_agent_card_title',
+                    'Copyright (DMCA), TAKE IT DOWN Act & Publisher Non-Affiliation Notice'
+                  )}
+                  subtitle={
+                    <span className="text-[10px] font-mono tracking-widest">
+                      {t('dmca_designated_agent_overline', 'Designated DMCA Agent & Abuse Intake')}
+                    </span>
+                  }
+                  className="h-full"
+                  footer={
+                    <div className="w-full flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] truncate">
+                        {t('legal_statutory_intake_short', 'Statutory Intake')}
+                      </span>
+                      <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                        <span>{t('legal_file_notice_short', 'File Notice')}</span>
+                        <span className="material-symbols-outlined !text-[14px]">
+                          {t('icon_arrow_forward', 'arrow_forward')}
+                        </span>
+                      </span>
+                    </div>
+                  }
+                >
+                  <p className="text-[11px] text-[var(--subtext)] leading-relaxed mt-2 opacity-80 line-clamp-3">
+                    {t(
+                      'dmca_designated_agent_card_desc',
+                      'File sworn § 512(c)(3) takedowns, § 512(g)(3) counter-notices, 48-hour TAKE IT DOWN Act removals, or 18 U.S.C. § 2258A reports. Sanctuary OS is independent and not affiliated with any game publisher.'
+                    )}
+                  </p>
+                </UniversalCard>
+              </div>
+            </div>
           )}
+
+          {(showEula || showTerms || showPrivacy || showCompliance) && (
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                icon={t('icon_description', 'description')}
+                iconColorClass="text-[var(--accent)]"
+                title={t('legal_documents_heading', 'Legal Documents & Protocols')}
+                subtitle={t(
+                  'legal_documents_sub',
+                  'End-User License Agreement, Terms of Service, Privacy Protocol, and Compliance Protocol'
+                )}
+              />
+              <div className="sa-card-grid gap-6 w-full">
 
           {showEula && (
             <UniversalCard
@@ -601,6 +631,9 @@ export function LandingLegalSection({
                 )}
               </p>
             </UniversalCard>
+          )}
+              </div>
+            </div>
           )}
         </div>
       )}

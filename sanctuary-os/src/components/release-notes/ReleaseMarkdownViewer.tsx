@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useLexicon } from "../../LexiconContext";
-import { StatBox, UniversalGroup } from "../universal/UniversalLayout";
+import { SidePanelAccordion, StatBox, UniversalGroup } from "../universal/UniversalLayout";
 import { HoverTooltip } from "../../shared-components/alerts";
-import { DashboardStatTile, SidePanelFilterBar, handleOpenUrl } from "../../shared";
+import { handleOpenUrl } from "../../shared";
 import {
   getKeepersPipelineConfig,
   DEFAULT_KEEPERS_PIPELINE_CONFIG,
@@ -696,56 +696,11 @@ export function StructuredReleaseNotesView({
           </UniversalGroup>
         )}
 
-      {tabbedSections && parsed.sections.length >= 2 && (() => {
-        const tabGridCls =
-          parsed.sections.length === 2
-            ? "grid-cols-2 gap-2.5"
-            : parsed.sections.length === 3
-              ? "grid-cols-1 sm:grid-cols-3 gap-2.5"
-              : "grid-cols-2 sm:grid-cols-4 gap-2.5";
-        return (
-          <SidePanelFilterBar className={tabGridCls}>
-            {parsed.sections.map((sec, idx) => {
-              const rawSecTitle = stripPostBuilderComment(sec.title || "")
-                .replace(/\\?\[ICON:[a-zA-Z0-9_-]+\\?\]/gi, "")
-                .replace(/\*\*/g, "")
-                .trim();
-              const shortTitle =
-                rawSecTitle ||
-                `${t("section", "Section")} ${String(idx + 1).padStart(2, "0")}`;
-              const cardCount = sec.cards.length;
-              const valueMeta =
-                cardCount > 0
-                  ? `${cardCount} ${
-                      cardCount === 1 ? t("item", "Item") : t("items", "Items")
-                    }`
-                  : `${String(idx + 1).padStart(2, "0")}/${String(
-                      parsed.sections.length
-                    ).padStart(2, "0")}`;
-              return (
-                <DashboardStatTile
-                  key={`doc-sec-tab-${idx}`}
-                  variant="filter"
-                  active={activeSectionIdx === idx}
-                  onClick={() => setActiveSectionIdx(idx)}
-                  icon={resolveSectionIcon(sec.title, sec.icon)}
-                  label={tr(shortTitle)}
-                  value={valueMeta}
-                  colorClass="text-[var(--accent)]"
-                  bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
-                />
-              );
-            })}
-          </SidePanelFilterBar>
-        );
-      })()}
-
-      {(tabbedSections && parsed.sections.length >= 2
-        ? [parsed.sections[Math.min(activeSectionIdx, parsed.sections.length - 1)]]
-        : parsed.sections
-      ).map((section, sIdx) => {
+      {parsed.sections.map((section, sIdx) => {
         const orderedCards = section.cards;
         const spanFullFlags = resolveOrderedCardSpans(orderedCards);
+        const useCollapsibleOutline = tabbedSections && parsed.sections.length >= 2;
+        const isSectionOpen = !useCollapsibleOutline || activeSectionIdx === sIdx;
 
         const sectionBody = (
           <>
@@ -804,7 +759,7 @@ export function StructuredReleaseNotesView({
                   return (
                     <div
                       key={`${card.title || "card"}-${cIdx}`}
-                      className={`glass-surface rounded-2xl p-4 flex flex-col gap-3 min-w-0 h-full border border-[color-mix(in_srgb,var(--text)_10%,transparent)] ${
+                      className={`glass-surface rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 h-full border border-[color-mix(in_srgb,var(--text)_10%,transparent)] ${
                         vStyle.borderClass
                       } ${spanFull ? "md:col-span-2" : ""}`}
                     >
@@ -871,6 +826,36 @@ export function StructuredReleaseNotesView({
             <div key={`untitled-sec-${sIdx}`} className="flex flex-col gap-3.5">
               {sectionBody}
             </div>
+          );
+        }
+
+        if (useCollapsibleOutline) {
+          const cardCount = section.cards.length;
+          const countLabel =
+            cardCount > 0
+              ? `${cardCount} ${
+                  cardCount === 1 ? t("item", "Item") : t("items", "Items")
+                }`
+              : `${String(sIdx + 1).padStart(2, "0")}/${String(
+                  parsed.sections.length
+                ).padStart(2, "0")}`;
+
+          return (
+            <SidePanelAccordion
+              key={`${section.title}-${sIdx}`}
+              indexLabel={String(sIdx + 1).padStart(2, "0")}
+              title={renderCleanInlineText(tr(section.title))}
+              icon={resolveSectionIcon(section.title, section.icon)}
+              isOpen={isSectionOpen}
+              onToggle={() => setActiveSectionIdx(sIdx)}
+              statusMeta={
+                <span className="text-[10px] font-bold text-[var(--subtext)] opacity-80 tabular-nums">
+                  {countLabel}
+                </span>
+              }
+            >
+              {sectionBody}
+            </SidePanelAccordion>
           );
         }
 

@@ -713,6 +713,13 @@ body,
   translate: none !important;
 }
 
+/* OS-wide SidePanel nested box softening: eliminate heavy box-inside-box clutter across desktop & mobile */
+.sa-side-panel-window .glass-panel .glass-panel:not(.portal-glass-fix) {
+  box-shadow: none !important;
+  background-color: color-mix(in srgb, var(--text) 3%, transparent) !important;
+  border-color: color-mix(in srgb, var(--text) 9%, transparent) !important;
+}
+
 .sa-side-panel-window.sa-panel-right {
       max-width: calc(100vw - 1.5rem);
     }
@@ -839,6 +846,13 @@ nav.firefox-safe-glass {
 
 .sa-side-panel-window [data-sa-clickable="true"]:hover {
   translate: none !important;
+}
+
+/* OS-wide SidePanel nested box softening: eliminate heavy box-inside-box clutter across desktop & mobile */
+.sa-side-panel-window .glass-panel .glass-panel:not(.portal-glass-fix) {
+  box-shadow: none !important;
+  background-color: color-mix(in srgb, var(--text) 3%, transparent) !important;
+  border-color: color-mix(in srgb, var(--text) 9%, transparent) !important;
 }
 
 .sa-side-panel-window.sa-panel-right {

@@ -5,7 +5,7 @@ import { type VaultCompanionSnapshot } from "../../utils/stagingCrypto";
 import { getHighestVersion, cleanSearchName, getModFallbackUrl, formatDisplayName, handleOpenUrl } from "../../shared";
 import { formatCleanModTitle, type MissingDepTarget, type StackedModIssue } from "../../side-panels/CommandIncompatiblePanel";
 
-export type PatchModBucket = "blocking" | "update_ready" | "ready";
+export type PatchModBucket = "blocking" | "update_ready" | "untracked" | "ready";
 
 export type PatchPanelSubFilter =
   | "all"
@@ -132,6 +132,7 @@ export interface PatchEvaluatedMod {
     | "vault_archive"
     | "cloud_update"
     | "dep_update_pending"
+    | "local_untracked"
     | "awaiting_patch";
   issueKind?: PatchModIssueKind;
   reasonLabel: string;
@@ -155,6 +156,7 @@ export interface BlueprintPatchReport {
   directUpdateMods: PatchEvaluatedMod[];
   depUpdateMods: PatchEvaluatedMod[];
   autoSwapMods: PatchEvaluatedMod[];
+  untrackedMods: PatchEvaluatedMod[];
   readyMods: PatchEvaluatedMod[];
   archiveSwapReadyCount: number;
   readinessPercent: number;

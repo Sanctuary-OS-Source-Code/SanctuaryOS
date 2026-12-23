@@ -1221,26 +1221,8 @@ export default function SupporterTab() {
             "0% Platform Fee • +30 Days Dev Builds Per $5",
           )}
           icon={t("icon_confirmation_number", "confirmation_number")}
-          headerActions={
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                icon={
-                  isVerifyingWebReceipt
-                    ? t("icon_sync", "sync")
-                    : t("icon_check", "check")
-                }
-                tooltip={t(
-                  "supporter_redeem_blind_voucher_action",
-                  "Redeem & Burn Blind Voucher",
-                )}
-                variant="success"
-                disabled={isVerifyingWebReceipt}
-                onClick={handleVerifyWebReceipt}
-              />
-            </PanelHeaderGroup>
-          }
         >
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-5 mt-2 pb-8">
             <SidePanelHeroCard
               icon={t("icon_volunteer_activism", "volunteer_activism")}
               overline={

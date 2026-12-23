@@ -62,19 +62,29 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
 
    return (
       <div className={`monaco-wrapper flex-1 relative w-full h-full flex flex-col min-w-0 overflow-hidden rounded-2xl ${isResizingPreview ? 'pointer-events-none select-none' : ''}`}>
-         <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-            <div className="flex items-center gap-2 min-w-0">
-               <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-                  {language === "json" ? t("icon_data_object", "data_object") : t("icon_code", "code")}
-               </span>
-               {fileName && (
-                  <span className="text-xs font-black text-[var(--text)] truncate font-mono">
-                     {fileName}
+         <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+               <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined !text-[15px]">
+                     {language === "json" ? t("icon_data_object", "data_object") : t("icon_code", "code")}
                   </span>
-               )}
-               <span className={`${VAULT_CHIP_CLASS} !h-5 !px-2 !text-[9px] uppercase font-mono`}>
-                  {language}
-               </span>
+               </div>
+               <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  {fileName ? (
+                     <>
+                        <span className="text-xs font-black text-[var(--text)] leading-snug break-words font-mono">
+                           {fileName}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--subtext)] opacity-85 leading-snug break-words">
+                           {language}
+                        </span>
+                     </>
+                  ) : (
+                     <span className="text-xs font-black text-[var(--text)] uppercase tracking-wider leading-snug break-words font-mono">
+                        {language}
+                     </span>
+                  )}
+               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">

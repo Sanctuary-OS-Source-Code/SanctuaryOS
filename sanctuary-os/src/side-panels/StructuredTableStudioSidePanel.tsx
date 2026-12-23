@@ -504,12 +504,12 @@ export function StructuredTableStudioSidePanel({
                       </div>
                     ) : (
                       <>
-                        <div className="flex items-center justify-between gap-2 pb-1 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                          <div className="flex flex-col min-w-0">
-                            <span className="text-xs font-black text-[var(--text)] truncate">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                          <div className="flex flex-col min-w-0 flex-1">
+                            <span className="text-xs font-black text-[var(--text)] leading-snug break-words">
                               {selectedRow.row_key}
                             </span>
-                            <span className="text-[10px] font-mono text-[var(--subtext)]">
+                            <span className="text-[10px] font-mono text-[var(--subtext)] leading-snug">
                               {t("table_studio_row_label", "Row")} #{selectedRow.row_index}
                             </span>
                           </div>

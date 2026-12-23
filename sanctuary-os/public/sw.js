@@ -1,4 +1,4 @@
-const CACHE_NAME = "sanctuary-os-pwa-v13";
+const CACHE_NAME = "sanctuary-os-pwa-v14";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
@@ -123,24 +123,19 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
-      for (const client of clientList) {
-        if ("focus" in client) {
-          try {
-            const clientUrl = new URL(client.url);
-            if (
-              (clientUrl.pathname === "/" || clientUrl.pathname === "/index.html") &&
-              "navigate" in client
-            ) {
-              await client.navigate(new URL(targetUrl, self.location.origin).href);
-              return client.focus();
-            }
-          } catch {}
-          client.postMessage({
-            type: "SANCTUARY_NOTIFICATION_CLICK",
-            data: notifData,
-          });
-          return client.focus();
-        }
+      const targetClient =
+        clientList.find((c) => c.visibilityState === "visible") || clientList[0];
+      if (targetClient && "focus" in targetClient) {
+        // Focus FIRST while the OS notification-click gesture is active (avoiding await navigate() before focus()
+        // which causes Android Chrome PWAs to silently ignore focus() and stay hidden in the background).
+        targetClient.postMessage({
+          type: "SANCTUARY_NOTIFICATION_CLICK",
+          data: notifData,
+        });
+        try {
+          await targetClient.focus();
+          return;
+        } catch {}
       }
       if (self.clients.openWindow) {
         return self.clients.openWindow(new URL(targetUrl, self.location.origin).href);

@@ -55,6 +55,7 @@ import {
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
+  SidePanelAccordion,
   SidePanelFilterBar,
   VAULT_CHIP_CLASS,
 } from "./shared";
@@ -76,7 +77,6 @@ export function openSanctuaryLogin() {
 export default function AuthWrapper({ children }: { children: React.ReactNode }) {
   const {
     t,
-    osLogoUrl,
     activeLang,
     setActiveLang,
     registry,
@@ -1130,18 +1130,8 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     )
     : !isLogin && !isResetPassword && !showMfaChallenge
       ? signupStep === "security"
-        ? t("auth_signup_step4_subtitle", "Step 4 of 4 • Passkey & Quick Start")
-        : signupStep === "credentials"
-          ? t("auth_signup_step3_cred_subtitle", "Step 3 of 4 • Account Credentials")
-          : signupStep === "welcome"
-            ? t(
-              "auth_signup_step2_welcome_subtitle",
-              "Step 2 of 4 • Orientation & Legal Covenants"
-            )
-            : t(
-              "auth_signup_step1_personalize_subtitle",
-              "Step 1 of 4 • {Chameleon} & {Lexicon}"
-            )
+        ? t("auth_signup_recovery_subtitle", "Passkey & Emergency Recovery Kit")
+        : t("auth_signup_single_subtitle", "Zero-PII Account Registration")
       : t("subtitle", "Secure Network Access");
 
   const panelIcon = isPasswordRecovery
@@ -1271,93 +1261,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           ) : undefined
         }
       >
-        <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-          {/* Top Hero Card */}
-          <div className="glass-panel rounded-2xl p-4 sm:p-5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-3.5 shrink-0">
-            <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 p-1.5">
-              <img
-                src={osLogoUrl || "/icon.png"}
-                alt={t("sidebar_app_title", "Sanctuary OS")}
-                className="w-full h-full object-contain drop-shadow-sm"
-              />
-            </div>
-            <div className="flex flex-col gap-1 min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--accent)]">
-                  {t("sidebar_app_title", "Sanctuary OS")}
-                </span>
-                {!isLogin && !isResetPassword && !showMfaChallenge && !isPasswordRecovery ? (
-                  <span className={`${VAULT_CHIP_CLASS} !px-2 !py-0.5`}>
-                    <span className="material-symbols-outlined !text-[11px] text-[var(--accent)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span>
-                      {`${t("step", "Step")} ${
-                        signupStep === "security"
-                          ? "4"
-                          : signupStep === "credentials"
-                            ? "3"
-                            : signupStep === "welcome"
-                              ? "2"
-                              : "1"
-                      } / 4`}
-                    </span>
-                  </span>
-                ) : (
-                  <span className={`${VAULT_CHIP_CLASS} !px-2 !py-0.5`}>
-                    <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
-                      {t("icon_shield_lock", "shield_lock")}
-                    </span>
-                    <span>
-                      {t("auth_hero_security_badge", "Blinded Email • 600k PBKDF2 • FIDO2")}
-                    </span>
-                  </span>
-                )}
-              </div>
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
-                {isPasswordRecovery
-                  ? t(
-                    "auth_recovery_subtitle",
-                    "Enter and confirm a new password to complete your account recovery."
-                  )
-                  : showMfaChallenge
-                    ? t(
-                      "auth_mfa_passkey_prompt_desc",
-                      "Verify your identity using your enrolled FIDO2 Passkey or authenticator code."
-                    )
-                    : isResetPassword
-                      ? t(
-                        "auth_panel_reset_desc",
-                        "Select your recovery method below: FIDO2 Passkey, 256-Bit Sovereign Recovery Key, or Standard Email Link."
-                      )
-                      : isLogin
-                        ? t(
-                          "auth_panel_signin_desc",
-                          "Sign in with a FIDO2 Passkey or your account credentials to sync cloud {blueprints}, diagnostic reports, and supporter perks."
-                        )
-                        : signupStep === "security"
-                          ? t(
-                            "auth_signup_step2_hero_desc",
-                            "Your Sanctuary identity is active! Before entering the OS, bind a FIDO2 Passkey for 1-click sign-in and save your Emergency Recovery Kit."
-                          )
-                          : signupStep === "credentials"
-                            ? t(
-                              "network_access_guidelines_desc",
-                              "Zero-PII identity protection and encrypted cloud sync across all Sanctuary workspaces."
-                            )
-                            : signupStep === "welcome"
-                              ? t(
-                                "auth_signup_step1_hero_desc",
-                                "Welcome to Sanctuary OS! Explore our local-first architecture and accept the User Legal Covenants & 13+ eligibility requirements to begin."
-                              )
-                              : t(
-                                "auth_signup_personalize_hero_desc",
-                                "Set your mood first! Choose everyday Standard English or Sanctuary's sci-fi terminology and pick a visual {Chameleon} before reviewing OS covenants and creating your account."
-                              )}
-              </p>
-            </div>
-          </div>
-
+        <div className="flex flex-col gap-3.5 mt-1 relative z-10 w-full pb-8">
           {/* Primary Mode Switcher Tiles (Sign In vs Create Account) */}
           {!isPasswordRecovery && !showMfaChallenge && signupStep !== "security" && (
             <SidePanelFilterBar className="sm:grid-cols-2 gap-3 shrink-0">
@@ -1386,13 +1290,8 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                 onClick={() => {
                   setIsLogin(false);
                   setIsResetPassword(false);
-                  setSignupStep(
-                    signupLegalAccepted && signupAgeConfirmed
-                      ? "credentials"
-                      : signupStyleConfirmed
-                        ? "welcome"
-                        : "personalize"
-                  );
+                  setSignupStep("personalize");
+                  setEmail("");
                   setGeneratedKeyPreview("");
                   setStatus("");
                 }}
@@ -1403,15 +1302,20 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           {/* Status / Error Feedback Banner */}
           {status && (
             <div
-              className={`px-4 py-3 rounded-2xl bg-transparent border text-xs font-bold leading-relaxed flex items-start gap-2.5 shrink-0 ${isStatusError
-                ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] text-[var(--danger)]"
+              className={`px-4 py-3 rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-xs font-bold leading-relaxed flex items-start gap-2.5 shrink-0 ${isStatusError
+                ? "text-[var(--danger)]"
                 : isStatusSuccess
-                  ? "border-[color-mix(in_srgb,var(--success)_45%,transparent)] text-[var(--success)]"
-                  : "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[var(--accent)]"
+                  ? "text-[var(--success)]"
+                  : "text-[var(--text)]"
                 }`}
             >
               <span
                 className={`material-symbols-outlined !text-[17px] shrink-0 mt-0.5 ${isProcessing ? "animate-spin" : ""
+                  } ${isStatusError
+                    ? "text-[var(--danger)]"
+                    : isStatusSuccess
+                      ? "text-[var(--success)]"
+                      : "text-[var(--accent)]"
                   }`}
               >
                 {isStatusError
@@ -1459,76 +1363,171 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                 completeAuthenticatedTransition(newSess);
               }}
             />
-          ) : signupStep === "personalize" ? (
-            <AuthOnboardingPersonalizeView t={t} activeLang={activeLang} setActiveLang={setActiveLang} useGlobalLexicon={useGlobalLexicon} setUseGlobalLexicon={setUseGlobalLexicon} setGlobalLexiconId={setGlobalLexiconId} currentTheme={currentTheme} activeThemeId={activeThemeId} setActiveThemeId={setActiveThemeId} useGlobalTheme={useGlobalTheme} setUseGlobalTheme={setUseGlobalTheme} setGlobalThemeId={setGlobalThemeId} setSignupStep={setSignupStep} setSignupStyleConfirmed={setSignupStyleConfirmed} setStatus={setStatus} onboardingLexiconOptions={onboardingLexiconOptions} onboardingThemeOptions={onboardingThemeOptions} currentThemeIsDark={currentThemeIsDark} />
-          ) : signupStep === "welcome" ? (
-            <AuthOnboardingWelcomeView t={t} currentTheme={currentTheme} activeThemeId={activeThemeId} setSignupStep={setSignupStep} signupLegalAccepted={signupLegalAccepted} setSignupLegalAccepted={setSignupLegalAccepted} signupAgeConfirmed={signupAgeConfirmed} setSignupAgeConfirmed={setSignupAgeConfirmed} reviewedUserDocs={reviewedUserDocs} setReviewedUserDocs={setReviewedUserDocs} setActiveOnboardingDrawerTab={setActiveOnboardingDrawerTab} setStatus={setStatus} activeLexiconDisplayName={activeLexiconDisplayName} />
           ) : (
-            /* STEP 3 OF 4: CREATE ACCOUNT CREDENTIALS (REGISTER IDENTITY) */
-            <div className="flex flex-col gap-4 shrink-0">
-              {/* Completed Steps Summary Card */}
-              <div className="glass-panel p-4 rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-between gap-3">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[10px] font-black text-[var(--accent)] uppercase tracking-widest flex items-center gap-1.5">
-                    <span className="material-symbols-outlined !text-[14px] text-[var(--success)]">
-                      {t("icon_check_circle", "check_circle")}
-                    </span>
-                    <span>{t("step_completed", "Step Completed")}</span>
-                  </span>
-                  <h4 className="text-sm font-black text-[var(--text)] truncate m-0">
-                    {t(
-                      "auth_covenants_confirmed_strip",
-                      "User Legal Covenants & 13+ Eligibility Confirmed"
-                    )}
-                  </h4>
-                  <p className="text-[11px] text-[var(--subtext)] opacity-80 truncate m-0">
-                    {`${currentTheme?.name || activeThemeId} • ${activeLexiconDisplayName} • ${t("landing_terms", "Terms of Service")} & ${t("landing_privacy", "Privacy Protocol")}`}
-                  </p>
-                </div>
-                <ActionButton
-                  type="button"
-                  variant="glass"
-                  icon={t("icon_arrow_back", "arrow_back")}
-                  label={t("back", "Back")}
-                  onClick={() => {
-                    setSignupStep("welcome");
-                    setStatus("");
-                  }}
-                  className="!px-3.5 !py-2 shrink-0"
-                />
-              </div>
-
-              <form
-                onSubmit={handleAuth}
-                className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0"
-                noValidate
-              >
-                <div className="px-5 py-3.5 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined !text-[16px]">
-                        {t("icon_person_add", "person_add")}
+            /* COLLAPSIBLE ACCORDION REGISTRATION FLOW (PERSONALIZE -> COVENANTS -> CREDENTIALS) */
+            <div className="flex flex-col gap-3.5 shrink-0">
+              {/* Accordion Step 1: Personalize Sanctuary */}
+              <SidePanelAccordion
+                indexLabel="01"
+                title={t("auth_accordion_personalize_title", "Personalize Sanctuary")}
+                subtitle={`${currentTheme?.name || activeThemeId} • ${activeLexiconDisplayName}`}
+                icon={
+                  signupStyleConfirmed
+                    ? t("icon_check_circle", "check_circle")
+                    : t("icon_palette", "palette")
+                }
+                iconColorClass={
+                  signupStyleConfirmed ? "text-[var(--success)]" : "text-[var(--accent)]"
+                }
+                isOpen={signupStep === "personalize"}
+                onToggle={() => {
+                  setSignupStep("personalize");
+                  setStatus("");
+                }}
+                statusMeta={
+                  signupStyleConfirmed ? (
+                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                      <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
+                        {t("icon_check", "check")}
                       </span>
-                    </div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                      {t("auth_card_credentials_security_title", "Account Credentials & Security")}
+                      <span className="text-[var(--success)]">
+                        {t("status_done", "Done")}
+                      </span>
                     </span>
-                  </div>
+                  ) : undefined
+                }
+              >
+                <AuthOnboardingPersonalizeView
+                  embedded
+                  t={t}
+                  activeLang={activeLang}
+                  setActiveLang={setActiveLang}
+                  useGlobalLexicon={useGlobalLexicon}
+                  setUseGlobalLexicon={setUseGlobalLexicon}
+                  setGlobalLexiconId={setGlobalLexiconId}
+                  currentTheme={currentTheme}
+                  activeThemeId={activeThemeId}
+                  setActiveThemeId={setActiveThemeId}
+                  useGlobalTheme={useGlobalTheme}
+                  setUseGlobalTheme={setUseGlobalTheme}
+                  setGlobalThemeId={setGlobalThemeId}
+                  setSignupStep={setSignupStep}
+                  setSignupStyleConfirmed={setSignupStyleConfirmed}
+                  setStatus={setStatus}
+                  onboardingLexiconOptions={onboardingLexiconOptions}
+                  onboardingThemeOptions={onboardingThemeOptions}
+                  currentThemeIsDark={currentThemeIsDark}
+                />
+              </SidePanelAccordion>
 
-                  <ActionButton
-                    type="button"
-                    variant="glass"
-                    icon={t("icon_vpn_key", "vpn_key")}
-                    label={t(
-                      "auth_sovereign_key_btn_generate",
-                      "Generate 256-Bit Key & Copy"
-                    )}
-                    onClick={() => handleGenerateSovereignPassword("signup")}
-                    className="!px-3.5 !py-2 !text-[10px] shrink-0"
-                  />
-                </div>
+              {/* Accordion Step 2: Welcome & Legal Covenants */}
+              <SidePanelAccordion
+                indexLabel="02"
+                title={t("auth_accordion_covenants_title", "Orientation & Legal Covenants")}
+                subtitle={t(
+                  "auth_accordion_covenants_sub",
+                  "Terms of Service, Privacy Protocol, EULA & 13+ Eligibility"
+                )}
+                icon={
+                  signupLegalAccepted && signupAgeConfirmed
+                    ? t("icon_check_circle", "check_circle")
+                    : t("icon_gavel", "gavel")
+                }
+                iconColorClass={
+                  signupLegalAccepted && signupAgeConfirmed
+                    ? "text-[var(--success)]"
+                    : "text-[var(--accent)]"
+                }
+                isOpen={signupStep === "welcome"}
+                onToggle={() => {
+                  setSignupStep("welcome");
+                  setStatus("");
+                }}
+                statusMeta={
+                  <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                    <span
+                      className={`material-symbols-outlined !text-[11px] ${
+                        signupLegalAccepted && signupAgeConfirmed
+                          ? "text-[var(--success)]"
+                          : "text-[var(--warning)]"
+                      }`}
+                    >
+                      {signupLegalAccepted && signupAgeConfirmed
+                        ? t("icon_check", "check")
+                        : t("icon_verified", "verified")}
+                    </span>
+                    <span
+                      className={
+                        signupLegalAccepted && signupAgeConfirmed
+                          ? "text-[var(--success)]"
+                          : "text-[var(--warning)]"
+                      }
+                    >
+                      {signupLegalAccepted && signupAgeConfirmed
+                        ? t("status_done", "Done")
+                        : t("badge_required", "Required")}
+                    </span>
+                  </span>
+                }
+              >
+                <AuthOnboardingWelcomeView
+                  embedded
+                  t={t}
+                  currentTheme={currentTheme}
+                  activeThemeId={activeThemeId}
+                  setSignupStep={setSignupStep}
+                  signupLegalAccepted={signupLegalAccepted}
+                  setSignupLegalAccepted={setSignupLegalAccepted}
+                  signupAgeConfirmed={signupAgeConfirmed}
+                  setSignupAgeConfirmed={setSignupAgeConfirmed}
+                  reviewedUserDocs={reviewedUserDocs}
+                  setReviewedUserDocs={setReviewedUserDocs}
+                  setActiveOnboardingDrawerTab={setActiveOnboardingDrawerTab}
+                  setStatus={setStatus}
+                  activeLexiconDisplayName={activeLexiconDisplayName}
+                />
+              </SidePanelAccordion>
 
-                <div className="p-5 flex flex-col gap-4">
+              {/* Accordion Step 3: Account Credentials & Security */}
+              <SidePanelAccordion
+                indexLabel="03"
+                title={t("auth_card_credentials_security_title", "Account Credentials & Security")}
+                subtitle={t("auth_badge_pbkdf2", "600k PBKDF2 + Bcrypt")}
+                icon={t("icon_person_add", "person_add")}
+                iconColorClass="text-[var(--accent)]"
+                isOpen={signupStep === "credentials"}
+                onToggle={() => {
+                  setSignupStep("credentials");
+                  setStatus("");
+                }}
+                statusMeta={
+                  !signupLegalAccepted || !signupAgeConfirmed ? (
+                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                      <span className="material-symbols-outlined !text-[11px] text-[var(--subtext)]">
+                        {t("icon_lock", "lock")}
+                      </span>
+                    </span>
+                  ) : undefined
+                }
+              >
+                <form
+                  onSubmit={(e) => {
+                    if (!signupLegalAccepted || !signupAgeConfirmed) {
+                      e.preventDefault();
+                      setSignupStep("welcome");
+                      setStatus(
+                        t(
+                          "auth_signup_accept_required_btn",
+                          "Accept Covenants & Age Above"
+                        )
+                      );
+                      return;
+                    }
+                    handleAuth(e);
+                  }}
+                  className="flex flex-col gap-4"
+                  noValidate
+                >
                   {generatedKeyPreview && (
                     <div className="glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--text)_18%,transparent)] flex items-center justify-between gap-2.5 animate-in fade-in duration-200">
                       <div className="flex flex-col min-w-0 flex-1">
@@ -1590,14 +1589,15 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                         </span>
                         <input
                           type="text"
-                          name="blind-seed"
+                          name="sanctuary-blind-seed-optional"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          autoComplete="off"
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           spellCheck="false"
                           placeholder={t(
-                            "auth_blind_seed_optional_ph",
-                            "Optional — hashed locally, never stored"
+                            "auth_blind_seed_optional_ph_short",
+                            "Optional (hashed locally)"
                           )}
                           className="w-full glass-surface rounded-xl pl-10 pr-3.5 py-3 text-sm font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
                         />
@@ -1660,6 +1660,18 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                     </div>
                   </div>
 
+                  <ActionButton
+                    type="button"
+                    variant="glass"
+                    icon={t("icon_vpn_key", "vpn_key")}
+                    label={t(
+                      "auth_sovereign_key_btn_generate",
+                      "Generate 256-Bit Key & Copy"
+                    )}
+                    onClick={() => handleGenerateSovereignPassword("signup")}
+                    className="w-full"
+                  />
+
                   {isStandaloneFork && (
                     <div className="flex flex-col gap-1.5">
                       <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)] px-1">
@@ -1691,36 +1703,29 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
 
                   {/* Mandatory Zero-PII Blinded Alias Notice + Recovery Warning */}
                   <div className="glass-surface rounded-2xl p-4 flex flex-col gap-2.5 text-left border border-[color-mix(in_srgb,var(--text)_18%,transparent)]">
-                    <div className="flex items-start justify-between gap-2.5 w-full">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--success)] flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined !text-[17px]">
-                            {t("icon_visibility_off", "visibility_off")}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <span className="text-xs font-black text-[var(--text)] leading-snug">
-                            {t(
-                              "auth_mandatory_zero_pii_title",
-                              "Mandatory Zero-PII Blinded Identity (Zero Real Emails Stored)"
-                            )}
-                          </span>
-                          <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
-                            {t(
-                              "auth_mandatory_zero_pii_desc",
-                              "Sanctuary OS never stores personal email addresses. Your login handle is blinded on-device via 600,000-iteration PBKDF2-HMAC-SHA256 before transmission."
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                      <span className={`${VAULT_CHIP_CLASS} shrink-0 ml-auto`}>
-                        <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
-                          {t("icon_shield_lock", "shield_lock")}
+                    <div className="flex items-start gap-2.5 w-full">
+                      <div className="w-8 h-8 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--success)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[17px]">
+                          {t("icon_visibility_off", "visibility_off")}
                         </span>
-                        <span className="text-[var(--success)]">
+                      </div>
+                      <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[var(--success)]">
                           {t("settings_zero_pii_badge", "Zero-PII")}
                         </span>
-                      </span>
+                        <span className="text-xs font-black text-[var(--text)] leading-snug">
+                          {t(
+                            "auth_mandatory_zero_pii_title",
+                            "Mandatory Zero-PII Blinded Identity (Zero Real Emails Stored)"
+                          )}
+                        </span>
+                        <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
+                          {t(
+                            "auth_mandatory_zero_pii_desc",
+                            "Sanctuary OS never stores personal email addresses. Your login handle is blinded on-device via 600,000-iteration PBKDF2-HMAC-SHA256 before transmission."
+                          )}
+                        </span>
+                      </div>
                     </div>
 
                     {blindSignupPreview && (
@@ -1753,204 +1758,169 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
                   <ActionButton
                     type="submit"
                     disabled={isProcessing}
-                    variant="glass"
-                    icon={t("icon_arrow_forward", "arrow_forward")}
+                    variant={signupLegalAccepted && signupAgeConfirmed ? "accent" : "glass"}
+                    icon={
+                      signupLegalAccepted && signupAgeConfirmed
+                        ? t("icon_arrow_forward", "arrow_forward")
+                        : t("icon_gavel", "gavel")
+                    }
                     label={
                       isProcessing
                         ? t("status_authenticating", "Authenticating...")
-                        : t("auth_signup_continue_btn", "Create Identity & Continue")
+                        : signupLegalAccepted && signupAgeConfirmed
+                          ? t("auth_signup_continue_btn", "Create Identity & Continue")
+                          : t("auth_signup_accept_required_btn", "Accept Covenants & Age Above")
                     }
                     className="w-full"
                   />
-                </div>
-              </form>
-
-              {/* Restored Network & Privacy Guidelines (Security Protocols) Info Card */}
-              <div className="glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0">
-                <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--text)]">
-                      {t("network_access_guidelines", "Network & Privacy Guidelines")}
-                    </span>
-                  </div>
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[11px] text-[var(--success)]">
-                      {t("icon_shield_lock", "shield_lock")}
-                    </span>
-                    <span>
-                      {t("auth_hero_security_badge", "Blinded Email • 600k PBKDF2 • FIDO2")}
-                    </span>
-                  </span>
-                </div>
-
-                <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                      {t("icon_visibility_off", "visibility_off")}
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[11px] font-black text-[var(--text)] leading-tight">
-                        {t("auth_guideline_blind_title", "Blinded Email Alias")}
-                      </span>
-                      <span className="text-[10px] font-medium text-[var(--subtext)] leading-relaxed">
-                        {t(
-                          "auth_guideline_blind_desc",
-                          "Your email is deterministically derived on-device (600k PBKDF2-SHA256) before transmission so no plaintext email is stored in the Hub database."
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                      {t("icon_enhanced_encryption", "enhanced_encryption")}
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[11px] font-black text-[var(--text)] leading-tight">
-                        {t("auth_guideline_pbkdf2_title", "600k PBKDF2 + Bcrypt")}
-                      </span>
-                      <span className="text-[10px] font-medium text-[var(--subtext)] leading-relaxed">
-                        {t(
-                          "auth_guideline_pbkdf2_desc",
-                          "Your password is stretched 600,000 times on your client before uplink and bcrypt-hashed by the server—your plaintext password is never transmitted."
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--warning)] shrink-0 mt-0.5">
-                      {t("icon_vpn_key", "vpn_key")}
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[11px] font-black text-[var(--text)] leading-tight">
-                        {t("auth_guideline_recovery_title", "Sovereign Keys & Recovery")}
-                      </span>
-                      <span className="text-[10px] font-medium text-[var(--subtext)] leading-relaxed">
-                        {t(
-                          "auth_guideline_recovery_desc",
-                          "Blinded accounts cannot receive reset emails. Save your 256-Bit Sovereign Key or enroll a FIDO2 Passkey for instant recovery."
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="glass-surface rounded-xl p-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex items-start gap-2.5">
-                    <span className="material-symbols-outlined !text-[16px] text-[var(--success)] shrink-0 mt-0.5">
-                      {t("icon_passkey", "passkey")}
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[11px] font-black text-[var(--text)] leading-tight">
-                        {t("auth_guideline_lockdown_title", "FIDO2 Public-Key & Scrubbing")}
-                      </span>
-                      <span className="text-[10px] font-medium text-[var(--subtext)] leading-relaxed">
-                        {t(
-                          "auth_guideline_lockdown_desc",
-                          "FIDO2 Passkeys authenticate via phishing-resistant public-key cryptography (no shared secret transmitted), and machine paths are scrubbed locally."
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                </form>
+              </SidePanelAccordion>
             </div>
           )}
 
-          <div className="glass-panel rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5">
-            {(() => {
-              const activeExtAuth = getActiveExternalWorkspace();
-              const hasUplink = Boolean(activeExtAuth || activeRuntimeUplink?.supabase_url);
-              return (
-                <>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setShowUplinkConnector((v) => !v)}
-                      className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-[var(--accent)] hover:opacity-85 transition-opacity"
-                    >
-                      <span className="material-symbols-outlined !text-[15px]">
-                        {t("icon_hub", "hub")}
+          {(() => {
+            const activeExtAuth = getActiveExternalWorkspace();
+            const hasUplink = Boolean(activeExtAuth || activeRuntimeUplink?.supabase_url);
+            const isUplinkExpanded = showUplinkConnector || hasUplink;
+            return (
+              <div
+                className={`glass-panel rounded-2xl border transition-all flex flex-col shrink-0 overflow-hidden ${
+                  isUplinkExpanded
+                    ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                    : "border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                }`}
+              >
+                <div className="p-4 flex flex-col gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowUplinkConnector((v) => !v)}
+                    className="group text-left cursor-pointer flex flex-col gap-3 w-full"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined !text-[22px]">
+                          {t("icon_hub", "hub")}
+                        </span>
+                      </div>
+                      <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                        <span
+                          className={`material-symbols-outlined !text-[11px] ${
+                            hasUplink ? "text-[var(--success)]" : "text-[var(--subtext)]"
+                          }`}
+                        >
+                          {hasUplink ? t("icon_check_circle", "check_circle") : t("icon_public", "public")}
+                        </span>
+                        <span className={hasUplink ? "text-[var(--success)]" : ""}>
+                          {hasUplink ? t("active", "Active") : t("optional", "Optional")}
+                        </span>
                       </span>
-                      <span>
+                    </div>
+
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-sm font-black text-[var(--text)] leading-snug">
                         {hasUplink
-                          ? t("uplink_runtime_active_short", "Spoke Uplink Active")
-                          : t("uplink_connect_spoke_btn", "Connect to Partner Spoke (SANCTUARY-UPLINK://)")}
+                          ? t("uplink_runtime_active_short", "External Spoke Uplink Active")
+                          : t("uplink_connect_custom_title", "Connect Custom / External Spoke")}
                       </span>
-                    </button>
-                    {hasUplink && (
+                      <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 break-all">
+                        {hasUplink
+                          ? activeExtAuth?.supabase_url || activeRuntimeUplink?.supabase_url
+                          : t(
+                              "uplink_connect_custom_sub",
+                              "Optional — only needed if you have an invite code from an independent or self-hosted community server."
+                            )}
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 text-xs font-black">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80">
+                      {t("uplink_card_meta", "Community Server")}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      {hasUplink && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeExtAuth) {
+                              removeExternalWorkspace(activeExtAuth.id);
+                              localStorage.setItem("sanctuary_last_active_workspace", "default_workspace");
+                              localStorage.setItem("sanctuary_active_workspace", "default_workspace");
+                            } else {
+                              setRuntimeUplinkBundle(null);
+                            }
+                            window.location.reload();
+                          }}
+                          className="text-xs font-black text-[var(--danger)] hover:underline cursor-pointer"
+                        >
+                          {t("uplink_disconnect_btn", "Disconnect")}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (activeExtAuth) {
-                            removeExternalWorkspace(activeExtAuth.id);
-                            localStorage.setItem("sanctuary_last_active_workspace", "default_workspace");
-                            localStorage.setItem("sanctuary_active_workspace", "default_workspace");
-                          } else {
-                            setRuntimeUplinkBundle(null);
-                          }
-                          window.location.reload();
-                        }}
-                        className="text-[10px] font-black uppercase tracking-wider text-[var(--danger)] hover:underline"
+                        onClick={() => setShowUplinkConnector((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[var(--accent)] cursor-pointer"
                       >
-                        {t("uplink_disconnect_btn", "Disconnect Uplink")}
+                        <span>
+                          {isUplinkExpanded
+                            ? t("uplink_card_hide", "Hide")
+                            : t("uplink_card_open", "Enter Invite Code")}
+                        </span>
+                        <span className="material-symbols-outlined !text-[15px]">
+                          {isUplinkExpanded
+                            ? t("icon_expand_less", "expand_less")
+                            : t("icon_arrow_forward", "arrow_forward")}
+                        </span>
                       </button>
-                    )}
+                    </div>
                   </div>
-                  {(showUplinkConnector || hasUplink) && (
-                    <div className="flex flex-col gap-2">
-                      {(activeExtAuth?.supabase_url || activeRuntimeUplink?.supabase_url) && (
-                        <div className="text-[10px] font-mono text-[var(--subtext)] truncate">
-                          {activeExtAuth?.supabase_url || activeRuntimeUplink?.supabase_url}
-                        </div>
-                      )}
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={runtimeUplinkInput}
-                          onChange={(e) => setRuntimeUplinkInput(e.target.value)}
-                          placeholder={t("uplink_input_placeholder", "SANCTUARY-UPLINK://...")}
-                          className="flex-1 min-w-0 glass-surface rounded-xl px-3 py-2 text-[11px] font-mono text-[var(--text)] outline-none border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:border-[color-mix(in_srgb,var(--accent)_50%,transparent)]"
-                        />
-                        <ActionButton
-                          variant="accent"
-                          icon={t("icon_hub", "hub")}
-                          label={t("btn_connect", "Connect")}
-                          disabled={!runtimeUplinkInput.trim()}
-                          onClick={() => {
-                            const parsed = parseUplinkBundle(runtimeUplinkInput);
-                            if (!parsed) {
-                              setStatus(
-                                t("uplink_invalid_bundle_err", "Invalid SANCTUARY-UPLINK:// bundle.")
-                              );
-                              return;
+                </div>
+
+                {isUplinkExpanded && (
+                  <div className="px-4 pb-4 pt-3 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] grid grid-cols-1 sm:grid-cols-[1fr_auto] items-stretch sm:items-center gap-2.5 animate-in fade-in duration-150">
+                    <input
+                      type="text"
+                      value={runtimeUplinkInput}
+                      onChange={(e) => setRuntimeUplinkInput(e.target.value)}
+                      placeholder={t("uplink_input_placeholder", "Paste SANCTUARY-UPLINK:// invite code...")}
+                      className="w-full min-w-0 h-11 glass-surface rounded-xl px-3.5 text-xs font-mono font-bold text-[var(--text)] outline-none border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:border-[var(--accent)] transition-all"
+                    />
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_hub", "hub")}
+                      label={t("btn_connect", "Connect")}
+                      disabled={!runtimeUplinkInput.trim()}
+                      className="w-full sm:w-auto shrink-0"
+                        onClick={() => {
+                          const parsed = parseUplinkBundle(runtimeUplinkInput);
+                          if (!parsed) {
+                            setStatus(
+                              t("uplink_invalid_bundle_err", "Invalid SANCTUARY-UPLINK:// bundle.")
+                            );
+                            return;
+                          }
+                          if (getCompiledForkOverlay()?.uplinkBundle) {
+                            if (setRuntimeUplinkBundle(runtimeUplinkInput)) {
+                              window.location.reload();
                             }
-                            if (getCompiledForkOverlay()?.uplinkBundle) {
-                              if (setRuntimeUplinkBundle(runtimeUplinkInput)) {
-                                window.location.reload();
-                              }
-                            } else {
-                              const created = upsertExternalWorkspaceFromBundle(runtimeUplinkInput, {
-                                confirmProvenance: true,
-                              });
-                              if (created) {
-                                localStorage.setItem("sanctuary_last_active_workspace", created.id);
-                                localStorage.setItem("sanctuary_active_workspace", created.id);
+                          } else {
+                            const created = upsertExternalWorkspaceFromBundle(runtimeUplinkInput, {
+                              confirmProvenance: true,
+                            });
+                            if (created) {
+                              localStorage.setItem("sanctuary_last_active_workspace", created.id);
+                              localStorage.setItem("sanctuary_active_workspace", created.id);
                                 useStore.getState().setActiveWorkspaceId(created.id);
                                 window.location.reload();
                               }
                             }
                           }}
                         />
-                      </div>
                     </div>
                   )}
-                </>
-              );
-            })()}
-          </div>
+              </div>
+            );
+          })()}
         </div>
       </SidePanel>
 

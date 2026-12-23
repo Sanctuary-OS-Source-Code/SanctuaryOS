@@ -386,7 +386,9 @@ export const PatchModRowCard = React.memo(function PatchModRowCard({
         ? "text-[var(--accent)]"
         : item.bucket === "update_ready"
           ? "text-[var(--warning)]"
-          : "text-[var(--success)]";
+          : item.bucket === "untracked"
+            ? "text-[var(--subtext)]"
+            : "text-[var(--success)]";
 
   const bucketBadgeText =
     item.bucket === "blocking"
@@ -405,7 +407,9 @@ export const PatchModRowCard = React.memo(function PatchModRowCard({
           ? t("patch_sim_dep_update_chip", "Pending Dep Update")
           : item.bucket === "update_ready"
             ? t("btn_update", "Update")
-            : t("patch_sim_ready_label", "Ready");
+            : item.bucket === "untracked"
+              ? t("patch_sim_untracked_local", "Local / Untracked")
+              : t("patch_sim_ready_label", "Ready");
 
   const gameVerChipLabel = formatGameVersionChipLabel(
     item.compatibleVersions,

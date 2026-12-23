@@ -349,6 +349,15 @@ export function SanctuaryCodexSidePanel() {
       }
     };
 
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace("#", "").trim().toLowerCase();
+      const mapped = LEGAL_DOC_MAP[hash];
+      if (mapped) {
+        setViewMode("ui");
+        setSelectedDoc(mapped);
+      }
+    };
+
     const handleCloseCodex = () => {
       setIsDirectoryOpen(false);
       setSelectedDoc(null);
@@ -357,10 +366,13 @@ export function SanctuaryCodexSidePanel() {
     window.addEventListener(SANCTUARY_OPEN_CODEX_EVENT, handleOpenCodex);
     window.addEventListener(SANCTUARY_CLOSE_CODEX_EVENT, handleCloseCodex);
     window.addEventListener("open_legal_doc", handleOpenLegalEvent);
+    window.addEventListener("hashchange", handleHashChange);
+    handleHashChange();
     return () => {
       window.removeEventListener(SANCTUARY_OPEN_CODEX_EVENT, handleOpenCodex);
       window.removeEventListener(SANCTUARY_CLOSE_CODEX_EVENT, handleCloseCodex);
       window.removeEventListener("open_legal_doc", handleOpenLegalEvent);
+      window.removeEventListener("hashchange", handleHashChange);
     };
   }, []);
 

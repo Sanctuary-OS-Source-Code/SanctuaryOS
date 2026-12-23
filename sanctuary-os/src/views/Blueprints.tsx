@@ -109,6 +109,9 @@ export default function Blueprints({
   onRefreshMods,
 }: any) {
   const { t } = useLexicon();
+  const [expandedCloudSection, setExpandedCloudSection] = useState<
+    "in_vault" | "not_in_vault" | null
+  >(null);
   const { ownedDLC, maskedDLC, selectedVersion, modList, activeGameSchema, ignoredGlobal, session, patchFireDrillEnabled, setView, activeWorkspaceId } = useStore(
     useShallow((s) => ({
       ownedDLC: s.ownedDLC,
@@ -1670,233 +1673,312 @@ export default function Blueprints({
         </div>
       )}
 
-      {activeTab === "NETWORK" && (
-        <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full pb-32">
-          <CommandScreenSectionHeading
-            title={t("btn_my_cloud_blueprints", "My Cloud {Blueprints}")}
-            icon={t("icon_cloud", "cloud")}
-            iconColorClass="text-sky-500"
-            className="!mb-0"
-          />
-          <div className="sa-card-grid h-full">
-            {myCloudBlueprints.length === 0 ? (
+      {activeTab === "NETWORK" && (() => {
+        const sortedCloud = [...filteredCloudBlueprints].sort(
+          (a, b) =>
+            new Date(b.bp?.created_at || 0).getTime() -
+            new Date(a.bp?.created_at || 0).getTime()
+        );
+        const inVaultCloud = sortedCloud.filter((item) => item.inVault);
+        const notInVaultCloud = sortedCloud.filter((item) => !item.inVault);
+
+        const renderCloudBlueprintCard = ({ bp, inVault }: { bp: any; inVault: boolean }) => {
+          const bpModCount = bp.artifacts
+            ? countBlueprintArtifacts(bp.artifacts, activeGameSchema)
+            : 0;
+          return (
+            <UniversalCard
+              key={bp.code}
+              layout="vertical"
+              isActive={inVault}
+              icon={
+                inVault
+                  ? t("icon_cloud_done", "cloud_done")
+                  : t("icon_cloud_download", "cloud_download")
+              }
+              customIcon={
+                <DynamicBlueprintPreviewBanner
+                  data={bp}
+                  countOverride={bpModCount}
+                  heightClass="h-full"
+                />
+              }
+              title={bp.name}
+              subtitle={bp.code}
+              onClick={() => setSelectedUplinkBlueprint(bp)}
+              onContextMenu={(e) => {
+                const items: SanctuaryContextMenuItem[] = [
+                  {
+                    id: "inspect",
+                    label: t("blueprint_inspector", "Blueprint Mods"),
+                    icon: t("icon_extension", "extension"),
+                    badge: bpModCount > 0 ? String(bpModCount) : undefined,
+                    onClick: () => setSelectedUplinkBlueprint(bp),
+                  },
+                ];
+                if (!inVault) {
+                  items.unshift({
+                    id: "sync",
+                    label: t("action_sync", "Sync {Blueprint}"),
+                    icon: t("icon_download", "download"),
+                    variant: "success",
+                    onClick: () => {
+                      if (setSyncCode) setSyncCode(bp.code);
+                      if (syncBlueprintByCode) {
+                        setIsSyncing(true);
+                        syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
+                      }
+                    },
+                  });
+                }
+                items.push({
+                  id: "copy_code",
+                  label: `${t("btn_copy", "Copy")} ${bp.code}`,
+                  icon: t("icon_content_copy", "content_copy"),
+                  dividerBefore: true,
+                  onClick: () => {
+                    navigator.clipboard.writeText(bp.code).catch(() => { });
+                    setCopiedCode(bp.code);
+                    setTimeout(() => setCopiedCode(null), 2000);
+                  },
+                });
+                openSanctuaryContextMenu(e, {
+                  title: bp.name,
+                  subtitle: bp.code,
+                  statusLabel: inVault
+                    ? t("status_in_vault", "In {Vault}")
+                    : t("status_not_in_vault", "Not In {Vault}"),
+                  statusColorClass: inVault ? "text-[var(--success)]" : "text-[var(--accent)]",
+                  icon: inVault
+                    ? t("icon_cloud_done", "cloud_done")
+                    : t("icon_cloud_download", "cloud_download"),
+                  iconColorClass: inVault ? "text-[var(--success)]" : "text-[var(--accent)]",
+                  items,
+                });
+              }}
+              imageOverlay={
+                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
+                  <div className={VAULT_CHIP_CLASS}>
+                    <span
+                      className={`material-symbols-outlined !text-[12px] ${inVault ? "text-[var(--success)]" : "text-[var(--accent)]"
+                        }`}
+                    >
+                      {inVault
+                        ? t("icon_verified_user", "verified_user")
+                        : t("icon_cloud", "cloud")}
+                    </span>
+                    <span>
+                      {inVault
+                        ? t("status_in_vault", "In {Vault}")
+                        : t("status_not_in_vault", "Not In {Vault}")}
+                    </span>
+                  </div>
+                </div>
+              }
+              actions={
+                !inVault ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (setSyncCode) setSyncCode(bp.code);
+                      if (syncBlueprintByCode) {
+                        setIsSyncing(true);
+                        syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
+                      }
+                    }}
+                    className="w-6 h-6 rounded-lg glass-surface text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)] flex items-center justify-center transition-all relative cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined !text-[14px]">
+                      {t("icon_download", "download")}
+                    </span>
+                    <HoverTooltip title={t("action_sync", "Sync {Blueprint}")} />
+                  </button>
+                ) : undefined
+              }
+              badges={
+                <>
+                  {bpModCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedUplinkBlueprint(bp);
+                      }}
+                      className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)] transition-colors cursor-pointer`}
+                    >
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {t("icon_extension", "extension")}
+                      </span>
+                      <span>
+                        {bpModCount} {t("artifacts_linked", "{Mods} Linked")}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigator.clipboard.writeText(bp.code).catch(() => { });
+                      setCopiedCode(bp.code);
+                      setTimeout(() => setCopiedCode(null), 2000);
+                    }}
+                    className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] transition-colors cursor-pointer`}
+                  >
+                    <span
+                      className={`material-symbols-outlined !text-[12px] ${copiedCode === bp.code
+                          ? "text-[var(--success)]"
+                          : "text-[var(--subtext)]"
+                        }`}
+                    >
+                      {copiedCode === bp.code
+                        ? t("icon_check", "check")
+                        : t("icon_content_copy", "content_copy")}
+                    </span>
+                    <span
+                      className={
+                        copiedCode === bp.code
+                          ? "text-[var(--success)]"
+                          : "text-[var(--subtext)]"
+                      }
+                    >
+                      {copiedCode === bp.code ? t("copied", "Copied") : bp.code}
+                    </span>
+                  </button>
+                </>
+              }
+              footer={
+                <div className="flex gap-2 items-center justify-between group">
+                  <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
+                    <span className="material-symbols-outlined !text-[13px]">
+                      {t("icon_event", "event")}
+                    </span>
+                    {new Date(bp.created_at).toLocaleDateString()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!inVault) {
+                        if (setSyncCode) setSyncCode(bp.code);
+                        if (syncBlueprintByCode) {
+                          setIsSyncing(true);
+                          syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
+                        }
+                      } else {
+                        setSelectedUplinkBlueprint(bp);
+                      }
+                    }}
+                    className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0"
+                  >
+                    {!inVault
+                      ? t("action_sync", "Sync {Blueprint}")
+                      : t("blueprint_inspector", "Blueprint Mods")}{" "}
+                    <span className="material-symbols-outlined !text-[14px] leading-none">
+                      {t("icon_arrow_forward", "arrow_forward")}
+                    </span>
+                  </button>
+                </div>
+              }
+            />
+          );
+        };
+
+        const renderCloudSection = (
+          sectionKey: "in_vault" | "not_in_vault",
+          title: string,
+          icon: string,
+          iconColorClass: string,
+          items: Array<{ bp: any; inVault: boolean }>
+        ) => {
+          const isExpanded = expandedCloudSection === sectionKey;
+          const visibleItems = isExpanded ? items : items.slice(0, 7);
+          const hasMore = items.length > 7;
+          return (
+            <div className="flex flex-col gap-4 w-full">
+              <CommandScreenSectionHeading
+                title={`${title} (${items.length})`}
+                icon={icon}
+                iconColorClass={iconColorClass}
+                className="!mb-0"
+              />
+              <div className="sa-card-grid">
+                {visibleItems.map(renderCloudBlueprintCard)}
+                {hasMore && (
+                  <UniversalCard
+                    layout="vertical"
+                    icon={
+                      isExpanded
+                        ? t("icon_expand_less", "expand_less")
+                        : t("icon_grid_view", "grid_view")
+                    }
+                    title={
+                      isExpanded
+                        ? t("btn_show_recent", "Show Recent Only")
+                        : `${t("btn_view_all", "View All")} (${items.length})`
+                    }
+                    subtitle={
+                      isExpanded
+                        ? t("cloud_bp_collapse_sub", "Return to 2-row recent preview")
+                        : `${items.length - 7} ${t("cloud_bp_more_hidden", "more cloud {blueprints} available")}`
+                    }
+                    onClick={() =>
+                      setExpandedCloudSection((prev) =>
+                        prev === sectionKey ? null : sectionKey
+                      )
+                    }
+                    footer={
+                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)] flex items-center gap-1">
+                        <span>
+                          {isExpanded
+                            ? t("btn_collapse", "Collapse")
+                            : t("btn_view_all", "View All")}
+                        </span>
+                        <span className="material-symbols-outlined !text-[14px]">
+                          {isExpanded
+                            ? t("icon_expand_less", "expand_less")
+                            : t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    }
+                  />
+                )}
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full pb-32">
+            {myCloudBlueprints.length === 0 || filteredCloudBlueprints.length === 0 ? (
               <EmptyState
                 icon={t("icon_cloud_off", "cloud_off")}
                 title={t("no_cloud_blueprints", "No Cloud {Blueprints}")}
-                className="col-span-full py-16"
-              />
-            ) : filteredCloudBlueprints.length === 0 ? (
-              <EmptyState
-                icon={t("icon_task_alt", "task_alt")}
-                title={t("no_cloud_blueprints", "No Cloud {Blueprints}")}
-                className="col-span-full py-16"
+                className="py-16"
               />
             ) : (
-              filteredCloudBlueprints.map(({ bp, inVault }) => {
-                  const bpModCount = bp.artifacts
-                    ? countBlueprintArtifacts(bp.artifacts, activeGameSchema)
-                    : 0;
-                  return (
-                    <UniversalCard
-                      key={bp.code}
-                      layout="vertical"
-                      isActive={inVault}
-                      icon={
-                        inVault
-                          ? t("icon_cloud_done", "cloud_done")
-                          : t("icon_cloud_download", "cloud_download")
-                      }
-                      customIcon={
-                        <DynamicBlueprintPreviewBanner
-                          data={bp}
-                          countOverride={bpModCount}
-                          heightClass="h-full"
-                        />
-                      }
-                      title={bp.name}
-                      subtitle={bp.code}
-                      onClick={() => setSelectedUplinkBlueprint(bp)}
-                      onContextMenu={(e) => {
-                        const items: SanctuaryContextMenuItem[] = [
-                          {
-                            id: "inspect",
-                            label: t("blueprint_inspector", "Blueprint Mods"),
-                            icon: t("icon_extension", "extension"),
-                            badge: bpModCount > 0 ? String(bpModCount) : undefined,
-                            onClick: () => setSelectedUplinkBlueprint(bp),
-                          },
-                        ];
-                        if (!inVault) {
-                          items.unshift({
-                            id: "sync",
-                            label: t("action_sync", "Sync {Blueprint}"),
-                            icon: t("icon_download", "download"),
-                            variant: "success",
-                            onClick: () => {
-                              if (setSyncCode) setSyncCode(bp.code);
-                              if (syncBlueprintByCode) {
-                                setIsSyncing(true);
-                                syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
-                              }
-                            },
-                          });
-                        }
-                        items.push({
-                          id: "copy_code",
-                          label: `${t("btn_copy", "Copy")} ${bp.code}`,
-                          icon: t("icon_content_copy", "content_copy"),
-                          dividerBefore: true,
-                          onClick: () => {
-                            navigator.clipboard.writeText(bp.code).catch(() => { });
-                            setCopiedCode(bp.code);
-                            setTimeout(() => setCopiedCode(null), 2000);
-                          },
-                        });
-                        openSanctuaryContextMenu(e, {
-                          title: bp.name,
-                          subtitle: bp.code,
-                          statusLabel: inVault
-                            ? t("status_in_vault", "In {Vault}")
-                            : t("status_not_in_vault", "Not In {Vault}"),
-                          statusColorClass: inVault ? "text-[var(--success)]" : "text-[var(--accent)]",
-                          icon: inVault
-                            ? t("icon_cloud_done", "cloud_done")
-                            : t("icon_cloud_download", "cloud_download"),
-                          iconColorClass: inVault ? "text-[var(--success)]" : "text-[var(--accent)]",
-                          items,
-                        });
-                      }}
-                      imageOverlay={
-                        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 max-w-[75%] z-30 pointer-events-none">
-                          <div className={VAULT_CHIP_CLASS}>
-                            <span
-                              className={`material-symbols-outlined !text-[12px] ${inVault ? "text-[var(--success)]" : "text-[var(--accent)]"
-                                }`}
-                            >
-                              {inVault
-                                ? t("icon_verified_user", "verified_user")
-                                : t("icon_cloud", "cloud")}
-                            </span>
-                            <span>
-                              {inVault
-                                ? t("status_in_vault", "In {Vault}")
-                                : t("status_not_in_vault", "Not In {Vault}")}
-                            </span>
-                          </div>
-                        </div>
-                      }
-                      actions={
-                        !inVault ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (setSyncCode) setSyncCode(bp.code);
-                              if (syncBlueprintByCode) {
-                                setIsSyncing(true);
-                                syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
-                              }
-                            }}
-                            className="w-6 h-6 rounded-lg glass-surface text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)] flex items-center justify-center transition-all relative cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined !text-[14px]">
-                              {t("icon_download", "download")}
-                            </span>
-                            <HoverTooltip title={t("action_sync", "Sync {Blueprint}")} />
-                          </button>
-                        ) : undefined
-                      }
-                      badges={
-                        <>
-                          {bpModCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedUplinkBlueprint(bp);
-                              }}
-                              className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--accent)] transition-colors cursor-pointer`}
-                            >
-                              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                {t("icon_extension", "extension")}
-                              </span>
-                              <span>
-                                {bpModCount} {t("artifacts_linked", "{Mods} Linked")}
-                              </span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigator.clipboard.writeText(bp.code).catch(() => { });
-                              setCopiedCode(bp.code);
-                              setTimeout(() => setCopiedCode(null), 2000);
-                            }}
-                            className={`${VAULT_CHIP_CLASS} hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] transition-colors cursor-pointer`}
-                          >
-                            <span
-                              className={`material-symbols-outlined !text-[12px] ${copiedCode === bp.code
-                                  ? "text-[var(--success)]"
-                                  : "text-[var(--subtext)]"
-                                }`}
-                            >
-                              {copiedCode === bp.code
-                                ? t("icon_check", "check")
-                                : t("icon_content_copy", "content_copy")}
-                            </span>
-                            <span
-                              className={
-                                copiedCode === bp.code
-                                  ? "text-[var(--success)]"
-                                  : "text-[var(--subtext)]"
-                              }
-                            >
-                              {copiedCode === bp.code ? t("copied", "Copied") : bp.code}
-                            </span>
-                          </button>
-                        </>
-                      }
-                      footer={
-                        <div className="flex gap-2 items-center justify-between group">
-                          <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
-                            <span className="material-symbols-outlined !text-[13px]">
-                              {t("icon_event", "event")}
-                            </span>
-                            {new Date(bp.created_at).toLocaleDateString()}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!inVault) {
-                                if (setSyncCode) setSyncCode(bp.code);
-                                if (syncBlueprintByCode) {
-                                  setIsSyncing(true);
-                                  syncBlueprintByCode(bp.code).finally(() => setIsSyncing(false));
-                                }
-                              } else {
-                                setSelectedUplinkBlueprint(bp);
-                              }
-                            }}
-                            className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0"
-                          >
-                            {!inVault
-                              ? t("action_sync", "Sync {Blueprint}")
-                              : t("blueprint_inspector", "Blueprint Mods")}{" "}
-                            <span className="material-symbols-outlined !text-[14px] leading-none">
-                              {t("icon_arrow_forward", "arrow_forward")}
-                            </span>
-                          </button>
-                        </div>
-                      }
-                    />
-                  );
-                })
+              <>
+                {inVaultCloud.length > 0 &&
+                  renderCloudSection(
+                    "in_vault",
+                    t("status_in_vault", "In {Vault}"),
+                    t("icon_cloud_done", "cloud_done"),
+                    "text-[var(--success)]",
+                    inVaultCloud
+                  )}
+                {notInVaultCloud.length > 0 &&
+                  renderCloudSection(
+                    "not_in_vault",
+                    t("status_not_in_vault", "Not In {Vault}"),
+                    t("icon_cloud_download", "cloud_download"),
+                    "text-[var(--accent)]",
+                    notInVaultCloud
+                  )}
+              </>
             )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {isMatrixOpen && (
         <Suspense fallback={null}>

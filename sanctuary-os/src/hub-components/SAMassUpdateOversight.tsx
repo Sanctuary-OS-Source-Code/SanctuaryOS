@@ -935,72 +935,60 @@ export function MassUpdateOversight() {
 
     return (
       <AccordionDrawer isOpen={isFamilyOpen}>
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] p-4 sm:p-5 flex flex-col gap-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                  {t("icon_account_tree", "account_tree")}
-                </span>
+        <div onClick={(e) => e.stopPropagation()}>
+          <UniversalGroup
+            icon={t("icon_account_tree", "account_tree")}
+            title={m.name}
+            subtitle={`${childMods.length} ${t("badge_modules_count", "Modules")}`}
+            headerAction={
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = new Set(selectedIds);
+                    if (allFamilySelected) {
+                      familyIds.forEach((fid) => next.delete(fid));
+                    } else {
+                      familyIds.forEach((fid) => next.add(fid));
+                    }
+                    setSelectedIds(next);
+                  }}
+                  className="sa-dropdown-action-chip px-3 h-7 text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                    {allFamilySelected
+                      ? t("icon_deselect", "deselect")
+                      : t("icon_done_all", "done_all")}
+                  </span>
+                  <span>
+                    {allFamilySelected
+                      ? t("deselect_family", "Deselect Family")
+                      : t("select_family", "Select Family")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpandedFamilyId(null)}
+                  className="sa-dropdown-action-chip px-2.5 h-7 text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined !text-[13px]">
+                    {t("icon_close", "close")}
+                  </span>
+                  <span>{t("close", "Close")}</span>
+                </button>
               </div>
-              <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                <span className="text-xs font-black text-[var(--text)] truncate max-w-[320px]">
-                  {m.name}
-                </span>
-                <span className={VAULT_CHIP_CLASS}>
-                  {childMods.length} {t("badge_modules_count", "Modules")}
-                </span>
-              </div>
+            }
+          >
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4 max-h-[440px] overflow-y-auto custom-scrollbar pr-1">
+              {childMods.map((c) =>
+                renderModCard(
+                  c.mod,
+                  () => handleToggle(c.mod.id),
+                  { isChildCard: true, relType: c.relType }
+                )
+              )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = new Set(selectedIds);
-                  if (allFamilySelected) {
-                    familyIds.forEach((fid) => next.delete(fid));
-                  } else {
-                    familyIds.forEach((fid) => next.add(fid));
-                  }
-                  setSelectedIds(next);
-                }}
-                className="sa-dropdown-action-chip px-3 h-7 text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5"
-              >
-                <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
-                  {allFamilySelected
-                    ? t("icon_deselect", "deselect")
-                    : t("icon_done_all", "done_all")}
-                </span>
-                <span>
-                  {allFamilySelected
-                    ? t("deselect_family", "Deselect Family")
-                    : t("select_family", "Select Family")}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpandedFamilyId(null)}
-                className="sa-dropdown-action-chip px-2.5 h-7 text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined !text-[13px]">
-                  {t("icon_close", "close")}
-                </span>
-                <span>{t("close", "Close")}</span>
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4 max-h-[440px] overflow-y-auto custom-scrollbar pr-1">
-            {childMods.map((c) =>
-              renderModCard(
-                c.mod,
-                () => handleToggle(c.mod.id),
-                { isChildCard: true, relType: c.relType }
-              )
-            )}
-          </div>
+          </UniversalGroup>
         </div>
       </AccordionDrawer>
     );

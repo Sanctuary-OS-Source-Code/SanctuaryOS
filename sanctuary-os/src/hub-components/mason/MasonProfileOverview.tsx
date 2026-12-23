@@ -814,35 +814,6 @@ export default function MasonProfileOverview({
           }
         >
           <div className="flex flex-col gap-3.5 w-full">
-            {mason?.bio && (
-              <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={VAULT_CHIP_CLASS}>
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                      {t("icon_verified_user", "verified_user")}
-                    </span>
-                    <span>{t("verified_mason", "Verified {Mason}")}</span>
-                  </span>
-                  {isVerifiedSupporter && (
-                    <span className={VAULT_CHIP_CLASS}>
-                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                        {t("icon_verified", "verified")}
-                      </span>
-                      <span>
-                        {t(
-                          "supporter_badge_verified_patron",
-                          "VERIFIED SUPPORTER"
-                        )}
-                      </span>
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 no-text-case">
-                  {mason.bio}
-                </p>
-              </div>
-            )}
-
             {toggleFollow && (
               <CommandScreenQuickLink
                 icon={

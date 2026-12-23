@@ -1,5 +1,5 @@
 import React from 'react';
-import { EmptyState, PanelHeaderGroup, SidePanelContext } from '../../shared-components/layout';
+import { EmptyState, PanelHeaderGroup, SidePanelContext, SidePanelTitleContext } from '../../shared-components/layout';
 import { PanelHeaderButton } from '../../shared-components/buttons';
 import { HoverTooltip } from '../../shared-components/alerts';
 import { VAULT_CHIP_CLASS } from '../../shared-components/constants';
@@ -423,11 +423,23 @@ export function SidePanelHeroCard({
   children,
   className = "",
 }: SidePanelHeroCardProps) {
+  const parentPanelTitle = React.useContext(SidePanelTitleContext);
   const rawOverline = overline ?? label;
   const resolvedOverline = typeof rawOverline === "string" ? normalizeAllCapsForThemeCase(rawOverline) : rawOverline;
   const rawDescription = description ?? subtitle;
   const resolvedDescription = typeof rawDescription === "string" ? normalizeAllCapsForThemeCase(rawDescription) : rawDescription;
   const resolvedTitle = typeof title === "string" ? normalizeAllCapsForThemeCase(title) : title;
+  const normalizedOwnTitle =
+    typeof title === "string"
+      ? title.trim().toLowerCase().replace(/\s+/g, " ")
+      : "";
+  const isDuplicatePanelTitle = Boolean(
+    parentPanelTitle &&
+      normalizedOwnTitle &&
+      (normalizedOwnTitle === parentPanelTitle ||
+        normalizedOwnTitle.replace(/[—–-]/g, " ").replace(/\s+/g, " ") ===
+          parentPanelTitle.replace(/[—–-]/g, " ").replace(/\s+/g, " "))
+  );
   const resolvedBadge = typeof badge === "string" ? normalizeAllCapsForThemeCase(badge) : badge;
   const colorVar =
     variant === "danger"
@@ -439,9 +451,6 @@ export function SidePanelHeroCard({
           : "--accent";
 
   const hasBadges = Boolean(resolvedBadge || (badges && badges.length > 0));
-  const totalBadges = (resolvedBadge ? 1 : 0) + (badges?.length || 0);
-  const hasWideBadges =
-    totalBadges > 2 || (typeof resolvedBadge === "string" && resolvedBadge.length > 24);
 
   const renderBadgeItems = () => (
     <>
@@ -492,88 +501,80 @@ export function SidePanelHeroCard({
     </>
   );
 
+  const badgeCount = (resolvedBadge ? 1 : 0) + (badges?.length || 0);
+  const inlineSingleBadge = badgeCount === 1;
+
   return (
     <div
-      className={`glass-panel rounded-2xl p-4 sm:p-5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3 shrink-0 min-w-0 ${className}`}
+      className={`glass-panel rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0 min-w-0 ${className}`}
     >
-      <div className="flex items-start justify-between gap-2.5 sm:gap-3.5 min-w-0">
+      {(!isDuplicatePanelTitle || resolvedDescription || resolvedOverline || hasBadges) && (
         <div
-          className={`flex items-start gap-3 sm:gap-3.5 min-w-0 ${
-            hasBadges ? "shrink-0 md:shrink md:flex-1" : "flex-1"
+          className={`px-3.5 sm:px-4 py-3 sm:py-3.5 flex flex-col gap-2.5 min-w-0 ${
+            children
+              ? "border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]"
+              : ""
           }`}
         >
-          <div
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0"
-            style={{
-              color: `var(${colorVar})`,
-            }}
-          >
-            <span className="material-symbols-outlined !text-[20px] sm:!text-[22px]">
-              {icon}
-            </span>
-          </div>
-          <div
-            className={`flex-col gap-0.5 min-w-0 flex-1 ${
-              hasBadges ? "hidden md:flex" : "flex"
-            }`}
-          >
-            {resolvedOverline && (
-              <span
-                className="text-[10px] font-black uppercase tracking-wider md:tracking-[0.16em] leading-snug break-words"
-                style={{ color: `var(${colorVar})` }}
+          <div className="flex items-start justify-between gap-3 min-w-0">
+            <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <div
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 mt-0.5"
+                style={{
+                  color: `var(${colorVar})`,
+                }}
               >
-                {resolvedOverline}
-              </span>
-            )}
-            {resolvedTitle && (
-              <h3 className="text-sm sm:text-base font-black tracking-tight text-[var(--text)] m-0 leading-snug break-words">
-                {resolvedTitle}
-              </h3>
-            )}
-            {resolvedDescription && !hasWideBadges && (
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 break-words">
-                {resolvedDescription}
-              </p>
+                <span className="material-symbols-outlined !text-[17px] sm:!text-[18px]">
+                  {icon}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                {resolvedOverline && !isDuplicatePanelTitle && (
+                  <span
+                    className="text-[10px] font-black uppercase tracking-wider leading-snug break-words"
+                    style={{ color: `var(${colorVar})` }}
+                  >
+                    {resolvedOverline}
+                  </span>
+                )}
+                {isDuplicatePanelTitle ? (
+                  resolvedOverline ? (
+                    <h3 className="text-xs sm:text-sm font-black tracking-tight text-[var(--text)] m-0 leading-snug break-words">
+                      {resolvedOverline}
+                    </h3>
+                  ) : null
+                ) : (
+                  resolvedTitle && (
+                    <h3 className="text-xs sm:text-sm font-black tracking-tight text-[var(--text)] m-0 leading-snug break-words">
+                      {resolvedTitle}
+                    </h3>
+                  )
+                )}
+                {resolvedDescription && (
+                  <p className="text-[11px] sm:text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 break-words">
+                    {resolvedDescription}
+                  </p>
+                )}
+              </div>
+            </div>
+            {inlineSingleBadge && (
+              <div className="shrink-0 ml-auto pt-0.5">{renderBadgeItems()}</div>
             )}
           </div>
+
+          {hasBadges && !inlineSingleBadge && (
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
+              {renderBadgeItems()}
+            </div>
+          )}
         </div>
+      )}
 
-        {hasBadges && (
-          <div className="flex items-center gap-1.5 flex-wrap justify-end min-w-0 flex-1 md:flex-initial md:max-w-[46%]">
-            {renderBadgeItems()}
-          </div>
-        )}
-      </div>
-
-      {hasBadges &&
-        (resolvedOverline || resolvedTitle || resolvedDescription) && (
-          <div
-            className={`flex flex-col gap-1 min-w-0 w-full ${
-              hasWideBadges ? "" : "md:hidden"
-            }`}
-          >
-            {resolvedOverline && (
-              <span
-                className="md:hidden text-[10px] font-black uppercase tracking-wider leading-snug break-words"
-                style={{ color: `var(${colorVar})` }}
-              >
-                {resolvedOverline}
-              </span>
-            )}
-            {resolvedTitle && (
-              <h3 className="md:hidden text-sm font-black tracking-tight text-[var(--text)] m-0 leading-snug break-words">
-                {resolvedTitle}
-              </h3>
-            )}
-            {resolvedDescription && (
-              <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0 break-words">
-                {resolvedDescription}
-              </p>
-            )}
-          </div>
-        )}
-
-      {children}
+      {children && (
+        <div className="p-3 sm:p-3.5 flex flex-col gap-2.5 min-w-0">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -670,7 +671,7 @@ export function SidePanelPillToggle({
 
   return (
     <label
-      className={`w-full glass-surface sa-glass-pill-hover rounded-xl px-4 ${description ? "py-3.5" : "h-12"} flex ${description ? "items-start" : "items-center"} justify-between cursor-pointer transition-all border group ${
+      className={`w-full glass-surface sa-glass-pill-hover rounded-xl px-3 sm:px-4 ${description ? "py-3 flex-col gap-2" : "h-12 items-center justify-between"} flex cursor-pointer transition-all border group ${
         checked
           ? colorVar === "--accent"
             ? "sa-glass-pill-active"
@@ -678,19 +679,19 @@ export function SidePanelPillToggle({
           : "border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
       } ${disabled ? "opacity-50 pointer-events-none" : ""} ${className}`}
     >
-      <div className={`flex ${description ? "items-start" : "items-center"} gap-3 min-w-0 flex-1 pr-3`}>
-        {icon && (
-          <div
-            className={`w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 transition-colors ${description ? "mt-0.5" : ""} ${
-              checked
-                ? `text-[var(${colorVar})]`
-                : "text-[var(--subtext)] group-hover:text-[var(--text)]"
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[16px]">{icon}</span>
-          </div>
-        )}
-        <div className="flex flex-col gap-1 min-w-0 flex-1">
+      <div className="flex items-center justify-between gap-2.5 w-full min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          {icon && (
+            <div
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 transition-colors ${
+                checked
+                  ? `text-[var(${colorVar})]`
+                  : "text-[var(--subtext)] group-hover:text-[var(--text)]"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[15px] sm:!text-[16px]">{icon}</span>
+            </div>
+          )}
           <span
             className={`text-xs font-bold tracking-wide transition-colors ${description ? "leading-snug whitespace-normal break-words" : "truncate"} ${
               checked
@@ -700,19 +701,19 @@ export function SidePanelPillToggle({
           >
             {label}
           </span>
-          {description && (
-            <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-relaxed whitespace-normal break-words">
-              {description}
-            </span>
-          )}
+        </div>
+        <div
+          className={`sa-glass-toggle shrink-0 ${checked ? "is-on" : ""}`}
+          style={{ "--toggle-accent": `var(${colorVar})` } as React.CSSProperties}
+        >
+          <div className="sa-glass-toggle-thumb" />
         </div>
       </div>
-      <div
-        className={`sa-glass-toggle shrink-0 ${description ? "mt-1" : ""} ${checked ? "is-on" : ""}`}
-        style={{ "--toggle-accent": `var(${colorVar})` } as React.CSSProperties}
-      >
-        <div className="sa-glass-toggle-thumb" />
-      </div>
+      {description && (
+        <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-relaxed whitespace-normal break-words w-full">
+          {description}
+        </span>
+      )}
       <input
         type="checkbox"
         checked={checked}
@@ -724,11 +725,111 @@ export function SidePanelPillToggle({
 }
 
 // ==========================================
+// SIDEPANEL ACCORDION (CANONICAL COLLAPSIBLE SECTION OS-WIDE)
+// ==========================================
+export interface SidePanelAccordionProps {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  indexLabel?: React.ReactNode;
+  icon?: string;
+  iconColorClass?: string;
+  statusMeta?: React.ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  children?: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
+  containerRef?: React.Ref<HTMLDivElement>;
+}
+
+export function SidePanelAccordion({
+  title,
+  subtitle,
+  indexLabel,
+  icon,
+  iconColorClass,
+  statusMeta,
+  isOpen,
+  onToggle,
+  children,
+  className = "",
+  bodyClassName = "flex flex-col gap-3.5",
+  containerRef,
+}: SidePanelAccordionProps) {
+  const { t } = useLexicon();
+  return (
+    <div
+      ref={containerRef}
+      className={`glass-panel ![background-image:none] rounded-2xl overflow-hidden border transition-all flex flex-col shrink-0 min-w-0 ${
+        isOpen
+          ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
+          : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)]"
+      } ${className}`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors"
+      >
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {icon && (
+            <div
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 transition-colors ${
+                iconColorClass
+                  ? iconColorClass
+                  : isOpen
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--subtext)]"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[15px] sm:!text-[16px]">
+                {icon}
+              </span>
+            </div>
+          )}
+          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+            <span className="text-[11px] sm:text-xs font-black tracking-wide text-[var(--text)] leading-snug break-words">
+              {indexLabel && (
+                <span className="font-mono text-[var(--accent)] mr-1.5 opacity-90">
+                  {indexLabel}
+                </span>
+              )}
+              {title}
+            </span>
+            {subtitle && (
+              <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug break-words">
+                {subtitle}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {statusMeta}
+          <span className="material-symbols-outlined !text-[18px] text-[var(--subtext)] shrink-0">
+            {isOpen
+              ? t("icon_expand_less", "expand_less")
+              : t("icon_expand_more", "expand_more")}
+          </span>
+        </div>
+      </button>
+      {isOpen && children && (
+        <div
+          className={`p-3.5 sm:p-4 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] ${bodyClassName}`}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ==========================================
 // UNIVERSAL GROUP (STRUCTURED SIDEPANEL CARD)
 // ==========================================
 export interface UniversalGroupProps {
   title?: string | React.ReactNode;
   label?: string | React.ReactNode;
+  subtitle?: React.ReactNode;
   icon?: string;
   count?: React.ReactNode;
   headerColorClass?: string;
@@ -746,6 +847,7 @@ export interface UniversalGroupProps {
 export function UniversalGroup({
   title,
   label,
+  subtitle,
   icon,
   count,
   headerColorClass = "text-[var(--text)]",
@@ -764,8 +866,8 @@ export function UniversalGroup({
       className={`glass-panel ![background-image:none] rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col shrink-0 relative ${delayClass} ${className}`}
     >
       {heading && (
-        <div className="px-3.5 sm:px-4 min-h-[52px] border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 sm:py-0">
-          <div className="py-1 sm:py-3 flex items-center gap-2.5 min-w-[min(100%,14rem)] flex-1">
+        <div className="px-3 sm:px-4 min-h-[48px] sm:min-h-[52px] border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-wrap items-center justify-between gap-x-2.5 sm:gap-x-3 gap-y-2 py-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {icon && (
               <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] text-[var(--accent)] flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined !text-[15px]">
@@ -773,29 +875,38 @@ export function UniversalGroup({
                 </span>
               </div>
             )}
-            <h4
-              className={`text-[11px] font-black uppercase tracking-wide sm:tracking-wider leading-snug m-0 min-w-0 ${
-                typeof heading === "string"
-                  ? "break-words"
-                  : "flex flex-wrap items-center gap-1.5"
-              } ${headerColorClass}`}
-            >
-              {heading}
-            </h4>
-            {count !== undefined && count !== null && (
-              <span className="px-2 py-0.5 rounded-lg bg-transparent glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-black tabular-nums text-[var(--subtext)] shrink-0">
-                {count}
-              </span>
-            )}
+            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h4
+                  className={`text-[11px] font-black uppercase tracking-wide sm:tracking-wider leading-snug m-0 min-w-0 ${
+                    typeof heading === "string"
+                      ? "break-words"
+                      : "flex flex-wrap items-center gap-1.5"
+                  } ${headerColorClass}`}
+                >
+                  {heading}
+                </h4>
+                {count !== undefined && count !== null && (
+                  <span className="px-2 py-0.5 rounded-lg bg-transparent glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-black tabular-nums text-[var(--subtext)] shrink-0">
+                    {count}
+                  </span>
+                )}
+              </div>
+              {subtitle && (
+                <span className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-snug break-words">
+                  {subtitle}
+                </span>
+              )}
+            </div>
           </div>
           {resolvedHeaderAction && (
-            <div className="max-sm:w-full sm:ml-auto flex flex-wrap items-center justify-start sm:justify-end self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:!w-auto [&:has(.sa-panel-header-group)]:ml-auto [&:has(.sa-panel-header-group)]:-mr-3.5 sm:[&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)>*]:self-stretch [&_.sa-panel-header-group]:self-stretch [&_.sa-panel-header-group]:min-h-[51px] [&_.sa-panel-header-group]:border-l [&_.sa-panel-header-group]:border-[color-mix(in_srgb,var(--text)_8%,transparent)] [&_.sa-panel-header-group:last-child>*:last-child>button]:rounded-tr-[max(0px,calc(var(--radius,1.25rem)-1px))]">
+            <div className="max-sm:w-full flex flex-wrap items-center justify-start sm:justify-end self-stretch shrink-0 max-w-full [&:has(.sa-panel-header-group)]:!w-auto [&:has(.sa-panel-header-group)]:ml-auto [&:has(.sa-panel-header-group)]:-mr-3.5 sm:[&:has(.sa-panel-header-group)]:-mr-4 [&:has(.sa-panel-header-group)>*]:self-stretch [&_.sa-panel-header-group]:self-stretch [&_.sa-panel-header-group]:min-h-[51px] [&_.sa-panel-header-group]:border-l [&_.sa-panel-header-group]:border-[color-mix(in_srgb,var(--text)_8%,transparent)] [&_.sa-panel-header-group:last-child>*:last-child>button]:rounded-tr-[max(0px,calc(var(--radius,1.25rem)-1px))]">
               {resolvedHeaderAction}
             </div>
           )}
         </div>
       )}
-      <div className={`p-3.5 sm:p-4 ${innerClassName}`}>{children}</div>
+      <div className={`p-3 sm:p-4 ${innerClassName}`}>{children}</div>
     </div>
   );
 }
@@ -1031,6 +1142,7 @@ export function StatBox({
   onClick,
   className = "",
 }: StatBoxProps) {
+  const isInsideSidePanel = React.useContext(SidePanelContext);
   const resolvedIconColorClass = iconColorClass || colorClass || "text-[var(--accent)]";
   const extractNodeText = (node: React.ReactNode): string => {
     if (node === null || node === undefined || typeof node === "boolean") {
@@ -1066,12 +1178,12 @@ export function StatBox({
         "--glass-nested-shadow": "0 0 #0000",
         boxShadow: "var(--glass-inset-highlight, inset 0 1px 0 0 rgba(255, 255, 255, 0.12))",
       } as React.CSSProperties}
-      className={`glass-panel shadow-none rounded-2xl py-2.5 px-3 sm:py-3 sm:px-3.5 hover:border-[rgba(var(--text-rgb),0.28)] flex items-center gap-2.5 sm:gap-3 relative overflow-hidden transition-all duration-300 group ${
+      className={`glass-panel shadow-none rounded-xl sm:rounded-2xl ${isInsideSidePanel ? "py-2 px-2.5 sm:py-2.5 sm:px-3" : "py-2.5 px-3 sm:py-3 sm:px-3.5"} hover:border-[rgba(var(--text-rgb),0.28)] flex items-center gap-2.5 relative overflow-hidden transition-all duration-300 group ${
         onClick ? "cursor-pointer active:scale-[0.99]" : "cursor-default"
       } ${className}`}
     >
-      <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 relative z-10 ${resolvedIconColorClass}`}>
-        <span className="material-symbols-outlined !text-[17px] sm:!text-[18px]">{icon}</span>
+      <div className={`${isInsideSidePanel ? "w-7 h-7 sm:w-8 sm:h-8 rounded-lg" : "w-8 h-8 sm:w-9 sm:h-9 rounded-xl"} glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 relative z-10 ${resolvedIconColorClass}`}>
+        <span className={`material-symbols-outlined ${isInsideSidePanel ? "!text-[16px]" : "!text-[17px] sm:!text-[18px]"}`}>{icon}</span>
       </div>
 
       <div className="flex flex-col min-w-0 flex-1 relative z-10">

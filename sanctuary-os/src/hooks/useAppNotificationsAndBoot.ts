@@ -126,20 +126,28 @@ export function useAppNotificationsAndBoot({
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'SANCTUARY_NOTIFICATION_CLICK') {
         const isHandshake = event.data?.data?.actionTypeId === 'PASSKEY_HANDSHAKE';
-        if (!isDesktop() && isRootDomain()) {
-          const targetSpoke = resolveDefaultWebSpoke();
-          window.location.href = `/${targetSpoke}?${isHandshake ? 'open_passkey_handshake=1' : 'open_notifications=1'}`;
-          return;
-        }
         if (isHandshake) {
+          // Open the Passkey Handshake approval panel immediately in-place without forcing a full page reload
+          // (works on both root domain and Spoke subpaths).
+          try {
+            sessionStorage.setItem('sanctuary_pending_push_action', 'passkey_handshake');
+          } catch {}
           useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
           window.dispatchEvent(new CustomEvent('sanctuary-open-passkey-handshake'));
-        } else {
-          setIsNotificationSidebarOpen(true);
+          return;
         }
+        if (!isDesktop() && isRootDomain()) {
+          const targetSpoke = resolveDefaultWebSpoke();
+          if (targetSpoke) {
+            window.location.href = `/${targetSpoke}?open_notifications=1`;
+            return;
+          }
+        }
+        setIsNotificationSidebarOpen(true);
       } else if (event.data?.type === 'SANCTUARY_PUSH_RECEIVED') {
         window.dispatchEvent(new Event('refresh_notifications'));
         if (event.data?.data?.actionTypeId === 'PASSKEY_HANDSHAKE') {
+          useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
           window.dispatchEvent(new CustomEvent('sanctuary-open-passkey-handshake'));
         }
       }
@@ -524,14 +532,20 @@ export function useAppNotificationsAndBoot({
     return Array.isArray(loadedSets) ? loadedSets : [];
   };
 
+  const playsetsLoadedForWsRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!activeWorkspaceId) return;
     if (bootHydratedPlaysetsWsRef.current === activeWorkspaceId) {
       bootHydratedPlaysetsWsRef.current = null;
+      playsetsLoadedForWsRef.current = activeWorkspaceId;
       return;
     }
 
     let isMounted = true;
+    playsetsLoadedForWsRef.current = null;
+    setPlaysetsLoaded(false);
+
     const loadFsPlaysets = async () => {
       try {
         const loadedSets = await readWorkspacePlaysetsFromStorage(activeWorkspaceId);
@@ -550,11 +564,13 @@ export function useAppNotificationsAndBoot({
             store.setActivePlaySetIndex(0);
           }
 
+          playsetsLoadedForWsRef.current = activeWorkspaceId;
           setPlaysetsLoaded(true);
         }
       } catch (err) {
+        // NEVER flip playsetsLoaded=true on a read failure — doing so would cause the save
+        // effect to overwrite the on-disk playsets ledger with an empty array `[]`.
         console.error("Failed to load playsets from FS", err);
-        if (isMounted) setPlaysetsLoaded(true);
       }
     };
 
@@ -564,6 +580,7 @@ export function useAppNotificationsAndBoot({
 
   useEffect(() => {
     if (!playsetsLoaded || !activeWorkspaceId) return;
+    if (playsetsLoadedForWsRef.current !== activeWorkspaceId) return;
     const saveFsPlaysets = async () => {
       try {
         if (isDesktop()) {

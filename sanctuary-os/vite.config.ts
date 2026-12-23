@@ -651,9 +651,17 @@ function rawWorkspaceTextPlugin() {
     load(id: string) {
       if (!id.startsWith(virtualPrefix)) return null;
       const targetPath = id.slice(virtualPrefix.length);
-      this.addWatchFile(targetPath);
+      // Do NOT call `this.addWatchFile(targetPath)` in dev: Keepers Core writes these
+      // workspace `.md` files on Publish / Push MD to Live, and watching `?raw` imports
+      // triggers a Vite full-page reload that kicks Keepers back to the Home screen.
       const rawContent = fs.readFileSync(targetPath, "utf-8");
       return `export default ${JSON.stringify(rawContent)};`;
+    },
+    handleHotUpdate({ file }: { file: string }) {
+      if (allowedOutsideFiles.has(path.normalize(file))) {
+        return [];
+      }
+      return undefined;
     },
     configureServer(server: any) {
       server.middlewares.use((req: any, res: any, next: any) => {
@@ -762,7 +770,14 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**"],
+      ignored: [
+        "**/src-tauri/**",
+        ...Object.values(DIRECTIVE_FILE_MAP).map((fileName) =>
+          path.resolve(__dirname, "..", fileName).replace(/\\/g, "/")
+        ),
+        path.resolve(__dirname, "..", "schema.sql").replace(/\\/g, "/"),
+        path.resolve(__dirname, "..", "schema_os.sql").replace(/\\/g, "/"),
+      ],
       awaitWriteFinish: {
         stabilityThreshold: 60,
         pollInterval: 15,
