@@ -652,7 +652,7 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
     },
     {
       label: t("lex_studio_group_system", "System Modules, Themes & Actions (9 Fields)"),
-      jsonKey: "term_lab / term_backups / term_chameleon / term_lexicon / term_delete / term_remove",
+      jsonKey: "term_lab • term_backups • +5",
       desc: t(
         "lex_doc_group_system_desc",
         "Controls the nouns for {Lab} (Sandbox), {Backups} (Time Capsule), {Settings}, {Chameleon}/{Chameleons} (Themes), {Lexicon}/{Lexicons}, {Delete} (Purge), and {Remove} (Yeet)."

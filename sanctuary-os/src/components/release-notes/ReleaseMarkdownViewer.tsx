@@ -212,7 +212,11 @@ export function LegalDocVersionInfoBlock({
         /\*\*(?:Effective Date|Last Updated|Last Synchronized):\*\*\s*([^\n\r]+)/i,
       );
       if (dateMatch?.[1]?.trim()) {
-        return dateMatch[1].trim();
+        const cleaned = dateMatch[1]
+          .split("|")[0]
+          .replace(/[*`]/g, "")
+          .trim();
+        if (cleaned) return cleaned;
       }
     }
     if (updatedAt) {
@@ -230,7 +234,11 @@ export function LegalDocVersionInfoBlock({
         /\*\*(?:Document Version|Version):\*\*\s*([^\n\r]+)/i,
       );
       if (verMatch?.[1]?.trim()) {
-        return verMatch[1].trim();
+        const cleaned = verMatch[1]
+          .split("|")[0]
+          .replace(/[*`]/g, "")
+          .trim();
+        if (cleaned) return cleaned;
       }
     }
     return `v${stableVersion}`;

@@ -6,6 +6,10 @@
 ## Blueprint Persistence Fix, SidePanel Layout & Telemetry Overhaul, Auth Recovery Kit & Single-Device Notification Routing
 
 ### Critical Fixes
+- **Static Edge `game_id` Cross-Spoke Guard, Canonical `.sanctuary.manifest.json` / `.sanctuary.catalog.json` Templates & $O(1)$ 1,000-Mod `{Blueprint}` Export (`batch_poller.rs`, `StaticPollingGuideSidePanel.tsx`, `en-sanctuary.json`, `useAppActions.ts`):**
+  - Added a `game_id` mismatch guard in `poll_edge_manifests_batch` (`batch_poller.rs`) so manifests explicitly declaring a different `artifact.game_id` than the active workspace are cleanly skipped (`game_id_mismatch`) instead of applying cross-game updates or rules across Spokes.
+  - Added `"game_id"` to the Static Polling Guide JSON templates (`StaticPollingGuideSidePanel.tsx`) and aligned all template headings/subtitles in `en-sanctuary.json` to `.sanctuary.manifest.json` and `.sanctuary.catalog.json`.
+  - Eliminated the $O(N \times M)$ `modList.find()` regex bottleneck in `exportPlaySet` (`useAppActions.ts`) by pre-indexing `modList` into $O(1)$ `Map` lookups and opening the native Save dialog immediately before lockfile collection so exporting 1,000+ `{mod}` `{Blueprints}` is instant.
 - **Companion Passkey Handshake Push Delivery, Notification-Click Focus & Mobile Poll Choke Fix (`webPushClient.ts`, `companionHandshake.ts`, `pwa-web-push/index.ts`, `public/sw.js`, `useAppNotificationsAndBoot.ts`, `CompanionPasskeyHandshakePanels.tsx`):**
   - Configured fresh P-256 VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`) on the production **Sanctuary OS** Supabase project, updated `SANCTUARY_VAPID_PUBLIC_KEY` in `webPushClient.ts`, and added automatic `applicationServerKey` mismatch detection so existing PWAs automatically unsubscribe and re-subscribe on VAPID key rotation.
   - Unified the Passkey Handshake notification `tag` (`"sanctuary_passkey_handshake"`) across `pwa-web-push/index.ts` and `CompanionPasskeyHandshakePanels.tsx` so the Postgres DB trigger push, client rich push, and local fallback always collapse into a single notification instead of stacking 2 notifications per request.
@@ -19,6 +23,10 @@
 - **Update Panel Double `%` Fix (`UpdateSidePanel.tsx`):** Removed the duplicate `(${downloadProgress}%)` suffix on the install button label (which was already included in `installStatusText`), fixing `Downloading Update... (42%) (42%)`.
 
 ### Side Panels & System Telemetry
+- **OS-Wide `<SidePanelFilterBar>` Container Grids, Clean Legal/SOP Sync Dates & Codex Badge Overflow (`layout.tsx`, `ReleaseMarkdownViewer.tsx`, `SanctuaryCodexSidePanel.tsx`, `SchemaLexiconGuideSidePanel.tsx`):**
+  - Fixed `<SidePanelFilterBar>` OS-wide to use container-aware balanced grids (`4` items → `grid-cols-2 @lg:grid-cols-4`, `5` items → `grid-cols-2 @sm:grid-cols-3 @2xl:grid-cols-5`, `6` items → `grid-cols-2 @sm:grid-cols-3`) instead of dropping to 2-column orphan stacks whenever a tile label exceeded 20 characters, unifying **Guides & Legal**, **Master Schema Codex**, **Lexicon Codex**, and **Mason Static Hosting** onto the same clean row rhythm.
+  - Fixed `LegalDocVersionInfoBlock` in `ReleaseMarkdownViewer.tsx` to split `**Last Updated:**` / `**Version:**` captures on `|` and strip markdown tokens so SOP date stat boxes always render a clean date (e.g. `December 21, 2026`) instead of raw `| **Document ID:** ...` metadata.
+  - Shortened the overflowing `term_lab / ...` token chip in `SchemaLexiconGuideSidePanel.tsx` so it stays cleanly inside its card bounds.
 - **SidePanel Header & Badge Collision Fixes (`UniversalLayout.tsx`):** Updated `<SidePanelHeroCard>` and `<UniversalGroup>` header rows with proper wrapping, title `min-w` floors, and padding so badges, headings, and action buttons never collide or squish subtext across narrow panels.
 - **System Telemetry Overhaul (`SystemStatusPanel.tsx`, `telemetry.rs`):**
   - Added a dedicated **Game Version & DLC** section showing the detected game patch and Owned / Disabled DLC pack counts with a 1-click jump to **DLC Manager**.

@@ -899,7 +899,7 @@ export function ViewHeader({
           </div>
           {subtitle && (
             <h2
-              className={`text-[10px] md:text-[11px] font-medium tracking-wide text-[var(--subtext)] m-0 text-left opacity-80 leading-snug break-words w-full max-w-2xl ${breadcrumb ? "mt-1" : ""} ${onSubtitleClick ? "hover:theme-text-accent cursor-pointer transition-colors" : ""}`}
+              className={`text-[10px] md:text-[11px] font-medium tracking-wide text-[var(--subtext)] m-0 text-left opacity-80 leading-snug break-words w-full max-w-2xl ${breadcrumb ? "mt-1" : ""} ${onSubtitleClick ? "hover:theme-text-accent cursor-pointer select-none transition-colors" : ""}`}
               onClick={onSubtitleClick}
             >
               {subtitle}
@@ -1628,21 +1628,24 @@ export function SidePanelFilterBar({
   }
 
   const hasLongLabel = items.some(
-    (it) => typeof it.label === "string" && it.label.trim().length > 20
+    (it) => typeof it.label === "string" && it.label.trim().length > 26
   );
 
+  const count = flatChildren.length;
   const resolvedGridClass =
-    flatChildren.length === 2
+    count === 2
       ? hasLongLabel
-        ? "grid-cols-1 sm:grid-cols-2"
+        ? "grid-cols-1 @sm:grid-cols-2"
         : "grid-cols-2"
-      : flatChildren.length === 3
-        ? hasLongLabel
-          ? "grid-cols-1 sm:grid-cols-3"
-          : "grid-cols-2 sm:grid-cols-3"
-        : hasLongLabel
-          ? "grid-cols-1 sm:grid-cols-2"
-          : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4";
+      : count === 3
+        ? "grid-cols-2 @sm:grid-cols-3"
+        : count === 4
+          ? "grid-cols-2 @lg:grid-cols-4"
+          : count === 5
+            ? "grid-cols-2 @sm:grid-cols-3 @2xl:grid-cols-5"
+            : count === 6
+              ? "grid-cols-2 @sm:grid-cols-3"
+              : "grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4";
 
   return (
     <div

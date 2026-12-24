@@ -129,57 +129,80 @@ export function useAppActions(runRadarSweep: (isInteractive?: boolean) => void, 
   async function exportPlaySet(setName: string) {
     const targetSet = playSets.find((s) => s.name === setName);
     if (!targetSet) return;
-    let localOverrides: any = {};
-    let edgeLogic: any = {};
-    try {
-      localOverrides = JSON.parse(localStorage.getItem('sanctuary_local_overrides') || '{}');
-    } catch(e) {}
-    try {
-      edgeLogic = JSON.parse(localStorage.getItem('sanctuary_edge_logic') || '{}');
-    } catch(e) {}
-
-    const activeGameSchema = useStore.getState().activeGameSchema;
-    const packagedLO = packageBlueprintLoadOrder(targetSet, activeGameSchema, modList);
-
-    const rawModObjects = targetSet.mods.map((rawMod: any) => {
-      const modName = typeof rawMod === "string" ? rawMod : String(rawMod?.name || rawMod?.path || "");
-      const cleanName = modName.split(/[\\/]/).pop() || modName;
-      const mod = modList.find((m) => m.name === modName || (m.name.split(/[\\/]/).pop() || m.name).toLowerCase() === cleanName.toLowerCase());
-      const hash = mod?.hash || targetSet.modHashes?.[modName] || targetSet.modHashes?.[cleanName] || "";
-      const override = hash ? localOverrides[hash] : undefined;
-      const edgeEntry = hash ? edgeLogic[hash] : undefined;
-      const meta = targetSet.modMeta?.[modName] || targetSet.modMeta?.[cleanName];
-      const portableMeta = buildExportableModMetadata({
-        mod,
-        override,
-        meta,
-        edgeEntry,
-        modName,
-        cleanName,
-      });
-
-      return {
-        name: modName,
-        hash,
-        ...portableMeta,
-        isVirtual: mod?.isVirtual,
-      };
-    }).filter((m: any) => !m.isVirtual && !m.name.startsWith("FOLDER_") && !m.name.startsWith("SET_") && !m.name.startsWith("LOCAL_SET_")).map(({ isVirtual, ...rest }: any) => rest);
-
-    const exportBase = {
-      sanctuary_profile: true,
-      name: targetSet.name,
-      game_id: activeGameSchema?.id || "",
-      game_name: activeGameSchema?.display_name || "",
-      load_order_strategy: packagedLO.load_order_strategy,
-      load_rules: packagedLO.load_rules,
-      mod_tiers: packagedLO.mod_tiers,
-      load_order: packagedLO.load_order,
-      ignored_conflicts: packagedLO.ignored_conflicts,
-      mods: packagedLO.enrichAndSortArtifacts(rawModObjects),
-    };
     try {
       const config: any = await invoke("get_saved_coordinates");
+      const defaultPath = config?.vault_path
+        ? `${config.vault_path}\\Blueprints\\${setName}.sanctuary-blueprint.lock.json`
+        : `${setName}.sanctuary-blueprint.lock.json`;
+      const path = await save({
+        defaultPath,
+        filters: [{ name: "Sanctuary Blueprint Lockfile", extensions: ["json"] }],
+      });
+      if (!path) return;
+
+      setStatus(t("status_exporting_blueprint", "Exporting {Blueprint}..."));
+
+      let localOverrides: any = {};
+      let edgeLogic: any = {};
+      try {
+        localOverrides = JSON.parse(localStorage.getItem('sanctuary_local_overrides') || '{}');
+      } catch(e) {}
+      try {
+        edgeLogic = JSON.parse(localStorage.getItem('sanctuary_edge_logic') || '{}');
+      } catch(e) {}
+
+      // Pre-index modList in O(M) so exporting 1,000+ mod Blueprints resolves every entry in O(1) instead of O(N*M)
+      const modByExactName = new Map<string, any>();
+      const modByCleanLower = new Map<string, any>();
+      for (let i = 0; i < modList.length; i++) {
+        const m = modList[i];
+        if (!m?.name) continue;
+        if (!modByExactName.has(m.name)) modByExactName.set(m.name, m);
+        const cleanLower = (m.name.split(/[\\/]/).pop() || m.name).toLowerCase();
+        if (!modByCleanLower.has(cleanLower)) modByCleanLower.set(cleanLower, m);
+      }
+
+      const activeGameSchema = useStore.getState().activeGameSchema;
+      const packagedLO = packageBlueprintLoadOrder(targetSet, activeGameSchema, modList);
+
+      const rawModObjects = targetSet.mods.map((rawMod: any) => {
+        const modName = typeof rawMod === "string" ? rawMod : String(rawMod?.name || rawMod?.path || "");
+        const cleanName = modName.split(/[\\/]/).pop() || modName;
+        const mod = modByExactName.get(modName) || modByCleanLower.get(cleanName.toLowerCase());
+        const hash = mod?.hash || targetSet.modHashes?.[modName] || targetSet.modHashes?.[cleanName] || "";
+        const override = hash ? localOverrides[hash] : undefined;
+        const edgeEntry = hash ? edgeLogic[hash] : undefined;
+        const meta = targetSet.modMeta?.[modName] || targetSet.modMeta?.[cleanName];
+        const portableMeta = buildExportableModMetadata({
+          mod,
+          override,
+          meta,
+          edgeEntry,
+          modName,
+          cleanName,
+        });
+
+        return {
+          name: modName,
+          hash,
+          ...portableMeta,
+          isVirtual: mod?.isVirtual,
+        };
+      }).filter((m: any) => !m.isVirtual && !m.name.startsWith("FOLDER_") && !m.name.startsWith("SET_") && !m.name.startsWith("LOCAL_SET_")).map(({ isVirtual, ...rest }: any) => rest);
+
+      const exportBase = {
+        sanctuary_profile: true,
+        name: targetSet.name,
+        game_id: activeGameSchema?.id || "",
+        game_name: activeGameSchema?.display_name || "",
+        load_order_strategy: packagedLO.load_order_strategy,
+        load_rules: packagedLO.load_rules,
+        mod_tiers: packagedLO.mod_tiers,
+        load_order: packagedLO.load_order,
+        ignored_conflicts: packagedLO.ignored_conflicts,
+        mods: packagedLO.enrichAndSortArtifacts(rawModObjects),
+      };
+
       let vaultLockState: BlueprintVaultLockState | null = null;
       if (isDesktop() && config?.vault_path) {
         vaultLockState = await invoke<BlueprintVaultLockState>("collect_blueprint_lockfile_state", {
@@ -192,17 +215,8 @@ export function useAppActions(runRadarSweep: (isInteractive?: boolean) => void, 
         vaultLockState,
         hiddenFilesMap: targetSet.hiddenFiles,
       });
-      const defaultPath = config.vault_path
-        ? `${config.vault_path}\\Blueprints\\${setName}.sanctuary-blueprint.lock.json`
-        : `${setName}.sanctuary-blueprint.lock.json`;
-      const path = await save({
-        defaultPath,
-        filters: [{ name: "Sanctuary Blueprint Lockfile", extensions: ["json"] }],
-      });
-      if (path) {
-        await invoke("save_blueprint", { path: path, content: JSON.stringify(exportData, null, 2) });
-        setStatus(`${t("icon_check_circle", "check_circle")} ${t("status_profile_exported", "Profile Exported")}${setName}`);
-      }
+      await invoke("save_blueprint", { path: path, content: JSON.stringify(exportData, null, 2) });
+      setStatus(`${t("icon_check_circle", "check_circle")} ${t("status_profile_exported", "Profile Exported")}${setName}`);
     } catch (err) { setStatus(`${t("icon_block", "block")} ${t("alert_export_failed", "Export Failed:")}${err}`); }
   }
 

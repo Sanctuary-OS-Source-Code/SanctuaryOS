@@ -104,6 +104,7 @@ export function StaticPollingGuideSidePanel({
       manifest_url: manifestUrl,
       artifact: {
         id: artifactId,
+        game_id: activeGameSchema?.game_id || activeGameSchema?.id || "example-game",
         name: cleanModName,
         author: authorStr,
         version: versionStr,

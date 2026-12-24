@@ -903,7 +903,33 @@ export function SanctuaryCodexSidePanel() {
         panelZ="z-[72001]"
       >
         <div className="flex flex-col gap-4 pb-10 w-full">
-          <SidePanelFilterBar>
+          <SidePanelHeroCard
+            icon={t("icon_menu_book", "menu_book")}
+            overline={t("sidebar_app_title", "Sanctuary OS")}
+            title={t("codex_hero_title", "Sanctuary Codex & Legal Directory")}
+            description={t(
+              "codex_hero_desc",
+              "Browse interactive walkthroughs, creator studio references, governance SOPs, and legally binding covenants in one unified index."
+            )}
+            badge={t("codex_hero_badge", "{count} Documents").replace(
+              "{count}",
+              String(tabCounts.all)
+            )}
+            badgeIcon={t("icon_library_books", "library_books")}
+          />
+
+          <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+            <DashboardStatTile
+              variant="filter"
+              icon={t("icon_apps", "apps")}
+              label={t("all", "All")}
+              number={tabCounts.all}
+              isActive={directoryTab === "all" || Boolean(searchQuery.trim())}
+              onClick={() => {
+                setSearchQuery("");
+                setDirectoryTab("all");
+              }}
+            />
             <DashboardStatTile
               variant="filter"
               icon={t("icon_explore", "explore")}
@@ -946,17 +972,6 @@ export function SanctuaryCodexSidePanel() {
               onClick={() => {
                 setSearchQuery("");
                 setDirectoryTab("sops");
-              }}
-            />
-            <DashboardStatTile
-              variant="filter"
-              icon={t("icon_apps", "apps")}
-              label={t("all", "All")}
-              number={tabCounts.all}
-              isActive={directoryTab === "all" || Boolean(searchQuery.trim())}
-              onClick={() => {
-                setSearchQuery("");
-                setDirectoryTab("all");
               }}
             />
           </SidePanelFilterBar>

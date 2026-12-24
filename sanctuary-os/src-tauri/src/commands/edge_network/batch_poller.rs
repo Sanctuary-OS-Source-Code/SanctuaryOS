@@ -565,6 +565,26 @@ pub async fn poll_edge_manifests_batch(
                         let channel_manifest =
                             resolve_effective_manifest_for_channel(&raw_manifest, Some(&channel_norm));
 
+                        let manifest_gid = channel_manifest.artifact.game_id.trim();
+                        let active_gid = game_id.trim();
+                        if !manifest_gid.is_empty()
+                            && !active_gid.is_empty()
+                            && !manifest_gid.eq_ignore_ascii_case(active_gid)
+                        {
+                            results.push(EdgePollItemResult {
+                                artifact_id: item.target.artifact_id,
+                                manifest_url: item.effective_url,
+                                status: "game_id_mismatch".to_string(),
+                                http_status: Some(*http_status),
+                                manifest: None,
+                                error: Some(format!(
+                                    "Skipped manifest for game '{}' inside active workspace '{}'.",
+                                    manifest_gid, active_gid
+                                )),
+                            });
+                            continue;
+                        }
+
                         let existing_target = item
                             .cached_row
                             .as_ref()

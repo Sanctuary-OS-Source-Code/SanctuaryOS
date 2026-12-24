@@ -712,7 +712,19 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
           'settings_subtitle',
           'Local configuration, identity, libraries, and security processes'
         )}
-        onSubtitleClick={() => setHackerClicks((prev) => prev + 1)}
+        onSubtitleClick={() => {
+          const next = hackerClicks + 1;
+          setHackerClicks(next);
+          if (next === 5) {
+            setActiveTab('MALWARE');
+            useStore
+              .getState()
+              .pushStatus(
+                t('malware_tab_unlocked_toast', 'Nuclear Override unlocked.'),
+                'warning'
+              );
+          }
+        }}
       >
         <ActionPill
           searchQuery={effectiveTab === 'TICKETS' ? ticketSearch : ''}
