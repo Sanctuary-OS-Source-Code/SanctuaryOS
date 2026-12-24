@@ -982,64 +982,40 @@ export function ScoutOverridesAndLoadOrderTabs({
                                                         {!isCollapsed && (
                                                             <div className="sa-card-grid">
                                                                 {/* LEADING CREATE NEW / SELECT {MOD} CARD FOR THIS PRIORITY TIER */}
-                                                                <div className="glass-panel rounded-[var(--radius)] p-5 flex flex-col gap-3.5 relative overflow-hidden bg-[color-mix(in_srgb,var(--accent)_4%,transparent)] border border-[color-mix(in_srgb,var(--accent)_22%,transparent)] h-full">
-                                                                    <div
-                                                                        className="pointer-events-none absolute inset-0 rounded-[inherit]"
-                                                                        style={{
-                                                                            background:
-                                                                                "radial-gradient(circle at 88% 12%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 62%)",
-                                                                        }}
-                                                                    />
-                                                                    <span className="material-symbols-outlined absolute -right-3 -bottom-4 !text-[84px] text-[var(--accent)] opacity-[0.04] pointer-events-none select-none rotate-[-10deg]">
-                                                                        {tierMeta.icon}
-                                                                    </span>
-
-                                                                    <div className="flex items-center justify-between gap-3 relative z-10">
-                                                                        <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                                                                            <span className="material-symbols-outlined !text-[22px]">
-                                                                                {tierMeta.icon}
-                                                                            </span>
-                                                                        </div>
-                                                                        <span className={VAULT_CHIP_CLASS}>
-                                                                            <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                                                                {tierMeta.icon}
-                                                                            </span>
-                                                                            <span>
-                                                                                {tierMods.length} • {tierMeta.shortLabel}
-                                                                            </span>
-                                                                        </span>
-                                                                    </div>
-
-                                                                    <div className="flex flex-col gap-1 relative z-10">
-                                                                        <span className="text-[10px] font-mono font-black uppercase tracking-[0.14em] text-[var(--accent)] leading-snug">
-                                                                            {tierMeta.roleLabel}
-                                                                        </span>
-                                                                        <h3 className="text-[15px] md:text-base font-black text-[var(--text)] tracking-tight leading-snug m-0">
-                                                                            {t("lo_select_target_mod", "Select {Mod} to Configure")}
-                                                                        </h3>
-                                                                    </div>
-
-                                                                    <p className="text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed m-0 relative z-10">
-                                                                        {tierMeta.roleDesc}
-                                                                    </p>
-
-                                                                    <div className="pt-3 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex flex-col gap-2 relative z-10 w-full">
-                                                                        <ActionButton
-                                                                            variant="glass"
-                                                                            icon={t("icon_add", "add")}
-                                                                            label={t("lo_select_target_mod", "Select {Mod} to Configure")}
-                                                                            onClick={() => openLoadOrderInspector("", pt.folder, "PRIORITY")}
-                                                                            className="w-full"
+                                                                {(() => {
+                                                                    const tierAccentVar =
+                                                                        tierNumber === 1
+                                                                            ? "var(--warning)"
+                                                                            : tierNumber === 2
+                                                                                ? "var(--accent)"
+                                                                                : "var(--success)";
+                                                                    const tierIconColorClass =
+                                                                        tierNumber === 1
+                                                                            ? "text-[var(--warning)]"
+                                                                            : tierNumber === 2
+                                                                                ? "text-[var(--accent)]"
+                                                                                : "text-[var(--success)]";
+                                                                    return (
+                                                                        <LiquidGlassAlertCard
+                                                                            isAlertCard={true}
+                                                                            tintedBorder={true}
+                                                                            accentVar={tierAccentVar}
+                                                                            iconColorClass={tierIconColorClass}
+                                                                            icon={tierMeta.icon}
+                                                                            badgeIcon={tierMeta.icon}
+                                                                            badgeLabel={`${tierMods.length} • ${tierMeta.shortLabel}`}
+                                                                            overline={tierMeta.roleLabel}
+                                                                            title={t("lo_select_target_mod", "Select {Mod} to Configure")}
+                                                                            description={tierMeta.roleDesc}
+                                                                            actionIcon={t("icon_add", "add")}
+                                                                            actionLabel={t("lo_configure_tier", "Configure")}
+                                                                            onAction={() => openLoadOrderInspector("", pt.folder, "PRIORITY")}
+                                                                            secondaryActionIcon={t("icon_swap_vert", "swap_vert")}
+                                                                            secondaryActionLabel={t("lo_reorder_short", "Reorder")}
+                                                                            onSecondaryAction={() => openLoadOrderInspector("", pt.folder, "REORDER")}
                                                                         />
-                                                                        <ActionButton
-                                                                            variant="glass"
-                                                                            icon={t("icon_swap_vert", "swap_vert")}
-                                                                            label={t("lo_reorder_tier_btn", "Reorder Load Order")}
-                                                                            onClick={() => openLoadOrderInspector("", pt.folder, "REORDER")}
-                                                                            className="w-full"
-                                                                        />
-                                                                    </div>
-                                                                </div>
+                                                                    );
+                                                                })()}
 
                                                                 {displayTierMods.map((it: any, modIdxInTier: any) => {
                                                                     const cleanTitle = stripKnownModExt(it.displayName);

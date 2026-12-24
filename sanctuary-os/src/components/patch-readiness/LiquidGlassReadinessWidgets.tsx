@@ -117,6 +117,7 @@ export function LiquidGlassAlertCard({
   secondaryActionTooltip,
   onSecondaryAction,
   tintedBorder = true,
+  stackActions = false,
   onClick,
   children,
   footer,
@@ -133,15 +134,6 @@ export function LiquidGlassAlertCard({
           : accentVar.includes("--success")
             ? "success"
             : "accent";
-
-  const hoverTextToneClass =
-    resolvedTone === "danger"
-      ? "group-hover/card:text-[var(--danger)]"
-      : resolvedTone === "warning"
-        ? "group-hover/card:text-[var(--warning)]"
-        : resolvedTone === "success"
-          ? "group-hover/card:text-[var(--success)]"
-          : "group-hover/card:text-[var(--accent)]";
 
   const primaryHandler = onClick || onAction;
   const hasTopRightActions = Boolean(
@@ -185,56 +177,85 @@ export function LiquidGlassAlertCard({
     </div>
   ) : undefined;
 
+  const hasPrimaryButton = Boolean(actionLabel && (onAction || onClick));
+  const hasSecondaryButton = Boolean(secondaryActionLabel && onSecondaryAction);
+  const shouldStackDualButtons =
+    stackActions ||
+    (hasPrimaryButton &&
+      hasSecondaryButton &&
+      (String(actionLabel || "").length > 11 ||
+        String(secondaryActionLabel || "").length > 11 ||
+        String(actionLabel || "").length + String(secondaryActionLabel || "").length > 20));
+
   const resolvedFooter = footer ? (
     footer
+  ) : hasPrimaryButton && hasSecondaryButton ? (
+    <div
+      className={
+        shouldStackDualButtons
+          ? "flex flex-col gap-1.5 w-full"
+          : "grid grid-cols-2 gap-2 w-full"
+      }
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          (onAction || onClick)?.();
+        }}
+        className="w-full h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+      >
+        <span className={`material-symbols-outlined !text-[14px] shrink-0 ${iconColorClass}`}>
+          {actionIcon || t("icon_arrow_forward", "arrow_forward")}
+        </span>
+        <span className="truncate">{actionLabel}</span>
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSecondaryAction?.();
+        }}
+        className="w-full h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+      >
+        {secondaryActionIcon && (
+          <span className="material-symbols-outlined !text-[14px] shrink-0 opacity-85">
+            {secondaryActionIcon}
+          </span>
+        )}
+        <span className="truncate">{secondaryActionLabel}</span>
+      </button>
+    </div>
+  ) : hasPrimaryButton ? (
+    <div className="w-full" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          (onAction || onClick)?.();
+        }}
+        className="w-full h-8 px-3 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+      >
+        <span className={`material-symbols-outlined !text-[14px] shrink-0 ${iconColorClass}`}>
+          {actionIcon || t("icon_arrow_forward", "arrow_forward")}
+        </span>
+        <span className="truncate">{actionLabel}</span>
+      </button>
+    </div>
   ) : (
     <div className="flex items-center justify-between gap-2 w-full">
-      {secondaryActionLabel && onSecondaryAction ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSecondaryAction();
-          }}
-          className="text-[10px] font-black capitalize tracking-widest text-[var(--subtext)] hover:text-[var(--text)] transition-colors flex items-center gap-1.5 truncate bg-transparent border-0 p-0 cursor-pointer"
-        >
-          {secondaryActionIcon && (
-            <span className="material-symbols-outlined !text-[13px] opacity-80">
-              {secondaryActionIcon}
-            </span>
-          )}
-          <span className="truncate">{secondaryActionLabel}</span>
-        </button>
-      ) : (
-        <span className="text-[10px] font-black capitalize tracking-widest opacity-65 text-[var(--subtext)] truncate">
-          {overline}
+      <span className="text-[10px] font-black capitalize tracking-widest opacity-65 text-[var(--subtext)] truncate">
+        {overline}
+      </span>
+      <span
+        className={`text-[10px] font-black capitalize tracking-widest ${iconColorClass} flex items-center gap-1 shrink-0`}
+      >
+        <span className="material-symbols-outlined !text-[13px]">
+          {badgeIcon || icon}
         </span>
-      )}
-
-      {actionLabel && (onAction || onClick) ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            (onAction || onClick)?.();
-          }}
-          className={`text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-85 group-hover/card:opacity-100 ${hoverTextToneClass} transition-colors flex items-center gap-1 shrink-0 bg-transparent border-0 p-0 cursor-pointer`}
-        >
-          <span>{actionLabel}</span>
-          <span className="material-symbols-outlined !text-[14px]">
-            {actionIcon || t("icon_arrow_forward", "arrow_forward")}
-          </span>
-        </button>
-      ) : (
-        <span
-          className={`text-[10px] font-black capitalize tracking-widest ${iconColorClass} flex items-center gap-1 shrink-0`}
-        >
-          <span className="material-symbols-outlined !text-[13px]">
-            {badgeIcon || icon}
-          </span>
-          <span>{badgeLabel}</span>
-        </span>
-      )}
+        <span>{badgeLabel}</span>
+      </span>
     </div>
   );
 
@@ -253,7 +274,9 @@ export function LiquidGlassAlertCard({
       style={
         tintedBorder
           ? {
-              borderColor: `color-mix(in srgb, ${accentVar} 24%, rgba(255,255,255,0.14))`,
+              backgroundColor: `color-mix(in srgb, ${accentVar} 4.5%, transparent)`,
+              borderColor: `color-mix(in srgb, ${accentVar} 20%, rgba(255,255,255,0.14))`,
+              boxShadow: `var(--glass-outer-shadow, 0 18px 40px -10px rgba(0, 0, 0, 0.45)), inset 0 1px 0 0 color-mix(in srgb, ${accentVar} 22%, rgba(255,255,255,0.14)), inset 0 0 22px -14px color-mix(in srgb, ${accentVar} 14%, transparent)`,
             }
           : undefined
       }

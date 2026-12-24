@@ -1,11 +1,7 @@
 import { useState } from 'react';
 import { useLexicon } from '../LexiconContext';
-import {
-  TabContainer,
-  SettingsBannerOverlay,
-  SettingsTelemetryBanner,
-} from './shared';
-import { UniversalCard } from '../components/universal/UniversalCard';
+import { TabContainer } from './shared';
+import { LiquidGlassAlertCard } from '../components/patch-readiness/LiquidGlassReadinessWidgets';
 import { PanelHeaderButton, PanelHeaderGroup } from '../shared';
 import CitizenTickets from '../views/CitizenTickets';
 import CitizenTicketsSidePanel from '../side-panels/CitizenTicketsSidePanel';
@@ -86,84 +82,50 @@ export default function TicketsTab({
     !isExternalAirgap && (!hasLoadedSpoke || scopeFilter === 'all' || scopeFilter === 'core');
 
   const spokeLeadCard = (
-    <UniversalCard
+    <LiquidGlassAlertCard
+      isAlertCard={true}
+      tintedBorder={true}
+      accentVar="var(--accent)"
+      iconColorClass="text-[var(--accent)]"
+      icon={t('icon_local_activity', 'local_activity')}
+      badgeIcon={t('icon_local_activity', 'local_activity')}
+      badgeLabel={`${spokeTicketCount} • ${activeSpokeName}`}
+      overline={t('scope_workspace', 'Workspace')}
       title={t('spoke_support_lead_title', 'Community Support Desk')}
-      subtitle={t(
+      description={t(
         'spoke_support_lead_desc',
         'Submit a community ticket for {mod} troubleshooting, catalog mismatches, or reports, or inspect your full ticket history.'
       )}
-      onClick={handleOpenSpokeTicket}
-      customIcon={
-        <SettingsTelemetryBanner
-          icon={t('icon_local_activity', 'local_activity')}
-          tone="accent"
-          tileValue={`${spokeTicketCount}`}
-          rows={[
-            {
-              label: t('scope_workspace', 'Workspace'),
-              value: activeSpokeName,
-              tone: 'accent',
-            },
-            {
-              label: t('support_tickets', 'Support Tickets'),
-              value: `${spokeTicketCount}`,
-              mono: true,
-            },
-          ]}
-        />
-      }
-      imageOverlay={
-        <SettingsBannerOverlay
-          tone="accent"
-          statusIcon={t('icon_add', 'add')}
-          statusLabel={t('auto_create', 'Create')}
-          actionIcon={t('icon_inbox', 'inbox')}
-          actionTooltip={t('view_all', 'View All')}
-          secondaryAction={true}
-          onActionClick={() => openAllTicketsDrawer('spoke')}
-        />
-      }
+      actionIcon={t('icon_add', 'add')}
+      actionLabel={t('auto_create', 'Create')}
+      onAction={handleOpenSpokeTicket}
+      secondaryActionIcon={t('icon_open_in_new', 'open_in_new')}
+      secondaryActionLabel={t('view_all', 'View All')}
+      onSecondaryAction={() => openAllTicketsDrawer('spoke')}
     />
   );
 
   const coreLeadCard = (
-    <UniversalCard
+    <LiquidGlassAlertCard
+      isAlertCard={true}
+      tintedBorder={true}
+      accentVar="var(--warning)"
+      iconColorClass="text-[var(--warning)]"
+      icon={t('icon_support_agent', 'support_agent')}
+      badgeIcon={t('icon_support_agent', 'support_agent')}
+      badgeLabel={`${coreTicketCount} • ${t('os_label', 'Core OS')}`}
+      overline={t('os_label', 'Core OS')}
       title={t('core_support_lead_title', 'Platform Support & Bug Reports')}
-      subtitle={t(
+      description={t(
         'core_support_lead_desc',
         'Report a Sanctuary OS platform bug directly to Keepers Core, or open the ticket archive to view all past submissions.'
       )}
-      onClick={handleOpenCoreTicket}
-      customIcon={
-        <SettingsTelemetryBanner
-          icon={t('icon_support_agent', 'support_agent')}
-          tone="accent"
-          tileValue={`${coreTicketCount}`}
-          rows={[
-            {
-              label: t('scope', 'Desk'),
-              value: t('os_label', 'Core OS'),
-              tone: 'accent',
-            },
-            {
-              label: t('support_tickets', 'Support Tickets'),
-              value: `${coreTicketCount}`,
-              mono: true,
-            },
-          ]}
-        />
-      }
-      imageOverlay={
-        <SettingsBannerOverlay
-          tone="accent"
-          statusIcon={t('icon_add', 'add')}
-          statusLabel={t('auto_create', 'Create')}
-          actionIcon={t('icon_inbox', 'inbox')}
-          actionTooltip={t('view_all', 'View All')}
-          secondaryAction={true}
-          onActionClick={() => openAllTicketsDrawer('core')}
-        />
-      }
+      actionIcon={t('icon_add', 'add')}
+      actionLabel={t('auto_create', 'Create')}
+      onAction={handleOpenCoreTicket}
+      secondaryActionIcon={t('icon_open_in_new', 'open_in_new')}
+      secondaryActionLabel={t('view_all', 'View All')}
+      onSecondaryAction={() => openAllTicketsDrawer('core')}
     />
   );
 

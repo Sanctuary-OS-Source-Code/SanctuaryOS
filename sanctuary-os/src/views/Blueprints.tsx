@@ -109,9 +109,14 @@ export default function Blueprints({
   onRefreshMods,
 }: any) {
   const { t } = useLexicon();
-  const [expandedCloudSection, setExpandedCloudSection] = useState<
+  const [cloudShowAllSection, setCloudShowAllSection] = useState<
     "in_vault" | "not_in_vault" | null
   >(null);
+  const [cloudDrawerSearch, setCloudDrawerSearch] = useState("");
+  const [pipelineShowAllSection, setPipelineShowAllSection] = useState<
+    "active_queue" | "beam_local" | null
+  >(null);
+  const [pipelineDrawerSearch, setPipelineDrawerSearch] = useState("");
   const { ownedDLC, maskedDLC, selectedVersion, modList, activeGameSchema, ignoredGlobal, session, patchFireDrillEnabled, setView, activeWorkspaceId } = useStore(
     useShallow((s) => ({
       ownedDLC: s.ownedDLC,
@@ -1580,98 +1585,266 @@ export default function Blueprints({
         </div>
       )}
 
-      {activeTab === "PIPELINE" && (
-        <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full pb-32">
-          <div className="flex flex-col gap-4 w-full">
-            <CommandScreenSectionHeading
-              title={`${t("pipeline_section_active_queue", "Active Encrypted Pipeline Queue")} (${cloudQueuesList.length})`}
-              icon={t("icon_phonelink_ring", "phonelink_ring")}
-            />
-            {cloudQueuesList.length === 0 ? (
-              <EmptyState
-                icon={t("icon_phonelink_ring", "phonelink_ring")}
-                title={t("staging_empty_cloud_title", "No Active Payload Waiting for PC")}
-                subtitle={t(
-                  "matrix_rig_transfer_desc",
-                  "Bypass public Tier 0 restrictions using Zero-PII AES-256-GCM encryption. Sends all {mods} in this {Blueprint} (including Tier 1–6, Unknown/Local {mods}, and Load Order rules) directly to your personal Signature Queue on your Steam Deck or other rigs."
-                )}
-                action={
-                  (playSets || []).length > 0 ? (
-                    <ActionButton
-                      variant="primary"
-                      disabled={Boolean(stagingRigSetName)}
-                      icon={
-                        stagingRigSetName
-                          ? t("icon_sync", "sync")
-                          : t("icon_devices", "devices")
-                      }
-                      label={
-                        stagingRigSetName
-                          ? t("scanning", "Scanning...")
-                          : t("action_send_rig_queue", "Send to Rig Queue")
-                      }
-                      onClick={() => {
-                        const activeCandidate =
-                          playSets?.find((s: any) => s.name === activeSetName) ||
-                          playSets?.[activePlaySetIndex];
-                        const fallbackNonEmpty = (playSets || []).find(
-                          (s: any) => countBlueprintArtifacts(s?.mods, activeGameSchema) > 0
-                        );
-                        const target =
-                          activeCandidate &&
-                            countBlueprintArtifacts(activeCandidate.mods, activeGameSchema) > 0
-                            ? activeCandidate
-                            : fallbackNonEmpty || activeCandidate || playSets?.[0];
-                        if (target) {
-                          handleStageSetToRigQueue(target);
-                        }
-                      }}
-                    />
-                  ) : undefined
-                }
-              />
-            ) : (
-              <div className="sa-card-grid">
-                {cloudQueuesList
-                  .map((qItem, qIdx) => ({ qItem, qIdx }))
-                  .filter(({ qItem }) => {
-                    if (!pipelineSearchQuery.trim()) return true;
-                    const q = pipelineSearchQuery.toLowerCase();
-                    return (
-                      String(qItem?.payload?.blueprintName || "")
-                        .toLowerCase()
-                        .includes(q) ||
-                      String(qItem?.payload?.sourceDevice || "")
-                        .toLowerCase()
-                        .includes(q)
-                    );
-                  })
-                  .map(({ qItem, qIdx }) => renderPipelineCard(qItem, qIdx))}
-              </div>
-            )}
-          </div>
+      {activeTab === "PIPELINE" && (() => {
+        const filteredPipelineQueues = cloudQueuesList
+          .map((qItem, qIdx) => ({ qItem, qIdx }))
+          .filter(({ qItem }) => {
+            if (!pipelineSearchQuery.trim()) return true;
+            const q = pipelineSearchQuery.toLowerCase();
+            return (
+              String(qItem?.payload?.blueprintName || "")
+                .toLowerCase()
+                .includes(q) ||
+              String(qItem?.payload?.sourceDevice || "")
+                .toLowerCase()
+                .includes(q)
+            );
+          });
 
-          {(playSets || []).length > 0 && (
-            <div className="flex flex-col gap-4 w-full">
-              <CommandScreenSectionHeading
-                title={`${t("pipeline_section_beam_local", "Beam Local {Blueprints} to Pipeline")} (${playSets.length})`}
-                icon={t("icon_devices", "devices")}
-              />
-              <div className="sa-card-grid">
-                {(playSets || [])
-                  .filter(
-                    (s: any) =>
-                      !pipelineSearchQuery.trim() ||
-                      String(s?.name || "")
-                        .toLowerCase()
-                        .includes(pipelineSearchQuery.toLowerCase())
+        const filteredLocalPipelineSets = (playSets || []).filter(
+          (s: any) =>
+            !pipelineSearchQuery.trim() ||
+            String(s?.name || "")
+              .toLowerCase()
+              .includes(pipelineSearchQuery.toLowerCase())
+        );
+
+        const beamActivePlayset = () => {
+          if (stagingRigSetName) return;
+          const activeCandidate =
+            playSets?.find((s: any) => s.name === activeSetName) ||
+            playSets?.[activePlaySetIndex];
+          const fallbackNonEmpty = (playSets || []).find(
+            (s: any) => countBlueprintArtifacts(s?.mods, activeGameSchema) > 0
+          );
+          const target =
+            activeCandidate &&
+              countBlueprintArtifacts(activeCandidate.mods, activeGameSchema) > 0
+              ? activeCandidate
+              : fallbackNonEmpty || activeCandidate || playSets?.[0];
+          if (target) {
+            handleStageSetToRigQueue(target);
+          }
+        };
+
+        const drawerQuery = pipelineDrawerSearch.trim().toLowerCase();
+        const drawerActiveQueues = drawerQuery
+          ? filteredPipelineQueues.filter(({ qItem }) => {
+              const name = String(qItem?.payload?.blueprintName || "").toLowerCase();
+              const device = String(qItem?.payload?.sourceDevice || "").toLowerCase();
+              return name.includes(drawerQuery) || device.includes(drawerQuery);
+            })
+          : filteredPipelineQueues;
+        const drawerLocalSets = drawerQuery
+          ? filteredLocalPipelineSets.filter((s: any) =>
+              String(s?.name || "").toLowerCase().includes(drawerQuery)
+            )
+          : filteredLocalPipelineSets;
+
+        return (
+          <div className="flex flex-col w-full animate-in fade-in slide-in-from-bottom-4 duration-500 pb-32">
+            <CommandScreenLayout>
+              <CommandScreenBody>
+                <CommandScreenMain>
+                  <div className="flex flex-col gap-10 w-full">
+                    <section className="flex flex-col gap-5 w-full">
+                      <CommandScreenSectionHeading
+                        title={t("pipeline_section_active_queue", "Active Encrypted Pipeline Queue")}
+                        subtitle={t(
+                          "pipeline_active_queue_sub",
+                          "End-to-end encrypted payloads ready to pull on your linked rigs"
+                        )}
+                        icon={t("icon_phonelink_ring", "phonelink_ring")}
+                        iconColorClass="text-[var(--accent)]"
+                        breadcrumb={`${filteredPipelineQueues.length}`}
+                        className="!mb-0"
+                      />
+                      <div className="sa-card-grid">
+                        <LiquidGlassAlertCard
+                          isAlertCard={true}
+                          tintedBorder={true}
+                          accentVar="var(--accent)"
+                          iconColorClass="text-[var(--accent)]"
+                          icon={t("icon_phonelink_ring", "phonelink_ring")}
+                          badgeIcon={t("icon_lock", "lock")}
+                          badgeLabel={`${filteredPipelineQueues.length} • ${t("pipeline_badge_active", "Active")}`}
+                          overline={t("pipeline_section_active_queue", "Active Encrypted Pipeline Queue")}
+                          title={t("pipeline_active_anchor_title", "Encrypted Rig Queue")}
+                          description={t(
+                            "pipeline_active_anchor_desc",
+                            "Inspect incoming AES-256-GCM {Blueprint} transfers or beam your active {Blueprint} directly to another rig."
+                          )}
+                          actionIcon={t("icon_open_in_new", "open_in_new")}
+                          actionLabel={t("view_all", "View All")}
+                          onAction={() => {
+                            setPipelineDrawerSearch("");
+                            setPipelineShowAllSection("active_queue");
+                          }}
+                          secondaryActionIcon={
+                            (playSets || []).length > 0
+                              ? stagingRigSetName
+                                ? t("icon_sync", "sync")
+                                : t("icon_devices", "devices")
+                              : undefined
+                          }
+                          secondaryActionLabel={
+                            (playSets || []).length > 0
+                              ? stagingRigSetName
+                                ? t("scanning", "Scanning...")
+                                : t("action_send_rig_queue", "Send to Rig Queue")
+                              : undefined
+                          }
+                          onSecondaryAction={
+                            (playSets || []).length > 0 ? beamActivePlayset : undefined
+                          }
+                        />
+                        {filteredPipelineQueues
+                          .slice(0, 7)
+                          .map(({ qItem, qIdx }) => renderPipelineCard(qItem, qIdx))}
+                      </div>
+                    </section>
+
+                    <section className="flex flex-col gap-5 w-full">
+                      <CommandScreenSectionHeading
+                        title={t("pipeline_section_beam_local", "Beam Local {Blueprints} to Pipeline")}
+                        subtitle={t(
+                          "pipeline_beam_local_sub",
+                          "Select any local {Blueprint} to encrypt and transmit to your Signature Queue"
+                        )}
+                        icon={t("icon_devices", "devices")}
+                        iconColorClass="text-[var(--success)]"
+                        breadcrumb={`${filteredLocalPipelineSets.length}`}
+                        className="!mb-0"
+                      />
+                      <div className="sa-card-grid">
+                        <LiquidGlassAlertCard
+                          isAlertCard={true}
+                          tintedBorder={true}
+                          accentVar="var(--success)"
+                          iconColorClass="text-[var(--success)]"
+                          icon={t("icon_devices", "devices")}
+                          badgeIcon={t("icon_layers", "layers")}
+                          badgeLabel={`${filteredLocalPipelineSets.length} • ${t("playsets_title", "{Blueprints}")}`}
+                          overline={t("pipeline_section_beam_local", "Beam Local {Blueprints} to Pipeline")}
+                          title={t("pipeline_local_anchor_title", "Local {Blueprints} Ready")}
+                          description={t(
+                            "pipeline_local_anchor_desc",
+                            "Browse all local {blueprints} in your {Vault} and beam any loadout with full Load Order rules to your other devices."
+                          )}
+                          actionIcon={t("icon_open_in_new", "open_in_new")}
+                          actionLabel={t("view_all", "View All")}
+                          onAction={() => {
+                            setPipelineDrawerSearch("");
+                            setPipelineShowAllSection("beam_local");
+                          }}
+                        />
+                        {filteredLocalPipelineSets
+                          .slice(0, 7)
+                          .map((set: any) => renderVaultCard(set))}
+                      </div>
+                    </section>
+                  </div>
+                </CommandScreenMain>
+              </CommandScreenBody>
+            </CommandScreenLayout>
+
+            <SidePanel
+              isOpen={pipelineShowAllSection !== null}
+              onClose={() => {
+                setPipelineShowAllSection(null);
+                setPipelineDrawerSearch("");
+              }}
+              title={
+                pipelineShowAllSection === "active_queue"
+                  ? t("pipeline_section_active_queue", "Active Encrypted Pipeline Queue")
+                  : t("pipeline_section_beam_local", "Beam Local {Blueprints} to Pipeline")
+              }
+              subtitle={`${
+                pipelineShowAllSection === "active_queue"
+                  ? filteredPipelineQueues.length
+                  : filteredLocalPipelineSets.length
+              } ${t("playsets_title", "{Blueprints}")}`}
+              icon={
+                pipelineShowAllSection === "active_queue"
+                  ? t("icon_phonelink_ring", "phonelink_ring")
+                  : t("icon_devices", "devices")
+              }
+              iconColorClass={
+                pipelineShowAllSection === "active_queue"
+                  ? "text-[var(--accent)]"
+                  : "text-[var(--success)]"
+              }
+              widthClass="w-[90vw] md:w-[780px]"
+            >
+              <div className="flex flex-col gap-4 mt-2 pb-8 w-full">
+                <SidePanelHeroCard
+                  icon={
+                    pipelineShowAllSection === "active_queue"
+                      ? t("icon_phonelink_ring", "phonelink_ring")
+                      : t("icon_devices", "devices")
+                  }
+                  overline={t("blueprint_tab_pipeline", "Rig Beam Pipeline")}
+                  title={
+                    pipelineShowAllSection === "active_queue"
+                      ? t("pipeline_active_anchor_title", "Encrypted Rig Queue")
+                      : t("pipeline_local_anchor_title", "Local {Blueprints} Ready")
+                  }
+                  description={
+                    pipelineShowAllSection === "active_queue"
+                      ? t(
+                          "pipeline_active_anchor_desc",
+                          "Inspect incoming AES-256-GCM {Blueprint} transfers or beam your active {Blueprint} directly to another rig."
+                        )
+                      : t(
+                          "pipeline_local_anchor_desc",
+                          "Browse all local {blueprints} in your {Vault} and beam any loadout with full Load Order rules to your other devices."
+                        )
+                  }
+                  badge={`${
+                    pipelineShowAllSection === "active_queue"
+                      ? filteredPipelineQueues.length
+                      : filteredLocalPipelineSets.length
+                  }`}
+                  variant={pipelineShowAllSection === "active_queue" ? "accent" : "success"}
+                />
+
+                <ActionPill
+                  searchQuery={pipelineDrawerSearch}
+                  setSearchQuery={setPipelineDrawerSearch}
+                  searchPlaceholder={t("nav_search", "Search...") as string}
+                  className="shrink-0 w-full"
+                />
+
+                {pipelineShowAllSection === "active_queue" ? (
+                  drawerActiveQueues.length === 0 ? (
+                    <EmptyState
+                      icon={t("icon_phonelink_ring", "phonelink_ring")}
+                      title={t("staging_empty_cloud_title", "No Active Payload Waiting for PC")}
+                      className="py-12"
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                      {drawerActiveQueues.map(({ qItem, qIdx }) =>
+                        renderPipelineCard(qItem, qIdx)
+                      )}
+                    </div>
                   )
-                  .map((set: any) => renderVaultCard(set))}
+                ) : drawerLocalSets.length === 0 ? (
+                  <EmptyState
+                    icon={t("icon_devices", "devices")}
+                    title={t("no_blueprints_found", "No {Blueprints} Found")}
+                    className="py-12"
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                    {drawerLocalSets.map((set: any) => renderVaultCard(set))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            </SidePanel>
+          </div>
+        );
+      })()}
 
       {activeTab === "NETWORK" && (() => {
         const sortedCloud = [...filteredCloudBlueprints].sort(
@@ -1848,7 +2021,7 @@ export default function Blueprints({
                 </>
               }
               footer={
-                <div className="flex gap-2 items-center justify-between group">
+                <div className="flex gap-2 items-center justify-between w-full">
                   <span className="text-[10px] font-black text-[var(--subtext)] opacity-75 uppercase tracking-widest flex items-center gap-1.5 truncate pr-2">
                     <span className="material-symbols-outlined !text-[13px]">
                       {t("icon_event", "event")}
@@ -1869,12 +2042,14 @@ export default function Blueprints({
                         setSelectedUplinkBlueprint(bp);
                       }
                     }}
-                    className="text-[10px] font-black text-[var(--text)] group-hover:text-[var(--accent)] uppercase tracking-widest transition-all flex items-center gap-1 opacity-0 group-hover:opacity-100 translate-x-2 group-hover:translate-x-0 shrink-0"
+                    className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto cursor-pointer"
                   >
-                    {!inVault
-                      ? t("action_sync", "Sync {Blueprint}")
-                      : t("blueprint_inspector", "Blueprint Mods")}{" "}
-                    <span className="material-symbols-outlined !text-[14px] leading-none">
+                    <span>
+                      {!inVault
+                        ? t("action_sync", "Sync {Blueprint}")
+                        : t("inspect", "Inspect")}
+                    </span>
+                    <span className="material-symbols-outlined !text-[13px] leading-none">
                       {t("icon_arrow_forward", "arrow_forward")}
                     </span>
                   </button>
@@ -1884,98 +2059,219 @@ export default function Blueprints({
           );
         };
 
-        const renderCloudSection = (
-          sectionKey: "in_vault" | "not_in_vault",
-          title: string,
-          icon: string,
-          iconColorClass: string,
-          items: Array<{ bp: any; inVault: boolean }>
-        ) => {
-          const isExpanded = expandedCloudSection === sectionKey;
-          const visibleItems = isExpanded ? items : items.slice(0, 7);
-          const hasMore = items.length > 7;
+        const renderCloudSection = ({
+          sectionKey,
+          title,
+          subtitle,
+          icon,
+          iconColorClass,
+          accentVar,
+          badgeIcon,
+          anchorTitle,
+          anchorDescription,
+          items,
+        }: {
+          sectionKey: "in_vault" | "not_in_vault";
+          title: string;
+          subtitle: string;
+          icon: string;
+          iconColorClass: string;
+          accentVar: string;
+          badgeIcon: string;
+          anchorTitle: string;
+          anchorDescription: string;
+          items: Array<{ bp: any; inVault: boolean }>;
+        }) => {
+          const visibleItems = items.slice(0, 7);
           return (
-            <div className="flex flex-col gap-4 w-full">
+            <section className="flex flex-col gap-5 w-full">
               <CommandScreenSectionHeading
-                title={`${title} (${items.length})`}
+                title={title}
+                subtitle={subtitle}
                 icon={icon}
                 iconColorClass={iconColorClass}
+                breadcrumb={`${items.length}`}
                 className="!mb-0"
               />
               <div className="sa-card-grid">
+                <LiquidGlassAlertCard
+                  isAlertCard={true}
+                  tintedBorder={true}
+                  accentVar={accentVar}
+                  iconColorClass={iconColorClass}
+                  icon={icon}
+                  badgeIcon={badgeIcon}
+                  badgeLabel={`${items.length} • ${title}`}
+                  overline={title}
+                  title={anchorTitle}
+                  description={anchorDescription}
+                  actionIcon={t("icon_open_in_new", "open_in_new")}
+                  actionLabel={t("view_all", "View All")}
+                  onAction={() => {
+                    setCloudDrawerSearch("");
+                    setCloudShowAllSection(sectionKey);
+                  }}
+                />
                 {visibleItems.map(renderCloudBlueprintCard)}
-                {hasMore && (
-                  <UniversalCard
-                    layout="vertical"
-                    icon={
-                      isExpanded
-                        ? t("icon_expand_less", "expand_less")
-                        : t("icon_grid_view", "grid_view")
-                    }
-                    title={
-                      isExpanded
-                        ? t("btn_show_recent", "Show Recent Only")
-                        : `${t("btn_view_all", "View All")} (${items.length})`
-                    }
-                    subtitle={
-                      isExpanded
-                        ? t("cloud_bp_collapse_sub", "Return to 2-row recent preview")
-                        : `${items.length - 7} ${t("cloud_bp_more_hidden", "more cloud {blueprints} available")}`
-                    }
-                    onClick={() =>
-                      setExpandedCloudSection((prev) =>
-                        prev === sectionKey ? null : sectionKey
-                      )
-                    }
-                    footer={
-                      <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)] flex items-center gap-1">
-                        <span>
-                          {isExpanded
-                            ? t("btn_collapse", "Collapse")
-                            : t("btn_view_all", "View All")}
-                        </span>
-                        <span className="material-symbols-outlined !text-[14px]">
-                          {isExpanded
-                            ? t("icon_expand_less", "expand_less")
-                            : t("icon_arrow_forward", "arrow_forward")}
-                        </span>
-                      </span>
-                    }
-                  />
-                )}
               </div>
-            </div>
+            </section>
           );
         };
 
+        const activeDrawerItems =
+          cloudShowAllSection === "not_in_vault"
+            ? notInVaultCloud
+            : cloudShowAllSection === "in_vault"
+              ? inVaultCloud
+              : [];
+        const drawerQuery = cloudDrawerSearch.trim().toLowerCase();
+        const filteredDrawerItems = drawerQuery
+          ? activeDrawerItems.filter(({ bp }) => {
+              const name = String(bp?.name || "").toLowerCase();
+              const code = String(bp?.code || "").toLowerCase();
+              return name.includes(drawerQuery) || code.includes(drawerQuery);
+            })
+          : activeDrawerItems;
+
         return (
-          <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full pb-32">
-            {myCloudBlueprints.length === 0 || filteredCloudBlueprints.length === 0 ? (
+          <div className="flex flex-col w-full animate-in fade-in slide-in-from-bottom-4 duration-500 pb-32">
+            {myCloudBlueprints.length === 0 ? (
               <EmptyState
                 icon={t("icon_cloud_off", "cloud_off")}
                 title={t("no_cloud_blueprints", "No Cloud {Blueprints}")}
                 className="py-16"
               />
             ) : (
-              <>
-                {inVaultCloud.length > 0 &&
-                  renderCloudSection(
-                    "in_vault",
-                    t("status_in_vault", "In {Vault}"),
-                    t("icon_cloud_done", "cloud_done"),
-                    "text-[var(--success)]",
-                    inVaultCloud
-                  )}
-                {notInVaultCloud.length > 0 &&
-                  renderCloudSection(
-                    "not_in_vault",
-                    t("status_not_in_vault", "Not In {Vault}"),
-                    t("icon_cloud_download", "cloud_download"),
-                    "text-[var(--accent)]",
-                    notInVaultCloud
-                  )}
-              </>
+              <CommandScreenLayout>
+                <CommandScreenBody>
+                  <CommandScreenMain>
+                    <div className="flex flex-col gap-10 w-full">
+                      {renderCloudSection({
+                        sectionKey: "not_in_vault",
+                        title: t("status_not_in_vault", "Not In {Vault}"),
+                        subtitle: t(
+                          "cloud_bp_not_in_vault_sub",
+                          "Cloud {blueprints} ready to sync into your local {Vault}"
+                        ),
+                        icon: t("icon_cloud_download", "cloud_download"),
+                        iconColorClass: "text-[var(--accent)]",
+                        accentVar: "var(--accent)",
+                        badgeIcon: t("icon_cloud", "cloud"),
+                        anchorTitle: t(
+                          "cloud_bp_not_in_vault_anchor_title",
+                          "Cloud Uplinks Ready"
+                        ),
+                        anchorDescription: t(
+                          "cloud_bp_not_in_vault_anchor_desc",
+                          "Browse and sync cloud {blueprints} that have not been pulled into your local {Vault} yet."
+                        ),
+                        items: notInVaultCloud,
+                      })}
+
+                      {cloudFilterTab === "all" &&
+                        renderCloudSection({
+                          sectionKey: "in_vault",
+                          title: t("status_in_vault", "In {Vault}"),
+                          subtitle: t(
+                            "cloud_bp_in_vault_sub",
+                            "Cloud {blueprints} already synced and linked with your local {Vault}"
+                          ),
+                          icon: t("icon_cloud_done", "cloud_done"),
+                          iconColorClass: "text-[var(--success)]",
+                          accentVar: "var(--success)",
+                          badgeIcon: t("icon_verified_user", "verified_user"),
+                          anchorTitle: t(
+                            "cloud_bp_in_vault_anchor_title",
+                            "Synced in {Vault}"
+                          ),
+                          anchorDescription: t(
+                            "cloud_bp_in_vault_anchor_desc",
+                            "Inspect linked {mods}, copy uplink codes, or review cloud {blueprints} currently synced in {Vault}."
+                          ),
+                          items: inVaultCloud,
+                        })}
+                    </div>
+                  </CommandScreenMain>
+                </CommandScreenBody>
+              </CommandScreenLayout>
             )}
+
+            <SidePanel
+              isOpen={cloudShowAllSection !== null}
+              onClose={() => {
+                setCloudShowAllSection(null);
+                setCloudDrawerSearch("");
+              }}
+              title={
+                cloudShowAllSection === "not_in_vault"
+                  ? t("status_not_in_vault", "Not In {Vault}")
+                  : t("status_in_vault", "In {Vault}")
+              }
+              subtitle={`${activeDrawerItems.length} ${t("my_cloud_blueprints", "My Cloud {Blueprints}")}`}
+              icon={
+                cloudShowAllSection === "not_in_vault"
+                  ? t("icon_cloud_download", "cloud_download")
+                  : t("icon_cloud_done", "cloud_done")
+              }
+              iconColorClass={
+                cloudShowAllSection === "not_in_vault"
+                  ? "text-[var(--accent)]"
+                  : "text-[var(--success)]"
+              }
+              widthClass="w-[90vw] md:w-[780px]"
+            >
+              <div className="flex flex-col gap-4 mt-2 pb-8 w-full">
+                <SidePanelHeroCard
+                  icon={
+                    cloudShowAllSection === "not_in_vault"
+                      ? t("icon_cloud_download", "cloud_download")
+                      : t("icon_cloud_done", "cloud_done")
+                  }
+                  overline={t("my_cloud_blueprints", "My Cloud {Blueprints}")}
+                  title={
+                    cloudShowAllSection === "not_in_vault"
+                      ? t("status_not_in_vault", "Not In {Vault}")
+                      : t("status_in_vault", "In {Vault}")
+                  }
+                  description={
+                    cloudShowAllSection === "not_in_vault"
+                      ? t(
+                          "cloud_bp_not_in_vault_anchor_desc",
+                          "Browse and sync cloud {blueprints} that have not been pulled into your local {Vault} yet."
+                        )
+                      : t(
+                          "cloud_bp_in_vault_anchor_desc",
+                          "Inspect linked {mods}, copy uplink codes, or review cloud {blueprints} currently synced in {Vault}."
+                        )
+                  }
+                  badge={`${activeDrawerItems.length}`}
+                  variant={cloudShowAllSection === "not_in_vault" ? "accent" : "success"}
+                />
+
+                <ActionPill
+                  searchQuery={cloudDrawerSearch}
+                  setSearchQuery={setCloudDrawerSearch}
+                  searchPlaceholder={t("nav_search", "Search...") as string}
+                  className="shrink-0 w-full"
+                />
+
+                {filteredDrawerItems.length === 0 ? (
+                  <EmptyState
+                    icon={
+                      cloudShowAllSection === "not_in_vault"
+                        ? t("icon_cloud_done", "cloud_done")
+                        : t("icon_cloud_off", "cloud_off")
+                    }
+                    title={t("no_cloud_blueprints", "No Cloud {Blueprints}")}
+                    className="py-12"
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                    {filteredDrawerItems.map(renderCloudBlueprintCard)}
+                  </div>
+                )}
+              </div>
+            </SidePanel>
           </div>
         );
       })()}

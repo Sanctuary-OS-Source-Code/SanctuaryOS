@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef, startTransition } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useShallow } from "zustand/react/shallow";
 import { useLexicon } from "../LexiconContext";
@@ -438,24 +438,50 @@ export function DlcManagerSidePanel({
     };
   }, [dedupedVaultMods, resolveCanonicalDlcToken]);
 
+  const [localOwnedDlc, setLocalOwnedDlc] = useState<string[]>(() => ownedDLC || []);
+  const [localMaskedDlc, setLocalMaskedDlc] = useState<string[]>(() => maskedDLC || []);
+  const localMaskedRef = useRef<string[]>(localMaskedDlc);
+  localMaskedRef.current = localMaskedDlc;
+  const maskedSyncTimerRef = useRef<number | null>(null);
+  const ownedSyncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLocalOwnedDlc(ownedDLC || []);
+  }, [ownedDLC]);
+
+  useEffect(() => {
+    setLocalMaskedDlc(maskedDLC || []);
+  }, [maskedDLC]);
+
+  useEffect(() => {
+    return () => {
+      if (maskedSyncTimerRef.current !== null) {
+        window.clearTimeout(maskedSyncTimerRef.current);
+      }
+      if (ownedSyncTimerRef.current !== null) {
+        window.clearTimeout(ownedSyncTimerRef.current);
+      }
+    };
+  }, []);
+
   const ownedSet = useMemo(
     () =>
       new Set(
-        (ownedDLC || [])
+        (localOwnedDlc || [])
           .map((id: string) => String(id || "").trim().toUpperCase())
           .filter(Boolean),
       ),
-    [ownedDLC],
+    [localOwnedDlc],
   );
 
   const maskedSet = useMemo(
     () =>
       new Set(
-        (maskedDLC || [])
+        (localMaskedDlc || [])
           .map((id: string) => String(id || "").trim().toUpperCase())
           .filter(Boolean),
       ),
-    [maskedDLC],
+    [localMaskedDlc],
   );
 
   const detectedSet = useMemo(
@@ -753,14 +779,23 @@ export function DlcManagerSidePanel({
   );
 
   const compiledCliPreview = useMemo(
-    () => compileDlcMaskLaunchArgsPreview(maskedDLC || [], maskTemplate),
-    [maskedDLC, maskTemplate],
+    () => compileDlcMaskLaunchArgsPreview(localMaskedDlc || [], maskTemplate),
+    [localMaskedDlc, maskTemplate],
   );
 
   const persistMaskedDlcList = useCallback(
     (nextMasked: string[]) => {
-      useStore.getState().setMaskedDLC(nextMasked);
-      setMaskedDLC(nextMasked);
+      localMaskedRef.current = nextMasked;
+      setLocalMaskedDlc(nextMasked);
+      if (maskedSyncTimerRef.current !== null) {
+        window.clearTimeout(maskedSyncTimerRef.current);
+      }
+      maskedSyncTimerRef.current = window.setTimeout(() => {
+        maskedSyncTimerRef.current = null;
+        startTransition(() => {
+          setMaskedDLC(nextMasked);
+        });
+      }, 60);
       if (isDesktop()) {
         void invoke("save_disabled_dlc_state", {
           workspaceId: resolvedWsId,
@@ -769,6 +804,22 @@ export function DlcManagerSidePanel({
       }
     },
     [setMaskedDLC, resolvedWsId],
+  );
+
+  const persistOwnedDlcList = useCallback(
+    (nextOwnedList: string[]) => {
+      setLocalOwnedDlc(nextOwnedList);
+      if (ownedSyncTimerRef.current !== null) {
+        window.clearTimeout(ownedSyncTimerRef.current);
+      }
+      ownedSyncTimerRef.current = window.setTimeout(() => {
+        ownedSyncTimerRef.current = null;
+        startTransition(() => {
+          setOwnedDLC(nextOwnedList);
+        });
+      }, 60);
+    },
+    [setOwnedDLC],
   );
 
   const handleRescanDisk = useCallback(async () => {
@@ -860,11 +911,10 @@ export function DlcManagerSidePanel({
         resolvedWsId,
       );
       const nextOwnedList = applyUserDlcOverrides(currentDetected, resolvedWsId);
-      useStore.getState().setOwnedDLC(nextOwnedList);
-      setOwnedDLC(nextOwnedList);
+      persistOwnedDlcList(nextOwnedList);
       bumpCatalogVersion();
     },
-    [resolvedWsId, setOwnedDLC, bumpCatalogVersion],
+    [resolvedWsId, persistOwnedDlcList, bumpCatalogVersion],
   );
 
   const handleResetSingleOverride = useCallback(
@@ -881,11 +931,10 @@ export function DlcManagerSidePanel({
         resolvedWsId,
       );
       const nextOwnedList = applyUserDlcOverrides(currentDetected, resolvedWsId);
-      useStore.getState().setOwnedDLC(nextOwnedList);
-      setOwnedDLC(nextOwnedList);
+      persistOwnedDlcList(nextOwnedList);
       bumpCatalogVersion();
     },
-    [resolvedWsId, setOwnedDLC, bumpCatalogVersion],
+    [resolvedWsId, persistOwnedDlcList, bumpCatalogVersion],
   );
 
   const handleResetAllOverrides = useCallback(() => {
@@ -939,7 +988,7 @@ export function DlcManagerSidePanel({
     (dlcId: string, activeOnLaunch: boolean) => {
       const id = dlcId.trim().toUpperCase();
       if (!id) return;
-      const currentMasked = (useStore.getState().maskedDLC || []).map((x: string) =>
+      const currentMasked = (localMaskedRef.current || []).map((x: string) =>
         String(x || "").trim().toUpperCase(),
       );
       const nextMasked = activeOnLaunch
@@ -957,7 +1006,7 @@ export function DlcManagerSidePanel({
         .map((it) => it.id);
       if (ownedGroupIds.length === 0) return;
       const targetSet = new Set(ownedGroupIds);
-      const currentMasked = (useStore.getState().maskedDLC || [])
+      const currentMasked = (localMaskedRef.current || [])
         .map((x: string) => String(x || "").trim().toUpperCase())
         .filter(Boolean);
 
@@ -1185,7 +1234,7 @@ export function DlcManagerSidePanel({
   );
 
   const showLaunchButton = Boolean(onLaunchGame) || isDesktop();
-  const activeMaskedLaunchCount = (maskedDLC || []).length;
+  const activeMaskedLaunchCount = (localMaskedDlc || []).length;
 
   return (
     <>
@@ -1731,6 +1780,24 @@ export function DlcManagerSidePanel({
       >
         {activeCategory && (
           <div className="flex flex-col gap-4 pb-10">
+            <SidePanelHeroCard
+              icon={activeCategory.icon || t("icon_extension", "extension")}
+              overline={
+                activeGameSchema?.display_name || t("dlc_registry", "DLC Registry")
+              }
+              title={activeCategory.label}
+              description={t(
+                "dlc_category_panel_desc",
+                "Toggle pack ownership overrides or disable owned packs on launch without uninstalling files from disk.",
+              )}
+              badge={`${activeCategory.ownedCount}/${activeCategory.items.length} ${t(
+                "dlc_filter_owned",
+                "Owned",
+              )}`}
+              badgeIcon={t("icon_verified", "verified")}
+              variant={activeCategory.disabledCount > 0 ? "warning" : "accent"}
+            />
+
             {/* 4 SidePanelFilterBar Tabs (Owned, Active, Disabled, Masked (Not Owned)) */}
             <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-2.5">
               <DashboardStatTile

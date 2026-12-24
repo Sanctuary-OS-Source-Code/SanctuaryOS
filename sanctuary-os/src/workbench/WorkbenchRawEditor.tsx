@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../ThemeContext';
 import { useLexicon } from '../LexiconContext';
 import {
@@ -42,11 +42,26 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
 }) => {
    const { currentTheme } = useTheme();
    const { t } = useLexicon();
-   const [, setEditorRef] = useState<any>(null);
+   const editorInstanceRef = useRef<any>(null);
+   const hostContainerRef = useRef<HTMLDivElement | null>(null);
    const [wordWrap, setWordWrap] = useState<boolean>(initialWordWrap);
    const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
    useSanctuaryMonacoTheme(currentTheme, isLight);
+
+   useEffect(() => {
+      const host = hostContainerRef.current;
+      if (!host || typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver((entries) => {
+         const rect = entries[0]?.contentRect;
+         if (!rect || rect.width <= 0 || rect.height <= 0) return;
+         try {
+            editorInstanceRef.current?.layout({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+         } catch {}
+      });
+      ro.observe(host);
+      return () => ro.disconnect();
+   }, []);
 
    const handleEditorWillMount = (monaco: any) => {
       defineSanctuaryMonacoThemes(monaco, currentTheme);
@@ -147,7 +162,7 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
             </div>
          </div>
 
-         <div className="flex-1 min-h-0 relative w-full">
+         <div ref={hostContainerRef} className="flex-1 min-h-0 relative w-full">
             <SanctuaryMonacoEditor
                height="100%"
                language={language}
@@ -163,9 +178,17 @@ export const WorkbenchRawEditor: React.FC<WorkbenchRawEditorProps> = ({
                   minimap: { enabled: false },
                }}
                onMount={(editor, monaco) => {
-                  setEditorRef(editor);
+                  editorInstanceRef.current = editor;
                   (window as any).monaco = monaco;
                   defineSanctuaryMonacoThemes(monaco, currentTheme);
+                  requestAnimationFrame(() => {
+                     const rect = hostContainerRef.current?.getBoundingClientRect();
+                     if (rect && rect.width > 0 && rect.height > 0) {
+                        try {
+                           editor.layout({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+                        } catch {}
+                     }
+                  });
 
                   editor.onContextMenu((e: any) => {
                      if (e.event) {

@@ -5,6 +5,19 @@
 
 ## Blueprint Persistence Fix, SidePanel Layout & Telemetry Overhaul, Auth Recovery Kit & Single-Device Notification Routing
 
+### Visual Overhauls & Card Architecture
+- **OS-Wide Colored Anchor Cards & Unified Card Action Buttons (`LiquidGlassReadinessWidgets.tsx`, `ScoutOverridesAndLoadOrderTabs.tsx`, `TicketsTab.tsx`, `PatchModRowCard.tsx`):**
+  - Upgraded `LiquidGlassAlertCard` with a refined, subtle semantic liquid-glass tint (`4.5%` surface wash, `20%` tinted glass rim, and soft top-edge specular highlight driven by `accentVar`) so Lead Anchor cards gently distinguish themselves from regular content cards without looking neon.
+  - Standardized `LiquidGlassAlertCard`'s built-in footer into uniform `h-8` glass pill buttons (single full-width, side-by-side `grid-cols-2` for short pairs, and automatic vertical stacking when labels exceed 11 chars / 20 combined chars or `stackActions` is set so button labels never truncate).
+  - Converted **Conflict Radar → Load Order** priority tier anchor cards (`ScoutOverridesAndLoadOrderTabs.tsx`) and **Settings → Support Dossiers** desk anchor cards (`TicketsTab.tsx`) to `<LiquidGlassAlertCard>` with distinct tier/scope semantic tints (`var(--warning)`, `var(--accent)`, `var(--success)`) and unified footer buttons.
+  - Aligned regular card footer action links (`Inspect ->`) in `BlueprintPatchReadinessCard` (`PatchModRowCard.tsx`) and Cloud `{Blueprint}` cards (`Blueprints.tsx`) to the consistent right-aligned hover pattern.
+- **DLC Category Panel Metadata Header & Instant Toggle Performance (`DlcManagerSidePanel.tsx`):**
+  - Added the missing `<SidePanelHeroCard>` metadata header to the secondary DLC category panel (`Expansion Pack`, etc.) showing the active workspace/game overline, category title, description, and owned count badge.
+  - Fixed lag when toggling DLC **Online / Disabled** or **Owned / Not Owned** pills by adding immediate optimistic local state (`localMaskedDlc` / `localOwnedDlc`), eliminating duplicate synchronous `setMaskedDLC` calls, and deferring global store propagation into a 60ms debounced `startTransition` so background views (Command Center / Patch Readiness) no longer block button clicks.
+- **Blueprints → Fire Drill, Rig Beam Pipeline & Cloud `{Blueprints}` Layout Overhaul (`BlueprintPatchReadiness.tsx`, `Blueprints.tsx`):**
+  - Removed the right-hand Command Operations / Readiness Telemetry sidebar from **Blueprints → Patch Fire Drill** (`BlueprintPatchReadiness.tsx`) so the simulator and `{Blueprint}` readiness grid span full width.
+  - Rebuilt **Blueprints → Cloud `{Blueprints}`** and **Blueprints → Rig Beam Pipeline** (`Blueprints.tsx`) into a two-section **Conflict Radar → Load Order**-style layout (**Not In `{Vault}`** / **In `{Vault}`** for Cloud `{Blueprints}`, and **Active Encrypted Pipeline Queue** / **Beam Local `{Blueprints}` to Pipeline** for Pipeline), each led by a subtly tinted `<LiquidGlassAlertCard>` with a **View All** button that opens a dedicated searchable `<SidePanel>`, followed by the 7 most recent items.
+
 ### Critical Fixes
 - **Static Edge `game_id` Cross-Spoke Guard, Canonical `.sanctuary.manifest.json` / `.sanctuary.catalog.json` Templates & $O(1)$ 1,000-Mod `{Blueprint}` Export (`batch_poller.rs`, `StaticPollingGuideSidePanel.tsx`, `en-sanctuary.json`, `useAppActions.ts`):**
   - Added a `game_id` mismatch guard in `poll_edge_manifests_batch` (`batch_poller.rs`) so manifests explicitly declaring a different `artifact.game_id` than the active workspace are cleanly skipped (`game_id_mismatch`) instead of applying cross-game updates or rules across Spokes.
@@ -23,6 +36,9 @@
 - **Update Panel Double `%` Fix (`UpdateSidePanel.tsx`):** Removed the duplicate `(${downloadProgress}%)` suffix on the install button label (which was already included in `installStatusText`), fixing `Downloading Update... (42%) (42%)`.
 
 ### Side Panels & System Telemetry
+- **Workbench Raw Editor & Snapshot Diff Layout Fixes (`WorkbenchRawEditor.tsx`, `VersionTimeline.tsx`):**
+  - Added a `ResizeObserver` layout hook to `WorkbenchRawEditor.tsx` so switching directly from **Visual → Raw** (out of `display: none`) immediately re-measures and renders Monaco instead of staying collapsed at `0px`.
+  - Tightened `VersionTimeline.tsx` Raw Diff height (`h-[calc(100vh-300px)] min-h-[380px]`) and disabled Monaco's oversized `renderOverviewRuler` (`scrollbar: 8px`) to eliminate the oversized right scrollbar and outer panel overflow.
 - **OS-Wide `<SidePanelFilterBar>` Container Grids, Clean Legal/SOP Sync Dates & Codex Badge Overflow (`layout.tsx`, `ReleaseMarkdownViewer.tsx`, `SanctuaryCodexSidePanel.tsx`, `SchemaLexiconGuideSidePanel.tsx`):**
   - Fixed `<SidePanelFilterBar>` OS-wide to use container-aware balanced grids (`4` items → `grid-cols-2 @lg:grid-cols-4`, `5` items → `grid-cols-2 @sm:grid-cols-3 @2xl:grid-cols-5`, `6` items → `grid-cols-2 @sm:grid-cols-3`) instead of dropping to 2-column orphan stacks whenever a tile label exceeded 20 characters, unifying **Guides & Legal**, **Master Schema Codex**, **Lexicon Codex**, and **Mason Static Hosting** onto the same clean row rhythm.
   - Fixed `LegalDocVersionInfoBlock` in `ReleaseMarkdownViewer.tsx` to split `**Last Updated:**` / `**Version:**` captures on `|` and strip markdown tokens so SOP date stat boxes always render a clean date (e.g. `December 21, 2026`) instead of raw `| **Document ID:** ...` metadata.

@@ -289,9 +289,12 @@ export function BlueprintPatchReadinessCard({
       onClick={() => onInspect(report.blueprintName)}
       footer={
         <div className="flex items-center justify-between gap-2 w-full">
-          <span className="text-[10px] font-black text-[var(--accent)] flex items-center gap-1">
-            {t("inspect", "Inspect")}
-            <span className="material-symbols-outlined !text-[12px]">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--subtext)] opacity-80 truncate">
+            {`${report.readinessPercent}% ${t("patch_sim_ready_label", "Ready")}`}
+          </span>
+          <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+            <span>{t("inspect", "Inspect")}</span>
+            <span className="material-symbols-outlined !text-[13px] leading-none">
               {t("icon_arrow_forward", "arrow_forward")}
             </span>
           </span>

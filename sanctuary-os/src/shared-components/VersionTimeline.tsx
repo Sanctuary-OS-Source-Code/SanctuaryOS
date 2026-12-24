@@ -1558,7 +1558,7 @@ export default function VersionTimeline({
 
           {/* RAW CODE DIFF MODE */}
           {diffViewMode === 'raw' && (
-            <div className="monaco-wrapper flex-1 min-h-0 w-full rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+            <div className="monaco-wrapper h-[calc(100vh-300px)] min-h-[380px] w-full overflow-hidden rounded-2xl glass-panel border border-[color-mix(in_srgb,var(--text)_10%,transparent)] shrink-0">
               <SanctuaryMonacoDiffEditor
                 height="100%"
                 language={detectedLanguage}
@@ -1588,7 +1588,13 @@ export default function VersionTimeline({
                   fontFamily: 'var(--font-mono), Consolas, monospace',
                   padding: { top: 16, bottom: 16 },
                   scrollBeyondLastLine: false,
-                  renderOverviewRuler: true,
+                  renderOverviewRuler: false,
+                  overviewRulerBorder: false,
+                  scrollbar: {
+                    verticalScrollbarSize: 8,
+                    horizontalScrollbarSize: 8,
+                    useShadows: false,
+                  },
                   hover: { enabled: 'on' as const, above: false },
                   contextmenu: false,
                 }}
