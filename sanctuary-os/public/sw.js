@@ -1,4 +1,4 @@
-const CACHE_NAME = "sanctuary-os-pwa-v16";
+const CACHE_NAME = "sanctuary-os-pwa-v17";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
