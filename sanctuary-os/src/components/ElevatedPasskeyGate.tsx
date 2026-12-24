@@ -184,10 +184,15 @@ export function ElevatedPasskeyGate({
               "passkey_gate_offline_locked_desc",
               "Elevated governance and cloud hubs remain locked while offline, in Local-Only mode, or signed out."
             )
-          : t(
-              "passkey_gate_hover_locked_desc",
-              "Complete FIDO2 Passkey setup in the side panel to unlock this hub, or use the Sidebar to switch sections."
-            ),
+          : hasPasskey
+            ? t(
+                "passkey_gate_hover_verify_desc",
+                "Verify your FIDO2 Passkey in the side panel to unlock this hub, or use the Sidebar to switch sections."
+              )
+            : t(
+                "passkey_gate_hover_locked_desc",
+                "Complete FIDO2 Passkey setup in the side panel to unlock this hub, or use the Sidebar to switch sections."
+              ),
         variant: "warning",
         icon: t("icon_block", "block"),
         x: e.clientX,
@@ -218,7 +223,7 @@ export function ElevatedPasskeyGate({
       mainEl.removeEventListener("click", handleBlockedClick, true);
       useTooltipStore.getState().clearTooltip();
     };
-  }, [isHubLocked, isOfflineOrUnauthenticated, t]);
+  }, [isHubLocked, isOfflineOrUnauthenticated, hasPasskey, t]);
 
   if (!requirePasskey) {
     return <>{children}</>;
@@ -818,10 +823,7 @@ export function ElevatedPasskeyGate({
 
                         <div className="flex flex-col gap-1 min-w-0">
                           <span className="text-sm font-black text-[var(--text)] leading-snug">
-                            {t(
-                              "auth_passkey_stepup_required_title",
-                              "Existing Passkey Verification Required"
-                            )}
+                            {t("auth_passkey_hero_title", "1-Click FIDO2 Passkey")}
                           </span>
                           <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                             {t(
