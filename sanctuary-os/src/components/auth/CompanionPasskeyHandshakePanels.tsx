@@ -381,7 +381,7 @@ export function CompanionPasskeyHandshakeApprover() {
                 `${top.payload.requestingDevice} (${top.payload.targetScope}) • ${top.payload.handshakeCode}`,
                 "PASSKEY_HANDSHAKE",
                 true,
-                `passkey_handshake_${hsId}`,
+                "sanctuary_passkey_handshake",
                 {
                   actionTypeId: "PASSKEY_HANDSHAKE",
                   handshakeId: hsId,

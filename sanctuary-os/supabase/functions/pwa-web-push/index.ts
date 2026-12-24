@@ -610,7 +610,7 @@ serve(async (req: Request) => {
           160
         ),
         actionTypeId: "PASSKEY_HANDSHAKE",
-        tag: `passkey_handshake_${handshakeToken.slice(0, 16)}`,
+        tag: "sanctuary_passkey_handshake",
         url: buildDefaultSpokePath(targetSpoke, "open_passkey_handshake=1"),
         data: {
           actionTypeId: "PASSKEY_HANDSHAKE",
