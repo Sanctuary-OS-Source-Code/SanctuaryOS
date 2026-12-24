@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
 import { ActionButton, VAULT_CHIP_CLASS } from "../../shared";
@@ -26,6 +26,8 @@ export function DeviceLoginHandshakeCard({
   const [starting, setStarting] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
+  const hasAutoStartedRef = useRef(false);
+  const isSignedInRef = useRef(false);
 
   const handleStart = useCallback(async () => {
     setStarting(true);
@@ -53,7 +55,15 @@ export function DeviceLoginHandshakeCard({
   }, [targetScope, t]);
 
   useEffect(() => {
-    if (autoStart && !activeHandshake && !starting && !errorMsg) {
+    if (
+      autoStart &&
+      !hasAutoStartedRef.current &&
+      !isSignedInRef.current &&
+      !activeHandshake &&
+      !starting &&
+      !errorMsg
+    ) {
+      hasAutoStartedRef.current = true;
       handleStart();
     }
   }, [autoStart, activeHandshake, starting, errorMsg, handleStart]);
@@ -78,6 +88,7 @@ export function DeviceLoginHandshakeCard({
       if (statusRes.status === "awaiting_confirm" && statusRes.confirmNumber) {
         setConfirmNumber(statusRes.confirmNumber);
       } else if (statusRes.status === "approved" && statusRes.session) {
+        isSignedInRef.current = true;
         window.clearInterval(pollInterval);
         window.clearInterval(countdownInterval);
         setConfirmNumber(null);

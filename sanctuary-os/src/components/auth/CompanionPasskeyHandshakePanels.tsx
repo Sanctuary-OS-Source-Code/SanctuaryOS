@@ -47,6 +47,8 @@ export function CompanionPasskeyHandshakeRequester({
   const [starting, setStarting] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [handshakeError, setHandshakeError] = useState("");
+  const hasAutoStartedRef = useRef(false);
+  const isVerifiedRef = useRef(false);
 
   const handleStartHandshake = useCallback(async () => {
     setStarting(true);
@@ -73,7 +75,14 @@ export function CompanionPasskeyHandshakeRequester({
   }, [targetScope, t]);
 
   useEffect(() => {
-    if (autoStart && !activeHandshake && !starting) {
+    if (
+      autoStart &&
+      !hasAutoStartedRef.current &&
+      !isVerifiedRef.current &&
+      !activeHandshake &&
+      !starting
+    ) {
+      hasAutoStartedRef.current = true;
       handleStartHandshake();
     }
   }, [autoStart, activeHandshake, starting, handleStartHandshake]);
@@ -98,6 +107,7 @@ export function CompanionPasskeyHandshakeRequester({
         activeHandshake.payload.challengeNonce
       );
       if (statusRes.status === "approved") {
+        isVerifiedRef.current = true;
         window.clearInterval(pollInterval);
         window.clearInterval(countdownInterval);
         setActiveHandshake(null);
