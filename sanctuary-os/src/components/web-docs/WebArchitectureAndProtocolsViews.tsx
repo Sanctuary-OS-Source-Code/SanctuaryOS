@@ -487,7 +487,7 @@ export function WebProtocolsView({
         ),
         desc: t(
           "sd_proto_tier6_report_act_desc",
-          "Zero-tolerance child-safety lockdown under 18 U.S.C. §§ 2258A–2258C (REPORT Act, Pub. L. 118-59) & FOSTA-SESTA (18 U.S.C. § 2421A). Immediately blacklists targets at compliance_tier = 7 across cloud & local quarantine hashes without leaking metadata, suppresses all uploader tip-offs and counter-notices, and seals commingled forensic evidence for 1 year (enc:rep1:) in Keepers Core (public.report_act_preservations) for NCMEC CyberTipline submission."
+          "Zero-tolerance child-safety lockdown under 18 U.S.C. §§ 2258A–2258C (REPORT Act, Pub. L. 118-59) & FOSTA-SESTA (18 U.S.C. § 2421A). Immediately blacklists targets at compliance_tier = 7 across cloud indexes and shared {Blueprints} without leaking metadata or touching local Citizen files, suppresses all uploader tip-offs and counter-notices, and seals commingled forensic evidence for 1 year via fail-closed ML-KEM-1024 + ECDH P-384 hybrid vaults (enc:asym2:) in Keepers Core (public.report_act_preservations) for NCMEC CyberTipline submission."
         ),
         colorClass:
           "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] text-[var(--danger)]",

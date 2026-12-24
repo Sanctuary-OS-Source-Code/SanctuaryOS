@@ -108,7 +108,7 @@ Track open support tickets, audit transparent monthly server ledgers, or launch 
 
 - **Command Center Support Desk & Scoped Tickets:** View and reply to your active **Spoke Support Tickets** right from **Command Center** (or switch cleanly between Spoke and Keepers Core tickets inside **Settings -> Support Tickets**).
 - **Transparent Monthly Cost Ledgers & `$5 = +30 Days` Burn-on-Redeem Blind Vouchers:** Inspect itemized 2-column **Cost vs. Spending Reports** and live carryover ledgers in **Supporter & Perks**, stack quantized `+30 days` of Global Dev Build access per `$5` donated (`0%` Sanctuary cut) via atomic burn-on-redeem **Blind Donation Vouchers (`bdv1_*`)** with UTC-day-bucketed timestamps and zero odd-cent remainders, and sync Verified Mason supporter perks across rigs with Zero-PII E2EE.
-- **Cut the Cord, Pairwise Blinded UUIDs (`UUIDv8`), `SRK1` Spoke Relink & Mirror Uplink:** Partner communities (`schema.sql v16`, `64` tables) retain 100% database and donation ownership under **Sovereign Covenants**, isolate federated user IDs via **Pairwise Per-Spoke Blinded `UUIDv8` identities** (`SPOKE_VAULT_MASTER_KEY`) and per-Spoke `Citizen_<8hex>` pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and `check_hardware_ban` RPCs), can execute irreversible **Cut the Cord** severance behind a `"CUT THE CORD"` phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with **`SRK1` Spoke Relink Tokens** (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via **Mirror Uplink** offline baselines + live cloud updates.
+- **Cut the Cord, Pairwise Blinded UUIDs (`UUIDv8`), `SRK1` Spoke Relink & Mirror Uplink:** Partner communities (`schema.sql v18`, `64` tables) retain 100% database and donation ownership under **Sovereign Covenants**, isolate federated user IDs via **Pairwise Per-Spoke Blinded `UUIDv8` identities** (`SPOKE_VAULT_MASTER_KEY`) and per-Spoke `Citizen_<8hex>` pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and `check_hardware_ban` RPCs), can execute irreversible **Cut the Cord** severance behind a `"CUT THE CORD"` phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with **`SRK1` Spoke Relink Tokens** (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via **Mirror Uplink** offline baselines + live cloud updates.
 
 ---
 
@@ -125,7 +125,7 @@ Track open support tickets, audit transparent monthly server ledgers, or launch 
 9. **Liquid Glass Optics, Zero-Knowledge Seal & Zero-Choice Lockdown:** 1:1 physical-pixel WebGL2 refraction, `<= 250 KB` content-addressed WebP wallpapers + external HTTPS URLs, OWASP 600k Zero-Knowledge Auth, Pairwise Per-Spoke Blinded `UUIDv8` + `Citizen_<8hex>` handles, **Gatekeeper Clearance** Touch ID & Companion Handshakes, **Ghost Scrubber**, and **Bytecode Hound v4** **Zero-Choice Lockdown**.
 10. **Edge Pulse & Edge Direct Push:** Bounded concurrent Rust polling (`ETag` / `304` cached `.sanctuary.manifest.json` & `.sanctuary.catalog.json`), multi-host 1-click **Edge Direct Push**, Metadata-Only Static Edge sync, and automatic `previous_hashes` lineage rollover.
 11. **Universal Master Schema & Code-Switch:** **Schema Forge** with **27** engine presets, multi-folder asset trees, secondary `install_routes`, `launch_args_dlc_mask_template` DLC masking, **`10,400+`**-key auto-extracted baseline, 21 `{Glossary}` tokens, Source-First Studio, DB-driven categories/exception rules, and **1-Click Neural Auto-Translate (28+ languages)**.
-12. **Sovereign Covenants, Cut the Cord & Mirror Uplink:** Sub-second Elevated Hubs, `schema.sql v16` (`64` tables) & `schema_os.sql v9` (`32` tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`), **Cut the Cord** severance, cryptographic **`SRK1` Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.
+12. **Sovereign Covenants, Cut the Cord & Mirror Uplink:** Sub-second Elevated Hubs, `schema.sql v18` (`64` tables) & `schema_os.sql v13` (`32` tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized `$5` Blind Donation Vouchers (`bdv1_*`), **Cut the Cord** severance, cryptographic **`SRK1` Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.
 
 ---
 
@@ -636,7 +636,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "walk_10_c3",
               "icon": "cloud_sync",
               "title": "Cut the Cord, Pairwise Blinded UUIDs (UUIDv8), SRK1 Spoke Relink & Mirror Uplink",
-              "desc": "Partner communities (schema.sql v16, 64 tables) retain 100% database and donation ownership under Sovereign Covenants, isolate federated user IDs via Pairwise Per-Spoke Blinded UUIDv8 identities (SPOKE_VAULT_MASTER_KEY) and per-Spoke Citizen_<8hex> pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and check_hardware_ban RPCs), can execute irreversible Cut the Cord severance behind a \"CUT THE CORD\" phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with SRK1 Spoke Relink Tokens (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via Mirror Uplink offline baselines + live cloud updates.",
+              "desc": "Partner communities (schema.sql v18, 64 tables) retain 100% database and donation ownership under Sovereign Covenants, isolate federated user IDs via Pairwise Per-Spoke Blinded UUIDv8 identities (SPOKE_VAULT_MASTER_KEY) and per-Spoke Citizen_<8hex> pseudonymous handles (with column-level Spoke profile/social-graph grant lockdowns and check_hardware_ban RPCs), can execute irreversible Cut the Cord severance behind a \"CUT THE CORD\" phrase lock (keeping Spoke-local statutory & Zero-PII watchdogs active), let returning users claim legacy Spoke profiles cleanly with SRK1 Spoke Relink Tokens (or Verified Mason Ed25519 / Static Edge Manifest recovery), and stay aligned via Mirror Uplink offline baselines + live cloud updates.",
               "pending": false,
               "roadmapStatus": "completed"
             }
@@ -1053,7 +1053,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "badge": "12. Spoke & Covenants",
           "title": "Sovereign Covenants, Cut the Cord & Mirror Uplink",
           "footerMeta": "Partners Agreement • Cut The Cord • 0%-Cut Donations",
-          "desc": "Sub-second Elevated Hubs, schema.sql v16 (64 tables) & schema_os.sql v9 (32 tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_*), **Cut the Cord** severance, cryptographic **SRK1 Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.",
+          "desc": "Sub-second Elevated Hubs, schema.sql v18 (64 tables) & schema_os.sql v13 (32 tables), 100% Wayfinder-isolated community donations, burn-on-redeem quantized $5 Blind Donation Vouchers (bdv1_*), **Cut the Cord** severance, cryptographic **SRK1 Spoke Relink Tokens**, and **Mirror Uplink** bilateral sync.",
           "tip": "All Directives, Legal Covenants, Schemas, and Lexicons use local codebase files for offline backup while syncing live updates from the Hub database.",
           "subCards": [
             {
@@ -1066,7 +1066,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "mod_12_c2",
               "icon": "link_off",
               "title": "Unilateral 'Cut the Cord' Severance",
-              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v16 Supabase database."
+              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v18 Supabase database."
             },
             {
               "id": "mod_12_c3",

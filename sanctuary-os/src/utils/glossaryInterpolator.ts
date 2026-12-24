@@ -189,6 +189,7 @@ const PRESERVED_ACRONYMS = new Set([
   'CI', 'CD', 'CI/CD', 'PR', 'SDK', 'CLI', 'GUI', 'HUD', 'RNG', 'RPG', 'MMO', 'NPC',
   'PDF', 'PNG', 'JPG', 'JPEG', 'WEBP', 'SVG', 'GIF', 'MP4', 'WEBM', 'MP3', 'WAV', 'OGG',
   'UTC', 'GMT', 'EST', 'PST', 'CST', 'MST', 'EDT', 'PDT', 'MM', 'DD', 'YY', 'YYYY', 'US', 'UK', 'EU', 'ISO', 'AI', 'ML', 'LLM', 'WEBGL', 'GLSL', 'RBAC', 'ACL', 'CORS', 'CSRF', 'XSS', 'DDOS', 'P2P', 'CDN', 'OTA', 'EOF', 'EOL', 'NULL', 'NAN', 'OK', 'FAQ', 'TOS', 'EULA', 'DMCA', 'GDPR', 'CCPA',
+  'FCL', 'PII', 'SOP', 'SOPS', 'SLA', 'SLAS', 'NCII', 'CSAM', 'NCMEC', 'COPPA', 'HWID', 'PQC', 'PBKDF2', 'VAPID', 'FCM', 'DNA', 'QR', 'CNSA', 'AEAD', 'AES', 'GCM',
 ]);
 
 export function normalizeAllCapsForThemeCase(str: string): string {
