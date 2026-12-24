@@ -128,9 +128,13 @@ export function useAppNotificationsAndBoot({
         const isHandshake = event.data?.data?.actionTypeId === 'PASSKEY_HANDSHAKE';
         if (isHandshake) {
           // Open the Passkey Handshake approval panel immediately in-place without forcing a full page reload
-          // (works on both root domain and Spoke subpaths).
+          // (works on both root domain and Spoke subpaths). Only stash in sessionStorage if not yet signed in.
           try {
-            sessionStorage.setItem('sanctuary_pending_push_action', 'passkey_handshake');
+            if (!useStore.getState().session?.user?.id) {
+              sessionStorage.setItem('sanctuary_pending_push_action', 'passkey_handshake');
+            } else {
+              sessionStorage.removeItem('sanctuary_pending_push_action');
+            }
           } catch {}
           useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
           window.dispatchEvent(new CustomEvent('sanctuary-open-passkey-handshake'));

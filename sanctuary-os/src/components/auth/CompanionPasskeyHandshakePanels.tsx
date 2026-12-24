@@ -280,6 +280,7 @@ export function CompanionPasskeyHandshakeApprover() {
   const [isLookingUpCode, setIsLookingUpCode] = useState(false);
   const [approvingDeviceLogin, setApprovingDeviceLogin] = useState(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const approvedIdsRef = useRef<Set<string>>(new Set());
   const hadActiveReqRef = useRef(false);
   const wasExplicitlyOpenedRef = useRef(false);
   const inFlightCheckRef = useRef(false);
@@ -333,7 +334,10 @@ export function CompanionPasskeyHandshakeApprover() {
       inFlightCheckRef.current = true;
       setIsChecking(true);
       try {
-        const list = await fetchPendingCompanionPasskeyHandshakes(forceSync);
+        const rawList = await fetchPendingCompanionPasskeyHandshakes(forceSync);
+        const list = rawList.filter(
+          (item) => !approvedIdsRef.current.has(item.payload.handshakeId)
+        );
         setPendingList(list);
 
         if (list.length > 0) {
@@ -519,6 +523,9 @@ export function CompanionPasskeyHandshakeApprover() {
 
   const handleClosePanel = () => {
     wasExplicitlyOpenedRef.current = false;
+    try {
+      sessionStorage.removeItem("sanctuary_pending_push_action");
+    } catch {}
     setLookedUpDeviceLogin(null);
     setSelectedConfirmChoice("");
     setManualCodeInput("");
@@ -587,11 +594,16 @@ export function CompanionPasskeyHandshakeApprover() {
         ),
         "success"
       );
+    approvedIdsRef.current.add(activeReq.payload.handshakeId);
+    hadActiveReqRef.current = false;
+    wasExplicitlyOpenedRef.current = false;
+    try {
+      sessionStorage.removeItem("sanctuary_pending_push_action");
+    } catch {}
+    setPendingList([]);
     setEnteredCode("");
     setApprovingId(null);
-    wasExplicitlyOpenedRef.current = false;
     setIsPanelOpen(false);
-    await checkPending();
   };
 
   const handleDeny = async () => {
@@ -599,12 +611,17 @@ export function CompanionPasskeyHandshakeApprover() {
       handleClosePanel();
       return;
     }
+    approvedIdsRef.current.add(activeReq.payload.handshakeId);
+    hadActiveReqRef.current = false;
     await cancelCompanionPasskeyHandshake(activeReq.rowId);
+    try {
+      sessionStorage.removeItem("sanctuary_pending_push_action");
+    } catch {}
+    setPendingList([]);
     setEnteredCode("");
     setApproveError("");
     wasExplicitlyOpenedRef.current = false;
     setIsPanelOpen(false);
-    await checkPending();
   };
 
   return (
