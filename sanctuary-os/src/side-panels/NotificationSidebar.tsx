@@ -4,6 +4,7 @@ import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { useModalStore } from "../store/modalStore";
 import {
+  ActionButton,
   SidePanel,
   PanelHeaderGroup,
   HoverTooltip,
@@ -11,7 +12,9 @@ import {
   DashboardStatTile,
   SidePanelFilterBar,
   EmptyState,
+  VAULT_CHIP_CLASS,
 } from "../shared";
+import { isDesktop } from "../utils/envUtils";
 import {
   SidePanelHeroCard,
   UniversalGroup,
@@ -45,6 +48,11 @@ export default function NotificationSidebar({
   const [loading, setLoading] = useState(false);
   const [filterTab, setFilterTab] = useState<"all" | "foundry" | "spoke">("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [webNotifPermission, setWebNotifPermission] = useState<string>(() =>
+    !isDesktop() && typeof window !== "undefined" && "Notification" in window
+      ? window.Notification.permission
+      : "granted"
+  );
 
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
@@ -617,6 +625,89 @@ export default function NotificationSidebar({
             onClick={() => setFilterTab("spoke")}
           />
         </SidePanelFilterBar>
+
+        {!isDesktop() &&
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          webNotifPermission !== "granted" && (
+            <div className="glass-panel rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-col gap-3 shrink-0">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div
+                    className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 ${
+                      webNotifPermission === "denied"
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--warning)]"
+                    }`}
+                  >
+                    <span className="material-symbols-outlined !text-[20px]">
+                      {webNotifPermission === "denied"
+                        ? t("icon_notifications_off", "notifications_off")
+                        : t("icon_notification_add", "notification_add")}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <span className="text-xs font-black text-[var(--text)] leading-snug">
+                      {webNotifPermission === "denied"
+                        ? t("pwa_push_blocked_title", "Push Notifications Blocked")
+                        : t("pwa_push_enable_title", "Enable Push Notifications")}
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                      {webNotifPermission === "denied"
+                        ? t(
+                            "pwa_push_blocked_desc",
+                            "Notifications are blocked in your browser or OS settings. Allow notifications for this site to receive Passkey Handshake and alert pushes."
+                          )
+                        : t(
+                            "pwa_push_enable_desc",
+                            "Background push notifications will not arrive on this device until you allow them. Tap to enable instant Passkey Handshake and system alerts."
+                          )}
+                    </span>
+                  </div>
+                </div>
+                <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                  <span
+                    className={
+                      webNotifPermission === "denied"
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--warning)]"
+                    }
+                  >
+                    {webNotifPermission === "denied"
+                      ? t("pwa_push_badge_blocked", "Blocked")
+                      : t("pwa_push_badge_off", "Off")}
+                  </span>
+                </span>
+              </div>
+              {webNotifPermission !== "denied" && (
+                <ActionButton
+                  type="button"
+                  variant="glass"
+                  icon={t("icon_notifications_active", "notifications_active")}
+                  label={t("pwa_push_allow_btn", "Allow Push Notifications")}
+                  className="w-full"
+                  onClick={async () => {
+                    try {
+                      const res = await window.Notification.requestPermission();
+                      setWebNotifPermission(res);
+                      if (res === "granted") {
+                        const { syncPwaWebPushSubscription } = await import(
+                          "../utils/webPushClient"
+                        );
+                        await syncPwaWebPushSubscription();
+                        useStore
+                          .getState()
+                          .pushStatus(
+                            t("pwa_push_enabled_toast", "Push notifications enabled!"),
+                            "success"
+                          );
+                      }
+                    } catch {}
+                  }}
+                />
+              )}
+            </div>
+          )}
 
         {loading ? (
           <EmptyState

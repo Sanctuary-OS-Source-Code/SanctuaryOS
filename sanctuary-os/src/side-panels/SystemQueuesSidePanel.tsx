@@ -369,9 +369,101 @@ export function SystemQueuesSidePanel({
     });
   }
 
-  if (passkeyHandshakeCount > 0 && pendingPasskeyHandshakes[0]?.payload) {
-    const activeReq = pendingPasskeyHandshakes[0];
-    const tokens = extractQueueTokens(pendingPasskeyHandshakes, "pk");
+  const [webNotifPermission, setWebNotifPermission] = useState<string>(() =>
+    !isDesktop() && typeof window !== "undefined" && "Notification" in window
+      ? window.Notification.permission
+      : "granted"
+  );
+
+  const activePendingHandshakes = (Array.isArray(pendingPasskeyHandshakes) ? pendingPasskeyHandshakes : []).filter(
+    (item: any) => {
+      const exp = Number(item?.payload?.expiresAt || 0);
+      if (exp > 0 && Date.now() > exp) return false;
+      try {
+        const raw = sessionStorage.getItem("sanctuary_approved_handshake_ids_v1");
+        if (raw && item?.payload?.handshakeId) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.includes(item.payload.handshakeId)) return false;
+        }
+      } catch {}
+      return Boolean(item?.payload);
+    }
+  );
+  const effectivePasskeyHandshakeCount = activePendingHandshakes.length;
+
+  if (
+    !isDesktop() &&
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    webNotifPermission !== "granted"
+  ) {
+    const isDenied = webNotifPermission === "denied";
+    activeQueues.push({
+      id: "pwa_push_permission",
+      icon: isDenied
+        ? t("icon_notifications_off", "notifications_off")
+        : t("icon_notification_add", "notification_add"),
+      statusColor: isDenied ? "danger" : "warning",
+      title: isDenied
+        ? t("pwa_push_blocked_title", "Push Notifications Blocked")
+        : t("pwa_push_enable_title", "Enable Push Notifications"),
+      subtitle: isDenied
+        ? t("pwa_push_blocked_sub", "Browser / OS Permission Denied")
+        : t("pwa_push_enable_sub", "Required for Passkey Handshakes & Alerts"),
+      description: isDenied
+        ? t(
+            "pwa_push_blocked_desc",
+            "Notifications are blocked in your browser or OS settings. Allow notifications for this site to receive Passkey Handshake and alert pushes."
+          )
+        : t(
+            "pwa_push_enable_desc",
+            "Background push notifications will not arrive on this device until you allow them. Tap to enable instant Passkey Handshake and system alerts."
+          ),
+      badgeLabel: isDenied
+        ? t("pwa_push_badge_blocked", "Blocked")
+        : t("pwa_push_badge_off", "Off"),
+      badgeIcon: isDenied
+        ? t("icon_block", "block")
+        : t("icon_notifications_off", "notifications_off"),
+      badgeColorClass: isDenied
+        ? "text-[var(--danger)]"
+        : "text-[var(--warning)]",
+      onClick: async () => {
+        if (isDenied) {
+          useStore
+            .getState()
+            .pushStatus(
+              t(
+                "pwa_push_blocked_toast",
+                "Notifications are blocked by your browser. Enable them in site or app settings."
+              ),
+              "warning"
+            );
+          return;
+        }
+        try {
+          const res = await window.Notification.requestPermission();
+          setWebNotifPermission(res);
+          if (res === "granted") {
+            const { syncPwaWebPushSubscription } = await import(
+              "../utils/webPushClient"
+            );
+            await syncPwaWebPushSubscription();
+            useStore
+              .getState()
+              .pushStatus(
+                t("pwa_push_enabled_toast", "Push notifications enabled!"),
+                "success"
+              );
+          }
+        } catch {}
+      },
+    });
+  }
+
+  if (effectivePasskeyHandshakeCount > 0 && activePendingHandshakes[0]?.payload) {
+    const activeReq = activePendingHandshakes[0];
+    const tokens = extractQueueTokens(activePendingHandshakes, "pk");
     activeQueues.push({
       id: "passkey_handshake",
       icon: t("icon_phonelink_lock", "phonelink_lock"),

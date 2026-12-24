@@ -568,6 +568,10 @@ export async function pollCompanionPasskeyHandshake(
           );
           markPasskeySessionVerified(user.id);
           notifyMfaStateChanged();
+          try {
+            const { useModalStore } = await import("../../store/modalStore");
+            useModalStore.getState().setPendingPasskeyHandshakes([]);
+          } catch {}
           return {
             status: "approved",
             approverDevice: decrypted.approverDevice || "Companion Device",

@@ -12,7 +12,7 @@ import {
 } from "./notificationHelper";
 
 export const SANCTUARY_VAPID_PUBLIC_KEY =
-  "BMkZU-8U5MJ2gM8dsJKsMTrerW0_PMXDOJV3kFCJRwrfc5BexoPOww4tAP_8gu_jMUFgxHmDb9_pjLMfUizdJvs";
+  "BNEN-qXNz4yWH-8jvscpZ1_VmPpcZjz-lweOwvk8YnhRwrzxW0i7h5KvS4HtaJfpqMWJBxqtKRT4XxvlOEAqpeA";
 
 const LOCAL_PUSH_ENDPOINT_KEY = "sanctuary_pwa_push_endpoint";
 
@@ -93,13 +93,24 @@ export async function syncPwaWebPushSubscription(): Promise<boolean> {
       }
       await navigator.serviceWorker.ready;
 
+      const expectedKeyBytes = urlBase64ToUint8Array(SANCTUARY_VAPID_PUBLIC_KEY);
       let sub = await reg.pushManager.getSubscription();
+      if (sub && sub.options?.applicationServerKey) {
+        const existingBytes = new Uint8Array(sub.options.applicationServerKey);
+        const keyChanged =
+          existingBytes.length !== expectedKeyBytes.length ||
+          existingBytes.some((b, idx) => b !== expectedKeyBytes[idx]);
+        if (keyChanged) {
+          try {
+            await sub.unsubscribe();
+          } catch {}
+          sub = null;
+        }
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(
-            SANCTUARY_VAPID_PUBLIC_KEY
-          ) as unknown as BufferSource,
+          applicationServerKey: expectedKeyBytes as unknown as BufferSource,
         });
       }
 
