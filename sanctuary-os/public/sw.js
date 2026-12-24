@@ -1,4 +1,4 @@
-const CACHE_NAME = "sanctuary-os-pwa-v14";
+const CACHE_NAME = "sanctuary-os-pwa-v15";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
@@ -13,6 +13,12 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {

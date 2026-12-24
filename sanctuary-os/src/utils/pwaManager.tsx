@@ -113,11 +113,56 @@ export function initPwaManager() {
   }
 
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
+    const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+    let reloadingForSwUpdate = false;
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      // Only auto-reload when upgrading an already-active SW (never on first-time install)
+      if (!hadControllerAtBoot || reloadingForSwUpdate) return;
+      reloadingForSwUpdate = true;
+      window.location.reload();
+    });
+
+    const registerAndWatchUpdates = () => {
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { updateViaCache: "none" })
         .then((reg) => {
-          reg.update().catch(() => {});
+          let lastUpdateCheckAt = Date.now();
+          const checkForSwUpdate = (force = false) => {
+            const now = Date.now();
+            if (!force && now - lastUpdateCheckAt < 60_000) return;
+            lastUpdateCheckAt = now;
+            reg.update().catch(() => {});
+          };
+
+          // If a newer SW is already waiting, activate it immediately
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: "SKIP_WAITING" });
+          }
+
+          reg.addEventListener("updatefound", () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener("statechange", () => {
+              if (
+                installing.state === "installed" &&
+                navigator.serviceWorker.controller
+              ) {
+                installing.postMessage({ type: "SKIP_WAITING" });
+              }
+            });
+          });
+
+          checkForSwUpdate(true);
+
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") {
+              checkForSwUpdate(false);
+            }
+          });
+          window.addEventListener("focus", () => checkForSwUpdate(false));
+          window.setInterval(() => checkForSwUpdate(true), 15 * 60 * 1000);
+
           import("./webPushClient")
             .then(({ syncPwaWebPushSubscription }) => syncPwaWebPushSubscription())
             .catch(() => {});
@@ -125,7 +170,13 @@ export function initPwaManager() {
         .catch((err) => {
           console.warn("PWA Service Worker registration skipped:", err);
         });
-    });
+    };
+
+    if (document.readyState === "complete") {
+      registerAndWatchUpdates();
+    } else {
+      window.addEventListener("load", registerAndWatchUpdates, { once: true });
+    }
   }
 }
 

@@ -280,10 +280,32 @@ export function CompanionPasskeyHandshakeApprover() {
   const [isLookingUpCode, setIsLookingUpCode] = useState(false);
   const [approvingDeviceLogin, setApprovingDeviceLogin] = useState(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
-  const approvedIdsRef = useRef<Set<string>>(new Set());
+  const approvedIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = sessionStorage.getItem("sanctuary_approved_handshake_ids_v1");
+        const parsed = raw ? JSON.parse(raw) : [];
+        return new Set<string>(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        return new Set<string>();
+      }
+    })()
+  );
+  const approvingRef = useRef(false);
   const hadActiveReqRef = useRef(false);
   const wasExplicitlyOpenedRef = useRef(false);
   const inFlightCheckRef = useRef(false);
+
+  const rememberApprovedHandshake = useCallback((handshakeId?: string) => {
+    if (!handshakeId) return;
+    approvedIdsRef.current.add(handshakeId);
+    try {
+      sessionStorage.setItem(
+        "sanctuary_approved_handshake_ids_v1",
+        JSON.stringify(Array.from(approvedIdsRef.current).slice(-30))
+      );
+    } catch {}
+  }, []);
 
   const canApproveLocally = isNativeLocalPasskeySupported();
 
@@ -330,11 +352,12 @@ export function CompanionPasskeyHandshakeApprover() {
         setPendingList([]);
         return;
       }
-      if (inFlightCheckRef.current) return;
+      if (inFlightCheckRef.current || approvingRef.current) return;
       inFlightCheckRef.current = true;
       setIsChecking(true);
       try {
         const rawList = await fetchPendingCompanionPasskeyHandshakes(forceSync);
+        if (approvingRef.current) return;
         const list = rawList.filter(
           (item) => !approvedIdsRef.current.has(item.payload.handshakeId)
         );
@@ -570,40 +593,44 @@ export function CompanionPasskeyHandshakeApprover() {
   };
 
   const handleApprove = async () => {
-    if (!activeReq) return;
+    if (!activeReq || approvingRef.current) return;
+    approvingRef.current = true;
     setApprovingId(activeReq.rowId);
     setApproveError("");
-    const res = await approveCompanionPasskeyHandshake(activeReq, enteredCode);
-    if (!res.success) {
-      setApproveError(
-        res.error?.message ||
-          t(
-            "passkey_handshake_err_approve",
-            "Live Passkey verification failed or was cancelled."
-          )
-      );
-      setApprovingId(null);
-      return;
-    }
-    useStore
-      .getState()
-      .pushStatus(
-        t(
-          "passkey_handshake_sent_approval_toast",
-          "Live Passkey verified! Your companion rig is now unlocked."
-        ),
-        "success"
-      );
-    approvedIdsRef.current.add(activeReq.payload.handshakeId);
-    hadActiveReqRef.current = false;
-    wasExplicitlyOpenedRef.current = false;
     try {
-      sessionStorage.removeItem("sanctuary_pending_push_action");
-    } catch {}
-    setPendingList([]);
-    setEnteredCode("");
-    setApprovingId(null);
-    setIsPanelOpen(false);
+      const res = await approveCompanionPasskeyHandshake(activeReq, enteredCode);
+      if (!res.success) {
+        setApproveError(
+          res.error?.message ||
+            t(
+              "passkey_handshake_err_approve",
+              "Live Passkey verification failed or was cancelled."
+            )
+        );
+        return;
+      }
+      rememberApprovedHandshake(activeReq.payload.handshakeId);
+      useStore
+        .getState()
+        .pushStatus(
+          t(
+            "passkey_handshake_sent_approval_toast",
+            "Live Passkey verified! Your companion rig is now unlocked."
+          ),
+          "success"
+        );
+      hadActiveReqRef.current = false;
+      wasExplicitlyOpenedRef.current = false;
+      try {
+        sessionStorage.removeItem("sanctuary_pending_push_action");
+      } catch {}
+      setPendingList([]);
+      setEnteredCode("");
+      setIsPanelOpen(false);
+    } finally {
+      approvingRef.current = false;
+      setApprovingId(null);
+    }
   };
 
   const handleDeny = async () => {
@@ -611,7 +638,7 @@ export function CompanionPasskeyHandshakeApprover() {
       handleClosePanel();
       return;
     }
-    approvedIdsRef.current.add(activeReq.payload.handshakeId);
+    rememberApprovedHandshake(activeReq.payload.handshakeId);
     hadActiveReqRef.current = false;
     await cancelCompanionPasskeyHandshake(activeReq.rowId);
     try {
