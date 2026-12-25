@@ -8,8 +8,12 @@ import { Markdown } from "tiptap-markdown";
 import Image from "@tiptap/extension-image";
 import { IconPlugin } from "../utils/IconPlugin";
 import {
+  ActionButton,
+  ActionPill,
   CustomDropdown,
   EmptyState,
+  SidePanel,
+  SidePanelHeroCard,
   extractPostImage,
   getSafeEditorMarkdown,
 } from "../shared";
@@ -1944,6 +1948,124 @@ export default function KeepersWebDirectivesEditor({
     activeBuilderTab?.cards?.[safeSelectedCardIdx] ||
     activeBuilderTab?.cards?.[0];
 
+  const [viewAllDirectiveSectionId, setViewAllDirectiveSectionId] = useState<string | null>(null);
+  const [sectionDrawerSearch, setSectionDrawerSearch] = useState("");
+
+  const directiveSections = useMemo(() => {
+    const groups: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      icon: string;
+      accentVar: string;
+      iconColorClass: string;
+      slugs: DirectiveSlug[];
+    }> = [
+      {
+        id: "getting_started",
+        title: t("sd_sec_getting_started", "Getting Started & Migration"),
+        subtitle: t(
+          "sd_sec_getting_started_sub",
+          "Interactive walkthroughs, legacy manager comparisons, and zero-reinstall migration guides"
+        ),
+        icon: t("icon_school", "school"),
+        accentVar: "var(--accent)",
+        iconColorClass: "text-[var(--accent)]",
+        slugs: [
+          "citizen_guide",
+          "open_web_preservation",
+          "why_switch",
+          "zero_reinstall_migration",
+          "competitor_comparison",
+        ],
+      },
+      {
+        id: "spokes",
+        title: t("sd_sec_partner_spokes", "Partner Spokes & Federation"),
+        subtitle: t(
+          "sd_sec_partner_spokes_sub",
+          "Sovereign Spoke provisioning, SANCTUARY-UPLINK:// federation, schema upgrades, and GPLv3 forking"
+        ),
+        icon: t("icon_handshake", "handshake"),
+        accentVar: "var(--success)",
+        iconColorClass: "text-[var(--success)]",
+        slugs: [
+          "forking_guide",
+          "partner_spoke_pitch",
+          "spoke_migration_trademark",
+        ],
+      },
+      {
+        id: "architecture",
+        title: t("sd_sec_arch_roadmap", "Architecture & Roadmap"),
+        subtitle: t(
+          "sd_sec_arch_roadmap_sub",
+          "Core Rust & WebGL2 engine architecture, binary format specifications, and milestone roadmap"
+        ),
+        icon: t("icon_architecture", "architecture"),
+        accentVar: "var(--info)",
+        iconColorClass: "text-[var(--info)]",
+        slugs: [
+          "master_architecture",
+          "phase_roadmap",
+          "technical_deep_dive",
+        ],
+      },
+      {
+        id: "governance",
+        title: t("sd_sec_governance_sops", "Governance & Legal SOPs"),
+        subtitle: t(
+          "sd_sec_governance_sops_sub",
+          "Operational protocols, compliance tiers 0–8, appeals & due-process SOPs, and Zero-ID creator vetting"
+        ),
+        icon: t("icon_policy", "policy"),
+        accentVar: "var(--warning)",
+        iconColorClass: "text-[var(--warning)]",
+        slugs: [
+          "master_protocols",
+          "dmca_ownership_sop",
+          "moderation_appeals_sop",
+          "verified_mason_spoke_sop",
+        ],
+      },
+    ];
+
+    const assignedSlugs = new Set<string>(groups.flatMap((g) => g.slugs));
+    const built = groups.map((g) => ({
+      ...g,
+      items: filteredDirectives.filter((p) => {
+        const s = (p.slug || CATEGORY_TO_SLUG[p.category] || "") as DirectiveSlug;
+        return g.slugs.includes(s);
+      }),
+    }));
+
+    const uncategorized = filteredDirectives.filter((p) => {
+      const s = (p.slug || CATEGORY_TO_SLUG[p.category] || "") as DirectiveSlug;
+      return !assignedSlugs.has(s);
+    });
+    if (uncategorized.length > 0) {
+      built.push({
+        id: "custom",
+        title: t("sd_sec_custom_directives", "Additional Directives"),
+        subtitle: t("sd_sec_custom_directives_sub", "Custom and supplementary system directives"),
+        icon: t("icon_folder_special", "folder_special"),
+        accentVar: "var(--accent)",
+        iconColorClass: "text-[var(--accent)]",
+        slugs: [],
+        items: uncategorized,
+      });
+    }
+    return built;
+  }, [filteredDirectives, t]);
+
+  const activeViewAllSection = useMemo(
+    () =>
+      viewAllDirectiveSectionId
+        ? directiveSections.find((s) => s.id === viewAllDirectiveSectionId) || null
+        : null,
+    [viewAllDirectiveSectionId, directiveSections]
+  );
+
   const contentBlock = (
     <ElevatedHubLayout
       headerTitle={t("keepers_tab_web_landing", "Web Landing")}
@@ -1959,100 +2081,75 @@ export default function KeepersWebDirectivesEditor({
       searchPlaceholder={t("mason_search_placeholder", "Search {dispatches}...")}
       tabs={tabs}
       activeTab={activeViewTab}
-      hideActiveTabHeading={activeViewTab === "news"}
+      hideActiveTabHeading={activeViewTab === "news" || activeViewTab === "directives"}
       onTabChange={(id) => {
         setActiveViewTab(id as any);
         setFilterCategory("All");
       }}
-      primaryPopover={
-        activeViewTab === "directives" || activeViewTab === "news"
-          ? {
-            icon: t("icon_tune", "tune"),
-            label: t("filters", "Filters"),
-            content: (
-              <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
-                <div className="flex flex-col gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
-                    {t("category", "Category")}
-                  </span>
-                  <CustomDropdown
-                    flat={true}
-                    variant="pill"
-                    disableTint={true}
-                    value={filterCategory}
-                    onChange={(v: string[]) => setFilterCategory(v[0])}
-                    options={
-                      activeViewTab === "news"
-                        ? [
-                          {
-                            id: "All",
-                            label: t("all_classes", "All Categories"),
-                          },
-                          ...NEWS_CATEGORIES.map((c) => ({
-                            id: c,
-                            label: c,
-                          })),
+      primaryPopover={{
+        icon: t("icon_tune", "tune"),
+        label: t("filters", "Filters"),
+        content: (
+          <div className="flex flex-col w-[300px] p-4 max-w-[calc(100vw-40px)] gap-4">
+            {(activeViewTab === "directives" || activeViewTab === "news") && (
+              <div className="flex flex-col gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                  {t("category", "Category")}
+                </span>
+                <CustomDropdown
+                  flat={true}
+                  variant="pill"
+                  disableTint={true}
+                  value={filterCategory}
+                  onChange={(v: string[]) => setFilterCategory(v[0])}
+                  options={
+                    activeViewTab === "news"
+                      ? [
+                          { id: "All", label: t("all_classes", "All Categories") },
+                          ...NEWS_CATEGORIES.map((c) => ({ id: c, label: c })),
                         ]
-                        : [
-                          {
-                            id: "All",
-                            label: t("all_classes", "All Categories"),
-                          },
-                          {
-                            id: "Citizen Guide",
-                            label: t("cat_citizen_guide", "{Citizen} Guide"),
-                          },
-                          {
-                            id: "Forking Guide",
-                            label: t("sd_card_fork_title", "Forking Guide"),
-                          },
-                          {
-                            id: "Phase Roadmap",
-                            label: t("cat_phase_roadmap", "Phase Roadmap"),
-                          },
-                          {
-                            id: "Master Architecture",
-                            label: t(
-                              "cat_master_architecture",
-                              "Master Architecture"
-                            ),
-                          },
-                          {
-                            id: "Master Protocol List",
-                            label: t(
-                              "cat_master_protocol",
-                              "Master Protocol List"
-                            ),
-                          },
+                      : [
+                          { id: "All", label: t("all_classes", "All Categories") },
+                          ...Object.keys(CATEGORY_TO_SLUG).map((c) => ({ id: c, label: c })),
                         ]
-                    }
-                  />
-                </div>
+                  }
+                />
               </div>
-            ),
-          }
-          : undefined
-      }
-      actions={[
-        {
-          id: "version_metadata",
-          icon: t("icon_tag", "tag"),
-          label: t("keepers_version_meta_btn", "Version & Sync Dates"),
-          onClick: () => setIsVersionPanelOpen(true),
-        },
-        {
-          id: "refresh_hub",
-          icon: t("icon_sync", "sync"),
-          label: t("dir_sync_btn_refresh_hub", "Refresh from Hub"),
-          onClick: handleRefreshFromHub,
-        },
-        {
-          id: "pull_published_md",
-          icon: t("icon_system_update_alt", "system_update_alt"),
-          label: t("dir_sync_btn_pull_published", "Pull Published → .md"),
-          onClick: handlePullPublishedToCodebase,
-        },
-      ]}
+            )}
+
+            <div className="flex flex-col gap-2 pt-2 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+              <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                {t("keepers_sync_tools_label", "Sync & Metadata Tools")}
+              </span>
+              <ActionButton
+                variant="glass"
+                icon={t("icon_tag", "tag")}
+                onClick={() => setIsVersionPanelOpen(true)}
+                className="w-full justify-start"
+              >
+                {t("keepers_version_meta_btn", "Version & Sync Dates")}
+              </ActionButton>
+              <ActionButton
+                variant="glass"
+                icon={t("icon_sync", "sync")}
+                onClick={handleRefreshFromHub}
+                className="w-full justify-start"
+              >
+                {t("dir_sync_btn_refresh_hub", "Refresh from Hub")}
+              </ActionButton>
+              <ActionButton
+                variant="glass"
+                icon={t("icon_system_update_alt", "system_update_alt")}
+                onClick={handlePullPublishedToCodebase}
+                className="w-full justify-start"
+              >
+                {t("dir_sync_btn_pull_published", "Pull Published → .md")}
+              </ActionButton>
+            </div>
+          </div>
+        ),
+      }}
+      actions={[]}
     >
       {activeViewTab === "overview" && (
         <HubOverviewLanding
@@ -2256,7 +2353,7 @@ export default function KeepersWebDirectivesEditor({
       )}
 
       {activeViewTab === "directives" && (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-8">
           {filteredDirectives.length === 0 ? (
             <EmptyState
               icon={t("icon_folder_special", "folder_special")}
@@ -2264,9 +2361,46 @@ export default function KeepersWebDirectivesEditor({
               className="col-span-full py-16"
             />
           ) : (
-            <div className="sa-card-grid">
-              {filteredDirectives.map(renderCanonicalDirectiveCard)}
-            </div>
+            directiveSections
+              .filter((sec) => sec.items.length > 0)
+              .map((sec) => (
+                <HubOverviewSection
+                  key={`dir-sec-${sec.id}`}
+                  icon={sec.icon}
+                  iconColorClass={sec.iconColorClass}
+                  title={sec.title}
+                  subtitle={sec.subtitle}
+                  gridClassName="sa-card-grid"
+                >
+                  <LiquidGlassAlertCard
+                    isAlertCard={true}
+                    tintedBorder={true}
+                    icon={sec.icon}
+                    accentVar={sec.accentVar}
+                    iconColorClass={sec.iconColorClass}
+                    badgeIcon={sec.icon}
+                    badgeLabel={`${sec.items.length} ${t("web_landing_tab_directives", "Directives")}`}
+                    overline={t("web_landing_tab_directives", "Directives")}
+                    title={sec.title}
+                    description={sec.subtitle}
+                    actionLabel={t("add", "Add")}
+                    actionIcon={t("icon_add", "add")}
+                    actionVariant="glass"
+                    onAction={() => openEditor(undefined, 0, "news")}
+                    secondaryActionLabel={t("view_all", "View All")}
+                    secondaryActionIcon={t("icon_open_in_new", "open_in_new")}
+                    onSecondaryAction={() => {
+                      setSectionDrawerSearch("");
+                      setViewAllDirectiveSectionId(sec.id);
+                    }}
+                    onClick={() => {
+                      setSectionDrawerSearch("");
+                      setViewAllDirectiveSectionId(sec.id);
+                    }}
+                  />
+                  {sec.items.slice(0, 7).map(renderCanonicalDirectiveCard)}
+                </HubOverviewSection>
+              ))
           )}
         </div>
       )}
@@ -2368,6 +2502,48 @@ export default function KeepersWebDirectivesEditor({
         isOpen={isVersionPanelOpen}
         onClose={() => setIsVersionPanelOpen(false)}
       />
+
+      {activeViewAllSection && (
+        <SidePanel
+          isOpen={true}
+          onClose={() => setViewAllDirectiveSectionId(null)}
+          title={activeViewAllSection.title}
+          subtitle={activeViewAllSection.subtitle}
+          icon={activeViewAllSection.icon}
+          widthClass="w-[94vw] sm:w-[88vw] lg:w-[74vw] xl:w-[64vw] max-w-5xl"
+          panelZ="z-[50001]"
+          backdropZ="z-[50000]"
+        >
+          <div className="flex flex-col gap-5 pb-20 w-full">
+            <SidePanelHeroCard
+              icon={activeViewAllSection.icon}
+              overline={t("web_landing_tab_directives", "Directives")}
+              title={activeViewAllSection.title}
+              description={activeViewAllSection.subtitle}
+              badge={`${activeViewAllSection.items.length} ${t("web_landing_tab_directives", "Directives")}`}
+              badgeIcon={activeViewAllSection.icon}
+              variant="accent"
+            />
+            <ActionPill
+              searchQuery={sectionDrawerSearch}
+              setSearchQuery={setSectionDrawerSearch}
+              searchPlaceholder={t("sd_doc_search_placeholder", "Search sections or details...") as string}
+              className="w-full"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              {activeViewAllSection.items
+                .filter((p) => {
+                  if (!sectionDrawerSearch.trim()) return true;
+                  const q = sectionDrawerSearch.trim().toLowerCase();
+                  return `${p.title || ""} ${p.category || ""} ${p.description || ""}`
+                    .toLowerCase()
+                    .includes(q);
+                })
+                .map(renderCanonicalDirectiveCard)}
+            </div>
+          </div>
+        </SidePanel>
+      )}
     </>
   );
 }

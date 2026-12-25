@@ -18,7 +18,9 @@ jobs:
     name: Frontend, Lexicons, Edge TS & Fork CLI
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Detect project directory
         id: paths
@@ -31,9 +33,9 @@ jobs:
           fi
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: '**/package-lock.json'
 
@@ -71,7 +73,9 @@ jobs:
     name: Rust Core Engine Tests
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Detect project directory
         id: paths

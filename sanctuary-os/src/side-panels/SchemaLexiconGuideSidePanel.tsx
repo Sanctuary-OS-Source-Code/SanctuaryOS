@@ -777,28 +777,6 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
 
   const bodyContent = (
     <div className="flex flex-col gap-5 pb-10">
-      {embedded && !hideModeSwitcher && (
-        <SidePanelFilterBar className="grid-cols-2 gap-3">
-          <DashboardStatTile
-            variant="filter"
-            className="!w-full"
-            icon={t("icon_data_object", "data_object")}
-            label={t("tab_schemas", "Master Schemas")}
-            value={t("schema_guide_btn", "Schema Guide")}
-            isActive={isSchema}
-            onClick={() => setMode("schema")}
-          />
-          <DashboardStatTile
-            variant="filter"
-            className="!w-full"
-            icon={t("icon_translate", "translate")}
-            label={t("term_lexicons", "{Lexicons}")}
-            value={t("lexicon_guide_btn", "{Lexicon} Guide")}
-            isActive={!isSchema}
-            onClick={() => setMode("lexicon")}
-          />
-        </SidePanelFilterBar>
-      )}
       {/* Hero Card */}
       <SidePanelHeroCard
           icon={t(isSchema ? "icon_hub" : "icon_auto_awesome", isSchema ? "hub" : "auto_awesome")}
@@ -831,6 +809,29 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
           badgeIcon={t(isSchema ? "icon_devices" : "icon_auto_awesome", isSchema ? "devices" : "auto_awesome")}
           variant={isSchema ? "accent" : "success"}
         />
+
+      {embedded && !hideModeSwitcher && (
+        <SidePanelFilterBar className="grid-cols-2 gap-3">
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
+            icon={t("icon_data_object", "data_object")}
+            label={t("tab_schemas", "Master Schemas")}
+            value={t("schema_guide_btn", "Schema Guide")}
+            isActive={isSchema}
+            onClick={() => setMode("schema")}
+          />
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
+            icon={t("icon_translate", "translate")}
+            label={t("term_lexicons", "{Lexicons}")}
+            value={t("lexicon_guide_btn", "{Lexicon} Guide")}
+            isActive={!isSchema}
+            onClick={() => setMode("lexicon")}
+          />
+        </SidePanelFilterBar>
+      )}
 
         {/* 5-Tile Navigation Carousel (Matches all 5 tabs of Master Schema Visual Studio) */}
         {isSchema ? (

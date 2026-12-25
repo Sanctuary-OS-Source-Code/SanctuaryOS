@@ -455,7 +455,7 @@ export function SidePanelHeroCard({
   const renderBadgeItems = () => (
     <>
       {resolvedBadge && (
-        <span className={VAULT_CHIP_CLASS}>
+        <span className={`${VAULT_CHIP_CLASS} max-w-[220px]`}>
           <span
             className="material-symbols-outlined !text-[12px] shrink-0"
             style={{ color: `var(${colorVar})` }}
@@ -516,8 +516,8 @@ export function SidePanelHeroCard({
               : ""
           }`}
         >
-          <div className="flex items-start justify-between gap-3 min-w-0">
-            <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+            <div className="flex items-start gap-2.5 sm:gap-3 min-w-[180px] flex-1">
               <div
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 mt-0.5"
                 style={{
@@ -573,6 +573,102 @@ export function SidePanelHeroCard({
       {children && (
         <div className="p-3 sm:p-3.5 flex flex-col gap-2.5 min-w-0">
           {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface PillarInfoCardProps {
+  icon?: string;
+  iconColorClass?: string;
+  title?: React.ReactNode;
+  subtitle?: React.ReactNode;
+  description?: React.ReactNode;
+  children?: React.ReactNode;
+  footerLeft?: React.ReactNode;
+  badgeLabel?: React.ReactNode;
+  badgeIcon?: string;
+  badgeColorClass?: string;
+  className?: string;
+}
+
+/**
+ * Canonical Sanctuary Pillar-style info card:
+ * - Header: `[Icon Box] + Title` (never collides with status chips)
+ * - Body: optional muted subtitle, crisp prose description, and/or custom children
+ * - Footer: muted left meta label + right-pinned neutral-glass `VAULT_CHIP_CLASS` badge
+ */
+export function PillarInfoCard({
+  icon,
+  iconColorClass = "text-[var(--accent)]",
+  title,
+  subtitle,
+  description,
+  children,
+  footerLeft,
+  badgeLabel,
+  badgeIcon,
+  badgeColorClass,
+  className = "",
+}: PillarInfoCardProps) {
+  const hasFooter = Boolean(footerLeft || badgeLabel);
+  const resolvedBadgeIconColor = badgeColorClass || iconColorClass;
+
+  return (
+    <div
+      className={`glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 h-full min-w-0 overflow-hidden ${className}`}
+    >
+      {(icon || title) && (
+        <div className="flex items-center gap-2.5 min-w-0">
+          {icon && (
+            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center shrink-0">
+              <span
+                className={`material-symbols-outlined !text-[16px] ${iconColorClass}`}
+              >
+                {icon}
+              </span>
+            </div>
+          )}
+          {title && (
+            <h4 className="text-sm font-black text-[var(--text)] m-0 leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+              {title}
+            </h4>
+          )}
+        </div>
+      )}
+
+      {subtitle && (
+        <p className="text-[11.5px] font-medium text-[var(--subtext)] opacity-80 m-0 leading-relaxed break-words [overflow-wrap:anywhere]">
+          {subtitle}
+        </p>
+      )}
+
+      {description && (
+        <p className="text-xs font-normal text-[var(--text)] opacity-90 m-0 leading-relaxed break-words [overflow-wrap:anywhere]">
+          {description}
+        </p>
+      )}
+
+      {children}
+
+      {hasFooter && (
+        <div className="flex items-center justify-between gap-2 pt-2.5 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] min-w-0">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--subtext)] opacity-75 truncate min-w-0">
+            {footerLeft || ""}
+          </span>
+          {badgeLabel && (
+            <span className={`${VAULT_CHIP_CLASS} shrink-0 max-w-[65%]`}>
+              {badgeIcon && (
+                <span
+                  className={`material-symbols-outlined !text-[12px] shrink-0 ${resolvedBadgeIconColor}`}
+                >
+                  {badgeIcon}
+                </span>
+              )}
+              <span className="text-[var(--text)] truncate">{badgeLabel}</span>
+            </span>
+          )}
         </div>
       )}
     </div>

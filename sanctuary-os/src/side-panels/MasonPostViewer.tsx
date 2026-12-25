@@ -377,7 +377,7 @@ export default function MasonPostViewer({
         }
         icon={isAlert ? t("icon_priority_high", "priority_high") : t("icon_forum", "forum")}
         iconColorClass={isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}
-        widthClass="w-[90vw] md:w-[760px]"
+        widthClass="w-[94vw] sm:w-[88vw] lg:w-[74vw] xl:w-[64vw] max-w-5xl"
         panelZ={panelZ}
         backdropZ={backdropZ}
         panelClass={isAlert ? "danger-accent-override" : ""}
@@ -487,29 +487,6 @@ export default function MasonPostViewer({
         }
       >
         <div className="flex flex-col gap-6 mt-2 relative z-10 w-full pb-8">
-          <SidePanelFilterBar className="grid-cols-2 gap-4">
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_dashboard", "dashboard")}
-              label={t("btn_view", "View")}
-              number={t("tab_visual", "Visual")}
-              colorClass={isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}
-              isActive={viewMode === "ui"}
-              onClick={() => setViewMode("ui")}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_menu_book", "menu_book")}
-              label={t("btn_view", "View")}
-              number={t("btn_post", "Post")}
-              colorClass={isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}
-              isActive={viewMode === "normal"}
-              onClick={() => setViewMode("normal")}
-            />
-          </SidePanelFilterBar>
-
           <SidePanelHeroCard
             title={renderTextWithIcons(
               td
@@ -651,6 +628,29 @@ export default function MasonPostViewer({
               )}
             </div>
           </SidePanelHeroCard>
+
+          <SidePanelFilterBar className="grid-cols-2 gap-4">
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_dashboard", "dashboard")}
+              label={t("btn_view", "View")}
+              number={t("tab_visual", "Visual")}
+              colorClass={isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}
+              isActive={viewMode === "ui"}
+              onClick={() => setViewMode("ui")}
+            />
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_menu_book", "menu_book")}
+              label={t("btn_view", "View")}
+              number={t("btn_post", "Post")}
+              colorClass={isAlert ? "text-[var(--danger)]" : "text-[var(--accent)]"}
+              isActive={viewMode === "normal"}
+              onClick={() => setViewMode("normal")}
+            />
+          </SidePanelFilterBar>
 
           {/* Post Content */}
           {viewMode === "ui" ? (

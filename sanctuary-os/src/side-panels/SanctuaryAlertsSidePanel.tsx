@@ -196,6 +196,26 @@ export function SanctuaryAlertsSidePanel({
         }
       >
         <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
+          <SidePanelHeroCard
+            icon={
+              hasActiveAlert
+                ? t("icon_priority_high", "priority_high")
+                : t("icon_notifications", "notifications")
+            }
+            overline={t("title_sanctuary_alerts", "Sanctuary Alerts")}
+            title={t(
+              "sanctuary_alerts_subtitle",
+              "Official System & Security Advisories"
+            )}
+            description={t(
+              "sanctuary_alerts_hero_desc",
+              "Real-time system {dispatches}, game version alerts, and security advisories."
+            )}
+            badge={`${filteredPosts.length}`}
+            badgeIcon={t("icon_podcasts", "podcasts")}
+            variant={hasActiveAlert ? "warning" : "accent"}
+          />
+
           <SidePanelFilterBar className="sm:grid-cols-3 gap-3">
             <DashboardStatTile
               variant="filter"
@@ -225,26 +245,6 @@ export function SanctuaryAlertsSidePanel({
               onClick={() => setFilterStatus("All")}
             />
           </SidePanelFilterBar>
-
-          <SidePanelHeroCard
-            icon={
-              hasActiveAlert
-                ? t("icon_priority_high", "priority_high")
-                : t("icon_notifications", "notifications")
-            }
-            overline={t("title_sanctuary_alerts", "Sanctuary Alerts")}
-            title={t(
-              "sanctuary_alerts_subtitle",
-              "Official System & Security Advisories"
-            )}
-            description={t(
-              "sanctuary_alerts_hero_desc",
-              "Real-time system {dispatches}, game version alerts, and security advisories."
-            )}
-            badge={`${filteredPosts.length}`}
-            badgeIcon={t("icon_podcasts", "podcasts")}
-            variant={hasActiveAlert ? "warning" : "accent"}
-          />
 
           <ActionPill
             searchQuery={searchQuery}

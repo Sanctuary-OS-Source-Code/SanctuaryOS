@@ -1,6 +1,13 @@
+import { useState } from "react";
 import { supabase } from "../../supabase";
 import { useStore } from "../../store";
 import { isNativeLocalPasskeySupported, sanitizeFactorFriendlyName } from "../../utils/passkeyUtils";
+import {
+  copySensitiveSecretWithAutoScrub,
+  downloadEncryptedVaultFile,
+  MIN_OFFLINE_VAULT_PASSPHRASE_LEN,
+  sealOfflineRecoveryVault,
+} from "../../utils/offlineRecoveryVault";
 import { CompanionPasskeyHandshakeRequester } from "../ElevatedPasskeyGate";
 import { isDesktop } from "../../utils/envUtils";
 import {
@@ -66,11 +73,14 @@ export function AuthPasswordRecoveryForm({
                     <ActionButton
                       type="button"
                       onClick={() => {
-                        navigator.clipboard.writeText(generatedKeyPreview);
+                        void copySensitiveSecretWithAutoScrub(generatedKeyPreview, 45_000);
                         useStore
                           .getState()
                           .pushStatus(
-                            t("auto_copied_to_clipboard_45", "Copied to clipboard!"),
+                            t(
+                              "sensitive_copied_autoscrub_45",
+                              "Copied to clipboard (auto-clears in 45s)!"
+                            ),
                             "success"
                           );
                       }}
@@ -471,6 +481,12 @@ export function AuthSignupSecurityView({
   handleCopyRecoveryKit,
   handleCompleteSignupOnboarding,
 }: any) {
+  const [showKitVaultForm, setShowKitVaultForm] = useState(false);
+  const [kitVaultPassphrase, setKitVaultPassphrase] = useState("");
+  const [kitVaultConfirm, setKitVaultConfirm] = useState("");
+  const [sealingKitVault, setSealingKitVault] = useState(false);
+  const [kitVaultSaved, setKitVaultSaved] = useState(false);
+
   return (
             /* STEP 2 OF 2: POST-SIGNUP SECURITY & RECOVERY KIT ONBOARDING */
             <div className="flex flex-col gap-4 shrink-0">
@@ -579,35 +595,18 @@ export function AuthSignupSecurityView({
                   <div className="flex flex-wrap items-center gap-2 ml-auto">
                     <ActionButton
                       type="button"
-                      onClick={() => {
-                        const kitText = [
-                          `=== ${t("sidebar_app_title", "Sanctuary OS")} • ${t("auth_signup_recovery_kit_title", "Emergency Recovery Kit")} ===`,
-                          `${t("auth_label_username", "Username")}: ${username}`,
-                          ...(email ? [`${t("auth_label_email", "Email Address")}: ${email}`] : []),
-                          `${
-                            generatedKeyPreview
-                              ? t("auth_sovereign_key_title", "256-Bit Sovereign Recovery Key")
-                              : t("auth_label_password", "Password")
-                          }: ${generatedKeyPreview || password}`,
-                          "",
-                          "Store this file offline in a password manager or encrypted USB drive.",
-                        ].join("\n");
-                        try {
-                          const blob = new Blob([kitText], { type: "text/plain;charset=utf-8" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          const safeName = String(username || "citizen").replace(/[^a-z0-9_-]/gi, "_");
-                          a.download = `Sanctuary-OS-Recovery-Kit-${safeName}.txt`;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          URL.revokeObjectURL(url);
-                        } catch {}
-                      }}
+                      onClick={() => setShowKitVaultForm((v) => !v)}
                       variant="accent"
-                      icon={t("icon_download", "download")}
-                      label={t("auth_signup_download_kit_btn", "Save .txt File")}
+                      icon={
+                        kitVaultSaved
+                          ? t("icon_check_circle", "check_circle")
+                          : t("icon_enhanced_encryption", "enhanced_encryption")
+                      }
+                      label={
+                        kitVaultSaved
+                          ? t("offline_vault_saved_badge", "Encrypted Vault Saved")
+                          : t("auth_signup_download_encrypted_kit_btn", "Save Encrypted .vault.json")
+                      }
                       className="!px-3.5 !py-2 !text-[10px] shrink-0"
                     />
                     <ActionButton
@@ -621,7 +620,7 @@ export function AuthSignupSecurityView({
                       }
                       label={
                         signupCopiedKit
-                          ? t("auto_copied_to_clipboard_45", "Copied to clipboard!")
+                          ? t("sensitive_copied_autoscrub_45", "Copied to clipboard (auto-clears in 45s)!")
                           : t("auth_signup_copy_kit_btn", "Copy Kit")
                       }
                       className="!px-3.5 !py-2 !text-[10px] shrink-0"
@@ -630,6 +629,139 @@ export function AuthSignupSecurityView({
                 </div>
 
                 <div className="p-5 flex flex-col gap-3">
+                  {showKitVaultForm && (
+                    <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-col gap-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-xs font-black text-[var(--text)]">
+                            {t(
+                              "offline_vault_kit_card_title",
+                              "Encrypt Recovery Kit (.sanctuary.vault.json)"
+                            )}
+                          </span>
+                          <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                            {t(
+                              "offline_vault_kit_card_desc",
+                              "Seals your recovery credentials with AES-256-GCM (600,000-iteration PBKDF2-SHA-256) so malware scanning your Downloads folder never finds plaintext keys."
+                            )}
+                          </span>
+                        </div>
+                        <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                          <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                            {t("icon_lock", "lock")}
+                          </span>
+                          <span>{t("offline_vault_badge_aes", "AES-256-GCM")}</span>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="password"
+                          value={kitVaultPassphrase}
+                          onChange={(e) => setKitVaultPassphrase(e.target.value)}
+                          autoComplete="off"
+                          data-1p-ignore="true"
+                          data-lpignore="true"
+                          placeholder={t(
+                            "offline_vault_passphrase_ph",
+                            "Vault passphrase (min. 8 characters)..."
+                          )}
+                          className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                        />
+                        <input
+                          type="password"
+                          value={kitVaultConfirm}
+                          onChange={(e) => setKitVaultConfirm(e.target.value)}
+                          autoComplete="off"
+                          data-1p-ignore="true"
+                          data-lpignore="true"
+                          placeholder={t(
+                            "offline_vault_passphrase_confirm_ph",
+                            "Confirm vault passphrase..."
+                          )}
+                          className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <ActionButton
+                          type="button"
+                          onClick={() => {
+                            setShowKitVaultForm(false);
+                            setKitVaultPassphrase("");
+                            setKitVaultConfirm("");
+                          }}
+                          variant="glass"
+                          icon={t("icon_close", "close")}
+                          label={t("cancel", "Cancel")}
+                        />
+                        <ActionButton
+                          type="button"
+                          disabled={
+                            sealingKitVault ||
+                            kitVaultPassphrase.trim().length < MIN_OFFLINE_VAULT_PASSPHRASE_LEN ||
+                            kitVaultPassphrase !== kitVaultConfirm
+                          }
+                          onClick={async () => {
+                            setSealingKitVault(true);
+                            try {
+                              const envelope = await sealOfflineRecoveryVault(
+                                {
+                                  kind: "emergency_recovery_kit",
+                                  generatedAt: new Date().toISOString(),
+                                  username: String(username || "").trim(),
+                                  ...(email ? { loginSeed: String(email).trim() } : {}),
+                                  credentialKind: generatedKeyPreview
+                                    ? "sovereign_256bit_key"
+                                    : "password",
+                                  recoveryCredential: String(generatedKeyPreview || password || ""),
+                                },
+                                kitVaultPassphrase
+                              );
+                              const safeName = String(username || "citizen").replace(
+                                /[^a-z0-9_-]/gi,
+                                "_"
+                              );
+                              downloadEncryptedVaultFile(
+                                envelope,
+                                `Sanctuary-OS-Recovery-Kit-${safeName}`
+                              );
+                              setKitVaultSaved(true);
+                              setKitVaultPassphrase("");
+                              setKitVaultConfirm("");
+                              setShowKitVaultForm(false);
+                              useStore
+                                .getState()
+                                .pushStatus(
+                                  t(
+                                    "offline_vault_kit_exported_toast",
+                                    "Saved AES-256-GCM encrypted Emergency Recovery Kit (.sanctuary.vault.json)."
+                                  ),
+                                  "success"
+                                );
+                            } catch (err: any) {
+                              useStore
+                                .getState()
+                                .pushStatus(
+                                  err?.message ||
+                                    t("err_validation", "Error: ") + "Vault encryption failed.",
+                                  "error"
+                                );
+                            } finally {
+                              setSealingKitVault(false);
+                            }
+                          }}
+                          variant="accent"
+                          icon={t("icon_enhanced_encryption", "enhanced_encryption")}
+                          label={
+                            sealingKitVault
+                              ? t("loading", "Loading...")
+                              : t("offline_vault_btn_seal_download", "Encrypt & Save .vault.json")
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
                   {blindSignupEmail && (
                     <div className="glass-surface rounded-xl p-3.5 border border-[color-mix(in_srgb,var(--warning)_32%,transparent)] flex items-start gap-2.5">
                       <span className="material-symbols-outlined !text-[16px] text-[var(--warning)] shrink-0 mt-0.5">

@@ -1,12 +1,19 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import {
   ActionButton,
+  ActionPill,
   DashboardStatTile,
+  EmptyState,
+  PillarInfoCard,
+  SidePanel,
   SidePanelFilterBar,
+  SidePanelHeroCard,
+  UniversalGroup,
   VAULT_CHIP_CLASS,
 } from "../shared";
+import { UniversalCard } from "./universal/UniversalCard";
 import { renderCleanInlineText } from "./ReleaseNotesShowcase";
 import { HUB_SCHEMA_SQL, SPOKE_SCHEMA_SQL } from "../utils/directivesSync";
 import type {
@@ -159,16 +166,17 @@ export function InteractiveForkingGuideView({
   schema,
   forkTab,
   setForkTab,
-  forkModeIdx,
-  setForkModeIdx,
-  sqlSchemaTab,
-  setSqlSchemaTab,
   onInspectCovenants,
-  filterGridClassName = "sm:grid-cols-2 gap-3",
+  filterGridClassName = "sm:grid-cols-2 lg:grid-cols-4 gap-3",
 }: InteractiveForkingGuideViewProps) {
   const { t, td } = useLexicon();
   const pushStatus = useStore((state: any) => state.pushStatus);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedDetail, setSelectedDetail] = useState<{
+    tab: ForkTabId;
+    id: string;
+  } | null>(null);
 
   const resolveIcon = (glyph?: string, fallbackGlyph = "hub") => {
     const clean = (glyph || fallbackGlyph).trim();
@@ -244,199 +252,161 @@ export function InteractiveForkingGuideView({
 
   const spokeSqlLineCount = SPOKE_SCHEMA_SQL.split(/\r?\n/).length;
   const hubSqlLineCount = HUB_SCHEMA_SQL.split(/\r?\n/).length;
-  const isSpokeSqlActive = sqlSchemaTab === "spoke";
 
-  const renderCardHeader = ({
-    icon,
-    fallbackIcon = "hub",
-    overline,
-    title,
-    badgeLabel,
-    badgeIcon,
-    accentColorClass = "text-[var(--accent)]",
-    isMuted = false,
-  }: {
-    icon?: string;
-    fallbackIcon?: string;
-    overline?: string;
-    title: ReactNode;
-    badgeLabel?: string;
-    badgeIcon?: string;
-    accentColorClass?: string;
-    isMuted?: boolean;
-  }) => {
-    const resolvedIcon = resolveIcon(icon, fallbackIcon);
-    const resolvedBadgeIcon = badgeIcon
-      ? resolveIcon(badgeIcon, fallbackIcon)
-      : resolvedIcon;
-    return (
-      <div className="flex items-start justify-between gap-3 min-w-0">
-        <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-          <div
-            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors ${
-              isMuted
-                ? "text-[var(--subtext)] group-hover:text-[var(--text)]"
-                : accentColorClass
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[20px]">
-              {resolvedIcon}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-            {overline && (
-              <span
-                className={`text-[10px] font-black uppercase tracking-[0.16em] leading-snug break-words transition-colors ${
-                  isMuted ? "text-[var(--subtext)]" : accentColorClass
-                }`}
-              >
-                {overline}
-              </span>
-            )}
-            <h3 className="text-sm sm:text-base font-black tracking-tight text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-              {title}
-            </h3>
-          </div>
-        </div>
+  const normalizedSearch = searchQuery.trim().toLowerCase();
 
-        {badgeLabel && (
-          <div className="shrink-0 self-start">
-            <span className={VAULT_CHIP_CLASS}>
-              <span
-                className={`material-symbols-outlined !text-[12px] ${
-                  isMuted ? "text-[var(--subtext)]" : accentColorClass
-                }`}
-              >
-                {resolvedBadgeIcon}
-              </span>
-              <span>{badgeLabel}</span>
-            </span>
-          </div>
-        )}
-      </div>
-    );
+  type NormalizedForkCard = {
+    id: string;
+    tab: ForkTabId;
+    icon: string;
+    overline: string;
+    title: string;
+    desc: string;
+    badge: string;
+    footerMeta: string;
+    subCards: NonNullable<DirectiveBuilderCard["subCards"]>;
+    sqlKind?: "spoke" | "hub";
+    snippetKind?: "standalone" | "hub";
+    hasMintSql?: boolean;
+    hasCovenants?: boolean;
   };
 
-  const renderSubCardsList = (
-    subCards: DirectiveBuilderCard["subCards"],
-    keyPrefix: string
-  ) => {
-    if (!subCards || subCards.length === 0) return null;
-    const isPairGrid = subCards.length === 2;
-    return (
-      <div
-        className={`${
-          isPairGrid
-            ? "grid grid-cols-1 md:grid-cols-2 gap-3"
-            : "flex flex-col gap-2.5"
-        } pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]`}
-      >
-        {subCards.map((sc, sIdx) => (
-          <div
-            key={`${keyPrefix}-${sc.id || sIdx}`}
-            className="glass-surface rounded-xl p-3.5 flex items-start gap-3 min-w-0 border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-          >
-            <div className="w-8 h-8 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.18))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.06))] text-[var(--accent)] flex items-center justify-center shrink-0 mt-0.5">
-              <span className="material-symbols-outlined !text-[16px]">
-                {resolveIcon(sc.icon, "check_circle")}
-              </span>
-            </div>
-            <div className="flex flex-col gap-1 min-w-0 flex-1">
-              <h4 className="text-xs sm:text-sm font-bold text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-                {renderDirectiveHeading(td(sc.title || ""))}
-              </h4>
-              <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed break-words [overflow-wrap:anywhere] m-0">
-                {renderCleanInlineText(td(sc.desc || ""))}
-              </p>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
-  const renderSpokeSectionCard = (card: DirectiveBuilderCard, cIdx: number) => {
-    const isHero = cIdx === 0;
-    const isCovenantsCard = card.id === "fork_spoke_covenants";
-    return (
-      <div
-        key={`fork-spoke-card-${card.id || cIdx}`}
-        className={
-          isHero
-            ? "glass-panel rounded-2xl p-5 flex flex-col gap-4 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--accent)_45%,transparent)]"
-            : "glass-surface rounded-2xl p-5 flex flex-col gap-3.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-        }
-      >
-        {renderCardHeader({
-          icon: card.icon,
-          fallbackIcon: isHero ? "hub" : "handshake",
+  const activeTabCards = useMemo<NormalizedForkCard[]>(() => {
+    let list: NormalizedForkCard[] = [];
+    if (forkTab === "spoke") {
+      list = spokeCards.map((card, idx) => ({
+        id: card.id || `spoke_${idx}`,
+        tab: "spoke",
+        icon: resolveIcon(card.icon, idx === 0 ? "hub" : "handshake"),
+        overline: td(card.overline || ""),
+        title: td(card.title || ""),
+        desc: td(card.desc || ""),
+        badge: td(card.badge || t("verified", "Verified")),
+        footerMeta: td(card.footerMeta || ""),
+        subCards: card.subCards || [],
+        hasMintSql: card.id === "fork_spoke_setup",
+        hasCovenants: card.id === "fork_spoke_covenants",
+      }));
+    } else if (forkTab === "standalone") {
+      list = modeCards.map((card, idx) => {
+        const isStandaloneMode =
+          card.id === "fork_mode_standalone" ||
+          (card.id !== "fork_mode_hub" && idx === 0);
+        const isHubMode =
+          card.id === "fork_mode_hub" ||
+          (card.id !== "fork_mode_standalone" && idx === 1);
+        return {
+          id: card.id || `mode_${idx}`,
+          tab: "standalone",
+          icon: resolveIcon(card.icon, "call_split"),
           overline: td(card.overline || ""),
-          title: renderDirectiveHeading(td(card.title || "")),
-          badgeLabel: card.badge ? td(card.badge) : undefined,
-          badgeIcon: t("icon_verified", "verified"),
-        })}
+          title: td(card.title || ""),
+          desc: td(card.desc || ""),
+          badge: td(card.badge || t("open", "Open")),
+          footerMeta: td(card.footerMeta || ""),
+          subCards: card.subCards || [],
+          snippetKind: isStandaloneMode ? "standalone" : isHubMode ? "hub" : undefined,
+        };
+      });
+    } else if (forkTab === "deploy") {
+      list = deployCards.map((card, idx) => ({
+        id: card.id || `deploy_${idx}`,
+        tab: "deploy",
+        icon: resolveIcon(card.icon, "language"),
+        overline: td(card.overline || ""),
+        title: td(card.title || ""),
+        desc: td(card.desc || ""),
+        badge: td(card.badge || t("deploy", "Deploy")),
+        footerMeta: td(card.footerMeta || ""),
+        subCards: card.subCards || [],
+      }));
+    } else {
+      list = [
+        {
+          id: "sql_spoke",
+          tab: "sql",
+          icon: resolveIcon(spokeSqlCard?.icon, "storage"),
+          overline: spokeSqlCard?.overline
+            ? td(spokeSqlCard.overline)
+            : t("dir_fork_sql_spoke_sub", "Spoke & Standalone DB • 61 Tables"),
+          title: spokeSqlCard?.title
+            ? td(spokeSqlCard.title)
+            : t("dir_fork_sql_spoke_val", "schema.sql (Spoke & Standalone)"),
+          desc: spokeSqlCard?.desc
+            ? td(spokeSqlCard.desc)
+            : t(
+                "dir_fork_sql_spoke_desc",
+                "Complete community registry schema (mods, blueprints, masons, conflicts, tickets, heuristics, RLS policies, and Founding Wayfinder trigger)."
+              ),
+          badge: `${spokeSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`,
+          footerMeta: "schema.sql",
+          subCards: [],
+          sqlKind: "spoke",
+        },
+        {
+          id: "sql_hub",
+          tab: "sql",
+          icon: resolveIcon(hubSqlCard?.icon, "dns"),
+          overline: hubSqlCard?.overline
+            ? td(hubSqlCard.overline)
+            : t("dir_fork_sql_hub_sub", "Core Hub Federation DB • 22 Tables"),
+          title: hubSqlCard?.title
+            ? td(hubSqlCard.title)
+            : t("dir_fork_sql_hub_val", "schema_os.sql (Core Hub)"),
+          desc: hubSqlCard?.desc
+            ? td(hubSqlCard.desc)
+            : t(
+                "dir_fork_sql_hub_desc",
+                "Central multi-game federation schema (global SSO profiles, FIDO2 passkeys, sanctuary_games directory, master schemas, global lexicons/themes, and core heuristics)."
+              ),
+          badge: `${hubSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`,
+          footerMeta: "schema_os.sql",
+          subCards: [],
+          sqlKind: "hub",
+        },
+        ...extraSqlCards.map((extra, eIdx) => ({
+          id: extra.id || `sql_extra_${eIdx}`,
+          tab: "sql" as const,
+          icon: resolveIcon(extra.icon, "database"),
+          overline: td(extra.overline || ""),
+          title: td(extra.title || ""),
+          desc: td(extra.desc || ""),
+          badge: td(extra.badge || "SQL"),
+          footerMeta: td(extra.footerMeta || ""),
+          subCards: extra.subCards || [],
+        })),
+      ];
+    }
 
-        <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-          {renderCleanInlineText(td(card.desc || ""))}
-        </p>
+    if (!normalizedSearch) return list;
+    return list.filter((item) => {
+      const hay = `${item.overline} ${item.title} ${item.desc} ${item.badge} ${item.subCards
+        .map((sc) => `${sc.title || ""} ${sc.desc || ""}`)
+        .join(" ")}`.toLowerCase();
+      return hay.includes(normalizedSearch);
+    });
+  }, [
+    forkTab,
+    spokeCards,
+    modeCards,
+    deployCards,
+    spokeSqlCard,
+    hubSqlCard,
+    extraSqlCards,
+    spokeSqlLineCount,
+    hubSqlLineCount,
+    normalizedSearch,
+    t,
+    td,
+  ]);
 
-        {card.id === "fork_spoke_setup" && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] px-3.5 py-2.5">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-                {t("icon_terminal", "terminal")}
-              </span>
-              <code className="text-xs font-mono font-bold text-[var(--accent)] break-all select-all">
-                {"SELECT public.mint_spoke_gateway_token();"}
-              </code>
-            </div>
-            <ActionButton
-              variant="glass"
-              icon={t("icon_content_copy", "content_copy")}
-              onClick={() =>
-                handleCopyCode(
-                  "mint-spoke-sql",
-                  "SELECT public.mint_spoke_gateway_token();"
-                )
-              }
-              className="!px-3 !py-1.5 shrink-0"
-            >
-              {copiedId === "mint-spoke-sql"
-                ? t("copied", "Copied")
-                : t("spoke_btn_copy_mint_sql", "Copy SQL")}
-            </ActionButton>
-          </div>
-        )}
-
-        {renderSubCardsList(card.subCards, `spoke-sc-${card.id || cIdx}`)}
-
-        {isCovenantsCard && onInspectCovenants && (
-          <div className="pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[11px] font-semibold text-[var(--subtext)] opacity-85 flex items-center gap-1.5 min-w-0 break-words">
-              <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
-                {t("icon_verified_user", "verified_user")}
-              </span>
-              <span>
-                {td(card.footerMeta || "") ||
-                  t("partner_covenants_title", "Sovereign Covenants")}
-              </span>
-            </span>
-            <ActionButton
-              variant="accent"
-              icon={t("icon_gavel", "gavel")}
-              onClick={onInspectCovenants}
-              className="shrink-0 ml-auto"
-            >
-              {t("partner_covenants_open_btn", "Inspect Covenants")}
-            </ActionButton>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const activeDetailCard = useMemo(() => {
+    if (!selectedDetail) return null;
+    return activeTabCards.find((c) => c.id === selectedDetail.id) || null;
+  }, [selectedDetail, activeTabCards]);
 
   return (
-    <div className="flex flex-col gap-6 w-full">
+    <div className="flex flex-col gap-5 w-full">
       <SidePanelFilterBar className={filterGridClassName}>
         {filterTiles.map((tile) => (
           <DashboardStatTile
@@ -448,340 +418,255 @@ export function InteractiveForkingGuideView({
             number={tile.value}
             colorClass="text-[var(--accent)]"
             isActive={forkTab === tile.id}
-            onClick={() => setForkTab(tile.id)}
+            onClick={() => {
+              setForkTab(tile.id);
+              setSelectedDetail(null);
+            }}
           />
         ))}
       </SidePanelFilterBar>
 
-      {forkTab === "spoke" && (
-        <div className="flex flex-col gap-4 w-full">
-          {spokeCards.map((card, cIdx) => renderSpokeSectionCard(card, cIdx))}
+      <ActionPill
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        searchPlaceholder={t("sd_fork_search_placeholder", "Search forking, spoke setup, or SQL...") as string}
+        className="w-full"
+      />
+
+      {/* Layer 1: At-a-Glance 2-Column Cards */}
+      {activeTabCards.length === 0 ? (
+        <EmptyState
+          icon={t("icon_call_split", "call_split")}
+          title={t("no_results", "No matching items found.")}
+        />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+          {activeTabCards.map((card) => (
+            <UniversalCard
+              key={card.id}
+              layout="vertical-compact"
+              icon={card.icon}
+              title={card.title}
+              subtitle={card.overline || card.footerMeta}
+              onClick={() => setSelectedDetail({ tab: card.tab, id: card.id })}
+              className="w-full h-full"
+              imageOverlay={
+                <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span
+                      className={`material-symbols-outlined !text-[12px] ${
+                        card.sqlKind === "spoke" ? "text-[var(--success)]" : "text-[var(--accent)]"
+                      }`}
+                    >
+                      {card.icon}
+                    </span>
+                    <span>{card.badge}</span>
+                  </span>
+                </div>
+              }
+              footer={
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80">
+                    {card.sqlKind
+                      ? card.footerMeta
+                      : card.subCards.length > 0
+                        ? `${card.subCards.length} ${t("steps", "Steps")}`
+                        : card.footerMeta || card.badge}
+                  </span>
+                  <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                    <span>{t("inspect", "Inspect")}</span>
+                    <span className="material-symbols-outlined !text-[13px] leading-none">
+                      {t("icon_arrow_forward", "arrow_forward")}
+                    </span>
+                  </span>
+                </div>
+              }
+            >
+              <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
+                {renderCleanInlineText(card.desc)}
+              </p>
+            </UniversalCard>
+          ))}
         </div>
       )}
 
-      {forkTab === "standalone" && (
-        <div className="flex flex-col gap-3.5 w-full">
-          {modeCards.map((card, modeIndex) => {
-            const isSelectedMode = forkModeIdx === modeIndex;
-            const isStandaloneMode =
-              card.id === "fork_mode_standalone" ||
-              (card.id !== "fork_mode_hub" && modeIndex === 0);
-            const isHubMode =
-              card.id === "fork_mode_hub" ||
-              (card.id !== "fork_mode_standalone" && modeIndex === 1);
+      {/* Layer 2: Under-the-Hood Forking / SQL Detail Drawer */}
+      {activeDetailCard && (
+        <SidePanel
+          isOpen={true}
+          onClose={() => setSelectedDetail(null)}
+          title={activeDetailCard.title}
+          subtitle={activeDetailCard.overline || activeDetailCard.badge}
+          icon={activeDetailCard.icon}
+          widthClass="w-[94vw] sm:w-[86vw] lg:w-[68vw] max-w-4xl"
+          panelZ="z-[50021]"
+          backdropZ="z-[50020]"
+        >
+          <div className="flex flex-col gap-5 pb-16 w-full">
+            <SidePanelHeroCard
+              icon={activeDetailCard.icon}
+              overline={activeDetailCard.overline || activeDetailCard.badge}
+              title={activeDetailCard.title}
+              description={renderCleanInlineText(activeDetailCard.desc)}
+              badge={activeDetailCard.badge}
+              badgeIcon={activeDetailCard.icon}
+              variant={activeDetailCard.sqlKind === "spoke" ? "success" : "accent"}
+            >
+              {activeDetailCard.hasCovenants && onInspectCovenants && (
+                <div className="flex justify-end">
+                  <ActionButton
+                    variant="accent"
+                    icon={t("icon_gavel", "gavel")}
+                    onClick={onInspectCovenants}
+                  >
+                    {t("partner_covenants_open_btn", "Inspect Covenants")}
+                  </ActionButton>
+                </div>
+              )}
+              {activeDetailCard.sqlKind && (
+                <div className="flex justify-end">
+                  <ActionButton
+                    variant="accent"
+                    icon={
+                      copiedId === activeDetailCard.id
+                        ? t("icon_check_circle", "check_circle")
+                        : t("icon_content_copy", "content_copy")
+                    }
+                    onClick={() =>
+                      handleCopyCode(
+                        activeDetailCard.id,
+                        activeDetailCard.sqlKind === "spoke"
+                          ? SPOKE_SCHEMA_SQL
+                          : HUB_SCHEMA_SQL
+                      )
+                    }
+                  >
+                    {copiedId === activeDetailCard.id
+                      ? t("dir_fork_sql_copied", "SQL Copied")
+                      : t("dir_fork_sql_copy_btn", "Copy Full SQL")}
+                  </ActionButton>
+                </div>
+              )}
+            </SidePanelHeroCard>
 
-            return (
-              <div
-                key={`fork-mode-${card.id || modeIndex}`}
-                role={!isSelectedMode ? "button" : undefined}
-                tabIndex={!isSelectedMode ? 0 : undefined}
-                onClick={
-                  !isSelectedMode ? () => setForkModeIdx(modeIndex) : undefined
-                }
-                onKeyDown={
-                  !isSelectedMode
-                    ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setForkModeIdx(modeIndex);
-                        }
-                      }
-                    : undefined
-                }
-                className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                  isSelectedMode
-                    ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                    : "px-4 py-3.5 gap-2 opacity-55 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                }`}
+            {activeDetailCard.hasMintSql && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] px-3.5 py-2.5">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="material-symbols-outlined !text-[15px] text-[var(--accent)] shrink-0">
+                    {t("icon_terminal", "terminal")}
+                  </span>
+                  <code className="text-xs font-mono font-bold text-[var(--accent)] break-all select-all">
+                    {"SELECT public.mint_spoke_gateway_token();"}
+                  </code>
+                </div>
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_content_copy", "content_copy")}
+                  onClick={() =>
+                    handleCopyCode(
+                      "mint-spoke-sql",
+                      "SELECT public.mint_spoke_gateway_token();"
+                    )
+                  }
+                  className="!px-3 !py-1.5 shrink-0"
+                >
+                  {copiedId === "mint-spoke-sql"
+                    ? t("copied", "Copied")
+                    : t("spoke_btn_copy_mint_sql", "Copy SQL")}
+                </ActionButton>
+              </div>
+            )}
+
+            {activeDetailCard.subCards.length > 0 && (
+              <UniversalGroup
+                title={t("sd_guide_under_the_hood", "Under The Hood")}
+                subtitle={activeDetailCard.overline || activeDetailCard.title}
+                icon={t("icon_checklist", "checklist")}
               >
-                {renderCardHeader({
-                  icon: card.icon,
-                  fallbackIcon: "call_split",
-                  overline: td(card.overline || ""),
-                  title: renderDirectiveHeading(td(card.title || "")),
-                  badgeLabel: isSelectedMode
-                    ? t("active", "Active")
-                    : td(card.badge || t("open", "Open")),
-                  badgeIcon: isSelectedMode
-                    ? t("icon_check_circle", "check_circle")
-                    : resolveIcon(card.icon, "call_split"),
-                  isMuted: !isSelectedMode,
-                })}
-
-                {isSelectedMode && (
-                  <div className="flex flex-col gap-4 pt-3.5 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                    <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                      {renderCleanInlineText(td(card.desc || ""))}
-                    </p>
-
-                    {renderSubCardsList(
-                      card.subCards,
-                      `mode-sc-${card.id || modeIndex}`
-                    )}
-
-                    {(isStandaloneMode || isHubMode) && (
-                      <div className="glass-surface rounded-2xl p-4 flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                          <span className="text-xs font-bold text-[var(--accent)] font-mono min-w-0 flex-1 break-words">
-                            {isStandaloneMode
-                              ? `${t("sd_fork_standalone_opt_b", "Option B: Manual Standalone Config")} • sanctuary-os/src/supabase.ts`
-                              : t(
-                                  "sd_fork_hub_snippet_label",
-                                  "Hub & Spoke Federation Config • sanctuary-os/src/supabase.ts"
-                                )}
-                          </span>
-                          <ActionButton
-                            variant="accent"
-                            className="shrink-0"
-                            icon={
-                              copiedId ===
-                              (isStandaloneMode
-                                ? "supabase_cfg_manual"
-                                : "supabase_cfg_hub")
-                                ? t("icon_check_circle", "check_circle")
-                                : t("icon_content_copy", "content_copy")
-                            }
-                            onClick={() =>
-                              handleCopyCode(
-                                isStandaloneMode
-                                  ? "supabase_cfg_manual"
-                                  : "supabase_cfg_hub",
-                                isStandaloneMode
-                                  ? STANDALONE_MANUAL_SNIPPET
-                                  : HUB_AND_SPOKE_FORK_SNIPPET
-                              )
-                            }
-                          >
-                            {copiedId ===
-                            (isStandaloneMode
-                              ? "supabase_cfg_manual"
-                              : "supabase_cfg_hub")
-                              ? t("alert_copied", "Copied to Clipboard!")
-                              : t("sd_btn_copy_snippet", "Copy Code Snippet")}
-                          </ActionButton>
-                        </div>
-                        <pre className="text-xs font-mono text-[var(--text)] opacity-90 overflow-x-auto custom-scrollbar leading-relaxed p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] m-0">
-                          <code>
-                            {isStandaloneMode
-                              ? STANDALONE_MANUAL_SNIPPET
-                              : HUB_AND_SPOKE_FORK_SNIPPET}
-                          </code>
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {forkTab === "deploy" && (
-        <div className="flex flex-col gap-4 w-full">
-          {deployCards.map((dc, dIdx) => (
-            <div
-              key={`fork-deploy-${dc.id || dIdx}`}
-              className="glass-panel rounded-2xl p-5 flex flex-col gap-3.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-            >
-              {renderCardHeader({
-                icon: dc.icon,
-                fallbackIcon: "language",
-                overline: td(dc.overline || ""),
-                title: renderDirectiveHeading(td(dc.title || "")),
-                badgeLabel: dc.badge ? td(dc.badge) : undefined,
-                badgeIcon: resolveIcon(dc.icon, "language"),
-              })}
-              <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                {renderCleanInlineText(td(dc.desc || ""))}
-              </p>
-              {renderSubCardsList(dc.subCards, `deploy-sc-${dc.id || dIdx}`)}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {forkTab === "sql" && (
-        <div className="flex flex-col gap-3.5 w-full">
-          {/* SQL Card 1: schema.sql (Spoke & Standalone DB) */}
-          <div
-            role={!isSpokeSqlActive ? "button" : undefined}
-            tabIndex={!isSpokeSqlActive ? 0 : undefined}
-            onClick={
-              !isSpokeSqlActive ? () => setSqlSchemaTab("spoke") : undefined
-            }
-            onKeyDown={
-              !isSpokeSqlActive
-                ? (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSqlSchemaTab("spoke");
-                    }
-                  }
-                : undefined
-            }
-            className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-              isSpokeSqlActive
-                ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                : "px-4 py-3.5 gap-2 opacity-55 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-            }`}
-          >
-            {renderCardHeader({
-              icon: spokeSqlCard?.icon,
-              fallbackIcon: "storage",
-              overline: spokeSqlCard?.overline
-                ? td(spokeSqlCard.overline)
-                : t(
-                    "dir_fork_sql_spoke_sub",
-                    "Spoke & Standalone DB • 52 Tables"
-                  ),
-              title: spokeSqlCard?.title
-                ? td(spokeSqlCard.title)
-                : t("dir_fork_sql_spoke_val", "schema.sql (52 Tables)"),
-              badgeLabel: `${spokeSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`,
-              badgeIcon: isSpokeSqlActive
-                ? t("icon_check_circle", "check_circle")
-                : t("icon_database", "database"),
-              accentColorClass: "text-[var(--success)]",
-              isMuted: !isSpokeSqlActive,
-            })}
-
-            {isSpokeSqlActive && (
-              <div className="flex flex-col gap-3.5 pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                  {spokeSqlCard?.desc
-                    ? renderCleanInlineText(td(spokeSqlCard.desc))
-                    : t(
-                        "dir_fork_sql_spoke_desc",
-                        "Complete community registry schema (mods, blueprints, masons, conflicts, tickets, heuristics, RLS policies, and Founding Wayfinder trigger)."
-                      )}
-                </p>
-                <div className="glass-surface rounded-2xl p-4 flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                    <span className="text-xs font-bold text-[var(--success)] font-mono min-w-0 flex-1 break-words">
-                      {`schema.sql • ${spokeSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`}
-                    </span>
-                    <ActionButton
-                      variant="accent"
-                      className="shrink-0"
-                      icon={
-                        copiedId === "sql_spoke"
-                          ? t("icon_check_circle", "check_circle")
-                          : t("icon_content_copy", "content_copy")
-                      }
-                      onClick={() => handleCopyCode("sql_spoke", SPOKE_SCHEMA_SQL)}
-                    >
-                      {copiedId === "sql_spoke"
-                        ? t("dir_fork_sql_copied", "SQL Copied")
-                        : t("dir_fork_sql_copy_btn", "Copy Full SQL")}
-                    </ActionButton>
-                  </div>
-                  <pre className="text-[11px] font-mono text-[var(--text)] opacity-90 overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar leading-relaxed p-3 rounded-xl bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] m-0">
-                    <code>{SPOKE_SCHEMA_SQL}</code>
-                  </pre>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                  {activeDetailCard.subCards.map((sc, sIdx) => (
+                    <PillarInfoCard
+                      key={`${activeDetailCard.id}-sc-${sc.id || sIdx}`}
+                      icon={resolveIcon(sc.icon, "check_circle")}
+                      iconColorClass="text-[var(--accent)]"
+                      title={renderDirectiveHeading(td(sc.title || ""))}
+                      description={renderCleanInlineText(td(sc.desc || ""))}
+                      footerLeft={`${t("step", "Step")} ${String(sIdx + 1).padStart(2, "0")}`}
+                    />
+                  ))}
                 </div>
+              </UniversalGroup>
+            )}
+
+            {activeDetailCard.snippetKind && (
+              <div className="glass-surface rounded-2xl p-4 flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                  <span className="text-xs font-bold text-[var(--accent)] font-mono min-w-0 flex-1 break-words">
+                    {activeDetailCard.snippetKind === "standalone"
+                      ? `${t("sd_fork_standalone_opt_b", "Option B: Manual Standalone Config")} • sanctuary-os/src/supabase.ts`
+                      : t(
+                          "sd_fork_hub_snippet_label",
+                          "Hub & Spoke Federation Config • sanctuary-os/src/supabase.ts"
+                        )}
+                  </span>
+                  <ActionButton
+                    variant="accent"
+                    className="shrink-0"
+                    icon={
+                      copiedId === `snippet_${activeDetailCard.snippetKind}`
+                        ? t("icon_check_circle", "check_circle")
+                        : t("icon_content_copy", "content_copy")
+                    }
+                    onClick={() =>
+                      handleCopyCode(
+                        `snippet_${activeDetailCard.snippetKind}`,
+                        activeDetailCard.snippetKind === "standalone"
+                          ? STANDALONE_MANUAL_SNIPPET
+                          : HUB_AND_SPOKE_FORK_SNIPPET
+                      )
+                    }
+                  >
+                    {copiedId === `snippet_${activeDetailCard.snippetKind}`
+                      ? t("alert_copied", "Copied to Clipboard!")
+                      : t("sd_btn_copy_snippet", "Copy Code Snippet")}
+                  </ActionButton>
+                </div>
+                <pre className="text-xs font-mono text-[var(--text)] opacity-90 overflow-x-auto custom-scrollbar leading-relaxed p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] m-0">
+                  <code>
+                    {activeDetailCard.snippetKind === "standalone"
+                      ? STANDALONE_MANUAL_SNIPPET
+                      : HUB_AND_SPOKE_FORK_SNIPPET}
+                  </code>
+                </pre>
+              </div>
+            )}
+
+            {activeDetailCard.sqlKind && (
+              <div className="glass-surface rounded-2xl p-4 flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                  <span
+                    className={`text-xs font-bold font-mono min-w-0 flex-1 break-words ${
+                      activeDetailCard.sqlKind === "spoke"
+                        ? "text-[var(--success)]"
+                        : "text-[var(--accent)]"
+                    }`}
+                  >
+                    {activeDetailCard.sqlKind === "spoke"
+                      ? `schema.sql • ${spokeSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`
+                      : `schema_os.sql • ${hubSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`}
+                  </span>
+                </div>
+                <pre className="text-[11px] font-mono text-[var(--text)] opacity-90 overflow-x-auto max-h-[460px] overflow-y-auto custom-scrollbar leading-relaxed p-3 rounded-xl bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] m-0">
+                  <code>
+                    {activeDetailCard.sqlKind === "spoke"
+                      ? SPOKE_SCHEMA_SQL
+                      : HUB_SCHEMA_SQL}
+                  </code>
+                </pre>
               </div>
             )}
           </div>
-
-          {/* SQL Card 2: schema_os.sql (Core Hub DB) */}
-          <div
-            role={isSpokeSqlActive ? "button" : undefined}
-            tabIndex={isSpokeSqlActive ? 0 : undefined}
-            onClick={
-              isSpokeSqlActive ? () => setSqlSchemaTab("hub") : undefined
-            }
-            onKeyDown={
-              isSpokeSqlActive
-                ? (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSqlSchemaTab("hub");
-                    }
-                  }
-                : undefined
-            }
-            className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-              !isSpokeSqlActive
-                ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                : "px-4 py-3.5 gap-2 opacity-55 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-            }`}
-          >
-            {renderCardHeader({
-              icon: hubSqlCard?.icon,
-              fallbackIcon: "dns",
-              overline: hubSqlCard?.overline
-                ? td(hubSqlCard.overline)
-                : t(
-                    "dir_fork_sql_hub_sub",
-                    "Core Hub Federation DB • 22 Tables"
-                  ),
-              title: hubSqlCard?.title
-                ? td(hubSqlCard.title)
-                : t("dir_fork_sql_hub_val", "schema_os.sql (22 Tables)"),
-              badgeLabel: `${hubSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`,
-              badgeIcon: !isSpokeSqlActive
-                ? t("icon_check_circle", "check_circle")
-                : t("icon_database", "database"),
-              accentColorClass: "text-[var(--accent)]",
-              isMuted: isSpokeSqlActive,
-            })}
-
-            {!isSpokeSqlActive && (
-              <div className="flex flex-col gap-3.5 pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                  {hubSqlCard?.desc
-                    ? renderCleanInlineText(td(hubSqlCard.desc))
-                    : t(
-                        "dir_fork_sql_hub_desc",
-                        "Central multi-game federation schema (global SSO profiles, FIDO2 passkeys, sanctuary_games directory, master schemas, global lexicons/themes, and core heuristics)."
-                      )}
-                </p>
-                <div className="glass-surface rounded-2xl p-4 flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                    <span className="text-xs font-bold text-[var(--accent)] font-mono min-w-0 flex-1 break-words">
-                      {`schema_os.sql • ${hubSqlLineCount} ${t("dir_fork_sql_lines", "Lines")}`}
-                    </span>
-                    <ActionButton
-                      variant="accent"
-                      className="shrink-0"
-                      icon={
-                        copiedId === "sql_hub"
-                          ? t("icon_check_circle", "check_circle")
-                          : t("icon_content_copy", "content_copy")
-                      }
-                      onClick={() => handleCopyCode("sql_hub", HUB_SCHEMA_SQL)}
-                    >
-                      {copiedId === "sql_hub"
-                        ? t("dir_fork_sql_copied", "SQL Copied")
-                        : t("dir_fork_sql_copy_btn", "Copy Full SQL")}
-                    </ActionButton>
-                  </div>
-                  <pre className="text-[11px] font-mono text-[var(--text)] opacity-90 overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar leading-relaxed p-3 rounded-xl bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] m-0">
-                    <code>{HUB_SCHEMA_SQL}</code>
-                  </pre>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {extraSqlCards.map((extra, eIdx) => (
-            <div
-              key={`sql-extra-${extra.id || eIdx}`}
-              className="glass-surface rounded-2xl p-4 flex flex-col gap-2 border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
-            >
-              <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--accent)]">
-                {td(extra.overline || "")}
-              </span>
-              <h4 className="text-sm font-black text-[var(--text)] m-0">
-                {renderDirectiveHeading(td(extra.title || ""))}
-              </h4>
-              <p className="text-xs text-[var(--subtext)] opacity-90 leading-relaxed m-0">
-                {renderCleanInlineText(td(extra.desc || ""))}
-              </p>
-            </div>
-          ))}
-        </div>
+        </SidePanel>
       )}
     </div>
   );

@@ -195,3 +195,35 @@ export function redactRestrictedEmbeddedRelations(data: any): any {
   return data
 }
 
+const INVISIBLE_OR_BIDI_HANDLE_REGEX =
+  /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/
+const LATIN_HANDLE_LETTER_REGEX = /[A-Za-z\u00C0-\u024F]/
+const CYRILLIC_HANDLE_LETTER_REGEX = /[\u0400-\u052F\u2DE0-\u2DFF\uA640-\uA69F]/
+const GREEK_HANDLE_LETTER_REGEX = /[\u0370-\u03FF\u1F00-\u1FFF]/
+
+export function sanitizeAndValidateGatewayHandle(
+  rawHandle: unknown,
+  fieldLabel = 'Username',
+  minLength = 2,
+  maxLength = 32,
+): string {
+  const raw = String(rawHandle ?? '')
+  if (INVISIBLE_OR_BIDI_HANDLE_REGEX.test(raw)) {
+    throw new Error(`Invalid ${fieldLabel}: invisible or bidirectional control characters are not permitted`)
+  }
+  const normalized = raw.normalize('NFKC').trim()
+  if (INVISIBLE_OR_BIDI_HANDLE_REGEX.test(normalized)) {
+    throw new Error(`Invalid ${fieldLabel}: invisible or bidirectional control characters are not permitted`)
+  }
+  if (normalized.length < minLength || normalized.length > maxLength) {
+    throw new Error(`Invalid ${fieldLabel}: must be between ${minLength} and ${maxLength} characters`)
+  }
+  const hasLatin = LATIN_HANDLE_LETTER_REGEX.test(normalized)
+  const hasCyrillic = CYRILLIC_HANDLE_LETTER_REGEX.test(normalized)
+  const hasGreek = GREEK_HANDLE_LETTER_REGEX.test(normalized)
+  if ((hasLatin && hasCyrillic) || (hasLatin && hasGreek) || (hasCyrillic && hasGreek)) {
+    throw new Error(`Invalid ${fieldLabel}: mixed-script lookalike characters (Latin/Cyrillic/Greek) are not permitted`)
+  }
+  return normalized
+}
+

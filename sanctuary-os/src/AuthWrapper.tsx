@@ -5,9 +5,15 @@ import {
   getActiveExternalWorkspace,
   getCompiledForkOverlay,
   getRuntimeUplinkBundle,
+  isHubAuthDegraded,
+  isHubNetworkOrGatewayOutageError,
   parseUplinkBundle,
+  readCachedHubSessionForDegradedContinuity,
+  setHubAuthDegraded,
   setRuntimeUplinkBundle,
 } from "./supabase";
+import { validateAndNormalizeSanctuaryHandle } from "./utils/handleSecurity";
+import { copySensitiveSecretWithAutoScrub } from "./utils/offlineRecoveryVault";
 import {
   removeExternalWorkspace,
   upsertExternalWorkspaceFromBundle,
@@ -347,12 +353,12 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
       setRecoveryConfirmPassword(generated);
     }
     try {
-      navigator.clipboard.writeText(generated);
+      void copySensitiveSecretWithAutoScrub(generated, 45_000);
     } catch { }
     useStore.getState().pushStatus(
       t(
-        "auth_sovereign_key_generated_toast",
-        "256-bit Sovereign Key generated and copied to clipboard! Click Update to save."
+        "auth_sovereign_key_generated_autoscrub_toast",
+        "256-bit Sovereign Key generated and copied (clipboard auto-clears in 45s)! Click Update to save."
       ),
       "success"
     );
@@ -457,7 +463,9 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
         setShowLoginUI(false);
       } else if (isInitialBoot) {
         const isOffline =
-          !navigator.onLine || localStorage.getItem("sanctuary_local_only") === "true";
+          !navigator.onLine ||
+          localStorage.getItem("sanctuary_local_only") === "true" ||
+          isHubAuthDegraded();
         const forceLogin =
           localStorage.getItem("sanctuary_show_login") === "true" ||
           Boolean(peekPendingPairCode());
@@ -514,11 +522,14 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           }
           const sessionPromise = supabase.auth.getSession();
           const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("Timeout")), 5000)
+            setTimeout(() => reject(new Error("Timeout")), 3500)
           );
-          let {
-            data: { session: fetchedSession },
-          } = (await Promise.race([sessionPromise, timeoutPromise])) as any;
+          const sessionRes = (await Promise.race([sessionPromise, timeoutPromise])) as any;
+          if (sessionRes?.error && isHubNetworkOrGatewayOutageError(sessionRes.error)) {
+            throw sessionRes.error;
+          }
+          let fetchedSession = sessionRes?.data?.session ?? null;
+          setHubAuthDegraded(false);
           if (
             !fetchedSession &&
             isLocalhostBrowser() &&
@@ -531,6 +542,16 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
         }
       } catch (e) {
         console.error("Session fetch failed", e);
+        if (!isStandaloneFork && !getActiveExternalWorkspace()) {
+          setHubAuthDegraded(true);
+          const degradedCachedSession = readCachedHubSessionForDegradedContinuity();
+          if (degradedCachedSession) {
+            setSession(degradedCachedSession);
+            setShowLoginUI(false);
+          } else {
+            await handleSessionUpdate(null, true);
+          }
+        }
       } finally {
         setLoadingSession(false);
       }
@@ -543,6 +564,9 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (newSession && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) {
+        setHubAuthDegraded(false);
+      }
       if (event === "SIGNED_OUT") {
         isAwaitingMfaRef.current = false;
         clearPasskeySessionVerified();
@@ -700,12 +724,15 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
       `${t("auth_login_password_or_key_label", "Passcode or 256-Bit Sovereign Key")}: ${generatedKeyPreview || password}`,
     ];
     try {
-      navigator.clipboard.writeText(kitLines.join("\n"));
+      void copySensitiveSecretWithAutoScrub(kitLines.join("\n"), 45_000);
       setSignupCopiedKit(true);
       useStore
         .getState()
         .pushStatus(
-          t("auto_copied_to_clipboard_45", "Copied to clipboard!"),
+          t(
+            "sensitive_copied_autoscrub_45",
+            "Copied to clipboard (auto-clears in 45s)!"
+          ),
           "success"
         );
     } catch { }
@@ -898,6 +925,35 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
     }
 
     if (!isLogin) {
+      const handleValidation = validateAndNormalizeSanctuaryHandle(username, 2, 32);
+      if (!handleValidation.valid) {
+        if (handleValidation.reason === "invisible_or_bidi") {
+          setStatus(
+            t(
+              "auth_username_invisible_chars_err",
+              "Username cannot contain invisible or directional override characters."
+            )
+          );
+        } else if (handleValidation.reason === "mixed_script_homograph") {
+          setStatus(
+            t(
+              "auth_username_homograph_err",
+              "Username cannot mix Latin, Cyrillic, and Greek lookalike scripts in the same handle."
+            )
+          );
+        } else {
+          setStatus(
+            t(
+              "auth_username_length_err",
+              "Username must be between 2 and 32 characters."
+            )
+          );
+        }
+        return;
+      }
+      if (handleValidation.normalized !== username) {
+        setUsername(handleValidation.normalized);
+      }
       if (password.length < 8) {
         setStatus(
           t("auth_recovery_min_length_err", "Password must be at least 8 characters long.")
@@ -970,7 +1026,12 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
         }
       } else {
         isAwaitingMfaRef.current = true;
-        const blindSeed = email.trim() || username.trim();
+        const normalizedSignupUsername = validateAndNormalizeSanctuaryHandle(
+          username,
+          2,
+          32
+        ).normalized;
+        const blindSeed = (email.trim() || normalizedSignupUsername).normalize("NFKC");
         const signupEmail = await deriveBlindedEmailAlias(blindSeed);
         const zkSignupPassword = await deriveZeroKnowledgePassword(password);
         const parsedRelink =
@@ -982,7 +1043,7 @@ export default function AuthWrapper({ children }: { children: React.ReactNode })
           password: zkSignupPassword,
           options: {
             data: {
-              username: username.trim(),
+              username: normalizedSignupUsername,
               zk_password_v2: true,
               zk_password_v1: true,
               email_blinded_v2: true,

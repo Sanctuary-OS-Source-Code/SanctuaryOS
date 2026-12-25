@@ -20,6 +20,8 @@ import {
   StructuredReleaseNotesView,
 } from "../components/release-notes/ReleaseMarkdownViewer";
 import { type ForkTabId } from "../components/InteractiveForkingGuideView";
+import { WebOpenWebPreservationView } from "../components/web-docs/WebOpenWebPreservationView";
+import docOpenWebPreservation from "../../../Docs/open_web_and_preservation_stance.md?raw";
 import bundledCitizenGuide from "../../../Citizen Guide.md?raw";
 import bundledRoadmapDoc from "../../../Phase Roadmap.md?raw";
 import bundledForkingGuide from "../../../Sanctuary OS Forking & Architecture Guide.md?raw";
@@ -576,124 +578,250 @@ export default function WebDocumentFeed({
   const ecosystemWhitepapers = useMemo(
     () => [
       {
+        id: "open_web_preservation",
+        sectionGroup: "getting_started" as const,
+        title: td(
+          directivesMap.open_web_preservation?.published_title ||
+            directivesMap.open_web_preservation?.title ||
+            t("sd_wp_openweb_title", "Open-Web, Zero-ID & Preservation Stance")
+        ),
+        badge: t("sd_wp_badge_openweb", "OPEN WEB"),
+        subtitle: t(
+          "sd_wp_openweb_sub",
+          "Stop Killing the Internet & Stop Killing Games"
+        ),
+        summary: td(
+          directivesMap.open_web_preservation?.published_summary ||
+            directivesMap.open_web_preservation?.summary ||
+            t(
+              "sd_wp_openweb_desc",
+              "Where Sanctuary OS aligns with Stop Killing the Internet and Stop Killing Games — what our offline, zero-ID, gatekeeper-free architecture solves, and where we draw honest boundaries."
+            )
+        ),
+        icon: t("icon_public", "public"),
+        content:
+          directivesMap.open_web_preservation?.published_content ||
+          directivesMap.open_web_preservation?.content ||
+          docOpenWebPreservation,
+      },
+      {
         id: "why_switch",
         sectionGroup: "getting_started" as const,
-        title: t("sd_wp_why_switch_title", "Why Switch to Sanctuary OS"),
+        title: td(
+          directivesMap.why_switch?.published_title ||
+            directivesMap.why_switch?.title ||
+            t("sd_wp_why_switch_title", "Why Switch to Sanctuary OS")
+        ),
         badge: t("sd_wp_badge_comparison", "COMPARISON"),
         subtitle: t("sd_wp_why_switch_sub", "Overview & Ecosystem Fit"),
-        summary: t(
-          "sd_wp_why_switch_desc",
-          "Plain-language comparison covering non-destructive VFS links, universal engine schemas, ByteHound security, and community sovereignty."
+        summary: td(
+          directivesMap.why_switch?.published_summary ||
+            directivesMap.why_switch?.summary ||
+            t(
+              "sd_wp_why_switch_desc",
+              "Plain-language comparison covering non-destructive VFS links, universal engine schemas, ByteHound security, and community sovereignty."
+            )
         ),
         icon: t("icon_compare_arrows", "compare_arrows"),
-        content: docWhySwitch,
+        content:
+          directivesMap.why_switch?.published_content ||
+          directivesMap.why_switch?.content ||
+          docWhySwitch,
       },
       {
         id: "zero_reinstall_migration",
         sectionGroup: "getting_started" as const,
-        title: t("sd_wp_migration_title", "Zero-Reinstall {Citizen} & {Mason} Migration Guide"),
+        title: td(
+          directivesMap.zero_reinstall_migration?.published_title ||
+            directivesMap.zero_reinstall_migration?.title ||
+            t("sd_wp_migration_title", "Zero-Reinstall {Citizen} & {Mason} Migration Guide")
+        ),
         badge: t("sd_wp_badge_migration", "MIGRATION"),
         subtitle: t("sd_wp_migration_sub", "MO2, Vortex, BG3MM & r2modman"),
-        summary: t(
-          "sd_wp_migration_desc",
-          "Step-by-step zero-copy hardlink Exodus migration guide and static edge catalog publishing for creators leaving legacy platforms."
+        summary: td(
+          directivesMap.zero_reinstall_migration?.published_summary ||
+            directivesMap.zero_reinstall_migration?.summary ||
+            t(
+              "sd_wp_migration_desc",
+              "Step-by-step zero-copy hardlink Exodus migration guide and static edge catalog publishing for creators leaving legacy platforms."
+            )
         ),
         icon: t("icon_move_to_inbox", "move_to_inbox"),
-        content: docMigrationGuide,
+        content:
+          directivesMap.zero_reinstall_migration?.published_content ||
+          directivesMap.zero_reinstall_migration?.content ||
+          docMigrationGuide,
       },
       {
         id: "competitor_comparison",
         sectionGroup: "getting_started" as const,
-        title: t("sd_wp_competitor_title", "Modding Ecosystem Competitor Matrix"),
+        title: td(
+          directivesMap.competitor_comparison?.published_title ||
+            directivesMap.competitor_comparison?.title ||
+            t("sd_wp_competitor_title", "Modding Ecosystem Competitor Matrix")
+        ),
         badge: t("sd_wp_badge_matrix", "MATRIX"),
         subtitle: t("sd_wp_competitor_sub", "Feature & Protocol Parity"),
-        summary: t(
-          "sd_wp_competitor_desc",
-          "Side-by-side breakdown comparing Sanctuary OS against Vortex, MO2, r2modman, BG3MM, and centralized mod networks."
+        summary: td(
+          directivesMap.competitor_comparison?.published_summary ||
+            directivesMap.competitor_comparison?.summary ||
+            t(
+              "sd_wp_competitor_desc",
+              "Side-by-side breakdown comparing Sanctuary OS against Vortex, MO2, r2modman, BG3MM, and centralized mod networks."
+            )
         ),
         icon: t("icon_table_chart", "table_chart"),
-        content: docCompetitorComparison,
+        content:
+          directivesMap.competitor_comparison?.published_content ||
+          directivesMap.competitor_comparison?.content ||
+          docCompetitorComparison,
       },
       {
         id: "technical_deep_dive",
         sectionGroup: "architecture" as const,
-        title: t("sd_wp_tech_deep_title", "Technical Deep Dive: Formats, Malware & Cloud Traps"),
+        title: td(
+          directivesMap.technical_deep_dive?.published_title ||
+            directivesMap.technical_deep_dive?.title ||
+            t("sd_wp_tech_deep_title", "Technical Deep Dive: Formats, Malware & Cloud Traps")
+        ),
         badge: t("sd_wp_badge_engineering", "ENGINEERING"),
         subtitle: t("sd_wp_tech_deep_sub", "Binary TOCs & Zero-PII"),
-        summary: t(
-          "sd_wp_tech_deep_desc",
-          "Architectural deep dive into binary container TOCs, ByteHound malware heuristics, symlink atomicity, and local-first privacy."
+        summary: td(
+          directivesMap.technical_deep_dive?.published_summary ||
+            directivesMap.technical_deep_dive?.summary ||
+            t(
+              "sd_wp_tech_deep_desc",
+              "Architectural deep dive into binary container TOCs, ByteHound malware heuristics, symlink atomicity, and local-first privacy."
+            )
         ),
         icon: t("icon_memory", "memory"),
-        content: docTechnicalDeepDive,
+        content:
+          directivesMap.technical_deep_dive?.published_content ||
+          directivesMap.technical_deep_dive?.content ||
+          docTechnicalDeepDive,
       },
       {
         id: "partner_spoke_pitch",
         sectionGroup: "spokes" as const,
-        title: t("sd_wp_partner_pitch_title", "Executive Partner Spoke Pitch Matrix"),
+        title: td(
+          directivesMap.partner_spoke_pitch?.published_title ||
+            directivesMap.partner_spoke_pitch?.title ||
+            t("sd_wp_partner_pitch_title", "Executive Partner Spoke Pitch Matrix")
+        ),
         badge: t("sd_wp_badge_partners", "PARTNERS"),
         subtitle: t("sd_wp_partner_pitch_sub", "Sovereign Hub Federation"),
-        summary: t(
-          "sd_wp_partner_pitch_desc",
-          "Executive brief for game studios, community leaders, and Spoke hosts adopting sovereign federation with SANCTUARY-UPLINK://."
+        summary: td(
+          directivesMap.partner_spoke_pitch?.published_summary ||
+            directivesMap.partner_spoke_pitch?.summary ||
+            t(
+              "sd_wp_partner_pitch_desc",
+              "Executive brief for game studios, community leaders, and Spoke hosts adopting sovereign federation with SANCTUARY-UPLINK://."
+            )
         ),
         icon: t("icon_hub", "hub"),
-        content: docPartnerSpokePitch,
+        content:
+          directivesMap.partner_spoke_pitch?.published_content ||
+          directivesMap.partner_spoke_pitch?.content ||
+          docPartnerSpokePitch,
       },
       {
         id: "dmca_ownership_sop",
         sectionGroup: "governance" as const,
-        title: t("sd_wp_dmca_sop_title", "DMCA Safe Harbor (Tier 5) & TAKE IT DOWN (Tier 6) SOP"),
+        title: td(
+          directivesMap.dmca_ownership_sop?.published_title ||
+            directivesMap.dmca_ownership_sop?.title ||
+            t("sd_wp_dmca_sop_title", "DMCA Safe Harbor (Tier 5) & TAKE IT DOWN (Tier 6) SOP")
+        ),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_dmca_sop_sub", "Spoke-Routed § 512 / 48h NCII Fulfillment & Core Audit Log"),
-        summary: t(
-          "sd_wp_dmca_sop_desc",
-          "Covers Tier 5 DMCA Safe Harbor & Tier 6 48h TAKE IT DOWN suppression, automated Partner Spoke forwarding under the 48h SLA, Hour-36 auto-purge safeguards, Keepers Core dmca_compliance_notices logging, and 10–14 business day counter-notices."
+        summary: td(
+          directivesMap.dmca_ownership_sop?.published_summary ||
+            directivesMap.dmca_ownership_sop?.summary ||
+            t(
+              "sd_wp_dmca_sop_desc",
+              "Covers Tier 5 DMCA Safe Harbor & Tier 6 48h TAKE IT DOWN suppression, automated Partner Spoke forwarding under the 48h SLA, Hour-36 auto-purge safeguards, Keepers Core dmca_compliance_notices logging, and 10–14 business day counter-notices."
+            )
         ),
         icon: t("icon_gavel", "gavel"),
-        content: docDmcaSop,
+        content:
+          directivesMap.dmca_ownership_sop?.published_content ||
+          directivesMap.dmca_ownership_sop?.content ||
+          docDmcaSop,
       },
       {
         id: "moderation_appeals_sop",
         sectionGroup: "governance" as const,
-        title: t("sd_wp_appeals_sop_title", "Moderation Appeals & False-Positive Quarantine SOP"),
+        title: td(
+          directivesMap.moderation_appeals_sop?.published_title ||
+            directivesMap.moderation_appeals_sop?.title ||
+            t("sd_wp_appeals_sop_title", "Moderation Appeals & False-Positive Quarantine SOP")
+        ),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_appeals_sop_sub", "Tiers 1–6 Review & Tier 8 Heuristic Remediation"),
-        summary: t(
-          "sd_wp_appeals_sop_desc",
-          "Step-by-step due-process escalation ladder (Architect, Oversight, Wayfinder, Keepers Core) for contested compliance flags and Bytecode Hound false-positive quarantines."
+        summary: td(
+          directivesMap.moderation_appeals_sop?.published_summary ||
+            directivesMap.moderation_appeals_sop?.summary ||
+            t(
+              "sd_wp_appeals_sop_desc",
+              "Step-by-step due-process escalation ladder (Architect, Oversight, Wayfinder, Keepers Core) for contested compliance flags and Bytecode Hound false-positive quarantines."
+            )
         ),
         icon: t("icon_balance", "balance"),
-        content: docAppealsSop,
+        content:
+          directivesMap.moderation_appeals_sop?.published_content ||
+          directivesMap.moderation_appeals_sop?.content ||
+          docAppealsSop,
       },
       {
         id: "verified_mason_spoke_sop",
         sectionGroup: "governance" as const,
-        title: t("sd_wp_mason_spoke_sop_title", "Verified {Mason} Onboarding (18+ Zero-ID) & Spoke Succession SOP"),
+        title: td(
+          directivesMap.verified_mason_spoke_sop?.published_title ||
+            directivesMap.verified_mason_spoke_sop?.title ||
+            t("sd_wp_mason_spoke_sop_title", "Verified {Mason} Onboarding (18+ Zero-ID) & Spoke Succession SOP")
+        ),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_mason_spoke_sop_sub", "Zero-ID FIDO2 Vetting & Abandoned Spoke Protocol"),
-        summary: t(
-          "sd_wp_mason_spoke_sop_desc",
-          "Explains privacy-preserving 18+ Mason verification without government IDs alongside the Abandoned Spoke Protocol protecting 100% community DB ownership."
+        summary: td(
+          directivesMap.verified_mason_spoke_sop?.published_summary ||
+            directivesMap.verified_mason_spoke_sop?.summary ||
+            t(
+              "sd_wp_mason_spoke_sop_desc",
+              "Explains privacy-preserving 18+ Mason verification without government IDs alongside the Abandoned Spoke Protocol protecting 100% community DB ownership."
+            )
         ),
         icon: t("icon_verified_user", "verified_user"),
-        content: docMasonSpokeGovernance,
+        content:
+          directivesMap.verified_mason_spoke_sop?.published_content ||
+          directivesMap.verified_mason_spoke_sop?.content ||
+          docMasonSpokeGovernance,
       },
       {
         id: "spoke_migration_trademark",
         sectionGroup: "spokes" as const,
-        title: t("sd_wp_migration_trademark_title", "Spoke Schema Migrations & Fork / Trademark Policy"),
+        title: td(
+          directivesMap.spoke_migration_trademark?.published_title ||
+            directivesMap.spoke_migration_trademark?.title ||
+            t("sd_wp_migration_trademark_title", "Spoke Schema Migrations & Fork / Trademark Policy")
+        ),
         badge: t("sd_wp_badge_governance", "GOVERNANCE"),
         subtitle: t("sd_wp_migration_trademark_sub", "SQL Upgrade Runbook & GNU GPLv3 Branding"),
-        summary: t(
-          "sd_wp_migration_trademark_desc",
-          "Step-by-step SQL migration runbook (migrations/spoke/0003) paired with GPLv3 fork freedom and Sanctuary OS anti-impersonation trademark requirements."
+        summary: td(
+          directivesMap.spoke_migration_trademark?.published_summary ||
+            directivesMap.spoke_migration_trademark?.summary ||
+            t(
+              "sd_wp_migration_trademark_desc",
+              "Step-by-step SQL migration runbook (migrations/spoke/0001-0018) paired with GPLv3 fork freedom and Sanctuary OS anti-impersonation trademark requirements."
+            )
         ),
         icon: t("icon_schema", "schema"),
-        content: docSpokeMigrationTrademark,
+        content:
+          directivesMap.spoke_migration_trademark?.published_content ||
+          directivesMap.spoke_migration_trademark?.content ||
+          docSpokeMigrationTrademark,
       },
     ],
-    [t]
+    [t, td, directivesMap]
   );
 
   const filteredWhitepapers = ecosystemWhitepapers.filter((wp) => {
@@ -1269,7 +1397,7 @@ export default function WebDocumentFeed({
             <StructuredReleaseNotesView
               content={activeReferenceMarkdown}
               hideIntro={true}
-              tabbedSections={true}
+              drawerMode={true}
             />
           ) : (
             <>
@@ -1296,21 +1424,27 @@ export default function WebDocumentFeed({
           panelClass="!border-l-[color-mix(in_srgb,var(--text)_15%,transparent)]"
         >
           <div className="flex flex-col gap-6 pb-24 w-full">
-            <SidePanelHeroCard
-              title={activeWhitepaper.title}
-              subtitle={activeWhitepaper.subtitle}
-              description={activeWhitepaper.summary}
-              label={activeWhitepaper.badge || t("author_sanctuary_team", "Sanctuary Foundry")}
-              icon={activeWhitepaper.icon}
-              variant="accent"
-            >
-              <LegalDocVersionInfoBlock content={activeWhitepaper.content} />
-            </SidePanelHeroCard>
-            <StructuredReleaseNotesView
-              content={activeWhitepaper.content}
-              hideIntro={true}
-              tabbedSections={true}
-            />
+            {activeWhitepaper.id === "open_web_preservation" ? (
+              <WebOpenWebPreservationView markdown={activeWhitepaper.content} />
+            ) : (
+              <>
+                <SidePanelHeroCard
+                  title={activeWhitepaper.title}
+                  subtitle={activeWhitepaper.subtitle}
+                  description={activeWhitepaper.summary}
+                  label={activeWhitepaper.badge || t("author_sanctuary_team", "Sanctuary Foundry")}
+                  icon={activeWhitepaper.icon}
+                  variant="accent"
+                >
+                  <LegalDocVersionInfoBlock content={activeWhitepaper.content} />
+                </SidePanelHeroCard>
+                <StructuredReleaseNotesView
+                  content={activeWhitepaper.content}
+                  hideIntro={true}
+                  drawerMode={true}
+                />
+              </>
+            )}
           </div>
         </SidePanel>
       )}

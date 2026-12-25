@@ -10,6 +10,16 @@ import phaseRoadmapRaw from "../../../Phase Roadmap.md?raw";
 import forkingGuideRaw from "../../../Sanctuary OS Forking & Architecture Guide.md?raw";
 import masterArchitectureRaw from "../../../Master Architecture & Feature Document.md?raw";
 import masterProtocolsRaw from "../../../Master Protocol List.md?raw";
+import openWebPreservationRaw from "../../../Docs/open_web_and_preservation_stance.md?raw";
+import whySwitchRaw from "../../../Docs/public_comparison_page_why_switch_to_sanctuary_os.md?raw";
+import zeroReinstallMigrationRaw from "../../../Docs/zero_reinstall_player_creator_migration_guide.md?raw";
+import competitorComparisonRaw from "../../../Docs/modding_ecosystem_competitor_comparison.md?raw";
+import technicalDeepDiveRaw from "../../../Docs/technical_deep_dive_formats_malware_cloud_traps.md?raw";
+import partnerSpokePitchRaw from "../../../Docs/executive_partner_spoke_pitch_matrix.md?raw";
+import dmcaOwnershipSopRaw from "../../../Docs/dmca_and_ownership_dispute_sop.md?raw";
+import moderationAppealsSopRaw from "../../../Docs/moderation_appeals_and_remediation_sop.md?raw";
+import verifiedMasonSpokeSopRaw from "../../../Docs/verified_mason_and_spoke_governance_sop.md?raw";
+import spokeMigrationTrademarkRaw from "../../../Docs/spoke_schema_migration_and_trademark_policy.md?raw";
 import complianceProtocolRaw from "../../../Compliance Protocol.md?raw";
 import partnersAgreementRaw from "../../../Partners Agreement.md?raw";
 import eulaRaw from "../../../EULA.md?raw";
@@ -106,7 +116,17 @@ export type DirectiveSlug =
   | "forking_guide"
   | "phase_roadmap"
   | "master_architecture"
-  | "master_protocols";
+  | "master_protocols"
+  | "open_web_preservation"
+  | "why_switch"
+  | "zero_reinstall_migration"
+  | "competitor_comparison"
+  | "technical_deep_dive"
+  | "partner_spoke_pitch"
+  | "dmca_ownership_sop"
+  | "moderation_appeals_sop"
+  | "verified_mason_spoke_sop"
+  | "spoke_migration_trademark";
 
 export interface SystemDirectiveRecord {
   slug: DirectiveSlug;
@@ -222,14 +242,114 @@ export const CANONICAL_DIRECTIVES: Record<
     file_path: "Master Protocol List.md",
     bundledContent: masterProtocolsRaw,
   },
+  open_web_preservation: {
+    slug: "open_web_preservation",
+    title: "Open-Web, Zero-ID & Preservation Stance",
+    summary:
+      "Where Sanctuary OS aligns with Stop Killing the Internet and Stop Killing Games — what our offline, zero-ID, gatekeeper-free architecture solves, and where we draw honest legal and technical boundaries.",
+    category: "Open-Web & Preservation",
+    file_path: "Docs/open_web_and_preservation_stance.md",
+    bundledContent: openWebPreservationRaw,
+  },
+  why_switch: {
+    slug: "why_switch",
+    title: "Why Switch to Sanctuary OS",
+    summary:
+      "Plain-language comparison covering non-destructive VFS links, universal engine schemas, ByteHound security, and community sovereignty.",
+    category: "Why Switch",
+    file_path: "Docs/public_comparison_page_why_switch_to_sanctuary_os.md",
+    bundledContent: whySwitchRaw,
+  },
+  zero_reinstall_migration: {
+    slug: "zero_reinstall_migration",
+    title: "Zero-Reinstall Player & Creator Migration Guide",
+    summary:
+      "Step-by-step zero-copy hardlink Exodus migration guide and static edge catalog publishing for creators leaving legacy platforms.",
+    category: "Migration Guide",
+    file_path: "Docs/zero_reinstall_player_creator_migration_guide.md",
+    bundledContent: zeroReinstallMigrationRaw,
+  },
+  competitor_comparison: {
+    slug: "competitor_comparison",
+    title: "Modding Ecosystem Competitor Matrix",
+    summary:
+      "Side-by-side breakdown comparing Sanctuary OS against Vortex, MO2, r2modman, BG3MM, and centralized mod networks.",
+    category: "Competitor Matrix",
+    file_path: "Docs/modding_ecosystem_competitor_comparison.md",
+    bundledContent: competitorComparisonRaw,
+  },
+  technical_deep_dive: {
+    slug: "technical_deep_dive",
+    title: "Technical Deep Dive: Formats, Malware & Cloud Traps",
+    summary:
+      "Architectural deep dive into binary container TOCs, ByteHound malware heuristics, symlink atomicity, and local-first privacy.",
+    category: "Technical Deep Dive",
+    file_path: "Docs/technical_deep_dive_formats_malware_cloud_traps.md",
+    bundledContent: technicalDeepDiveRaw,
+  },
+  partner_spoke_pitch: {
+    slug: "partner_spoke_pitch",
+    title: "Executive Partner Spoke Pitch Matrix",
+    summary:
+      "Executive brief for game studios, community leaders, and Spoke hosts adopting sovereign federation with SANCTUARY-UPLINK://.",
+    category: "Partner Pitch",
+    file_path: "Docs/executive_partner_spoke_pitch_matrix.md",
+    bundledContent: partnerSpokePitchRaw,
+  },
+  dmca_ownership_sop: {
+    slug: "dmca_ownership_sop",
+    title: "DMCA Safe Harbor (Tier 5) & TAKE IT DOWN (Tier 6) SOP",
+    summary:
+      "Covers Tier 5 DMCA Safe Harbor & Tier 6 48h TAKE IT DOWN suppression, automated Partner Spoke forwarding under the 48h SLA, Hour-36 auto-purge safeguards, Keepers Core dmca_compliance_notices logging, and 10–14 business day counter-notices.",
+    category: "DMCA & Ownership SOP",
+    file_path: "Docs/dmca_and_ownership_dispute_sop.md",
+    bundledContent: dmcaOwnershipSopRaw,
+  },
+  moderation_appeals_sop: {
+    slug: "moderation_appeals_sop",
+    title: "Moderation Appeals & False-Positive Quarantine SOP",
+    summary:
+      "Step-by-step due-process escalation ladder (Architect, Oversight, Wayfinder, Keepers Core) for contested compliance flags and Bytecode Hound false-positive quarantines.",
+    category: "Moderation Appeals SOP",
+    file_path: "Docs/moderation_appeals_and_remediation_sop.md",
+    bundledContent: moderationAppealsSopRaw,
+  },
+  verified_mason_spoke_sop: {
+    slug: "verified_mason_spoke_sop",
+    title: "Verified Creator Onboarding (18+ Zero-ID) & Spoke Succession SOP",
+    summary:
+      "Explains privacy-preserving 18+ creator verification without government IDs alongside the Abandoned Spoke Protocol protecting 100% community DB ownership.",
+    category: "Verified Creator & Spoke SOP",
+    file_path: "Docs/verified_mason_and_spoke_governance_sop.md",
+    bundledContent: verifiedMasonSpokeSopRaw,
+  },
+  spoke_migration_trademark: {
+    slug: "spoke_migration_trademark",
+    title: "Spoke Schema Migrations & Fork / Trademark Policy",
+    summary:
+      "Step-by-step SQL migration runbook (migrations/spoke/0001-0018) paired with GPLv3 fork freedom and Sanctuary OS anti-impersonation trademark requirements.",
+    category: "Spoke Migrations & Trademark",
+    file_path: "Docs/spoke_schema_migration_and_trademark_policy.md",
+    bundledContent: spokeMigrationTrademarkRaw,
+  },
 };
 
 export const DIRECTIVE_ORDER: DirectiveSlug[] = [
   "citizen_guide",
+  "open_web_preservation",
+  "why_switch",
+  "zero_reinstall_migration",
+  "competitor_comparison",
   "forking_guide",
-  "phase_roadmap",
+  "partner_spoke_pitch",
+  "spoke_migration_trademark",
   "master_architecture",
+  "phase_roadmap",
+  "technical_deep_dive",
   "master_protocols",
+  "dmca_ownership_sop",
+  "moderation_appeals_sop",
+  "verified_mason_spoke_sop",
 ];
 
 export function normalizeDocMarkdown(txt: string): string {

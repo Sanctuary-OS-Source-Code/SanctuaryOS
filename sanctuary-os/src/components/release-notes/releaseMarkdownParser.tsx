@@ -415,6 +415,20 @@ export function resolveOrderedCardSpans(cards: ParsedReleaseCard[]): boolean[] {
     if (card.span === "half") return false;
     const hasSubs = Boolean(card.subItems && card.subItems.length > 0);
     const hasCode = Boolean(card.codeBlock && card.codeBlock.trim());
+    const hasSteps = Boolean(card.steps && card.steps.length > 0);
+    const isFlatTableRowCard =
+      hasSubs &&
+      (card.paragraphs?.length || 0) === 0 &&
+      !hasCode &&
+      !hasSteps &&
+      card.subItems!.length <= 4 &&
+      card.subItems!.every(
+        (sub) =>
+          Boolean(sub.title?.trim()) &&
+          !sub.subItems?.length &&
+          !sub.codeBlock &&
+          (!sub.steps || sub.steps.length === 0)
+      );
     const isUntitledMultiPara =
       !card.title?.trim() && (card.paragraphs?.length || 0) > 1;
     const isStandaloneUntitledCard =
@@ -429,7 +443,10 @@ export function resolveOrderedCardSpans(cards: ParsedReleaseCard[]): boolean[] {
             Boolean(prev.title?.trim()) || Boolean(prev.subItems?.length)
         );
     return (
-      hasSubs || hasCode || isUntitledMultiPara || isStandaloneUntitledCard
+      (hasSubs && !isFlatTableRowCard) ||
+      hasCode ||
+      isUntitledMultiPara ||
+      isStandaloneUntitledCard
     );
   });
 

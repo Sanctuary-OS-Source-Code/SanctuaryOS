@@ -618,40 +618,6 @@ export function UpdateSidePanel() {
         )}
 
         <div className="px-4 sm:px-8 md:px-10 pb-12 pt-6 gap-4 flex flex-col flex-1 relative z-20 min-w-0">
-          {/* 2-Column View Switcher Cards */}
-          <SidePanelFilterBar className="grid-cols-2 gap-3">
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_menu_book", "menu_book")}
-              value={t("btn_post", "Post")}
-              label={t("btn_view", "View")}
-              colorClass="text-[var(--accent)]"
-              isActive={activeView === "post"}
-              onClick={() => setActiveView("post")}
-              tooltipTitle={t("release_notes_tab_blog", "Community Blog")}
-              tooltipSubtitle={t(
-                "release_notes_tile_post_desc",
-                "Read the formatted community dispatch post for this release.",
-              )}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_terminal", "terminal")}
-              value={t("release_notes_tile_changelog", "Changelog")}
-              label={t("btn_view", "View")}
-              colorClass="text-[var(--accent)]"
-              isActive={activeView === "changelog"}
-              onClick={() => setActiveView("changelog")}
-              tooltipTitle={t("release_notes_tab_changelog", "Technical Log")}
-              tooltipSubtitle={t(
-                "release_notes_tile_changelog_desc",
-                "Inspect the full technical commit and architecture changelog.",
-              )}
-            />
-          </SidePanelFilterBar>
-
           <SidePanelHeroCard
             icon={t("icon_system_update_alt", "system_update_alt")}
             overline={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${t("release_notes_author_subtitle", "Official Release Dispatch")}`}
@@ -749,6 +715,40 @@ export function UpdateSidePanel() {
               </div>
             </div>
           </SidePanelHeroCard>
+
+          {/* 2-Column View Switcher Cards */}
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_menu_book", "menu_book")}
+              value={t("btn_post", "Post")}
+              label={t("btn_view", "View")}
+              colorClass="text-[var(--accent)]"
+              isActive={activeView === "post"}
+              onClick={() => setActiveView("post")}
+              tooltipTitle={t("release_notes_tab_blog", "Community Blog")}
+              tooltipSubtitle={t(
+                "release_notes_tile_post_desc",
+                "Read the formatted community dispatch post for this release.",
+              )}
+            />
+            <DashboardStatTile
+              variant="filter"
+              className="!w-full"
+              icon={t("icon_terminal", "terminal")}
+              value={t("release_notes_tile_changelog", "Changelog")}
+              label={t("btn_view", "View")}
+              colorClass="text-[var(--accent)]"
+              isActive={activeView === "changelog"}
+              onClick={() => setActiveView("changelog")}
+              tooltipTitle={t("release_notes_tab_changelog", "Technical Log")}
+              tooltipSubtitle={t(
+                "release_notes_tile_changelog_desc",
+                "Inspect the full technical commit and architecture changelog.",
+              )}
+            />
+          </SidePanelFilterBar>
 
           {/* Structured Card-Based Release Notes Body */}
           {activeMarkdownContent ? (

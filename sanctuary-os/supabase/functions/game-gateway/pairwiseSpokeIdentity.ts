@@ -1,5 +1,35 @@
 /// <reference path="../deno.d.ts" />
-import { UUID_REGEX, parseMasterKeyMaterial } from './cryptoEnvelope.ts'
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function parseMasterKeyMaterial(raw: string): Uint8Array {
+  const clean = String(raw || '').trim()
+  if (!clean) {
+    throw new Error('Missing SPOKE_VAULT_MASTER_KEY in Edge Function secrets')
+  }
+  if (/^[0-9a-f]{64}$/i.test(clean)) {
+    const out = new Uint8Array(32)
+    for (let i = 0; i < 32; i++) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+    }
+    return out
+  }
+  const b64Clean = clean
+    .replace(/\s+/g, '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .replace(/=+$/, '')
+  const pad = (4 - (b64Clean.length % 4)) % 4
+  const bin = atob(b64Clean + '='.repeat(pad))
+  const decoded = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) {
+    decoded[i] = bin.charCodeAt(i)
+  }
+  if (decoded.byteLength !== 32) {
+    throw new Error('Invalid SPOKE_VAULT_MASTER_KEY length: expected 32 bytes (64 hex or 44 base64 chars)')
+  }
+  return decoded
+}
 
 const PAIRWISE_HKDF_SALT = 'sanctuary-os/spoke-uid-hkdf-salt/v1'
 const PAIRWISE_HKDF_INFO = 'sanctuary-os/pairwise-spoke-uid-subkey/v1'
@@ -7,31 +37,35 @@ const PAIRWISE_HMAC_DOMAIN = 'sanctuary-os/spoke-uid/v1'
 
 let cachedMasterKeyRaw = ''
 let cachedPairwiseHmacKeyPromise: Promise<CryptoKey> | null = null
+const cachedHistoricalSubkeys = new Map<string, Promise<CryptoKey>>()
+
+function parseKeyMaterialBytesLenient(raw: string): Uint8Array | null {
+  const clean = String(raw || '').trim()
+  if (!clean) return null
+  try {
+    return parseMasterKeyMaterial(clean)
+  } catch {
+    const utf8 = new TextEncoder().encode(clean)
+    return utf8.byteLength >= 16 ? utf8 : null
+  }
+}
 
 function resolvePairwiseMasterKeyBytes(): Uint8Array {
   const raw = String((Deno.env.get('SPOKE_IDENTITY_ROOT_KEY') || Deno.env.get('SPOKE_VAULT_MASTER_KEY')) || '').trim()
   if (!raw) {
     throw new Error('SPOKE_VAULT_MASTER_KEY is not configured in Supabase Edge Function secrets')
   }
-  try {
-    return parseMasterKeyMaterial(raw)
-  } catch {
-    const utf8 = new TextEncoder().encode(raw)
-    if (utf8.byteLength < 16) {
-      throw new Error('SPOKE_VAULT_MASTER_KEY must provide at least 16 bytes of entropy')
-    }
-    return utf8
+  const parsed = parseKeyMaterialBytesLenient(raw)
+  if (!parsed) {
+    throw new Error('SPOKE_VAULT_MASTER_KEY must provide at least 16 bytes of entropy')
   }
+  return parsed
 }
 
-async function getPairwiseSpokeUidSubkey(): Promise<CryptoKey> {
-  const raw = String((Deno.env.get('SPOKE_IDENTITY_ROOT_KEY') || Deno.env.get('SPOKE_VAULT_MASTER_KEY')) || '').trim()
-  if (cachedPairwiseHmacKeyPromise && cachedMasterKeyRaw === raw) {
-    return cachedPairwiseHmacKeyPromise
-  }
-  cachedMasterKeyRaw = raw
-  cachedPairwiseHmacKeyPromise = (async () => {
-    const ikmBytes = resolvePairwiseMasterKeyBytes()
+async function derivePairwiseSubkeyFromRawKey(rawKey: string, ikmBytes: Uint8Array): Promise<CryptoKey> {
+  const hit = cachedHistoricalSubkeys.get(rawKey)
+  if (hit) return hit
+  const p = (async () => {
     const enc = new TextEncoder()
     const hkdfBaseKey = await crypto.subtle.importKey(
       'raw',
@@ -58,7 +92,66 @@ async function getPairwiseSpokeUidSubkey(): Promise<CryptoKey> {
       ['sign'],
     )
   })()
+  cachedHistoricalSubkeys.set(rawKey, p)
+  return p
+}
+
+async function getPairwiseSpokeUidSubkey(): Promise<CryptoKey> {
+  const raw = String((Deno.env.get('SPOKE_IDENTITY_ROOT_KEY') || Deno.env.get('SPOKE_VAULT_MASTER_KEY')) || '').trim()
+  if (cachedPairwiseHmacKeyPromise && cachedMasterKeyRaw === raw) {
+    return cachedPairwiseHmacKeyPromise
+  }
+  cachedMasterKeyRaw = raw
+  cachedPairwiseHmacKeyPromise = derivePairwiseSubkeyFromRawKey(raw, resolvePairwiseMasterKeyBytes())
   return cachedPairwiseHmacKeyPromise
+}
+
+/**
+ * Derives candidate prior pairwise Spoke UUIDv8 values from rotated master/identity keys
+ * (`SPOKE_IDENTITY_PREVIOUS_KEYS`, `SPOKE_VAULT_PREVIOUS_KEYS`, or a rotated `SPOKE_VAULT_MASTER_KEY`
+ * after pinning `SPOKE_IDENTITY_ROOT_KEY`) so key rotation never orphans existing Spoke profiles
+ * or `spoke_relink_commitments`.
+ */
+export async function derivePreviousPairwiseSpokeUserIds(
+  canonicalSpokeGameId: string,
+  hubUserId: string,
+  activeSpokeUserId?: string,
+): Promise<string[]> {
+  const cleanGameId = String(canonicalSpokeGameId || '').trim().toLowerCase()
+  const cleanHubUid = String(hubUserId || '').trim().toLowerCase()
+  if (!cleanGameId || !UUID_REGEX.test(cleanHubUid)) return []
+
+  const activeRaw = String((Deno.env.get('SPOKE_IDENTITY_ROOT_KEY') || Deno.env.get('SPOKE_VAULT_MASTER_KEY')) || '').trim()
+  const rawCandidates = [
+    ...String(Deno.env.get('SPOKE_IDENTITY_PREVIOUS_KEYS') || '').split(','),
+    String(Deno.env.get('SPOKE_VAULT_MASTER_KEY') || ''),
+    ...String(Deno.env.get('SPOKE_VAULT_PREVIOUS_KEYS') || '').split(','),
+  ]
+    .map((s) => s.trim())
+    .filter((s) => Boolean(s) && s !== activeRaw)
+
+  if (rawCandidates.length === 0) return []
+
+  const uniqueRaws = Array.from(new Set(rawCandidates)).slice(0, 8)
+  const messageBytes = new TextEncoder().encode(`${PAIRWISE_HMAC_DOMAIN}|${cleanGameId}|${cleanHubUid}`)
+  const lowerActiveUid = String(activeSpokeUserId || '').trim().toLowerCase()
+  const out: string[] = []
+
+  for (const candidateRaw of uniqueRaws) {
+    const ikm = parseKeyMaterialBytesLenient(candidateRaw)
+    if (!ikm) continue
+    try {
+      const subkey = await derivePairwiseSubkeyFromRawKey(candidateRaw, ikm)
+      const mac = await crypto.subtle.sign('HMAC', subkey, messageBytes)
+      const derivedUid = formatBytesAsUuidV8(new Uint8Array(mac)).toLowerCase()
+      if (derivedUid && derivedUid !== lowerActiveUid && derivedUid !== cleanHubUid && !out.includes(derivedUid)) {
+        out.push(derivedUid)
+      }
+    } catch {
+      // Ignore malformed historical key entry
+    }
+  }
+  return out
 }
 
 export function formatBytesAsUuidV8(digestBytes: Uint8Array): string {
@@ -432,28 +525,51 @@ export function rewriteHubUuidToSpokeUuidInQuerySpec(
 
 export async function ensurePairwiseSpokeProfileMigrated(params: {
   gameDb: any
+  spokeGameId?: string
   hubUserId: string
   spokeUserId: string
 }): Promise<void> {
-  const { gameDb, hubUserId, spokeUserId } = params
+  const { gameDb, spokeGameId, hubUserId, spokeUserId } = params
   if (!gameDb || !hubUserId || !spokeUserId) return
-  if (hubUserId.toLowerCase() === spokeUserId.toLowerCase()) return
 
-  const { data: legacyRow } = await gameDb
-    .from('profiles')
-    .select('id')
-    .eq('id', hubUserId)
-    .maybeSingle()
+  const candidatePriorUids: string[] = []
+  if (hubUserId.toLowerCase() !== spokeUserId.toLowerCase()) {
+    candidatePriorUids.push(hubUserId)
+  }
+  if (spokeGameId) {
+    const rotatedPriorUids = await derivePreviousPairwiseSpokeUserIds(
+      spokeGameId,
+      hubUserId,
+      spokeUserId,
+    )
+    for (const priorUid of rotatedPriorUids) {
+      if (!candidatePriorUids.some((x) => x.toLowerCase() === priorUid.toLowerCase())) {
+        candidatePriorUids.push(priorUid)
+      }
+    }
+  }
+  if (candidatePriorUids.length === 0) return
 
-  if (!legacyRow?.id) return
+  const { data: legacyRows } =
+    candidatePriorUids.length === 1
+      ? await gameDb.from('profiles').select('id').eq('id', candidatePriorUids[0]).limit(1)
+      : await gameDb.from('profiles').select('id').in('id', candidatePriorUids)
 
-  const { error: rpcErr } = await gameDb.rpc('gateway_migrate_spoke_profile_uuid', {
-    p_legacy_uuid: hubUserId,
-    p_blinded_uuid: spokeUserId,
-  })
+  const matchedIds = Array.isArray(legacyRows)
+    ? legacyRows.map((r: any) => String(r?.id || '').trim()).filter(Boolean)
+    : []
+  if (matchedIds.length === 0) return
 
-  if (rpcErr) {
-    console.warn('Pairwise Spoke profile RPC migration warning:', rpcErr.message || rpcErr)
+  for (const legacyId of matchedIds) {
+    if (legacyId.toLowerCase() === spokeUserId.toLowerCase()) continue
+    const { error: rpcErr } = await gameDb.rpc('gateway_migrate_spoke_profile_uuid', {
+      p_legacy_uuid: legacyId,
+      p_blinded_uuid: spokeUserId,
+    })
+
+    if (rpcErr) {
+      console.warn('Pairwise Spoke profile RPC migration warning:', rpcErr.message || rpcErr)
+    }
   }
 }
 

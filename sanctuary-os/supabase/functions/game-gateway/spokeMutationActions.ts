@@ -9,6 +9,7 @@ import {
   createSpokeClient,
   verifySpokeCredentialHandshake,
 } from './cryptoEnvelope.ts'
+import { sanitizeAndValidateGatewayHandle } from './corsAndSanitization.ts'
 import {
   STAFF_ONLY_TABLES,
   CREATOR_OR_STAFF_TABLES,
@@ -443,11 +444,12 @@ export async function handleSpokeMutationAction(ctx: {
 
       const allowedFields: Record<string, any> = {}
       if (updates.username !== undefined && (isSelfTarget || isKeeperOrWayfinder)) {
-        const cleanHandle = String(updates.username || '').trim().replace(/[\u0000-\u001f\u007f]/g, '')
-        if (cleanHandle.length < 2 || cleanHandle.length > 32) {
-          throw new Error('Spoke username must be between 2 and 32 characters')
-        }
-        allowedFields.username = cleanHandle
+        allowedFields.username = sanitizeAndValidateGatewayHandle(
+          updates.username,
+          'Spoke username',
+          2,
+          32,
+        )
       }
       if (updates.role !== undefined && !isSelfBan && !isSelfUsernameOnly) allowedFields.role = updates.role
       if (updates.role_scopes !== undefined && !isSelfBan && !isSelfUsernameOnly && (isKeeperOrWayfinder || isOversight)) {
@@ -554,6 +556,14 @@ export async function handleSpokeMutationAction(ctx: {
       const allowedKeys = isCallerStaff ? [...ownerAllowedKeys, ...staffExtraKeys] : ownerAllowedKeys
 
       const normalizedInput = normalizeSpokeTableRow('masons', profile_data)
+      if (normalizedInput.name !== undefined) {
+        normalizedInput.name = sanitizeAndValidateGatewayHandle(
+          normalizedInput.name,
+          'Creator name',
+          2,
+          48,
+        )
+      }
       for (const k of allowedKeys) {
         if (normalizedInput[k] !== undefined) {
           sanitizedData[k] = normalizedInput[k]

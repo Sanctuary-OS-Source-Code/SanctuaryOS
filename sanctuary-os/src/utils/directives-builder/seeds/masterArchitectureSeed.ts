@@ -91,9 +91,9 @@ export function buildMasterArchitectureSchema(
                 {
                   id: "arch_p2_c1",
                   icon: t("icon_hub", "hub"),
-                  title: g("Core Hub (v9) & Spoke Sovereignty (v16)"),
+                  title: g("Core Hub (v13) & Spoke Sovereignty (v18)"),
                   desc: g(
-                    "Core OS Hub (schema_os.sql v9 — 32 tables, migrations 0001–0009) governs global SSO, FIDO2 passkeys, sanctuary_schemas, keeper_heuristic_signatures, dmca_compliance_notices, report_act_preservations & system_directives; Spokes (schema.sql v16 — 64 tables, migrations 0001–0016) own 100% of community data with Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, column-level grant lockdowns, and domain-salted check_hardware_ban RPCs."
+                    "Core OS Hub (schema_os.sql v13 — migrations 0001–0013) governs global SSO, FIDO2 passkeys, sanctuary_schemas, keeper_heuristic_signatures, dmca_compliance_notices, report_act_preservations & system_directives; Spokes (schema.sql v18 — migrations 0001–0018) own 100% of community data with Pairwise Per-Spoke Blinded UUIDv8 + Citizen_<8hex> handles, column-level grant lockdowns, and domain-salted check_hardware_ban RPCs."
                   ),
                 },
                 {

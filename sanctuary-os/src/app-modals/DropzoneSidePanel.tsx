@@ -1,6 +1,7 @@
 import {
   SidePanel,
   SidePanelHeroCard,
+  VAULT_CHIP_CLASS,
 } from "../shared";
 import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
@@ -21,6 +22,14 @@ export function DropzoneSidePanel({
     : [];
   const primaryExtLabel = schemaExts[0] || t("term_mod", "{Mod}");
   const secondaryExtLabel = schemaExts[1] || t("auto_7z", ".7z");
+  const supportedChips = [
+    primaryExtLabel,
+    secondaryExtLabel,
+    t("auto_zip", ".zip"),
+    t("term_blueprints", "{Blueprints}"),
+    t("term_chameleons", "{Chameleons}"),
+    t("term_lexicons", "{Lexicons}"),
+  ].filter(Boolean);
 
   return (
     <SidePanel
@@ -55,18 +64,18 @@ export function DropzoneSidePanel({
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
         <SidePanelHeroCard
           icon={t("icon_cloud_upload", "cloud_upload")}
-          overline={t("awaiting_title", "Vault Ingestion")}
+          overline={t("dropzone_hero_overline", "{Vault} Ingestion")}
           description={t(
             "modal_drop_files_universal",
             "Drag and drop {Mod} archives, {Blueprints}, {Chameleons}, {Lexicons}, or templates directly into this window."
           )}
-          badge={t("modal_drop_files", "Drop Files Here")}
+          badge={t("dropzone_badge_ready", "Intake Ready")}
           badgeIcon={t("icon_cloud_upload", "cloud_upload")}
           variant="accent"
         />
 
         <div
-          className={`glass-panel rounded-2xl p-12 border-2 border-dashed flex flex-col items-center justify-center gap-3 pointer-events-none transition-all min-h-[280px] ${
+          className={`glass-panel rounded-2xl p-8 sm:p-10 border-2 border-dashed flex flex-col items-center justify-center text-center gap-4 pointer-events-none transition-all min-h-[280px] ${
             isDragging
               ? "border-[var(--accent)]"
               : "border-[color-mix(in_srgb,var(--text)_18%,transparent)]"
@@ -77,9 +86,24 @@ export function DropzoneSidePanel({
               {t("icon_cloud_upload", "cloud_upload")}
             </span>
           </div>
-          <span className="text-xs font-black text-[var(--text)] uppercase tracking-widest">
-            {t("modal_drop_files", "Drop Files Here")}
-          </span>
+          <div className="flex flex-col items-center gap-1 max-w-md">
+            <span className="text-xs sm:text-sm font-black text-[var(--text)] uppercase tracking-widest">
+              {t("dropzone_prompt_title", "Drop Files Anywhere In This Window")}
+            </span>
+            <span className="text-xs font-medium text-[var(--subtext)] leading-relaxed">
+              {t(
+                "dropzone_prompt_subtitle",
+                "Sanctuary OS automatically scans payloads, verifies hashes, and routes them into your {Vault}."
+              )}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            {supportedChips.map((chip, idx) => (
+              <span key={`${chip}-${idx}`} className={VAULT_CHIP_CLASS}>
+                <span>{chip}</span>
+              </span>
+            ))}
+          </div>
         </div>
       </div>
     </SidePanel>

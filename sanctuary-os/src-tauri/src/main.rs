@@ -164,17 +164,94 @@ fn dispatch_runtime_deep_links(app: &tauri::AppHandle, items: Vec<String>) {
     let _ = app.emit("sanctuary-deep-link", items);
 }
 
+#[cfg(target_os = "windows")]
+fn harden_windows_process_against_dll_sideload_and_cdp_hijack() {
+    use windows::core::w;
+    use windows::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_APPLICATION_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS,
+    };
+    use windows::Win32::System::Threading::{
+        ProcessImageLoadPolicy, SetProcessMitigationPolicy,
+    };
+
+    #[repr(C)]
+    struct ProcessMitigationImageLoadPolicy {
+        flags: u32,
+    }
+
+    unsafe {
+        // 1. Strip Current Working Directory (CWD) and legacy PATH from DLL search order immediately
+        let _ = SetDllDirectoryW(w!(""));
+        let _ = SetDefaultDllDirectories(
+            LOAD_LIBRARY_SEARCH_SYSTEM32
+                | LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+                | LOAD_LIBRARY_SEARCH_USER_DIRS,
+        );
+
+        // 2. Enforce kernel Image Load Policy (PreferSystem32Images + NoRemoteImages + NoLowMandatoryLabelImages):
+        // Neutralizes %LOCALAPPDATA% System32-proxy DLL sideloading (BLINDINGCAN class), UNC/SMB DLL loads,
+        // and Low-Integrity temp directory DLL loads.
+        let img_policy = ProcessMitigationImageLoadPolicy {
+            flags: (1u32 << 0) // NoRemoteImages
+                | (1u32 << 1) // NoLowMandatoryLabelImages
+                | (1u32 << 2), // PreferSystem32Images
+        };
+        let _ = SetProcessMitigationPolicy(
+            ProcessImageLoadPolicy,
+            &img_policy as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<ProcessMitigationImageLoadPolicy>(),
+        );
+    }
+
+    // 3. Neutralize WebView2 ChromElevator / CDP environment-variable hijacking:
+    // Infostealers inject `--remote-debugging-port`, `--remote-debugging-pipe`, `--load-extension`,
+    // or user-writable `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` in HKCU Environment to dump WebView2 cookies/storage.
+    for blocked_var in [
+        "WEBVIEW2_PIPE_FOR_CDP",
+        "ELECTRON_RUN_AS_NODE",
+    ] {
+        std::env::remove_var(blocked_var);
+    }
+
+    if let Ok(custom_runtime) = std::env::var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") {
+        let lower = custom_runtime.to_ascii_lowercase();
+        let is_system_program_files = lower.starts_with("c:\\program files\\")
+            || lower.starts_with("c:\\program files (x86)\\");
+        if !is_system_program_files {
+            std::env::remove_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER");
+        }
+    }
+
+    const LOCKED_WEBVIEW2_ARGS: &str = "--enable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-features=SpareRendererForSitePerProcess,msWebOOUI,msPdfOOUI,TranslateUI,AutofillServerCommunication,PasswordImport --disable-sync --renderer-process-limit=4";
+
+    #[cfg(not(debug_assertions))]
+    {
+        // In release builds, unconditionally override WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS so external
+        // `--remote-debugging-port`, `--load-extension`, or `--no-sandbox` injections are ignored.
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", LOCKED_WEBVIEW2_ARGS);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let has_dangerous_flag = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .map(|v| {
+                let l = v.to_ascii_lowercase();
+                l.contains("--remote-debugging")
+                    || l.contains("--load-extension")
+                    || l.contains("--disable-web-security")
+                    || l.contains("--no-sandbox")
+            })
+            .unwrap_or(false);
+        if has_dangerous_flag || std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", LOCKED_WEBVIEW2_ARGS);
+        }
+    }
+}
+
 fn main() {
     #[cfg(target_os = "windows")]
     {
-        // Prevent Edge WebView2 from spawning an idle ~100 MB Spare Renderer process and unused Office/PDF/Translate UI extensions,
-        // while enabling native Windows occlusion & intensive background timer throttling so minimized/covered windows drop to 0% GPU/CPU.
-        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
-            std::env::set_var(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--enable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-features=SpareRendererForSitePerProcess,msWebOOUI,msPdfOOUI,TranslateUI --renderer-process-limit=4",
-            );
-        }
+        harden_windows_process_against_dll_sideload_and_cdp_hijack();
     }
 
     #[cfg(target_os = "linux")]

@@ -69,11 +69,14 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 const STAGING_SECRET_STORAGE_PREFIX = "sanctuary_staging_secret_v2_";
+const STAGING_SECRET_HISTORY_PREFIX = "sanctuary_staging_secret_history_v1_";
+const MAX_STAGING_SECRET_HISTORY = 8;
 const KEYRING_ENVELOPE_PREFIX = "zkkr1$";
 const KEYRING_WRAP_PBKDF2_ITERATIONS = 210_000;
 const ROLLING_SYNC_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const inMemoryStagingSecrets = new Map<string, string>();
+const inMemoryPreviousSecrets = new Map<string, string[]>();
 const inMemoryWrappingKeys = new Map<string, Promise<CryptoKey>>();
 const inFlightSecretSyncs = new Set<string>();
 const inFlightSecretResolutions = new Map<string, Promise<string>>();
@@ -83,6 +86,172 @@ const derivedAesKeyCache = new Map<string, Promise<CryptoKey>>();
 
 function isWrappedKeyringEnvelope(val: string): boolean {
   return typeof val === "string" && val.startsWith(KEYRING_ENVELOPE_PREFIX);
+}
+
+function isValidPlainStagingSecret(val: unknown): val is string {
+  return (
+    typeof val === "string" &&
+    val.trim().length >= 32 &&
+    !val.trim().startsWith(KEYRING_ENVELOPE_PREFIX) &&
+    !val.trim().startsWith("{")
+  );
+}
+
+export function getPreviousStagingVaultSecrets(userId: string): string[] {
+  const cleanUid = String(userId || "").trim();
+  if (!cleanUid) return [];
+  const active = (
+    inMemoryStagingSecrets.get(cleanUid) ||
+    (typeof localStorage !== "undefined"
+      ? localStorage.getItem(`${STAGING_SECRET_STORAGE_PREFIX}${cleanUid}`) || ""
+      : "")
+  ).trim();
+
+  const merged: string[] = [];
+  const pushUnique = (candidate: unknown) => {
+    if (!isValidPlainStagingSecret(candidate)) return;
+    const clean = candidate.trim();
+    if (clean === active || merged.includes(clean)) return;
+    merged.push(clean);
+  };
+
+  for (const item of inMemoryPreviousSecrets.get(cleanUid) || []) {
+    pushUnique(item);
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(`${STAGING_SECRET_HISTORY_PREFIX}${cleanUid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) pushUnique(item);
+        }
+      }
+    } catch {}
+  }
+  return merged.slice(0, MAX_STAGING_SECRET_HISTORY);
+}
+
+export function archivePreviousStagingVaultSecret(
+  userId: string,
+  oldSecretsInput: string | string[] | null | undefined,
+  activeSecret?: string | null
+): string[] {
+  const cleanUid = String(userId || "").trim();
+  if (!cleanUid) return [];
+  const cleanActive = String(
+    activeSecret ??
+      inMemoryStagingSecrets.get(cleanUid) ??
+      (typeof localStorage !== "undefined"
+        ? localStorage.getItem(`${STAGING_SECRET_STORAGE_PREFIX}${cleanUid}`) || ""
+        : "")
+  ).trim();
+
+  const candidates = Array.isArray(oldSecretsInput)
+    ? oldSecretsInput
+    : oldSecretsInput
+      ? [oldSecretsInput]
+      : [];
+  const existing = getPreviousStagingVaultSecrets(cleanUid);
+  const next: string[] = [];
+  const pushUnique = (val: unknown) => {
+    if (!isValidPlainStagingSecret(val)) return;
+    const clean = val.trim();
+    if (clean === cleanActive || next.includes(clean)) return;
+    next.push(clean);
+  };
+
+  for (const c of candidates) pushUnique(c);
+  for (const e of existing) pushUnique(e);
+
+  const bounded = next.slice(0, MAX_STAGING_SECRET_HISTORY);
+  inMemoryPreviousSecrets.set(cleanUid, bounded);
+  if (typeof localStorage !== "undefined") {
+    try {
+      if (bounded.length > 0) {
+        localStorage.setItem(
+          `${STAGING_SECRET_HISTORY_PREFIX}${cleanUid}`,
+          JSON.stringify(bounded)
+        );
+      } else {
+        localStorage.removeItem(`${STAGING_SECRET_HISTORY_PREFIX}${cleanUid}`);
+      }
+    } catch {}
+  }
+  return bounded;
+}
+
+function setActiveStagingSecretPreservingHistory(
+  userId: string,
+  nextSecret: string,
+  additionalPriorSecrets?: string[]
+): void {
+  const cleanUid = String(userId || "").trim();
+  const cleanNext = String(nextSecret || "").trim();
+  if (!cleanUid || !isValidPlainStagingSecret(cleanNext)) return;
+
+  const priorCandidates: string[] = [];
+  const memPrev = inMemoryStagingSecrets.get(cleanUid);
+  if (isValidPlainStagingSecret(memPrev) && memPrev.trim() !== cleanNext) {
+    priorCandidates.push(memPrev.trim());
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const storedPrev = localStorage.getItem(`${STAGING_SECRET_STORAGE_PREFIX}${cleanUid}`);
+      if (isValidPlainStagingSecret(storedPrev) && storedPrev.trim() !== cleanNext) {
+        priorCandidates.push(storedPrev.trim());
+      }
+    } catch {}
+  }
+  if (Array.isArray(additionalPriorSecrets)) {
+    for (const p of additionalPriorSecrets) {
+      if (isValidPlainStagingSecret(p) && p.trim() !== cleanNext) {
+        priorCandidates.push(p.trim());
+      }
+    }
+  }
+
+  inMemoryStagingSecrets.set(cleanUid, cleanNext);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${cleanUid}`, cleanNext);
+    } catch {}
+  }
+  if (priorCandidates.length > 0 || (inMemoryPreviousSecrets.get(cleanUid)?.length ?? 0) > 0) {
+    archivePreviousStagingVaultSecret(cleanUid, priorCandidates, cleanNext);
+  }
+}
+
+/**
+ * Rotates the user's active Zero-PII staging/relink master secret to a fresh 256-bit
+ * CSPRNG key (or caller-supplied 256-bit key) while non-destructively preserving the
+ * outgoing key inside the local + client-wrapped cloud keyring history ring so existing
+ * severed Spoke Relink commitments and in-flight E2EE staging rows remain recoverable.
+ */
+export async function rotateStagingVaultSecret(
+  userId: string,
+  explicitNextSecret?: string
+): Promise<{ activeSecret: string; previousSecrets: string[] }> {
+  const cleanUid = String(userId || "").trim();
+  if (!cleanUid) {
+    throw new Error("Cannot rotate staging secret without an authenticated user ID.");
+  }
+  const current = await resolveStagingVaultSecret(cleanUid).catch(() => "");
+  const nextSecret =
+    explicitNextSecret && isValidPlainStagingSecret(explicitNextSecret)
+      ? explicitNextSecret.trim()
+      : generateRandom256BitHex();
+  setActiveStagingSecretPreservingHistory(
+    cleanUid,
+    nextSecret,
+    current ? [current] : undefined
+  );
+  syncedKeyringSecrets.delete(cleanUid);
+  syncStagingSecretToKeyring(cleanUid, nextSecret);
+  return {
+    activeSecret: nextSecret,
+    previousSecrets: getPreviousStagingVaultSecrets(cleanUid),
+  };
 }
 
 async function deriveLocalKeyringWrappingKey(
@@ -119,12 +288,24 @@ async function deriveLocalKeyringWrappingKey(
 async function wrapSecretForCloudKeyring(
   userId: string,
   plainSecret: string,
-  wrapKey: CryptoKey
+  wrapKey: CryptoKey,
+  previousSecrets?: string[]
 ): Promise<string> {
   const cleanUid = String(userId || "").trim().toLowerCase();
   const iv = window.crypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(`zkkr1:${cleanUid}`);
-  const pt = new TextEncoder().encode(plainSecret);
+  const cleanPrev = (previousSecrets ?? getPreviousStagingVaultSecrets(userId))
+    .filter((s) => isValidPlainStagingSecret(s) && s.trim() !== plainSecret.trim())
+    .slice(0, MAX_STAGING_SECRET_HISTORY);
+  const serialized =
+    cleanPrev.length > 0
+      ? JSON.stringify({
+          v: 2,
+          active: plainSecret.trim(),
+          previous: cleanPrev,
+        })
+      : plainSecret.trim();
+  const pt = new TextEncoder().encode(serialized);
   const ctBuf = await window.crypto.subtle.encrypt(
     {
       name: "AES-GCM",
@@ -141,7 +322,7 @@ async function unwrapSecretFromCloudKeyring(
   userId: string,
   envelope: string,
   wrapKey: CryptoKey
-): Promise<string | null> {
+): Promise<{ active: string; previous: string[] } | null> {
   if (!isWrappedKeyringEnvelope(envelope)) return null;
   const body = envelope.slice(KEYRING_ENVELOPE_PREFIX.length);
   const sepIdx = body.indexOf("$");
@@ -161,7 +342,21 @@ async function unwrapSecretFromCloudKeyring(
       ct as unknown as BufferSource
     );
     const decoded = new TextDecoder().decode(ptBuf).trim();
-    return decoded.length >= 32 ? decoded : null;
+    if (decoded.startsWith("{")) {
+      const parsed = JSON.parse(decoded);
+      const active = typeof parsed?.active === "string" ? parsed.active.trim() : "";
+      if (isValidPlainStagingSecret(active)) {
+        const previous = Array.isArray(parsed?.previous)
+          ? parsed.previous
+              .filter((p: unknown) => isValidPlainStagingSecret(p) && p.trim() !== active)
+              .map((p: string) => p.trim())
+              .slice(0, MAX_STAGING_SECRET_HISTORY)
+          : [];
+        return { active, previous };
+      }
+      return null;
+    }
+    return isValidPlainStagingSecret(decoded) ? { active: decoded, previous: [] } : null;
   } catch {
     return null;
   }
@@ -196,14 +391,17 @@ export async function primeKeyringWrappingSecret(
 export function clearLocalStagingSecrets(userId?: string): void {
   if (userId) {
     inMemoryStagingSecrets.delete(userId);
+    inMemoryPreviousSecrets.delete(userId);
     inMemoryWrappingKeys.delete(userId);
     syncedKeyringSecrets.delete(userId);
     try {
       localStorage.removeItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`);
+      localStorage.removeItem(`${STAGING_SECRET_HISTORY_PREFIX}${userId}`);
     } catch {}
     return;
   }
   inMemoryStagingSecrets.clear();
+  inMemoryPreviousSecrets.clear();
   inMemoryWrappingKeys.clear();
   syncedKeyringSecrets.clear();
   derivedAesKeyCache.clear();
@@ -212,7 +410,11 @@ export function clearLocalStagingSecrets(userId?: string): void {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(STAGING_SECRET_STORAGE_PREFIX)) {
+        if (
+          k &&
+          (k.startsWith(STAGING_SECRET_STORAGE_PREFIX) ||
+            k.startsWith(STAGING_SECRET_HISTORY_PREFIX))
+        ) {
           keysToRemove.push(k);
         }
       }
@@ -240,9 +442,7 @@ function captureUrlFragmentStagingSecret(userId: string): string | null {
   if (!fragmentSecret || fragmentSecret.length < 32 || !/^[A-Za-z0-9_-]+$/.test(fragmentSecret)) {
     return null;
   }
-  try {
-    localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`, fragmentSecret);
-  } catch {}
+  setActiveStagingSecretPreservingHistory(userId, fragmentSecret);
   try {
     params.delete("k");
     params.delete("staging_secret");
@@ -271,10 +471,7 @@ export async function resolveStagingVaultSecret(
 
   if (explicitSecret && explicitSecret.trim().length >= 32) {
     const clean = explicitSecret.trim();
-    inMemoryStagingSecrets.set(userId, clean);
-    try {
-      localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`, clean);
-    } catch {}
+    setActiveStagingSecretPreservingHistory(userId, clean);
     syncStagingSecretToKeyring(userId, clean);
     return clean;
   }
@@ -343,9 +540,16 @@ export async function resolveStagingVaultSecret(
                   rawStored,
                   wrapKey
                 );
-                if (unwrapped) {
-                  keyringSecret = unwrapped;
-                  syncedKeyringSecrets.set(userId, unwrapped);
+                if (unwrapped?.active) {
+                  keyringSecret = unwrapped.active;
+                  if (unwrapped.previous.length > 0) {
+                    archivePreviousStagingVaultSecret(
+                      userId,
+                      unwrapped.previous,
+                      unwrapped.active
+                    );
+                  }
+                  syncedKeyringSecrets.set(userId, unwrapped.active);
                 }
               } catch {}
             }
@@ -369,12 +573,19 @@ export async function resolveStagingVaultSecret(
 
     const cloudSecret = keyringSecret || legacyJwtSecret;
     if (cloudSecret) {
-      inMemoryStagingSecrets.set(userId, cloudSecret);
-      try {
-        localStorage.setItem(`${STAGING_SECRET_STORAGE_PREFIX}${userId}`, cloudSecret);
-      } catch {}
-      // Seal legacy JWT or legacy plaintext DB secret into a zkkr1$ client-wrapped envelope
-      if (legacyJwtSecret || !keyringSecret || syncedKeyringSecrets.get(userId) !== cloudSecret) {
+      const priorHistoryCount = getPreviousStagingVaultSecrets(userId).length;
+      setActiveStagingSecretPreservingHistory(userId, cloudSecret);
+      const nextHistoryCount = getPreviousStagingVaultSecrets(userId).length;
+      // Seal legacy JWT, legacy plaintext DB secret, or newly merged local history into a zkkr1$ client-wrapped envelope
+      if (
+        legacyJwtSecret ||
+        !keyringSecret ||
+        nextHistoryCount > priorHistoryCount ||
+        syncedKeyringSecrets.get(userId) !== cloudSecret
+      ) {
+        if (nextHistoryCount > priorHistoryCount) {
+          syncedKeyringSecrets.delete(userId);
+        }
         syncStagingSecretToKeyring(userId, cloudSecret, Boolean(legacyJwtSecret));
       }
       return cloudSecret;
@@ -521,6 +732,7 @@ export interface SpokeRelinkLedgerEntry {
   label: string;
   workspaceId?: string;
   spokeProfileId?: string;
+  commitmentFingerprint?: string;
   lastSyncedAt: string;
 }
 
@@ -581,6 +793,11 @@ export function readSpokeRelinkLedger(userId: string): SpokeRelinkLedgerEntry[] 
           )
             ? item.spokeProfileId.trim().toLowerCase()
             : undefined,
+        commitmentFingerprint:
+          typeof item.commitmentFingerprint === "string" &&
+          /^[0-9a-f]{16,64}$/i.test(item.commitmentFingerprint.trim())
+            ? item.commitmentFingerprint.trim().toLowerCase().slice(0, 16)
+            : undefined,
         lastSyncedAt: String(item.lastSyncedAt || new Date().toISOString()),
       }));
   } catch {
@@ -595,7 +812,13 @@ export function readSpokeRelinkLedger(userId: string): SpokeRelinkLedgerEntry[] 
  */
 export function recordSpokeRelinkLedgerEntry(
   userId: string,
-  entry: { scope: string; label?: string; workspaceId?: string; spokeProfileId?: string }
+  entry: {
+    scope: string;
+    label?: string;
+    workspaceId?: string;
+    spokeProfileId?: string;
+    commitmentFingerprint?: string;
+  }
 ): void {
   const cleanUid = String(userId || "").trim().toLowerCase();
   const normScope = normalizeSpokeRelinkScope(entry?.scope);
@@ -611,6 +834,11 @@ export function recordSpokeRelinkLedgerEntry(
       )
         ? entry.spokeProfileId.trim().toLowerCase()
         : prevMatch?.spokeProfileId;
+    const cleanCommitFp =
+      typeof entry.commitmentFingerprint === "string" &&
+      /^[0-9a-f]{16,64}$/i.test(entry.commitmentFingerprint.trim())
+        ? entry.commitmentFingerprint.trim().toLowerCase().slice(0, 16)
+        : prevMatch?.commitmentFingerprint;
     const nextEntry: SpokeRelinkLedgerEntry = {
       scope: normScope,
       host,
@@ -623,6 +851,7 @@ export function recordSpokeRelinkLedgerEntry(
         ? String(entry.workspaceId).trim()
         : prevMatch?.workspaceId,
       ...(cleanSpokePid ? { spokeProfileId: cleanSpokePid } : {}),
+      ...(cleanCommitFp ? { commitmentFingerprint: cleanCommitFp } : {}),
       lastSyncedAt: new Date().toISOString(),
     };
     const filtered = existing.filter((it) => it.scope !== normScope);
@@ -741,12 +970,75 @@ export async function buildSpokeRelinkToken(
   spokeScopeOverride?: string
 ): Promise<string> {
   const resolvedOpts = resolveRelinkOptions(optionsOrSecret, spokeScopeOverride);
+  if (!resolvedOpts.explicitSecret) {
+    const candidates = await buildSpokeRelinkTokenCandidates(userId, resolvedOpts);
+    return candidates.primaryToken;
+  }
   const targetSpokeProfileUid = resolveEffectiveSpokeProfileUuidForRelink(userId, resolvedOpts);
   const claimSecret = await deriveSpokeRelinkSecret(
     userId,
     resolvedOpts
   );
   return `SRK1.${targetSpokeProfileUid}.${claimSecret}`;
+}
+
+/**
+ * Builds the primary `SRK1` Spoke Relink Token from the active secret plus any distinct
+ * historical fallback tokens from rotated `staging_vault_secret_v2` entries preserved in
+ * the user's keyring ring (ensuring already-severed Spokes remain claimable after key rotation).
+ */
+export async function buildSpokeRelinkTokenCandidates(
+  userId: string,
+  optionsOrSecret?: string | SpokeRelinkOptions,
+  spokeScopeOverride?: string
+): Promise<{
+  primaryToken: string;
+  fallbackTokens: string[];
+  allTokens: string[];
+  matchedFingerprintToken: string | null;
+}> {
+  const resolvedOpts = resolveRelinkOptions(optionsOrSecret, spokeScopeOverride);
+  const targetSpokeProfileUid = resolveEffectiveSpokeProfileUuidForRelink(userId, resolvedOpts);
+  const activeSecret = await resolveStagingVaultSecret(userId, resolvedOpts.explicitSecret);
+  const priorSecrets = resolvedOpts.explicitSecret
+    ? []
+    : getPreviousStagingVaultSecrets(userId);
+  const normScope = normalizeSpokeRelinkScope(resolvedOpts.spokeScope);
+  const ledgerEntry = normScope
+    ? readSpokeRelinkLedger(userId).find((it) => it.scope === normScope)
+    : undefined;
+  const targetCommitFp = ledgerEntry?.commitmentFingerprint || "";
+
+  const allTokens: string[] = [];
+  let matchedFingerprintToken: string | null = null;
+
+  for (const secretCandidate of [activeSecret, ...priorSecrets]) {
+    const claimSecret = await deriveSpokeRelinkSecret(userId, {
+      ...resolvedOpts,
+      explicitSecret: secretCandidate,
+    });
+    const token = `SRK1.${targetSpokeProfileUid}.${claimSecret}`;
+    if (!allTokens.includes(token)) {
+      allTokens.push(token);
+      if (targetCommitFp && !matchedFingerprintToken) {
+        const commitHash = await sha256HexUtf8(
+          `sanctuary_spoke_relink_v1:${targetSpokeProfileUid}:${claimSecret}`
+        );
+        if (commitHash.slice(0, 16).toLowerCase() === targetCommitFp.toLowerCase()) {
+          matchedFingerprintToken = token;
+        }
+      }
+    }
+  }
+
+  const primaryToken = matchedFingerprintToken || allTokens[0];
+  const fallbackTokens = allTokens.filter((tok) => tok !== primaryToken);
+  return {
+    primaryToken,
+    fallbackTokens,
+    allTokens: [primaryToken, ...fallbackTokens],
+    matchedFingerprintToken,
+  };
 }
 
 export function parseSpokeRelinkToken(
@@ -1054,16 +1346,26 @@ export async function collectAllCitizenStagingTokens(
 ): Promise<string[]> {
   if (!userId) return [];
   try {
-    const secret = await resolveStagingVaultSecret(userId);
+    const activeSecret = await resolveStagingVaultSecret(userId);
+    const secrets = [
+      activeSecret,
+      ...getPreviousStagingVaultSecrets(userId).slice(0, 2),
+    ];
     const normEmail = (email || "").trim().toLowerCase();
-    const tokens = await Promise.all([
-      deriveUserStagingToken(userId, normEmail, secret),
-      deriveUserSupporterVaultToken(userId, normEmail, secret),
-      deriveUserNotificationSyncToken(userId, normEmail, secret),
-      sha256HexUtf8(`sanctuary_citizen_companion_v2:${userId}:${normEmail}:${secret}`),
-      sha256HexUtf8(`sanctuary_companion_radar_v1:${userId}:${normEmail}:${secret}`),
-    ]);
-    return Array.from(new Set(tokens.filter((t) => /^[0-9a-f]{64}$/i.test(t))));
+    const tokenBatches = await Promise.all(
+      secrets.map((secret) =>
+        Promise.all([
+          deriveUserStagingToken(userId, normEmail, secret),
+          deriveUserSupporterVaultToken(userId, normEmail, secret),
+          deriveUserNotificationSyncToken(userId, normEmail, secret),
+          sha256HexUtf8(`sanctuary_citizen_companion_v2:${userId}:${normEmail}:${secret}`),
+          sha256HexUtf8(`sanctuary_companion_radar_v1:${userId}:${normEmail}:${secret}`),
+        ])
+      )
+    );
+    return Array.from(
+      new Set(tokenBatches.flat().filter((t) => /^[0-9a-f]{64}$/i.test(t)))
+    );
   } catch {
     return [];
   }
@@ -1134,16 +1436,23 @@ export async function decryptWithStagingKeyFallback(
   ciphertext: Uint8Array
 ): Promise<ArrayBuffer> {
   let lastErr: unknown = null;
-  for (const iterations of [STAGING_PBKDF2_ITERATIONS, LEGACY_STAGING_PBKDF2_ITERATIONS]) {
-    try {
-      const key = await deriveAesGcmKey(userId, email, salt, undefined, iterations);
-      return await window.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: iv as unknown as BufferSource },
-        key,
-        ciphertext as unknown as BufferSource
-      );
-    } catch (e) {
-      lastErr = e;
+  const activeSecret = await resolveStagingVaultSecret(userId);
+  const candidateSecrets = [
+    activeSecret,
+    ...getPreviousStagingVaultSecrets(userId).slice(0, 3),
+  ];
+  for (const secretCandidate of candidateSecrets) {
+    for (const iterations of [STAGING_PBKDF2_ITERATIONS, LEGACY_STAGING_PBKDF2_ITERATIONS]) {
+      try {
+        const key = await deriveAesGcmKey(userId, email, salt, secretCandidate, iterations);
+        return await window.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: iv as unknown as BufferSource },
+          key,
+          ciphertext as unknown as BufferSource
+        );
+      } catch (e) {
+        lastErr = e;
+      }
     }
   }
   throw lastErr;

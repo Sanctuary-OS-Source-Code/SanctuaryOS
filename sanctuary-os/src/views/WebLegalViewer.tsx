@@ -156,6 +156,28 @@ export default function WebLegalViewer() {
       }
     >
       <div className="flex flex-col gap-5 mt-2 relative z-10 w-full pb-8">
+        <SidePanelHeroCard
+          icon={t("icon_gavel", "gavel")}
+          overline={t("legal_subtitle", "Sanctuary Foundry OS")}
+          title={
+            legalContent?.title ||
+            activeLegal?.toUpperCase() ||
+            t("legal_subtitle", "Legal Document")
+          }
+          description={t(
+            "subtitle_sanctuary_alerts",
+            "Official legal terms, privacy policy, and end-user license agreement."
+          )}
+          badge={`V${stableVersion}`}
+          badgeIcon={t("icon_verified", "verified")}
+          variant="accent"
+        >
+          <LegalDocVersionInfoBlock
+            content={legalContent?.message || legalContent?.content}
+            updatedAt={legalContent?.updated_at}
+          />
+        </SidePanelHeroCard>
+
         <SidePanelFilterBar className="sm:grid-cols-2 gap-3">
           <DashboardStatTile
             variant="filter"
@@ -203,28 +225,6 @@ export default function WebLegalViewer() {
             onClick={() => setActiveLegal("partners")}
           />
         </SidePanelFilterBar>
-
-        <SidePanelHeroCard
-          icon={t("icon_gavel", "gavel")}
-          overline={t("legal_subtitle", "Sanctuary Foundry OS")}
-          title={
-            legalContent?.title ||
-            activeLegal?.toUpperCase() ||
-            t("legal_subtitle", "Legal Document")
-          }
-          description={t(
-            "subtitle_sanctuary_alerts",
-            "Official legal terms, privacy policy, and end-user license agreement."
-          )}
-          badge={`V${stableVersion}`}
-          badgeIcon={t("icon_verified", "verified")}
-          variant="accent"
-        >
-          <LegalDocVersionInfoBlock
-            content={legalContent?.message || legalContent?.content}
-            updatedAt={legalContent?.updated_at}
-          />
-        </SidePanelHeroCard>
 
         {loading ? (
           <EmptyState

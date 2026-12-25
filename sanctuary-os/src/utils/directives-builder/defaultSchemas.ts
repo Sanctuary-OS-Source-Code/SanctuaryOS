@@ -1,6 +1,6 @@
-import { DirectiveSlug } from "../directivesSync";
+import { CANONICAL_DIRECTIVES, DirectiveSlug } from "../directivesSync";
 import type { DirectiveBuilderSchema } from "./types";
-import { defaultT, interpolateDynamicText } from "./types";
+import { CURRENT_DIRECTIVE_SCHEMA_VERSION, defaultT, interpolateDynamicText } from "./types";
 import { getElevatedRolesCards } from "./seeds/elevatedRolesSeed";
 import { buildCitizenGuideSchema } from "./seeds/citizenGuideSeed";
 import { buildPhaseRoadmapSchema } from "./seeds/phaseRoadmapSeed";
@@ -27,5 +27,24 @@ export function getDefaultDirectiveBuilderSchema(
   if (slug === "master_architecture") {
     return buildMasterArchitectureSchema(t, g, elevatedRolesCards);
   }
-  return buildMasterProtocolsSchema(t, g, elevatedRolesCards);
+  if (slug === "master_protocols") {
+    return buildMasterProtocolsSchema(t, g, elevatedRolesCards);
+  }
+
+  const canonicalMeta = CANONICAL_DIRECTIVES[slug];
+  return {
+    slug,
+    title: g(canonicalMeta?.title || slug),
+    summary: g(canonicalMeta?.summary || ""),
+    _schemaVersion: CURRENT_DIRECTIVE_SCHEMA_VERSION,
+    tabs: [
+      {
+        id: "sections",
+        icon: t("icon_menu_book", "menu_book"),
+        label: t("overview", "Overview"),
+        value: g(canonicalMeta?.category || t("sections", "Sections")),
+        cards: [],
+      },
+    ],
+  };
 }

@@ -1,6 +1,6 @@
 # Zero-Custody Trade-Offs & Known Boundaries
 
-**Effective Date:** December 20, 2026 | **Document ID:** `SOP-SEC-08 (V1.0)` | **Source:** Post-Dev.21 Audit
+**Effective Date:** December 25, 2026 | **Document ID:** `SOP-SEC-08 (V1.1)` | **Source:** Post-Dev.21 & Dev.23 Hardening Audits
 
 ---
 
@@ -19,10 +19,13 @@ Sanctuary OS refuses to hold master keys, user email, or central admin backdoors
 - **Why:** `profiles.email` is permanently omitted and `auth.webauthn_credentials` stores only public keys and signature counters. There is no email bailout and no admin reset path — adding either would create the exact backdoor the platform exists to avoid.
 - **Mitigation shipped:** The post-signup **Emergency Recovery Kit** card now always shows a *No backdoor, by design* disclosure (`auth_zero_custody_lockout_warn`) telling Citizens to keep at least two of the three factors safe.
 
-### 1.2 Dormant Citizen After "Cut the Cord"
+### 1.2 Dormant Citizen After "Cut the Cord" & Key Rotation Continuity
 - **What happens:** Pairwise `UUIDv8` migration and `SRK1` relink commitments (`sanctuary_internal.spoke_relink_commitments`) are created lazily, only when a Citizen signs in and syncs with a Spoke. If a Partner Spoke executes **Cut the Cord** before a dormant Citizen ever synced, the severed Spoke holds no commitment for them and the client refuses to fall back to the raw Hub UUID.
 - **Why:** Falling back to the raw Hub UUID would re-open cross-Spoke correlation for every Citizen to rescue a few dormant ones.
-- **Mitigation shipped:** Onboarding now advises Citizens to sign in to each Spoke they care about at least once (`auth_dormant_spoke_relink_warn`).
+- **Mitigation & Rotation Continuity shipped:**
+  - Onboarding advises Citizens to sign in to each Spoke they care about at least once (`auth_dormant_spoke_relink_warn`), and `secure_sync_spoke_profile` now registers the `SRK1` commitment hash on the very first visit without waiting for a second workspace switch.
+  - **Client Secret Rotation Ring (`zkkr1$` v2) & Encrypted `.sanctuary.vault.json` Capsules:** Rotating or replacing a Citizen's `staging_vault_secret_v2` preserves up to 8 outgoing 256-bit secrets in a local + client-wrapped cloud keyring history ring. Live Spokes automatically re-sync their commitment fingerprint on visit, while already-severed Spokes automatically match their recorded 16-hex commitment fingerprint. Offline exports now seal all Spoke `SRK1` tokens (including `fallbackTokens`) and post-signup Emergency Recovery Kits inside AES-256-GCM (`600,000`-iteration PBKDF2-HMAC-SHA-256) `.sanctuary.vault.json` capsules—never plaintext `.txt` files—with 45-second clipboard auto-scrubbing so infostealers (such as BLINDINGCAN / ChromElevator) cannot scrape `~/Downloads/*.txt` or residual clipboard buffers.
+  - **Hub Master-Key Isolation (`SPOKE_IDENTITY_ROOT_KEY`):** Pairwise Spoke UUIDs can be pinned to `SPOKE_IDENTITY_ROOT_KEY` independently of `SPOKE_VAULT_MASTER_KEY` envelope rotations, and `ensurePairwiseSpokeProfileMigrated` also checks `SPOKE_IDENTITY_PREVIOUS_KEYS` / `SPOKE_VAULT_PREVIOUS_KEYS` to seamlessly migrate active profiles if the identity key itself is ever rotated.
 
 ---
 
@@ -36,6 +39,8 @@ Sanctuary OS refuses to hold master keys, user email, or central admin backdoors
 | Positional FOMOD drift | Major installer menu refactors break Quartermaster positional replay. | Replaying stale choices into a restructured installer is worse than asking again. |
 | HTML auth gates in SideBrowser | Logins, paywalls, and CAPTCHAs on creator pages stall the queue. | Sanctuary never bypasses creator authentication or anti-bot challenges. |
 | Pre-equipped rivals + broken-up suites | Can flip deterministic winners into manual pre-flight alerts. | Human review beats a silent wrong winner. |
+| Publisher-locked online-only games & DRM | Sanctuary OS cannot revive games whose core logic or auth is locked behind dead proprietary publisher servers (`17 U.S.C. § 1201`). | We keep our own OS always alive offline, preserve local states/rollbacks (Time Capsule), and keep communities alive via External Spokes & Static Edge — only legislative mandates (like Stop Killing Games) or official offline/server-binary releases can unlock the game binary itself. |
+| Open social feeds & Citizen DMs | Permanently omitted; Comm-Link is strictly a one-way Verified Mason release channel. | Modern age-verification laws force a binary between government IDs or omitting open public posting. We choose Zero-ID and stay the operational & creation layer while Discord/forums remain the public square. |
 
 ---
 
@@ -79,7 +84,7 @@ Split-Custody Double-Envelope encryption protects static dumps and offline secre
 
 - **Wayfinder drift refusal:** Keepers Core cannot silently patch an uncooperative Spoke's database (`repair_spoke_database_health()` is Wayfinder-governed). It can only escalate openly: `Warning → Strike → Cut the Cord`.
 - **Abandoned Spoke Protocol:** Requires 60 consecutive days of zero Wayfinder/Oversight governance activity **plus** an active legal, child-safety, malware, or continuity trigger.
-- **Single Hub gravity:** Keepers Core runs on one central Hub project. If it goes dark, global SSO, Hub directory discovery, and `game-gateway` proxying go with it; Spokes continue in Standalone / External modes.
+- **Single Hub gravity — degraded local & Direct-Spoke continuity:** Keepers Core Auth and `game-gateway` run on one central Hub project, so new global SSO logins, cross-Spoke federated mutations, and FIDO2 Elevated Hub step-ups pause if Keepers Core goes dark (fail-closed on privileged writes so security is never weakened). However, the client bounds Hub boot checks to `3.5s` and fails gracefully into **Local & Direct-Spoke Continuity Mode**: Local `{Vault}`, `{Blueprints}`, Symlink Deployer, Conflict Radar, Workbench, Time Capsule, Static Edge `.sanctuary.manifest.json` polling, offline `SRK1` Relink Token derivation, cached Partner Spoke Tier-0 `{Nexus}` / Comm-Link direct reads, and Standalone / External Spokes all continue operating without interruption.
 
 ---
 

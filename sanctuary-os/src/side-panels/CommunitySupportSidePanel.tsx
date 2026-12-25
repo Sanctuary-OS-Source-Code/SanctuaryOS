@@ -945,23 +945,6 @@ export function CommunitySupportSidePanel({
       panelZ={panelZ}
     >
       <div className="flex flex-col gap-4 mt-2 relative z-10 w-full pb-8">
-        {/* TARGET PARTNER SELECTOR (FOUNDRY & ACTIVE SPOKE — 2 CENTERED TILES) */}
-        {!singlePartnerOnly && (
-          <SidePanelFilterBar className="grid-cols-2 gap-3">
-            {spokeTileOptions.map((opt) => (
-              <DashboardStatTile
-                key={opt.id}
-                variant="filter"
-                className="!w-full"
-                icon={opt.icon || t("icon_sports_esports", "sports_esports")}
-                label={opt.label}
-                isActive={String(selectedPartnerId) === String(opt.id)}
-                onClick={() => setSelectedPartnerId(String(opt.id))}
-              />
-            ))}
-          </SidePanelFilterBar>
-        )}
-
         {/* SELECTED COMMUNITY DONATION HERO CARD */}
         <SidePanelHeroCard
           icon={
@@ -1097,6 +1080,23 @@ export function CommunitySupportSidePanel({
             </div>
           )}
         </SidePanelHeroCard>
+
+        {/* TARGET PARTNER SELECTOR (FOUNDRY & ACTIVE SPOKE — 2 CENTERED TILES) */}
+        {!singlePartnerOnly && (
+          <SidePanelFilterBar className="grid-cols-2 gap-3">
+            {spokeTileOptions.map((opt) => (
+              <DashboardStatTile
+                key={opt.id}
+                variant="filter"
+                className="!w-full"
+                icon={opt.icon || t("icon_sports_esports", "sports_esports")}
+                label={opt.label}
+                isActive={String(selectedPartnerId) === String(opt.id)}
+                onClick={() => setSelectedPartnerId(String(opt.id))}
+              />
+            ))}
+          </SidePanelFilterBar>
+        )}
 
         {/* COLLAPSIBLE OUTLINE SECTIONS (ZERO DOUBLE TAB BARS) */}
         <SidePanelAccordion

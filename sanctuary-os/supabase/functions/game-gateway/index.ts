@@ -261,6 +261,7 @@ serve(async (req) => {
     const v_spoke_user_id = await derivePairwiseSpokeUserId(String(game.id), v_hub_user_id)
     await ensurePairwiseSpokeProfileMigrated({
       gameDb,
+      spokeGameId: String(game.id),
       hubUserId: v_hub_user_id,
       spokeUserId: v_spoke_user_id,
     })

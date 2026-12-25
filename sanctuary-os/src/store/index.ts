@@ -1907,11 +1907,11 @@ export const useStore = create<GlobalState>((set) => ({
   setNexusAvailableUpdates: (nexusAvailableUpdates) => set({ nexusAvailableUpdates }),
   nexusUpdateTabs: [],
   setNexusUpdateTabs: (nexusUpdateTabs) => set({ nexusUpdateTabs }),
-  showImages: localStorage.getItem("sanctuary_show_images") !== "false",
+  showImages: typeof localStorage !== "undefined" ? localStorage.getItem("sanctuary_show_images") !== "false" : true,
   setShowImages: (showImages) => { safeLocalStorageSetItem("sanctuary_show_images", showImages.toString()); set({ showImages }); },
-  showCommLinkImages: localStorage.getItem("sanctuary_show_commlink_images") !== "false",
+  showCommLinkImages: typeof localStorage !== "undefined" ? localStorage.getItem("sanctuary_show_commlink_images") !== "false" : true,
   setShowCommLinkImages: (showCommLinkImages) => { safeLocalStorageSetItem("sanctuary_show_commlink_images", showCommLinkImages.toString()); set({ showCommLinkImages }); },
-  patchFireDrillEnabled: localStorage.getItem("sanctuary_patch_fire_drill_enabled") !== "false",
+  patchFireDrillEnabled: typeof localStorage !== "undefined" ? localStorage.getItem("sanctuary_patch_fire_drill_enabled") !== "false" : true,
   setPatchFireDrillEnabled: (patchFireDrillEnabled) => { safeLocalStorageSetItem("sanctuary_patch_fire_drill_enabled", patchFireDrillEnabled.toString()); set({ patchFireDrillEnabled }); },
   dateFormat: getStoredDateFormat(),
   setDateFormat: (dateFormat) => {
@@ -1933,7 +1933,7 @@ export const useStore = create<GlobalState>((set) => ({
       window.dispatchEvent(new CustomEvent("sanctuary_card_size_changed", { detail: { cardSize: valid } }));
     }
   },
-  localOnly: localStorage.getItem("sanctuary_local_only") === "true",
+  localOnly: typeof localStorage !== "undefined" ? localStorage.getItem("sanctuary_local_only") === "true" : false,
   setLocalOnly: (localOnly) => {
     safeLocalStorageSetItem("sanctuary_local_only", localOnly.toString());
     set({ localOnly });
@@ -2332,18 +2332,34 @@ export const syncGameDatabases = async (preloadedLocalWorkspaces?: any[]) => {
 
   const performNetworkSync = async () => {
     try {
-      const { supabaseAuth } = await import('../supabase');
+      const {
+        supabaseAuth,
+        isHubNetworkOrGatewayOutageError,
+        setHubAuthDegraded,
+      } = await import('../supabase');
       const { data: games, error } = await supabaseAuth
         .from('sanctuary_games')
         .select('id, name, schema_id, supabase_url, supabase_anon_key, icon, is_active, is_keepers_only, launch_stage')
         .neq('is_active', false);
 
       if (error) {
-        const hubErrPrefix = translateStoreStatus('status_hub_db_error', 'Hub Database Error');
-        useStore.getState().pushStatus(`${hubErrPrefix}: ${error.message}`, 'error');
+        if (isHubNetworkOrGatewayOutageError(error)) {
+          setHubAuthDegraded(true);
+          if (cachedGames.length === 0 && (!preloadedLocalWorkspaces || preloadedLocalWorkspaces.length === 0)) {
+            const degradedMsg = translateStoreStatus(
+              'status_hub_degraded_local_continuity',
+              'Global Auth Hub unreachable — running in local & Direct-Spoke continuity mode.'
+            );
+            useStore.getState().pushStatus(degradedMsg, 'info');
+          }
+        } else {
+          const hubErrPrefix = translateStoreStatus('status_hub_db_error', 'Hub Database Error');
+          useStore.getState().pushStatus(`${hubErrPrefix}: ${error.message}`, 'error');
+        }
       }
 
       if (Array.isArray(games)) {
+        setHubAuthDegraded(false);
         const isKeeperNow = useStore.getState().osRole === 'keeper';
         const activeGames = games.filter((g: any) => isGameVisibleToClient(g, isKeeperNow));
         safeLocalStorageSetItem(CACHED_GAME_DBS_KEY, JSON.stringify(activeGames));

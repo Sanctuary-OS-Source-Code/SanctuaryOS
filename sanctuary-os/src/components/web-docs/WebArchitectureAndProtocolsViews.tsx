@@ -1,12 +1,20 @@
+import { useMemo, useState } from "react";
 import {
+  ActionPill,
   DashboardStatTile,
+  EmptyState,
+  PillarInfoCard,
+  SidePanel,
   SidePanelFilterBar,
-  ActionButton,
+  SidePanelHeroCard,
+  StatBox,
+  UniversalGroup,
+  VAULT_CHIP_CLASS,
 } from "../../shared";
+import { UniversalCard } from "../universal/UniversalCard";
 import { renderCleanInlineText } from "../release-notes/ReleaseMarkdownViewer";
 import {
   InteractiveForkingGuideView,
-  BalancedCardColumns,
   renderDirectiveHeading,
 } from "../InteractiveForkingGuideView";
 
@@ -319,8 +327,25 @@ export function WebArchitectureView({
       },
     ];
 
+    const [archSearch, setArchSearch] = useState("");
+    const [selectedArchCard, setSelectedArchCard] = useState<{
+      icon: string;
+      title: string;
+      desc: string;
+      pillarBadge: string;
+      pillarHeading: string;
+    } | null>(null);
+
+    const normalizedArchSearch = archSearch.trim().toLowerCase();
+    const filteredArchCards = useMemo(() => {
+      if (!normalizedArchSearch) return activePillar.cards;
+      return activePillar.cards.filter((c: any) =>
+        `${c.title} ${c.desc}`.toLowerCase().includes(normalizedArchSearch)
+      );
+    }, [activePillar.cards, normalizedArchSearch]);
+
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         {/* 4 Pillar Tiles (Responsive SidePanel Filter Grid) */}
         <SidePanelFilterBar className="sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {archPillarDefs.map((pDef) => {
@@ -350,59 +375,232 @@ export function WebArchitectureView({
           })}
         </SidePanelFilterBar>
 
-        {/* Clean 3-Tier Hero Container */}
-        <div className="relative glass-panel rounded-2xl p-5 flex flex-col gap-4 min-w-0 overflow-hidden border !border-[color-mix(in_srgb,var(--text)_22%,transparent)]">
-          <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined !text-[22px]">
-                {activePillar.icon}
-              </span>
-            </div>
+        {/* Search Bar */}
+        <ActionPill
+          searchQuery={archSearch}
+          setSearchQuery={setArchSearch}
+          searchPlaceholder={t("sd_arch_search_placeholder", "Search architecture systems...") as string}
+          className="w-full"
+        />
 
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider shrink-0 whitespace-nowrap">
-              <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                {activePillar.icon}
-              </span>
-              <span>{t("active", "Active")}</span>
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-1 mt-0.5 min-w-0">
-            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--accent)] break-words">
-              {activePillar.badge}
-            </span>
-            <h3 className="text-base sm:text-lg font-black tracking-tight text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] m-0">
-              {renderDirectiveHeading(activePillar.heading)}
-            </h3>
-            <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-              {renderCleanInlineText(activePillar.summary)}
-            </p>
-          </div>
-
-          <BalancedCardColumns
-            items={activePillar.cards}
-            columns={2}
-            className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-            renderItem={(c: any, idx: any) => (
-              <div
+        {/* Layer 1: At-a-Glance 2-Column Subsystem Cards */}
+        {filteredArchCards.length === 0 ? (
+          <EmptyState
+            icon={activePillar.icon}
+            title={t("no_results", "No matching items found.")}
+          />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+            {filteredArchCards.map((c: any, idx: number) => (
+              <UniversalCard
                 key={`${c.title}-${idx}`}
-                className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
+                layout="vertical-compact"
+                icon={c.icon}
+                title={c.title}
+                subtitle={activePillar.heading}
+                onClick={() =>
+                  setSelectedArchCard({
+                    icon: c.icon,
+                    title: c.title,
+                    desc: c.desc,
+                    pillarBadge: activePillar.badge,
+                    pillarHeading: activePillar.heading,
+                  })
+                }
+                className="w-full h-full"
+                imageOverlay={
+                  <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                    <span className={VAULT_CHIP_CLASS}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {c.icon}
+                      </span>
+                      <span>{activePillar.badge.split("•")[0].trim()}</span>
+                    </span>
+                  </div>
+                }
+                footer={
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80">
+                      {`${t("system", "System")} ${String(idx + 1).padStart(2, "0")}`}
+                    </span>
+                    <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                      <span>{t("inspect", "Inspect")}</span>
+                      <span className="material-symbols-outlined !text-[13px] leading-none">
+                        {t("icon_arrow_forward", "arrow_forward")}
+                      </span>
+                    </span>
+                  </div>
+                }
               >
-                <div className="flex items-start gap-2 min-w-0">
-                  <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                    {c.icon}
-                  </span>
-                  <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                    {renderDirectiveHeading(c.title)}
-                  </h4>
-                </div>
-                <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
+                <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
                   {renderCleanInlineText(c.desc)}
                 </p>
+              </UniversalCard>
+            ))}
+          </div>
+        )}
+
+        {/* Layer 2: Under-the-Hood Architecture Subsystem Detail Drawer */}
+        {selectedArchCard && (() => {
+          const splitArchitectureBreakdown = (
+            rawText: string
+          ): Array<{ title: string; body: string }> => {
+            const text = (rawText || "").trim();
+            if (!text) return [];
+
+            // 1. Detect structured "Feature Title: Details..." segments joined by ". "
+            const labelRegex =
+              /(?:^|\.\s+)([A-Z0-9][A-Za-z0-9 &/+().,'-]{2,76}):\s+(?=[A-Z0-9a-z.`"'(])/g;
+            const hits: Array<{ matchStart: number; bodyStart: number; title: string }> = [];
+            let m: RegExpExecArray | null;
+            while ((m = labelRegex.exec(text)) !== null) {
+              const candidateTitle = m[1].trim();
+              // Ignore short protocol/code prefixes like "http:" or "ring::"
+              if (candidateTitle.length < 4 || /::/.test(candidateTitle)) continue;
+              const matchStart = m.index + (m[0].startsWith(".") ? 1 : 0);
+              hits.push({
+                matchStart,
+                bodyStart: m.index + m[0].length,
+                title: candidateTitle,
+              });
+            }
+
+            if (hits.length >= 2 || (hits.length === 1 && hits[0].matchStart > 35)) {
+              const items: Array<{ title: string; body: string }> = [];
+              const leading = text.slice(0, hits[0].matchStart).replace(/^\.\s*/, "").trim();
+              if (leading.length > 15) {
+                items.push({
+                  title: t("overview", "Overview"),
+                  body: leading.endsWith(".") ? leading : `${leading}.`,
+                });
+              }
+              hits.forEach((hit, idx) => {
+                const end = idx + 1 < hits.length ? hits[idx + 1].matchStart : text.length;
+                const body = text.slice(hit.bodyStart, end).replace(/^\s+|\s+$/g, "");
+                if (body) {
+                  items.push({
+                    title: hit.title,
+                    body: body.endsWith(".") ? body : `${body}.`,
+                  });
+                }
+              });
+              if (items.length > 0) return items;
+            }
+
+            // 2. Long prose blob without explicit "Title:" headers -> split by sentences or top-level commas
+            if (text.length > 260) {
+              const sentences = text
+                .split(/(?<=\.)\s+(?=[A-Z0-9])/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              if (sentences.length >= 2) {
+                return sentences.map((s, sIdx) => ({
+                  title: `${t("detail", "Detail")} ${String(sIdx + 1).padStart(2, "0")}`,
+                  body: s,
+                }));
+              }
+
+              // Single long comma-separated sentence -> split on top-level commas outside parentheses
+              const clauses: string[] = [];
+              let depth = 0;
+              let start = 0;
+              for (let i = 0; i < text.length; i++) {
+                const ch = text[i];
+                if (ch === "(") depth++;
+                else if (ch === ")" && depth > 0) depth--;
+                else if (ch === "," && depth === 0) {
+                  const piece = text.slice(start, i).trim();
+                  if (piece) clauses.push(piece);
+                  start = i + 1;
+                }
+              }
+              const tail = text.slice(start).replace(/^and\s+/i, "").trim();
+              if (tail) clauses.push(tail);
+
+              if (clauses.length >= 3) {
+                return clauses.map((c, cIdx) => {
+                  const parenIdx = c.indexOf("(");
+                  const cleanTitle =
+                    parenIdx > 4 && parenIdx < 56
+                      ? c.slice(0, parenIdx).trim()
+                      : `${t("capability", "Capability")} ${String(cIdx + 1).padStart(2, "0")}`;
+                  return {
+                    title: cleanTitle,
+                    body: c.endsWith(".") ? c : `${c}.`,
+                  };
+                });
+              }
+            }
+
+            return [{ title: t("overview", "Overview"), body: text }];
+          };
+
+          const breakdownItems = splitArchitectureBreakdown(selectedArchCard.desc);
+
+          return (
+            <SidePanel
+              isOpen={true}
+              onClose={() => setSelectedArchCard(null)}
+              title={selectedArchCard.title}
+              subtitle={selectedArchCard.pillarHeading}
+              icon={selectedArchCard.icon}
+              widthClass="w-[94vw] sm:w-[86vw] lg:w-[68vw] max-w-4xl"
+              panelZ="z-[50021]"
+              backdropZ="z-[50020]"
+            >
+              <div className="flex flex-col gap-5 pb-16 w-full">
+                <SidePanelHeroCard
+                  icon={selectedArchCard.icon}
+                  overline={selectedArchCard.pillarBadge}
+                  title={selectedArchCard.title}
+                  description={renderCleanInlineText(activePillar.summary)}
+                  badge={t("active", "Active")}
+                  badgeIcon={selectedArchCard.icon}
+                  variant="accent"
+                >
+                  <div className="grid grid-cols-2 gap-3 w-full">
+                    <StatBox
+                      className="w-full"
+                      icon={activePillar.icon}
+                      iconColorClass="text-[var(--accent)]"
+                      label={t("architecture_pillar", "Architecture Pillar")}
+                      value={selectedArchCard.pillarBadge.split("•")[0].trim()}
+                    />
+                    <StatBox
+                      className="w-full"
+                      icon={t("icon_checklist", "checklist")}
+                      iconColorClass="text-[var(--accent)]"
+                      label={t("capabilities", "Capabilities")}
+                      value={`${breakdownItems.length} ${breakdownItems.length === 1 ? t("item", "Item") : t("items", "Items")}`}
+                    />
+                  </div>
+                </SidePanelHeroCard>
+                <UniversalGroup
+                  title={t("sd_guide_under_the_hood", "Under The Hood")}
+                  subtitle={selectedArchCard.pillarHeading}
+                  icon={t("icon_memory", "memory")}
+                >
+                  <div
+                    className={`grid grid-cols-1 ${
+                      breakdownItems.length >= 2 ? "sm:grid-cols-2" : ""
+                    } gap-3.5 w-full`}
+                  >
+                    {breakdownItems.map((item, bIdx) => (
+                      <PillarInfoCard
+                        key={`arch_bk_${bIdx}`}
+                        icon={selectedArchCard.icon}
+                        iconColorClass="text-[var(--accent)]"
+                        title={renderDirectiveHeading(item.title)}
+                        description={renderCleanInlineText(item.body)}
+                        footerLeft={`${t("system", "System")} ${String(bIdx + 1).padStart(2, "0")}`}
+                      />
+                    ))}
+                  </div>
+                </UniversalGroup>
               </div>
-            )}
-          />
-        </div>
+            </SidePanel>
+          );
+        })()}
       </div>
     );
 }
@@ -951,9 +1149,204 @@ export function WebProtocolsView({
       0
     );
 
+    const [protoSearch, setProtoSearch] = useState("");
+    const [selectedProtoDetail, setSelectedProtoDetail] = useState<{
+      kind: "role" | "compliance" | "domain";
+      index: number;
+    } | null>(null);
+
+    const normalizedProtoSearch = protoSearch.trim().toLowerCase();
+
+    const filteredRoles = useMemo(() => {
+      return effectiveProtoRoles
+        .map((role: any, idx: number) => ({ role, idx }))
+        .filter(({ role }: any) => {
+          if (!normalizedProtoSearch) return true;
+          const hay = `${role.badge} ${role.title} ${role.desc} ${(role.subCards || [])
+            .map((sc: any) => `${sc.title} ${sc.desc}`)
+            .join(" ")}`.toLowerCase();
+          return hay.includes(normalizedProtoSearch);
+        });
+    }, [effectiveProtoRoles, normalizedProtoSearch]);
+
+    const filteredCompliance = useMemo(() => {
+      return effectiveComplianceTiers
+        .map((tier: any, idx: number) => ({ tier, idx }))
+        .filter(({ tier }: any) => {
+          if (!normalizedProtoSearch) return true;
+          return `${tier.badge} ${tier.title} ${tier.desc}`
+            .toLowerCase()
+            .includes(normalizedProtoSearch);
+        });
+    }, [effectiveComplianceTiers, normalizedProtoSearch]);
+
+    const filteredDomains = useMemo(() => {
+      return effectiveProtocolDomains
+        .map((dom: any, idx: number) => ({ dom, idx }))
+        .filter(({ dom }: any) => {
+          if (!normalizedProtoSearch) return true;
+          const hay = `${dom.badge} ${dom.title} ${dom.desc} ${(dom.rules || [])
+            .map((r: any) => `${r.title} ${r.desc}`)
+            .join(" ")}`.toLowerCase();
+          return hay.includes(normalizedProtoSearch);
+        });
+    }, [effectiveProtocolDomains, normalizedProtoSearch]);
+
+    const activeProtoDetailData = useMemo(() => {
+      if (!selectedProtoDetail) return null;
+      if (selectedProtoDetail.kind === "role") {
+        const role = effectiveProtoRoles[selectedProtoDetail.index];
+        if (!role) return null;
+        return {
+          title: role.title,
+          subtitle: role.badge,
+          icon: role.icon,
+          overline: role.badge,
+          desc: role.desc,
+          badge: role.requiresPasskey
+            ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
+            : t("role_citizen", "{Citizen}"),
+          badgeIcon: role.requiresPasskey
+            ? t("icon_passkey", "passkey")
+            : t("icon_check_circle", "check_circle"),
+          variant: (role.requiresPasskey ? "warning" : "accent") as "accent" | "warning" | "success" | "danger",
+          groupTitle: t("sd_guide_permissions_title", "Clearance Capabilities"),
+          groupSub: role.badge,
+          items: (role.subCards || []).map((sc: any, i: number) => ({
+            icon: sc.icon || t("icon_check_circle", "check_circle"),
+            title: sc.title,
+            desc: sc.desc,
+            footerLeft: `${t("capability", "Capability")} ${String(i + 1).padStart(2, "0")}`,
+          })),
+        };
+      }
+      if (selectedProtoDetail.kind === "compliance") {
+        const tier = effectiveComplianceTiers[selectedProtoDetail.index];
+        if (!tier) return null;
+        const badgeLower = `${tier.badge || ""} ${tier.title || ""}`.toLowerCase();
+        const isTier0 = /tier\s*0|public\s*safe|public\s*verified/.test(badgeLower);
+        const isTier8 = /tier\s*8|malware|quarantine|heuristic/.test(badgeLower);
+        const isTier7 = /tier\s*7|report\s*act|ncmec/.test(badgeLower);
+        const isLegal = /tier\s*[56]|dmca|take\s*it\s*down/.test(badgeLower);
+
+        const complianceStats = [
+          {
+            icon: t("icon_folder_special", "folder_special"),
+            color: isTier8 ? "text-[var(--danger)]" : "text-[var(--success)]",
+            label: t("sd_proto_stat_local_files", "Local {Vault} Files"),
+            value: isTier8
+              ? t("sd_proto_val_quarantined", "Quarantined (Tier 8 Only)")
+              : t("sd_proto_val_untouched", "100% Untouched"),
+          },
+          {
+            icon: t("icon_public", "public"),
+            color: isTier0 ? "text-[var(--success)]" : "text-[var(--warning)]",
+            label: t("sd_proto_stat_public_feeds", "Public Nexus & {Blueprints}"),
+            value: isTier0
+              ? t("sd_proto_val_public_allowed", "Full Public Indexing")
+              : t("sd_proto_val_public_scrubbed", "Scrubbed / Suppressed"),
+          },
+          {
+            icon: t("icon_support_agent", "support_agent"),
+            color: isTier0 ? "text-[var(--success)]" : "text-[var(--warning)]",
+            label: t("sd_proto_stat_support", "Community Support Desk"),
+            value: isTier0
+              ? t("sd_proto_val_support_open", "Full Access")
+              : isTier8
+                ? t("sd_proto_val_support_lockdown", "OS Lockdown Until Shred")
+                : t("sd_proto_val_support_locked", "Locked While Equipped"),
+          },
+          {
+            icon: t("icon_gavel", "gavel"),
+            color: isTier7 || isTier8 ? "text-[var(--danger)]" : "text-[var(--accent)]",
+            label: t("sd_proto_stat_review", "Review & Appeals"),
+            value: isTier0
+              ? t("sd_proto_val_review_none", "No Restrictions")
+              : isTier7
+                ? t("sd_proto_val_review_statutory", "Statutory Preservation")
+                : isLegal
+                  ? t("sd_proto_val_review_sla", "48h Spoke SLA / Notice")
+                  : t("sd_proto_val_review_appealable", "Appealable via SOP"),
+          },
+        ];
+
+        const complianceCards = [
+          {
+            icon: t("icon_shield", "shield"),
+            title: t("sd_proto_card_local_title", "Local Sovereignty & File Handling"),
+            desc: isTier8
+              ? t(
+                  "sd_proto_card_local_t8",
+                  "Tier 8 Confirmed Malware is the only tier that triggers local quarantine and full-OS lockdown until the {Citizen} signs a Secure Shred."
+                )
+              : t(
+                  "sd_proto_card_local_safe",
+                  "Sanctuary OS never scans, reports, quarantines, or deletes local {Vault} files for this tier. Your local files stay 100% under your control."
+                ),
+            footerLeft: t("sd_proto_scope_local", "Local Device"),
+          },
+          {
+            icon: t("icon_cloud_off", "cloud_off"),
+            title: t("sd_proto_card_cloud_title", "Cloud Catalog & Support Scope"),
+            desc: isTier0
+              ? t(
+                  "sd_proto_card_cloud_t0",
+                  "Eligible for public indexing on The Nexus, shared Cloud {Blueprints}, and Community {Mod} Support tickets."
+                )
+              : t(
+                  "sd_proto_card_cloud_restricted",
+                  "Automatically omitted from public Nexus feeds and stripped from shared Cloud {Blueprints}. Keeper OS Bug Reports remain accessible with zero {mod} telemetry."
+                ),
+            footerLeft: t("sd_proto_scope_cloud", "Cloud & Support"),
+          },
+        ];
+
+        return {
+          title: td(tier.title),
+          subtitle: td(tier.badge),
+          icon: tier.icon,
+          overline: td(tier.badge),
+          desc: td(tier.desc),
+          badge: td(tier.badge).split("•")[0].trim(),
+          badgeIcon: tier.icon,
+          variant: (/danger/.test(tier.textColor || "")
+            ? "danger"
+            : /warning/.test(tier.textColor || "")
+              ? "warning"
+              : /success/.test(tier.textColor || "")
+                ? "success"
+                : "accent") as "accent" | "warning" | "success" | "danger",
+          stats: complianceStats,
+          groupTitle: t("sd_proto_enforcement_title", "Enforcement & Handling"),
+          groupSub: td(tier.badge),
+          items: complianceCards,
+        };
+      }
+      const dom = effectiveProtocolDomains[selectedProtoDetail.index];
+      if (!dom) return null;
+      return {
+        title: dom.title,
+        subtitle: dom.badge,
+        icon: dom.icon,
+        overline: dom.badge,
+        desc: dom.desc,
+        badge: dom.badge.split("•")[0].trim(),
+        badgeIcon: dom.icon,
+        variant: "accent" as const,
+        groupTitle: t("sd_proto_domain_rules_title", "Domain Protocols"),
+        groupSub: `${(dom.rules || []).length} ${t("dir_proto_rules_unit", "Rules")}`,
+        items: (dom.rules || []).map((r: any, i: number) => ({
+          icon: r.icon || dom.icon,
+          title: r.title,
+          desc: r.desc,
+          footerLeft: `${t("protocol", "Protocol")} ${String(i + 1).padStart(2, "0")}`,
+        })),
+      };
+    }, [selectedProtoDetail, effectiveProtoRoles, effectiveComplianceTiers, effectiveProtocolDomains, t]);
+
     return (
-      <div className="flex flex-col gap-6">
-        {/* 1x3 Top Tiles (Responsive SidePanel Filter Grid) */}
+      <div className="flex flex-col gap-5">
+        {/* 1x3 Top Tiles */}
         <SidePanelFilterBar className="sm:grid-cols-3 gap-3">
           <DashboardStatTile
             variant="filter"
@@ -1018,539 +1411,237 @@ export function WebProtocolsView({
           />
         </SidePanelFilterBar>
 
-        {/* Tab 1: 6-Tier Role Matrix (Single-Column Stacked Cards: Unselected Compact & Dimmed, Selected Expands In-Place) */}
+        {/* Search Bar */}
+        <ActionPill
+          searchQuery={protoSearch}
+          setSearchQuery={setProtoSearch}
+          searchPlaceholder={t("sd_proto_search_placeholder", "Search roles, compliance tiers, or protocols...") as string}
+          className="w-full"
+        />
+
+        {/* Tab 1: 6-Tier Role Matrix (2-Column Cards) */}
         {protoTab === "roles" && (
-          <div className="flex flex-col gap-3.5 w-full">
-            {effectiveProtoRoles.map((role: any, rIdx: any) => {
-              const isActive = protoRoleIdx === rIdx;
-
-              return (
-                <div
-                  key={`${role.short}-${rIdx}`}
-                  ref={isActive ? protoDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setProtoRoleIdx(rIdx);
-                          scrollDrawerIntoCenter(protoDrawerRef);
-                        }
-                      : undefined
-                  }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setProtoRoleIdx(rIdx);
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 gap-2 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
-                >
-                  <div
-                    role={isActive ? "button" : undefined}
-                    tabIndex={isActive ? 0 : undefined}
-                    onClick={isActive ? () => setProtoRoleIdx(-1) : undefined}
-                    onKeyDown={
-                      isActive
-                        ? (e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setProtoRoleIdx(-1);
-                            }
-                          }
-                        : undefined
-                    }
-                    className={`flex flex-col gap-2 min-w-0 ${
-                      isActive ? "cursor-pointer" : ""
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                      <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                        <div
-                          className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors ${
-                            isActive
-                              ? "text-[var(--accent)]"
-                              : "text-[var(--subtext)] group-hover:text-[var(--text)]"
+          filteredRoles.length === 0 ? (
+            <EmptyState
+              icon={t("icon_admin_panel_settings", "admin_panel_settings")}
+              title={t("no_results", "No matching items found.")}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              {filteredRoles.map(({ role, idx }: any) => (
+                <UniversalCard
+                  key={`${role.short}-${idx}`}
+                  layout="vertical-compact"
+                  icon={role.icon}
+                  title={role.title}
+                  subtitle={role.badge}
+                  onClick={() => setSelectedProtoDetail({ kind: "role", index: idx })}
+                  className="w-full h-full"
+                  imageOverlay={
+                    <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span
+                          className={`material-symbols-outlined !text-[12px] ${
+                            role.requiresPasskey ? "text-[var(--warning)]" : "text-[var(--success)]"
                           }`}
                         >
-                          <span className="material-symbols-outlined !text-[20px]">
-                            {role.icon}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                          <span
-                            className={`text-[10px] font-black uppercase tracking-[0.18em] leading-snug break-words [overflow-wrap:anywhere] ${
-                              isActive
-                                ? "text-[var(--accent)]"
-                                : "text-[var(--subtext)]"
-                            }`}
-                          >
-                            {role.badge}
-                          </span>
-                          <h3 className="hidden md:block text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                            {renderDirectiveHeading(role.title)}
-                          </h3>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                          <span
-                            className={`material-symbols-outlined !text-[12px] ${
-                              role.requiresPasskey
-                                ? "text-[var(--warning)]"
-                                : "text-[var(--success)]"
-                            }`}
-                          >
-                            {role.requiresPasskey
-                              ? t("icon_passkey", "passkey")
-                              : t("icon_check_circle", "check_circle")}
-                          </span>
-                          <span>
-                            {role.requiresPasskey
-                              ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
-                              : t("role_citizen", "{Citizen}")}
-                          </span>
+                          {role.requiresPasskey
+                            ? t("icon_passkey", "passkey")
+                            : t("icon_check_circle", "check_circle")}
                         </span>
-                        <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {isActive
-                              ? t("icon_expand_less", "expand_less")
-                              : t("icon_expand_more", "expand_more")}
-                          </span>
+                        <span>
+                          {role.requiresPasskey
+                            ? t("auth_passkey_badge_fido", "FIDO2 Passkey")
+                            : t("role_citizen", "{Citizen}")}
                         </span>
-                      </div>
+                      </span>
                     </div>
-
-                    <h3 className="md:hidden text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                      {renderDirectiveHeading(role.title)}
-                    </h3>
-                  </div>
-
-                  {isActive && (
-                    <div className="flex flex-col gap-4 min-w-0 pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                      <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed break-words [overflow-wrap:anywhere] m-0">
-                        {renderCleanInlineText(role.desc)}
-                      </p>
-                      {(role as any).subCards?.length > 0 && (
-                        <BalancedCardColumns
-                          items={(role as any).subCards as any[]}
-                          columns={2}
-                          className="pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                          renderItem={(sc: any, scIdx: number) => (
-                            <div
-                              key={`${sc.id || scIdx}`}
-                              className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                                  {sc.icon ||
-                                    t("icon_check_circle", "check_circle")}
-                                </span>
-                                <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                                  {renderDirectiveHeading(sc.title)}
-                                </h4>
-                              </div>
-                              <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                                {renderCleanInlineText(sc.desc)}
-                              </p>
-                            </div>
-                          )}
-                        />
-                      )}
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] min-w-0">
-                        <ActionButton
-                          variant="glass"
-                          className="shrink-0"
-                          icon={t("icon_navigate_before", "navigate_before")}
-                          disabled={protoRoleIdx <= 0}
-                          onClick={() => {
-                            setProtoRoleIdx((prev: any) => Math.max(0, prev - 1));
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_prev_tier", "Previous Tier")}
-                        </ActionButton>
-                        <span className="hidden sm:inline text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate min-w-0 flex-1 text-center">
-                          {role.badge}
+                  }
+                  footer={
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80">
+                        {`${(role.subCards || []).length} ${t("items", "Items")}`}
+                      </span>
+                      <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                        <span>{t("inspect", "Inspect")}</span>
+                        <span className="material-symbols-outlined !text-[13px] leading-none">
+                          {t("icon_arrow_forward", "arrow_forward")}
                         </span>
-                        <ActionButton
-                          variant="accent"
-                          className="shrink-0"
-                          icon={t("icon_navigate_next", "navigate_next")}
-                          disabled={
-                            protoRoleIdx >= effectiveProtoRoles.length - 1
-                          }
-                          onClick={() => {
-                            setProtoRoleIdx((prev: any) =>
-                              Math.min(
-                                effectiveProtoRoles.length - 1,
-                                prev + 1
-                              )
-                            );
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_next_tier", "Next Tier")}
-                        </ActionButton>
-                      </div>
+                      </span>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  }
+                >
+                  <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
+                    {renderCleanInlineText(role.desc)}
+                  </p>
+                </UniversalCard>
+              ))}
+            </div>
+          )
         )}
 
-        {/* Tab 2: Compliance Tiers 0–8 & Heuristics Defense Matrix (Single-Column Stacked Cards: Unselected Compact & Dimmed, Selected Expands In-Place) */}
+        {/* Tab 2: Compliance Tiers 0–8 & Heuristics Defense Matrix (2-Column Cards) */}
         {protoTab === "compliance" && (
-          <div className="flex flex-col gap-3.5 w-full">
-            {effectiveComplianceTiers.map((tier: any, cIdx: any) => {
-              const isActive = protoCompIdx === cIdx;
-
-              return (
-                <div
-                  key={`${tier.badge}-${cIdx}`}
-                  ref={isActive ? protoDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setProtoCompIdx(cIdx);
-                          scrollDrawerIntoCenter(protoDrawerRef);
-                        }
-                      : undefined
+          filteredCompliance.length === 0 ? (
+            <EmptyState
+              icon={t("icon_shield", "shield")}
+              title={t("no_results", "No matching items found.")}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              {filteredCompliance.map(({ tier, idx }: any) => (
+                <UniversalCard
+                  key={`${tier.badge}-${idx}`}
+                  layout="vertical-compact"
+                  icon={tier.icon}
+                  title={tier.title}
+                  subtitle={tier.badge}
+                  onClick={() => setSelectedProtoDetail({ kind: "compliance", index: idx })}
+                  className="w-full h-full"
+                  imageOverlay={
+                    <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span className={`material-symbols-outlined !text-[12px] ${tier.textColor}`}>
+                          {tier.icon}
+                        </span>
+                        <span>{tier.badge.split("•")[0].trim()}</span>
+                      </span>
+                    </div>
                   }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setProtoCompIdx(cIdx);
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }
-                        }
-                      : undefined
+                  footer={
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80">
+                        {t("sd_proto_compliance_label", "Compliance Matrix")}
+                      </span>
+                      <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                        <span>{t("inspect", "Inspect")}</span>
+                        <span className="material-symbols-outlined !text-[13px] leading-none">
+                          {t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    </div>
                   }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 gap-2 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
                 >
-                  <div
-                    role={isActive ? "button" : undefined}
-                    tabIndex={isActive ? 0 : undefined}
-                    onClick={isActive ? () => setProtoCompIdx(-1) : undefined}
-                    onKeyDown={
-                      isActive
-                        ? (e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setProtoCompIdx(-1);
-                            }
-                          }
-                        : undefined
-                    }
-                    className={`flex flex-col gap-2 min-w-0 ${
-                      isActive ? "cursor-pointer" : ""
-                    }`}
-                  >
-                    <div className="flex items-center sm:items-start justify-between gap-2.5 sm:gap-3 min-w-0">
-                      <div className="flex items-center sm:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                        <div
-                          className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors ${tier.textColor}`}
-                        >
-                          <span className="material-symbols-outlined !text-[20px]">
-                            {tier.icon}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                          <span
-                            className={`text-[10px] font-black uppercase tracking-[0.18em] leading-snug break-words [overflow-wrap:anywhere] ${
-                              isActive ? tier.textColor : "text-[var(--subtext)]"
-                            }`}
-                          >
-                            {tier.badge}
-                          </span>
-                          <h3 className="hidden sm:block text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                            {renderDirectiveHeading(tier.title)}
-                          </h3>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                          <span className={`material-symbols-outlined !text-[12px] ${tier.textColor}`}>
-                            {tier.icon}
-                          </span>
-                          <span>{tier.badge.split("•")[0].trim()}</span>
-                        </span>
-                        <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {isActive
-                              ? t("icon_expand_less", "expand_less")
-                              : t("icon_expand_more", "expand_more")}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-
-                    <h3 className="sm:hidden text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                      {renderDirectiveHeading(tier.title)}
-                    </h3>
-                  </div>
-
-                  {isActive && (
-                    <div className="flex flex-col gap-4 min-w-0 pt-3.5 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                      <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed break-words [overflow-wrap:anywhere] m-0">
-                        {renderCleanInlineText(tier.desc)}
-                      </p>
-                      <div className="flex items-center justify-between gap-3 pt-3 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] min-w-0">
-                        <ActionButton
-                          variant="glass"
-                          className="shrink-0"
-                          icon={t("icon_navigate_before", "navigate_before")}
-                          disabled={protoCompIdx <= 0}
-                          onClick={() => {
-                            setProtoCompIdx((prev: any) => Math.max(0, prev - 1));
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_prev_tier", "Previous Tier")}
-                        </ActionButton>
-                        <span className="hidden sm:inline text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate min-w-0 flex-1 text-center">
-                          {tier.badge}
-                        </span>
-                        <ActionButton
-                          variant="accent"
-                          className="shrink-0"
-                          icon={t("icon_navigate_next", "navigate_next")}
-                          disabled={
-                            protoCompIdx >=
-                            effectiveComplianceTiers.length - 1
-                          }
-                          onClick={() => {
-                            setProtoCompIdx((prev: any) =>
-                              Math.min(
-                                effectiveComplianceTiers.length - 1,
-                                prev + 1
-                              )
-                            );
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_next_tier", "Next Tier")}
-                        </ActionButton>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
+                    {renderCleanInlineText(tier.desc)}
+                  </p>
+                </UniversalCard>
+              ))}
+            </div>
+          )
         )}
 
-        {/* Tab 3: 32 OS Protocols Organized into 4 Interactive Domain Cards (Single-Column Stacked Cards: Unselected Compact & Dimmed, Selected Expands In-Place) */}
+        {/* Tab 3: OS Protocols Organized into Domain Cards (2-Column Cards) */}
         {protoTab === "list" && (
-          <div className="flex flex-col gap-3.5 w-full">
-            {effectiveProtocolDomains.map((dom: any, dIdx: any) => {
-              const isActive = protoDomainIdx === dIdx;
-
-              return (
-                <div
-                  key={dom.badge}
-                  ref={isActive ? protoDrawerRef : undefined}
-                  role={!isActive ? "button" : undefined}
-                  tabIndex={!isActive ? 0 : undefined}
-                  onClick={
-                    !isActive
-                      ? () => {
-                          setProtoDomainIdx(dIdx);
-                          scrollDrawerIntoCenter(protoDrawerRef);
-                        }
-                      : undefined
+          filteredDomains.length === 0 ? (
+            <EmptyState
+              icon={t("icon_policy", "policy")}
+              title={t("no_results", "No matching items found.")}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              {filteredDomains.map(({ dom, idx }: any) => (
+                <UniversalCard
+                  key={`${dom.badge}-${idx}`}
+                  layout="vertical-compact"
+                  icon={dom.icon}
+                  title={dom.title}
+                  subtitle={dom.badge}
+                  onClick={() => setSelectedProtoDetail({ kind: "domain", index: idx })}
+                  className="w-full h-full"
+                  imageOverlay={
+                    <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
+                      <span className={VAULT_CHIP_CLASS}>
+                        <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                          {dom.icon}
+                        </span>
+                        <span>{dom.badge.split("•")[0].trim()}</span>
+                      </span>
+                    </div>
                   }
-                  onKeyDown={
-                    !isActive
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setProtoDomainIdx(dIdx);
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }
-                        }
-                      : undefined
+                  footer={
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-[10px] font-mono font-bold text-[var(--subtext)] opacity-80">
+                        {`${(dom.rules || []).length} ${t("dir_proto_rules_unit", "Rules")}`}
+                      </span>
+                      <span className="text-[10px] font-black text-[var(--text)] opacity-85 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] uppercase tracking-widest transition-colors flex items-center gap-1 shrink-0 ml-auto">
+                        <span>{t("inspect", "Inspect")}</span>
+                        <span className="material-symbols-outlined !text-[13px] leading-none">
+                          {t("icon_arrow_forward", "arrow_forward")}
+                        </span>
+                      </span>
+                    </div>
                   }
-                  className={`relative glass-panel rounded-2xl flex flex-col min-w-0 overflow-hidden border text-left transition-all duration-300 ${
-                    isActive
-                      ? "p-5 gap-4 opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
-                      : "px-4 py-3.5 gap-2 opacity-50 hover:opacity-85 !border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:!border-[color-mix(in_srgb,var(--text)_20%,transparent)] group cursor-pointer"
-                  }`}
                 >
-                  <div
-                    role={isActive ? "button" : undefined}
-                    tabIndex={isActive ? 0 : undefined}
-                    onClick={
-                      isActive ? () => setProtoDomainIdx(-1) : undefined
-                    }
-                    onKeyDown={
-                      isActive
-                        ? (e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setProtoDomainIdx(-1);
-                            }
-                          }
-                        : undefined
-                    }
-                    className={`flex flex-col gap-2 min-w-0 ${
-                      isActive ? "cursor-pointer" : ""
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center md:items-start justify-between gap-2.5 min-w-0">
-                      <div className="flex items-center md:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                        <div
-                          className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors ${
-                            isActive
-                              ? "text-[var(--accent)]"
-                              : "text-[var(--subtext)] group-hover:text-[var(--text)]"
-                          }`}
-                        >
-                          <span className="material-symbols-outlined !text-[20px]">
-                            {dom.icon}
-                          </span>
-                        </div>
+                  <p className="text-xs text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-2 m-0">
+                    {renderCleanInlineText(dom.desc)}
+                  </p>
+                </UniversalCard>
+              ))}
+            </div>
+          )
+        )}
 
-                        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                          <span
-                            className={`text-[10px] font-black uppercase tracking-[0.18em] leading-snug break-words ${
-                              isActive
-                                ? "text-[var(--accent)]"
-                                : "text-[var(--subtext)]"
-                            }`}
-                          >
-                            {dom.badge}
-                          </span>
-                          <h3 className="hidden md:block text-base font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                            {renderDirectiveHeading(dom.title)}
-                          </h3>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                          <span
-                            className={`material-symbols-outlined !text-[12px] ${
-                              isActive
-                                ? "text-[var(--accent)]"
-                                : "text-[var(--subtext)]"
-                            }`}
-                          >
-                            {isActive
-                              ? t("icon_check_circle", "check_circle")
-                              : dom.icon}
-                          </span>
-                          <span>{dom.badge.split("•")[0].trim()}</span>
-                        </span>
-                        <span className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex items-center justify-center text-[var(--subtext)] group-hover:text-[var(--text)]">
-                          <span className="material-symbols-outlined !text-[16px]">
-                            {isActive
-                              ? t("icon_expand_less", "expand_less")
-                              : t("icon_expand_more", "expand_more")}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-
-                    <h3 className="md:hidden text-sm font-black text-[var(--text)] tracking-tight leading-snug break-words [overflow-wrap:anywhere] m-0">
-                      {renderDirectiveHeading(dom.title)}
-                    </h3>
-                  </div>
-
-                  {isActive && (
-                    <div className="flex flex-col gap-4 pt-3.5 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                      <p className="text-xs font-normal text-[var(--subtext)] opacity-95 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                        {renderCleanInlineText(dom.desc)}
-                      </p>
-                      <BalancedCardColumns
-                        items={dom.rules}
-                        columns={2}
-                        renderItem={(r: any, rIdx: any) => (
-                          <div
-                            key={`${r.title}-${rIdx}`}
-                            className="glass-surface rounded-2xl p-4 flex flex-col gap-1.5 min-w-0 overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)]"
-                          >
-                            <div className="flex items-start gap-2 min-w-0">
-                              <span className="material-symbols-outlined !text-[16px] text-[var(--accent)] shrink-0 mt-0.5">
-                                {r.icon}
-                              </span>
-                              <h4 className="text-sm font-bold text-[var(--text)] leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere] m-0">
-                                {renderDirectiveHeading(r.title)}
-                              </h4>
-                            </div>
-                            <p className="text-xs font-normal text-[var(--subtext)] opacity-90 leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] m-0">
-                              {renderCleanInlineText(r.desc)}
-                            </p>
-                          </div>
-                        )}
+        {/* Layer 2: Under-the-Hood Protocol / Tier / Role Detail Drawer */}
+        {activeProtoDetailData && (
+          <SidePanel
+            isOpen={true}
+            onClose={() => setSelectedProtoDetail(null)}
+            title={activeProtoDetailData.title}
+            subtitle={activeProtoDetailData.subtitle}
+            icon={activeProtoDetailData.icon}
+            widthClass="w-[94vw] sm:w-[86vw] lg:w-[68vw] max-w-4xl"
+            panelZ="z-[50021]"
+            backdropZ="z-[50020]"
+          >
+            <div className="flex flex-col gap-5 pb-16 w-full">
+              <SidePanelHeroCard
+                icon={activeProtoDetailData.icon}
+                overline={activeProtoDetailData.overline}
+                title={activeProtoDetailData.title}
+                description={renderCleanInlineText(activeProtoDetailData.desc)}
+                badge={activeProtoDetailData.badge}
+                badgeIcon={activeProtoDetailData.badgeIcon}
+                variant={activeProtoDetailData.variant}
+              >
+                {(activeProtoDetailData as any).stats && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                    {(activeProtoDetailData as any).stats.map((st: any, sIdx: number) => (
+                      <StatBox
+                        key={`proto_st_${sIdx}`}
+                        className="w-full"
+                        icon={st.icon}
+                        iconColorClass={st.color}
+                        label={st.label}
+                        value={st.value}
                       />
+                    ))}
+                  </div>
+                )}
+              </SidePanelHeroCard>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 min-w-0 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                        <ActionButton
-                          variant="glass"
-                          className="shrink-0"
-                          icon={t("icon_navigate_before", "navigate_before")}
-                          disabled={protoDomainIdx <= 0}
-                          onClick={() => {
-                            setProtoDomainIdx((prev: any) => Math.max(0, prev - 1));
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_prev_rule", "Previous Domain")}
-                        </ActionButton>
-                        <span className="hidden sm:block min-w-0 flex-1 text-center text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--subtext)] opacity-70 truncate">
-                          {dom.badge}
-                        </span>
-                        <ActionButton
-                          variant="accent"
-                          className="shrink-0"
-                          icon={t("icon_navigate_next", "navigate_next")}
-                          disabled={
-                            protoDomainIdx >=
-                            effectiveProtocolDomains.length - 1
-                          }
-                          onClick={() => {
-                            setProtoDomainIdx((prev: any) =>
-                              Math.min(
-                                effectiveProtocolDomains.length - 1,
-                                prev + 1
-                              )
-                            );
-                            scrollDrawerIntoCenter(protoDrawerRef);
-                          }}
-                        >
-                          {t("sd_proto_next_rule", "Next Domain")}
-                        </ActionButton>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+              {activeProtoDetailData.items.length > 0 && (
+                <UniversalGroup
+                  title={activeProtoDetailData.groupTitle}
+                  subtitle={activeProtoDetailData.groupSub}
+                  icon={t("icon_checklist", "checklist")}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                    {activeProtoDetailData.items.map((it: any, iIdx: number) => (
+                      <PillarInfoCard
+                        key={`proto_det_${iIdx}`}
+                        icon={it.icon}
+                        iconColorClass="text-[var(--accent)]"
+                        title={renderDirectiveHeading(it.title)}
+                        description={renderCleanInlineText(it.desc)}
+                        footerLeft={it.footerLeft}
+                      />
+                    ))}
+                  </div>
+                </UniversalGroup>
+              )}
+            </div>
+          </SidePanel>
         )}
       </div>
     );

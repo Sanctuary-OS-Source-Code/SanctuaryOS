@@ -298,6 +298,76 @@ const authKey = RESOLVED_SANCTUARY_CONFIG.supabaseAnonKey;
 
 export const sanctuaryAuthStorage = createQuotaResilientAuthStorage();
 
+let hubAuthDegradedState = false;
+
+export function isHubAuthDegraded(): boolean {
+    if (isStandaloneFork || isActiveWorkspaceExternalStandalone()) return false;
+    return hubAuthDegradedState;
+}
+
+export function setHubAuthDegraded(degraded: boolean): void {
+    const next = Boolean(degraded) && !isStandaloneFork;
+    if (hubAuthDegradedState === next) return;
+    hubAuthDegradedState = next;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(
+            new CustomEvent("sanctuary-hub-health-changed", {
+                detail: { degraded: next },
+            })
+        );
+    }
+}
+
+export function isHubNetworkOrGatewayOutageError(err: any): boolean {
+    if (!err) return false;
+    const status = Number(err?.status ?? err?.statusCode ?? 0);
+    if (status === 408 || status === 429 || (status >= 500 && status <= 599)) {
+        return true;
+    }
+    const msg = String(err?.message || err?.details || err || "").toLowerCase();
+    return (
+        msg.includes("failed to fetch") ||
+        msg.includes("networkerror") ||
+        msg.includes("network request failed") ||
+        msg.includes("load failed") ||
+        msg.includes("timeout") ||
+        msg.includes("timed out") ||
+        msg.includes("aborted") ||
+        msg.includes("econnrefused") ||
+        msg.includes("enotfound") ||
+        msg.includes("502") ||
+        msg.includes("503") ||
+        msg.includes("504") ||
+        msg.includes("edge function returned a non-2xx")
+    );
+}
+
+/**
+ * Restores locally persisted session metadata strictly for degraded read-only / local-keyring /
+ * Spoke Relink Token continuity when Keepers Core Auth is unreachable while the user is online.
+ * Never bypasses server JWT verification on mutations or FIDO2 step-up on Elevated Hubs.
+ */
+export function readCachedHubSessionForDegradedContinuity(): any | null {
+    if (typeof localStorage !== "undefined" && localStorage.getItem("sanctuary_blacklisted") === "true") {
+        return null;
+    }
+    try {
+        const raw =
+            sanctuaryAuthStorage.getItem("sanctuary-os-auth-token") ||
+            (typeof localStorage !== "undefined" ? localStorage.getItem("sanctuary-os-auth-token") : null);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const candidate = parsed?.currentSession || parsed?.session || parsed;
+        if (candidate && typeof candidate === "object" && candidate.user?.id) {
+            return {
+                ...candidate,
+                __degraded_offline_continuity: true,
+            };
+        }
+    } catch {}
+    return null;
+}
+
 /**
  * Privacy-hardened fetch & client headers for all Supabase clients:
  * - Forces `referrerPolicy: "no-referrer"` and empty `referrer` so local/web origin URLs are never logged in API Gateway headers.
@@ -1602,6 +1672,9 @@ async function invokeSingleSpokeGatewaySelect(targetGameId: string, token: strin
         });
 
         if (res.error) {
+            if (isHubNetworkOrGatewayOutageError(res.error)) {
+                setHubAuthDegraded(true);
+            }
             return {
                 data: null,
                 error: res.error,
@@ -1610,6 +1683,7 @@ async function invokeSingleSpokeGatewaySelect(targetGameId: string, token: strin
                 statusText: 'Gateway Error',
             };
         }
+        setHubAuthDegraded(false);
         if (res.data?.error) {
             return {
                 data: null,
@@ -1636,6 +1710,9 @@ async function invokeSingleSpokeGatewaySelect(targetGameId: string, token: strin
             statusText: 'OK',
         };
     } catch (err: any) {
+        if (isHubNetworkOrGatewayOutageError(err)) {
+            setHubAuthDegraded(true);
+        }
         return {
             data: null,
             error: { message: err?.message || 'Spoke gateway query failed' },
@@ -1687,6 +1764,7 @@ function enqueueBatchedSpokeSelect(targetGameId: string, token: string, spec: an
                             });
 
                             if (res.data?.__spoke_batch_v1 && Array.isArray(res.data.results)) {
+                                setHubAuthDegraded(false);
                                 chunk.forEach((item, idx) => {
                                     const itemRes = res.data.results[idx];
                                     if (!itemRes) {
@@ -1728,6 +1806,9 @@ function enqueueBatchedSpokeSelect(targetGameId: string, token: string, spec: an
                                 return;
                             }
 
+                            if (res.error && isHubNetworkOrGatewayOutageError(res.error)) {
+                                setHubAuthDegraded(true);
+                            }
                             const errPayload = res.error || { message: res.data?.error || 'Spoke batch gateway error', details: res.data?.original_error };
                             chunk.forEach((item) => {
                                 item.resolve({
@@ -2140,6 +2221,7 @@ function createSpokeTableRouter(
                 (cleanCols === '*' || RESTRICTED_SPOKE_PROFILE_COL_REGEX.test(cleanCols));
             const isAuthenticatedSocialSelect =
                 hasSessionToken &&
+                !isHubAuthDegraded() &&
                 (cleanTbl === 'mason_post_likes' || cleanTbl === 'dispatch_poll_votes');
 
             if (
@@ -2508,26 +2590,32 @@ export const supabase = new Proxy({} as SupabaseClient, {
                                 );
                                 const scopeForRelink =
                                     explicitTargetWs?.supabase_url || `workspace:${String(targetGameId)}`;
+                                const sentCommitment =
+                                    typeof args?.p_relink_commitment_hash === 'string'
+                                        ? args.p_relink_commitment_hash.trim().toLowerCase()
+                                        : '';
                                 import('./utils/staging-crypto/cryptoPrimitives')
                                     .then(async (cryptoMod) => {
-                                        cryptoMod.recordSpokeRelinkLedgerEntry(hubUid, {
-                                            scope: scopeForRelink,
-                                            label: explicitTargetWs?.name || String(targetGameId),
-                                            workspaceId: String(explicitTargetWs?.id || targetGameId),
-                                            spokeProfileId: returnedSpokePid,
-                                        });
-                                        // Refresh commitment hash bound to pairwise spoke_profile_id when newly discovered
-                                        if (
-                                            returnedSpokePid.toLowerCase() !== hubUid.toLowerCase() &&
-                                            prevCached !== returnedSpokePid.toLowerCase() &&
-                                            token
-                                        ) {
-                                            const pairwiseCommit =
-                                                await cryptoMod.deriveSpokeRelinkCommitmentHash(hubUid, {
-                                                    spokeScope: scopeForRelink,
-                                                    spokeProfileId: returnedSpokePid,
-                                                });
-                                            await supabaseAuth.functions.invoke('game-gateway', {
+                                        const pairwiseCommit =
+                                            await cryptoMod.deriveSpokeRelinkCommitmentHash(hubUid, {
+                                                spokeScope: scopeForRelink,
+                                                spokeProfileId: returnedSpokePid,
+                                            });
+                                        const expectedFp = pairwiseCommit.slice(0, 16).toLowerCase();
+                                        const normScope = cryptoMod.normalizeSpokeRelinkScope(scopeForRelink);
+                                        const existingLedger = cryptoMod
+                                            .readSpokeRelinkLedger(hubUid)
+                                            .find((entry) => entry.scope === normScope);
+                                        const alreadyRegisteredThisCall =
+                                            sentCommitment === pairwiseCommit.toLowerCase();
+                                        const needsCommitmentSync =
+                                            Boolean(token) &&
+                                            !alreadyRegisteredThisCall &&
+                                            (prevCached !== returnedSpokePid.toLowerCase() ||
+                                                existingLedger?.commitmentFingerprint !== expectedFp);
+
+                                        if (needsCommitmentSync) {
+                                            const regRes = await supabaseAuth.functions.invoke('game-gateway', {
                                                 headers: { Authorization: `Bearer ${token}` },
                                                 body: {
                                                     game_id: targetGameId,
@@ -2535,7 +2623,27 @@ export const supabase = new Proxy({} as SupabaseClient, {
                                                     payload: { relink_commitment_hash: pairwiseCommit },
                                                 },
                                             });
+                                            if (!regRes.error && !regRes.data?.error) {
+                                                cryptoMod.recordSpokeRelinkLedgerEntry(hubUid, {
+                                                    scope: scopeForRelink,
+                                                    label: explicitTargetWs?.name || String(targetGameId),
+                                                    workspaceId: String(explicitTargetWs?.id || targetGameId),
+                                                    spokeProfileId: returnedSpokePid,
+                                                    commitmentFingerprint: expectedFp,
+                                                });
+                                                return;
+                                            }
                                         }
+
+                                        cryptoMod.recordSpokeRelinkLedgerEntry(hubUid, {
+                                            scope: scopeForRelink,
+                                            label: explicitTargetWs?.name || String(targetGameId),
+                                            workspaceId: String(explicitTargetWs?.id || targetGameId),
+                                            spokeProfileId: returnedSpokePid,
+                                            ...(alreadyRegisteredThisCall
+                                                ? { commitmentFingerprint: expectedFp }
+                                                : {}),
+                                        });
                                     })
                                     .catch(() => { });
                             }
@@ -2673,13 +2781,41 @@ export async function getSpokeClientById(targetSpokeId?: string): Promise<Supaba
             }
             : spokeCredentialsCache.get(normCacheKey) || null;
 
-        if (!creds) {
+        if (!creds && typeof localStorage !== 'undefined') {
+            try {
+                const rawCachedGames = localStorage.getItem('sanctuary_cached_game_dbs_v2');
+                if (rawCachedGames) {
+                    const parsedGames = JSON.parse(rawCachedGames);
+                    const cachedMatch = findWorkspaceByIdentifier(parsedGames, wsId);
+                    if (cachedMatch && hasValidSpokeHttpUrl(cachedMatch)) {
+                        creds = {
+                            id: String(cachedMatch.id || wsId),
+                            schema_id: String(cachedMatch.schema_id || wsId),
+                            supabase_url: String(cachedMatch.supabase_url),
+                            supabase_anon_key: String(cachedMatch.supabase_anon_key),
+                        };
+                        spokeCredentialsCache.set(normCacheKey, creds);
+                    }
+                }
+            } catch {}
+        }
+
+        if (!creds && !isHubAuthDegraded()) {
             const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsId);
             let query = supabaseAuth
                 .from('sanctuary_games')
                 .select('id, schema_id, supabase_url, supabase_anon_key');
             query = isUuid ? query.eq('id', wsId) : query.ilike('schema_id', wsId);
-            const { data: game } = await query.maybeSingle();
+            const raceRes = (await Promise.race([
+                query.maybeSingle(),
+                new Promise<{ data: null; timedOut: true }>((resolve) =>
+                    setTimeout(() => resolve({ data: null, timedOut: true }), 2500)
+                ),
+            ])) as any;
+            if (raceRes?.timedOut) {
+                setHubAuthDegraded(true);
+            }
+            const game = raceRes?.data;
             if (game && hasValidSpokeHttpUrl(game)) {
                 creds = {
                     id: String(game.id || wsId),

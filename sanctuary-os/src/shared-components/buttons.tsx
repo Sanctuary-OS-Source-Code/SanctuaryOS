@@ -94,6 +94,17 @@ export function ActionButton({
         ? "flex-1 min-w-0"
         : "max-w-full";
 
+  const rawLabelText =
+    typeof label === "string"
+      ? label
+      : typeof children === "string"
+        ? children
+        : "";
+  const isDomainOrUrl =
+    /(?:https?:\/\/|\.(?:com|net|org|io|dev|gg|app|gov|edu|co|ai)\b)/i.test(
+      rawLabelText
+    );
+
   return (
     <div className={`relative group/btn ${disabled ? "cursor-not-allowed" : ""} ${wrapperWidthClass}`}>
       <button
@@ -102,7 +113,7 @@ export function ActionButton({
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         disabled={disabled}
-        className={`relative overflow-hidden border ${basePadding} ${hasFlex1 && !hasFullWidth ? "w-full" : ""} max-w-full text-[11px] font-semibold capitalize tracking-wider transition-all duration-300 flex items-center justify-center gap-2 disabled:opacity-50 disabled:pointer-events-none group ${variantClasses} ${className}`}
+        className={`relative overflow-hidden border ${basePadding} ${hasFlex1 && !hasFullWidth ? "w-full" : ""} max-w-full text-[11px] font-semibold ${isDomainOrUrl ? "no-text-case" : "capitalize"} tracking-wider transition-all duration-300 flex items-center justify-center gap-2 disabled:opacity-50 disabled:pointer-events-none group ${variantClasses} ${className}`}
       >
         {icon && (
           <span

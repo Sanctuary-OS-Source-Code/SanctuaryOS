@@ -1,11 +1,23 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useStore } from "../../store";
-import { isStandaloneFork, isStandaloneOrExternalActive } from "../../supabase";
+import {
+  getActiveExternalWorkspace,
+  isStandaloneFork,
+  isStandaloneOrExternalActive,
+  RESOLVED_SANCTUARY_CONFIG,
+} from "../../supabase";
 import {
   extractSpokeRelinkHost,
   normalizeSpokeRelinkScope,
   readSpokeRelinkLedger,
 } from "../../utils/stagingCrypto";
+import {
+  copySensitiveSecretWithAutoScrub,
+  MIN_OFFLINE_VAULT_PASSPHRASE_LEN,
+  unsealOfflineRecoveryVault,
+  type SpokeRelinkOfflineVaultPayload,
+  type SpokeRelinkVaultItem,
+} from "../../utils/offlineRecoveryVault";
 import {
   SidePanelTitleInput,
   UniversalGroup,
@@ -109,6 +121,17 @@ export function CoreSecuritySidePanels({
   const workspaces = useStore((s) => s.workspaces);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const [manualSpokeScopeInput, setManualSpokeScopeInput] = useState("");
+  const [showVaultExportBox, setShowVaultExportBox] = useState(false);
+  const [vaultExportPassphrase, setVaultExportPassphrase] = useState("");
+  const [vaultExportConfirm, setVaultExportConfirm] = useState("");
+  const [sealingVaultExport, setSealingVaultExport] = useState(false);
+
+  const claimVaultFileRef = useRef<HTMLInputElement | null>(null);
+  const [pendingVaultEnvelopeText, setPendingVaultEnvelopeText] = useState("");
+  const [pendingVaultFileName, setPendingVaultFileName] = useState("");
+  const [claimVaultPassphrase, setClaimVaultPassphrase] = useState("");
+  const [unsealingClaimVault, setUnsealingClaimVault] = useState(false);
+  const [unlockedVaultSpokes, setUnlockedVaultSpokes] = useState<SpokeRelinkVaultItem[]>([]);
 
   const relinkSpokeEntries = useMemo(() => {
     if (!session?.user?.id) return [];
@@ -373,11 +396,14 @@ export function CoreSecuritySidePanels({
                 <ActionButton
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(generatedKeyPreview);
+                    void copySensitiveSecretWithAutoScrub(generatedKeyPreview, 45_000);
                     useStore
                       .getState()
                       .pushStatus(
-                        t("auto_copied_to_clipboard_45", "Copied to clipboard!"),
+                        t(
+                          "sensitive_copied_autoscrub_45",
+                          "Copied to clipboard (auto-clears in 45s)!"
+                        ),
                         "success"
                       );
                   }}
@@ -518,13 +544,15 @@ export function CoreSecuritySidePanels({
                 relinkSpokeEntries.length > 0 && handleExportRelinkBackup ? (
                   <button
                     type="button"
-                    onClick={() => handleExportRelinkBackup(relinkSpokeEntries)}
+                    onClick={() => setShowVaultExportBox((v) => !v)}
                     className={`${VAULT_CHIP_CLASS} cursor-pointer hover:text-[var(--accent)] transition-colors`}
                   >
                     <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
-                      {t("icon_download", "download")}
+                      {t("icon_enhanced_encryption", "enhanced_encryption")}
                     </span>
-                    <span>{t("spoke_relink_export_backup", "Export Backup")}</span>
+                    <span>
+                      {t("spoke_relink_export_encrypted_vault", "Export Encrypted Vault")}
+                    </span>
                   </button>
                 ) : undefined
               }
@@ -535,6 +563,107 @@ export function CoreSecuritySidePanels({
                   "Each Spoke receives its own cryptographically isolated SRK1 token derived from its Spoke URL—never a shared universal key. Spokes you have synced stay listed here even if they leave the Hub, so you can reclaim your {Citizen} profile, {Mason} studio, and {Blueprints} offline."
                 )}
               </p>
+
+              {showVaultExportBox && handleExportRelinkBackup && (
+                <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-col gap-3 w-full">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-xs font-black text-[var(--text)]">
+                        {t(
+                          "offline_vault_export_card_title",
+                          "AES-256-GCM Encrypted Offline Vault (.sanctuary.vault.json)"
+                        )}
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed">
+                        {t(
+                          "offline_vault_export_card_desc",
+                          "Seals all synced Spoke SRK1 tokens (including any prior-key rotation fallbacks) with 600,000-iteration PBKDF2-SHA-256 so infostealers scanning Downloads never find plaintext tokens."
+                        )}
+                      </span>
+                    </div>
+                    <span className={`${VAULT_CHIP_CLASS} shrink-0`}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                        {t("icon_lock", "lock")}
+                      </span>
+                      <span>{t("offline_vault_badge_aes", "AES-256-GCM")}</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="password"
+                      value={vaultExportPassphrase}
+                      onChange={(e) => setVaultExportPassphrase(e.target.value)}
+                      autoComplete="off"
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      placeholder={t(
+                        "offline_vault_passphrase_ph",
+                        "Vault passphrase (min. 8 characters)..."
+                      )}
+                      className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    />
+                    <input
+                      type="password"
+                      value={vaultExportConfirm}
+                      onChange={(e) => setVaultExportConfirm(e.target.value)}
+                      autoComplete="off"
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      placeholder={t(
+                        "offline_vault_passphrase_confirm_ph",
+                        "Confirm vault passphrase..."
+                      )}
+                      className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <ActionButton
+                      type="button"
+                      onClick={() => {
+                        setShowVaultExportBox(false);
+                        setVaultExportPassphrase("");
+                        setVaultExportConfirm("");
+                      }}
+                      variant="glass"
+                      icon={t("icon_close", "close")}
+                      label={t("cancel", "Cancel")}
+                    />
+                    <ActionButton
+                      type="button"
+                      disabled={
+                        sealingVaultExport ||
+                        vaultExportPassphrase.trim().length < MIN_OFFLINE_VAULT_PASSPHRASE_LEN ||
+                        vaultExportPassphrase !== vaultExportConfirm
+                      }
+                      onClick={async () => {
+                        setSealingVaultExport(true);
+                        try {
+                          const ok = await handleExportRelinkBackup(
+                            relinkSpokeEntries,
+                            vaultExportPassphrase
+                          );
+                          if (ok) {
+                            setVaultExportPassphrase("");
+                            setVaultExportConfirm("");
+                            setShowVaultExportBox(false);
+                          }
+                        } finally {
+                          setSealingVaultExport(false);
+                        }
+                      }}
+                      variant="primary"
+                      icon={t("icon_enhanced_encryption", "enhanced_encryption")}
+                      label={
+                        sealingVaultExport
+                          ? t("loading", "Loading...")
+                          : t("offline_vault_btn_seal_download", "Encrypt & Save .vault.json")
+                      }
+                    />
+                  </div>
+                </div>
+              )}
 
               {relinkSpokeEntries.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
@@ -641,13 +770,183 @@ export function CoreSecuritySidePanels({
             <UniversalGroup
               title={t("spoke_relink_claim_title", "Claim Legacy Spoke Profile")}
               icon={t("icon_link", "link")}
+              headerAction={
+                <>
+                  <input
+                    ref={claimVaultFileRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const text = await file.text();
+                        setPendingVaultEnvelopeText(text);
+                        setPendingVaultFileName(file.name);
+                        setUnlockedVaultSpokes([]);
+                      } catch {}
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => claimVaultFileRef.current?.click()}
+                    className={`${VAULT_CHIP_CLASS} cursor-pointer hover:text-[var(--accent)] transition-colors`}
+                  >
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
+                      {t("icon_folder_open", "folder_open")}
+                    </span>
+                    <span>
+                      {t("offline_vault_btn_import_file", "Unlock .vault.json Backup")}
+                    </span>
+                  </button>
+                </>
+              }
             >
               <p className="text-xs font-medium text-[var(--subtext)] leading-relaxed m-0">
                 {t(
                   "spoke_relink_claim_desc",
-                  "Have a Spoke Relink Token from before this Spoke transitioned to a Standalone Fork? Paste it below to verify your SHA-256 commitment and relink your legacy Spoke profile, {Mason} studio, and {Blueprints}."
+                  "Have a Spoke Relink Token or encrypted .sanctuary.vault.json backup from before this Spoke transitioned to a Standalone Fork? Unlock your vault file or paste the token below to verify your SHA-256 commitment and relink your legacy Spoke profile, {Mason} studio, and {Blueprints}."
                 )}
               </p>
+
+              {pendingVaultEnvelopeText && (
+                <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] flex flex-col gap-3 w-full">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-[var(--text)] truncate">
+                      {pendingVaultFileName || t("offline_vault_selected_label", "Encrypted Relink Vault")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingVaultEnvelopeText("");
+                        setPendingVaultFileName("");
+                        setClaimVaultPassphrase("");
+                        setUnlockedVaultSpokes([]);
+                      }}
+                      className={`${VAULT_CHIP_CLASS} cursor-pointer`}
+                    >
+                      <span className="material-symbols-outlined !text-[12px]">
+                        {t("icon_close", "close")}
+                      </span>
+                      <span>{t("clear", "Clear")}</span>
+                    </button>
+                  </div>
+
+                  {unlockedVaultSpokes.length === 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-center">
+                      <input
+                        type="password"
+                        value={claimVaultPassphrase}
+                        onChange={(e) => setClaimVaultPassphrase(e.target.value)}
+                        autoComplete="off"
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        placeholder={t(
+                          "offline_vault_unlock_passphrase_ph",
+                          "Enter vault passphrase to decrypt in memory..."
+                        )}
+                        className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-bold no-text-case text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] outline-none focus:border-[var(--accent)] transition-all"
+                      />
+                      <ActionButton
+                        type="button"
+                        disabled={
+                          unsealingClaimVault ||
+                          claimVaultPassphrase.trim().length < MIN_OFFLINE_VAULT_PASSPHRASE_LEN
+                        }
+                        onClick={async () => {
+                          setUnsealingClaimVault(true);
+                          try {
+                            const payload =
+                              await unsealOfflineRecoveryVault<SpokeRelinkOfflineVaultPayload>(
+                                pendingVaultEnvelopeText,
+                                claimVaultPassphrase,
+                                "spoke_relink_backup"
+                              );
+                            const spokes = Array.isArray(payload.spokes) ? payload.spokes : [];
+                            setUnlockedVaultSpokes(spokes);
+                            setClaimVaultPassphrase("");
+                            const activeSpokeOrigin = normalizeSpokeRelinkScope(
+                              getActiveExternalWorkspace()?.supabase_url ||
+                                RESOLVED_SANCTUARY_CONFIG.supabaseUrl
+                            );
+                            const exactSpoke = spokes.find(
+                              (sp) => normalizeSpokeRelinkScope(sp.scope) === activeSpokeOrigin
+                            );
+                            if (exactSpoke) {
+                              setRelinkTokenInput(exactSpoke.primaryToken);
+                              await handleClaimLegacySpokeProfile([
+                                exactSpoke.primaryToken,
+                                ...(exactSpoke.fallbackTokens || []),
+                              ]);
+                            } else if (spokes.length === 1) {
+                              setRelinkTokenInput(spokes[0].primaryToken);
+                            }
+                          } catch (err: any) {
+                            useStore
+                              .getState()
+                              .pushStatus(
+                                err?.message ||
+                                  t(
+                                    "offline_vault_unlock_failed",
+                                    "Incorrect passphrase or invalid recovery vault file."
+                                  ),
+                                "error"
+                              );
+                          } finally {
+                            setUnsealingClaimVault(false);
+                          }
+                        }}
+                        variant="primary"
+                        icon={t("icon_lock_open", "lock_open")}
+                        label={
+                          unsealingClaimVault
+                            ? t("loading", "Loading...")
+                            : t("offline_vault_btn_unlock_claim", "Decrypt & Match Spoke")
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {unlockedVaultSpokes.map((sp) => (
+                        <UniversalCard
+                          key={sp.scope}
+                          layout="vertical-compact"
+                          title={sp.label}
+                          subtitle={sp.host || sp.scope}
+                          onClick={() => {
+                            setRelinkTokenInput(sp.primaryToken);
+                            void handleClaimLegacySpokeProfile([
+                              sp.primaryToken,
+                              ...(sp.fallbackTokens || []),
+                            ]);
+                          }}
+                          customIcon={
+                            <SettingsTelemetryBanner
+                              compact={true}
+                              icon={t("icon_verified", "verified")}
+                              tone="accent"
+                              rows={[
+                                {
+                                  label: t("spoke_relink_host_label", "Spoke"),
+                                  value: sp.host || sp.scope,
+                                  mono: true,
+                                },
+                                {
+                                  label: t("action", "Click Card"),
+                                  value: t("btn_claim_legacy_profile", "Verify & Relink Profile"),
+                                },
+                              ]}
+                            />
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <SidePanelTitleInput
                 value={relinkTokenInput}
                 onChange={(e: any) => setRelinkTokenInput(e.target.value)}
@@ -657,7 +956,7 @@ export function CoreSecuritySidePanels({
               />
               <div className="flex items-center justify-end pt-1">
                 <ActionButton
-                  onClick={handleClaimLegacySpokeProfile}
+                  onClick={() => handleClaimLegacySpokeProfile()}
                   disabled={claimingRelink || !relinkTokenInput.trim()}
                   variant="primary"
                   icon={t("icon_verified", "verified")}

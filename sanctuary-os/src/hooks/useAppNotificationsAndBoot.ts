@@ -994,19 +994,23 @@ export function useAppNotificationsAndBoot({
               const extSpokeScope = String(extWs?.supabase_url || extWs?.id || "").trim();
               const relinkCommitmentHash = await deriveSpokeRelinkCommitmentHash(
                 extUser.id,
-                { spokeScope: extSpokeScope || undefined }
+                { spokeScope: extSpokeScope || undefined, spokeProfileId: extUser.id }
               ).catch(() => "");
+              const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
+                p_token: extToken,
+                p_relink_commitment_hash: relinkCommitmentHash || undefined,
+              });
               if (extSpokeScope) {
                 recordSpokeRelinkLedgerEntry(extUser.id, {
                   scope: extSpokeScope,
                   label: extWs?.name || extWs?.id,
                   workspaceId: extWs?.id,
+                  spokeProfileId: String(syncRes?.data?.id || extUser.id),
+                  ...(relinkCommitmentHash && !syncRes?.error
+                    ? { commitmentFingerprint: relinkCommitmentHash.slice(0, 16) }
+                    : {}),
                 });
               }
-              const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
-                p_token: extToken,
-                p_relink_commitment_hash: relinkCommitmentHash || undefined,
-              });
 
               if (syncRes?.data && !syncRes.data.error && syncRes.data.role) {
                 newRole = syncRes.data.role.toLowerCase();
@@ -1095,17 +1099,24 @@ export function useAppNotificationsAndBoot({
               session.user.id,
               { spokeScope: spokeScope || undefined }
             ).catch(() => "");
+            const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
+              p_token: session.access_token,
+              p_relink_commitment_hash: relinkCommitmentHash || undefined,
+            });
+            const resolvedSpokePid = String(
+              syncRes?.data?.spoke_profile_id || syncRes?.data?.id || ""
+            ).trim();
             if (spokeScope && spokeScope !== "default_workspace") {
               recordSpokeRelinkLedgerEntry(session.user.id, {
                 scope: spokeScope,
                 label: liveActiveWs?.name || liveActiveWs?.id || liveActiveWsId,
                 workspaceId: liveActiveWs?.id || liveActiveWsId,
+                ...(resolvedSpokePid ? { spokeProfileId: resolvedSpokePid } : {}),
+                ...(relinkCommitmentHash && !syncRes?.error && !syncRes?.data?.error
+                  ? { commitmentFingerprint: relinkCommitmentHash.slice(0, 16) }
+                  : {}),
               });
             }
-            const syncRes: any = await supabase.rpc("secure_sync_spoke_profile", {
-              p_token: session.access_token,
-              p_relink_commitment_hash: relinkCommitmentHash || undefined,
-            });
 
             if (syncRes?.data && !syncRes.data.error && syncRes.data.role) {
               newRole = syncRes.data.role.toLowerCase();

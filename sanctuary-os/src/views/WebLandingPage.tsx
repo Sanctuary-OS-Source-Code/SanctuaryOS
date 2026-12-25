@@ -1855,13 +1855,10 @@ export default function WebLandingPage() {
           <div className="w-full flex flex-col gap-10">
             <section id="news" className="flex flex-col gap-6 scroll-mt-24">
               <div id="sanctuary_foundry_news" className="hidden" />
-              <CommandScreenSectionHeading
-                title={t('landing_news', 'Sanctuary Foundry News')}
-                icon={t('icon_campaign', 'campaign')}
-              />
               <div className="w-full">
                 <WebNewsFeed
-                  limit={12}
+                  limit={100}
+                  sectioned={true}
                   onCountChange={setNewsCount}
                   searchQuery={searchQuery}
                   categoryFilter={newsCategoryFilter}

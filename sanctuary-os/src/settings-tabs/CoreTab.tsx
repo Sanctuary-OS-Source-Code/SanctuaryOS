@@ -14,10 +14,18 @@ import {
 } from "../supabase";
 import {
   buildSpokeRelinkToken,
+  buildSpokeRelinkTokenCandidates,
   clearLocalStagingSecrets,
   collectAllCitizenStagingTokens,
   parseSpokeRelinkToken,
 } from "../utils/stagingCrypto";
+import {
+  copySensitiveSecretWithAutoScrub,
+  downloadEncryptedVaultFile,
+  MIN_OFFLINE_VAULT_PASSPHRASE_LEN,
+  sealOfflineRecoveryVault,
+  type SpokeRelinkVaultItem,
+} from "../utils/offlineRecoveryVault";
 import { getLocalPushEndpoint } from "../utils/webPushClient";
 import {
   TabContainer,
@@ -802,14 +810,17 @@ export default function CoreTab() {
       const token = await buildSpokeRelinkToken(session.user.id, {
         spokeScope: cleanScope,
       });
-      await navigator.clipboard.writeText(token);
+      await copySensitiveSecretWithAutoScrub(token, 45_000);
       useStore.getState().pushStatus(
         spokeLabel
           ? t(
-              "spoke_relink_token_copied_for",
-              "Isolated Relink Token for {0} copied to clipboard!"
+              "spoke_relink_token_copied_autoscrub_for",
+              "Isolated Relink Token for {0} copied (clipboard auto-clears in 45s)!"
             ).replace("{0}", spokeLabel)
-          : t("spoke_relink_token_copied", "Spoke Relink Token copied to clipboard!"),
+          : t(
+              "spoke_relink_token_copied_autoscrub",
+              "Spoke Relink Token copied (clipboard auto-clears in 45s)!"
+            ),
         "success"
       );
     } catch (err: any) {
@@ -821,43 +832,42 @@ export default function CoreTab() {
   };
 
   const handleExportRelinkBackup = async (
-    entries: Array<{ scope: string; host: string; label: string; isArchived?: boolean }>
-  ) => {
-    if (!session?.user?.id || !Array.isArray(entries) || entries.length === 0) return;
+    entries: Array<{ scope: string; host: string; label: string; isArchived?: boolean }>,
+    vaultPassphrase?: string
+  ): Promise<boolean> => {
+    if (!session?.user?.id || !Array.isArray(entries) || entries.length === 0) return false;
+    const cleanPass = String(vaultPassphrase || "").trim();
+    if (cleanPass.length < MIN_OFFLINE_VAULT_PASSPHRASE_LEN) {
+      useStore.getState().pushStatus(
+        t(
+          "offline_vault_passphrase_min_err",
+          "Enter a vault passphrase of at least 8 characters to encrypt your recovery file."
+        ),
+        "warning"
+      );
+      return false;
+    }
     try {
-      const lines: string[] = [
-        "====================================================================",
-        "SANCTUARY OS — PER-SPOKE RELINK TOKENS (OFFLINE RECOVERY SHEET)",
-        "====================================================================",
-        `Generated: ${new Date().toISOString()}`,
-        `System ID (UUID): ${session.user.id}`,
-        "",
-        "SECURITY NOTE:",
-        "- Every Spoke below has its own cryptographically isolated SRK1 token.",
-        "- Sharing one Spoke's token never exposes any other Spoke or your Hub.",
-        "- Store this file in a password manager or encrypted offline backup.",
-        "====================================================================",
-        "",
-      ];
-
-      let exportedCount = 0;
+      const spokes: SpokeRelinkVaultItem[] = [];
       for (const entry of entries) {
         try {
-          const token = await buildSpokeRelinkToken(session.user.id, {
+          const candidates = await buildSpokeRelinkTokenCandidates(session.user.id, {
             spokeScope: entry.scope,
           });
-          lines.push(`[${entry.label}]${entry.isArchived ? " (Archived / Disconnected)" : ""}`);
-          lines.push(`Spoke Host : ${entry.host}`);
-          lines.push(`Spoke Scope: ${entry.scope}`);
-          lines.push(`Token      : ${token}`);
-          lines.push("");
-          exportedCount += 1;
+          spokes.push({
+            scope: entry.scope,
+            host: entry.host,
+            label: entry.label,
+            isArchived: Boolean(entry.isArchived),
+            primaryToken: candidates.primaryToken,
+            fallbackTokens: candidates.fallbackTokens,
+          });
         } catch {
           // Skip Spokes whose pairwise profile ID has not been synced on this device yet
         }
       }
 
-      if (exportedCount === 0) {
+      if (spokes.length === 0) {
         useStore.getState().pushStatus(
           t(
             "spoke_relink_sync_required",
@@ -865,35 +875,50 @@ export default function CoreTab() {
           ),
           "warning"
         );
-        return;
+        return false;
       }
 
-      const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `sanctuary-spoke-relink-tokens-${new Date().toISOString().slice(0, 10)}.txt`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const envelope = await sealOfflineRecoveryVault(
+        {
+          kind: "spoke_relink_backup",
+          generatedAt: new Date().toISOString(),
+          hubSystemId: session.user.id,
+          spokes,
+        },
+        cleanPass
+      );
+      downloadEncryptedVaultFile(
+        envelope,
+        `sanctuary-spoke-relink-${new Date().toISOString().slice(0, 10)}`
+      );
       useStore.getState().pushStatus(
         t(
-          "spoke_relink_backup_exported",
-          "Exported offline per-Spoke Relink Token backup (.txt)."
+          "spoke_relink_encrypted_vault_exported",
+          "Exported AES-256-GCM encrypted Spoke Relink Vault (.sanctuary.vault.json)."
         ),
         "success"
       );
+      return true;
     } catch (err: any) {
       useStore.getState().pushStatus(
         err?.message || t("spoke_relink_token_copy_fail", "Failed to generate Spoke Relink Token."),
         "error"
       );
+      return false;
     }
   };
 
-  const handleClaimLegacySpokeProfile = async () => {
+  const handleClaimLegacySpokeProfile = async (candidateTokensOverride?: string[]) => {
     if (!session?.user?.id || claimingRelink) return;
-    const parsed = parseSpokeRelinkToken(relinkTokenInput);
-    if (!parsed) {
+    const rawCandidates =
+      Array.isArray(candidateTokensOverride) && candidateTokensOverride.length > 0
+        ? candidateTokensOverride
+        : [relinkTokenInput];
+    const parsedCandidates = rawCandidates
+      .map((tok) => parseSpokeRelinkToken(tok))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+    if (parsedCandidates.length === 0) {
       useStore.getState().pushStatus(
         t("auth_relink_token_invalid", "Invalid Spoke Relink Token format. Expected SRK1.<uuid>.<secret>."),
         "warning"
@@ -903,13 +928,23 @@ export default function CoreTab() {
     setClaimingRelink(true);
     try {
       const authClient = getActiveAuthClient();
-      const { data, error } = await authClient.rpc("claim_severed_spoke_profile", {
-        p_legacy_uuid: parsed.legacyUuid,
-        p_claim_secret: parsed.claimSecret,
-      });
-      if (error) throw error;
-      if (data?.role) {
-        useStore.getState().setUserRole(String(data.role));
+      let lastError: any = null;
+      let claimData: any = null;
+      for (const parsed of parsedCandidates) {
+        const { data, error } = await authClient.rpc("claim_severed_spoke_profile", {
+          p_legacy_uuid: parsed.legacyUuid,
+          p_claim_secret: parsed.claimSecret,
+        });
+        if (!error) {
+          claimData = data;
+          lastError = null;
+          break;
+        }
+        lastError = error;
+      }
+      if (lastError) throw lastError;
+      if (claimData?.role) {
+        useStore.getState().setUserRole(String(claimData.role));
       }
       setRelinkTokenInput("");
       useStore.getState().pushStatus(
