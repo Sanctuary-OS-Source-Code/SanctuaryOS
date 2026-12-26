@@ -66,7 +66,14 @@ export function computePostBuilderBodySig(cleanBody: string): number {
 }
 
 export function cleanPostBodyForViewer(markdown: string): string {
-  const withoutComments = (markdown || "").replace(/<!--[\s\S]*?-->/g, "");
+  const withoutBuilder = stripPostBuilderComment(markdown || "");
+  const withoutMeta = withoutBuilder.replace(
+    /<!--\s*SANCTUARY_RELEASE_META:\s*\{[\s\S]*?\}\s*-->/gi,
+    ""
+  );
+  const withoutComments = withoutMeta
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^\s*"?\s*\}\s*-->\s*$/gm, "");
   const lines = withoutComments.split(/\r?\n/);
   const cleaned: string[] = [];
   let skippedTopHeading = false;
@@ -1563,9 +1570,7 @@ export function parseMarkdownIntoReleaseSections(markdown: string): ParsedVisual
     return embeddedDoc;
   }
 
-  const cleaned = cleanPostBodyForViewer(
-    (markdown || "").replace(/<!--[\s\S]*?-->/g, "")
-  );
+  const cleaned = cleanPostBodyForViewer(markdown || "");
   const rawLines = cleaned.split(/\r?\n/);
 
   interface HeadingBlock {
