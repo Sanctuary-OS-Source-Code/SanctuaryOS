@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   SidePanel,
   SidePanelFilterBar,
@@ -8,8 +9,12 @@ import {
   LinkAssetSidePanel,
   DashboardStatTile,
   ActionButton,
+  ActionPill,
+  EmptyState,
   UniversalGroup,
+  VAULT_CHIP_CLASS,
 } from "../../shared";
+import { UniversalCard } from "../../components/universal/UniversalCard";
 import IconPicker from "../../shared-components/IconPicker";
 import AssetPreviewSidebar from "../../side-panels/AssetPreviewSidebar";
 import MasonPostViewer from "../../side-panels/MasonPostViewer";
@@ -112,6 +117,26 @@ export function DirectivesEditorSidePanel({
   safeSelectedCardIdx,
   activeBuilderCard,
 }: any) {
+  const [isCardEditDrawerOpen, setIsCardEditDrawerOpen] = useState(false);
+  const [visualCardSearch, setVisualCardSearch] = useState("");
+
+  const filteredVisualCards = (activeBuilderTab?.cards || [])
+    .map((card: any, cardIdx: number) => ({ card, cardIdx }))
+    .filter(({ card }: { card: any }) => {
+      const q = visualCardSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(card.title || "").toLowerCase().includes(q) ||
+        String(card.overline || "").toLowerCase().includes(q) ||
+        String(card.desc || "").toLowerCase().includes(q) ||
+        (card.subCards || []).some(
+          (sc: any) =>
+            String(sc.title || "").toLowerCase().includes(q) ||
+            String(sc.desc || "").toLowerCase().includes(q)
+        )
+      );
+    });
+
   return (
     <>
       {isEditorOpen && (
@@ -469,7 +494,7 @@ export function DirectivesEditorSidePanel({
               activeBuilderTab &&
               activeBuilderCard && (
                 <div className="flex flex-col gap-4 animate-in fade-in duration-200 w-full">
-                  {/* 1. 1x3 or 2x2 Directive Tab Selector */}
+                  {/* 1. Directive Tab Selector (mirrors Public View tabs 1:1) */}
                   {builderSchema.tabs.length > 1 && (
                     <SidePanelFilterBar
                       className={
@@ -491,923 +516,115 @@ export function DirectivesEditorSidePanel({
                             setActiveBuilderTabIdx(tIdx);
                             setSelectedBuilderCardIdx(0);
                             setEditingSubCardIdx(null);
+                            setIsCardEditDrawerOpen(false);
                           }}
                         />
                       ))}
                     </SidePanelFilterBar>
                   )}
 
-                  {/* 2. Top Action Bar + Liquid Glass Add Card Button */}
-                  <div className="glass-panel p-3 rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="px-2.5 py-1 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5">
-                      <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
-                        {t("icon_dashboard", "dashboard")}
-                      </span>
-                      <span>
-                        {t("dir_builder_cards_list_heading", "Cards in Tab")} (
-                        {activeBuilderTab.cards.length})
-                      </span>
+                  {/* 2. Search Bar + Add Card Action (mirrors Public View search bar) */}
+                  <div className="flex items-center gap-2.5 w-full">
+                    <div className="flex-1 min-w-0">
+                      <ActionPill
+                        searchQuery={visualCardSearch}
+                        setSearchQuery={setVisualCardSearch}
+                        searchPlaceholder={t("search_sections_placeholder", "Search sections or details...")}
+                      />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAddCardToTab(activeBuilderTabIdx)}
-                      className="h-8 px-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 transition-all cursor-pointer"
+                    <ActionButton
+                      variant="glass"
+                      icon={t("icon_add", "add")}
+                      onClick={() => {
+                        const nextIdx = activeBuilderTab.cards.length;
+                        handleAddCardToTab(activeBuilderTabIdx);
+                        setSelectedBuilderCardIdx(nextIdx);
+                        setEditingSubCardIdx(null);
+                        setIsCardEditDrawerOpen(true);
+                      }}
+                      className="shrink-0"
                     >
-                      <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                        {t("icon_add_box", "add_box")}
-                      </span>
-                      <span>{t("dir_builder_add_card", "Add Card")}</span>
-                    </button>
+                      {t("dir_builder_add_card", "Add Card")}
+                    </ActionButton>
                   </div>
 
-                  {/* 3. 100% Full-Width Single-Column Card Stack */}
-                  <div className="flex flex-col gap-3.5 w-full">
-                    {activeBuilderTab.cards.map((card: any, cardIdx: any) => {
-                      const isSelected = safeSelectedCardIdx === cardIdx;
-
-                      if (!isSelected) {
-                        /* UNSELECTED CARD: Full-Width Compact 1-Line Row (Dimmed at opacity-50) */
+                  {/* 3. Layer 1: 2-Column UniversalCard Grid (mirrors Public View cards 1:1) */}
+                  {filteredVisualCards.length === 0 ? (
+                    <EmptyState
+                      icon={t("icon_search", "search")}
+                      title={t("no_matches", "No Matches Found")}
+                      className="py-10"
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                      {filteredVisualCards.map(({ card, cardIdx }: { card: any; cardIdx: number }) => {
+                        const subCount = (card.subCards || []).length;
+                        const statusIcon =
+                          activeCanonicalSlug === "phase_roadmap"
+                            ? card.status === "completed"
+                              ? t("icon_check_circle", "check_circle")
+                              : card.status === "in_testing"
+                                ? t("icon_science", "science")
+                                : t("icon_rocket_launch", "rocket_launch")
+                            : card.icon || t("icon_layers", "layers");
+                        const statusColorClass =
+                          activeCanonicalSlug === "phase_roadmap"
+                            ? card.status === "completed"
+                              ? "text-[var(--success)]"
+                              : card.status === "in_testing"
+                                ? "text-[var(--warning)]"
+                                : "text-[var(--accent)]"
+                            : "text-[var(--accent)]";
                         return (
-                          <div
+                          <UniversalCard
                             key={card.id || cardIdx}
-                            role="button"
-                            tabIndex={0}
+                            layout="vertical-compact"
+                            icon={card.icon || t("icon_layers", "layers")}
+                            title={renderCleanInlineText(card.title || t("untitled", "Untitled"))}
+                            subtitle={card.overline || `${t("section", "Section")} ${cardIdx + 1}`}
                             onClick={() => {
                               setSelectedBuilderCardIdx(cardIdx);
                               setEditingSubCardIdx(null);
+                              setIsCardEditDrawerOpen(true);
                             }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                setSelectedBuilderCardIdx(cardIdx);
-                                setEditingSubCardIdx(null);
-                              }
-                            }}
-                            className="glass-panel rounded-2xl px-4 py-3.5 flex flex-col gap-2 border transition-all duration-200 cursor-pointer opacity-50 hover:opacity-85 border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)] w-full"
+                            className="w-full h-full"
+                            imageOverlay={
+                              card.badge ? (
+                                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-30 pointer-events-none">
+                                  <span className={VAULT_CHIP_CLASS}>
+                                    <span className={`material-symbols-outlined !text-[12px] shrink-0 ${statusColorClass}`}>
+                                      {statusIcon}
+                                    </span>
+                                    <span className="truncate">{card.badge}</span>
+                                  </span>
+                                </div>
+                              ) : undefined
+                            }
+                            footer={
+                              <div className="flex items-center justify-between w-full gap-2">
+                                <span className="text-[10px] font-black capitalize tracking-widest opacity-65 text-[var(--subtext)] truncate">
+                                  {card.footerMeta ||
+                                    `${subCount} ${subCount === 1 ? t("item", "Item") : t("items", "Items")}`}
+                                </span>
+                                <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                                  <span>{t("edit", "Edit")}</span>
+                                  <span className="material-symbols-outlined !text-sm">
+                                    {t("icon_arrow_forward", "arrow_forward")}
+                                  </span>
+                                </span>
+                              </div>
+                            }
                           >
-                            <div className="flex items-center justify-between gap-2.5 sm:gap-3 w-full">
-                              <div className="flex items-center gap-3 min-w-0 flex-1">
-                                <div className="w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                                  <span className="material-symbols-outlined !text-[18px]">
-                                    {card.icon || t("icon_layers", "layers")}
-                                  </span>
-                                </div>
-                                <div className="flex flex-col min-w-0 flex-1">
-                                  <span className="text-[9px] font-black uppercase tracking-wider text-[var(--accent)] leading-snug">
-                                    {card.overline || `#${cardIdx + 1}`}
-                                  </span>
-                                  <span className="hidden sm:block text-sm font-black text-[var(--text)] truncate">
-                                    {renderCleanInlineText(card.title)}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div
-                                className="flex items-center gap-1.5 shrink-0"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {card.badge && (
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider mr-1">
-                                    {activeCanonicalSlug === "phase_roadmap" && (
-                                      <span
-                                        className={`material-symbols-outlined !text-[12px] ${
-                                          card.status === "completed"
-                                            ? "text-[var(--success)]"
-                                            : card.status === "in_testing"
-                                              ? "text-[var(--warning)]"
-                                              : "text-[var(--accent)]"
-                                        }`}
-                                      >
-                                        {card.status === "completed"
-                                          ? t("icon_check_circle", "check_circle")
-                                          : card.status === "in_testing"
-                                            ? t("icon_science", "science")
-                                            : t("icon_rocket_launch", "rocket_launch")}
-                                      </span>
-                                    )}
-                                    {card.badge}
-                                  </span>
-                                )}
-                                <ActionButton
-                                  variant="glass"
-                                  icon={t("icon_arrow_upward", "arrow_upward")}
-                                  iconOnly={true}
-                                  disabled={cardIdx === 0}
-                                  onClick={() =>
-                                    handleMoveCard(
-                                      activeBuilderTabIdx,
-                                      cardIdx,
-                                      -1
-                                    )
-                                  }
-                                  className="!w-8 !h-8 !rounded-xl"
-                                />
-                                <ActionButton
-                                  variant="glass"
-                                  icon={t(
-                                    "icon_arrow_downward",
-                                    "arrow_downward"
-                                  )}
-                                  iconOnly={true}
-                                  disabled={
-                                    cardIdx >= activeBuilderTab.cards.length - 1
-                                  }
-                                  onClick={() =>
-                                    handleMoveCard(
-                                      activeBuilderTabIdx,
-                                      cardIdx,
-                                      1
-                                    )
-                                  }
-                                  className="!w-8 !h-8 !rounded-xl"
-                                />
-                                <ActionButton
-                                  variant="glass"
-                                  icon={t("icon_expand_more", "expand_more")}
-                                  iconOnly={true}
-                                  onClick={() => {
-                                    setSelectedBuilderCardIdx(cardIdx);
-                                    setEditingSubCardIdx(null);
-                                  }}
-                                  className="!w-8 !h-8 !rounded-xl"
-                                />
-                              </div>
-                            </div>
-
-                            <span className="sm:hidden text-sm font-black text-[var(--text)] leading-snug">
-                              {renderCleanInlineText(card.title)}
-                            </span>
-                          </div>
-                        );
-                      }
-
-                      /* SELECTED CARD: Expands In-Place Across 100% of SidePanel Width */
-                      return (
-                        <div
-                          key={card.id || cardIdx}
-                          className="glass-panel rounded-2xl p-5 flex flex-col gap-4 border opacity-100 !border-[color-mix(in_srgb,var(--text)_26%,transparent)] w-full animate-in fade-in duration-150"
-                        >
-                          {/* Expanded Card Top Header Bar */}
-                          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--accent)]">
-                              {t(
-                                "dir_builder_editing_card",
-                                "Editing Card {0} of {1}"
-                              )
-                                .replace("{0}", String(cardIdx + 1))
-                                .replace(
-                                  "{1}",
-                                  String(activeBuilderTab.cards.length)
-                                )}
-                            </span>
-
-                            <div className="flex items-center gap-1.5">
-                              <ActionButton
-                                variant="glass"
-                                icon={t("icon_arrow_upward", "arrow_upward")}
-                                iconOnly={true}
-                                disabled={cardIdx === 0}
-                                onClick={() =>
-                                  handleMoveCard(
-                                    activeBuilderTabIdx,
-                                    cardIdx,
-                                    -1
-                                  )
-                                }
-                                className="!w-8 !h-8 !rounded-xl"
-                              />
-                              <ActionButton
-                                variant="glass"
-                                icon={t(
-                                  "icon_arrow_downward",
-                                  "arrow_downward"
-                                )}
-                                iconOnly={true}
-                                disabled={
-                                  cardIdx >= activeBuilderTab.cards.length - 1
-                                }
-                                onClick={() =>
-                                  handleMoveCard(
-                                    activeBuilderTabIdx,
-                                    cardIdx,
-                                    1
-                                  )
-                                }
-                                className="!w-8 !h-8 !rounded-xl"
-                              />
-                              {activeBuilderTab.cards.length > 1 && (
-                                <ActionButton
-                                  variant="danger"
-                                  icon={t("icon_delete", "delete")}
-                                  onClick={() =>
-                                    handleDeleteCard(
-                                      activeBuilderTabIdx,
-                                      cardIdx
-                                    )
-                                  }
-                                  className="!px-3 !py-1.5 !text-[10px] !rounded-xl"
-                                >
-                                  {t("dir_builder_delete_card", "Remove Card")}
-                                </ActionButton>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Row 1: Icon Picker + Full-Width Card Title */}
-                          <div className="flex items-end gap-2.5 sm:gap-3 w-full">
-                            <div className="relative shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setIconPickerTarget(
-                                    iconPickerTarget?.type === "card" &&
-                                      iconPickerTarget.cardIdx === cardIdx
-                                      ? null
-                                      : {
-                                          type: "card",
-                                          tabIdx: activeBuilderTabIdx,
-                                          cardIdx,
-                                        }
-                                  )
-                                }
-                                className="h-10 w-10 sm:w-auto sm:px-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                              >
-                                <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
-                                  {card.icon || t("icon_layers", "layers")}
-                                </span>
-                                <span className="hidden sm:inline text-[10px] font-black uppercase tracking-wider">
-                                  {t("visual_editor_icon_btn", "Icon")}
-                                </span>
-                                <span className="hidden sm:inline material-symbols-outlined !text-[14px] opacity-70">
-                                  {t("icon_expand_more", "expand_more")}
-                                </span>
-                                <HoverTooltip title={t("visual_editor_pick_icon", "Pick Icon")} />
-                              </button>
-                              {iconPickerTarget?.type === "card" &&
-                                iconPickerTarget.tabIdx ===
-                                  activeBuilderTabIdx &&
-                                iconPickerTarget.cardIdx === cardIdx && (
-                                  <div className="absolute left-0 top-12 z-[200]">
-                                    <IconPicker
-                                      onSelect={(icon) => {
-                                        updateBuilderCard(
-                                          activeBuilderTabIdx,
-                                          cardIdx,
-                                          { icon }
-                                        );
-                                        setIconPickerTarget(null);
-                                      }}
-                                      onClose={() => setIconPickerTarget(null)}
-                                    />
-                                  </div>
-                                )}
-                            </div>
-
-                            <div className="flex flex-col gap-1 flex-1 min-w-0">
-                              <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                                {t("dir_builder_field_title", "Card Title")}
-                              </label>
-                              <input
-                                value={card.title}
-                                onChange={(e) =>
-                                  updateBuilderCard(
-                                    activeBuilderTabIdx,
-                                    cardIdx,
-                                    { title: e.target.value }
-                                  )
-                                }
-                                className="h-11 w-full glass-surface rounded-xl px-4 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Row 2: Overline & Top-Right Status Badge (2 Columns Across Full Width) */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                                {t(
-                                  "dir_builder_field_overline",
-                                  "Overline / Stage / Phase Label"
-                                )}
-                              </label>
-                              <input
-                                value={card.overline}
-                                onChange={(e) =>
-                                  updateBuilderCard(
-                                    activeBuilderTabIdx,
-                                    cardIdx,
-                                    { overline: e.target.value }
-                                  )
-                                }
-                                className="h-11 w-full glass-surface rounded-xl px-3.5 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
-                              />
-                            </div>
-
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                                {t(
-                                  "dir_builder_field_badge",
-                                  "Top-Right Status Badge"
-                                )}
-                              </label>
-                              {activeCanonicalSlug === "phase_roadmap" ? (
-                                <CustomDropdown
-                                  disableTint={true}
-                                  value={
-                                    card.status === "planned"
-                                      ? "planned"
-                                      : card.status === "completed"
-                                        ? "completed"
-                                        : card.status === "in_testing"
-                                          ? "in_testing"
-                                          : "in_progress"
-                                  }
-                                  options={(
-                                    [
-                                      "planned",
-                                      "in_progress",
-                                      "in_testing",
-                                      "completed",
-                                    ] as RoadmapMilestoneStatus[]
-                                  ).map((st) => {
-                                    const meta = getRoadmapStatusMeta(st, t);
-                                    return {
-                                      id: st,
-                                      label: meta.label,
-                                      icon: meta.icon,
-                                      iconColorClass: meta.colorClass,
-                                    };
-                                  })}
-                                  onChange={(vals: string[]) => {
-                                    const picked = (vals[0] ||
-                                      "in_progress") as RoadmapMilestoneStatus;
-                                    const meta = getRoadmapStatusMeta(
-                                      picked,
-                                      t
-                                    );
-                                    const cardStatusKey =
-                                      picked === "planned"
-                                        ? "planned"
-                                        : picked === "in_progress"
-                                          ? "active"
-                                          : picked === "in_testing"
-                                            ? "in_testing"
-                                            : "completed";
-                                    updateBuilderCard(
-                                      activeBuilderTabIdx,
-                                      cardIdx,
-                                      {
-                                        status: cardStatusKey,
-                                        badge: meta.label,
-                                      }
-                                    );
-                                  }}
-                                />
-                              ) : (
-                                <input
-                                  value={card.badge}
-                                  onChange={(e) =>
-                                    updateBuilderCard(
-                                      activeBuilderTabIdx,
-                                      cardIdx,
-                                      { badge: e.target.value }
-                                    )
-                                  }
-                                  className="h-11 w-full glass-surface rounded-xl px-3.5 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
-                                />
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Row 3: Full-Width Card Description */}
-                          <div className="flex flex-col gap-1 w-full">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                              {t(
-                                "dir_builder_field_desc",
-                                "Full Description (Shows in Drawer)"
-                              )}
-                            </label>
-                            <AutoResizeTextarea
-                              minRows={3}
-                              value={card.desc}
-                              onChange={(e) =>
-                                updateBuilderCard(
-                                  activeBuilderTabIdx,
-                                  cardIdx,
-                                  { desc: e.target.value }
-                                )
-                              }
-                              className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-normal text-[var(--text)] leading-relaxed focus:outline-none focus:theme-border-accent"
-                            />
-                          </div>
-
-                          {/* Row 4: Inline Drawer Info Blocks / Milestones */}
-                          <div className="pt-4 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3 w-full">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="material-symbols-outlined !text-[16px] text-[var(--accent)]">
-                                  {t("icon_dashboard", "dashboard")}
-                                </span>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-[var(--text)]">
-                                  {t(
-                                    "dir_builder_subcards_heading",
-                                    "Expanded Drawer Info Blocks / Milestones"
-                                  )}{" "}
-                                  ({(card.subCards || []).length})
-                                </span>
-                              </div>
-
-                              <ActionButton
-                                variant="accent"
-                                icon={t("icon_add", "add")}
-                                onClick={() =>
-                                  handleAddSubCard(activeBuilderTabIdx, cardIdx)
-                                }
-                                className="!px-3 !py-1.5 !text-[10px] !rounded-xl"
-                              >
-                                {t(
-                                  "dir_builder_add_subcard",
-                                  "Add Drawer Item"
-                                )}
-                              </ActionButton>
-                            </div>
-
-                            {(card.subCards || []).length > 0 && (
-                              <div className="flex flex-col gap-2.5 w-full">
-                                {(card.subCards || []).map((sub: any, subIdx: any) => {
-                                  const isSubExpanded =
-                                    editingSubCardIdx === subIdx;
-
-                                  if (!isSubExpanded) {
-                                    /* UNSELECTED DRAWER INFO BLOCK: Full-Width Compact Row */
-                                    return (
-                                      <div
-                                        key={sub.id || subIdx}
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={() =>
-                                          setEditingSubCardIdx(subIdx)
-                                        }
-                                        onKeyDown={(e) => {
-                                          if (
-                                            e.key === "Enter" ||
-                                            e.key === " "
-                                          ) {
-                                            e.preventDefault();
-                                            setEditingSubCardIdx(subIdx);
-                                          }
-                                        }}
-                                        className="glass-surface rounded-xl px-4 py-3 flex items-center justify-between gap-3 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] opacity-65 hover:opacity-100 cursor-pointer transition-all w-full"
-                                      >
-                                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                                          <span
-                                            className={`material-symbols-outlined !text-[16px] shrink-0 ${
-                                              activeCanonicalSlug ===
-                                              "phase_roadmap"
-                                                ? getRoadmapStatusMeta(
-                                                    resolveRoadmapSubCardStatus(
-                                                      sub
-                                                    ),
-                                                    t
-                                                  ).colorClass
-                                                : "text-[var(--accent)]"
-                                            }`}
-                                          >
-                                            {activeCanonicalSlug ===
-                                            "phase_roadmap"
-                                              ? getRoadmapStatusMeta(
-                                                  resolveRoadmapSubCardStatus(
-                                                    sub
-                                                  ),
-                                                  t
-                                                ).icon
-                                              : sub.icon ||
-                                                t(
-                                                  "icon_check_circle",
-                                                  "check_circle"
-                                                )}
-                                          </span>
-                                          <div className="flex flex-col min-w-0 flex-1">
-                                            <span className="text-xs font-bold text-[var(--text)] truncate">
-                                              {renderCleanInlineText(sub.title)}
-                                            </span>
-                                            <span className="text-[11px] text-[color-mix(in_srgb,var(--text)_78%,transparent)] truncate">
-                                              {renderCleanInlineText(sub.desc)}
-                                            </span>
-                                          </div>
-                                        </div>
-
-                                        <div
-                                          className="flex items-center gap-1.5 shrink-0"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          {activeCanonicalSlug ===
-                                            "phase_roadmap" &&
-                                            (() => {
-                                              const curStatus =
-                                                resolveRoadmapSubCardStatus(
-                                                  sub
-                                                );
-                                              const meta = getRoadmapStatusMeta(
-                                                curStatus,
-                                                t
-                                              );
-                                              const nextStatus: RoadmapMilestoneStatus =
-                                                curStatus === "planned"
-                                                  ? "in_progress"
-                                                  : curStatus === "in_progress"
-                                                    ? "in_testing"
-                                                    : curStatus === "in_testing"
-                                                      ? "completed"
-                                                      : "planned";
-                                              const nextMeta =
-                                                getRoadmapStatusMeta(
-                                                  nextStatus,
-                                                  t
-                                                );
-                                              return (
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    updateSubCard(
-                                                      activeBuilderTabIdx,
-                                                      cardIdx,
-                                                      subIdx,
-                                                      {
-                                                        roadmapStatus:
-                                                          nextStatus,
-                                                        pending:
-                                                          nextStatus ===
-                                                          "in_progress" ||
-                                                          nextStatus ===
-                                                          "planned",
-                                                        icon: nextMeta.icon,
-                                                      }
-                                                    )
-                                                  }
-                                                  className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[var(--accent)] text-[var(--text)] text-[9px] font-black uppercase tracking-wider mr-1 flex items-center gap-1.5 transition-all cursor-pointer"
-                                                >
-                                                  <span
-                                                    className={`material-symbols-outlined !text-[12px] ${meta.colorClass}`}
-                                                  >
-                                                    {meta.icon}
-                                                  </span>
-                                                  <span>{meta.label}</span>
-                                                </button>
-                                              );
-                                            })()}
-                                          <ActionButton
-                                            variant="glass"
-                                            icon={t(
-                                              "icon_arrow_upward",
-                                              "arrow_upward"
-                                            )}
-                                            iconOnly={true}
-                                            disabled={subIdx === 0}
-                                            onClick={() =>
-                                              handleMoveSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                -1
-                                              )
-                                            }
-                                            className="!w-7 !h-7 !rounded-lg"
-                                          />
-                                          <ActionButton
-                                            variant="glass"
-                                            icon={t(
-                                              "icon_arrow_downward",
-                                              "arrow_downward"
-                                            )}
-                                            iconOnly={true}
-                                            disabled={
-                                              subIdx >=
-                                              (card.subCards || []).length - 1
-                                            }
-                                            onClick={() =>
-                                              handleMoveSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                1
-                                              )
-                                            }
-                                            className="!w-7 !h-7 !rounded-lg"
-                                          />
-                                          <ActionButton
-                                            variant="glass"
-                                            icon={t(
-                                              "icon_expand_more",
-                                              "expand_more"
-                                            )}
-                                            iconOnly={true}
-                                            onClick={() =>
-                                              setEditingSubCardIdx(subIdx)
-                                            }
-                                            className="!w-7 !h-7 !rounded-lg"
-                                          />
-                                        </div>
-                                      </div>
-                                    );
-                                  }
-
-                                  /* SELECTED DRAWER INFO BLOCK: Expands In-Place at 100% Width */
-                                  return (
-                                    <div
-                                      key={sub.id || subIdx}
-                                      className="glass-surface rounded-xl p-4 flex flex-col gap-3.5 border !border-[color-mix(in_srgb,var(--text)_26%,transparent)] opacity-100 w-full animate-in fade-in duration-150"
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-                                        <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--accent)]">
-                                          {t(
-                                            "dir_builder_editing_subcard",
-                                            "Editing Drawer Item {0} of {1}"
-                                          )
-                                            .replace("{0}", String(subIdx + 1))
-                                            .replace(
-                                              "{1}",
-                                              String(
-                                                (card.subCards || []).length
-                                              )
-                                            )}
-                                        </span>
-
-                                        <div className="flex items-center gap-1.5">
-                                          <ActionButton
-                                            variant="glass"
-                                            icon={t(
-                                              "icon_arrow_upward",
-                                              "arrow_upward"
-                                            )}
-                                            iconOnly={true}
-                                            disabled={subIdx === 0}
-                                            onClick={() =>
-                                              handleMoveSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                -1
-                                              )
-                                            }
-                                            className="!w-7 !h-7 !rounded-lg"
-                                          />
-                                          <ActionButton
-                                            variant="glass"
-                                            icon={t(
-                                              "icon_arrow_downward",
-                                              "arrow_downward"
-                                            )}
-                                            iconOnly={true}
-                                            disabled={
-                                              subIdx >=
-                                              (card.subCards || []).length - 1
-                                            }
-                                            onClick={() =>
-                                              handleMoveSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                1
-                                              )
-                                            }
-                                            className="!w-7 !h-7 !rounded-lg"
-                                          />
-                                          <ActionButton
-                                            variant="danger"
-                                            icon={t("icon_delete", "delete")}
-                                            onClick={() =>
-                                              handleDeleteSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx
-                                              )
-                                            }
-                                            className="!px-2.5 !py-1 !text-[9px] !rounded-lg"
-                                          >
-                                            {t("purge", "Delete")}
-                                          </ActionButton>
-                                          <ActionButton
-                                            variant="accent"
-                                            icon={t(
-                                              "icon_expand_less",
-                                              "expand_less"
-                                            )}
-                                            onClick={() =>
-                                              setEditingSubCardIdx(null)
-                                            }
-                                            className="!px-2.5 !py-1 !text-[9px] !rounded-lg"
-                                          >
-                                            {t(
-                                              "dir_builder_done_btn",
-                                              "Done"
-                                            )}
-                                          </ActionButton>
-                                        </div>
-                                      </div>
-
-                                      {/* Icon + Item Title */}
-                                      <div className="flex items-end gap-2.5 sm:gap-3 w-full">
-                                        <div className="relative shrink-0">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setIconPickerTarget(
-                                                iconPickerTarget?.type ===
-                                                  "subcard" &&
-                                                  iconPickerTarget.subIdx ===
-                                                    subIdx
-                                                  ? null
-                                                  : {
-                                                      type: "subcard",
-                                                      tabIdx:
-                                                        activeBuilderTabIdx,
-                                                      cardIdx,
-                                                      subIdx,
-                                                    }
-                                              )
-                                            }
-                                            className="h-10 px-3 rounded-xl glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[var(--text)] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                                          >
-                                            <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
-                                              {sub.icon ||
-                                                t(
-                                                  "icon_check_circle",
-                                                  "check_circle"
-                                                )}
-                                            </span>
-                                            <span className="material-symbols-outlined !text-[14px] opacity-70">
-                                              {t("icon_expand_more", "expand_more")}
-                                            </span>
-                                            <HoverTooltip title={t("visual_editor_pick_icon", "Pick Icon")} />
-                                          </button>
-                                          {iconPickerTarget?.type ===
-                                            "subcard" &&
-                                            iconPickerTarget.tabIdx ===
-                                              activeBuilderTabIdx &&
-                                            iconPickerTarget.cardIdx ===
-                                              cardIdx &&
-                                            iconPickerTarget.subIdx ===
-                                              subIdx && (
-                                              <div className="absolute left-0 top-12 z-[200]">
-                                                <IconPicker
-                                                  onSelect={(icon) => {
-                                                    updateSubCard(
-                                                      activeBuilderTabIdx,
-                                                      cardIdx,
-                                                      subIdx,
-                                                      { icon }
-                                                    );
-                                                    setIconPickerTarget(null);
-                                                  }}
-                                                  onClose={() =>
-                                                    setIconPickerTarget(null)
-                                                  }
-                                                />
-                                              </div>
-                                            )}
-                                        </div>
-
-                                        <div className="flex flex-col gap-1 flex-1 min-w-0">
-                                          <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                                            {t(
-                                              "dir_builder_field_title",
-                                              "Title"
-                                            )}
-                                          </label>
-                                          <input
-                                            value={sub.title}
-                                            onChange={(e) =>
-                                              updateSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                { title: e.target.value }
-                                              )
-                                            }
-                                            placeholder={t(
-                                              "dir_builder_subcard_title_ph",
-                                              "Info block title..."
-                                            )}
-                                            className="w-full h-10 glass-surface rounded-xl px-3.5 py-2 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
-                                          />
-                                        </div>
-
-                                        {activeCanonicalSlug ===
-                                          "phase_roadmap" && (
-                                          <CustomDropdown
-                                            disableTint={true}
-                                            iconOnlyTrigger={true}
-                                            tooltipPrefix={t(
-                                              "status",
-                                              "Status"
-                                            )}
-                                            menuMinWidth={260}
-                                            value={resolveRoadmapSubCardStatus(
-                                              sub
-                                            )}
-                                            options={(
-                                              [
-                                                "planned",
-                                                "in_progress",
-                                                "in_testing",
-                                                "completed",
-                                              ] as RoadmapMilestoneStatus[]
-                                            ).map((st) => {
-                                              const meta =
-                                                getRoadmapStatusMeta(st, t);
-                                              return {
-                                                id: st,
-                                                label: meta.label,
-                                                icon: meta.icon,
-                                                iconColorClass:
-                                                  meta.colorClass,
-                                              };
-                                            })}
-                                            onChange={(vals: string[]) => {
-                                              const picked = (vals[0] ||
-                                                "in_progress") as RoadmapMilestoneStatus;
-                                              const meta =
-                                                getRoadmapStatusMeta(
-                                                  picked,
-                                                  t
-                                                );
-                                              updateSubCard(
-                                                activeBuilderTabIdx,
-                                                cardIdx,
-                                                subIdx,
-                                                {
-                                                  roadmapStatus: picked,
-                                                  pending:
-                                                    picked === "in_progress" ||
-                                                    picked === "planned",
-                                                  icon: meta.icon,
-                                                }
-                                              );
-                                            }}
-                                          />
-                                        )}
-                                      </div>
-
-                                      {/* Full-Width Item Description */}
-                                      <div className="flex flex-col gap-1 w-full">
-                                        <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
-                                          {t(
-                                            "dir_builder_field_desc",
-                                            "Description"
-                                          )}
-                                        </label>
-                                        <AutoResizeTextarea
-                                          minRows={3}
-                                          value={sub.desc}
-                                          onChange={(e) =>
-                                            updateSubCard(
-                                              activeBuilderTabIdx,
-                                              cardIdx,
-                                              subIdx,
-                                              { desc: e.target.value }
-                                            )
-                                          }
-                                          placeholder={t(
-                                            "dir_builder_subcard_desc_ph",
-                                            "Concise description..."
-                                          )}
-                                          className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-normal text-[var(--text)] leading-relaxed focus:outline-none focus:theme-border-accent"
-                                        />
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
+                            {card.desc && (
+                              <p className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-3 m-0">
+                                {renderCleanInlineText(card.desc)}
+                              </p>
                             )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* 4. Bottom Action Bar + Liquid Glass Add Card Button */}
-                  <div className="glass-panel p-3 rounded-2xl border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="px-2.5 py-1 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5">
-                      <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
-                        {t("icon_dashboard", "dashboard")}
-                      </span>
-                      <span>
-                        {t("dir_builder_cards_list_heading", "Cards in Tab")} (
-                        {activeBuilderTab.cards.length})
-                      </span>
+                          </UniversalCard>
+                        );
+                      })}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAddCardToTab(activeBuilderTabIdx)}
-                      className="h-8 px-3.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined !text-[15px] text-[var(--accent)]">
-                        {t("icon_add_box", "add_box")}
-                      </span>
-                      <span>{t("dir_builder_add_card", "Add Card")}</span>
-                    </button>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -1579,6 +796,527 @@ export function DirectivesEditorSidePanel({
           </div>
         </SidePanel>
       )}
+
+      {/* Layer 2: Stacked Card Editor SidePanel (mirrors Public 2-Layer Detail Drawer) */}
+      {isEditorOpen &&
+        activeCanonicalMeta &&
+        editorMode === "visual" &&
+        activeBuilderTab &&
+        activeBuilderCard && (
+          <SidePanel
+            isOpen={isCardEditDrawerOpen}
+            onClose={() => {
+              setIsCardEditDrawerOpen(false);
+              setEditingSubCardIdx(null);
+              setIconPickerTarget(null);
+            }}
+            icon={activeBuilderCard.icon || t("icon_layers", "layers")}
+            iconColorClass="text-[var(--accent)]"
+            title={
+              renderCleanInlineText(activeBuilderCard.title) ||
+              t("dir_builder_editing_card", "Editing Card")
+            }
+            subtitle={
+              activeBuilderCard.overline ||
+              `${t("dir_builder_editing_card", "Editing Card {0} of {1}")
+                .replace("{0}", String(safeSelectedCardIdx + 1))
+                .replace("{1}", String(activeBuilderTab.cards.length))}`
+            }
+            widthClass="w-[92vw] md:w-[820px]"
+            backdropZ="z-[50010]"
+            panelZ="z-[50011]"
+            headerActions={
+              <PanelHeaderGroup>
+                <PanelHeaderButton
+                  icon={t("icon_arrow_upward", "arrow_upward")}
+                  tooltip={t("move_up", "Move Up")}
+                  disabled={safeSelectedCardIdx === 0}
+                  onClick={() => handleMoveCard(activeBuilderTabIdx, safeSelectedCardIdx, -1)}
+                />
+                <PanelHeaderButton
+                  icon={t("icon_arrow_downward", "arrow_downward")}
+                  tooltip={t("move_down", "Move Down")}
+                  disabled={safeSelectedCardIdx >= activeBuilderTab.cards.length - 1}
+                  onClick={() => handleMoveCard(activeBuilderTabIdx, safeSelectedCardIdx, 1)}
+                />
+                {activeBuilderTab.cards.length > 1 && (
+                  <PanelHeaderButton
+                    icon={t("icon_delete", "delete")}
+                    tooltip={t("dir_builder_delete_card", "Remove Card")}
+                    variant="danger"
+                    onClick={() => {
+                      handleDeleteCard(activeBuilderTabIdx, safeSelectedCardIdx);
+                      setIsCardEditDrawerOpen(false);
+                    }}
+                  />
+                )}
+              </PanelHeaderGroup>
+            }
+          >
+            <div className="flex flex-col gap-5 pb-12 w-full">
+              <UniversalGroup
+                title={t("dir_builder_editing_card", "Editing Card {0} of {1}")
+                  .replace("{0}", String(safeSelectedCardIdx + 1))
+                  .replace("{1}", String(activeBuilderTab.cards.length))}
+                icon={t("icon_edit", "edit")}
+              >
+                <div className="flex flex-col gap-4 w-full">
+                  <div className="flex items-end gap-2.5 sm:gap-3 w-full">
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIconPickerTarget(
+                            iconPickerTarget?.type === "card" &&
+                              iconPickerTarget.cardIdx === safeSelectedCardIdx
+                              ? null
+                              : {
+                                  type: "card",
+                                  tabIdx: activeBuilderTabIdx,
+                                  cardIdx: safeSelectedCardIdx,
+                                }
+                          )
+                        }
+                        className="h-11 px-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
+                          {activeBuilderCard.icon || t("icon_layers", "layers")}
+                        </span>
+                        <span className="hidden sm:inline text-[10px] font-black uppercase tracking-wider">
+                          {t("visual_editor_icon_btn", "Icon")}
+                        </span>
+                        <span className="hidden sm:inline material-symbols-outlined !text-[14px] opacity-70">
+                          {t("icon_expand_more", "expand_more")}
+                        </span>
+                        <HoverTooltip title={t("visual_editor_pick_icon", "Pick Icon")} />
+                      </button>
+                      {iconPickerTarget?.type === "card" &&
+                        iconPickerTarget.tabIdx === activeBuilderTabIdx &&
+                        iconPickerTarget.cardIdx === safeSelectedCardIdx && (
+                          <div className="absolute left-0 top-12 z-[200]">
+                            <IconPicker
+                              onSelect={(icon) => {
+                                updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, { icon });
+                                setIconPickerTarget(null);
+                              }}
+                              onClose={() => setIconPickerTarget(null)}
+                            />
+                          </div>
+                        )}
+                    </div>
+
+                    <div className="flex flex-col gap-1 flex-1 min-w-0">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                        {t("dir_builder_field_title", "Card Title")}
+                      </label>
+                      <input
+                        value={activeBuilderCard.title}
+                        onChange={(e) =>
+                          updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, {
+                            title: e.target.value,
+                          })
+                        }
+                        className="h-11 w-full glass-surface rounded-xl px-4 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                        {t("dir_builder_field_overline", "Overline / Stage / Phase Label")}
+                      </label>
+                      <input
+                        value={activeBuilderCard.overline}
+                        onChange={(e) =>
+                          updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, {
+                            overline: e.target.value,
+                          })
+                        }
+                        className="h-11 w-full glass-surface rounded-xl px-3.5 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                        {t("dir_builder_field_badge", "Top-Right Status Badge")}
+                      </label>
+                      {activeCanonicalSlug === "phase_roadmap" ? (
+                        <CustomDropdown
+                          disableTint={true}
+                          value={
+                            activeBuilderCard.status === "planned"
+                              ? "planned"
+                              : activeBuilderCard.status === "completed"
+                                ? "completed"
+                                : activeBuilderCard.status === "in_testing"
+                                  ? "in_testing"
+                                  : "in_progress"
+                          }
+                          options={(
+                            ["planned", "in_progress", "in_testing", "completed"] as RoadmapMilestoneStatus[]
+                          ).map((st) => {
+                            const meta = getRoadmapStatusMeta(st, t);
+                            return {
+                              id: st,
+                              label: meta.label,
+                              icon: meta.icon,
+                              iconColorClass: meta.colorClass,
+                            };
+                          })}
+                          onChange={(vals: string[]) => {
+                            const picked = (vals[0] || "in_progress") as RoadmapMilestoneStatus;
+                            const meta = getRoadmapStatusMeta(picked, t);
+                            const cardStatusKey =
+                              picked === "planned"
+                                ? "planned"
+                                : picked === "in_progress"
+                                  ? "active"
+                                  : picked === "in_testing"
+                                    ? "in_testing"
+                                    : "completed";
+                            updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, {
+                              status: cardStatusKey,
+                              badge: meta.label,
+                            });
+                          }}
+                        />
+                      ) : (
+                        <input
+                          value={activeBuilderCard.badge}
+                          onChange={(e) =>
+                            updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, {
+                              badge: e.target.value,
+                            })
+                          }
+                          className="h-11 w-full glass-surface rounded-xl px-3.5 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1 w-full">
+                    <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                      {t("dir_builder_field_desc", "Full Description (Shows in Drawer)")}
+                    </label>
+                    <AutoResizeTextarea
+                      minRows={3}
+                      value={activeBuilderCard.desc}
+                      onChange={(e) =>
+                        updateBuilderCard(activeBuilderTabIdx, safeSelectedCardIdx, {
+                          desc: e.target.value,
+                        })
+                      }
+                      className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-normal text-[var(--text)] leading-relaxed focus:outline-none focus:theme-border-accent"
+                    />
+                  </div>
+                </div>
+              </UniversalGroup>
+
+              <UniversalGroup
+                title={`${t("dir_builder_subcards_heading", "Expanded Drawer Info Blocks / Milestones")} (${(activeBuilderCard.subCards || []).length})`}
+                icon={t("icon_dashboard", "dashboard")}
+                headerAction={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextSubIdx = (activeBuilderCard.subCards || []).length;
+                      handleAddSubCard(activeBuilderTabIdx, safeSelectedCardIdx);
+                      setEditingSubCardIdx(nextSubIdx);
+                    }}
+                    className="h-7 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1 cursor-pointer transition-all"
+                  >
+                    <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
+                      {t("icon_add", "add")}
+                    </span>
+                    <span>{t("dir_builder_add_subcard", "Add Drawer Item")}</span>
+                  </button>
+                }
+              >
+                {(activeBuilderCard.subCards || []).length === 0 ? (
+                  <div className="p-4 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_8%,transparent)] text-center text-xs text-[var(--subtext)] opacity-75">
+                    {t(
+                      "dir_builder_no_subcards",
+                      "No drawer items yet. Click 'Add Drawer Item' to add milestones, features, or steps."
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5 w-full">
+                    {(activeBuilderCard.subCards || []).map((sub: any, subIdx: number) => {
+                      const isEditingSub = editingSubCardIdx === subIdx;
+
+                      if (!isEditingSub) {
+                        return (
+                          <div
+                            key={sub.id || subIdx}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setEditingSubCardIdx(subIdx)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setEditingSubCardIdx(subIdx);
+                              }
+                            }}
+                            className="px-3.5 py-2.5 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex items-center justify-between gap-2.5 cursor-pointer transition-all"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span
+                                className={`material-symbols-outlined !text-[16px] shrink-0 ${
+                                  activeCanonicalSlug === "phase_roadmap"
+                                    ? getRoadmapStatusMeta(resolveRoadmapSubCardStatus(sub), t).colorClass
+                                    : "text-[var(--accent)]"
+                                }`}
+                              >
+                                {activeCanonicalSlug === "phase_roadmap"
+                                  ? getRoadmapStatusMeta(resolveRoadmapSubCardStatus(sub), t).icon
+                                  : sub.icon || t("icon_check_circle", "check_circle")}
+                              </span>
+                              <div className="flex flex-col min-w-0 flex-1">
+                                <span className="text-xs font-bold text-[var(--text)] truncate">
+                                  {renderCleanInlineText(
+                                    sub.title || t("dir_builder_subcard_title_ph", "Info block title...")
+                                  )}
+                                </span>
+                                {sub.desc && (
+                                  <span className="text-[11px] text-[var(--subtext)] opacity-75 truncate">
+                                    {renderCleanInlineText(sub.desc)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {activeCanonicalSlug === "phase_roadmap" && (
+                                <span className={`${VAULT_CHIP_CLASS} hidden sm:inline-flex mr-1`}>
+                                  {getRoadmapStatusMeta(resolveRoadmapSubCardStatus(sub), t).label}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                disabled={subIdx === 0}
+                                onClick={() =>
+                                  handleMoveSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, -1)
+                                }
+                                className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_arrow_upward", "arrow_upward")}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={subIdx >= (activeBuilderCard.subCards || []).length - 1}
+                                onClick={() =>
+                                  handleMoveSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, 1)
+                                }
+                                className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_arrow_downward", "arrow_downward")}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingSubCardIdx(subIdx)}
+                                className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_edit", "edit")}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={sub.id || subIdx}
+                          className="p-4 rounded-2xl glass-surface border border-[color-mix(in_srgb,var(--text)_22%,transparent)] flex flex-col gap-3 w-full"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+                            <span className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                              {t("dir_builder_editing_subcard", "Editing Drawer Item {0} of {1}")
+                                .replace("{0}", String(subIdx + 1))
+                                .replace("{1}", String((activeBuilderCard.subCards || []).length))}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={subIdx === 0}
+                                onClick={() => {
+                                  handleMoveSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, -1);
+                                  setEditingSubCardIdx(subIdx - 1);
+                                }}
+                                className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_arrow_upward", "arrow_upward")}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={subIdx >= (activeBuilderCard.subCards || []).length - 1}
+                                onClick={() => {
+                                  handleMoveSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, 1);
+                                  setEditingSubCardIdx(subIdx + 1);
+                                }}
+                                className="w-7 h-7 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)] text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_arrow_downward", "arrow_downward")}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleDeleteSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx);
+                                  setEditingSubCardIdx(null);
+                                }}
+                                className="h-7 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--danger)] text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_delete", "delete")}
+                                </span>
+                                <span>{t("purge", "Delete")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingSubCardIdx(null)}
+                                className="h-7 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)] text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[14px]">
+                                  {t("icon_check", "check")}
+                                </span>
+                                <span>{t("dir_builder_done_btn", "Done")}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap sm:flex-nowrap items-end gap-2.5 w-full">
+                            <div className="relative shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setIconPickerTarget(
+                                    iconPickerTarget?.type === "subcard" &&
+                                      iconPickerTarget.subIdx === subIdx
+                                      ? null
+                                      : {
+                                          type: "subcard",
+                                          tabIdx: activeBuilderTabIdx,
+                                          cardIdx: safeSelectedCardIdx,
+                                          subIdx,
+                                        }
+                                  )
+                                }
+                                className="h-10 px-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--text)] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined !text-[18px] text-[var(--accent)]">
+                                  {sub.icon || t("icon_check_circle", "check_circle")}
+                                </span>
+                                <span className="material-symbols-outlined !text-[14px] opacity-70">
+                                  {t("icon_expand_more", "expand_more")}
+                                </span>
+                                <HoverTooltip title={t("visual_editor_pick_icon", "Pick Icon")} />
+                              </button>
+                              {iconPickerTarget?.type === "subcard" &&
+                                iconPickerTarget.tabIdx === activeBuilderTabIdx &&
+                                iconPickerTarget.cardIdx === safeSelectedCardIdx &&
+                                iconPickerTarget.subIdx === subIdx && (
+                                  <div className="absolute left-0 top-12 z-[200]">
+                                    <IconPicker
+                                      onSelect={(icon) => {
+                                        updateSubCard(
+                                          activeBuilderTabIdx,
+                                          safeSelectedCardIdx,
+                                          subIdx,
+                                          { icon }
+                                        );
+                                        setIconPickerTarget(null);
+                                      }}
+                                      onClose={() => setIconPickerTarget(null)}
+                                    />
+                                  </div>
+                                )}
+                            </div>
+
+                            <div className="flex flex-col gap-1 flex-1 min-w-0">
+                              <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                                {t("dir_builder_field_title", "Title")}
+                              </label>
+                              <input
+                                value={sub.title}
+                                onChange={(e) =>
+                                  updateSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, {
+                                    title: e.target.value,
+                                  })
+                                }
+                                placeholder={t("dir_builder_subcard_title_ph", "Info block title...")}
+                                className="w-full h-10 glass-surface rounded-xl px-3.5 py-2 text-xs font-bold text-[var(--text)] focus:outline-none focus:theme-border-accent"
+                              />
+                            </div>
+
+                            {activeCanonicalSlug === "phase_roadmap" && (
+                              <CustomDropdown
+                                disableTint={true}
+                                iconOnlyTrigger={true}
+                                tooltipPrefix={t("status", "Status")}
+                                menuMinWidth={260}
+                                value={resolveRoadmapSubCardStatus(sub)}
+                                options={(
+                                  ["planned", "in_progress", "in_testing", "completed"] as RoadmapMilestoneStatus[]
+                                ).map((st) => {
+                                  const meta = getRoadmapStatusMeta(st, t);
+                                  return {
+                                    id: st,
+                                    label: meta.label,
+                                    icon: meta.icon,
+                                    iconColorClass: meta.colorClass,
+                                  };
+                                })}
+                                onChange={(vals: string[]) => {
+                                  const picked = (vals[0] || "in_progress") as RoadmapMilestoneStatus;
+                                  const meta = getRoadmapStatusMeta(picked, t);
+                                  updateSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, {
+                                    roadmapStatus: picked,
+                                    pending: picked === "in_progress" || picked === "planned",
+                                    icon: meta.icon,
+                                  });
+                                }}
+                              />
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1 w-full">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)] opacity-75">
+                              {t("dir_builder_field_desc", "Description")}
+                            </label>
+                            <AutoResizeTextarea
+                              minRows={3}
+                              value={sub.desc}
+                              onChange={(e) =>
+                                updateSubCard(activeBuilderTabIdx, safeSelectedCardIdx, subIdx, {
+                                  desc: e.target.value,
+                                })
+                              }
+                              placeholder={t("dir_builder_subcard_desc_ph", "Concise description...")}
+                              className="w-full glass-surface rounded-xl px-3.5 py-2.5 text-xs font-normal text-[var(--text)] leading-relaxed focus:outline-none focus:theme-border-accent"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </UniversalGroup>
+            </div>
+          </SidePanel>
+        )}
 
       <LinkAssetSidePanel
         isOpen={isAssetPanelOpen}

@@ -487,12 +487,12 @@ export default function KeepersWebDirectivesEditor({
           imageUrl,
           codeSnippet,
           isActive,
-          builderSchema,
           isDirty: true,
           userModified: true,
+          savedAt: new Date().toISOString(),
         },
       }));
-    }, 350);
+    }, 1000);
 
     return () => clearTimeout(timer);
   }, [
@@ -686,23 +686,53 @@ export default function KeepersWebDirectivesEditor({
   };
   applyServerSnapshotRef.current = applyServerSnapshotToEditor;
 
+  const fetchNewsPosts = async () => {
+    try {
+      const { data, error } = await supabaseAuth
+        .from("system_broadcasts")
+        .select("*")
+        .in("category", NEWS_CATEGORIES)
+        .or("target_audience.ilike.%Public%,target_audience.ilike.%All%,target_audience.is.null")
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        console.warn("[KeepersWebDirectivesEditor] Failed to load News posts:", error.message);
+        return;
+      }
+      if (Array.isArray(data)) {
+        const mappedNews = data.map((post: any) => ({
+          ...post,
+          record_kind: "news" as EditorRecordKind,
+          mason_id: post.mason_id || "system",
+          masons: {
+            ...post.masons,
+            name: "Sanctuary Foundry",
+          },
+        }));
+        cachedNewsPosts = mappedNews;
+        setNewsPosts(mappedNews);
+      }
+    } catch (err) {
+      console.warn("[KeepersWebDirectivesEditor] News fetch exception:", err);
+    }
+  };
+
   const fetchPostsAndAssets = async (refreshOpenDoc = false) => {
     setIsSyncing(true);
     try {
-      const [dirResult, newsResult, legalResult] = await Promise.allSettled([
+      // Fetch News posts immediately and independently so heavy 15-file directive/legal
+      // bidirectional syncs never block or delay News cards from rendering.
+      const newsPromise = fetchNewsPosts();
+
+      const [dirResult, legalResult] = await Promise.allSettled([
         syncDirectivesBidirectional({
           canWriteHub: true,
         }),
-        supabaseAuth
-          .from("system_broadcasts")
-          .select("*")
-          .in("category", NEWS_CATEGORIES)
-          .ilike("target_audience", "%Public%")
-          .order("created_at", { ascending: false }),
         syncLegalAndCovenantsBidirectional({
           canWriteHub: true,
         }),
       ]);
+      await newsPromise;
 
       let canonicalCards = directivePosts;
       if (dirResult.status === "fulfilled" && Array.isArray(dirResult.value)) {
@@ -747,20 +777,6 @@ export default function KeepersWebDirectivesEditor({
         });
         cachedDirectiveCards = canonicalCards;
         setDirectivePosts(canonicalCards);
-      }
-
-      if (newsResult.status === "fulfilled" && Array.isArray(newsResult.value?.data)) {
-        const mappedNews = newsResult.value.data.map((post: any) => ({
-          ...post,
-          record_kind: "news" as EditorRecordKind,
-          mason_id: post.mason_id || "system",
-          masons: {
-            ...post.masons,
-            name: "Sanctuary Foundry",
-          },
-        }));
-        cachedNewsPosts = mappedNews;
-        setNewsPosts(mappedNews);
       }
 
       let latestLegal = legalDocsMap;

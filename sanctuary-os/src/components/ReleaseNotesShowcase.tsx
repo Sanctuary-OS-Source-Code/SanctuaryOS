@@ -63,13 +63,17 @@ export function ReleaseNotesShowcase({
   versionLabel,
   presence: externalPresence,
   keeperName,
-  maxLaneCards = 5,
+  maxLaneCards = 7,
+  compactOverview = false,
+  onJumpAll,
 }: {
   isKeepers?: boolean;
   versionLabel?: string;
   presence?: ReturnType<typeof useKeeperDocPresence>;
   keeperName?: string;
   maxLaneCards?: number;
+  compactOverview?: boolean;
+  onJumpAll?: () => void;
 }) {
   const { t } = useLexicon();
   const session = useStore((state) => state.session);
@@ -490,7 +494,7 @@ export function ReleaseNotesShowcase({
           savedAt: new Date().toISOString(),
         },
       }));
-    }, 500);
+    }, 1000);
     return () => clearTimeout(timer);
   }, [
     isKeepers,
@@ -1175,7 +1179,6 @@ export function ReleaseNotesShowcase({
   const {
     handleImportLocalReleaseMd,
     handlePushLocalReleaseMdLive,
-    handlePushLocalChannelMdLive,
     handleLoadLatestReleaseFromHub,
     handleLinkAsset,
     handlePublishChannel,
@@ -1670,85 +1673,60 @@ export function ReleaseNotesShowcase({
       ? formatCompactReleaseDate(entry.releaseDate)
       : `v${entry.version}`;
 
-    return (
-      <UniversalCard
-        key={`${channel}-${entry.key}`}
-        layout="vertical"
-        icon={isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
-        title={entry.title}
-        subtitle={
-          mode === "lane"
-            ? buildCommSubtitle(channelBadge, entry.version)
-            : `v${entry.version}${entry.releaseDate ? ` • ${compactDate}` : ""}`
-        }
-        bannerTopLabel={`${channelBadge} • v${entry.version}`}
-        bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${entry.platform}`}
-        onClick={() => openReleaseDetail(entry)}
-        className="w-full h-full"
-        onContextMenu={
-          isKeepers
-            ? (e) => {
-                openSanctuaryContextMenu(e, [
+    const handleArchiveContextMenu = isKeepers
+      ? (e: React.MouseEvent) => {
+          openSanctuaryContextMenu(e, [
+            {
+              label: t(
+                "release_notes_restore_to_draft",
+                "Load into Draft Editor"
+              ),
+              icon: t("icon_edit", "edit"),
+              onClick: () => handleRestoreArchiveToDraft(entry),
+            },
+            ...(entry.dbRowId
+              ? [
                   {
-                    label: t(
-                      "release_notes_restore_to_draft",
-                      "Load into Draft Editor"
-                    ),
-                    icon: t("icon_edit", "edit"),
-                    onClick: () => handleRestoreArchiveToDraft(entry),
+                    label: t("btn_delete", "{Delete}"),
+                    icon: t("icon_delete", "delete"),
+                    variant: "danger" as const,
+                    onClick: () => handleDeleteArchiveEntry(entry),
                   },
-                  ...(entry.dbRowId
-                    ? [
-                        {
-                          label: t("btn_delete", "{Delete}"),
-                          icon: t("icon_delete", "delete"),
-                          variant: "danger" as const,
-                          onClick: () => handleDeleteArchiveEntry(entry),
-                        },
-                      ]
-                    : []),
-                ]);
-              }
-            : undefined
+                ]
+              : []),
+          ]);
         }
-        imageOverlay={
-          mode === "lane" ? (
-            <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-30">
-              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
-                  }`}
-                >
-                  {isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
-                </span>
-                {isDev
-                  ? t("release_notes_meta_channel_dev", "Dev")
-                  : t("release_notes_meta_channel_public", "Public")}{" "}
-                &bull; v{entry.version}
+      : undefined;
+
+    if (mode === "archive") {
+      return (
+        <div
+          key={`${channel}-${entry.key}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => openReleaseDetail(entry)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openReleaseDetail(entry);
+            }
+          }}
+          onContextMenu={handleArchiveContextMenu}
+          className="glass-surface rounded-2xl p-5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_42%,transparent)] flex flex-col gap-3 text-left group cursor-pointer transition-all duration-200 min-w-0 h-full"
+        >
+          <div className="flex items-center justify-between gap-2.5 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 ${
+                isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[18px]">
+                {isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
               </span>
-              {isCurrentVer && (
-                <span className="px-2 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--success)] flex items-center gap-1 shrink-0">
-                  <span className="material-symbols-outlined !text-[11px]">
-                    {t("icon_check_circle", "check_circle")}
-                  </span>
-                  {t("current", "Current")}
-                </span>
-              )}
             </div>
-          ) : undefined
-        }
-        badges={
-          mode === "archive" ? (
-            <>
-              <span className={VAULT_CHIP_CLASS}>
-                <span
-                  className={`material-symbols-outlined !text-[12px] ${
-                    isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
-                  }`}
-                >
-                  {t("icon_tag", "tag")}
-                </span>
+
+            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+              <span className={`${VAULT_CHIP_CLASS} font-mono`}>
                 <span>v{entry.version}</span>
               </span>
               {isCurrentVer && (
@@ -1759,24 +1737,78 @@ export function ReleaseNotesShowcase({
                   <span>{t("current", "Current")}</span>
                 </span>
               )}
-              {entry.postBody && (
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                    {t("icon_menu_book", "menu_book")}
-                  </span>
-                  <span>{t("btn_post", "Post")}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <h4 className="text-sm font-black text-[var(--text)] group-hover:text-[var(--accent)] transition-colors line-clamp-2 m-0 leading-snug">
+              {entry.title}
+            </h4>
+            {entry.summary && (
+              <p className="text-[11px] text-[var(--subtext)] leading-relaxed font-medium opacity-80 line-clamp-2 m-0">
+                {entry.summary}
+              </p>
+            )}
+          </div>
+
+          <div className="pt-2.5 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-between gap-2 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider opacity-65 text-[var(--subtext)] flex items-center gap-1.5 truncate">
+              <span className="material-symbols-outlined !text-[12px]">
+                {t("icon_calendar_today", "calendar_today")}
+              </span>
+              {compactDate}
+            </span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] group-hover:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+              <span>
+                {isDev
+                  ? t("release_notes_read_dev_cta", "Read Dev Build Notes")
+                  : t("release_notes_read_notes_cta", "Read Release Notes")}
+              </span>
+              <span className="material-symbols-outlined !text-[13px]">
+                {t("icon_arrow_forward", "arrow_forward")}
+              </span>
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <UniversalCard
+        key={`${channel}-${entry.key}`}
+        layout="vertical"
+        icon={isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+        title={entry.title}
+        subtitle={buildCommSubtitle(channelBadge, entry.version)}
+        bannerTopLabel={`${channelBadge} • v${entry.version}`}
+        bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${entry.platform}`}
+        onClick={() => openReleaseDetail(entry)}
+        className="w-full h-full"
+        onContextMenu={handleArchiveContextMenu}
+        imageOverlay={
+          <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-30">
+            <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+              <span
+                className={`material-symbols-outlined !text-[12px] ${
+                  isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                }`}
+              >
+                {isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+              </span>
+              {isDev
+                ? t("release_notes_meta_channel_dev", "Dev")
+                : t("release_notes_meta_channel_public", "Public")}{" "}
+              &bull; v{entry.version}
+            </span>
+            {isCurrentVer && (
+              <span className="px-2 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--success)] flex items-center gap-1 shrink-0">
+                <span className="material-symbols-outlined !text-[11px]">
+                  {t("icon_check_circle", "check_circle")}
                 </span>
-              )}
-              {entry.changelogMarkdown && (
-                <span className={VAULT_CHIP_CLASS}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                    {t("icon_terminal", "terminal")}
-                  </span>
-                  <span>{t("release_notes_tile_changelog", "Changelog")}</span>
-                </span>
-              )}
-            </>
-          ) : undefined
+                {t("current", "Current")}
+              </span>
+            )}
+          </div>
         }
         footer={
           <div className="flex items-center justify-between w-full">
@@ -1863,29 +1895,14 @@ export function ReleaseNotesShowcase({
                 {stableDateDisplay}
               </span>
               <div className="flex items-center gap-2 shrink-0">
-                {(isDesktop() || import.meta.env.DEV) &&
-                  (localMdBySlot["stable:post"]?.hasLocalChanges ||
-                    localMdBySlot["stable:changelog"]?.hasLocalChanges) && (
-                    <button
-                      type="button"
-                      onClick={(e) => handlePushLocalChannelMdLive("stable", e)}
-                      disabled={isPublishing || isSaving || isSyncing}
-                      className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined !text-[12px]">
-                        {t("icon_publish", "publish")}
-                      </span>
-                      <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
-                    </button>
-                  )}
                 {hasUnpublishedPublic && (
                   <button
                     type="button"
                     onClick={(e) => handlePublishChannel("stable", e)}
                     disabled={isPublishing || isSaving || isSyncing}
-                    className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--warning)]">
                       {t("icon_publish", "publish")}
                     </span>
                     <span>{t("btn_publish", "Publish")}</span>
@@ -1897,9 +1914,9 @@ export function ReleaseNotesShowcase({
                     e.stopPropagation();
                     setArchivesDrawerChannel("stable");
                   }}
-                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <span className="material-symbols-outlined !text-[12px]">
+                  <span className="material-symbols-outlined !text-[13px] opacity-80">
                     {t("icon_inventory_2", "inventory_2")}
                   </span>
                   <span>
@@ -1912,9 +1929,9 @@ export function ReleaseNotesShowcase({
                     e.stopPropagation();
                     openKeepersEditor("stable", "post");
                   }}
-                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--accent)] flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <span className="material-symbols-outlined !text-[12px]">
+                  <span className="material-symbols-outlined !text-[13px] text-[var(--accent)]">
                     {t("icon_edit", "edit")}
                   </span>
                   <span>{t("edit", "Edit")}</span>
@@ -1975,29 +1992,14 @@ export function ReleaseNotesShowcase({
                 {devDateDisplay}
               </span>
               <div className="flex items-center gap-2 shrink-0">
-                {(isDesktop() || import.meta.env.DEV) &&
-                  (localMdBySlot["dev:post"]?.hasLocalChanges ||
-                    localMdBySlot["dev:changelog"]?.hasLocalChanges) && (
-                    <button
-                      type="button"
-                      onClick={(e) => handlePushLocalChannelMdLive("dev", e)}
-                      disabled={isPublishing || isSaving || isSyncing}
-                      className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined !text-[12px]">
-                        {t("icon_publish", "publish")}
-                      </span>
-                      <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
-                    </button>
-                  )}
                 {hasUnpublishedDev && (
                   <button
                     type="button"
                     onClick={(e) => handlePublishChannel("dev", e)}
                     disabled={isPublishing || isSaving || isSyncing}
-                    className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    <span className="material-symbols-outlined !text-[13px] text-[var(--warning)]">
                       {t("icon_publish", "publish")}
                     </span>
                     <span>{t("btn_publish", "Publish")}</span>
@@ -2009,9 +2011,9 @@ export function ReleaseNotesShowcase({
                     e.stopPropagation();
                     setArchivesDrawerChannel("dev");
                   }}
-                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <span className="material-symbols-outlined !text-[12px]">
+                  <span className="material-symbols-outlined !text-[13px] opacity-80">
                     {t("icon_inventory_2", "inventory_2")}
                   </span>
                   <span>
@@ -2024,15 +2026,30 @@ export function ReleaseNotesShowcase({
                     e.stopPropagation();
                     openKeepersEditor("dev", "post");
                   }}
-                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[10px] font-bold tracking-wide text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <span className="material-symbols-outlined !text-[12px]">
+                  <span className="material-symbols-outlined !text-[13px] text-[var(--warning)]">
                     {t("icon_edit", "edit")}
                   </span>
                   <span>{t("edit", "Edit")}</span>
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      ) : compactOverview ? (
+        <div className="flex flex-col gap-5 w-full">
+          <CommandScreenSectionHeading
+            title={t("release_notes_title", "Release Notes")}
+            icon={t("icon_new_releases", "new_releases")}
+            onJump={onJumpAll || (() => setArchivesDrawerChannel("stable"))}
+          />
+          <div className="sa-card-grid w-full">
+            {stableArchiveEntries[0] &&
+              renderReleaseGridCard(stableArchiveEntries[0], "stable", "lane")}
+            {canSeeDevBuildCard &&
+              devArchiveEntries[0] &&
+              renderReleaseGridCard(devArchiveEntries[0], "dev", "lane")}
           </div>
         </div>
       ) : (
@@ -2125,7 +2142,30 @@ export function ReleaseNotesShowcase({
         backdropZ="z-[50000]"
         panelClass="!border-l-[color-mix(in_srgb,var(--text)_15%,transparent)]"
       >
-        <div className="flex flex-col gap-6 pb-12 w-full">
+        <div className="flex flex-col gap-5 pb-12 w-full">
+          <SidePanelHeroCard
+            icon={isDevArchivesDrawer ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+            overline={
+              isDevArchivesDrawer
+                ? t("release_notes_dev_channel_badge", "Dev Build")
+                : t("release_notes_stable_channel_badge", "Stable Release")
+            }
+            title={t("release_notes_archives_heading", "Release & Changelog Archives")}
+            description={
+              isDevArchivesDrawer
+                ? t(
+                    "release_notes_dev_anchor_desc",
+                    "Browse current and archived Dev Build previews, experimental refinements, and daily technical changelogs."
+                  )
+                : t(
+                    "release_notes_stable_anchor_desc",
+                    "Browse current and archived Stable channel releases, community notes, and full technical changelogs."
+                  )
+            }
+            badge={`${activeArchivesList.length}`}
+            variant={isDevArchivesDrawer ? "warning" : "accent"}
+          />
+
           <UniversalGroup
             title={`${t("release_notes_archives_heading", "Release & Changelog Archives")} (${activeArchivesList.length})`}
             icon={t("icon_inventory_2", "inventory_2")}
@@ -2140,7 +2180,7 @@ export function ReleaseNotesShowcase({
                 )}
               />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full">
                 {activeArchivesList.map((entry) =>
                   renderReleaseGridCard(
                     entry,

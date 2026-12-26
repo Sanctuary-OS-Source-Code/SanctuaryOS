@@ -770,9 +770,42 @@ export function parseMarkdownToDirectiveSchema(
     };
   }
 
+  if (slug === "forking_guide") {
+    return {
+      ...baseSchema,
+      title: docTitle,
+      summary: docSummary,
+      _schemaVersion: CURRENT_DIRECTIVE_SCHEMA_VERSION,
+      _bodySig: computeBodySig(clean),
+    };
+  }
+
   // Generic Markdown-to-Visual-Builder parser for all Markdown-authored directives & whitepapers
   const h2Matches = [...clean.matchAll(/^##\s+([^\n]+)$/gm)];
   if (h2Matches.length > 0) {
+    const stripInlineMd = (s: string) =>
+      s
+        .replace(/\*\*([^*]+?)\*\*/g, "$1")
+        .replace(/\*([^*]+?)\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/^>\s*/gm, "")
+        .trim();
+
+    const extractCleanFirstPara = (body: string) =>
+      body
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .find(
+          (p) =>
+            p &&
+            !p.startsWith("#") &&
+            !p.startsWith("- ") &&
+            !p.startsWith("* ") &&
+            !p.startsWith("|") &&
+            !p.startsWith("```") &&
+            p !== "---"
+        ) || "";
+
     const parseSectionCards = (
       sectionBody: string,
       parentTitle: string,
@@ -781,7 +814,7 @@ export function parseMarkdownToDirectiveSchema(
       const h3Matches = [...sectionBody.matchAll(/^###\s+([^\n]+)$/gm)];
       if (h3Matches.length > 0) {
         return h3Matches.map((h3m, cIdx) => {
-          const cardTitle = h3m[1].replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
+          const cardTitle = stripInlineMd(h3m[1]);
           const cStart = (h3m.index || 0) + h3m[0].length;
           const cEnd =
             cIdx + 1 < h3Matches.length
@@ -789,67 +822,95 @@ export function parseMarkdownToDirectiveSchema(
               : sectionBody.length;
           const cardBody = sectionBody.slice(cStart, cEnd).trim();
           const subs = extractMarkdownSubCards(cardBody, `${idPrefix}_sc_${cIdx + 1}`, undefined, t);
-          const firstPara = cardBody
-            .split(/\n{2,}/)
-            .map((p) => p.trim())
-            .find((p) => p && !p.startsWith("- ") && !p.startsWith("* ") && !p.startsWith("|") && !p.startsWith("```") && p !== "---") || "";
+          const firstPara = extractCleanFirstPara(cardBody);
           return {
             id: `${idPrefix}_c_${cIdx + 1}`,
             icon: t("icon_article", "article"),
             overline: parentTitle,
-            badge: `${String(cIdx + 1).padStart(2, "0")}`,
+            badge: `${String(cIdx + 1).padStart(2, "0")}/${String(h3Matches.length).padStart(2, "0")}`,
             title: interpolateDynamicText(t, cardTitle),
             footerMeta: subs.length > 0 ? `${subs.length} ${t("items", "Items")}` : parentTitle,
-            desc: interpolateDynamicText(
-              t,
-              firstPara.replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s*/gm, "").trim()
-            ),
+            desc: interpolateDynamicText(t, stripInlineMd(firstPara)),
             subCards: subs,
           };
         });
       }
 
       const subs = extractMarkdownSubCards(sectionBody, `${idPrefix}_sc`, undefined, t);
-      const firstPara = sectionBody
-        .split(/\n{2,}/)
-        .map((p) => p.trim())
-        .find((p) => p && !p.startsWith("- ") && !p.startsWith("* ") && !p.startsWith("|") && !p.startsWith("```") && p !== "---") || "";
+      const firstPara = extractCleanFirstPara(sectionBody);
 
       return [
         {
           id: `${idPrefix}_main`,
           icon: t("icon_article", "article"),
           overline: parentTitle,
-          badge: t("overview", "Overview"),
+          badge: "01/01",
           title: interpolateDynamicText(t, parentTitle),
           footerMeta: subs.length > 0 ? `${subs.length} ${t("items", "Items")}` : t("overview", "Overview"),
-          desc: interpolateDynamicText(
-            t,
-            firstPara.replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s*/gm, "").trim()
-          ),
+          desc: interpolateDynamicText(t, stripInlineMd(firstPara)),
           subCards: subs,
         },
       ];
     };
 
-    if (h2Matches.length <= 4) {
-      const dynamicTabs: DirectiveBuilderTab[] = h2Matches.map((h2m, tIdx) => {
-        const rawH2 = h2m[1].replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
-        const startPos = (h2m.index || 0) + h2m[0].length;
-        const endPos =
-          tIdx + 1 < h2Matches.length
-            ? h2Matches[tIdx + 1].index || clean.length
-            : clean.length;
-        const body = clean.slice(startPos, endPos).trim();
-        const cards = parseSectionCards(body, rawH2, `${slug}_t${tIdx + 1}`);
-        return {
+    const h2Bodies = h2Matches.map((h2m, idx) => {
+      const rawH2 = stripInlineMd(h2m[1]);
+      const startPos = (h2m.index || 0) + h2m[0].length;
+      const endPos =
+        idx + 1 < h2Matches.length
+          ? h2Matches[idx + 1].index || clean.length
+          : clean.length;
+      const body = clean.slice(startPos, endPos).trim();
+      return { rawH2, body, hasH3: /^###\s+/m.test(body) };
+    });
+    const hasAnyNestedH3 = h2Bodies.some((s) => s.hasH3);
+
+    if (h2Matches.length <= 4 || hasAnyNestedH3) {
+      const dynamicTabs: DirectiveBuilderTab[] = [];
+      const leadingSlice = clean.slice(0, h2Matches[0].index || 0).trim();
+      const leadingWithoutTitle = leadingSlice
+        .replace(/^#\s+[^\n]+\n*/m, "")
+        .replace(/^---\s*$/gm, "")
+        .trim();
+      if (leadingWithoutTitle.length > 35) {
+        const leadingSubs = extractMarkdownSubCards(leadingWithoutTitle, `${slug}_intro_sc`, undefined, t);
+        const leadingPara = extractCleanFirstPara(leadingWithoutTitle);
+        if (leadingPara || leadingSubs.length > 0) {
+          dynamicTabs.push({
+            id: "tab_overview",
+            icon: t("icon_info", "info"),
+            label: t("overview", "Overview"),
+            value: t("overview", "Overview"),
+            cards: [
+              {
+                id: `${slug}_intro_main`,
+                icon: t("icon_info", "info"),
+                overline: `${t("section", "Section")} 01`,
+                badge: "01/01",
+                title: t("overview", "Overview"),
+                footerMeta:
+                  leadingSubs.length > 0
+                    ? `${leadingSubs.length} ${t("items", "Items")}`
+                    : `1 ${t("item", "Item")}`,
+                desc: interpolateDynamicText(t, stripInlineMd(leadingPara)),
+                subCards: leadingSubs,
+              },
+            ],
+          });
+        }
+      }
+
+      h2Bodies.forEach((sec, tIdx) => {
+        const cards = parseSectionCards(sec.body, sec.rawH2, `${slug}_t${tIdx + 1}`);
+        dynamicTabs.push({
           id: `tab_${tIdx + 1}`,
           icon: t("icon_article", "article"),
           label: `${t("section", "Section")} ${String(tIdx + 1).padStart(2, "0")}`,
-          value: interpolateDynamicText(t, rawH2),
+          value: interpolateDynamicText(t, sec.rawH2),
           cards,
-        };
+        });
       });
+
       return {
         ...baseSchema,
         title: docTitle,
@@ -859,30 +920,17 @@ export function parseMarkdownToDirectiveSchema(
         tabs: dynamicTabs,
       };
     } else {
-      const sectionCards: DirectiveBuilderCard[] = h2Matches.map((h2m, sIdx) => {
-        const rawH2 = h2m[1].replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
-        const startPos = (h2m.index || 0) + h2m[0].length;
-        const endPos =
-          sIdx + 1 < h2Matches.length
-            ? h2Matches[sIdx + 1].index || clean.length
-            : clean.length;
-        const body = clean.slice(startPos, endPos).trim();
-        const subs = extractMarkdownSubCards(body, `${slug}_s${sIdx + 1}_sc`, undefined, t);
-        const firstPara = body
-          .split(/\n{2,}/)
-          .map((p) => p.trim())
-          .find((p) => p && !p.startsWith("- ") && !p.startsWith("* ") && !p.startsWith("|") && !p.startsWith("```") && p !== "---") || "";
+      const sectionCards: DirectiveBuilderCard[] = h2Bodies.map((sec, sIdx) => {
+        const subs = extractMarkdownSubCards(sec.body, `${slug}_s${sIdx + 1}_sc`, undefined, t);
+        const firstPara = extractCleanFirstPara(sec.body);
         return {
           id: `${slug}_s_${sIdx + 1}`,
           icon: t("icon_article", "article"),
           overline: `${t("section", "Section")} ${String(sIdx + 1).padStart(2, "0")}`,
-          badge: `${String(sIdx + 1).padStart(2, "0")}/${String(h2Matches.length).padStart(2, "0")}`,
-          title: interpolateDynamicText(t, rawH2),
+          badge: `${String(sIdx + 1).padStart(2, "0")}/${String(h2Bodies.length).padStart(2, "0")}`,
+          title: interpolateDynamicText(t, sec.rawH2),
           footerMeta: subs.length > 0 ? `${subs.length} ${t("items", "Items")}` : t("section", "Section"),
-          desc: interpolateDynamicText(
-            t,
-            firstPara.replace(/\*\*([^*]+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s*/gm, "").trim()
-          ),
+          desc: interpolateDynamicText(t, stripInlineMd(firstPara)),
           subCards: subs,
         };
       });

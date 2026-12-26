@@ -1,5 +1,3 @@
-import { isDesktop } from './envUtils';
-
 export type LandingTabId =
   | 'overview'
   | 'workspaces'
@@ -29,8 +27,8 @@ export function normalizeLandingTab(raw?: string | null): LandingTabId {
   if (clean === 'directives' || clean === 'system_directives') {
     return 'directives';
   }
-  if (clean === 'download' || clean === 'downloads') {
-    return isDesktop() ? 'overview' : 'download';
+  if (clean === 'download' || clean === 'downloads' || clean === 'release_notes' || clean === 'releases') {
+    return 'download';
   }
   if (
     clean === 'support' ||

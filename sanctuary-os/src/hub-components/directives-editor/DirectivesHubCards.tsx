@@ -26,8 +26,6 @@ export function useDirectivesCardRenderers({
   openEditor,
   handlePublishDirectiveCard,
   handlePublishLegalCard,
-  handlePushLocalDirectiveMdLive,
-  handlePushLocalLegalMdLive,
 }: any) {
   const renderCanonicalDirectiveCard = (post: any) => {
     const slug = (post.slug ||
@@ -155,19 +153,6 @@ export function useDirectivesCardRenderers({
               {`${totalTabs} ${t("dir_builder_tabs_lbl", "Tabs")} • ${totalCards} ${t("dir_builder_cards_lbl", "Cards")}`}
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              {hasLocalMdChanges && handlePushLocalDirectiveMdLive && (
-                <button
-                  type="button"
-                  onClick={(e) => handlePushLocalDirectiveMdLive(post, e)}
-                  disabled={isSubmitting || isSyncing}
-                  className="px-2 py-0.5 rounded-md border border-[var(--warning)]/40 bg-transparent text-[9px] font-black uppercase tracking-wider text-[var(--warning)] hover:border-[var(--warning)] transition-colors flex items-center gap-1 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined !text-[11px]">
-                    {t("icon_publish", "publish")}
-                  </span>
-                  <span>{t("keeper_btn_push_local_md_live", "Push .md Live")}</span>
-                </button>
-              )}
               {hasUnpublishedSync && (
                 <button
                   type="button"
@@ -421,17 +406,6 @@ export function useDirectivesCardRenderers({
               {`${t("updated_date", "Updated")}: ${lastUpdated}`}
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              {hasLocalMdChanges && handlePushLocalLegalMdLive && (
-                <ActionButton
-                  variant="warning"
-                  className="!px-2 !py-0.5 !text-[9px]"
-                  icon={t("icon_publish", "publish")}
-                  onClick={(e) => handlePushLocalLegalMdLive(legalCat, doc, e)}
-                  disabled={isSubmitting || isSyncing}
-                >
-                  {t("keeper_btn_push_local_md_live", "Push .md Live")}
-                </ActionButton>
-              )}
               {hasUnpublishedSync && (
                 <ActionButton
                   variant="warning"

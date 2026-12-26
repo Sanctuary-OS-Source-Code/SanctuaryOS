@@ -1,6 +1,6 @@
 # Engineering Phase Roadmap (Phase 16 → Phase 1)
 
-> Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.21 Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Deterministic Conflict Radar, CoW Time Capsule & Pairwise Blinded UUIDv8 Zero-PII Architecture), down to Phase 1.
+> Interactive engineering timeline tracking Sanctuary OS from active Phase 14 (V0.6.0-Dev.23 Universal Multi-Engine Expansion, Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Offline Local Sandboxes, Structured Merges & Pairwise Blinded UUIDv8 Zero-PII Architecture), through planned Phase 15 (V0.7.0 Beta) & Phase 16 (V1.0.0 GA), and completed Phases 13 → 1.
 
 ---
 
@@ -24,10 +24,10 @@ Pre-GA public beta stabilization delivering real-game end-to-end soak verificati
 - **Granular Opt-In Cloud Mirroring Controls (Planned):** Unified per-device consent dashboard governing opt-in Lab verification certificates, Pocket Radar encrypted staging queues, and optional Zero-PII Threat Manifest uploads.
 - **In-Hub Spoke Migrator & 60 FPS Scale Budgets (Planned):** Interactive Wayfinder migrations/spoke/ version upgrader (v1 -> v3+), WebGL2 Low-Power / Reduced-Motion presets, and 50,000+-mod UI frame budgets.
 
-## PHASE 14 (V0.6.0-DEV.21) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive
-**Status:** `ACTIVE PHASE` | **Focus:** `Creator Toolchain • Deterministic Radar • CoW Time Capsule • Zero-PII Unlinkability • 27 Presets`
+## PHASE 14 (V0.6.0-DEV.23) • NOVEMBER–DECEMBER 2026 — ACTIVE ERA: Universal Multi-Engine Expansion, Sovereign Creator Toolchain & Deck Overdrive
+**Status:** `ACTIVE PHASE` | **Focus:** `Creator Toolchain • Deterministic Radar • CoW Time Capsule • Zero-PII Unlinkability • 27 Presets (In Progress)`
 
-Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 5-Tab {Vault} & Universal DLC Manager, {Mason} Workshop 3-Tab {Mods} & Reports Hubs, Verified-{Mason}-Only Direct CDN & Two-Stage Download Intercept Queue, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Deck Overdrive, Code-Switch (10,400+ strings), Bytecode Hound v4, Pairwise Blinded UUIDv8 Zero-PII Hardening (`schema.sql v16` / `schema_os.sql v9`), 5-Stage Partner Onboarding, and the Ironclad Gauntlet—while Patch Fire Drill & Groundhog Sandbox finalize for v0.7.0.
+Major v0.6.0 expansion delivering the 4-phase Sovereign Creator Toolchain & Two-Tier Community Creation Kits, 5-Tab {Vault} & Universal DLC Manager, {Mason} Workshop 3-Tab {Mods} & Reports Hubs, Verified-{Mason}-Only Direct CDN & Two-Stage Download Intercept Queue, 100% Deterministic Conflict Radar, Strict CoW Pointer Time Capsule + Offline RIP, Creator Airlock, The Quartermaster, Zero-Copy Exodus, The Rosetta Protocol, Save Doctor, Deck Overdrive, Code-Switch (11,200+ strings), Bytecode Hound v4, Pairwise Blinded UUIDv8 Zero-PII Hardening (`schema.sql v19` / `schema_os.sql v14`), Offline Local Sandbox Workspaces, Anti-Cheat Shield & Legacy Dirty Folder Untangler, 5-Stage Partner Onboarding, and the Ironclad Gauntlet—while **Universal Multi-Engine Expansion** (full real-game GTA V, RDR2 & multi-root preset parity), Patch Fire Drill & Groundhog Sandbox actively finalize.
 
 - **Creator Airlock (Complete):** Launches external authoring, asset-editing, and modding tools inside a Save-Airgapped {Lab} session with automatic post-exit save restoration—physically isolating primary saves during edits (distinct from the in-app Open {Mason} Workshop).
 - **The Quartermaster (Complete):** Intercepts multi-variant .fomod (ModuleConfig.xml UTF-8/UTF-16LE, <gameDependency>/<fommDependency>) and BAIN archives on drop or download via a Guided Package Installer drawer with 1-click reconfiguration.
@@ -36,7 +36,7 @@ Major v0.6.0 expansion shipping the 4-phase Sovereign Creator Toolchain & Two-Ti
 - **Save Doctor (Complete):** Pairs save activity with the deployed {Blueprint} DNA manifest ({Vault}/.sanctuary_save_doctor/<ws>.sanctuary-save-manifest.json), isolates per-{Blueprint} co-save slots outside live user-data folders via BlueprintSaveLockSidePanel with 1-click Save-Locked Fire Drill Clones, and warns before launch if switching {Blueprints} removed {mods} required by existing saves.
 - **Patch Fire Drill (In Testing [In Dev Build]):** Simulates any upstream game patch across all {Blueprints} with 1:1 deduplicated {mod} counts, transitive Atomic Logic dependency cascades, local Echo Archive Auto-Swap detection, and Clone Ready {Blueprint} generation (full headless soak finalizing in v0.7.0).
 - **Groundhog Sandbox (In Testing [In Dev Build]):** Save-verify-and-rewind {Lab} airgap featuring an externalized save mirror, read-only Golden Baseline test saves, ephemeral per-process in-memory Ed25519 attestation keys with redacted `save_checkpoint_verified` tokens, strict opt-in OFF cloud verification certificates, anti-cheat-safe timers, and fullscreen PCM chimes (full automated bisect finalizing in v0.7.0).
-- **Universal Master Schema (27 Presets) & DLC Manager (Complete):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (`launch_args_dlc_mask_template` + two-panel card UI + `Required DLC` `{Vault}` filtering), database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits.
+- **Universal Master Schema (27 Presets), Multi-Root Engine Support & DLC Manager (In Progress):** 100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (`launch_args_dlc_mask_template` + two-panel card UI + `Required DLC` `{Vault}` filtering), Offline Local Sandbox Workspaces + Auto-Mock Rig generator, Declarative Structured Merges, Anti-Cheat Shield & 1-Click Legacy Dirty Folder Untangler, Live vs. Test schema_slot channels, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits—actively completing real-game multi-root support and soak verification for GTA V and remaining non-Sims engine presets.
 - **Deck Overdrive (Complete):** Full-OS Steam Deck controller engine and Proton prefix auto-resolver: unifies Gamescope XWayland surface binding, decodes 64-byte hidraw packets into a 60 FPS {Chameleon} Virtual Pointer + 2D Spatial Focus engine, and launches Windows tools/script extenders inside Proton prefixes.
 - **Code-Switch (10,000+ Keys) (Complete):** Lexicon Engine V2 with automated 10,000+-key Standard English extraction (`10,060+` keys), Sparse Delta Override packs + sparse localStorage caching, Source-First 4-tab Visual Studio, Guided Icon Overrides, and 1-click neural auto-translation with {Glossary} placeholder masking.
 - **The Highlander Rule (Complete):** Enforces single-winner exclusive slots (highlander_group_id) with explicit Swap, Keep Both, or Cancel alerts on {Vault} cards and Dossiers so rival {mods} never vanish silently.
@@ -193,9 +193,9 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
 {
   "slug": "phase_roadmap",
-  "_schemaVersion": 88,
+  "_schemaVersion": 90,
   "title": "Engineering Phase Roadmap (Phase 16 → Phase 1)",
-  "summary": "Interactive reverse-chronological engineering timeline tracking Sanctuary OS from planned Phase 16 (V1.0.0 GA) & Phase 15 (V0.7.0 Beta), through active Phase 14 (V0.6.0-Dev.21 Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Deterministic Conflict Radar, CoW Time Capsule & Pairwise Blinded UUIDv8 Zero-PII Architecture), down to Phase 1.",
+  "summary": "Interactive engineering timeline tracking Sanctuary OS from active Phase 14 (V0.6.0-Dev.23 Universal Multi-Engine Expansion, Sovereign Creator Toolchain, 5-Tab Vault, Universal DLC Manager, Offline Local Sandboxes, Structured Merges & Pairwise Blinded UUIDv8 Zero-PII Architecture), through planned Phase 15 (V0.7.0 Beta) & Phase 16 (V1.0.0 GA), and completed Phases 13 → 1.",
   "tabs": [
     {
       "id": "all",
@@ -360,10 +360,10 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
             {
               "id": "phase_14_m8",
               "icon": "check_circle",
-              "title": "Universal Master Schema (27 Presets) & DLC Manager",
-              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (launch_args_dlc_mask_template + two-panel card UI + Required DLC Vault filtering), database-backed Live (Stable) vs. Test (Beta) schema_slot channels + Local Test Schema sandbox, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits.",
-              "pending": false,
-              "roadmapStatus": "completed"
+              "title": "Universal Master Schema (27 Presets), Multi-Root Engine Support & DLC Manager",
+              "desc": "100% engine-agnostic sanctuary_schemas across 27 built-in presets, schema-driven Universal DLC Manager (launch_args_dlc_mask_template + two-panel card UI + Required DLC Vault filtering), Offline Local Sandbox Workspaces + Auto-Mock Rig generator, Declarative Structured Merges, Anti-Cheat Shield & 1-Click Legacy Dirty Folder Untangler, Live vs. Test schema_slot channels, Overwrite runtime capture, ini_mutations, profile_isolated_dirs, post_deploy_hooks, and Two-Tier Community Creation Kits—actively completing real-game multi-root support and soak verification for GTA V and remaining non-Sims engine presets.",
+              "pending": true,
+              "roadmapStatus": "in_progress"
             },
             {
               "id": "phase_14_m9",
@@ -1006,7 +1006,7 @@ Initialized the Tauri v2 + Rust + React 19 architecture, built The Cartographer 
       ]
     }
   ],
-  "_bodySig": 1126077473,
+  "_bodySig": 1403677481,
   "isActive": true
 }
 -->

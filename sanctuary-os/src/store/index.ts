@@ -942,10 +942,69 @@ const purgeBloatedLocalStorage = (aggressive = false) => {
 
 purgeBloatedLocalStorage(false);
 
+const MAX_WAYFINDER_DRAFTS_IN_STORAGE = 3;
+const MAX_WAYFINDER_SINGLE_DRAFT_CHARS = 300_000;
+const MAX_WAYFINDER_DRAFTS_TOTAL_CHARS = 450_000;
+
+const compactWayfinderDraftsForStorage = (
+  drafts: Record<string, any>,
+  maxDrafts = MAX_WAYFINDER_DRAFTS_IN_STORAGE
+): Record<string, any> => {
+  if (!drafts || typeof drafts !== 'object') return {};
+  const entries = Object.entries(drafts)
+    .filter(([, val]) => val && typeof val === 'object' && val.isDirty !== false)
+    .map(([key, val]) => {
+      // Strip duplicated parsed AST/builderSchema so storage only keeps canonical markdown/fields
+      const { builderSchema: _omittedSchema, ...slim } = val as Record<string, any>;
+      const ts =
+        typeof slim.savedAt === 'string'
+          ? Date.parse(slim.savedAt) || 0
+          : typeof slim._savedAt === 'number'
+            ? slim._savedAt
+            : 0;
+      return { key, slim, ts };
+    })
+    .sort((a, b) => b.ts - a.ts);
+
+  const compacted: Record<string, any> = {};
+  let totalChars = 2;
+  let kept = 0;
+
+  for (const item of entries) {
+    if (kept >= maxDrafts) break;
+    try {
+      const serialized = JSON.stringify(item.slim);
+      if (serialized.length > MAX_WAYFINDER_SINGLE_DRAFT_CHARS) continue;
+      if (totalChars + serialized.length + item.key.length + 8 > MAX_WAYFINDER_DRAFTS_TOTAL_CHARS) {
+        if (kept > 0) break;
+        continue;
+      }
+      compacted[item.key] = item.slim;
+      totalChars += serialized.length + item.key.length + 8;
+      kept += 1;
+    } catch {}
+  }
+  return compacted;
+};
+
 const safeLocalStorageSetItem = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
   } catch {
+    if (/^sanctuary_.*_wayfinder_drafts$/.test(key)) {
+      try {
+        const parsed = JSON.parse(value);
+        const minimal = compactWayfinderDraftsForStorage(parsed, 1);
+        localStorage.removeItem(key);
+        localStorage.setItem(key, JSON.stringify(minimal));
+        return;
+      } catch {
+        try {
+          localStorage.removeItem(key);
+        } catch {}
+        return;
+      }
+    }
     purgeBloatedLocalStorage(true);
     try {
       localStorage.removeItem(key);
@@ -2174,7 +2233,11 @@ export const useStore = create<GlobalState>((set) => ({
   setWayfinderDrafts: (drafts) => set((state) => {
       const newDrafts = typeof drafts === 'function' ? drafts(state.wayfinderDrafts) : drafts;
       const wsId = state.activeWorkspaceId || 'default';
-      debouncedLocalStorageSetJson(`sanctuary_${wsId}_wayfinder_drafts`, newDrafts, 400);
+      debouncedLocalStorageSetJson(
+        `sanctuary_${wsId}_wayfinder_drafts`,
+        compactWayfinderDraftsForStorage(newDrafts),
+        1200
+      );
       return { wayfinderDrafts: newDrafts };
   }),
   masonCommentDrafts: {},

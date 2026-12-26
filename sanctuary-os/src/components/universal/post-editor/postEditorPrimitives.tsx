@@ -331,24 +331,13 @@ export function serializeReleaseSectionsToMarkdown(
 export function PostEditorModeTiles({
   mode,
   onModeChange,
-  isPreviewActive = false,
-  onTogglePreview,
 }: {
   mode: PostEditorMode;
   onModeChange: (m: PostEditorMode) => void;
-  isPreviewActive?: boolean;
-  onTogglePreview?: () => void;
 }) {
   const { t } = useLexicon();
-  const hasPreviewTile = Boolean(onTogglePreview);
   return (
-    <SidePanelFilterBar
-      className={
-        hasPreviewTile
-          ? "grid-cols-2 sm:grid-cols-4 gap-3"
-          : "grid-cols-3 gap-3"
-      }
-    >
+    <SidePanelFilterBar className="grid-cols-3 gap-3">
       <DashboardStatTile
         variant="filter"
         className="!w-full"
@@ -356,7 +345,7 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("tab_visual", "Visual")}
         colorClass="text-[var(--accent)]"
-        isActive={!isPreviewActive && mode === "visual"}
+        isActive={mode === "visual"}
         onClick={() => onModeChange("visual")}
       />
       <DashboardStatTile
@@ -366,7 +355,7 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("editor", "Editor")}
         colorClass="text-[var(--accent)]"
-        isActive={!isPreviewActive && mode === "wysiwyg"}
+        isActive={mode === "wysiwyg"}
         onClick={() => onModeChange("wysiwyg")}
       />
       <DashboardStatTile
@@ -376,21 +365,9 @@ export function PostEditorModeTiles({
         label={t("btn_view", "View")}
         number={t("tab_raw", "Raw")}
         colorClass="text-[var(--accent)]"
-        isActive={!isPreviewActive && mode === "markdown"}
+        isActive={mode === "markdown"}
         onClick={() => onModeChange("markdown")}
       />
-      {hasPreviewTile && (
-        <DashboardStatTile
-          variant="filter"
-          className="!w-full"
-          icon={t("icon_visibility", "visibility")}
-          label={t("btn_view", "View")}
-          number={t("preview", "Preview")}
-          colorClass="text-[var(--accent)]"
-          isActive={isPreviewActive}
-          onClick={() => onTogglePreview?.()}
-        />
-      )}
     </SidePanelFilterBar>
   );
 }

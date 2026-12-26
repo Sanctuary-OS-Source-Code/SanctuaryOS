@@ -6,7 +6,6 @@ import { canAccessArchitectTab, canAccessOversightTab } from "./utils/roleScopes
 import { useStore } from './store';
 import { useModalStore } from './store/modalStore';
 import { isDesktop } from "./utils/envUtils";
-import { isNativeLocalPasskeySupported } from "./utils/passkeyUtils";
 import { isRootDomain, scrollToLandingSection, getActiveLandingTab, normalizeLandingTab } from "./utils/routingUtils";
 import { openSanctuaryLogin } from "./AuthWrapper";
 import { isStandaloneOrExternalActive, hasActiveGameDatabase, supabase } from "./supabase";
@@ -80,12 +79,6 @@ export const Sidebar = React.memo(function Sidebar({
   handleQuickLaunch,
 }: any) {
   const { t, osLogoUrl } = useLexicon();
-  const pendingPasskeyHandshakes = useModalStore(
-    (state) => state.pendingPasskeyHandshakes
-  );
-  const passkeyHandshakeCount = Array.isArray(pendingPasskeyHandshakes)
-    ? pendingPasskeyHandshakes.length
-    : 0;
   const {
     session,
     view,
@@ -378,17 +371,15 @@ export const Sidebar = React.memo(function Sidebar({
                 isAccent={true}
                 setHoveredTooltip={setHoveredTooltip}
               />
-              {!isDesktop() && (
-                <NavButton
-                  active={view !== "settings" && view !== "KeepersCore" && activeLandingSection === 'download'}
-                  onClick={() => navigateToLandingSection('download')}
-                  icon={t("icon_download", "download")}
-                  label={t("landing_download_sidebar", "Download Sanctuary OS")}
-                  isCollapsed={isSidebarCollapsed}
-                  isAccent={true}
-                  setHoveredTooltip={setHoveredTooltip}
-                />
-              )}
+              <NavButton
+                active={view !== "settings" && view !== "KeepersCore" && activeLandingSection === 'download'}
+                onClick={() => navigateToLandingSection('download')}
+                icon={isDesktop() ? t("icon_new_releases", "new_releases") : t("icon_download", "download")}
+                label={isDesktop() ? t("release_notes_title", "Release Notes") : t("landing_download_sidebar", "Download Sanctuary OS")}
+                isCollapsed={isSidebarCollapsed}
+                isAccent={true}
+                setHoveredTooltip={setHoveredTooltip}
+              />
               <NavButton
                 active={view !== "settings" && view !== "KeepersCore" && activeLandingSection === 'support'}
                 onClick={() => navigateToLandingSection('support')}
@@ -425,26 +416,6 @@ export const Sidebar = React.memo(function Sidebar({
                 isAccent={true}
                 setHoveredTooltip={setHoveredTooltip}
               />
-              {Boolean(session?.user?.id) && isNativeLocalPasskeySupported() && (
-                <NavButton
-                  active={false}
-                  onClick={() => {
-                    useModalStore.getState().setIsPasskeyHandshakePanelOpen(true);
-                    window.dispatchEvent(
-                      new CustomEvent("sanctuary-open-passkey-handshake")
-                    );
-                  }}
-                  icon={t("icon_phonelink_lock", "phonelink_lock")}
-                  label={t(
-                    "passkey_handshake_sidebar_label",
-                    "Passkey Handshake"
-                  )}
-                  badge={passkeyHandshakeCount}
-                  isCollapsed={isSidebarCollapsed}
-                  isAccent={true}
-                  setHoveredTooltip={setHoveredTooltip}
-                />
-              )}
               <NavButton
                 active={view === "settings"}
                 onClick={() => setView("settings")}

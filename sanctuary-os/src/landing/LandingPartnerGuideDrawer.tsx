@@ -1,14 +1,14 @@
+import { useState } from 'react';
 import { useLexicon } from '../LexiconContext';
 import {
   SidePanel,
   PanelHeaderGroup,
   PanelHeaderButton,
   SidePanelHeroCard,
-  SidePanelFilterBar,
-  DashboardStatTile,
   UniversalGroup,
   VAULT_CHIP_CLASS,
 } from '../shared';
+import { UniversalCard } from '../components/universal/UniversalCard';
 import { LegalDocVersionInfoBlock } from '../components/release-notes/ReleaseMarkdownViewer';
 
 export type PartnerGuideStageId = 'what' | 'setup' | 'connect' | 'maintain';
@@ -26,13 +26,14 @@ interface LandingPartnerGuideDrawerProps {
 export function LandingPartnerGuideDrawer({
   isOpen,
   onClose,
-  activeStage,
+  activeStage: _activeStage,
   setActiveStage,
   stableVersion,
   onInspectCovenants,
   onStartPartnerApplication,
 }: LandingPartnerGuideDrawerProps) {
   const { t } = useLexicon();
+  const [selectedStageId, setSelectedStageId] = useState<PartnerGuideStageId | null>(null);
 
   const stages: Array<{
     id: PartnerGuideStageId;
@@ -341,68 +342,126 @@ export function LandingPartnerGuideDrawer({
           <LegalDocVersionInfoBlock />
         </SidePanelHeroCard>
 
-        <SidePanelFilterBar className="grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {stages.map((stage, idx) => {
-            const selectedStageId = activeStage || 'what';
-            const isSelected = selectedStageId === stage.id;
-            return (
-              <DashboardStatTile
-                key={stage.id}
-                variant="filter"
-                active={isSelected}
-                onClick={() => setActiveStage(stage.id)}
-                icon={stage.icon}
-                label={stage.title}
-                value={`${String(idx + 1).padStart(2, '0')} / 04`}
-                colorClass="text-[var(--accent)]"
-                bgClass="bg-[var(--accent)]/10 border-[var(--accent)]/20"
-              />
-            );
-          })}
-        </SidePanelFilterBar>
-
-        {(() => {
-          const currentStage =
-            stages.find((s) => s.id === (activeStage || 'what')) || stages[0];
-          return (
-            <UniversalGroup
-              title={currentStage.title}
-              icon={currentStage.icon}
-              headerAction={
-                <span className={`${VAULT_CHIP_CLASS} mr-2`}>
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {currentStage.badgeIcon}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+          {stages.map((stage, idx) => (
+            <UniversalCard
+              key={stage.id}
+              layout="vertical-compact"
+              icon={stage.icon}
+              title={stage.title}
+              subtitle={stage.badge}
+              onClick={() => {
+                setActiveStage(stage.id);
+                setSelectedStageId(stage.id);
+              }}
+              className="w-full h-full"
+              imageOverlay={
+                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-30 pointer-events-none">
+                  <span className={VAULT_CHIP_CLASS}>
+                    <span className="material-symbols-outlined !text-[12px] shrink-0 text-[var(--accent)]">
+                      {stage.badgeIcon}
+                    </span>
+                    <span className="truncate">{`${String(idx + 1).padStart(2, '0')} / 04`}</span>
                   </span>
-                  <span>{currentStage.badge}</span>
-                </span>
+                </div>
+              }
+              footer={
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className="text-[10px] font-black capitalize tracking-widest opacity-65 text-[var(--subtext)] truncate">
+                    {`${stage.items.length} ${t('items', 'Items')}`}
+                  </span>
+                  <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+                    <span>{t('btn_inspect', 'Inspect')}</span>
+                    <span className="material-symbols-outlined !text-sm">
+                      {t('icon_arrow_forward', 'arrow_forward')}
+                    </span>
+                  </span>
+                </div>
               }
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
-                {currentStage.items.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 h-full"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
-                        <span className="material-symbols-outlined !text-[15px]">
-                          {item.icon}
-                        </span>
-                      </div>
-                      <h4 className="text-xs sm:text-sm font-black text-[var(--text)] leading-snug m-0">
-                        {item.title}
-                      </h4>
-                    </div>
-                    <p className="text-xs text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed m-0">
-                      {item.desc}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </UniversalGroup>
-          );
-        })()}
+              <p className="text-[11px] font-medium text-[var(--subtext)] opacity-85 leading-relaxed line-clamp-3 m-0">
+                {stage.subtitle || stage.items[0]?.desc || ''}
+              </p>
+            </UniversalCard>
+          ))}
+        </div>
       </div>
+
+      {/* Layer 2: Stacked Stage Detail SidePanel */}
+      {(() => {
+        const detailStage = stages.find((s) => s.id === selectedStageId) || null;
+        return (
+          <SidePanel
+            isOpen={isOpen && detailStage !== null}
+            onClose={() => setSelectedStageId(null)}
+            title={detailStage?.title || ''}
+            subtitle={detailStage?.badge || ''}
+            icon={detailStage?.icon || t('icon_menu_book', 'menu_book')}
+            iconColorClass="text-[var(--accent)]"
+            widthClass="w-[90vw] md:w-[760px]"
+            backdropZ="z-[50010]"
+            panelZ="z-[50011]"
+            headerActions={
+              <PanelHeaderGroup>
+                <PanelHeaderButton
+                  icon={t('icon_gavel', 'gavel')}
+                  tooltip={t('partner_covenants_open_btn', 'Inspect Covenants')}
+                  onClick={onInspectCovenants}
+                />
+                <PanelHeaderButton
+                  icon={t('icon_rocket_launch', 'rocket_launch')}
+                  variant="accent"
+                  tooltip={t(
+                    'landing_partner_btn_open',
+                    'Start Partner Spoke Application'
+                  )}
+                  onClick={onStartPartnerApplication}
+                />
+              </PanelHeaderGroup>
+            }
+          >
+            {detailStage && (
+              <div className="flex flex-col gap-5 pb-8">
+                <UniversalGroup
+                  title={detailStage.title}
+                  icon={detailStage.icon}
+                  headerAction={
+                    <span className={`${VAULT_CHIP_CLASS} mr-2`}>
+                      <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                        {detailStage.badgeIcon}
+                      </span>
+                      <span>{detailStage.badge}</span>
+                    </span>
+                  }
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+                    {detailStage.items.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 h-full"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 text-[var(--accent)]">
+                            <span className="material-symbols-outlined !text-[15px]">
+                              {item.icon}
+                            </span>
+                          </div>
+                          <h4 className="text-xs sm:text-sm font-black text-[var(--text)] leading-snug m-0">
+                            {item.title}
+                          </h4>
+                        </div>
+                        <p className="text-xs text-[color-mix(in_srgb,var(--text)_82%,transparent)] leading-relaxed m-0">
+                          {item.desc}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </UniversalGroup>
+              </div>
+            )}
+          </SidePanel>
+        );
+      })()}
     </SidePanel>
   );
 }

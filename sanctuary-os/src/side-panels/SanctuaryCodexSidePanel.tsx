@@ -1204,7 +1204,7 @@ export function SanctuaryCodexSidePanel() {
                 <StructuredReleaseNotesView
                   content={activeLegalRecord.content || ""}
                   hideIntro={true}
-                  tabbedSections={true}
+                  drawerMode={true}
                 />
               ) : (
                 <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
@@ -1234,7 +1234,7 @@ export function SanctuaryCodexSidePanel() {
                 <StructuredReleaseNotesView
                   content={activeSopRecord.content || ""}
                   hideIntro={true}
-                  tabbedSections={true}
+                  drawerMode={true}
                 />
               ) : (
                 <div className="glass-panel rounded-2xl p-5 sm:p-6 prose prose-invert max-w-none text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_10%,transparent)]">

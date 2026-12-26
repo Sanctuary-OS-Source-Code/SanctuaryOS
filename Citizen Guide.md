@@ -282,7 +282,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
 {
   "slug": "citizen_guide",
-  "_schemaVersion": 88,
+  "_schemaVersion": 89,
   "title": "Official Citizen Guide & Interactive OS Walkthrough",
   "summary": "New to Sanctuary OS? This 10-stage interactive walkthrough, 12-module operational reference, and 6-tier clearance guide explains every persistent bar, button, card, and studio in the operating system—backed by an offline codebase baseline that automatically syncs live updates from the Sanctuary OS Hub database.",
   "tabs": [
@@ -728,7 +728,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
           "overline": "MODULE 3 OF 12",
           "badge": "3. Your Vault",
           "title": "5-Tab {Vault}, Symlink Airgap, The Highlander Rule & Universal DLC Manager",
-          "footerMeta": "Isolated Storage • SHA-256 Dna",
+          "footerMeta": "Isolated Storage • SHA-256 DNA",
           "desc": "Zero-copy symlink projection across Overview | {Vault} | In {Blueprint} | Not Equipped | Archives (evaluated across active + backed-up Engine versions), two-axis [ {Nexus} | Edge | Local ] + status badges, strict Tier-0 sync privacy, bidirectional Twin Atomic Logic & Folder Yeet Cascades, local Break-Up / Restore Grouping, **The Highlander Rule** explicit swap alerts (Swap / Keep Both), schema-driven **DLC Manager** (launch_args_dlc_mask_template), and zero-byte hardlink **Echo Archive (Backups/Mods/)**.",
           "tip": "Your Local Artifact Dossier is decoupled from the cloud—you can freely customize artifact titles, creator URLs, cover images, and tags locally.",
           "subCards": [
@@ -1066,7 +1066,7 @@ Every string, button, tooltip, and icon in Sanctuary OS routes through **Code-Sw
               "id": "mod_12_c2",
               "icon": "link_off",
               "title": "Unilateral 'Cut the Cord' Severance",
-              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v18 Supabase database."
+              "desc": "Complete the phrase-locked Cut the Cord safeguard in Wayfinder Operations to revoke all Spoke Gateway Tokens and purge your sealed Vault credential from the Hub while keeping 100% of your community's 64-table schema.sql v16 Supabase database."
             },
             {
               "id": "mod_12_c3",

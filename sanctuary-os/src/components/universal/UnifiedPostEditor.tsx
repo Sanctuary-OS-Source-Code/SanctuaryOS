@@ -16,7 +16,6 @@ import {
   PostEditorModeTiles,
 } from "./post-editor/postEditorPrimitives";
 import { stripPostBuilderComment } from "../release-notes/releaseMarkdownParser";
-import { StructuredReleaseNotesView } from "../release-notes/ReleaseMarkdownViewer";
 import { StructuredPostSectionsBuilder } from "./post-editor/StructuredPostSectionsBuilder";
 
 export {
@@ -83,7 +82,6 @@ export function UnifiedPostBodyEditor({
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [inlineImgUrl, setInlineImgUrl] = useState("");
   const [showEmotePicker, setShowEmotePicker] = useState(false);
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const emoteBtnRef = useRef<HTMLButtonElement>(null);
 
   // Interactive Visual Builder state
@@ -211,53 +209,36 @@ export function UnifiedPostBodyEditor({
   };
 
   const handleModeSwitch = (nextMode: PostEditorMode) => {
-    setIsPreviewOpen(false);
     if (nextMode !== "wysiwyg") {
       flushLiveTipTapToMarkdown();
     }
     onModeChange(nextMode);
   };
 
-  const handleTogglePreview = () => {
-    if (!isPreviewOpen) {
-      flushLiveTipTapToMarkdown();
-      setIsPreviewOpen(true);
-    }
-  };
-
   return (
     <div
       className={`flex flex-col gap-4 w-full ${
-        !isPreviewOpen && mode === "markdown" ? "flex-1 min-h-0" : ""
+        mode === "markdown" ? "flex-1 min-h-0" : ""
       }`}
     >
-      {/* 1x4 DashboardStatTile Mode Switcher (Visual | Editor | Raw | Preview — Zero Floating Preview Bar!) */}
+      {/* 1x3 DashboardStatTile Mode Switcher (Visual | Editor | Raw) */}
       {!hideModeTiles && (
         <PostEditorModeTiles
           mode={mode}
           onModeChange={handleModeSwitch}
-          isPreviewActive={isPreviewOpen}
-          onTogglePreview={handleTogglePreview}
         />
       )}
 
       {/* =====================================================================
-          CLEAN FULL-BLEED PUBLISHED PREVIEW (ZERO STICKY FLOATING BAR!)
+          MODE 1: INTERACTIVE IN-PLACE VISUAL UI BUILDER
          ===================================================================== */}
-      {isPreviewOpen ? (
-        <StructuredReleaseNotesView content={content} />
-      ) : (
-        <>
-          {/* =====================================================================
-              MODE 1: INTERACTIVE IN-PLACE VISUAL UI BUILDER
-             ===================================================================== */}
-          {mode === "visual" && (
-            <StructuredPostSectionsBuilder
-              content={content}
-              onContentChange={onContentChange}
-              placeholder={placeholder}
-            />
-          )}
+      {mode === "visual" && (
+        <StructuredPostSectionsBuilder
+          content={content}
+          onContentChange={onContentChange}
+          placeholder={placeholder}
+        />
+      )}
           {/* =====================================================================
               MODE 2: RICH TEXT (TIPTAP WYSIWYG)
              ===================================================================== */}
@@ -553,8 +534,6 @@ export function UnifiedPostBodyEditor({
             </div>
           </div>
         </div>
-          )}
-        </>
       )}
     </div>
   );

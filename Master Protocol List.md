@@ -102,7 +102,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
 {
   "slug": "master_protocols",
-  "_schemaVersion": 88,
+  "_schemaVersion": 89,
   "title": "Master Protocol List & 6-Tier Clearance Matrix",
   "summary": "Sanctuary OS decouples Core OS Hub Clearances (`osRole`) from Game Spoke Clearances (`userRole`) across 6 distinct operational tiers with sub-second landing-page Command Hubs:",
   "tabs": [
@@ -355,20 +355,20 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
         {
           "id": "comp_t12",
           "icon": "visibility_off",
-          "overline": "Tiers 1–2 • Fcl Mature & Illicit",
+          "overline": "Tiers 1–2 • FCL Mature & Illicit",
           "badge": "TIERS 1–2",
           "title": "FCL Public Scrubbed",
-          "footerMeta": "Tiers 1–2 • Fcl Classification",
+          "footerMeta": "Tiers 1–2 • FCL Classification",
           "desc": "FCL Tier 1 (Explicit / Mature) and Tier 2 (Illicit / Substance) themes are permitted in isolated local {Vaults} and Static Edge manifests (.sanctuary.manifest.json / .sanctuary.catalog.json), hidden from public Nexus/Comm-Link/Architect views, visible to Oversight & Wayfinder hubs, and appealable by Linked Masons.",
           "subCards": []
         },
         {
           "id": "comp_t34",
           "icon": "lock",
-          "overline": "Tiers 3–4 • Fcl Extreme & Taboo",
+          "overline": "Tiers 3–4 • FCL Extreme & Taboo",
           "badge": "TIERS 3–4",
           "title": "FCL Active Blueprint Support Lock",
-          "footerMeta": "Tiers 3–4 • Fcl Oversight / Wayfinder",
+          "footerMeta": "Tiers 3–4 • FCL Oversight / Wayfinder",
           "desc": "FCL Tier 3 (Extreme Violence) and Tier 4 (Taboo / Prohibited non-malware content) are isolated strictly to local {Vaults}, Static Edge manifests, and Oversight/Wayfinder hubs. Equipping Tier 1–6 or Unknown artifacts locks Community Artifact Support via non-destructive 1-click active Blueprint unequip without deleting files.",
           "subCards": []
         },
@@ -378,7 +378,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "overline": "Tier 5 • DMCA Safe Harbor (17 U.S.C. § 512)",
           "badge": "TIER 5",
           "title": "DMCA Copyright Soft-Hide",
-          "footerMeta": "Tier 5 • 48h Sla & 10–14d Counter",
+          "footerMeta": "Tier 5 • 48h SLA & 10–14d Counter",
           "desc": "Applied upon valid 17 U.S.C. § 512(c)(3) copyright notices. Immediately soft-hides public Nexus visibility under a 48h Spoke SLA, forwards claimant legal service details to Linked Masons upon validation, and supports 10–14 business day § 512(g) counter-notices.",
           "subCards": []
         },
@@ -388,7 +388,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "overline": "TIER 6 • TAKE IT DOWN ACT (47 U.S.C. § 223a)",
           "badge": "TIER 6",
           "title": "48h NCII / AI Deepfake & Hash Scrub",
-          "footerMeta": "Tier 6 • 48h Sla & 36h Auto-Purge",
+          "footerMeta": "Tier 6 • 48h SLA & 36h Auto-Purge",
           "desc": "Applied upon Federal TAKE IT DOWN Act (Pub. L. 119-12) 48-hour non-consensual intimate imagery / AI deepfake filings. Immediately soft-hides and scrubs identical SHA-256 hashes across the Spoke (with Hour-36 Keepers Core auto-purge safeguard) while sealing victim identity.",
           "subCards": []
         },
@@ -398,7 +398,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
           "overline": "Tier 7 • Report Act (18 U.S.C. § 2258a)",
           "badge": "TIER 7",
           "title": "1-Year Forensic Preservation & NCMEC",
-          "footerMeta": "Tier 7 • 18 U.S.C. § 2258a / Ncmec",
+          "footerMeta": "Tier 7 • 18 U.S.C. § 2258a / NCMEC",
           "desc": "Mandatory federal lockdown under 18 U.S.C. § 2258A (REPORT Act, Pub. L. 118-59). Immediately seals commingled forensic evidence inside an AES-256-GCM 1-year preservation capsule on Keepers Core for NCMEC CyberTipline reporting with strict zero suspect tip-off.",
           "subCards": []
         },

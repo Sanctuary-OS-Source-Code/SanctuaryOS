@@ -841,6 +841,7 @@ fn write_single_wal_handle(wal_path: &Path, paths: &[&Path]) {
     }
 }
 
+#[cfg(test)]
 pub fn reconcile_vfs_deployment(
     mods_dir: &Path,
     vault_path: &str,

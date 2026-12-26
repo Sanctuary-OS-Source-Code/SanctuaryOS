@@ -42,6 +42,8 @@ export const NEWS_CATEGORIES = [
   "Press",
   "Update",
   "Maintenance",
+  "Info",
+  "Event",
 ];
 
 export const LEGAL_CATEGORIES: string[] = [...LEGAL_DOC_CATEGORIES];

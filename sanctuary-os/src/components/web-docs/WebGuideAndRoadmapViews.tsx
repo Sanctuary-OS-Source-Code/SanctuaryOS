@@ -652,15 +652,29 @@ export function WebRoadmapView({
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredPhases = useMemo(() => {
-    return effectivePhases.filter((p: any) => {
-      if (roadmapFilter === "active" && p.status === "completed") return false;
-      if (roadmapFilter === "completed" && p.status !== "completed") return false;
-      if (!normalizedSearch) return true;
-      const hay = `${p.code} ${p.title} ${p.sub} ${p.desc} ${(p.milestones || [])
-        .map((m: any) => `${m.title} ${m.desc}`)
-        .join(" ")}`.toLowerCase();
-      return hay.includes(normalizedSearch);
-    });
+    const statusPriority = (status: string) => {
+      if (status === "active" || status === "in_progress" || status === "in_testing") return 0;
+      if (status === "planned") return 1;
+      return 2;
+    };
+    return effectivePhases
+      .filter((p: any) => {
+        if (roadmapFilter === "active" && p.status === "completed") return false;
+        if (roadmapFilter === "completed" && p.status !== "completed") return false;
+        if (!normalizedSearch) return true;
+        const hay = `${p.code} ${p.title} ${p.sub} ${p.desc} ${(p.milestones || [])
+          .map((m: any) => `${m.title} ${m.desc}`)
+          .join(" ")}`.toLowerCase();
+        return hay.includes(normalizedSearch);
+      })
+      .sort((a: any, b: any) => {
+        const pa = statusPriority(a.status);
+        const pb = statusPriority(b.status);
+        if (pa !== pb) return pa - pb;
+        // Planned phases sort ascending (Phase 15 Beta before Phase 16 GA); active & completed sort descending
+        if (pa === 1) return (a.num || 0) - (b.num || 0);
+        return (b.num || 0) - (a.num || 0);
+      });
   }, [effectivePhases, roadmapFilter, normalizedSearch]);
 
   const activePhase = useMemo(

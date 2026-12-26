@@ -224,7 +224,9 @@ export function parseSectionedIni(content: string): { data: Record<string, any>;
          continue;
       }
 
-      if (trimmed.startsWith('[') && !trimmed.includes(']')) {
+      // Only flag an unclosed [Section] header when '[' is immediately followed by a section identifier
+      // (avoid false positives on plaintext keycode/reference tables such as "[   {   219" in trainerv.ini).
+      if (/^\[[A-Za-z0-9_.\-/]/.test(trimmed) && !trimmed.includes(']')) {
          problems.push({ line: idx + 1, column: 1, message: 'Unclosed [Section] header.' });
          continue;
       }

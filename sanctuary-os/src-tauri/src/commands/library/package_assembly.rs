@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
 pub struct PackageAssemblyUnrollResult {
     pub unrolled: bool,
     pub package_name: Option<String>,

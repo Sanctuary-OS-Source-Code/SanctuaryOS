@@ -128,7 +128,7 @@ export interface DirectiveBuilderSchema {
   tabs: DirectiveBuilderTab[];
 }
 
-export const CURRENT_DIRECTIVE_SCHEMA_VERSION = 88;
+export const CURRENT_DIRECTIVE_SCHEMA_VERSION = 90;
 
 
 export const defaultT = (_key: string, fallback?: string): string => fallback || _key;

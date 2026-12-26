@@ -74,7 +74,7 @@ Security and operational governance are enforced across 6 clearance tiers, sub-s
 <!-- SANCTUARY_DIRECTIVE_BUILDER_JSON:
 {
   "slug": "master_architecture",
-  "_schemaVersion": 88,
+  "_schemaVersion": 89,
   "title": "Master Architecture & Feature Document",
   "summary": "Sanctuary OS is a cross-platform (Windows, macOS & Linux / SteamOS), local-first mod operations layer, desktop middleware, and decentralized Hub-and-Spoke ecosystem built on a strict \"no asset hosting / metadata-only / offline-first / 0% platform tax\" architecture.",
   "tabs": [

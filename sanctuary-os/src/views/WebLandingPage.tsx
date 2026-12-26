@@ -1368,7 +1368,9 @@ export default function WebLandingPage() {
     workspaces: t('landing_workspaces', 'Active Workspaces'),
     news: t('landing_news', 'Sanctuary Foundry News'),
     directives: t('landing_system_directives', 'Public Documents'),
-    download: t('landing_download_sidebar', 'Download Sanctuary OS'),
+    download: isDesktop()
+      ? t('release_notes_title', 'Release Notes')
+      : t('landing_download_sidebar', 'Download Sanctuary OS'),
     support: t('landing_nav_feedback', 'Feedback & Support'),
     partners: t('landing_partners_tab', 'Partner Spokes'),
     legal: t('landing_legal_tab', 'Legal'),
@@ -1487,7 +1489,7 @@ export default function WebLandingPage() {
       );
     }
 
-    if (activeLandingTab === 'download') {
+    if (activeLandingTab === 'download' && !isDesktop()) {
       const platforms = [
         { id: 'ALL', label: t('filter_all', 'All') },
         { id: 'windows', label: t('landing_win_exe', 'Windows (.exe)') },
@@ -1670,15 +1672,21 @@ export default function WebLandingPage() {
             isActive={activeLandingTab === 'directives'}
             onClick={() => scrollToLandingSection('directives')}
           />
-          {!isDesktop() && (
-            <DashboardStatTile
-              variant="tab"
-              icon={t('icon_system_update_alt', 'system_update_alt')}
-              label={t('landing_download_sidebar', 'Download Sanctuary OS')}
-              isActive={activeLandingTab === 'download'}
-              onClick={() => scrollToLandingSection('download')}
-            />
-          )}
+          <DashboardStatTile
+            variant="tab"
+            icon={
+              isDesktop()
+                ? t('icon_new_releases', 'new_releases')
+                : t('icon_system_update_alt', 'system_update_alt')
+            }
+            label={
+              isDesktop()
+                ? t('release_notes_title', 'Release Notes')
+                : t('landing_download_sidebar', 'Download Sanctuary OS')
+            }
+            isActive={activeLandingTab === 'download'}
+            onClick={() => scrollToLandingSection('download')}
+          />
           <DashboardStatTile
             variant="tab"
             icon={t('icon_support_agent', 'support_agent')}
@@ -1776,6 +1784,8 @@ export default function WebLandingPage() {
 
               <section id="release_notes" className="flex flex-col gap-6">
                 <ReleaseNotesShowcase
+                  compactOverview={true}
+                  onJumpAll={() => scrollToLandingSection('download')}
                   versionLabel={
                     !isDesktop() && webDevChannelEnabled
                       ? keepersConfig.dev_build_version ||
@@ -1995,20 +2005,26 @@ export default function WebLandingPage() {
           </section>
         )}
 
-        {/* TAB 5: DOWNLOAD LINKS */}
-        {!isDesktop() && activeLandingTab === 'download' && (
-          <LandingDownloadSection
-            isStandalone={isStandalone}
-            triggerInstall={triggerInstall}
-            webDevChannelEnabled={webDevChannelEnabled}
-            onToggleWebDevStream={handleToggleWebDevStream}
-            keepersConfig={keepersConfig}
-            stableVersion={stableVersion}
-            isDevUnlocked={isDevUnlocked}
-            hasUserSession={Boolean(session?.user?.id)}
-            searchQuery={searchQuery}
-            platformFilter={downloadPlatformFilter}
-          />
+        {/* TAB 5: DOWNLOAD LINKS (Web) / RELEASE NOTES (Desktop) */}
+        {activeLandingTab === 'download' && (
+          isDesktop() ? (
+            <section className="w-full flex flex-col gap-6 z-10 relative pb-12">
+              <ReleaseNotesShowcase versionLabel={stableVersion} />
+            </section>
+          ) : (
+            <LandingDownloadSection
+              isStandalone={isStandalone}
+              triggerInstall={triggerInstall}
+              webDevChannelEnabled={webDevChannelEnabled}
+              onToggleWebDevStream={handleToggleWebDevStream}
+              keepersConfig={keepersConfig}
+              stableVersion={stableVersion}
+              isDevUnlocked={isDevUnlocked}
+              hasUserSession={Boolean(session?.user?.id)}
+              searchQuery={searchQuery}
+              platformFilter={downloadPlatformFilter}
+            />
+          )
         )}
 
         {/* TAB 6: FEEDBACK & SUPPORT */}
