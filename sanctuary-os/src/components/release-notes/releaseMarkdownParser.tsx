@@ -68,7 +68,7 @@ export function computePostBuilderBodySig(cleanBody: string): number {
 export function cleanPostBodyForViewer(markdown: string): string {
   const withoutBuilder = stripPostBuilderComment(markdown || "");
   const withoutMeta = withoutBuilder.replace(
-    /<!--\s*SANCTUARY_RELEASE_META:\s*\{[\s\S]*?\}\s*-->/gi,
+    /<!--\s*(?:SANCTUARY_)?RELEASE_META:\s*\{[\s\S]*?\}\s*-->/gi,
     ""
   );
   const withoutComments = withoutMeta
