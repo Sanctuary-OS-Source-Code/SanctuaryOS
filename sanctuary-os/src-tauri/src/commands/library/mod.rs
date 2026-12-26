@@ -2,6 +2,7 @@ mod artifact_groups_and_previews;
 mod exodus_importer;
 mod fomod_installer;
 mod ingest;
+pub mod package_assembly;
 mod scanner;
 mod workbench_and_assets;
 

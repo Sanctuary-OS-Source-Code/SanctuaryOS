@@ -139,13 +139,22 @@ export function useBackupLogic(detectGameVersion: () => void) {
       fetchBackups();
     } catch (err) {
       const errText = String(err);
-      useModalStore.getState().setBackupRestoreError(errText);
-      useStore
-        .getState()
-        .pushStatus?.(
-          `${t("alert_engine_backup_failed", "Engine Core Snapshot Failed")}: ${errText}`,
-          "error"
+      if (errText.includes("BACKUP_CANCELLED")) {
+        const cancelMsg = t(
+          "status_snapshot_cancelled_clean",
+          "Snapshot cancelled — incomplete files cleaned up."
         );
+        setStatus(cancelMsg);
+        useStore.getState().pushStatus?.(cancelMsg, "info");
+      } else {
+        useModalStore.getState().setBackupRestoreError(errText);
+        useStore
+          .getState()
+          .pushStatus?.(
+            `${t("alert_engine_backup_failed", "Engine Core Snapshot Failed")}: ${errText}`,
+            "error"
+          );
+      }
     } finally {
       setIsBackingUp(false);
     }
@@ -194,13 +203,22 @@ export function useBackupLogic(detectGameVersion: () => void) {
     } catch (err) {
       console.error(err);
       const errText = String(err);
-      useModalStore.getState().setBackupRestoreError(errText);
-      useStore
-        .getState()
-        .pushStatus?.(
-          `${t("alert_backup_failed", "Save File Backup Failed:")} ${errText}`,
-          "error"
+      if (errText.includes("BACKUP_CANCELLED")) {
+        const cancelMsg = t(
+          "status_snapshot_cancelled_clean",
+          "Snapshot cancelled — incomplete files cleaned up."
         );
+        setStatus(cancelMsg);
+        useStore.getState().pushStatus?.(cancelMsg, "info");
+      } else {
+        useModalStore.getState().setBackupRestoreError(errText);
+        useStore
+          .getState()
+          .pushStatus?.(
+            `${t("alert_backup_failed", "Save File Backup Failed:")} ${errText}`,
+            "error"
+          );
+      }
     } finally {
       setIsBackingUp(false);
     }

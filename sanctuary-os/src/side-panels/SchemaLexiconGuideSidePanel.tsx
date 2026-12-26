@@ -324,6 +324,24 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
       example: '"role": "script_extender", "executable": "extender_loader.exe"',
     },
     {
+      label: t("schema_studio_sec_required_frameworks", "Required Engine Frameworks & Hook Loaders"),
+      jsonKey: "required_frameworks[]",
+      desc: t(
+        "schema_doc_req_frameworks_desc",
+        "Declarative preflight checks verifying required hook loaders or loose-VFS frameworks (detect_any_paths) whenever matching {Mod} extensions (required_when_extensions) are present."
+      ),
+      example: '"required_when_extensions": [".asi"], "detect_any_paths": ["loader.dll"]',
+    },
+    {
+      label: t("schema_studio_sec_anticheat_guard", "Anti-Cheat Dirty-Root Interlock"),
+      jsonKey: "anticheat_guard",
+      desc: t(
+        "schema_doc_anticheat_guard_desc",
+        "Detects anti-cheat directories/binaries and blocks online launches while native root hooks are active—or auto-injects offline launch flags / offers 1-click Pure Vanilla Disarm."
+      ),
+      example: '"provider": "BattlEye", "offline_launch_args": ["-nobattleye"]',
+    },
+    {
       label: t("schema_studio_dlc_subdirs", "DLC Subdirectories, Prefixes & Launch Mask"),
       jsonKey: "dlc_subdirs / dlc_folder_prefixes / launch_args_dlc_mask_template",
       desc: t(
@@ -511,6 +529,15 @@ export const SchemaLexiconGuideSidePanel: React.FC<SchemaLexiconGuideSidePanelPr
         "Defines the load order tiers available to {Citizens}. Higher Priority Weight tiers win resource conflicts over lower tiers."
       ),
       example: 'tier_1 ("Sanctuary", Priority 1000)',
+    },
+    {
+      label: t("schema_studio_structured_merges", "Declarative Deploy-Time Structured Merges"),
+      jsonKey: "deployment.structured_merges[]",
+      desc: t(
+        "schema_doc_structured_merges_desc",
+        "Compiles multi-{Mod} XML collections, keyed XML tables (item_key_tag), JSON deep-merges, INI sections, and `.sanctuary.merge.json` sidecars non-destructively into {Vault}/.sanctuary_merged/<profile>/."
+      ),
+      example: '"format": "xml_append_unique", "collection_tag": "Paths"',
     },
     {
       label: t("schema_studio_sec_conflict_analyzers", "Deterministic Conflict Radar & Archive Codecs"),

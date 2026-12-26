@@ -1517,61 +1517,98 @@ export default function Blueprints({
             className="!mb-0"
           />
           <div className="sa-card-grid pb-12">
-            {!vaultSearchQuery.trim() && !isDraftingSet && (
+            {(!vaultSearchQuery.trim() || isDraftingSet) && (
               <LiquidGlassAlertCard
                 isAlertCard={true}
                 tintedBorder={true}
-                icon={t("icon_add_circle", "add_circle")}
-                accentVar="var(--warning)"
-                iconColorClass="text-[var(--warning)]"
+                icon={isDraftingSet ? t("icon_edit_note", "edit_note") : t("icon_add_circle", "add_circle")}
+                accentVar={isDraftingSet ? "var(--success)" : "var(--warning)"}
+                iconColorClass={isDraftingSet ? "text-[var(--success)]" : "text-[var(--warning)]"}
                 badgeIcon={t("icon_map", "map")}
-                badgeLabel={t("playsets_title", "{Blueprints}")}
+                badgeLabel={
+                  isDraftingSet
+                    ? t("new", "New")
+                    : t("playsets_title", "{Blueprints}")
+                }
                 overline={t("playsets_title", "{Blueprints}")}
                 title={t("draft_new", "Draft New {Blueprint}")}
-                description={t(
-                  "blueprint_lead_card_desc",
-                  "Create a new {blueprint} or import an exported JSON file."
+                description={
+                  isDraftingSet
+                    ? t(
+                        "draft_new_desc",
+                        "Create a new {blueprint}"
+                      )
+                    : t(
+                        "blueprint_lead_card_desc",
+                        "Create a new {blueprint} or import an exported JSON file."
+                      )
+                }
+                actionLabel={!isDraftingSet ? t("new", "New") : undefined}
+                actionIcon={!isDraftingSet ? t("icon_add", "add") : undefined}
+                actionVariant={isDraftingSet ? "success" : "warning"}
+                onAction={!isDraftingSet ? () => setIsDraftingSet && setIsDraftingSet(true) : undefined}
+                secondaryActionLabel={!isDraftingSet ? t("btn_import", "Import") : undefined}
+                secondaryActionIcon={!isDraftingSet ? t("icon_upload", "upload") : undefined}
+                onSecondaryAction={!isDraftingSet ? handleImport : undefined}
+                onClick={!isDraftingSet ? () => setIsDraftingSet && setIsDraftingSet(true) : undefined}
+                footer={
+                  isDraftingSet ? (
+                    <div
+                      className="grid grid-cols-2 gap-2 w-full"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={finalizeDraftSet}
+                        disabled={!draftSetName?.trim()}
+                        className="w-full h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] disabled:opacity-45 disabled:pointer-events-none text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+                      >
+                        <span className="material-symbols-outlined !text-[14px] shrink-0 text-[var(--success)]">
+                          {t("icon_check", "check")}
+                        </span>
+                        <span className="truncate">{t("create", "Create")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (setDraftSetName) setDraftSetName("");
+                          if (setIsDraftingSet) setIsDraftingSet(false);
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_28%,transparent)] text-[10px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center justify-center gap-1.5 min-w-0 cursor-pointer transition-all"
+                      >
+                        <span className="material-symbols-outlined !text-[14px] shrink-0 opacity-85">
+                          {t("icon_close", "close")}
+                        </span>
+                        <span className="truncate">{t("close", "Close")}</span>
+                      </button>
+                    </div>
+                  ) : undefined
+                }
+              >
+                {isDraftingSet && (
+                  <div
+                    className="w-full pt-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      autoFocus
+                      type="text"
+                      value={draftSetName}
+                      onChange={(e) => setDraftSetName && setDraftSetName(e.target.value)}
+                      className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text)] font-bold outline-none focus:border-[var(--success)] transition-all placeholder:text-[var(--subtext)] placeholder:opacity-60"
+                      placeholder={t("draft_placeholder", "{Blueprint} Name...")}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && draftSetName?.trim()) {
+                          finalizeDraftSet();
+                        } else if (e.key === "Escape") {
+                          if (setDraftSetName) setDraftSetName("");
+                          if (setIsDraftingSet) setIsDraftingSet(false);
+                        }
+                      }}
+                    />
+                  </div>
                 )}
-                actionLabel={t("new", "New")}
-                actionIcon={t("icon_add", "add")}
-                actionVariant="glass"
-                onAction={() => setIsDraftingSet && setIsDraftingSet(true)}
-                secondaryActionLabel={t("btn_import", "Import")}
-                secondaryActionIcon={t("icon_upload", "upload")}
-                onSecondaryAction={handleImport}
-                onClick={() => setIsDraftingSet && setIsDraftingSet(true)}
-              />
-            )}
-            {isDraftingSet && (
-              <div className="glass-panel border border-[color-mix(in_srgb,var(--text)_16%,transparent)] p-6 rounded-2xl flex flex-col gap-4 animate-in zoom-in-95 relative min-h-[14rem] justify-center">
-                <input
-                  autoFocus
-                  type="text"
-                  value={draftSetName}
-                  onChange={(e) => setDraftSetName && setDraftSetName(e.target.value)}
-                  className="w-full glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] rounded-xl p-4 text-xl text-[var(--text)] font-black outline-none focus:border-[var(--accent)] transition-all z-10 text-center"
-                  placeholder={t("draft_placeholder", "{Blueprint} Name...")}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") finalizeDraftSet();
-                  }}
-                />
-                <div className="flex gap-3 mt-2 z-10">
-                  <button
-                    onClick={finalizeDraftSet}
-                    className="flex-1 py-3 glass-surface border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] text-[var(--success)] font-black capitalize tracking-widest text-[10px] rounded-xl transition-all"
-                  >
-                    {t("hub_save", "Save")}
-                  </button>
-                  <button
-                    onClick={() => setIsDraftingSet && setIsDraftingSet(false)}
-                    className="w-16 py-3 flex items-center justify-center glass-surface text-[var(--text)] font-black rounded-xl border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_24%,transparent)] hover:text-[var(--danger)] transition-all"
-                  >
-                    <span className="material-symbols-outlined !text-[18px]">
-                      {t("icon_close", "close")}
-                    </span>
-                  </button>
-                </div>
-              </div>
+              </LiquidGlassAlertCard>
             )}
 
             {(playSets || [])

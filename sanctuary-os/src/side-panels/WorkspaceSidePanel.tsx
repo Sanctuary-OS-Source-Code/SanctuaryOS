@@ -6,16 +6,22 @@ import { supabaseAuth } from "../supabase";
 import { isGameVisibleToClient, resolveEffectiveLaunchStage } from "../utils/roleScopes";
 import {
   getExternalHostname,
+  isLocalSandboxWorkspace,
   listExternalWorkspaces,
+  listLocalSandboxWorkspaces,
   parseExternalUplinkBundle,
   removeExternalWorkspace,
+  removeLocalSandboxWorkspace,
   upsertExternalWorkspaceFromBundle,
+  upsertLocalSandboxWorkspace,
 } from "../utils/externalWorkspaces";
+import { GAME_ARCHITECTURE_PRESETS } from "../utils/gameArchitecturePresets";
 import { authenticateWithExternalSpoke } from "../utils/passkey/externalSovereignAuth";
 import { buildSpokeRelinkToken } from "../utils/stagingCrypto";
 import {
   SidePanel,
   ActionButton,
+  CustomDropdown,
   EmptyState,
   ActionPill,
   DashboardStatTile,
@@ -46,8 +52,8 @@ import {
   isWorkspaceRecordConfigured,
 } from "../utils/workspaceConfigMatch";
 
-export type WorkspaceFilterMode = "all" | "active" | "inactive" | "pinned" | "external";
-export type WorkspaceDirectoryTab = "partner" | "external";
+export type WorkspaceFilterMode = "all" | "active" | "inactive" | "pinned" | "external" | "sandbox";
+export type WorkspaceDirectoryTab = "partner" | "external" | "sandbox";
 
 function useWorkspaceDirectoryData(isOpen: boolean) {
   const { t } = useLexicon();
@@ -119,12 +125,14 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
     const isExtWs =
       workspace?.is_external_spoke === true ||
       String(workspace?.id || "").trim().toLowerCase().startsWith("ext_");
+    const isSandboxWs = isLocalSandboxWorkspace(workspace);
+    const isStandaloneWs = isExtWs || isSandboxWs;
     const targetSchemaId =
       (!isPlaceholderWorkspaceKey(workspace.schema_id) ? workspace.schema_id : "") ||
       (!isPlaceholderWorkspaceKey(workspace.id) ? workspace.id : "") ||
       workspace.schema_id ||
       workspace.id;
-    const requestedWorkspaceId = isExtWs ? String(workspace.id) : targetSchemaId;
+    const requestedWorkspaceId = isStandaloneWs ? String(workspace.id) : targetSchemaId;
     const isSameWorkspace =
       String(requestedWorkspaceId || "").toLowerCase() ===
       String(activeWorkspaceId || "").toLowerCase();
@@ -144,7 +152,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
         );
         globalConfig.workspaces = healedWorkspaces;
 
-        existingTarget = isExtWs
+        existingTarget = isStandaloneWs
           ? globalConfig.workspaces.find(
               (w: any) =>
                 String(w?.id || "").trim().toLowerCase() ===
@@ -154,7 +162,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
               { id: targetSchemaId, schema_id: targetSchemaId },
               globalConfig.workspaces
             );
-        const effectiveWorkspaceId = isExtWs
+        const effectiveWorkspaceId = isStandaloneWs
           ? String(workspace.id)
           : existingTarget?.id && !isPlaceholderWorkspaceKey(existingTarget.id)
             ? existingTarget.id
@@ -175,9 +183,10 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
                 ? `${masterVault}${sep}${effectiveWorkspaceId}`
                 : "",
             master_vault_path: masterVault || "",
-            supabase_url: workspace.supabase_url || null,
-            supabase_anon_key: workspace.supabase_anon_key || null,
+            supabase_url: isSandboxWs ? null : workspace.supabase_url || null,
+            supabase_anon_key: isSandboxWs ? null : workspace.supabase_anon_key || null,
             ...(isExtWs ? { is_external_spoke: true } : {}),
+            ...(isSandboxWs ? { is_local_sandbox: true } : {}),
           };
           globalConfig.workspaces.push(existingTarget);
         }
@@ -187,7 +196,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
       console.error("Desktop config save failed:", err);
     }
 
-    const safeActiveId = isExtWs
+    const safeActiveId = isStandaloneWs
       ? String(workspace.id)
       : (globalConfig?.active_workspace_id &&
         !isPlaceholderWorkspaceKey(globalConfig.active_workspace_id)
@@ -199,7 +208,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
     const targetIsConfigured = isDesktop()
       ? isWorkspaceRecordConfigured(
           existingTarget ||
-            (isExtWs
+            (isStandaloneWs
               ? (workspaces || []).find(
                   (w: any) =>
                     String(w?.id || "").toLowerCase() === String(workspace.id || "").toLowerCase()
@@ -269,6 +278,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
       const gameWorkspaces = workspaces.filter(
         (ws: any) =>
           ws?.is_external_spoke !== true &&
+          !isLocalSandboxWorkspace(ws) &&
           !String(ws?.id || "").trim().toLowerCase().startsWith("ext_") &&
           (String(ws.schema_id || "").toLowerCase() === gameKey ||
             String(ws.id || "").toLowerCase() === gameKey)
@@ -297,6 +307,7 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
     workspaces.forEach((ws: any) => {
       if (
         ws?.is_external_spoke === true ||
+        isLocalSandboxWorkspace(ws) ||
         String(ws?.id || "").trim().toLowerCase().startsWith("ext_")
       ) {
         return;
@@ -336,6 +347,36 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
     });
   }, [workspaces, isOpen]);
 
+  const sandboxCards = useMemo(() => {
+    return listLocalSandboxWorkspaces().map((sb) => {
+      const localSb = workspaces.find(
+        (w: any) => String(w?.id || "").toLowerCase() === sb.id.toLowerCase()
+      );
+      return {
+        type: "sandbox_workspace",
+        workspace: localSb ? { ...sb, ...localSb, is_local_sandbox: true } : sb,
+        game: { name: sb.name, schema_id: sb.schema_id },
+      };
+    });
+  }, [workspaces, isOpen]);
+
+  const handleRemoveSandbox = async (ws: any, e: React.MouseEvent) => {
+    e.stopPropagation();
+    removeLocalSandboxWorkspace(ws.id);
+    await syncGameDatabases();
+    window.dispatchEvent(new CustomEvent("sanctuary-games-updated"));
+    pushStatus(
+      t("sandbox_ws_removed_toast", "Removed offline sandbox workspace."),
+      "info"
+    );
+    if (String(activeWorkspaceId || "").toLowerCase() === String(ws.id || "").toLowerCase()) {
+      setActiveWorkspaceId("default_workspace");
+      if (isDesktop()) {
+        setTimeout(() => window.location.reload(), 40);
+      }
+    }
+  };
+
   const setupCards = useMemo(
     () =>
       partnerCards.filter((c) =>
@@ -364,10 +405,12 @@ function useWorkspaceDirectoryData(isOpen: boolean) {
     togglePin,
     selectWorkspace,
     handleDisconnectExternal,
+    handleRemoveSandbox,
     partnerCards,
     setupCards,
     unconfiguredCards,
     externalCards,
+    sandboxCards,
   };
 }
 
@@ -400,9 +443,11 @@ function WorkspaceCardItem({
   const isExtWs =
     ws?.is_external_spoke === true ||
     String(ws?.id || "").trim().toLowerCase().startsWith("ext_");
+  const isSandboxWs = isLocalSandboxWorkspace(ws);
+  const isStandaloneWs = isExtWs || isSandboxWs;
   const isActive =
     String(ws.id || "").toLowerCase() === String(activeWorkspaceId || "").toLowerCase() ||
-    (!isExtWs &&
+    (!isStandaloneWs &&
       isDesktop() &&
       String(ws.schema_id || "").toLowerCase() ===
         String(activeWorkspaceId || "").toLowerCase());
@@ -413,7 +458,7 @@ function WorkspaceCardItem({
   const showKeepersChip = isKeeper && Boolean(game?.is_keepers_only || ws?.is_keepers_only);
   const showStaffTestingChip =
     resolveEffectiveLaunchStage(game ?? ws) === "staff_testing";
-  const hasSecondaryTags = isExtWs || showKeepersChip || showStaffTestingChip;
+  const hasSecondaryTags = isExtWs || isSandboxWs || showKeepersChip || showStaffTestingChip;
   const extHostname = isExtWs ? getExternalHostname(ws.supabase_url) : "";
 
   return (
@@ -442,11 +487,16 @@ function WorkspaceCardItem({
               : "text-[var(--subtext)] group-hover:text-[var(--accent)]"
           }`}
         >
-          {game?.icon ? (
+          {typeof game?.icon === "string" &&
+          /^(https?:\/\/|\/|data:|blob:)/i.test(game.icon.trim()) ? (
             <img src={game.icon} alt="" className="w-6 h-6 object-contain drop-shadow-sm" />
           ) : (
             <span className="material-symbols-outlined !text-[22px]">
-              {isExtWs ? t("icon_hub", "hub") : t("icon_sports_esports", "sports_esports")}
+              {isSandboxWs
+                ? t("icon_science", "science")
+                : isExtWs
+                  ? t("icon_hub", "hub")
+                  : t("icon_sports_esports", "sports_esports")}
             </span>
           )}
         </div>
@@ -513,24 +563,33 @@ function WorkspaceCardItem({
           className={`text-[10px] font-black uppercase tracking-[0.2em] transition-colors ${
             isActive
               ? "text-[var(--accent)]"
-              : isExtWs
-                ? "text-[var(--warning)] opacity-90"
-                : "text-[var(--subtext)] opacity-75 group-hover:text-[var(--accent)] group-hover:opacity-100"
+              : isSandboxWs
+                ? "text-[var(--success)] opacity-90"
+                : isExtWs
+                  ? "text-[var(--warning)] opacity-90"
+                  : "text-[var(--subtext)] opacity-75 group-hover:text-[var(--accent)] group-hover:opacity-100"
           }`}
         >
-          {isExtWs
-            ? t("ext_badge_external", "External Spoke")
-            : t("workspace_card_overline", "Game Workspace")}
+          {isSandboxWs
+            ? t("sandbox_ws_overline", "Offline Sandbox")
+            : isExtWs
+              ? t("ext_badge_external", "External Spoke")
+              : t("workspace_card_overline", "Game Workspace")}
         </span>
         <h3 className="text-lg font-black text-[var(--text)] tracking-tight leading-snug group-hover:text-[var(--accent)] transition-colors truncate m-0">
           {game?.name || ws.name || ws.id}
         </h3>
         <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-relaxed m-0">
-          {isExtWs
+          {isSandboxWs
             ? t(
-                "ext_workspace_card_desc",
-                "Standalone airgapped community server outside Keepers Core hub moderation."
+                "sandbox_workspace_card_desc",
+                "Isolated local game workspace driven by an offline Master Schema preset or custom JSON."
               )
+            : isExtWs
+              ? t(
+                  "ext_workspace_card_desc",
+                  "Standalone airgapped community server outside Keepers Core hub moderation."
+                )
             : isActive
               ? t(
                   "workspace_card_desc_active",
@@ -553,6 +612,16 @@ function WorkspaceCardItem({
               </span>
               <span className="truncate text-[var(--warning)]">
                 {t("ext_badge_external", "EXTERNAL")}
+              </span>
+            </span>
+          )}
+          {isSandboxWs && (
+            <span className={`${VAULT_CHIP_CLASS} max-w-full`}>
+              <span className="material-symbols-rounded !text-[12px] shrink-0 text-[var(--success)]">
+                {t("icon_science", "science")}
+              </span>
+              <span className="truncate text-[var(--success)]">
+                {t("sandbox_badge_local", "LOCAL OFFLINE")}
               </span>
             </span>
           )}
@@ -587,13 +656,25 @@ function WorkspaceCardItem({
             : ws.schema_id || game?.schema_id || ws.id}
         </span>
         <div className="flex items-center gap-2.5 shrink-0">
-          {isExtWs && onDisconnectExternal && (
+          {isSandboxWs && ws?.sample_files_dir && isDesktop() && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                invoke("open_folder", { path: ws.sample_files_dir }).catch(() => {});
+              }}
+              className="text-[10px] font-bold uppercase tracking-wider text-[var(--success)] hover:underline cursor-pointer shrink-0"
+            >
+              {t("sandbox_open_sample_files_short", "Test Files")}
+            </button>
+          )}
+          {(isExtWs || isSandboxWs) && onDisconnectExternal && (
             <button
               type="button"
               onClick={(e) => onDisconnectExternal(ws, e)}
               className="text-[10px] font-bold uppercase tracking-wider text-[var(--danger)] hover:underline cursor-pointer shrink-0"
             >
-              {t("ext_disconnect_btn", "Disconnect")}
+              {isSandboxWs ? t("remove", "Remove") : t("ext_disconnect_btn", "Disconnect")}
             </button>
           )}
           <span
@@ -617,6 +698,86 @@ function WorkspaceCardItem({
             </span>
           </span>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceLeadAnchorCard({
+  icon,
+  iconColorClass,
+  chipIcon,
+  chipLabel,
+  overline,
+  title,
+  description,
+  actionLabel,
+  onClick,
+}: {
+  icon: string;
+  iconColorClass: string;
+  chipIcon: string;
+  chipLabel: string;
+  overline: string;
+  title: string;
+  description: string;
+  actionLabel: string;
+  onClick: () => void;
+}) {
+  const { t } = useLexicon();
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      className="relative overflow-hidden min-w-0 glass-panel p-5 rounded-2xl flex flex-col gap-3 border border-[color-mix(in_srgb,var(--text)_14%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-left group cursor-pointer transition-all duration-300"
+    >
+      {/* Top Row: Icon Box on Left + Category Chip on Right */}
+      <div className="flex justify-between items-start gap-2.5 min-w-0 relative z-10">
+        <div
+          className={`w-10 h-10 rounded-xl glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 transition-colors duration-300 ${iconColorClass}`}
+        >
+          <span className="material-symbols-outlined !text-[22px]">{icon}</span>
+        </div>
+
+        <span className={`${VAULT_CHIP_CLASS} min-w-0 max-w-[calc(100%-3.25rem)] ml-auto`}>
+          <span className={`material-symbols-rounded !text-[12px] shrink-0 ${iconColorClass}`}>
+            {chipIcon}
+          </span>
+          <span className="truncate">{chipLabel}</span>
+        </span>
+      </div>
+
+      {/* Middle Block: Overline + Title + Description */}
+      <div className="flex flex-col gap-1 min-w-0 relative z-10 mt-0.5">
+        <span className={`text-[10px] font-black uppercase tracking-[0.2em] opacity-90 ${iconColorClass}`}>
+          {overline}
+        </span>
+        <h3 className="text-lg font-black text-[var(--text)] tracking-tight leading-snug group-hover:text-[var(--accent)] transition-colors truncate m-0">
+          {title}
+        </h3>
+        <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-relaxed m-0">
+          {description}
+        </p>
+      </div>
+
+      {/* Bottom Footer Row: Action Cue */}
+      <div className="pt-3 mt-auto border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)] flex items-center justify-end gap-2 min-w-0 relative z-10">
+        <span
+          className={`text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 shrink-0 transition-colors ${iconColorClass} opacity-90 group-hover:opacity-100`}
+        >
+          <span>{actionLabel}</span>
+          <span className="material-symbols-outlined !text-[14px]">
+            {t("icon_arrow_forward", "arrow_forward")}
+          </span>
+        </span>
       </div>
     </div>
   );
@@ -646,12 +807,19 @@ export function WorkspaceSidePanel({
     togglePin,
     selectWorkspace,
     handleDisconnectExternal,
+    handleRemoveSandbox,
     setupCards,
     externalCards,
+    sandboxCards,
   } = useWorkspaceDirectoryData(isOpen);
 
   const [activeTab, setActiveTab] = useState<WorkspaceDirectoryTab>(
-    initialTab || (initialFilter === "external" ? "external" : "partner")
+    initialTab ||
+      (initialFilter === "external"
+        ? "external"
+        : initialFilter === "sandbox"
+          ? "sandbox"
+          : "partner")
   );
   const [pinnedOnly, setPinnedOnly] = useState(initialFilter === "pinned");
   const [searchQuery, setSearchQuery] = useState("");
@@ -659,7 +827,9 @@ export function WorkspaceSidePanel({
 
   useEffect(() => {
     if (!isOpen) return;
-    if (initialTab === "external" || initialFilter === "external") {
+    if (initialTab === "sandbox" || initialFilter === "sandbox") {
+      setActiveTab("sandbox");
+    } else if (initialTab === "external" || initialFilter === "external") {
       setActiveTab("external");
     } else if (initialTab === "partner" || initialFilter) {
       setActiveTab("partner");
@@ -713,7 +883,34 @@ export function WorkspaceSidePanel({
     );
   }, [externalCards, pinnedOnly, searchQuery, sortMode, pinnedIds, recentTimestamps, workspaces, activeWorkspaceId]);
 
-  const activeList = activeTab === "partner" ? filteredPartnerCards : filteredExternalCards;
+  const filteredSandboxCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sortWorkspacesList(
+      sandboxCards.filter((c) => {
+        if (pinnedOnly && !isWorkspacePinned(c, pinnedIds)) return false;
+        if (!q) return true;
+        return (
+          (c.workspace.name || c.workspace.id).toLowerCase().includes(q) ||
+          (c.workspace.schema_id || "").toLowerCase().includes(q)
+        );
+      }),
+      {
+        pinnedIds,
+        recentTimestamps,
+        workspaces,
+        activeWorkspaceId,
+        sortBy: sortMode,
+        prioritizePinned: true,
+      }
+    );
+  }, [sandboxCards, pinnedOnly, searchQuery, sortMode, pinnedIds, recentTimestamps, workspaces, activeWorkspaceId]);
+
+  const activeList =
+    activeTab === "partner"
+      ? filteredPartnerCards
+      : activeTab === "external"
+        ? filteredExternalCards
+        : filteredSandboxCards;
 
   return (
     <SidePanel
@@ -728,22 +925,6 @@ export function WorkspaceSidePanel({
       panelZ="z-[100001]"
       headerActions={
         <PanelHeaderGroup>
-          <PanelHeaderButton
-            icon={t("icon_add_circle", "add_circle")}
-            tooltip={t("ws_card_add_partner_title", "Add Partner Spoke")}
-            onClick={() => {
-              onClose();
-              window.dispatchEvent(new CustomEvent("sanctuary-open-add-partner-panel"));
-            }}
-          />
-          <PanelHeaderButton
-            icon={t("icon_add_link", "add_link")}
-            tooltip={t("ext_setup_panel_title", "Connect External Spoke")}
-            onClick={() => {
-              onClose();
-              window.dispatchEvent(new CustomEvent("sanctuary-open-external-spoke-setup"));
-            }}
-          />
           <PanelHeaderButton
             icon={t("icon_public", "public")}
             tooltip={t("workspace_all", "Return to Hub")}
@@ -768,12 +949,12 @@ export function WorkspaceSidePanel({
             "workspace_info_desc",
             "Switch between active game environments, manage pinned workspaces, or return to the central Sanctuary hub."
           )}
-          badge={`${setupCards.length + externalCards.length}`}
+          badge={`${setupCards.length + externalCards.length + sandboxCards.length}`}
           variant="accent"
         />
 
-        {/* Roomy 2-Column Filter Tiles (Zero Label Truncation) */}
-        <SidePanelFilterBar className="grid-cols-2 gap-3">
+        {/* Roomy 3-Column Filter Tiles (Partner Spokes | External | Offline Sandbox) */}
+        <SidePanelFilterBar className="grid-cols-3 gap-2.5">
           <DashboardStatTile
             variant="filter"
             className="!w-full"
@@ -793,6 +974,16 @@ export function WorkspaceSidePanel({
             colorClass="text-[var(--warning)]"
             active={activeTab === "external"}
             onClick={() => setActiveTab("external")}
+          />
+          <DashboardStatTile
+            variant="filter"
+            className="!w-full"
+            icon={t("icon_science", "science")}
+            label={t("sandbox_tab_short", "Offline Sandbox")}
+            value={sandboxCards.length}
+            colorClass="text-[var(--success)]"
+            active={activeTab === "sandbox"}
+            onClick={() => setActiveTab("sandbox")}
           />
         </SidePanelFilterBar>
 
@@ -890,71 +1081,93 @@ export function WorkspaceSidePanel({
             title={t("workspace_loading", "Loading Workspaces...")}
             className="py-12 animate-pulse"
           />
-        ) : activeList.length === 0 ? (
-          <div className="flex flex-col items-center gap-4 py-8">
-            <EmptyState
-              icon={
-                activeTab === "external"
-                  ? t("icon_hub", "hub")
-                  : t("icon_sports_esports", "sports_esports")
-              }
-              title={
-                activeTab === "external"
-                  ? t("ext_none_connected", "No external standalone communities connected.")
-                  : pinnedOnly || searchQuery.trim()
-                    ? t("no_matches", "No Matches Found")
-                    : t("ws_no_active_setup_title", "No Active Partner Spokes")
-              }
-              subtitle={
-                activeTab === "partner" && !pinnedOnly && !searchQuery.trim()
-                  ? t(
-                      "ws_no_active_setup_desc",
-                      "Mount an inactive partner game workspace to configure its {vault} and {blueprints}."
-                    )
-                  : undefined
-              }
-              className="py-4"
-            />
-            {activeTab === "partner" ? (
-              <ActionButton
-                variant="glass"
-                icon={t("icon_add_circle", "add_circle")}
-                label={t("ws_card_add_partner_title", "Add Partner Spoke")}
-                onClick={() => {
-                  onClose();
-                  window.dispatchEvent(new CustomEvent("sanctuary-open-add-partner-panel"));
-                }}
-              />
-            ) : (
-              <ActionButton
-                variant="glass"
-                icon={t("icon_add_link", "add_link")}
-                label={t("ext_setup_panel_title", "Connect External Spoke")}
-                onClick={() => {
-                  onClose();
-                  window.dispatchEvent(new CustomEvent("sanctuary-open-external-spoke-setup"));
-                }}
+        ) : (
+          <div className="flex flex-col gap-4 w-full">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+              {activeTab === "partner" ? (
+                <WorkspaceLeadAnchorCard
+                  icon={t("icon_add_circle", "add_circle")}
+                  iconColorClass="text-[var(--accent)]"
+                  chipIcon={t("icon_public", "public")}
+                  chipLabel={t("landing_partners_tab", "Partner Spokes")}
+                  overline={t("landing_partners_tab", "Partner Spokes")}
+                  title={t("ws_card_add_partner_title", "Add Partner Spoke")}
+                  description={t(
+                    "ws_card_add_partner_desc",
+                    "Browse inactive partner game workspaces and mount a new instance to configure its {vault}."
+                  )}
+                  actionLabel={t("ws_card_add_partner_title", "Add Partner Spoke")}
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent("sanctuary-open-add-partner-panel"));
+                  }}
+                />
+              ) : activeTab === "external" ? (
+                <WorkspaceLeadAnchorCard
+                  icon={t("icon_add_link", "add_link")}
+                  iconColorClass="text-[var(--warning)]"
+                  chipIcon={t("icon_public_off", "public_off")}
+                  chipLabel={t("ext_badge_external", "External")}
+                  overline={t("ext_standalone_label", "Standalone • Airgapped")}
+                  title={t("ext_setup_panel_title", "Connect External Spoke")}
+                  description={t(
+                    "ext_card_setup_desc",
+                    "Link an independent or severed SANCTUARY-UPLINK:// community outside Keepers Core."
+                  )}
+                  actionLabel={t("ext_connect_btn", "Connect External")}
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent("sanctuary-open-external-spoke-setup"));
+                  }}
+                />
+              ) : (
+                <WorkspaceLeadAnchorCard
+                  icon={t("icon_science", "science")}
+                  iconColorClass="text-[var(--success)]"
+                  chipIcon={t("icon_folder_special", "folder_special")}
+                  chipLabel={t("sandbox_badge_local", "LOCAL OFFLINE")}
+                  overline={t("sandbox_lead_overline", "100% Local • Zero Cloud Spoke")}
+                  title={t("sandbox_setup_panel_title", "Create Offline Sandbox Workspace")}
+                  description={t(
+                    "sandbox_lead_desc",
+                    "Mount any of the 27 Master Schema engine presets or load a custom JSON schema locally—no Spoke server needed."
+                  )}
+                  actionLabel={t("sandbox_btn_create_short", "Create Sandbox")}
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent("sanctuary-open-sandbox-workspace-setup")
+                    );
+                  }}
+                />
+              )}
+
+              {activeList.map((card, idx) => (
+                <WorkspaceCardItem
+                  key={`ws-active-${card.workspace.id || card.workspace.schema_id}-${idx}`}
+                  card={card}
+                  activeWorkspaceId={activeWorkspaceId}
+                  workspaces={workspaces}
+                  view={view}
+                  isKeeper={isKeeper}
+                  pinnedIds={pinnedIds}
+                  onSelect={(ws) => selectWorkspace(ws, onClose)}
+                  onTogglePin={togglePin}
+                  onDisconnectExternal={
+                    activeTab === "external"
+                      ? handleDisconnectExternal
+                      : activeTab === "sandbox"
+                        ? handleRemoveSandbox
+                        : undefined
+                  }
+                />
+              ))}
+            </div>
+
+            {activeList.length === 0 && (pinnedOnly || searchQuery.trim()) && (
+              <EmptyState
+                icon={t("icon_search", "search")}
+                title={t("no_matches", "No Matches Found")}
+                className="py-4"
               />
             )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-            {activeList.map((card, idx) => (
-              <WorkspaceCardItem
-                key={`ws-active-${card.workspace.id || card.workspace.schema_id}-${idx}`}
-                card={card}
-                activeWorkspaceId={activeWorkspaceId}
-                workspaces={workspaces}
-                view={view}
-                isKeeper={isKeeper}
-                pinnedIds={pinnedIds}
-                onSelect={(ws) => selectWorkspace(ws, onClose)}
-                onTogglePin={togglePin}
-                onDisconnectExternal={
-                  activeTab === "external" ? handleDisconnectExternal : undefined
-                }
-              />
-            ))}
           </div>
         )}
       </div>
@@ -1017,8 +1230,8 @@ export function AddPartnerSpokeSidePanel({
       icon={t("icon_add_circle", "add_circle")}
       iconColorClass="text-[var(--warning)]"
       widthClass="w-[90vw] md:w-[680px]"
-      backdropZ="z-[100000]"
-      panelZ="z-[100001]"
+      backdropZ="z-[100010]"
+      panelZ="z-[100011]"
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
@@ -1296,8 +1509,8 @@ export function ExternalSpokeSetupSidePanel({
       icon={t("icon_add_link", "add_link")}
       iconColorClass="text-[var(--warning)]"
       widthClass="w-[90vw] md:w-[620px]"
-      backdropZ="z-[100000]"
-      panelZ="z-[100001]"
+      backdropZ="z-[100010]"
+      panelZ="z-[100011]"
       headerActions={
         <PanelHeaderGroup>
           <PanelHeaderButton
@@ -1389,15 +1602,21 @@ export function ExternalSpokeSetupSidePanel({
           title={t("ext_sovereign_auth_optional", "Zero-PII Sovereign Login (Optional)")}
           icon={t("icon_passkey", "passkey")}
           headerAction={
-            <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-[var(--subtext)]">
-              <GlassCheckbox
-                checked={enableSovereignLogin}
-                onChange={setEnableSovereignLogin}
-                variant="accent"
-                size="sm"
-              />
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enableSovereignLogin}
+              onClick={() => setEnableSovereignLogin((prev) => !prev)}
+              className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-[var(--subtext)] hover:text-[var(--text)] transition-colors"
+            >
               <span>{t("enabled", "Enabled")}</span>
-            </label>
+              <div
+                className={`sa-glass-toggle shrink-0 ${enableSovereignLogin ? "is-on" : ""}`}
+                style={{ "--toggle-accent": "var(--accent)" } as React.CSSProperties}
+              >
+                <div className="sa-glass-toggle-thumb" />
+              </div>
+            </button>
           }
         >
           <div className="flex flex-col gap-3 w-full">
@@ -1448,17 +1667,531 @@ export function ExternalSpokeSetupSidePanel({
           </div>
         )}
 
-        <ActionButton
-          variant="accent"
-          icon={t("icon_link", "link")}
-          onClick={handleMountAndEnterExternal}
-          disabled={isConnecting || !parsedPreview || !provenanceConfirmed}
-          className="w-full justify-center !py-3"
+        <div className="flex justify-end pt-1">
+          <ActionButton
+            variant="accent"
+            icon={t("icon_link", "link")}
+            onClick={handleMountAndEnterExternal}
+            disabled={isConnecting || !parsedPreview || !provenanceConfirmed}
+          >
+            {isConnecting
+              ? t("loading", "Loading...")
+              : t("ext_confirm_connect_btn", "Connect External Community")}
+          </ActionButton>
+        </div>
+      </div>
+    </SidePanel>
+  );
+}
+
+export function LocalSandboxSetupSidePanel({
+  isOpen,
+  onClose,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useLexicon();
+  const pushStatus = useStore((state) => state.pushStatus);
+  const setActiveWorkspaceId = useStore((state) => state.setActiveWorkspaceId);
+  const setIsConfigured = useStore((state) => state.setIsConfigured);
+  const setView = useStore((state) => state.setView);
+
+  const presetOptions = useMemo(() => {
+    const entries = Object.entries(GAME_ARCHITECTURE_PRESETS);
+    return entries.map(([key, preset]) => ({
+      id: key,
+      label: String(preset?.display_name || preset?.name || key),
+    }));
+  }, []);
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("gtav");
+  const [customTitle, setCustomTitle] = useState<string>("");
+  const [autoProvisionMockRig, setAutoProvisionMockRig] = useState<boolean>(() => isDesktop());
+  const [openSamplesOnMount, setOpenSamplesOnMount] = useState<boolean>(true);
+  const [useCustomJson, setUseCustomJson] = useState<boolean>(false);
+  const [customJsonText, setCustomJsonText] = useState<string>("");
+  const [errorMsg, setErrorMsg] = useState<string>("");
+  const [isCreating, setIsCreating] = useState<boolean>(false);
+  const [isLaunchingWsb, setIsLaunchingWsb] = useState<boolean>(false);
+
+  const isWindowsDesktop = useMemo(
+    () =>
+      isDesktop() &&
+      typeof navigator !== "undefined" &&
+      /win/i.test(navigator.userAgent || navigator.platform || ""),
+    []
+  );
+
+  const activePreset =
+    GAME_ARCHITECTURE_PRESETS[selectedPresetId] || GAME_ARCHITECTURE_PRESETS.universal;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg("");
+  }, [isOpen]);
+
+  const handleLaunchWindowsSandboxVm = async () => {
+    setErrorMsg("");
+    setIsLaunchingWsb(true);
+    try {
+      await invoke("launch_windows_sandbox_smoke_lab", { offline: false });
+      pushStatus(
+        t(
+          "sandbox_wsb_launched_toast",
+          "Launching disposable Windows Sandbox VM (.wsb) — closing the VM window wipes everything cleanly."
+        ),
+        "success"
+      );
+    } catch (err: any) {
+      setErrorMsg(
+        String(
+          err?.message ||
+            err ||
+            t("sandbox_wsb_launch_failed", "Failed to launch Windows Sandbox (.wsb).")
+        )
+      );
+    } finally {
+      setIsLaunchingWsb(false);
+    }
+  };
+
+  const handleCreateSandbox = async () => {
+    setErrorMsg("");
+    setIsCreating(true);
+    try {
+      let effectiveSchemaObj: Record<string, any> = activePreset;
+      if (useCustomJson && customJsonText.trim()) {
+        const parsed = JSON.parse(customJsonText);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Master Schema JSON must be a JSON object.");
+        }
+        effectiveSchemaObj = parsed;
+      }
+
+      let created = upsertLocalSandboxWorkspace({
+        presetId: selectedPresetId,
+        displayName:
+          customTitle.trim() ||
+          `${effectiveSchemaObj?.display_name || activePreset?.display_name || selectedPresetId} (${t("sandbox_suffix_label", "Sandbox")})`,
+        basePresetSchema: activePreset,
+        customSchemaJson: useCustomJson ? customJsonText : undefined,
+      });
+
+      let isSbConfigured = !isDesktop();
+      let provisionedSampleDir = "";
+
+      if (isDesktop()) {
+        const globalConfig: any = await invoke("get_global_config");
+        const rawList = Array.isArray(globalConfig?.workspaces) ? globalConfig.workspaces : [];
+        const cleanList = rawList.map((w: any) => {
+          if (!w || typeof w !== "object") return w;
+          const { user_data_path: _dropAlias, ...rest } = w;
+          return rest;
+        });
+
+        let provisionedRig: any = null;
+        if (autoProvisionMockRig) {
+          provisionedRig = await invoke("provision_local_sandbox_mock_rig", {
+            workspaceId: created.id,
+            schema: effectiveSchemaObj,
+            masterVaultHint: globalConfig?.vault_path || null,
+          });
+          provisionedSampleDir = String(provisionedRig?.sample_files_dir || "");
+          if (provisionedSampleDir || provisionedRig?.rig_root) {
+            created = upsertLocalSandboxWorkspace({
+              presetId: selectedPresetId,
+              displayName: created.name,
+              basePresetSchema: activePreset,
+              customSchemaJson: useCustomJson ? customJsonText : undefined,
+              explicitId: created.id,
+              sampleFilesDir: provisionedSampleDir || undefined,
+              mockRigRoot: String(provisionedRig?.rig_root || "") || undefined,
+            });
+          }
+        }
+
+        const masterVault =
+          String(provisionedRig?.master_vault_path || globalConfig?.vault_path || "").trim();
+        const sep = masterVault.includes("/") && !masterVault.includes("\\") ? "/" : "\\";
+        const idx = cleanList.findIndex(
+          (w: any) => String(w?.id || "").trim().toLowerCase() === created.id.toLowerCase()
+        );
+        const prevWs = idx >= 0 ? cleanList[idx] : null;
+        const nextWsEntry = {
+          ...(prevWs || {}),
+          id: created.id,
+          name: created.name,
+          schema_id: created.schema_id,
+          live_path: provisionedRig?.live_path ?? prevWs?.live_path ?? "",
+          mods_path: provisionedRig?.mods_path ?? prevWs?.mods_path ?? "",
+          ...(provisionedRig?.docs_path || prevWs?.docs_path
+            ? { docs_path: provisionedRig?.docs_path || prevWs?.docs_path }
+            : {}),
+          vault_path:
+            provisionedRig?.vault_path ||
+            prevWs?.vault_path ||
+            (masterVault ? `${masterVault.replace(/[\\/]+$/, "")}${sep}${created.id}` : ""),
+          master_vault_path: masterVault || prevWs?.master_vault_path || "",
+          supabase_url: null,
+          supabase_anon_key: null,
+          is_local_sandbox: true,
+        };
+
+        if (idx >= 0) {
+          cleanList[idx] = nextWsEntry;
+        } else {
+          cleanList.push(nextWsEntry);
+        }
+
+        const { user_data_path: _dropGlobalAlias, ...cleanGlobal } = globalConfig || {};
+        const nextGlobalPayload = {
+          ...cleanGlobal,
+          ...(masterVault ? { vault_path: masterVault } : {}),
+          active_workspace_id: created.id,
+          workspaces: cleanList,
+        };
+
+        await invoke("save_coordinates", { config: nextGlobalPayload });
+        isSbConfigured = isWorkspaceRecordConfigured(nextWsEntry, masterVault);
+
+        const storeSt = useStore.getState();
+        storeSt.setLivePath(String(nextWsEntry.live_path || ""));
+        storeSt.setModsPath(String(nextWsEntry.mods_path || ""));
+        storeSt.setDocsPath(String(nextWsEntry.docs_path || ""));
+        storeSt.setVaultPath(String(nextWsEntry.vault_path || ""));
+        await syncGameDatabases(cleanList);
+      } else {
+        await syncGameDatabases();
+      }
+
+      window.dispatchEvent(new CustomEvent("sanctuary-games-updated"));
+      recordWorkspaceLoaded(created);
+      localStorage.setItem("sanctuary_last_active_workspace", created.id);
+
+      useStore.getState().hydrateWorkspaceState(created.id);
+      setActiveWorkspaceId(created.id);
+      await syncMasterSchemas(created.schema_id).catch(console.warn);
+      if (isDesktop()) {
+        const activeSchemaNow = useStore.getState().activeGameSchema;
+        if (activeSchemaNow) {
+          invoke("update_active_game_schema", { schema: activeSchemaNow }).catch(() => {});
+        }
+        invoke("initialize_vault_watch").catch(() => {});
+      }
+
+      if (isSbConfigured) {
+        useStore.getState().setPendingWorkspaceSetupId(null);
+        setIsConfigured(true);
+        setView("dashboard");
+        pushStatus(
+          provisionedSampleDir
+            ? t(
+                "sandbox_ws_mock_ready_toast",
+                "Offline sandbox mounted with isolated mock game folders! Drag the sample test files onto Sanctuary OS to try it out."
+              )
+            : t("sandbox_ws_created_toast", "Offline local sandbox workspace mounted!"),
+          "success"
+        );
+        if (provisionedSampleDir && openSamplesOnMount && isDesktop()) {
+          invoke("open_folder", { path: provisionedSampleDir }).catch(() => {});
+        }
+      } else {
+        useStore.getState().setPendingWorkspaceSetupId(created.id);
+        setIsConfigured(false);
+        setView("dashboard");
+        pushStatus(
+          t(
+            "sandbox_ws_pick_folders_toast",
+            "Offline sandbox created — select your local game folders in Cartographer to finish mounting."
+          ),
+          "info"
+        );
+      }
+
+      onClose();
+      window.dispatchEvent(new CustomEvent("sanctuary-close-workspace-panel"));
+    } catch (err: any) {
+      setErrorMsg(
+        String(
+          err?.message ||
+            err ||
+            t("sandbox_create_failed", "Failed to create offline sandbox workspace.")
+        )
+      );
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  return (
+    <SidePanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t("sandbox_setup_panel_title", "Create Offline Sandbox Workspace")}
+      subtitle={t("sandbox_setup_panel_subtitle", "100% Local Master Schema Testing • Zero Cloud Spoke Required")}
+      icon={t("icon_science", "science")}
+      iconColorClass="text-[var(--success)]"
+      widthClass="w-[90vw] md:w-[620px]"
+      backdropZ="z-[100010]"
+      panelZ="z-[100011]"
+      headerActions={
+        <PanelHeaderGroup>
+          <PanelHeaderButton
+            icon={t("icon_view_quilt", "view_quilt")}
+            tooltip={t("sandbox_show_all_title", "Show All Sandboxes")}
+            onClick={() => {
+              onClose();
+              window.dispatchEvent(
+                new CustomEvent("sanctuary-open-workspace-panel", {
+                  detail: { tab: "sandbox" },
+                })
+              );
+            }}
+          />
+        </PanelHeaderGroup>
+      }
+    >
+      <div className="flex flex-col gap-4 mt-2 pb-8 relative z-10 w-full">
+        <SidePanelHeroCard
+          icon={t("icon_science", "science")}
+          overline={t("sandbox_ws_overline", "Offline Sandbox")}
+          title={t("sandbox_setup_panel_title", "Create Offline Sandbox Workspace")}
+          description={t(
+            "sandbox_setup_hero_desc",
+            "Spin up an isolated local game workspace using any of the 27 Master Schema engine presets or a custom Master Schema JSON file. Test {Vault} symlinks, install routes, structured merges, Conflict Radar, and {Backups} 100% offline without standing up a cloud Spoke."
+          )}
+          badge={t("sandbox_badge_local", "LOCAL OFFLINE")}
+          variant="success"
+        />
+
+        <UniversalGroup
+          title={t("sandbox_preset_group_title", "Engine Architecture Preset")}
+          icon={t("icon_architecture", "architecture")}
         >
-          {isConnecting
-            ? t("loading", "Loading...")
-            : t("ext_confirm_connect_btn", "Connect External Community")}
-        </ActionButton>
+          <div className="flex flex-col gap-3 w-full">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                {t("sandbox_select_engine_label", "Base Game / Engine Architecture")}
+              </label>
+              <CustomDropdown
+                disableTint={true}
+                value={selectedPresetId}
+                onChange={(v: string[]) => {
+                  const nextKey = v[0] || "universal";
+                  setSelectedPresetId(nextKey);
+                }}
+                options={presetOptions}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                {t("sandbox_workspace_title_label", "Workspace Display Title (Optional)")}
+              </label>
+              <input
+                type="text"
+                value={customTitle}
+                onChange={(e) => setCustomTitle(e.target.value)}
+                placeholder={`${activePreset?.display_name || selectedPresetId} (${t("sandbox_suffix_label", "Sandbox")})`}
+                className="w-full glass-surface rounded-xl px-4 py-2.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+        </UniversalGroup>
+
+        {isDesktop() && (
+          <UniversalGroup
+            title={t("sandbox_mock_rig_group_title", "Safe Mock Game Folders & Quick-Start Guide")}
+            icon={t("icon_folder_special", "folder_special")}
+            headerAction={
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoProvisionMockRig}
+                onClick={() => setAutoProvisionMockRig((v) => !v)}
+                className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-[var(--subtext)] hover:text-[var(--text)] transition-colors"
+              >
+                <span>
+                  {autoProvisionMockRig
+                    ? t("sandbox_mock_rig_toggle_on", "Auto-Mock Folders")
+                    : t("sandbox_mock_rig_toggle_off", "Use Real Game Folder")}
+                </span>
+                <div
+                  className={`sa-glass-toggle shrink-0 ${autoProvisionMockRig ? "is-on" : ""}`}
+                  style={{ "--toggle-accent": "var(--success)" } as React.CSSProperties}
+                >
+                  <div className="sa-glass-toggle-thumb" />
+                </div>
+              </button>
+            }
+          >
+            <div className="flex flex-col gap-3 w-full">
+              <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {autoProvisionMockRig
+                  ? t(
+                      "sandbox_mock_rig_enabled_desc",
+                      "Recommended: Sanctuary OS automatically builds an isolated MockGame, MockMods, MockUserData, Clean Vanilla Baseline, and ready-to-drop Sample_Test_Files folder so you can test deployments, Conflict Radar, structured merges, and anti-cheat disarm immediately without touching your real game install."
+                    )
+                  : t(
+                      "sandbox_mock_rig_disabled_desc",
+                      "Manual Folder Mode: Clicking Create will open Cartographer so you can point this offline sandbox at an actual game directory on your drive while keeping its {Vault} isolated from live Spokes."
+                    )}
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="glass-surface rounded-xl p-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--success)]">
+                    {t("sandbox_step_1_title", "1. Pick Engine")}
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
+                    {t(
+                      "sandbox_step_1_desc",
+                      "Choose any of the 27 presets above (or toggle Custom JSON below) and click Create."
+                    )}
+                  </span>
+                </div>
+                <div className="glass-surface rounded-xl p-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--accent)]">
+                    {t("sandbox_step_2_title", "2. Drop Sample Files")}
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
+                    {t(
+                      "sandbox_step_2_desc",
+                      "Drag the generated Sample_Test_Files onto Sanctuary OS to ingest into your isolated {Vault}."
+                    )}
+                  </span>
+                </div>
+                <div className="glass-surface rounded-xl p-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[var(--text)]">
+                    {t("sandbox_step_3_title", "3. Equip & Disarm")}
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--subtext)] leading-snug">
+                    {t(
+                      "sandbox_step_3_desc",
+                      "Equip a {Blueprint}, inspect System Telemetry preflight, and test 1-Click Disarm to Pure Vanilla."
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {autoProvisionMockRig && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={openSamplesOnMount}
+                  onClick={() => setOpenSamplesOnMount((v) => !v)}
+                  className="flex items-center justify-between gap-3 w-full glass-surface rounded-xl px-3.5 py-2.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] cursor-pointer text-left"
+                >
+                  <span className="text-[11px] font-bold text-[var(--text)]">
+                    {t(
+                      "sandbox_open_samples_toggle_label",
+                      "Open Sample_Test_Files folder in Explorer automatically after creating"
+                    )}
+                  </span>
+                  <div
+                    className={`sa-glass-toggle shrink-0 ${openSamplesOnMount ? "is-on" : ""}`}
+                    style={{ "--toggle-accent": "var(--success)" } as React.CSSProperties}
+                  >
+                    <div className="sa-glass-toggle-thumb" />
+                  </div>
+                </button>
+              )}
+            </div>
+          </UniversalGroup>
+        )}
+
+        <UniversalGroup
+          title={t("sandbox_custom_json_group", "Custom Master Schema JSON Override (Optional)")}
+          icon={t("icon_data_object", "data_object")}
+          headerAction={
+            <button
+              type="button"
+              role="switch"
+              aria-checked={useCustomJson}
+              onClick={() => {
+                const next = !useCustomJson;
+                setUseCustomJson(next);
+                if (next && !customJsonText.trim()) {
+                  setCustomJsonText(JSON.stringify(activePreset, null, 2));
+                }
+              }}
+              className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-[var(--subtext)] hover:text-[var(--text)] transition-colors"
+            >
+              <span>{t("enabled", "Enabled")}</span>
+              <div
+                className={`sa-glass-toggle shrink-0 ${useCustomJson ? "is-on" : ""}`}
+                style={{ "--toggle-accent": "var(--success)" } as React.CSSProperties}
+              >
+                <div className="sa-glass-toggle-thumb" />
+              </div>
+            </button>
+          }
+        >
+          <div className="flex flex-col gap-2.5 w-full">
+            <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+              {t(
+                "sandbox_custom_json_hint",
+                "Paste or edit a full Master Schema JSON to prototype a brand-new game architecture locally before publishing a Spoke."
+              )}
+            </p>
+            {useCustomJson && (
+              <textarea
+                rows={10}
+                value={customJsonText}
+                onChange={(e) => setCustomJsonText(e.target.value)}
+                className="w-full glass-surface rounded-xl p-3.5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] focus:outline-none focus:border-[var(--accent)] custom-scrollbar"
+              />
+            )}
+          </div>
+        </UniversalGroup>
+
+        {isWindowsDesktop && (
+          <UniversalGroup
+            title={t("sandbox_wsb_vm_group_title", "Disposable Windows Sandbox VM (.wsb)")}
+            icon={t("icon_desktop_windows", "desktop_windows")}
+          >
+            <div className="flex flex-col gap-3 w-full">
+              <p className="text-[11px] font-medium text-[var(--subtext)] leading-relaxed m-0">
+                {t(
+                  "sandbox_wsb_vm_group_desc",
+                  "Want total virtual-machine isolation on Windows 10/11 Pro? Launch a disposable Windows Sandbox VM pre-loaded with contrasting multi-root RPF/OIV/BattlEye and binary-chunk test rigs plus a 1-click SHA-256 Vanilla Integrity Verifier on the VM Desktop. All host folders mount strictly Read-Only, and closing the VM window vaporizes everything."
+                )}
+              </p>
+              <div className="flex justify-end">
+                <ActionButton
+                  variant="glass"
+                  icon={t("icon_open_in_new", "open_in_new")}
+                  onClick={handleLaunchWindowsSandboxVm}
+                  disabled={isLaunchingWsb}
+                >
+                  {isLaunchingWsb
+                    ? t("loading", "Loading...")
+                    : t("sandbox_launch_wsb_vm_btn", "Launch Disposable Windows Sandbox VM")}
+                </ActionButton>
+              </div>
+            </div>
+          </UniversalGroup>
+        )}
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-xs font-bold text-[var(--danger)]">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="flex justify-end pt-1">
+          <ActionButton
+            variant="success"
+            icon={t("icon_science", "science")}
+            onClick={handleCreateSandbox}
+            disabled={isCreating}
+          >
+            {isCreating
+              ? t("loading", "Loading...")
+              : t("sandbox_confirm_create_btn", "Create & Mount Offline Sandbox")}
+          </ActionButton>
+        </div>
       </div>
     </SidePanel>
   );

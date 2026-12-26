@@ -100,14 +100,27 @@ fn collect_multi_root_exception_logs(
             PathBuf::new()
         }
     };
-    let schema_log_subdirs: Vec<String> = game_schema
+    let raw_schema_log_subdirs: Vec<String> = game_schema
         .as_ref()
         .and_then(|s| s.log_subdirs.as_ref())
         .into_iter()
         .flatten()
-        .map(|s| s.trim().trim_matches(&['/', '\\'][..]).to_string())
-        .filter(|s| !s.is_empty() && !s.contains(".."))
+        .map(|s| s.trim().replace('\\', "/").trim_matches('/').to_string())
+        .filter(|s| !s.is_empty())
         .collect();
+
+    let mut schema_log_subdirs: Vec<String> = Vec::new();
+    let mut parent_sibling_log_subdirs: Vec<String> = Vec::new();
+    for s in raw_schema_log_subdirs {
+        if let Some(sib) = s.strip_prefix("../") {
+            let clean_sib = sib.trim_matches('/');
+            if !clean_sib.is_empty() && !clean_sib.contains("..") {
+                parent_sibling_log_subdirs.push(clean_sib.to_string());
+            }
+        } else if !s.contains("..") {
+            schema_log_subdirs.push(s);
+        }
+    }
 
     let mut universal_log_subs: Vec<String> = vec![
         "logs".to_string(),
@@ -124,6 +137,20 @@ fn collect_multi_root_exception_logs(
     if !eff_docs.as_os_str().is_empty() {
         for sub in &schema_log_subdirs {
             push_dir(crate::utils::resolve_case_insensitive_path(&eff_docs, sub), 3);
+        }
+        // Allow a single bounded parent-sibling hop (e.g. `../Launcher` inside `Documents/<Publisher>/<Game>`)
+        // strictly when the parent publisher folder passes `is_safe_workspace_target_dir` (never bare `Documents` or OS roots).
+        if !parent_sibling_log_subdirs.is_empty() {
+            if let Some(publisher_parent) = eff_docs.parent() {
+                if crate::utils::is_safe_workspace_target_dir(publisher_parent) {
+                    for sib in &parent_sibling_log_subdirs {
+                        push_dir(
+                            crate::utils::resolve_case_insensitive_path(publisher_parent, sib),
+                            2,
+                        );
+                    }
+                }
+            }
         }
         push_dir(eff_docs, 4);
     }

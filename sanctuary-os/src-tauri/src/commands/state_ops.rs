@@ -71,6 +71,7 @@ fn strip_spoke_suffix_from_master_vault(
 }
 
 fn normalize_solder_config(config: &mut SolderConfig, create_dirs: bool) -> bool {
+    config.coalesce_legacy_docs_paths();
     let mut healed = false;
 
     let raw_master = config
@@ -108,23 +109,27 @@ fn normalize_solder_config(config: &mut SolderConfig, create_dirs: bool) -> bool
                     ws.master_vault_path = Some(mv_trimmed.clone());
                     healed = true;
                 }
-                let raw_schema = ws.schema_id.trim();
-                let raw_id = ws.id.trim();
+                let raw_schema = ws.schema_id.trim().to_string();
+                let raw_id = ws.id.trim().to_string();
                 let is_placeholder_schema = raw_schema.is_empty()
                     || raw_schema.eq_ignore_ascii_case("default_schema")
                     || raw_schema.eq_ignore_ascii_case("default_workspace");
                 let is_placeholder_id = raw_id.is_empty()
                     || raw_id.eq_ignore_ascii_case("default_workspace")
                     || raw_id.eq_ignore_ascii_case("default_schema");
-                let target_schema = if !is_placeholder_schema {
-                    raw_schema
+                // Standalone Offline Sandboxes (`sandbox_*`) and External Spokes (`ext_*`)
+                // MUST isolate their Vault folder by `ws.id` so they never collide with a live Spoke sharing `schema_id`!
+                let target_vault_key = if ws.is_isolated_standalone() && !is_placeholder_id {
+                    raw_id.as_str()
+                } else if !is_placeholder_schema {
+                    raw_schema.as_str()
                 } else if !is_placeholder_id {
-                    raw_id
+                    raw_id.as_str()
                 } else {
                     ""
                 };
-                if !target_schema.is_empty() {
-                    let spoke_vp = resolve_spoke_vault_subdir(&mv_path, target_schema)
+                if !target_vault_key.is_empty() {
+                    let spoke_vp = resolve_spoke_vault_subdir(&mv_path, target_vault_key)
                         .to_string_lossy()
                         .to_string();
                     if ws.vault_path != spoke_vp {
@@ -188,8 +193,11 @@ pub fn get_global_config() -> SolderConfig {
                         live_path,
                         mods_path,
                         docs_path: docs_path.clone(),
+                        legacy_user_data_path: None,
                         vault_path: vault_path.clone(),
                         master_vault_path: Some(vault_path.clone()),
+                        is_local_sandbox: None,
+                        is_external_spoke: None,
                         engine_agency_level: v["engine_agency_level"].as_u64().map(|n| n as u32),
                         defcon_backup_target: v["defcon_backup_target"].as_u64().map(|n| n as u32),
                         backup_preference: v["backup_preference"].as_u64().map(|n| n as u32),
@@ -215,6 +223,7 @@ pub fn get_global_config() -> SolderConfig {
                         live_path: None,
                         mods_path: None,
                         docs_path,
+                        legacy_user_data_path: None,
                         vault_path: Some(vault_path),
                         malware_protocol_overridden: v["malware_protocol_overridden"]
                             .as_bool()
@@ -244,10 +253,24 @@ pub fn get_saved_coordinates() -> WorkspaceConfig {
     if let Some(active_id) = &global_config.active_workspace_id {
         let trimmed_id = active_id.trim();
         if !trimmed_id.is_empty() {
-            if let Some(workspace) = global_config.workspaces.iter().find(|w| {
-                w.id.eq_ignore_ascii_case(trimmed_id)
-                    || w.schema_id.eq_ignore_ascii_case(trimmed_id)
-            }) {
+            let trimmed_lower = trimmed_id.to_ascii_lowercase();
+            let target_is_standalone =
+                trimmed_lower.starts_with("sandbox_") || trimmed_lower.starts_with("ext_");
+            if let Some(workspace) = global_config
+                .workspaces
+                .iter()
+                .find(|w| w.id.eq_ignore_ascii_case(trimmed_id))
+                .or_else(|| {
+                    if target_is_standalone {
+                        None
+                    } else {
+                        global_config.workspaces.iter().find(|w| {
+                            !w.is_isolated_standalone()
+                                && w.schema_id.eq_ignore_ascii_case(trimmed_id)
+                        })
+                    }
+                })
+            {
                 active_workspace = Some(workspace.clone());
             } else if (trimmed_id.eq_ignore_ascii_case("default_workspace")
                 || trimmed_id.eq_ignore_ascii_case("default_schema"))
@@ -266,6 +289,8 @@ pub fn get_saved_coordinates() -> WorkspaceConfig {
                     mods_path: String::new(),
                     docs_path: None,
                     vault_path: String::new(),
+                    is_local_sandbox: trimmed_lower.starts_with("sandbox_").then_some(true),
+                    is_external_spoke: trimmed_lower.starts_with("ext_").then_some(true),
                     ..WorkspaceConfig::default()
                 });
             }
@@ -283,7 +308,14 @@ pub fn get_saved_coordinates() -> WorkspaceConfig {
             if !mv.is_empty() {
                 workspace.master_vault_path = Some(mv.clone());
                 let mv_path = std::path::PathBuf::from(&mv);
-                let new_path = resolve_spoke_vault_subdir(&mv_path, &workspace.schema_id);
+                let vault_subdir_key = if workspace.is_isolated_standalone()
+                    && !workspace.id.trim().is_empty()
+                {
+                    workspace.id.as_str()
+                } else {
+                    workspace.schema_id.as_str()
+                };
+                let new_path = resolve_spoke_vault_subdir(&mv_path, vault_subdir_key);
                 workspace.vault_path = new_path.to_string_lossy().to_string();
             }
         }
@@ -352,6 +384,61 @@ fn validate_configured_coordinate_path(raw_opt: Option<&str>, field_label: &str)
     Ok(())
 }
 
+fn paths_overlap_or_nest(a: &std::path::Path, b: &std::path::Path) -> bool {
+    crate::utils::path_is_within_root(a, b) || crate::utils::path_is_within_root(b, a)
+}
+
+pub fn validate_workspace_coordinate_isolation(ws: &WorkspaceConfig) -> Result<(), String> {
+    let canon_opt = |raw: &str| -> Result<Option<std::path::PathBuf>, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("web") {
+            return Ok(None);
+        }
+        crate::utils::resolve_canonical_target(std::path::Path::new(trimmed)).map(Some)
+    };
+
+    let vault = canon_opt(&ws.vault_path)?;
+    let master_vault = match ws.master_vault_path.as_deref() {
+        Some(mv) => canon_opt(mv)?,
+        None => None,
+    };
+    let live = canon_opt(&ws.live_path)?;
+    let mods = canon_opt(&ws.mods_path)?;
+    let docs = match ws.docs_path.as_deref() {
+        Some(dp) => canon_opt(dp)?,
+        None => None,
+    };
+
+    for (v_label, v_opt) in [("vault_path", &vault), ("master_vault_path", &master_vault)] {
+        if let Some(ref vp) = v_opt {
+            for (other_label, other_opt) in [
+                ("live_path", &live),
+                ("mods_path", &mods),
+                ("docs_path", &docs),
+            ] {
+                if let Some(ref op) = other_opt {
+                    if paths_overlap_or_nest(vp, op) {
+                        return Err(format!(
+                            "Coordinate collision blocked: '{}' cannot equal or overlap '{}' — the isolated Vault must stay separate from live game and save directories.",
+                            v_label, other_label
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if let (Some(ref dp), Some(ref lp)) = (&docs, &live) {
+        if crate::utils::path_is_within_root(dp, lp) && crate::utils::path_is_within_root(lp, dp) {
+            return Err(
+                "Coordinate collision blocked: 'docs_path' cannot equal 'live_path'.".to_string(),
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn validate_solder_config_paths(config: &SolderConfig) -> Result<(), String> {
     validate_configured_coordinate_path(config.vault_path.as_deref(), "vault_path")?;
     validate_configured_coordinate_path(config.live_path.as_deref(), "live_path")?;
@@ -363,6 +450,7 @@ fn validate_solder_config_paths(config: &SolderConfig) -> Result<(), String> {
         validate_configured_coordinate_path(Some(ws.live_path.as_str()), "workspace.live_path")?;
         validate_configured_coordinate_path(Some(ws.mods_path.as_str()), "workspace.mods_path")?;
         validate_configured_coordinate_path(ws.docs_path.as_deref(), "workspace.docs_path")?;
+        validate_workspace_coordinate_isolation(ws)?;
     }
     Ok(())
 }
@@ -467,6 +555,7 @@ pub fn consume_startup_deep_links(state: tauri::State<'_, SecurityState>) -> Vec
 
 #[tauri::command(async)]
 pub fn save_coordinates(mut config: SolderConfig) -> Result<String, String> {
+    config.coalesce_legacy_docs_paths();
     if config.external_protocol_handlers.is_none() {
         config.external_protocol_handlers = get_global_config().external_protocol_handlers;
     }
@@ -920,4 +1009,562 @@ pub async fn auto_detect_paths(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn sanitize_sandbox_folder_slug(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == ' ' || ch == '.' {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        "sandbox_rig".to_string()
+    } else if trimmed.starts_with("sandbox_") {
+        trimmed
+    } else {
+        format!("sandbox_{}", trimmed)
+    }
+}
+
+fn sanitize_relative_schema_subpath(raw: &str) -> Option<PathBuf> {
+    let clean = raw
+        .trim()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    if clean.is_empty() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for seg in clean.split('/').filter(|s| !s.trim().is_empty()) {
+        if seg == "." || seg == ".." || seg.contains(':') {
+            return None;
+        }
+        let wildcard_replaced = if seg == "*" || seg.contains('*') {
+            "Profile_01"
+        } else {
+            seg.trim()
+        };
+        if !crate::utils::is_safe_single_node_component(wildcard_replaced) {
+            return None;
+        }
+        out.push(wildcard_replaced);
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+
+pub fn provision_local_sandbox_mock_rig_sync(
+    workspace_id: &str,
+    schema: &crate::schema::GameSchema,
+    master_vault_hint: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let safe_ws_id = sanitize_sandbox_folder_slug(workspace_id);
+    let global_cfg = get_global_config();
+
+    let raw_mv = master_vault_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("web"))
+        .map(str::to_string)
+        .or_else(|| {
+            global_cfg
+                .vault_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("web"))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(crate::commands::system::recommended_safe_vault_root);
+
+    let cleaned_mv = strip_spoke_suffix_from_master_vault(&raw_mv, &global_cfg.workspaces);
+    let mv_path = PathBuf::from(if cleaned_mv.is_empty() { &raw_mv } else { &cleaned_mv });
+    fs::create_dir_all(&mv_path).map_err(|e| format!("Failed to create Master Vault root: {}", e))?;
+
+    let vault_path = resolve_spoke_vault_subdir(&mv_path, &safe_ws_id);
+    fs::create_dir_all(vault_path.join("Mods"))
+        .map_err(|e| format!("Failed to create isolated Sandbox Vault: {}", e))?;
+
+    // Place mock game/mods/user-data folders in a sibling `Sanctuary_Mock_Rigs/<safe_ws_id>` directory
+    // on the exact same physical volume as `mv_path` so 0-byte hardlinks/symlinks work natively
+    // while strictly honoring `validate_workspace_coordinate_isolation` (zero overlap with Vault).
+    let rig_parent_base = mv_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Unable to resolve safe parent directory for Mock Sandbox Rig.".to_string())?;
+
+    let rig_root = rig_parent_base.join("Sanctuary_Mock_Rigs").join(&safe_ws_id);
+    let live_dir = rig_root.join("MockGame");
+    let docs_dir = rig_root.join("MockUserData");
+    let samples_dir = rig_root.join("Sample_Test_Files");
+    fs::create_dir_all(&live_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&docs_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&samples_dir).map_err(|e| e.to_string())?;
+
+    // 1. Mock engine binary + version marker derived from GameSchema
+    let exe_parent = schema
+        .paths
+        .executable_subdir
+        .as_deref()
+        .and_then(sanitize_relative_schema_subpath)
+        .map(|sub| live_dir.join(sub))
+        .unwrap_or_else(|| live_dir.clone());
+    fs::create_dir_all(&exe_parent).map_err(|e| e.to_string())?;
+    let exe_leaf = schema
+        .executable_names
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty() && crate::utils::is_safe_single_node_component(s))
+        .unwrap_or("MockEngine.bin");
+    let mock_exe_path = exe_parent.join(exe_leaf);
+    if !mock_exe_path.exists() {
+        let _ = fs::write(&mock_exe_path, b"SANCTUARY_MOCK_ENGINE_BINARY_V1\n");
+    }
+    let version_marker = live_dir.join("version.txt");
+    if !version_marker.exists() {
+        let _ = fs::write(&version_marker, b"1.0.0\n");
+    }
+
+    // 2. Anti-Cheat & Required Framework markers from GameSchema so preflight shields work live
+    if let Some(ref ac) = schema.anticheat_guard {
+        if let Some(first_detect) = ac
+            .detect_paths
+            .iter()
+            .filter_map(|p| sanitize_relative_schema_subpath(p))
+            .next()
+        {
+            let target = live_dir.join(first_detect);
+            if target.extension().is_some() {
+                if let Some(par) = target.parent() {
+                    let _ = fs::create_dir_all(par);
+                }
+                if !target.exists() {
+                    let _ = fs::write(&target, b"MOCK_ANTICHEAT_MARKER");
+                }
+            } else {
+                let _ = fs::create_dir_all(&target);
+            }
+        }
+    }
+    if let Some(ref fws) = schema.required_frameworks {
+        for fw in fws {
+            if let Some(first_fw_path) = fw
+                .detect_any_paths
+                .iter()
+                .filter_map(|p| sanitize_relative_schema_subpath(p))
+                .next()
+            {
+                let target = live_dir.join(first_fw_path);
+                if let Some(par) = target.parent() {
+                    let _ = fs::create_dir_all(par);
+                }
+                if !target.exists() {
+                    let _ = fs::write(&target, b"MOCK_REQUIRED_FRAMEWORK_MARKER");
+                }
+            }
+        }
+    }
+
+    // 3. Resolve Active Mods directory (shared-with-vanilla subfolder vs dedicated MockMods)
+    let shared_with_vanilla = schema
+        .constraints
+        .as_ref()
+        .and_then(|c| c.mods_dir_is_shared_with_vanilla)
+        .unwrap_or(false);
+    let mods_dir = if shared_with_vanilla {
+        let leaf = schema
+            .paths
+            .default_mod_dir_windows
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && !s.contains('%')
+                    && !s.contains(':')
+                    && crate::utils::is_safe_single_node_component(s)
+                    && !schema
+                        .install_folder_names
+                        .as_ref()
+                        .map_or(false, |names| names.iter().any(|n| n.eq_ignore_ascii_case(s)))
+            })
+            .map(PathBuf::from);
+        match leaf {
+            Some(sub) => live_dir.join(sub),
+            None => live_dir.clone(),
+        }
+    } else {
+        rig_root.join("MockMods")
+    };
+    fs::create_dir_all(&mods_dir).map_err(|e| e.to_string())?;
+
+    // 4. Seed vanilla structured-merge base files when `preserve_vanilla_base` is enabled
+    if let Some(merges) = schema
+        .deployment
+        .as_ref()
+        .and_then(|d| d.structured_merges.as_ref())
+    {
+        for rule in merges {
+            if let Some(rel_sub) = sanitize_relative_schema_subpath(&rule.target_rel_path) {
+                let root_dir = match rule.target_root.trim().to_ascii_lowercase().as_str() {
+                    "live_path" | "game" | "engine" => &live_dir,
+                    "docs_path" | "documents" | "user_data" => &docs_dir,
+                    _ => &mods_dir,
+                };
+                let target_file = root_dir.join(&rel_sub);
+                if let Some(par) = target_file.parent() {
+                    let _ = fs::create_dir_all(par);
+                }
+                if !target_file.exists() {
+                    let fmt = rule.format.trim().to_ascii_lowercase();
+                    let base_content = if fmt.starts_with("xml") {
+                        let tag = rule
+                            .collection_tag
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Items");
+                        format!(
+                            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Root>\n  <{}>\n    <Item>vanilla_base_entry</Item>\n  </{}>\n</Root>\n",
+                            tag, tag
+                        )
+                    } else if fmt.starts_with("json") {
+                        "{\n  \"vanilla_base\": true\n}\n".to_string()
+                    } else {
+                        "[Vanilla]\nBaseEntry=1\n".to_string()
+                    };
+                    let _ = fs::write(&target_file, base_content.as_bytes());
+                }
+            }
+        }
+    }
+
+    // 5. Seed Save Airgap / Time Capsule world-state targets inside MockUserData
+    if let Some(ref tc) = schema.time_capsule {
+        let mut seeded_any = false;
+        if let Some(ref airgap_targets) = tc.save_airgap_targets {
+            for raw_t in airgap_targets {
+                if let Some(sub) = sanitize_relative_schema_subpath(raw_t) {
+                    let save_dir = docs_dir.join(sub);
+                    let _ = fs::create_dir_all(&save_dir);
+                    let baseline_save = save_dir.join("BaselineSave_01.sav");
+                    if !baseline_save.exists() {
+                        let _ = fs::write(&baseline_save, b"SANCTUARY_MOCK_BASELINE_SAVE_SLOT");
+                    }
+                    seeded_any = true;
+                }
+            }
+        }
+        if !seeded_any {
+            for wt in &tc.world_state_targets {
+                if let Some(sub) = sanitize_relative_schema_subpath(&wt.path) {
+                    let save_dir = docs_dir.join(sub);
+                    let _ = fs::create_dir_all(&save_dir);
+                    let baseline_save = save_dir.join("BaselineSave_01.sav");
+                    if !baseline_save.exists() {
+                        let _ = fs::write(&baseline_save, b"SANCTUARY_MOCK_BASELINE_SAVE_SLOT");
+                    }
+                }
+            }
+        }
+    }
+
+    // 6. Generate ready-to-drop sample mod files derived dynamically from `schema`
+    let primary_ext = schema
+        .extensions
+        .supported
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| {
+            !s.is_empty()
+                && !crate::utils::is_blocked_deployable_os_executable(std::path::Path::new(&format!(
+                    "sample{}",
+                    if s.starts_with('.') {
+                        s.to_string()
+                    } else {
+                        format!(".{}", s)
+                    }
+                )))
+        })
+        .map(|s| {
+            if s.starts_with('.') {
+                s.to_string()
+            } else {
+                format!(".{}", s)
+            }
+        })
+        .unwrap_or_else(|| ".dat".to_string());
+
+    let sample_mod_a = samples_dir.join(format!("01_Sample_Core_Overhaul{}", primary_ext));
+    if !sample_mod_a.exists() {
+        let _ = fs::write(&sample_mod_a, b"SANCTUARY_SAMPLE_MOD_ALPHA_PAYLOAD");
+    }
+    let sample_mod_b = samples_dir.join(format!("02_Sample_Gameplay_Tweak{}", primary_ext));
+    if !sample_mod_b.exists() {
+        let _ = fs::write(&sample_mod_b, b"SANCTUARY_SAMPLE_MOD_BETA_PAYLOAD");
+    }
+
+    if let Some(first_route) = schema
+        .install_routes
+        .as_ref()
+        .and_then(|routes| routes.iter().find(|r| !r.extensions.is_empty()))
+    {
+        if let Some(r_ext_raw) = first_route.extensions.first() {
+            let r_ext = if r_ext_raw.starts_with('.') {
+                r_ext_raw.clone()
+            } else {
+                format!(".{}", r_ext_raw)
+            };
+            if !crate::utils::is_blocked_deployable_os_executable(std::path::Path::new(&format!(
+                "route{}",
+                r_ext
+            ))) {
+                let route_sample_dir = if let Some(fm) = first_route
+                    .folder_match
+                    .as_deref()
+                    .and_then(sanitize_relative_schema_subpath)
+                {
+                    let nested = samples_dir.join("03_MultiRoot_Route_Sample").join(fm);
+                    let _ = fs::create_dir_all(&nested);
+                    nested
+                } else {
+                    samples_dir.clone()
+                };
+                let route_sample = route_sample_dir.join(format!("03_Routed_Addon{}", r_ext));
+                if !route_sample.exists() {
+                    let _ = fs::write(&route_sample, b"SANCTUARY_SAMPLE_ROUTED_ADDON");
+                }
+            }
+        }
+    }
+
+    let guide_txt = format!(
+        "SANCTUARY OS — OFFLINE SANDBOX QUICK TEST GUIDE ({title})\r\n\
+===================================================================\r\n\r\n\
+Everything in this folder is 100% isolated from your real games!\r\n\r\n\
+Mock Coordinates Configured Automatically:\r\n\
+  - Mock Game Root   : {live}\r\n\
+  - Active Mods Root : {mods}\r\n\
+  - User Saves/Data  : {docs}\r\n\
+  - Isolated Vault   : {vault}\r\n\r\n\
+How to Test Right Now (30 Seconds):\r\n\
+  1. Drag the sample files from this folder directly onto Sanctuary OS.\r\n\
+  2. Open 'Blueprints', toggle the imported items ON, and click 'Equip' (or 'Deploy').\r\n\
+  3. Open 'System Telemetry' (top-right health badge) to inspect Engine Preflight,\r\n\
+     Anti-Cheat Interlock / 1-Click Disarm to Pure Vanilla, and Symlink status.\r\n\
+  4. Open 'Conflict Radar' or 'Time Capsule' to test sweeps and instant snapshots.\r\n",
+        title = if schema.display_name.trim().is_empty() {
+            &safe_ws_id
+        } else {
+            schema.display_name.trim()
+        },
+        live = live_dir.to_string_lossy(),
+        mods = mods_dir.to_string_lossy(),
+        docs = docs_dir.to_string_lossy(),
+        vault = vault_path.to_string_lossy(),
+    );
+    let _ = fs::write(samples_dir.join("HOW_TO_TEST.txt"), guide_txt.as_bytes());
+
+    // 7. Capture Clean Vanilla Baseline immediately so Disarm & Shared-Root guards are armed
+    let _ = crate::commands::game_info::capture_or_verify_vanilla_baseline_sync(
+        &live_dir.to_string_lossy(),
+        &vault_path.to_string_lossy(),
+        None,
+        &Some(schema.clone()),
+        false,
+    );
+
+    Ok(serde_json::json!({
+        "master_vault_path": mv_path.to_string_lossy().to_string(),
+        "vault_path": vault_path.to_string_lossy().to_string(),
+        "live_path": live_dir.to_string_lossy().to_string(),
+        "mods_path": mods_dir.to_string_lossy().to_string(),
+        "docs_path": docs_dir.to_string_lossy().to_string(),
+        "sample_files_dir": samples_dir.to_string_lossy().to_string(),
+        "rig_root": rig_root.to_string_lossy().to_string(),
+    }))
+}
+
+#[tauri::command(async)]
+pub fn provision_local_sandbox_mock_rig(
+    workspace_id: String,
+    schema: crate::schema::GameSchema,
+    master_vault_hint: Option<String>,
+) -> Result<serde_json::Value, String> {
+    provision_local_sandbox_mock_rig_sync(&workspace_id, &schema, master_vault_hint.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn launch_windows_sandbox_smoke_lab(offline: Option<bool>) -> Result<String, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = offline;
+        Err("Windows Sandbox (.wsb) is only available on Windows 10/11 Pro, Enterprise, or Education.".to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let wsb_exe = PathBuf::from(&sys_root)
+            .join("System32")
+            .join("WindowsSandbox.exe");
+        if !wsb_exe.is_file() {
+            return Err(
+                "Windows Sandbox is not enabled yet on this PC. Press Win + R, run 'optionalfeatures.exe', check 'Windows Sandbox', click OK, and restart Windows once.".to_string(),
+            );
+        }
+
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("scripts/sandbox/launch-windows-sandbox.ps1"));
+            candidates.push(cwd.join("../scripts/sandbox/launch-windows-sandbox.ps1"));
+            candidates.push(cwd.join("sanctuary-os/scripts/sandbox/launch-windows-sandbox.ps1"));
+        }
+        let compile_manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        candidates.push(compile_manifest_dir.join("../scripts/sandbox/launch-windows-sandbox.ps1"));
+
+        let script_path = candidates
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                "Could not locate 'scripts/sandbox/launch-windows-sandbox.ps1' in the workspace.".to_string()
+            })?;
+
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script_path.to_string_lossy(),
+        ]);
+        if let Ok(curr_exe) = std::env::current_exe() {
+            if curr_exe.is_file() {
+                cmd.arg("-BinaryOrInstallerPath");
+                cmd.arg(curr_exe.to_string_lossy().to_string());
+            }
+        }
+        if offline == Some(true) {
+            cmd.arg("-Offline");
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to launch Windows Sandbox script: {}", e))?;
+
+        Ok(script_path.to_string_lossy().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_solder_config_deserializes_both_docs_path_and_user_data_path_and_isolates_sandboxes() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_state_ops_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let master_vault = base.join("MasterVault");
+        let live_game = base.join("LiveGame");
+        let live_mods = base.join("LiveMods");
+        let live_docs = base.join("LiveDocs");
+        fs::create_dir_all(&master_vault).unwrap();
+        fs::create_dir_all(&live_game).unwrap();
+        fs::create_dir_all(&live_mods).unwrap();
+        fs::create_dir_all(&live_docs).unwrap();
+
+        let payload = serde_json::json!({
+            "active_workspace_id": "sandbox_engine_a",
+            "vault_path": master_vault.to_string_lossy(),
+            "docs_path": live_docs.to_string_lossy(),
+            "user_data_path": live_docs.to_string_lossy(),
+            "workspaces": [
+                {
+                    "id": "engine_a",
+                    "name": "Live Engine A",
+                    "schema_id": "engine_a",
+                    "live_path": live_game.to_string_lossy(),
+                    "mods_path": live_mods.to_string_lossy(),
+                    "docs_path": live_docs.to_string_lossy(),
+                    "user_data_path": live_docs.to_string_lossy(),
+                    "vault_path": master_vault.join("engine_a").to_string_lossy()
+                },
+                {
+                    "id": "sandbox_engine_a",
+                    "name": "Engine A (Sandbox)",
+                    "schema_id": "engine_a",
+                    "is_local_sandbox": true,
+                    "live_path": "",
+                    "mods_path": "",
+                    "user_data_path": live_docs.to_string_lossy(),
+                    "vault_path": ""
+                }
+            ]
+        });
+
+        let mut cfg: SolderConfig =
+            serde_json::from_value(payload).expect("must accept both docs_path and user_data_path");
+        normalize_solder_config(&mut cfg, false);
+
+        assert_eq!(
+            cfg.workspaces[0].docs_path.as_deref(),
+            Some(live_docs.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            cfg.workspaces[1].docs_path.as_deref(),
+            Some(live_docs.to_string_lossy().as_ref())
+        );
+        // Live spoke keeps <MasterVault>/engine_a while Offline Sandbox stays isolated at <MasterVault>/sandbox_engine_a!
+        assert_eq!(
+            PathBuf::from(&cfg.workspaces[0].vault_path),
+            master_vault.join("engine_a")
+        );
+        assert_eq!(
+            PathBuf::from(&cfg.workspaces[1].vault_path),
+            master_vault.join("sandbox_engine_a")
+        );
+
+        // Also verify mock rig provisioning produces isolated, valid coordinates
+        let synth_schema: crate::schema::GameSchema = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "game_id": "engine_a",
+            "display_name": "Synthetic Engine A",
+            "executable_names": ["EngineA.bin"],
+            "extensions": { "supported": [".modpkg"] },
+            "constraints": { "mods_dir_is_shared_with_vanilla": false },
+            "time_capsule": { "save_airgap_targets": ["Profiles/*"] }
+        }))
+        .unwrap();
+
+        let rig = provision_local_sandbox_mock_rig_sync(
+            "sandbox_engine_a",
+            &synth_schema,
+            Some(&master_vault.to_string_lossy()),
+        )
+        .expect("mock rig provisioning must succeed");
+
+        let ws_rig = WorkspaceConfig {
+            id: "sandbox_engine_a".into(),
+            name: "Synthetic Engine A (Sandbox)".into(),
+            schema_id: "engine_a".into(),
+            live_path: rig["live_path"].as_str().unwrap().into(),
+            mods_path: rig["mods_path"].as_str().unwrap().into(),
+            docs_path: Some(rig["docs_path"].as_str().unwrap().into()),
+            vault_path: rig["vault_path"].as_str().unwrap().into(),
+            master_vault_path: Some(rig["master_vault_path"].as_str().unwrap().into()),
+            is_local_sandbox: Some(true),
+            ..WorkspaceConfig::default()
+        };
+        validate_workspace_coordinate_isolation(&ws_rig)
+            .expect("mock rig coordinates must strictly pass Vault isolation");
+        assert!(PathBuf::from(rig["sample_files_dir"].as_str().unwrap())
+            .join("HOW_TO_TEST.txt")
+            .is_file());
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
 }

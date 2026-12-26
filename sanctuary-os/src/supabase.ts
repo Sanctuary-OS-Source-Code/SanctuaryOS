@@ -1615,10 +1615,12 @@ async function executeStandaloneDirectRpc(
 
         if (fnName === 'claim_severed_mason_fallback') {
             return await targetClient.rpc('relink_orphaned_severed_mason_profile', {
-                p_target_mason_id: args?.p_target_mason_id || args?.target_mason_id || args?.mason_id,
-                p_proof_method: args?.p_proof_method || args?.proof_method || 'manifest_or_repo',
-                p_verified_proof_url: args?.p_proof_url || args?.proof_url || null,
-                p_verified_pubkey_b64: args?.p_public_key_b64 || args?.public_key_b64 || null,
+                p_mason_id: args?.p_mason_id || args?.p_target_mason_id || args?.target_mason_id || args?.mason_id,
+                p_target_user_id: args?.p_target_user_id || args?.target_user_id || args?.p_target_profile_id || null,
+                p_proof_mode: args?.p_proof_mode || args?.p_proof_method || args?.proof_method || 'ed25519_lineage',
+                p_signing_pubkey_b64: args?.p_signing_pubkey_b64 || args?.p_public_key_b64 || args?.public_key_b64 || null,
+                p_override_note: args?.p_override_note || args?.override_note || args?.p_proof_url || args?.proof_url || null,
+                p_attestation_sig_b64: args?.p_attestation_sig_b64 || args?.attestation_sig_b64 || null,
             });
         }
 

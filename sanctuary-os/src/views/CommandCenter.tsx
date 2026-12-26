@@ -24,6 +24,7 @@ import {
   BlueprintPatchReadinessSidePanel,
 } from "../components/BlueprintPatchReadiness";
 import { useStore } from "../store";
+import { isLocalSandboxWorkspace } from "../utils/externalWorkspaces";
 import { useModalStore } from "../store/modalStore";
 import MasonFeed from "../hub-components/mason/MasonFeed";
 import {
@@ -89,6 +90,7 @@ const CommandCenter = React.memo(function CommandCenter({
   const session = useStore((state) => state.session);
   const userRole = useStore((state) => state.userRole);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
+  const isLocalSandbox = isLocalSandboxWorkspace(activeWorkspaceId);
   const ignoredGlobal = useStore((state) => state.ignoredGlobal);
   const [isStaffAppDrawerOpen, setIsStaffAppDrawerOpen] = useState(false);
   const [spokeRecruiting, setSpokeRecruiting] = useState<{
@@ -100,7 +102,12 @@ const CommandCenter = React.memo(function CommandCenter({
   });
 
   useEffect(() => {
-    if (!session?.user?.id || !activeWorkspaceId || activeWorkspaceId === "default_workspace") {
+    if (
+      isLocalSandbox ||
+      !session?.user?.id ||
+      !activeWorkspaceId ||
+      activeWorkspaceId === "default_workspace"
+    ) {
       setSpokeRecruiting({
         accepting_architect_applications: false,
         accepting_oversight_applications: false,
@@ -133,7 +140,9 @@ const CommandCenter = React.memo(function CommandCenter({
       normalizedCallerRole
     );
   const showJoinSpokeStaffQuickLink =
-    Boolean(session?.user?.id) && (canApplyOpenArchitect || canApplyOpenOversight);
+    !isLocalSandbox &&
+    Boolean(session?.user?.id) &&
+    (canApplyOpenArchitect || canApplyOpenOversight);
 
   const activeGameSchema = useStore((state) => state.activeGameSchema);
   const patchFireDrillEnabled = useStore((state) => state.patchFireDrillEnabled);
@@ -2251,12 +2260,14 @@ const CommandCenter = React.memo(function CommandCenter({
               </div>
             </div>
 
-            <CommandScreenQuickLink
-              icon={t("icon_history", "history")}
-              title={t("audit_logs", "Audit Logs")}
-              subtitle={t("audit_logs_desc", "System modification history")}
-              onClick={() => setIsAuditLogsOpen(true)}
-            />
+            {!isLocalSandbox && (
+              <CommandScreenQuickLink
+                icon={t("icon_history", "history")}
+                title={t("audit_logs", "Audit Logs")}
+                subtitle={t("audit_logs_desc", "System modification history")}
+                onClick={() => setIsAuditLogsOpen(true)}
+              />
+            )}
 
             {showJoinSpokeStaffQuickLink && (
               <CommandScreenQuickLink

@@ -85,6 +85,8 @@ export const BUNDLED_DEFAULT_SCHEMA: Record<string, any> =
     launch_args_dlc_mask_template: null,
     manifest_content: null,
     external_tools: [],
+    required_frameworks: [],
+    anticheat_guard: null,
     conflict_analyzers: [],
     version_extraction: {
       method: null,

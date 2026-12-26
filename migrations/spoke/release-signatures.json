@@ -11,6 +11,11 @@
       "file": "0018_red_team_hardening.sql",
       "sha256": "1554f69b3dc711ef985d23e65dfa25bc50812196a4a8d714032576ef283cce8a",
       "signature_b64": "lRuSTyOnuydvV2mlsbkj0BVuIfWOns5krb0eJiw1K7hehkzKaklYvuAPpzkXLiy8hPG4KtpyHsgD7499bTyXDQ=="
+    },
+    "19": {
+      "file": "0019_concurrency_and_privilege_hardening.sql",
+      "sha256": "43828bbdf68b2298cd18c53fdeadf264a46612080132f85fb4be77595e63eb7f",
+      "signature_b64": "ZU9UodqsaGgT1krCVAfzW5z/UAuETKUbleFj59YcIUKwoD5R273nf/FPgJNfEcmHVpzA8JTskqkumdkQbvN0Cg=="
     }
   }
 }

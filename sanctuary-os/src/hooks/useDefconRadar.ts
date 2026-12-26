@@ -335,8 +335,19 @@ export function useDefconRadar(
         return;
       }
 
-      // 0 = Lone Wolf (No Alert), 1 = Alert on Open, 2 = Auto Backup on Open
-      const agency = Number(config.engine_agency_level ?? 2);
+      // Offline Local Sandbox Workspaces (`sandbox_*`) never auto-hijack the UI with background DEFCON patch alerts
+      if (
+        config.is_local_sandbox === true ||
+        String(config.id || activeWorkspaceId || "")
+          .trim()
+          .toLowerCase()
+          .startsWith("sandbox_")
+      ) {
+        return;
+      }
+
+      // 0 = Lone Wolf (No Alert), 1 = Alert & Ask First (Default), 2 = Explicit Opt-In Auto Backup on Open
+      const agency = Number(config.engine_agency_level ?? 1);
 
       const { resolvedDiskVer, resolvedBuildFp, plan } =
         await inspectWorkspaceBackupReadiness(config, currentDiskVer, source);

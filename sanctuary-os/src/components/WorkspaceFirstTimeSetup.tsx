@@ -28,8 +28,13 @@ import {
   VAULT_CHIP_CLASS,
 } from '../shared';
 import {
-  isPlaceholderWorkspaceKey,
+  doWorkspaceRecordsMatch,
+  findMatchingWorkspaceEntry,
   healAndMatchLocalWorkspaces,
+  isExternalWorkspaceRecord,
+  isLocalSandboxWorkspaceRecord,
+  isPlaceholderWorkspaceKey,
+  resolveWorkspaceVaultSubdirKey,
 } from '../utils/workspaceConfigMatch';
 import { recordWorkspaceLoaded } from '../utils/workspacePrefs';
 import { CartographerMigrationWizardSection } from './CartographerMigrationWizardSection';
@@ -119,12 +124,7 @@ export default function WorkspaceFirstTimeSetup({
   }, [pendingWorkspaceSetupId, activeWorkspaceId, workspaces]);
 
   const matchedWorkspace = useMemo(() => {
-    const key = String(targetWorkspaceId || '').trim().toLowerCase();
-    return workspaces.find(
-      (w: any) =>
-        String(w?.id || '').trim().toLowerCase() === key ||
-        String(w?.schema_id || '').trim().toLowerCase() === key
-    );
+    return findMatchingWorkspaceEntry(targetWorkspaceId, workspaces);
   }, [workspaces, targetWorkspaceId]);
 
   const targetSchemaId = useMemo(() => {
@@ -831,52 +831,77 @@ export default function WorkspaceFirstTimeSetup({
       // 3. Persist Per-Workspace Coordinates Safely Without Mutating Other Workspaces
       const sep =
         effectiveMasterVault.includes('/') && !effectiveMasterVault.includes('\\') ? '/' : '\\';
+      const isTargetLocalSandbox =
+        isLocalSandboxWorkspaceRecord(matchedWorkspace) ||
+        isLocalSandboxWorkspaceRecord(targetWorkspaceId);
+      const isTargetExternalSpoke =
+        isExternalWorkspaceRecord(matchedWorkspace) ||
+        isExternalWorkspaceRecord(targetWorkspaceId);
+      const vaultSubdirKey = resolveWorkspaceVaultSubdirKey({
+        id: targetWorkspaceId,
+        schema_id: targetSchemaId,
+        is_local_sandbox: isTargetLocalSandbox,
+        is_external_spoke: isTargetExternalSpoke,
+      });
       const spokeVaultPath =
-        targetSchemaId && !isPlaceholderWorkspaceKey(targetSchemaId)
-          ? masterVaultWithSep(effectiveMasterVault, sep, targetSchemaId)
+        vaultSubdirKey && !isPlaceholderWorkspaceKey(vaultSubdirKey)
+          ? masterVaultWithSep(effectiveMasterVault, sep, vaultSubdirKey)
           : effectiveMasterVault;
 
       const cleanLive = livePathInput.trim();
       const cleanMods = modsPathInput.trim();
       const cleanDocs = docsPathInput.trim();
 
-      const matchIdx = healedWorkspaces.findIndex(
-        (w: any) =>
-          (!isPlaceholderWorkspaceKey(w?.id) &&
-            String(w.id).trim().toLowerCase() === targetWorkspaceId.toLowerCase()) ||
-          (!isPlaceholderWorkspaceKey(w?.schema_id) &&
-            String(w.schema_id).trim().toLowerCase() === targetSchemaId.toLowerCase())
+      const targetLookup = {
+        id: targetWorkspaceId,
+        schema_id: targetSchemaId,
+        is_local_sandbox: isTargetLocalSandbox,
+        is_external_spoke: isTargetExternalSpoke,
+      };
+      const matchIdx = healedWorkspaces.findIndex((w: any) =>
+        doWorkspaceRecordsMatch(w, targetLookup)
       );
 
       const existingEntry = matchIdx >= 0 ? healedWorkspaces[matchIdx] : null;
+      const { user_data_path: _stripLegacyAlias, ...cleanExistingEntry } = existingEntry || {};
       const nextEntry = {
-        ...(existingEntry || {}),
+        ...cleanExistingEntry,
         id: targetWorkspaceId,
         name: targetGameName,
         schema_id: targetSchemaId,
         live_path: cleanLive,
         mods_path: cleanMods,
         ...(cleanDocs
-          ? { docs_path: cleanDocs, user_data_path: cleanDocs }
-          : existingEntry?.docs_path
-            ? { docs_path: existingEntry.docs_path }
+          ? { docs_path: cleanDocs }
+          : cleanExistingEntry?.docs_path
+            ? { docs_path: cleanExistingEntry.docs_path }
             : {}),
         vault_path: spokeVaultPath,
         master_vault_path: effectiveMasterVault,
-        supabase_url: matchedWorkspace?.supabase_url ?? existingEntry?.supabase_url ?? null,
-        supabase_anon_key:
-          matchedWorkspace?.supabase_anon_key ?? existingEntry?.supabase_anon_key ?? null,
+        supabase_url: isTargetLocalSandbox
+          ? null
+          : matchedWorkspace?.supabase_url ?? cleanExistingEntry?.supabase_url ?? null,
+        supabase_anon_key: isTargetLocalSandbox
+          ? null
+          : matchedWorkspace?.supabase_anon_key ?? cleanExistingEntry?.supabase_anon_key ?? null,
+        ...(isTargetLocalSandbox ? { is_local_sandbox: true } : {}),
+        ...(isTargetExternalSpoke ? { is_external_spoke: true } : {}),
       };
 
-      const updatedWorkspaces = [...healedWorkspaces];
+      const updatedWorkspaces = healedWorkspaces.map((w: any) => {
+        if (!w || typeof w !== 'object') return w;
+        const { user_data_path: _dropAlias, ...rest } = w;
+        return rest;
+      });
       if (matchIdx >= 0) {
         updatedWorkspaces[matchIdx] = nextEntry;
       } else {
         updatedWorkspaces.push(nextEntry);
       }
 
+      const { user_data_path: _dropGlobalAlias, ...cleanGlobalBase } = existingGlobalConfig || {};
       const nextGlobalConfig = {
-        ...existingGlobalConfig,
+        ...cleanGlobalBase,
         vault_path: effectiveMasterVault,
         active_workspace_id: targetWorkspaceId,
         workspaces: updatedWorkspaces,
@@ -898,12 +923,8 @@ export default function WorkspaceFirstTimeSetup({
       const storeWorkspaces = useStore.getState().workspaces || [];
       if (storeWorkspaces.length > 0) {
         const mergedStore = storeWorkspaces.map((sw: any) => {
-          const localMatch = updatedWorkspaces.find(
-            (lw: any) =>
-              (!isPlaceholderWorkspaceKey(lw?.id) &&
-                String(lw.id).toLowerCase() === String(sw?.id || '').toLowerCase()) ||
-              (!isPlaceholderWorkspaceKey(lw?.schema_id) &&
-                String(lw.schema_id).toLowerCase() === String(sw?.schema_id || '').toLowerCase())
+          const localMatch = updatedWorkspaces.find((lw: any) =>
+            doWorkspaceRecordsMatch(lw, sw)
           );
           if (!localMatch) return sw;
           return {
@@ -1361,6 +1382,7 @@ export default function WorkspaceFirstTimeSetup({
               <CartographerMigrationWizardSection
                 vaultPath={vaultSubdirPreview}
                 livePath={livePathInput}
+                modsPath={modsPathInput}
                 docsPath={docsPathInput}
               />
             )}

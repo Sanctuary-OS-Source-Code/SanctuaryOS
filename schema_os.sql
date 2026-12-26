@@ -77,6 +77,8 @@ DECLARE
     v_secret_name TEXT := 'sanctuary_runtime:' || p_key;
     v_new_vault_id UUID;
 BEGIN
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_vault:' || v_secret_name));
+
     SELECT vault_secret_id INTO v_existing_vault_id
     FROM sanctuary_internal.runtime_secrets
     WHERE key = p_key;
@@ -140,6 +142,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION sanctuary_internal.cleanup_runtime_secret_vault() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_cleanup_runtime_secret_vault ON sanctuary_internal.runtime_secrets;
 CREATE TRIGGER trg_cleanup_runtime_secret_vault
     AFTER DELETE ON sanctuary_internal.runtime_secrets
@@ -156,6 +160,11 @@ BEGIN
             WHERE vault_secret_id IS NULL
               AND COALESCE(value, '') <> ''
               AND value <> '[VAULT_SEALED]'
+              AND key NOT IN (
+                  'last_hub_watchdog_sweep_epoch',
+                  'last_spoke_watchdog_sweep_epoch',
+                  'auth_session_scrub_trigger_status'
+              )
         LOOP
             PERFORM sanctuary_internal.write_runtime_secret(r.key, r.value);
         END LOOP;
@@ -255,6 +264,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.stamp_staging_owner_tag() FROM PUBLIC, anon, authenticated;
 
 CREATE TABLE IF NOT EXISTS public.sanctuary_schemas (
     id TEXT PRIMARY KEY,
@@ -387,6 +398,8 @@ BEGIN
     RETURN OLD;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.cleanup_spoke_credential_vault() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_cleanup_spoke_credential_vault ON sanctuary_internal.spoke_credentials;
 CREATE TRIGGER trg_cleanup_spoke_credential_vault
@@ -855,16 +868,37 @@ CREATE OR REPLACE FUNCTION sanctuary_internal.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
+DECLARE
+    v_raw_username TEXT := NULLIF(btrim(COALESCE(NEW.raw_user_meta_data->>'username', '')), '');
+    v_fallback_suffix TEXT := '_' || left(replace(NEW.id::text, '-', ''), 8);
+    v_candidate TEXT := v_raw_username;
 BEGIN
-    INSERT INTO public.profiles (id, username, role)
-    VALUES (
-        NEW.id,
-        NEW.raw_user_meta_data->>'username',
-        'citizen'
-    )
-    ON CONFLICT (id) DO NOTHING;
+    IF v_candidate IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.profiles WHERE lower(username) = lower(v_candidate) AND id <> NEW.id
+    ) THEN
+        v_candidate := left(v_candidate, 55) || v_fallback_suffix;
+    END IF;
+
+    BEGIN
+        INSERT INTO public.profiles (id, username, role)
+        VALUES (
+            NEW.id,
+            v_candidate,
+            'citizen'
+        )
+        ON CONFLICT (id) DO NOTHING;
+    EXCEPTION
+        WHEN unique_violation THEN
+            INSERT INTO public.profiles (id, username, role)
+            VALUES (
+                NEW.id,
+                COALESCE(left(v_raw_username, 55), 'Citizen') || v_fallback_suffix,
+                'citizen'
+            )
+            ON CONFLICT (id) DO NOTHING;
+    END;
     RETURN NEW;
 END;
 $$;
@@ -898,9 +932,10 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') IS DISTINCT FROM 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role'
        AND COALESCE(current_setting('sanctuary.internal_rpc', true), '') IS DISTINCT FROM 'true'
-       AND session_user NOT IN ('postgres', 'supabase_admin')
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role')
        AND NOT sanctuary_internal.is_hub_keeper()
     THEN
         IF TG_OP = 'INSERT' THEN
@@ -1060,6 +1095,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.prevent_audit_modifications() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS ensure_os_audit_log_immutability ON public.audit_logs;
 CREATE TRIGGER ensure_os_audit_log_immutability
     BEFORE UPDATE OR DELETE ON public.audit_logs
@@ -1083,8 +1120,9 @@ BEGIN
         RAISE EXCEPTION 'Retention window must be at least 30 days.';
     END IF;
 
-    IF COALESCE(auth.role(), '') IS DISTINCT FROM 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin')
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') IS DISTINCT FROM 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role')
        AND NOT sanctuary_internal.is_hub_keeper()
     THEN
         RAISE EXCEPTION 'Unauthorized: Only Keepers may prune archived Core OS audit logs.';
@@ -1096,6 +1134,7 @@ BEGIN
     WHERE created_at < (NOW() - make_interval(days => p_retention_days));
 
     GET DIAGNOSTICS v_deleted = ROW_COUNT;
+    PERFORM set_config('sanctuary.allow_audit_prune', 'false', true);
 
     INSERT INTO public.audit_logs (action, target_table, target_name, actor_id, reason, game_name)
     VALUES (
@@ -1158,7 +1197,15 @@ BEGIN
     WHERE id = p_user_id
     FOR UPDATE;
 
-    IF EXISTS (SELECT 1 FROM public.donation_event_nonces WHERE tx_hash = v_tx_hash) THEN
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
+    VALUES (v_tx_hash, v_day_utc)
+    ON CONFLICT (tx_hash) DO NOTHING;
+
+    IF NOT FOUND THEN
         RETURN jsonb_build_object(
             'already_redeemed', true,
             'dev_build_until', v_cur_until,
@@ -1167,9 +1214,6 @@ BEGIN
             'total_months_unlocked', v_cur_months
         );
     END IF;
-
-    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_tx_hash, v_day_utc);
 
     v_months_added := CASE
         WHEN p_amount_cents >= 500 THEN GREATEST(1, FLOOR(p_amount_cents / 500.0)::INTEGER)
@@ -1193,6 +1237,8 @@ BEGIN
         donation_credit_cents = 0,
         total_months_unlocked = v_new_months
     WHERE id = p_user_id;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'false', true);
 
     RETURN jsonb_build_object(
         'already_redeemed', false,
@@ -1228,6 +1274,7 @@ DECLARE
     v_norm_month TEXT := btrim(COALESCE(p_month_key, ''));
     v_norm_target TEXT := lower(regexp_replace(COALESCE(p_target_id, 'keepers_core'), '[^a-zA-Z0-9_-]', '', 'g'));
     v_clean_nonce TEXT := btrim(COALESCE(p_tx_nonce, ''));
+    v_tx_hash TEXT;
     v_day_utc TIMESTAMPTZ := DATE_TRUNC('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
     v_row public.monthly_donation_ledgers%ROWTYPE;
     v_next_cents BIGINT;
@@ -1246,6 +1293,8 @@ BEGIN
     IF v_norm_month = '' OR p_amount_cents <= 0 OR v_clean_nonce = '' THEN
         RAISE EXCEPTION 'Invalid ledger parameters';
     END IF;
+
+    v_tx_hash := encode(sha256(convert_to(v_clean_nonce, 'UTF8')), 'hex');
 
     INSERT INTO public.monthly_donation_ledgers (month_key, target_id, updated_at)
     VALUES (v_norm_month, v_norm_target, v_day_utc)
@@ -1268,8 +1317,19 @@ BEGIN
     END IF;
 
     INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_clean_nonce, v_day_utc)
+    VALUES (v_tx_hash, v_day_utc)
     ON CONFLICT (tx_hash) DO NOTHING;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'already_recorded', true,
+            'month_key', v_norm_month,
+            'target_id', v_norm_target,
+            'covered_cents', v_row.covered_cents,
+            'stripe_fees_cents', v_row.stripe_fees_cents,
+            'net_received_cents', v_row.net_received_cents
+        );
+    END IF;
 
     v_next_cents := GREATEST(0, v_row.covered_cents) + GREATEST(0, p_amount_cents);
     v_next_fees := GREATEST(0, v_row.stripe_fees_cents) + GREATEST(0, COALESCE(p_fee_cents, 0));
@@ -1357,8 +1417,9 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
     RETURN sanctuary_internal.read_runtime_secret(p_key);
@@ -1372,8 +1433,9 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
     PERFORM sanctuary_internal.write_runtime_secret(p_key, p_value);
@@ -1403,14 +1465,17 @@ DECLARE
     v_new_vault_id UUID;
     v_secret_name TEXT := 'sanctuary_spoke:' || p_game_id::text;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
     IF left(v_clean_env, 7) NOT IN ('enc:v1:', 'enc:v2:') THEN
         RAISE EXCEPTION 'Spoke credential must be sealed in an enc:v1 / enc:v2 envelope before DB storage';
     END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_vault:' || v_secret_name));
 
     SELECT vault_secret_id INTO v_existing_vault_id
     FROM sanctuary_internal.spoke_credentials
@@ -1497,8 +1562,9 @@ DECLARE
     v_rec RECORD;
     v_decrypted TEXT;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -1552,8 +1618,9 @@ DECLARE
     v_rec RECORD;
     v_decrypted TEXT;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -1592,10 +1659,13 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_vault:sanctuary_spoke:' || p_game_id::text));
 
     DELETE FROM sanctuary_internal.spoke_credentials WHERE game_id = p_game_id;
 END;
@@ -1623,8 +1693,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -1653,8 +1724,9 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -1696,9 +1768,17 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    DELETE FROM auth.webauthn_challenges
+    WHERE id = p_challenge_id
+      AND (expires_at IS NULL OR expires_at > NOW());
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'WebAuthn challenge expired or already consumed';
     END IF;
 
     UPDATE auth.webauthn_credentials
@@ -1714,8 +1794,6 @@ BEGIN
         'updated_at', updated_at,
         'last_used_at', last_used_at
     ) INTO v_result;
-
-    DELETE FROM auth.webauthn_challenges WHERE id = p_challenge_id;
 
     RETURN v_result;
 END;
@@ -1742,9 +1820,17 @@ AS $$
 DECLARE
     v_result JSONB;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    DELETE FROM auth.webauthn_challenges
+    WHERE id = p_challenge_id
+      AND (expires_at IS NULL OR expires_at > NOW());
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'WebAuthn challenge expired or already consumed';
     END IF;
 
     INSERT INTO auth.webauthn_credentials (
@@ -1783,8 +1869,6 @@ BEGIN
         'created_at', created_at,
         'updated_at', updated_at
     ) INTO v_result;
-
-    DELETE FROM auth.webauthn_challenges WHERE id = p_challenge_id;
 
     RETURN v_result;
 END;
@@ -1872,19 +1956,29 @@ BEGIN
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
         user_id = NULL,
-        user_hash = EXCLUDED.user_hash,
+        user_hash = COALESCE(EXCLUDED.user_hash, public.pwa_push_subscriptions.user_hash),
         handshake_token = EXCLUDED.handshake_token,
         staging_token = EXCLUDED.staging_token,
         companion_token = EXCLUDED.companion_token,
         device_label = NULL,
         subscribed_spokes = EXCLUDED.subscribed_spokes,
         prefs = EXCLUDED.prefs,
-        updated_at = NOW();
+        updated_at = NOW()
+    WHERE public.pwa_push_subscriptions.user_hash IS NULL
+       OR (
+           EXCLUDED.user_hash IS NOT NULL
+           AND public.pwa_push_subscriptions.user_hash = EXCLUDED.user_hash
+       );
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another blinded user hash';
+    END IF;
 
     RETURN jsonb_build_object('ok', true);
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.upsert_pwa_push_subscription(JSONB) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.upsert_pwa_push_subscription(JSONB) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_update_own_credentials(
@@ -1948,6 +2042,7 @@ BEGIN
         IF v_clean_email NOT LIKE 'zk-%@blind.%' THEN
             RAISE EXCEPTION 'Zero-PII Policy: Plaintext email storage is prohibited. Supply a blinded zk-*@blind.* alias.';
         END IF;
+        PERFORM pg_advisory_xact_lock(hashtext('sanctuary_blind_email:' || v_clean_email));
         IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email AND id <> v_uid) THEN
             RAISE EXCEPTION 'That email or blind alias is already registered to another account.';
         END IF;
@@ -2189,6 +2284,7 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.sanctuary_resolve_login_identifier(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.sanctuary_resolve_login_identifier(TEXT) TO anon, authenticated, service_role;
 
 -- ============================================================================
@@ -2395,7 +2491,9 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') = 'authenticated' THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         IF TG_OP = 'INSERT' THEN
             NEW.donation_url := NULL;
             NEW.payment_processor := 'STRIPE';
@@ -2407,6 +2505,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.protect_spoke_donation_fields() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_protect_spoke_donation_fields ON public.sanctuary_games;
 CREATE TRIGGER trg_protect_spoke_donation_fields
@@ -2420,7 +2520,9 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') = 'authenticated' THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         IF TG_OP = 'DELETE' THEN
             IF OLD.category = 'SpokeDonationConfig' THEN
                 RAISE EXCEPTION 'Forbidden: Spoke donation configuration is isolated to the Spoke Wayfinder';
@@ -2436,6 +2538,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.protect_spoke_donation_broadcasts() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_protect_spoke_donation_broadcasts ON public.keeper_system_broadcasts;
 CREATE TRIGGER trg_protect_spoke_donation_broadcasts
@@ -2541,8 +2645,9 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 BEGIN
-    IF COALESCE(auth.role(), '') = 'service_role'
-       OR session_user IN ('postgres', 'supabase_admin')
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+       OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+       OR session_user IN ('postgres', 'supabase_admin', 'service_role')
        OR sanctuary_internal.is_hub_staff() THEN
         RETURN NEW;
     END IF;
@@ -2585,6 +2690,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.guard_keeper_ticket_columns() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_guard_keeper_ticket_columns ON public.keeper_tickets;
 CREATE TRIGGER trg_guard_keeper_ticket_columns
@@ -2824,7 +2931,7 @@ CREATE POLICY "hub_staging_queue_update" ON public.citizen_staging_queue
     FOR UPDATE TO authenticated
     USING (
         length(user_token) >= 16
-        AND (owner_tag IS NULL OR owner_tag = (SELECT sanctuary_internal.current_staging_owner_tag()))
+        AND owner_tag = (SELECT sanctuary_internal.current_staging_owner_tag())
     )
     WITH CHECK (
         length(user_token) >= 16
@@ -3380,8 +3487,9 @@ DECLARE
     v_tickets_scrubbed INTEGER := 0;
     v_audit_scrubbed INTEGER := 0;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3463,8 +3571,9 @@ DECLARE
     v_dmca_purged INTEGER := 0;
     v_report_act_purged INTEGER := 0;
 BEGIN
-    IF COALESCE(auth.role(), '') <> 'service_role'
-       AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    IF COALESCE((SELECT auth.jwt() ->> 'role'), '') <> 'service_role'
+       AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+       AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
@@ -3890,6 +3999,19 @@ INSERT INTO public.spoke_schema_releases (
         30,
         false,
         true
+    ),
+    (
+        19,
+        '0019_concurrency_and_privilege_hardening',
+        'Concurrency & Privilege Hardening',
+        'Hardens Founding Wayfinder bootstrap, WebAuthn single-use challenge consumption, Ed25519 severed-Creator relink attestation, bulk ingestion ownership clamps, and column-level privilege guards.',
+        '["Serializes Founding Wayfinder bootstrap under an advisory lock with duplicate-username resilience and role-clobber protection.", "Consumes WebAuthn challenges atomically before touching credentials to block replay races.", "Verifies detached Ed25519 attestation signatures in-database for severed-Creator relinks and restricts bulk catalog ingestion to owned Creator profiles.", "Attaches column-level BEFORE INSERT OR UPDATE privilege guards on catalog, ticket, and application tables, removes DDL from STABLE inspectors, and tightens staging/ledger RLS."]'::jsonb,
+        'high',
+        '2026-12-25T00:00:00Z',
+        14,
+        30,
+        false,
+        true
     )
 ON CONFLICT (version) DO NOTHING;
 
@@ -3906,7 +4028,8 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (10, '0010_persistent_statutory_watchdog_cadence'),
     (11, '0011_red_team_hardening'),
     (12, '0012_spoke_schema_update_lifecycle'),
-    (13, '0013_spoke_schema_releases_registry')
+    (13, '0013_spoke_schema_releases_registry'),
+    (14, '0014_concurrency_and_auth_role_hardening')
 ON CONFLICT (version) DO NOTHING;
 
 SELECT 'Sanctuary OS Core Hub Schema V0.6.0-Dev.16 Initialized Successfully' AS status;

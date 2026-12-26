@@ -12,7 +12,10 @@ import {
 } from '../utils/bundledSchemas';
 import { postDevCoreAssetSync } from '../utils/devAssetSync';
 import { isGameVisibleToClient, resolveEffectiveLaunchStage } from '../utils/roleScopes';
-import { listExternalWorkspaces } from '../utils/externalWorkspaces';
+import {
+  listExternalWorkspaces,
+  listLocalSandboxWorkspaces,
+} from '../utils/externalWorkspaces';
 import {
   ModCategoryDescriptor,
   loadCachedModCategories,
@@ -191,6 +194,14 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
   if (safe.log_subdirs === undefined && preset.log_subdirs !== undefined) {
     safe.log_subdirs = [...preset.log_subdirs];
   }
+  if (safe.anticheat_guard === undefined && preset.anticheat_guard !== undefined) {
+    safe.anticheat_guard = preset.anticheat_guard ? { ...preset.anticheat_guard } : null;
+  }
+  if (safe.required_frameworks === undefined && preset.required_frameworks !== undefined) {
+    safe.required_frameworks = Array.isArray(preset.required_frameworks)
+      ? preset.required_frameworks.map((fw: any) => ({ ...fw }))
+      : [];
+  }
   if (!safe.paths) {
     safe.paths = { ...preset.paths };
   } else {
@@ -238,8 +249,101 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
   } else {
     safe.constraints = { ...(preset.constraints || {}), ...safe.constraints };
   }
+  if (
+    preset.constraints?.requires_storefront_launcher === true &&
+    safe.constraints?.requires_storefront_launcher !== false &&
+    Array.isArray(preset.executable_names) &&
+    preset.executable_names.length > 0 &&
+    Array.isArray(safe.executable_names)
+  ) {
+    const preferredLauncherExe = String(preset.executable_names[0] || '').trim();
+    const existingIdx = safe.executable_names.findIndex(
+      (e: any) => String(e || '').trim().toLowerCase() === preferredLauncherExe.toLowerCase()
+    );
+    if (preferredLauncherExe && existingIdx > 0) {
+      safe.executable_names = [
+        safe.executable_names[existingIdx],
+        ...safe.executable_names.filter((_: any, idx: number) => idx !== existingIdx),
+      ];
+    }
+  }
   if (!Array.isArray(safe.install_routes)) {
     safe.install_routes = [...(preset.install_routes || [])];
+  } else if (Array.isArray(preset.install_routes) && preset.install_routes.length > 0) {
+    safe.install_routes = safe.install_routes.map((sr: any) => {
+      const pr = preset.install_routes.find(
+        (p: any) => p?.id && sr?.id && String(p.id) === String(sr.id)
+      );
+      if (!pr) return sr;
+      const mergedRoute = { ...sr };
+      if (
+        pr.flatten_parent_prefix_separator &&
+        !mergedRoute.flatten_parent_prefix_separator
+      ) {
+        mergedRoute.flatten_parent_prefix_separator = pr.flatten_parent_prefix_separator;
+      }
+      if (
+        Array.isArray(pr.flatten_parent_prefixes) &&
+        !Array.isArray(mergedRoute.flatten_parent_prefixes)
+      ) {
+        mergedRoute.flatten_parent_prefixes = [...pr.flatten_parent_prefixes];
+      }
+      // Upgrade legacy `folder_match: "stream"` when preset widened route to unscoped `""`
+      if (
+        String(pr.folder_match || "").trim() === "" &&
+        String(mergedRoute.folder_match || "").trim().toLowerCase() === "stream"
+      ) {
+        mergedRoute.folder_match = "";
+      }
+      if (Array.isArray(pr.extensions)) {
+        const unionExts = [...(Array.isArray(mergedRoute.extensions) ? mergedRoute.extensions : [])];
+        for (const ext of pr.extensions) {
+          if (!unionExts.some((e: any) => String(e).toLowerCase() === String(ext).toLowerCase())) {
+            unionExts.push(ext);
+          }
+        }
+        mergedRoute.extensions = unionExts;
+      }
+      return mergedRoute;
+    });
+  }
+  if (Array.isArray(preset.dlc_subdirs) && Array.isArray(safe.dlc_subdirs)) {
+    const presetHasModsDlc = preset.dlc_subdirs.some((d: any) =>
+      String(d || "").trim().toLowerCase().startsWith("mods/")
+    );
+    if (!presetHasModsDlc) {
+      safe.dlc_subdirs = safe.dlc_subdirs.filter(
+        (d: any) => !String(d || "").trim().toLowerCase().startsWith("mods/")
+      );
+    }
+  }
+  if (Array.isArray(preset.log_subdirs) && preset.log_subdirs.length > 0) {
+    const curLogSubs = Array.isArray(safe.log_subdirs) ? [...safe.log_subdirs] : [];
+    for (const sub of preset.log_subdirs) {
+      if (!curLogSubs.some((s: any) => String(s).toLowerCase() === String(sub).toLowerCase())) {
+        curLogSubs.push(sub);
+      }
+    }
+    safe.log_subdirs = curLogSubs;
+  }
+  if (Array.isArray(preset.exception_logs) && preset.exception_logs.length > 0) {
+    const curExLogs = Array.isArray(safe.exception_logs) ? [...safe.exception_logs] : [];
+    for (const matcher of preset.exception_logs) {
+      const key = JSON.stringify(matcher);
+      if (!curExLogs.some((m: any) => JSON.stringify(m) === key)) {
+        curExLogs.push({ ...matcher });
+      }
+    }
+    safe.exception_logs = curExLogs;
+  }
+  if (Array.isArray(preset.exception_rules) && preset.exception_rules.length > 0) {
+    const curRules = Array.isArray(safe.exception_rules) ? [...safe.exception_rules] : [];
+    for (const rule of preset.exception_rules) {
+      if (!curRules.some((r: any) => r?.id && String(r.id) === String(rule.id))) {
+        curRules.push({ ...rule });
+      }
+    }
+    safe.exception_rules = curRules;
   }
   if (Array.isArray(preset.conflict_analyzers)) {
     if (!Array.isArray(safe.conflict_analyzers) || safe.conflict_analyzers.length === 0) {
@@ -286,8 +390,50 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
       engine_state_targets: [...(preset.time_capsule?.engine_state_targets || [])],
       save_airgap_targets: [...(preset.time_capsule?.save_airgap_targets || [])],
     };
-  } else if (!safe.time_capsule.save_airgap_targets) {
-    safe.time_capsule.save_airgap_targets = [...(preset.time_capsule?.save_airgap_targets || [])];
+  } else {
+    if (!safe.time_capsule.save_airgap_targets) {
+      safe.time_capsule.save_airgap_targets = [...(preset.time_capsule?.save_airgap_targets || [])];
+    }
+    const curEngineTargets = Array.isArray(safe.time_capsule.engine_state_targets)
+      ? safe.time_capsule.engine_state_targets
+      : [];
+    const hasLegacyOversizedRootTargets =
+      curEngineTargets.some((t: any) => String(t?.path || '').trim().toLowerCase() === 'mods') &&
+      curEngineTargets.some((t: any) => String(t?.path || '').trim().toLowerCase() === 'update') &&
+      Array.isArray(preset.time_capsule?.engine_state_targets) &&
+      !preset.time_capsule.engine_state_targets.some(
+        (t: any) => String(t?.path || '').trim().toLowerCase() === 'mods'
+      );
+    if (hasLegacyOversizedRootTargets) {
+      safe.time_capsule.engine_state_targets = [
+        ...preset.time_capsule.engine_state_targets,
+      ];
+    }
+  }
+  if (!safe.version_extraction && preset.version_extraction) {
+    safe.version_extraction = { ...preset.version_extraction };
+  } else if (safe.version_extraction && Array.isArray(preset.version_extraction?.fallback_paths)) {
+    const launcherBoot =
+      safe.constraints?.requires_storefront_launcher && Array.isArray(preset.executable_names)
+        ? String(preset.executable_names[0] || '').trim().toLowerCase()
+        : '';
+    const mergedFallbacks = [
+      ...(Array.isArray(safe.version_extraction.fallback_paths)
+        ? safe.version_extraction.fallback_paths
+        : []),
+      ...preset.version_extraction.fallback_paths,
+    ].filter((p: any, idx: number, arr: any[]) => {
+      const clean = String(p || '').trim();
+      if (!clean) return false;
+      if (launcherBoot && clean.toLowerCase() === launcherBoot) return false;
+      return arr.findIndex((x: any) => String(x || '').trim().toLowerCase() === clean.toLowerCase()) === idx;
+    });
+    if (mergedFallbacks.length > 0) {
+      safe.version_extraction = {
+        ...safe.version_extraction,
+        fallback_paths: mergedFallbacks,
+      };
+    }
   }
   if (!safe.load_order) {
     safe.load_order = {
@@ -344,6 +490,9 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
       profile_isolated_dirs: Array.isArray(preset.deployment.profile_isolated_dirs)
         ? [...preset.deployment.profile_isolated_dirs]
         : undefined,
+      structured_merges: Array.isArray(preset.deployment.structured_merges)
+        ? [...preset.deployment.structured_merges]
+        : undefined,
     };
   } else if (safe.deployment && preset.deployment) {
     safe.deployment = {
@@ -371,6 +520,11 @@ export const getSafeSchema = (raw: any, fallbackId: string) => {
         ? safe.deployment.profile_isolated_dirs
         : Array.isArray(preset.deployment.profile_isolated_dirs)
           ? [...preset.deployment.profile_isolated_dirs]
+          : undefined,
+      structured_merges: Array.isArray(safe.deployment.structured_merges)
+        ? safe.deployment.structured_merges
+        : Array.isArray(preset.deployment.structured_merges)
+          ? [...preset.deployment.structured_merges]
           : undefined,
     };
   }
@@ -1170,7 +1324,36 @@ const mergeGamesWithLocalWorkspaces = (games: any[], localWorkspaces: any[] = []
     };
   });
 
-  return [...hubMerged, ...externalMerged];
+  const sandboxMerged = listLocalSandboxWorkspaces().map((sb) => {
+    const existingSb = (localWorkspaces || []).find(
+      (lw: any) => String(lw?.id || '').trim().toLowerCase() === sb.id.toLowerCase()
+    );
+    return {
+      id: sb.id,
+      game_id: sb.schema_id,
+      name:
+        existingSb?.name && !isPlaceholderWorkspaceKey(existingSb.name)
+          ? existingSb.name
+          : sb.name,
+      schema_id: sb.schema_id,
+      preset_id: sb.preset_id,
+      icon: sb.icon,
+      supabase_url: '',
+      supabase_anon_key: '',
+      is_local_sandbox: true,
+      has_custom_schema: Boolean(sb.has_custom_schema),
+      is_keepers_only: false,
+      launch_stage: 'live',
+      live_path: existingSb?.live_path,
+      mods_path: existingSb?.mods_path,
+      vault_path: existingSb?.vault_path,
+      master_vault_path: existingSb?.master_vault_path,
+      docs_path: existingSb?.docs_path ?? existingSb?.user_data_path,
+      user_data_path: existingSb?.user_data_path ?? existingSb?.docs_path,
+    };
+  });
+
+  return [...hubMerged, ...externalMerged, ...sandboxMerged];
 };
 
 interface GlobalState {

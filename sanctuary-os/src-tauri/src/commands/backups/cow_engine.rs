@@ -15,6 +15,42 @@ use tauri::{Emitter, Manager};
 #[allow(unused_imports)]
 use super::{inspect_and_restore::*, snapshot_ops::*};
 
+static SNAPSHOT_CANCEL_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SNAPSHOT_ACTIVE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(super) struct SnapshotRunGuard;
+
+impl SnapshotRunGuard {
+    pub(super) fn acquire() -> Self {
+        SNAPSHOT_ACTIVE_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for SnapshotRunGuard {
+    fn drop(&mut self) {
+        SNAPSHOT_ACTIVE_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub(super) fn is_snapshot_currently_running() -> bool {
+    SNAPSHOT_ACTIVE_RUNNING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub(super) fn reset_snapshot_cancel() {
+    SNAPSHOT_CANCEL_REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(super) fn request_snapshot_cancel() {
+    SNAPSHOT_CANCEL_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(super) fn is_snapshot_cancel_requested() -> bool {
+    SNAPSHOT_CANCEL_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(super) fn copy_file_with_progress<F>(
     src: &Path,
     dest: &Path,
@@ -41,6 +77,13 @@ where
         let _ = std::fs::remove_file(dest);
     }
 
+    if is_snapshot_cancel_requested() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "BACKUP_CANCELLED",
+        ));
+    }
+
     const STREAM_THRESHOLD: u64 = 4 * 1024 * 1024; // 4 MB
     if src_len < STREAM_THRESHOLD {
         std::fs::copy(src, dest)?;
@@ -64,6 +107,14 @@ where
     let mut copied: u64 = 0;
 
     loop {
+        if is_snapshot_cancel_requested() {
+            drop(dest_file);
+            let _ = std::fs::remove_file(dest);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "BACKUP_CANCELLED",
+            ));
+        }
         let n = src_file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -459,6 +510,9 @@ pub(super) fn seal_snapshot_parallel_cow(
     };
 
     let process_job = |job: &ClassifiedJob| {
+        if is_snapshot_cancel_requested() {
+            return;
+        }
         // Record delta math against previous snapshot regardless of whether written via hardlink pointer or byte copy
         if !job.unchanged_from_prev {
             diff_size_atomic.fetch_add(job.src_len, Ordering::Relaxed);

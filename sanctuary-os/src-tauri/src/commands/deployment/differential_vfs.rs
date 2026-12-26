@@ -93,7 +93,10 @@ impl DeploymentPlan {
         asset_last_wins: bool,
         mods_dir: &Path,
     ) -> bool {
-        if crate::utils::is_protected_drm_or_anticheat_target(&dest) {
+        if crate::utils::is_protected_drm_or_anticheat_target(&dest)
+            || crate::utils::is_blocked_deployable_os_executable(&source)
+            || crate::utils::is_blocked_deployable_os_executable(&dest)
+        {
             return false;
         }
         let key = crate::utils::normalize_path_key(&dest);
@@ -136,7 +139,10 @@ impl DeploymentPlan {
         asset_last_wins: bool,
         mods_dir: &Path,
     ) -> bool {
-        if crate::utils::is_protected_drm_or_anticheat_target(&dest) {
+        if crate::utils::is_protected_drm_or_anticheat_target(&dest)
+            || crate::utils::is_blocked_deployable_os_executable(&source)
+            || crate::utils::is_blocked_deployable_os_executable(&dest)
+        {
             return false;
         }
         let key = crate::utils::normalize_path_key(&dest);
@@ -167,7 +173,10 @@ impl DeploymentPlan {
         is_mutable_cfg: bool,
         asset_last_wins: bool,
     ) -> bool {
-        if crate::utils::is_protected_drm_or_anticheat_target(&target_file) {
+        if crate::utils::is_protected_drm_or_anticheat_target(&target_file)
+            || crate::utils::is_blocked_deployable_os_executable(&source)
+            || crate::utils::is_blocked_deployable_os_executable(&target_file)
+        {
             return false;
         }
         let key = crate::utils::normalize_path_key(&target_file);
@@ -200,22 +209,27 @@ impl DeploymentPlan {
     }
 }
 
-pub fn plan_structure_nodes(
+pub fn plan_structure_nodes_with_routes(
     plan: &mut DeploymentPlan,
     schema: &Option<crate::schema::GameSchema>,
     nodes: &[StructureNode],
     current_target_dir: &Path,
     mods_dir: &Path,
+    live_root: &Path,
+    docs_root: &Path,
     vault_mods_lane: &Path,
     folders_to_check: &[&str],
     allow_write: bool,
     asset_last_wins: bool,
+    mut active_mod_sources: Option<&mut Vec<PathBuf>>,
 ) -> usize {
     let target_roots = [current_target_dir.to_path_buf()];
+    let mods_allowed_roots = [mods_dir.to_path_buf()];
     let vault_roots = [vault_mods_lane.to_path_buf()];
     let exts = crate::game_logic::get_supported_extensions(schema);
     let config_exts = crate::game_logic::get_config_extensions(schema);
     let editable_exts = crate::game_logic::get_editable_config_extensions(schema);
+    let install_routes = crate::game_logic::get_install_routes(schema);
     let mut planned_count = 0usize;
 
     for node in nodes {
@@ -231,16 +245,19 @@ pub fn plan_structure_nodes(
             }
             plan.record_ancestor_dirs(&next_target_dir, mods_dir);
             if let Some(children) = &node.children {
-                planned_count += plan_structure_nodes(
+                planned_count += plan_structure_nodes_with_routes(
                     plan,
                     schema,
                     children,
                     &next_target_dir,
                     mods_dir,
+                    live_root,
+                    docs_root,
                     vault_mods_lane,
                     folders_to_check,
                     allow_write,
                     asset_last_wins,
+                    active_mod_sources.as_deref_mut(),
                 );
             }
         } else if node.node_type == "file" {
@@ -297,6 +314,20 @@ pub fn plan_structure_nodes(
             if crate::utils::ensure_strict_descendant_of_roots(&source, &vault_roots).is_err() {
                 continue;
             }
+            if let Some(srcs) = active_mod_sources.as_deref_mut() {
+                if !srcs.contains(&source) {
+                    srcs.push(source.clone());
+                }
+                if let Some(parent_dir) = source.parent() {
+                    if parent_dir != vault_mods_lane
+                        && parent_dir.starts_with(vault_mods_lane)
+                        && !srcs.iter().any(|p| p == parent_dir)
+                    {
+                        srcs.push(parent_dir.to_path_buf());
+                    }
+                }
+            }
+
             let mut final_name = node.name.trim().to_string();
             if final_name.starts_with("*.") {
                 final_name = source
@@ -325,9 +356,60 @@ pub fn plan_structure_nodes(
                     .unwrap_or_default();
                 let is_mutable =
                     config_exts.contains(&ext_low) || editable_exts.contains(&ext_low);
+
+                let rel_in_structure = target_path
+                    .strip_prefix(mods_dir)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| final_name.clone());
+
+                if !install_routes.is_empty() {
+                    if let Some((routed_dest, _base_root, preserve_vanilla, _apply_pfx)) =
+                        super::playset_deploy::resolve_route_for_file(
+                            &source,
+                            &rel_in_structure,
+                            &install_routes,
+                            live_root,
+                            docs_root,
+                            mods_dir,
+                        )
+                    {
+                        if plan.record_route(
+                            source,
+                            routed_dest,
+                            preserve_vanilla,
+                            allow_write,
+                            is_mutable,
+                            asset_last_wins,
+                        ) {
+                            planned_count += 1;
+                        }
+                        continue;
+                    }
+                }
+
+                let final_vfs_target = if let (Ok(rel_in_mods), Some(ext_limit)) = (
+                    target_path.strip_prefix(mods_dir),
+                    crate::commands::library::resolve_max_depth_for_extension(schema, &ext_low),
+                ) {
+                    let clamped = crate::commands::library::clamp_relative_path_depth(
+                        rel_in_mods,
+                        Some(ext_limit),
+                    );
+                    let cand = mods_dir.join(clamped);
+                    if crate::utils::ensure_strict_descendant_of_roots(&cand, &mods_allowed_roots)
+                        .is_ok()
+                    {
+                        cand
+                    } else {
+                        target_path
+                    }
+                } else {
+                    target_path
+                };
+
                 if plan.record_vfs_file(
                     source,
-                    target_path,
+                    final_vfs_target,
                     allow_write,
                     is_mutable,
                     asset_last_wins,
@@ -348,7 +430,7 @@ fn normalized_canonical_key(path: &Path) -> Option<String> {
 }
 
 #[cfg(target_os = "windows")]
-fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
+pub(crate) fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -373,7 +455,7 @@ fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
+pub(crate) fn files_share_same_inode(src: &Path, dst: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(m_src) = std::fs::metadata(src) else {
         return false;
@@ -767,15 +849,42 @@ pub fn reconcile_vfs_deployment(
     shared_with_vanilla: bool,
     plan: &DeploymentPlan,
 ) -> Vec<String> {
+    reconcile_vfs_deployment_with_live_root(
+        mods_dir,
+        vault_path,
+        vault_mods_lane,
+        game_schema,
+        shared_with_vanilla,
+        None,
+        plan,
+    )
+}
+
+pub fn reconcile_vfs_deployment_with_live_root(
+    mods_dir: &Path,
+    vault_path: &str,
+    vault_mods_lane: &Path,
+    game_schema: &Option<crate::schema::GameSchema>,
+    shared_with_vanilla: bool,
+    live_root_opt: Option<&Path>,
+    plan: &DeploymentPlan,
+) -> Vec<String> {
     let prior_tracked_set = collect_prior_tracked_vfs_set(mods_dir, vault_path);
     let manifest_leaf = crate::game_logic::resolve_manifest_leaf_lower(game_schema);
     let supported_exts = crate::game_logic::get_supported_extensions(game_schema);
     let rescue_lane = (!vault_mods_lane.as_os_str().is_empty()).then(|| vault_mods_lane.to_path_buf());
-    let vanilla_baseline_set = if shared_with_vanilla {
+    let vanilla_baseline_set = if let Some(lr) = live_root_opt.filter(|p| !p.as_os_str().is_empty()) {
+        crate::commands::game_info::load_vanilla_baseline_rel_set_for_dir(vault_path, mods_dir, lr)
+    } else if shared_with_vanilla {
         crate::commands::game_info::load_vanilla_baseline_rel_set(vault_path)
     } else {
         None
     };
+    let has_vanilla_files_in_mods_dir = live_root_opt
+        .filter(|lr| !lr.as_os_str().is_empty() && crate::utils::path_is_within_root(mods_dir, lr))
+        .and_then(|_| vanilla_baseline_set.as_ref().map(|s| !s.is_empty()))
+        .unwrap_or(false);
+    let shared_with_vanilla = shared_with_vanilla || has_vanilla_files_in_mods_dir;
 
     let mut stale_links_and_files: Vec<PathBuf> = Vec::new();
     let mut untracked_dedicated_files: Vec<PathBuf> = Vec::new();
@@ -804,13 +913,10 @@ pub fn reconcile_vfs_deployment(
         if parent_is_root && !manifest_leaf.is_empty() && fname_lower == manifest_leaf {
             continue;
         }
-        if fname_lower.starts_with(".sanctuary_")
-            && fname_lower != ".sanctuary_deploy_journal.jsonl"
-            && fname_lower != ".sanctuary_deployed_links.json"
-        {
-            continue;
-        }
-        if fname_lower == ".sanctuary_deployed_links.json" {
+        if fname_lower.starts_with(".sanctuary_") {
+            if fname_lower == ".sanctuary_deploy_journal.jsonl" && plan.vfs_ops.is_empty() {
+                stale_links_and_files.push(path);
+            }
             continue;
         }
 
@@ -1416,6 +1522,154 @@ mod tests {
             std::fs::read(vault_mods.join("_Generated_Outputs/meshes/GeneratedBehavior.hkx")).unwrap(),
             b"EXTERNAL_TOOL_GENERATED_OUTPUT"
         );
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_plan_structure_nodes_with_routes_projects_multi_root_and_enforces_extension_depth() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_structure_routes_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let vault_mods = base.join("Vault/Mods");
+        let mods_dir = base.join("ActiveMods");
+        let live_dir = base.join("GameLiveRoot");
+        let docs_dir = base.join("UserDocsRoot");
+        std::fs::create_dir_all(vault_mods.join("MultiRootSuite")).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        std::fs::create_dir_all(&live_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+
+        let hook_src = vault_mods.join("MultiRootSuite/EngineHook.modhook");
+        let slot_src = vault_mods.join("MultiRootSuite/UserPreset.modslot");
+        let deep_script_src = vault_mods.join("MultiRootSuite/RuntimeLogic.modscript");
+        let merge_xml_src = vault_mods.join("MultiRootSuite/manifest_fragment.xml");
+        std::fs::write(&hook_src, b"HOOK_BIN").unwrap();
+        std::fs::write(&slot_src, b"PRESET_SLOT").unwrap();
+        std::fs::write(&deep_script_src, b"SCRIPT_BYTES").unwrap();
+        std::fs::write(&merge_xml_src, b"<List><Item>custom_pack</Item></List>").unwrap();
+
+        let schema: crate::schema::GameSchema = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "game_id": "synthetic_multi_root",
+            "title": "Synthetic Multi-Root Engine",
+            "extensions": {
+                "supported": [".modhook", ".modslot", ".modscript", ".xml"],
+                "configs": [".xml"]
+            },
+            "workbench": {
+                "editable_extensions": [".xml"]
+            },
+            "constraints": {
+                "max_folder_depth": 5,
+                "max_depth_by_extension": {
+                    ".modscript": 1
+                }
+            },
+            "install_routes": [
+                {
+                    "id": "route_live_hooks",
+                    "extensions": [".modhook"],
+                    "folder_match": "hooks",
+                    "target_root": "live_path",
+                    "target_subdir": "plugins"
+                },
+                {
+                    "id": "route_user_presets",
+                    "extensions": [".modslot"],
+                    "target_root": "docs_path",
+                    "target_subdir": "Presets"
+                }
+            ]
+        }))
+        .unwrap();
+
+        let nodes = vec![
+            StructureNode {
+                name: "hooks".into(),
+                node_type: "folder".into(),
+                assigned_mod_name: None,
+                children: Some(vec![StructureNode {
+                    name: "EngineHook.modhook".into(),
+                    node_type: "file".into(),
+                    assigned_mod_name: Some("MultiRootSuite/EngineHook.modhook".into()),
+                    children: None,
+                }]),
+            },
+            StructureNode {
+                name: "nested_presets".into(),
+                node_type: "folder".into(),
+                assigned_mod_name: None,
+                children: Some(vec![StructureNode {
+                    name: "UserPreset.modslot".into(),
+                    node_type: "file".into(),
+                    assigned_mod_name: Some("MultiRootSuite/UserPreset.modslot".into()),
+                    children: None,
+                }]),
+            },
+            StructureNode {
+                name: "LevelOne".into(),
+                node_type: "folder".into(),
+                assigned_mod_name: None,
+                children: Some(vec![StructureNode {
+                    name: "TooDeepLevelTwo".into(),
+                    node_type: "folder".into(),
+                    assigned_mod_name: None,
+                    children: Some(vec![StructureNode {
+                        name: "RuntimeLogic.modscript".into(),
+                        node_type: "file".into(),
+                        assigned_mod_name: Some("MultiRootSuite/RuntimeLogic.modscript".into()),
+                        children: None,
+                    }]),
+                }]),
+            },
+            StructureNode {
+                name: "manifest_fragment.xml".into(),
+                node_type: "file".into(),
+                assigned_mod_name: Some("MultiRootSuite/manifest_fragment.xml".into()),
+                children: None,
+            },
+        ];
+
+        let mut plan = DeploymentPlan::default();
+        let mut active_sources: Vec<PathBuf> = Vec::new();
+        let planned = plan_structure_nodes_with_routes(
+            &mut plan,
+            &Some(schema),
+            &nodes,
+            &mods_dir,
+            &mods_dir,
+            &live_dir,
+            &docs_dir,
+            &vault_mods,
+            &[""],
+            false,
+            true,
+            Some(&mut active_sources),
+        );
+
+        assert_eq!(planned, 4);
+        // 1. live_path + docs_path routes land in plan.routes
+        let routed_dests: Vec<PathBuf> = plan
+            .routes
+            .iter()
+            .filter_map(|o| o.as_ref().map(|r| r.target_file.clone()))
+            .collect();
+        assert!(routed_dests.contains(&live_dir.join("plugins/EngineHook.modhook")));
+        assert!(routed_dests.contains(&docs_dir.join("Presets/UserPreset.modslot")));
+
+        // 2. .modscript exceeding max_depth_by_extension (depth 2 > max 1) is clamped safely to depth 1!
+        let vfs_dests: Vec<PathBuf> = plan
+            .vfs_ops
+            .iter()
+            .filter_map(|o| o.as_ref().map(|v| v.dest().to_path_buf()))
+            .collect();
+        assert!(vfs_dests.contains(&mods_dir.join("LevelOne/RuntimeLogic.modscript")));
+        assert!(!vfs_dests.contains(&mods_dir.join("LevelOne/TooDeepLevelTwo/RuntimeLogic.modscript")));
+
+        // 3. active_mod_sources recorded so structured_merges can compile fragments from folder_structure mods
+        assert!(active_sources.contains(&merge_xml_src));
 
         let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
     }

@@ -677,8 +677,8 @@ pub async fn ingest_dropped_file(
             );
         }
 
-        // Branch 2: Pure-Rust / Audited Bounded Archive Extraction into Staging First (.zip, .7z, .rar; respects native .jar/.zip mods)
-        if is_archive_ext && matches!(ext.as_str(), "zip" | "7z" | "rar") {
+        // Branch 2: Pure-Rust / Audited Bounded Archive Extraction into Staging First (respects schema archive_containers + native script archives)
+        if is_archive_ext {
             let source_len = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
             crate::utils::check_available_disk_space(&vault_root, source_len.saturating_mul(2))?;
 
@@ -849,13 +849,31 @@ pub async fn ingest_dropped_file(
             }
 
             // Strip any inert `fomod/` metadata folder (at root or nested wrapper depth) for non-FOMOD archives before normal Vault placement
-            let staged_hashes: Vec<(ExtractedZipEntry, String)> = staged_hashes
+            let mut staged_hashes: Vec<(ExtractedZipEntry, String)> = staged_hashes
                 .into_iter()
                 .filter(|(entry, _)| {
                     let rel_low = entry.rel_path.to_string_lossy().replace('\\', "/").to_lowercase();
                     !rel_low.split('/').any(|seg| seg == "fomod")
                 })
                 .collect();
+
+            // Declarative Package Assembly (`assembly.xml`) Unroller: unrolls container-targeted packages into VFS / `install_routes` trees + `.sanctuary.merge.json` sidecars
+            let raw_staged_entries: Vec<ExtractedZipEntry> =
+                staged_hashes.iter().map(|(e, _)| e.clone()).collect();
+            if let Ok(Some(unrolled)) =
+                super::package_assembly::try_unroll_package_assembly_in_staging(
+                    &stage_dir,
+                    &raw_staged_entries,
+                    &game_schema,
+                )
+            {
+                let mut rebuilt = Vec::with_capacity(unrolled.files.len());
+                for entry in unrolled.files {
+                    let h = calculate_hash(&entry.staged_path).unwrap_or_default();
+                    rebuilt.push((entry, h));
+                }
+                staged_hashes = rebuilt;
+            }
 
             // Step B: Parse optional `.sanctuary.manifest.json` / `.sanctuary.override.json` lineage claims
             let zip_manifest_json = extraction.sanctuary_manifest_json;
@@ -950,11 +968,12 @@ pub async fn ingest_dropped_file(
                 let is_primary_mod_binary =
                     supported.contains(&zf_ext) || twin_exts.contains(&zf_ext);
                 let zf_ext_with_dot = format!(".{}", zf_ext);
-                let is_setting_file = game_schema
-                    .as_ref()
-                    .and_then(|s| s.extensions.ignore_unidentified.as_ref())
-                    .map(|list| list.contains(&zf_ext_with_dot))
-                    .unwrap_or(false);
+                let is_setting_file = !file_name_str.starts_with(".sanctuary.")
+                    && game_schema
+                        .as_ref()
+                        .and_then(|s| s.extensions.ignore_unidentified.as_ref())
+                        .map(|list| list.contains(&zf_ext_with_dot))
+                        .unwrap_or(false);
 
                 if is_primary_mod_binary && !malware_override {
                     crate::game_logic::verify_schema_magic_bytes(&entry.staged_path, &game_schema)?;

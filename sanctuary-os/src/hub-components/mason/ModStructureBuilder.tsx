@@ -4,6 +4,7 @@ import { useStore } from "../../store";
 import {
   CustomDropdown,
   HoverTooltip,
+  VAULT_CHIP_CLASS,
   getExtensionRegex,
   isScriptExtension,
   openModDossier,
@@ -579,6 +580,185 @@ export default function ModStructureBuilder({
     });
   };
 
+  const schemaRouteFolderScaffolds = useMemo(() => {
+    const routes = Array.isArray(activeGameSchema?.install_routes)
+      ? activeGameSchema.install_routes
+      : [];
+    const seen = new Set<string>();
+    const existingTopLower = new Set(
+      (structure || [])
+        .filter((n) => isFolderNode(n))
+        .map((n) => String(n.name || "").trim().toLowerCase())
+    );
+    const out: Array<{ folderMatch: string; label: string }> = [];
+    for (const r of routes) {
+      const fm = String(r?.folder_match || "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "")
+        .trim();
+      if (!fm) continue;
+      const key = fm.toLowerCase();
+      const firstSeg = key.split("/")[0];
+      if (seen.has(key) || existingTopLower.has(firstSeg)) continue;
+      seen.add(key);
+      out.push({
+        folderMatch: fm,
+        label: r?.label ? `${fm}/` : `${fm}/`,
+      });
+    }
+    return out;
+  }, [activeGameSchema?.install_routes, structure]);
+
+  const handleScaffoldRoutePath = (rawFolderMatch: string) => {
+    const segs = rawFolderMatch
+      .replace(/\\/g, "/")
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segs.length === 0) return;
+
+    const ensurePath = (nodes: StructureNode[], idx: number): StructureNode[] => {
+      const seg = segs[idx];
+      const existingIdx = nodes.findIndex(
+        (n) => isFolderNode(n) && String(n.name || "").toLowerCase() === seg.toLowerCase()
+      );
+      if (existingIdx !== -1) {
+        if (idx + 1 >= segs.length) return nodes;
+        const copy = [...nodes];
+        copy[existingIdx] = {
+          ...copy[existingIdx],
+          type: "folder",
+          children: ensurePath(copy[existingIdx].children || [], idx + 1),
+        };
+        return copy;
+      }
+      const created: StructureNode = {
+        id: `folder_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        name: seg,
+        type: "folder",
+        children: idx + 1 < segs.length ? ensurePath([], idx + 1) : [],
+      };
+      return [...nodes, created];
+    };
+
+    onChange(ensurePath(Array.isArray(structure) ? structure : [], 0));
+  };
+
+  const evaluateFileSchemaRouting = (folderPath: string, fileName: string, ext: string) => {
+    const relFolder = folderPath.startsWith(rootModsLabel)
+      ? folderPath.slice(rootModsLabel.length)
+      : folderPath;
+    const cleanFolder = relFolder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const relFull = cleanFolder ? `${cleanFolder}/${fileName}` : fileName;
+    const relSegs = relFull.split("/").filter(Boolean);
+    const folderDepth = Math.max(0, relSegs.length - 1);
+    const fnameLower = fileName.toLowerCase();
+    const extNorm = ext.startsWith(".") ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
+
+    let routeDestinationLabel: string | null = null;
+    const routes = Array.isArray(activeGameSchema?.install_routes)
+      ? activeGameSchema.install_routes
+      : [];
+    for (const route of routes) {
+      const rExts: string[] = Array.isArray(route?.extensions) ? route.extensions : [];
+      const rNames: string[] = Array.isArray(route?.file_names)
+        ? route.file_names.filter((n: any) => String(n || "").trim().length > 0)
+        : [];
+      const fmClean = String(route?.folder_match || "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "")
+        .trim();
+
+      const hasExt = rExts.length > 0;
+      const hasNames = rNames.length > 0;
+      const hasFolder = fmClean.length > 0;
+      if (!hasExt && !hasNames && !hasFolder) continue;
+
+      const extOk =
+        !hasExt ||
+        rExts.some((re) => {
+          const c = String(re || "").trim().toLowerCase();
+          return (c.startsWith(".") ? c : `.${c}`) === extNorm;
+        });
+      const nameOk =
+        !hasNames ||
+        rNames.some((rn) => String(rn || "").trim().toLowerCase() === fnameLower);
+
+      let folderOk = !hasFolder;
+      if (hasFolder) {
+        const fmSegs = fmClean.split("/").filter(Boolean);
+        if (relSegs.length > fmSegs.length) {
+          for (let s = 0; s <= relSegs.length - fmSegs.length - 1; s++) {
+            const winOk = fmSegs.every(
+              (fSeg, offset) => relSegs[s + offset].toLowerCase() === fSeg.toLowerCase()
+            );
+            if (winOk) {
+              folderOk = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (extOk && nameOk && folderOk) {
+        const rootKey = String(route?.target_root || "mods_path").toLowerCase();
+        const rootLabel =
+          rootKey === "live_path" || rootKey === "game" || rootKey === "engine"
+            ? t("schema_route_short_game_root", "Game Root")
+            : rootKey === "docs_path" || rootKey === "documents" || rootKey === "user_data"
+              ? t("schema_route_short_user_data", "Saves & Data")
+              : t("term_mods", "{Mods}");
+        const sub = String(route?.target_subdir || "")
+          .replace(/\\/g, "/")
+          .replace(/^\/+|\/+$/g, "");
+        routeDestinationLabel = sub ? `${rootLabel}/${sub}/` : `${rootLabel}/`;
+        break;
+      }
+    }
+
+    const merges = Array.isArray(activeGameSchema?.deployment?.structured_merges)
+      ? activeGameSchema.deployment.structured_merges
+      : [];
+    const matchedMerge = merges.find((mr: any) => {
+      const targetRel = String(mr?.target_rel_path || "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "")
+        .toLowerCase();
+      if (!targetRel) return false;
+      const targetLeaf = targetRel.split("/").pop() || "";
+      return relFull.toLowerCase() === targetRel || fnameLower === targetLeaf;
+    });
+
+    const extDepthMap = activeGameSchema?.constraints?.max_depth_by_extension;
+    let extCap: number | undefined;
+    if (extDepthMap && typeof extDepthMap === "object") {
+      for (const [k, v] of Object.entries(extDepthMap)) {
+        const kNorm = String(k || "").trim().toLowerCase();
+        const kDot = kNorm.startsWith(".") ? kNorm : `.${kNorm}`;
+        if (kDot === extNorm && Number.isFinite(Number(v))) {
+          extCap = Number(v);
+          break;
+        }
+      }
+    }
+    const effectiveDepthCap =
+      extCap !== undefined ? extCap : !routeDestinationLabel ? maxFolderDepth : undefined;
+    const exceededDepthCap =
+      !routeDestinationLabel &&
+      effectiveDepthCap !== undefined &&
+      folderDepth > effectiveDepthCap
+        ? effectiveDepthCap
+        : null;
+
+    return {
+      routeDestinationLabel,
+      structuredMergeTarget: matchedMerge
+        ? String(matchedMerge.target_rel_path || "").split("/").pop() || matchedMerge.id
+        : null,
+      exceededDepthCap,
+    };
+  };
+
   const removeFileFromStructure = (file: ModFileItem) => {
     const lowerName = file.name.toLowerCase();
     const targetModId = file.modId ? String(file.modId) : undefined;
@@ -605,6 +785,7 @@ export default function ModStructureBuilder({
       folderId: ROOT_MODS_ID,
       folderPath: rootModsLabel,
     };
+    const routingInfo = evaluateFileSchemaRouting(loc.folderPath, file.name, file.ext);
     const isCore = file.role === "core";
     const isConfig = file.role === "config";
     const isOrphan = Boolean(file.isOrphanNode);
@@ -707,6 +888,34 @@ export default function ModStructureBuilder({
               {isOrphan && isConfig && (
                 <span className="px-2 py-0.5 rounded-md bg-transparent border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] text-[9px] font-bold uppercase tracking-wider text-[var(--warning)] shrink-0">
                   {t("status_unlinked", "Unlinked")}
+                </span>
+              )}
+              {routingInfo.routeDestinationLabel && (
+                <span className={`${VAULT_CHIP_CLASS} !text-[9.5px] font-mono shrink-0`}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
+                    {t("icon_alt_route", "alt_route")}
+                  </span>
+                  <span className="text-[var(--accent)]">{routingInfo.routeDestinationLabel}</span>
+                </span>
+              )}
+              {routingInfo.structuredMergeTarget && (
+                <span className={`${VAULT_CHIP_CLASS} !text-[9.5px] shrink-0`}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                    {t("icon_call_merge", "call_merge")}
+                  </span>
+                  <span className="text-[var(--success)]">
+                    {t("studio_chip_structured_merge", "Structured Merge")}
+                  </span>
+                </span>
+              )}
+              {routingInfo.exceededDepthCap !== null && (
+                <span className={`${VAULT_CHIP_CLASS} !text-[9.5px] shrink-0`}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--warning)]">
+                    {t("icon_warning", "warning")}
+                  </span>
+                  <span className="text-[var(--warning)]">
+                    {`${t("schema_max_depth", "Max Depth")}: ${routingInfo.exceededDepthCap}`}
+                  </span>
                 </span>
               )}
             </div>
@@ -1049,7 +1258,27 @@ export default function ModStructureBuilder({
           )}
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-end">
+          {addingChildToFolderId !== ROOT_MODS_ID &&
+            schemaRouteFolderScaffolds.map((sc) => (
+              <button
+                key={sc.folderMatch}
+                type="button"
+                onClick={() => handleScaffoldRoutePath(sc.folderMatch)}
+                className="h-8 px-2.5 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] text-[11px] font-mono font-bold text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 transition-all cursor-pointer relative group/sc"
+              >
+                <span className="material-symbols-outlined !text-[14px] text-[var(--accent)]">
+                  {t("icon_alt_route", "alt_route")}
+                </span>
+                <span>+{sc.label}</span>
+                <HoverTooltip
+                  title={t(
+                    "studio_scaffold_route_tooltip",
+                    "Create schema-routed folder from active Master Schema"
+                  )}
+                />
+              </button>
+            ))}
           {addingChildToFolderId === ROOT_MODS_ID ? (
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <input

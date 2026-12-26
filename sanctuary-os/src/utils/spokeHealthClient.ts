@@ -10,6 +10,7 @@ import spokeMigV15bRaw from "../../../migrations/spoke/0015_homestead_telemetry_
 import spokeMigV16Raw from "../../../migrations/spoke/0016_zero_pii_uuid_blinding_audit_and_watchdog.sql?raw";
 import spokeMigV17Raw from "../../../migrations/spoke/0017_statutory_watchdog_flood_drain.sql?raw";
 import spokeMigV18Raw from "../../../migrations/spoke/0018_red_team_hardening.sql?raw";
+import spokeMigV19Raw from "../../../migrations/spoke/0019_concurrency_and_privilege_hardening.sql?raw";
 import { supabaseAuth, SANCTUARY_CONFIG, getActiveGameClient } from "../supabase";
 
 export const EXPECTED_SPOKE_SCHEMA_VERSION = 16;
@@ -164,6 +165,10 @@ export function buildSpokeRepairAndUpgradeSql(health?: SpokeHealthSnapshot | nul
   if (ver > 0 && ver < 18) {
     chunks.push(spokeMigV18Raw);
     steps.push("v18 Red-Team Hardening (Self-Ban RPC & Scrubber Status)");
+  }
+  if (ver > 0 && ver < 19) {
+    chunks.push(spokeMigV19Raw);
+    steps.push("v19 Concurrency & Privilege Hardening");
   }
 
   // If unexpected core baseline tables or policies are missing, fall back to full idempotent schema.sql
@@ -410,6 +415,7 @@ export function buildApplyingSpokeUpgradeSql(
   }
   if (ver > 0 && ver < 17) chunks.push(spokeMigV17Raw);
   if (ver > 0 && ver < 18) chunks.push(spokeMigV18Raw);
+  if (ver > 0 && ver < 19) chunks.push(spokeMigV19Raw);
   if (chunks.length === 0) {
     return {
       mode: "full_bootstrap",

@@ -1,4 +1,5 @@
 import { useStore } from "../../store";
+import { useModalStore } from "../../store/modalStore";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isDesktop } from "../../utils/envUtils";
@@ -661,12 +662,73 @@ export function usePlaySetLifecycleAndEquip({
           return false;
         }
       }
-      const msg = await invoke("deploy_playset_bulk", {
-        mods: deployPayload,
-        modsPath: config.mods_path,
-        vaultPath: config.vault_path,
-        profileId: resolvedSetName,
-      });
+      const promptTofuHookApproval = (rawErr: string): Promise<{ toolPath: string; sha256: string } | null> => {
+        const isChanged = rawErr.startsWith("HOOK_TOFU_HASH_CHANGED|");
+        const isRequired = rawErr.startsWith("HOOK_TOFU_APPROVAL_REQUIRED|");
+        if (!isChanged && !isRequired) return Promise.resolve(null);
+        const parts = rawErr.split("|");
+        const hookId = parts[1] || "post_deploy_hook";
+        const toolPath = parts[2] || "";
+        const actualSha = isChanged ? parts[4] || "" : parts[3] || "";
+        const prevSha = isChanged ? parts[3] || "" : "";
+        if (!toolPath || !actualSha) return Promise.resolve(null);
+        const leafName = toolPath.split(/[\\/]/).pop() || hookId;
+
+        return new Promise((resolve) => {
+          useModalStore.getState().setConfirmDialog({
+            icon: t("icon_gpp_maybe", "gpp_maybe"),
+            isAlert: isChanged,
+            badgeLabel: t("tofu_pin_badge", "External Tool SHA-256 Verification"),
+            title: isChanged
+              ? t("tofu_pin_changed_title", "External Tool Binary Changed")
+              : t("tofu_pin_required_title", "Approve External Compiler Tool"),
+            message: isChanged
+              ? `${t(
+                  "tofu_pin_changed_desc",
+                  "The post-deploy tool binary changed on disk since it was last pinned. Only approve this new SHA-256 if you recently updated the game or tool."
+                )}\n\n${leafName}\nSHA-256: ${actualSha.slice(0, 16)}… (was ${prevSha.slice(0, 12)}…)`
+              : `${t(
+                  "tofu_pin_required_desc",
+                  "This {Blueprint} uses a post-deploy compiler tool inside your game folder. Pin its SHA-256 fingerprint before Sanctuary OS executes it?"
+                )}\n\n${leafName}\nSHA-256: ${actualSha.slice(0, 16)}…`,
+            confirmText: t("tofu_btn_approve_pin", "Approve & Pin SHA-256"),
+            cancelText: t("cancel", "Cancel"),
+            action: () => resolve({ toolPath, sha256: actualSha }),
+            cancelAction: () => {
+              useModalStore.getState().setConfirmDialog(null);
+              resolve(null);
+            },
+          });
+        });
+      };
+
+      let msg: unknown;
+      try {
+        msg = await invoke("deploy_playset_bulk", {
+          mods: deployPayload,
+          modsPath: config.mods_path,
+          vaultPath: config.vault_path,
+          profileId: resolvedSetName,
+        });
+      } catch (deployErr: any) {
+        const rawDeployErr =
+          typeof deployErr === "string" ? deployErr : deployErr?.message || String(deployErr);
+        const approvedPin = await promptTofuHookApproval(rawDeployErr);
+        if (!approvedPin) {
+          throw deployErr;
+        }
+        await invoke("approve_external_tool_sha256", {
+          vaultPath: config.vault_path,
+          executablePath: approvedPin.toolPath,
+          expectedSha256: approvedPin.sha256,
+        });
+        msg = await invoke("deploy_playset_bulk", {
+          mods: deployPayload,
+          modsPath: config.mods_path,
+          vaultPath: config.vault_path,
+          profileId: resolvedSetName,
+        });
+      }
       if (isDesktop()) {
         try {
           if (targetSet?.lockSavesToBlueprint === true) {

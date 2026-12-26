@@ -783,7 +783,7 @@ Sanctuary OS decouples **Core OS Hub Clearances (`osRole`)** from **Game Spoke C
       ]
     }
   ],
-  "_bodySig": 2297996114,
+  "_bodySig": 1978278042,
   "isActive": true
 }
 -->

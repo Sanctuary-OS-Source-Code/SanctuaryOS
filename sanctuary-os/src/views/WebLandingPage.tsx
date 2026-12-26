@@ -21,7 +21,11 @@ import {
   ActionPill,
 } from '../shared';
 import { LiquidGlassAlertCard } from '../components/patch-readiness/LiquidGlassReadinessWidgets';
-import { listExternalWorkspaces } from '../utils/externalWorkspaces';
+import {
+  isLocalSandboxWorkspace,
+  listExternalWorkspaces,
+  listLocalSandboxWorkspaces,
+} from '../utils/externalWorkspaces';
 import {
   getPinnedWorkspaceIds,
   isWorkspacePinned,
@@ -101,9 +105,21 @@ export default function WebLandingPage() {
   const setView = useStore((state: any) => state.setView);
   const setIsConfigured = useStore((state: any) => state.setIsConfigured);
   const pushToast = useStore((state: any) => state.pushStatus);
-  const [games, setGames] = useState<any[]>([]);
+  const [games, setGames] = useState<any[]>(() =>
+    Array.isArray(workspaces)
+      ? workspaces.filter(
+          (w: any) =>
+            Boolean(w) &&
+            !w.is_external_spoke &&
+            !isLocalSandboxWorkspace(w) &&
+            !isPlaceholderWorkspaceKey(w.id)
+        )
+      : []
+  );
   const [, setNewsCount] = useState<number>(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() =>
+    !(Array.isArray(workspaces) && workspaces.length > 0)
+  );
   const [activeLandingTab, setActiveLandingTab] = useState<LandingTabId>(() =>
     getActiveLandingTab()
   );
@@ -134,6 +150,9 @@ export default function WebLandingPage() {
   >(() => getWorkspaceRecentTimestamps());
   const [externalWorkspaces, setExternalWorkspaces] = useState<any[]>(() =>
     listExternalWorkspaces()
+  );
+  const [sandboxWorkspaces, setSandboxWorkspaces] = useState<any[]>(() =>
+    listLocalSandboxWorkspaces()
   );
   const [keepersConfig, setKeepersConfig] = useState<KeepersPipelineConfig>(
     DEFAULT_KEEPERS_PIPELINE_CONFIG
@@ -319,7 +338,7 @@ export default function WebLandingPage() {
           });
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -387,9 +406,8 @@ export default function WebLandingPage() {
       )
       .join('\n');
 
-    fullLogPayload += `\n--- TELEMETRY: System Log History ---\n${
-      formattedLogs || 'No system logs available.'
-    }\n`;
+    fullLogPayload += `\n--- TELEMETRY: System Log History ---\n${formattedLogs || 'No system logs available.'
+      }\n`;
 
     setFeedbackDiagnostics(
       `${appTitle} v${verLabel} (${detectedChannel}) • ${detectedPlatform}`
@@ -417,7 +435,7 @@ export default function WebLandingPage() {
         );
         pushToast(
           t('support_log_loaded', 'Loaded and scrubbed log file:') +
-            ` ${safeFileName}`,
+          ` ${safeFileName}`,
           'success'
         );
       }
@@ -687,86 +705,96 @@ export default function WebLandingPage() {
     pushToast(
       nextVal
         ? t(
-            'supporter_web_stream_switched_beta',
-            'Website & Mobile PWA switched to the Beta / Dev Build Stream!'
-          )
+          'supporter_web_stream_switched_beta',
+          'Website & Mobile PWA switched to the Beta / Dev Build Stream!'
+        )
         : t(
-            'supporter_web_stream_switched_public',
-            'Website & Mobile PWA switched to the Public Build Stream.'
-          ),
+          'supporter_web_stream_switched_public',
+          'Website & Mobile PWA switched to the Public Build Stream.'
+        ),
       'success'
     );
   };
 
   useEffect(() => {
     const fetchGames = async () => {
-      const [{ data }, pipelineCfg, partnerList, newsRes] = await Promise.all([
-        supabaseAuth
-          .from('sanctuary_games')
-          .select(
-            'id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage, donation_url, payment_processor'
-          ),
-        getKeepersPipelineConfig(),
-        loadPartnerCommunitiesList(),
-        supabaseAuth
-          .from('system_broadcasts')
-          .select('id', { count: 'exact', head: true })
-          .in('category', [
-            'Announcement',
-            'Blog',
-            'Press',
-            'Update',
-            'Maintenance',
-            'Info',
-            'Event',
-          ])
-          .ilike('target_audience', '%Public%'),
-      ]);
-      if (typeof newsRes?.count === 'number') {
-        setNewsCount(newsRes.count);
-      }
-      if (data) {
-        const isKeeper = osRole === 'keeper';
-        const merged = data
-          .filter((g: any) => isGameVisibleToClient(g, isKeeper))
-          .map((g: any) => {
-            const override =
-              getLocalPartnerDonationOverride(g.schema_id) ||
-              getLocalPartnerDonationOverride(g.id);
-            const matchedPartner = (partnerList || []).find(
-              (p: any) =>
-                String(p.id).toLowerCase() === String(g.id).toLowerCase() ||
-                (g.schema_id &&
-                  String(p.schema_id || '').toLowerCase() ===
+      try {
+        const [gamesRes, pipelineCfg, partnerList, newsRes] = await Promise.all([
+          Promise.resolve(
+            supabaseAuth
+              .from('sanctuary_games')
+              .select(
+                'id, name, schema_id, supabase_url, supabase_anon_key, icon, created_at, is_active, is_keepers_only, launch_stage, donation_url, payment_processor'
+              )
+          ).catch(() => ({ data: null })),
+          getKeepersPipelineConfig().catch(() => null),
+          loadPartnerCommunitiesList().catch(() => []),
+          Promise.resolve(
+            supabaseAuth
+              .from('system_broadcasts')
+              .select('id', { count: 'exact', head: true })
+              .in('category', [
+                'Announcement',
+                'Blog',
+                'Press',
+                'Update',
+                'Maintenance',
+                'Info',
+                'Event',
+              ])
+              .ilike('target_audience', '%Public%')
+          ).catch(() => ({ count: null })),
+        ]);
+        const data = gamesRes?.data;
+        if (typeof newsRes?.count === 'number') {
+          setNewsCount(newsRes.count);
+        }
+        if (Array.isArray(data)) {
+          const isKeeper = osRole === 'keeper';
+          const merged = data
+            .filter((g: any) => isGameVisibleToClient(g, isKeeper))
+            .map((g: any) => {
+              const override =
+                getLocalPartnerDonationOverride(g.schema_id) ||
+                getLocalPartnerDonationOverride(g.id);
+              const matchedPartner = (partnerList || []).find(
+                (p: any) =>
+                  String(p.id).toLowerCase() === String(g.id).toLowerCase() ||
+                  (g.schema_id &&
+                    String(p.schema_id || '').toLowerCase() ===
                     String(g.schema_id).toLowerCase())
-            );
-            return {
-              ...g,
-              donation_url:
-                override?.donation_url !== undefined
-                  ? override.donation_url
-                  : matchedPartner?.donation_url || g.donation_url,
-              payment_processor:
-                override?.payment_processor ||
-                matchedPartner?.payment_processor ||
-                g.payment_processor ||
-                'STRIPE',
-              monthly_goal_cents:
-                override?.monthly_goal_cents ??
-                matchedPartner?.monthly_goal_cents,
-              monthly_covered_cents:
-                override?.monthly_covered_cents ??
-                matchedPartner?.monthly_covered_cents,
-              spoke_cost_breakdown:
-                override?.spoke_cost_breakdown ||
-                matchedPartner?.spoke_cost_breakdown,
-            };
-          });
-        setGames(merged);
+              );
+              return {
+                ...g,
+                donation_url:
+                  override?.donation_url !== undefined
+                    ? override.donation_url
+                    : matchedPartner?.donation_url || g.donation_url,
+                payment_processor:
+                  override?.payment_processor ||
+                  matchedPartner?.payment_processor ||
+                  g.payment_processor ||
+                  'STRIPE',
+                monthly_goal_cents:
+                  override?.monthly_goal_cents ??
+                  matchedPartner?.monthly_goal_cents,
+                monthly_covered_cents:
+                  override?.monthly_covered_cents ??
+                  matchedPartner?.monthly_covered_cents,
+                spoke_cost_breakdown:
+                  override?.spoke_cost_breakdown ||
+                  matchedPartner?.spoke_cost_breakdown,
+              };
+            });
+          setGames(merged);
+        }
+        if (pipelineCfg) setKeepersConfig(pipelineCfg);
+      } catch (err) {
+        console.warn('Landing workspace directory refresh warning:', err);
+      } finally {
+        setLoading(false);
       }
-      if (pipelineCfg) setKeepersConfig(pipelineCfg);
-      await refreshSupporterStatus();
-      setLoading(false);
+      refreshSupporterStatus().catch(() => {});
     };
     fetchGames();
     window.addEventListener('sanctuary-games-updated', fetchGames);
@@ -969,6 +997,7 @@ export default function WebLandingPage() {
       setPinnedIds(getPinnedWorkspaceIds());
       setRecentTimestamps(getWorkspaceRecentTimestamps());
       setExternalWorkspaces(listExternalWorkspaces());
+      setSandboxWorkspaces(listLocalSandboxWorkspaces());
     };
     window.addEventListener(WORKSPACE_PREFS_EVENT, syncPrefs);
     window.addEventListener('sanctuary-games-updated', syncPrefs);
@@ -1014,6 +1043,8 @@ export default function WebLandingPage() {
     const isExtWs =
       item?.is_external_spoke === true ||
       String(gameId || '').trim().toLowerCase().startsWith('ext_');
+    const isSandboxWs = isLocalSandboxWorkspace(item) || isLocalSandboxWorkspace(gameId);
+    const isStandaloneWs = isExtWs || isSandboxWs;
     setRecentTimestamps(recordWorkspaceLoaded(gameId));
     if (isDesktop()) {
       const isSameWorkspace =
@@ -1028,27 +1059,35 @@ export default function WebLandingPage() {
         );
         globalConfig.workspaces = healedWorkspaces;
 
-        const matchedGame = isExtWs
-          ? item || externalWorkspaces.find((ex) => String(ex.id || '').toLowerCase() === String(gameId || '').toLowerCase())
-          : games.find(
+        const matchedGame = isSandboxWs
+          ? item ||
+          sandboxWorkspaces.find(
+            (sb) => String(sb.id || '').toLowerCase() === String(gameId || '').toLowerCase()
+          )
+          : isExtWs
+            ? item ||
+            externalWorkspaces.find(
+              (ex) => String(ex.id || '').toLowerCase() === String(gameId || '').toLowerCase()
+            )
+            : games.find(
               (g: any) =>
                 String(g.schema_id || '').toLowerCase() ===
-                  String(gameId || '').toLowerCase() ||
+                String(gameId || '').toLowerCase() ||
                 String(g.id || '').toLowerCase() ===
-                  String(gameId || '').toLowerCase()
+                String(gameId || '').toLowerCase()
             );
         const targetSchema = matchedGame?.schema_id || gameId;
-        let targetWs = isExtWs
+        let targetWs = isStandaloneWs
           ? globalConfig.workspaces.find(
-              (w: any) =>
-                String(w?.id || '').trim().toLowerCase() ===
-                String(gameId || '').trim().toLowerCase()
-            )
+            (w: any) =>
+              String(w?.id || '').trim().toLowerCase() ===
+              String(gameId || '').trim().toLowerCase()
+          )
           : findMatchingWorkspaceEntry(
-              { id: gameId, schema_id: targetSchema },
-              globalConfig.workspaces
-            );
-        const effectiveId = isExtWs
+            { id: gameId, schema_id: targetSchema },
+            globalConfig.workspaces
+          );
+        const effectiveId = isStandaloneWs
           ? String(gameId)
           : targetWs?.id && !isPlaceholderWorkspaceKey(targetWs.id)
             ? targetWs.id
@@ -1065,18 +1104,27 @@ export default function WebLandingPage() {
             live_path: '',
             mods_path: '',
             vault_path:
-              masterVault && (!isPlaceholderWorkspaceKey(targetSchema) || isExtWs)
+              masterVault && (!isPlaceholderWorkspaceKey(targetSchema) || isStandaloneWs)
                 ? `${masterVault}${sep}${effectiveId}`
                 : '',
             master_vault_path: masterVault || '',
-            supabase_url: matchedGame?.supabase_url || null,
-            supabase_anon_key: matchedGame?.supabase_anon_key || null,
+            supabase_url: isSandboxWs ? null : matchedGame?.supabase_url || null,
+            supabase_anon_key: isSandboxWs ? null : matchedGame?.supabase_anon_key || null,
             ...(isExtWs ? { is_external_spoke: true } : {}),
+            ...(isSandboxWs ? { is_local_sandbox: true } : {}),
           };
           globalConfig.workspaces.push(targetWs);
         }
 
-        await invoke('save_coordinates', { config: globalConfig });
+        const sanitizedWorkspaces = globalConfig.workspaces.map((w: any) => {
+          if (!w || typeof w !== 'object') return w;
+          const { user_data_path: _dropAlias, ...rest } = w;
+          return rest;
+        });
+        const { user_data_path: _dropGlobalAlias, ...cleanGlobal } = globalConfig;
+        await invoke('save_coordinates', {
+          config: { ...cleanGlobal, workspaces: sanitizedWorkspaces },
+        });
         localStorage.setItem('sanctuary_last_active_workspace', effectiveId);
 
         const configured = isWorkspaceRecordConfigured(
@@ -1132,7 +1180,9 @@ export default function WebLandingPage() {
     return hay.includes(normalizedSearch);
   };
 
-  const openWorkspacesDirectory = (tab: 'partner' | 'external' = 'partner') => {
+  const openWorkspacesDirectory = (
+    tab: 'partner' | 'external' | 'sandbox' = 'partner'
+  ) => {
     window.dispatchEvent(
       new CustomEvent('sanctuary-open-workspace-panel', { detail: { tab } })
     );
@@ -1144,6 +1194,10 @@ export default function WebLandingPage() {
 
   const openExternalSpokeSetup = () => {
     window.dispatchEvent(new CustomEvent('sanctuary-open-external-spoke-setup'));
+  };
+
+  const openSandboxWorkspaceSetup = () => {
+    window.dispatchEvent(new CustomEvent('sanctuary-open-sandbox-workspace-setup'));
   };
 
   const pinnedOrActivePartnerSix = sortWorkspacesList(
@@ -1236,8 +1290,53 @@ export default function WebLandingPage() {
     />
   );
 
+  const pinnedSandboxSix = sortWorkspacesList(
+    sandboxWorkspaces.filter((sb) => {
+      if (!matchesWorkspaceSearch(sb)) return false;
+      if (workspaceStatusFilter === 'pinned') return isWorkspacePinned(sb, pinnedIds);
+      return true;
+    }),
+    {
+      pinnedIds,
+      recentTimestamps,
+      workspaces: workspaces || [],
+      activeWorkspaceId,
+      sortBy: workspaceSortMode,
+      prioritizePinned: true,
+    }
+  ).slice(0, 6);
+
+  const sandboxLeadAlertCard = (
+    <LiquidGlassAlertCard
+      key="ws_lead_sandbox_directory"
+      isAlertCard={true}
+      accentVar="var(--success)"
+      iconColorClass="text-[var(--success)]"
+      tintedBorder={true}
+      stackActions={true}
+      actionVariant="success"
+      icon={t('icon_science', 'science')}
+      badgeIcon={t('icon_folder_special', 'folder_special')}
+      badgeLabel={`${sandboxWorkspaces.length} • ${t('sandbox_tab_short', 'Offline Sandbox')}`}
+      overline={t('sandbox_lead_overline', '100% Local • Zero Cloud Spoke')}
+      title={t('sandbox_lead_title', 'Offline Sandbox Workspaces')}
+      description={t(
+        'sandbox_lead_desc',
+        'Mount any of the 27 Master Schema engine presets or load a custom JSON schema locally—no Spoke server needed.'
+      )}
+      actionLabel={t('sandbox_btn_create_short', 'Create Sandbox')}
+      actionIcon={t('icon_add', 'add')}
+      onAction={openSandboxWorkspaceSetup}
+      secondaryActionLabel={t('sandbox_show_all_title', 'Show All Sandboxes')}
+      secondaryActionIcon={t('icon_science', 'science')}
+      onSecondaryAction={() => openWorkspacesDirectory('sandbox')}
+    />
+  );
+
   const overviewPinnedWorkspaces = sortWorkspacesList(
-    [...games, ...externalWorkspaces].filter((w) => isWorkspacePinned(w, pinnedIds)),
+    [...games, ...externalWorkspaces, ...sandboxWorkspaces].filter((w) =>
+      isWorkspacePinned(w, pinnedIds)
+    ),
     {
       pinnedIds,
       recentTimestamps,
@@ -1295,9 +1394,8 @@ export default function WebLandingPage() {
               key={opt.id}
               type="button"
               onClick={() => onChange(opt.id)}
-              className={`sa-dropdown-item flex items-center justify-between gap-2.5 px-3 py-2 text-[11px] capitalize tracking-wide text-left cursor-pointer ${
-                active ? 'is-selected font-bold' : 'font-semibold'
-              }`}
+              className={`sa-dropdown-item flex items-center justify-between gap-2.5 px-3 py-2 text-[11px] capitalize tracking-wide text-left cursor-pointer ${active ? 'is-selected font-bold' : 'font-semibold'
+                }`}
             >
               <span className="truncate flex items-center gap-2 min-w-0">
                 {opt.label}
@@ -1677,18 +1775,11 @@ export default function WebLandingPage() {
               </section>
 
               <section id="release_notes" className="flex flex-col gap-6">
-                <CommandScreenSectionHeading
-                  title={t(
-                    'release_notes_section_title',
-                    'Current Build Release Notes'
-                  )}
-                  icon={t('icon_new_releases', 'new_releases')}
-                />
                 <ReleaseNotesShowcase
                   versionLabel={
                     !isDesktop() && webDevChannelEnabled
                       ? keepersConfig.dev_build_version ||
-                        `${stableVersion}-dev`
+                      `${stableVersion}-dev`
                       : stableVersion
                   }
                 />
@@ -1699,18 +1790,7 @@ export default function WebLandingPage() {
               title={t('wf_quick_links', 'Quick Links')}
               icon={t('icon_bolt', 'bolt')}
             >
-              {Boolean(session?.user?.id) &&
-                ['keeper', 'core_dev', 'admin'].includes(String(osRole || '').toLowerCase()) && (
-                  <CommandScreenQuickLink
-                    icon={t('icon_admin_panel_settings', 'admin_panel_settings')}
-                    title={t('sidebar_keepers_core', 'Keepers Core')}
-                    subtitle={t('keepers_core_subtitle', 'Core OS Oversight & Infrastructure')}
-                    onClick={() => {
-                      useStore.getState().setKeepersActiveTab?.('command_center');
-                      setView('KeepersCore');
-                    }}
-                  />
-                )}
+
               <CommandScreenQuickLink
                 icon={t('icon_public', 'public')}
                 title={t('landing_workspaces', 'Active Workspaces')}
@@ -1725,13 +1805,13 @@ export default function WebLandingPage() {
                     isStandalone || isMobileDevice()
                       ? isStandalone
                         ? t(
-                            'landing_web_stream_banner_top',
-                            'Website & Mobile PWA • Build Stream'
-                          )
+                          'landing_web_stream_banner_top',
+                          'Website & Mobile PWA • Build Stream'
+                        )
                         : t(
-                            'pwa_install_subtitle',
-                            'Progressive Web App (iOS / Android / Web)'
-                          )
+                          'pwa_install_subtitle',
+                          'Progressive Web App (iOS / Android / Web)'
+                        )
                       : `${t('landing_win_exe', 'Windows (.exe)')} • ${t('landing_mac_dmg', 'macOS (.dmg)')} • PWA`
                   }
                   onClick={() => scrollToLandingSection('download')}
@@ -1847,6 +1927,34 @@ export default function WebLandingPage() {
                 />
               </div>
             </section>
+
+            {isDesktop() && (
+              <section className="flex flex-col gap-6">
+                <CommandScreenSectionHeading
+                  title={t(
+                    'workspace_section_sandbox',
+                    'Offline Local Sandboxes'
+                  )}
+                  icon={t('icon_science', 'science')}
+                />
+                <div className="w-full">
+                  <LandingWorkspaceGrid
+                    list={pinnedSandboxSix}
+                    loading={false}
+                    activeWorkspaceId={activeWorkspaceId}
+                    workspaces={workspaces}
+                    onNavigateToGame={navigateToGame}
+                    pinnedIds={pinnedIds}
+                    onTogglePin={handleTogglePin}
+                    compact={true}
+                    leadCard={sandboxLeadAlertCard}
+                    gridClassName="sa-card-grid w-full"
+                    emptyIcon={t('icon_science', 'science')}
+                    emptyTitle={t('sandbox_none_created', 'No offline local sandbox workspaces created yet.')}
+                  />
+                </div>
+              </section>
+            )}
           </div>
         )}
 

@@ -607,6 +607,8 @@ fn main() {
             get_saved_coordinates,
             get_global_config,
             save_coordinates,
+            provision_local_sandbox_mock_rig,
+            launch_windows_sandbox_smoke_lab,
             sanitize_vault,
             auto_detect_paths,
             launch_game,
@@ -640,6 +642,7 @@ fn main() {
             rename_backup,
             backup_universe,
             backup_engine_full,
+            cancel_active_backup,
             restore_game_data,
             evacuate_to_shelter,
             repopulate_from_shelter,
@@ -813,7 +816,17 @@ fn main() {
             pin_cloud_folder_local_hydration,
             relocate_master_vault_with_consent,
             apply_cloud_sync_folder_exclusion,
-            open_cloud_sync_provider_settings
+            open_cloud_sync_provider_settings,
+            approve_external_tool_sha256,
+            revoke_external_tool_sha256,
+            inspect_external_tool_pins,
+            inspect_anticheat_preflight,
+            inspect_workspace_engine_preflight,
+            preview_deployment_dry_run,
+            disarm_to_pure_vanilla,
+            inspect_legacy_game_install,
+            untangle_legacy_game_install,
+            restore_untangled_legacy_capsule
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

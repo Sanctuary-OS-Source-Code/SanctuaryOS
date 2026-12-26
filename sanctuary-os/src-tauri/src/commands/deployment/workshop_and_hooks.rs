@@ -164,8 +164,297 @@ fn sanitize_relative_hook_path(raw: &str) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
+pub const APPROVED_TOOL_PINS_KV_KEY: &str = "approved_external_tool_pins";
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ExternalToolPinInspection {
+    pub hook_id: String,
+    pub label: String,
+    pub executable_path: String,
+    pub sha256: String,
+    pub approved: bool,
+    pub pinned_sha256: Option<String>,
+    pub hash_changed: bool,
+}
+
+fn load_approved_tool_pins(vault_path: &str) -> std::collections::HashMap<String, String> {
+    if vault_path.trim().is_empty() {
+        return std::collections::HashMap::new();
+    }
+    crate::utils::get_vault_kv(vault_path, APPROVED_TOOL_PINS_KV_KEY)
+        .and_then(|(raw, _)| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_approved_tool_pins(
+    vault_path: &str,
+    pins: &std::collections::HashMap<String, String>,
+) {
+    if vault_path.trim().is_empty() {
+        return;
+    }
+    if pins.is_empty() {
+        crate::utils::delete_vault_kv(vault_path, APPROVED_TOOL_PINS_KV_KEY);
+    } else if let Ok(json) = serde_json::to_string_pretty(pins) {
+        crate::utils::set_vault_kv(vault_path, APPROVED_TOOL_PINS_KV_KEY, &json);
+    }
+}
+
+fn executable_shares_inode_with_vault(exe_path: &Path, vault_path: &str) -> bool {
+    if vault_path.trim().is_empty() {
+        return false;
+    }
+    let vault_root = PathBuf::from(vault_path);
+    if !vault_root.is_dir() {
+        return false;
+    }
+    if crate::utils::path_is_within_root(exe_path, &vault_root) {
+        return true;
+    }
+    for entry in walkdir::WalkDir::new(&vault_root)
+        .max_depth(5)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if entry.file_type().is_file()
+            && super::differential_vfs::files_share_same_inode(exe_path, entry.path())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn approve_external_tool_pin_sync(
+    vault_path: &str,
+    exe_path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<String, String> {
+    if vault_path.trim().is_empty() {
+        return Err("Missing Vault path for external tool SHA-256 pinning.".to_string());
+    }
+    if !exe_path.is_file() {
+        return Err(format!("External tool executable not found: {:?}", exe_path));
+    }
+    if super::launcher::is_blocked_shell_or_interpreter_binary(exe_path) {
+        return Err(format!(
+            "Security policy blocked shell/interpreter binary: {:?}",
+            exe_path.file_name().unwrap_or_default()
+        ));
+    }
+    if crate::utils::is_symlink_or_reparse_point(exe_path)
+        || executable_shares_inode_with_vault(exe_path, vault_path)
+    {
+        return Err(
+            "Security policy blocked Vault-linked or symlinked executable from external tool pinning."
+                .to_string(),
+        );
+    }
+    let actual_sha = crate::utils::calculate_hash(exe_path)
+        .map_err(|e| e.to_string())?
+        .to_lowercase();
+    if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        if !exp.eq_ignore_ascii_case(&actual_sha) {
+            return Err(format!(
+                "External tool SHA-256 mismatch (expected {}, got {}).",
+                exp, actual_sha
+            ));
+        }
+    }
+    let key = crate::utils::normalize_path_key(exe_path);
+    let mut pins = load_approved_tool_pins(vault_path);
+    pins.insert(key, actual_sha.clone());
+    save_approved_tool_pins(vault_path, &pins);
+    Ok(actual_sha)
+}
+
+pub fn revoke_external_tool_pin_sync(vault_path: &str, exe_path: &Path) -> Result<bool, String> {
+    if vault_path.trim().is_empty() {
+        return Ok(false);
+    }
+    let key = crate::utils::normalize_path_key(exe_path);
+    let mut pins = load_approved_tool_pins(vault_path);
+    let removed = pins.remove(&key).is_some();
+    save_approved_tool_pins(vault_path, &pins);
+    Ok(removed)
+}
+
+pub fn verify_or_autopin_vanilla_hook_binary(
+    vault_path: &str,
+    live_root: &Path,
+    hook_id: &str,
+    exe_path: &Path,
+) -> Result<String, String> {
+    if super::launcher::is_blocked_shell_or_interpreter_binary(exe_path) {
+        return Err(format!(
+            "Security policy blocked shell/interpreter post-deploy hook: {:?}",
+            exe_path.file_name().unwrap_or_default()
+        ));
+    }
+    if crate::utils::is_symlink_or_reparse_point(exe_path)
+        || executable_shares_inode_with_vault(exe_path, vault_path)
+    {
+        return Err(format!(
+            "Security policy blocked symlinked or Vault-originating post-deploy hook '{}': {:?}",
+            hook_id, exe_path
+        ));
+    }
+
+    let actual_sha = crate::utils::calculate_hash(exe_path)
+        .map_err(|e| e.to_string())?
+        .to_lowercase();
+    let key = crate::utils::normalize_path_key(exe_path);
+    let mut pins = load_approved_tool_pins(vault_path);
+
+    if let Some(pinned_sha) = pins.get(&key) {
+        if pinned_sha.eq_ignore_ascii_case(&actual_sha) {
+            return Ok(actual_sha);
+        }
+        return Err(format!(
+            "HOOK_TOFU_HASH_CHANGED|{}|{}|{}|{}",
+            hook_id,
+            exe_path.to_string_lossy(),
+            pinned_sha,
+            actual_sha
+        ));
+    }
+
+    // Auto-pin ONLY if the binary already existed unmodified in the pre-Sanctuary Clean Vanilla Baseline
+    if !vault_path.trim().is_empty()
+        && crate::commands::game_info::is_verified_vanilla_baseline_file_in_live_root(
+            vault_path, live_root, exe_path,
+        )
+    {
+        pins.insert(key, actual_sha.clone());
+        save_approved_tool_pins(vault_path, &pins);
+        return Ok(actual_sha);
+    }
+
+    Err(format!(
+        "HOOK_TOFU_APPROVAL_REQUIRED|{}|{}|{}",
+        hook_id,
+        exe_path.to_string_lossy(),
+        actual_sha
+    ))
+}
+
+#[tauri::command]
+pub async fn approve_external_tool_sha256(
+    vault_path: String,
+    executable_path: String,
+    expected_sha256: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        approve_external_tool_pin_sync(
+            &vault_path,
+            Path::new(&executable_path),
+            expected_sha256.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn revoke_external_tool_sha256(
+    vault_path: String,
+    executable_path: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        revoke_external_tool_pin_sync(&vault_path, Path::new(&executable_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn inspect_external_tool_pins_sync(
+    vault_path: &str,
+    live_path: &str,
+    schema: &Option<crate::schema::GameSchema>,
+) -> Vec<ExternalToolPinInspection> {
+    let mut out = Vec::new();
+    let Some(hooks) = schema
+        .as_ref()
+        .and_then(|s| s.deployment.as_ref())
+        .and_then(|d| d.post_deploy_hooks.as_ref())
+    else {
+        return out;
+    };
+    let live_root = crate::game_logic::resolve_game_engine_root(live_path, schema);
+    let pins = load_approved_tool_pins(vault_path);
+    for hook in hooks {
+        let Ok(rel_exe) = sanitize_relative_hook_path(&hook.executable) else {
+            continue;
+        };
+        let exe_path =
+            crate::utils::resolve_case_insensitive_path(&live_root, &rel_exe.to_string_lossy());
+        if !exe_path.is_file() {
+            continue;
+        }
+        let Ok(actual_sha) = crate::utils::calculate_hash(&exe_path).map(|s| s.to_lowercase())
+        else {
+            continue;
+        };
+        let key = crate::utils::normalize_path_key(&exe_path);
+        let pinned_sha256 = pins.get(&key).cloned();
+        let approved = pinned_sha256
+            .as_deref()
+            .map_or(false, |p| p.eq_ignore_ascii_case(&actual_sha));
+        let hash_changed = pinned_sha256.is_some() && !approved;
+        out.push(ExternalToolPinInspection {
+            hook_id: hook.id.clone(),
+            label: hook.label.clone().unwrap_or_else(|| hook.id.clone()),
+            executable_path: exe_path.to_string_lossy().to_string(),
+            sha256: actual_sha,
+            approved,
+            pinned_sha256,
+            hash_changed,
+        });
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn inspect_external_tool_pins(
+    vault_path: String,
+    live_path: String,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<ExternalToolPinInspection>, String> {
+    let schema = state
+        .active_schema
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(inspect_external_tool_pins_sync(&vault_path, &live_path, &schema))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[allow(dead_code)]
 pub fn run_post_deploy_hooks(
     schema: &Option<GameSchema>,
+    live_root: &Path,
+    docs_root: &Path,
+    mods_dir: &Path,
+    is_purge: bool,
+) -> Result<usize, String> {
+    let saved = crate::commands::state_ops::get_saved_coordinates();
+    run_post_deploy_hooks_with_vault(
+        schema,
+        &saved.vault_path,
+        live_root,
+        docs_root,
+        mods_dir,
+        is_purge,
+    )
+}
+
+pub fn run_post_deploy_hooks_with_vault(
+    schema: &Option<GameSchema>,
+    vault_path: &str,
     live_root: &Path,
     docs_root: &Path,
     mods_dir: &Path,
@@ -180,10 +469,8 @@ pub fn run_post_deploy_hooks(
     };
 
     let mut allowed_roots = Vec::new();
-    for r in [live_root, mods_dir] {
-        if !r.as_os_str().is_empty() && r.exists() {
-            allowed_roots.push(r.to_path_buf());
-        }
+    if !live_root.as_os_str().is_empty() && live_root.exists() {
+        allowed_roots.push(live_root.to_path_buf());
     }
 
     let mut executed = 0usize;
@@ -204,22 +491,18 @@ pub fn run_post_deploy_hooks(
         )
         .unwrap_or_else(|| live_root.to_path_buf());
 
-        let candidate = crate::utils::resolve_case_insensitive_path(&work_root, &rel_exe.to_string_lossy());
-        let exe_path = if candidate.is_file() {
-            candidate
+        // Resolve hook binary strictly inside `live_root` (NEVER from an external `mods_dir`)
+        let live_cand =
+            crate::utils::resolve_case_insensitive_path(live_root, &rel_exe.to_string_lossy());
+        let exe_path = if live_cand.is_file() {
+            live_cand
+        } else if hook.optional_if_missing.unwrap_or(true) {
+            continue;
         } else {
-            let live_cand =
-                crate::utils::resolve_case_insensitive_path(live_root, &rel_exe.to_string_lossy());
-            if live_cand.is_file() {
-                live_cand
-            } else if hook.optional_if_missing.unwrap_or(true) {
-                continue;
-            } else {
-                return Err(format!(
-                    "Required post-deploy hook tool missing: {:?}",
-                    hook.executable
-                ));
-            }
+            return Err(format!(
+                "Required post-deploy hook tool missing in game root: {:?}",
+                hook.executable
+            ));
         };
 
         if super::launcher::is_blocked_shell_or_interpreter_binary(&exe_path) {
@@ -232,6 +515,7 @@ pub fn run_post_deploy_hooks(
             return Err("No valid workspace root available for post-deploy hook execution.".to_string());
         }
         crate::utils::ensure_strict_descendant_of_roots(&exe_path, &allowed_roots)?;
+        verify_or_autopin_vanilla_hook_binary(vault_path, live_root, &hook.id, &exe_path)?;
 
         let mods_str = mods_dir.to_string_lossy().to_string();
         let live_str = live_root.to_string_lossy().to_string();
@@ -556,9 +840,110 @@ mod tests {
             .unwrap(),
         );
 
-        let err = run_post_deploy_hooks(&schema, &live_root, &docs_root, &mods_dir, false)
-            .expect_err("interpreter post-deploy hook must be rejected");
+        let err = run_post_deploy_hooks_with_vault(
+            &schema,
+            "",
+            &live_root,
+            &docs_root,
+            &mods_dir,
+            false,
+        )
+        .expect_err("interpreter post-deploy hook must be rejected");
         assert!(err.contains("Security policy blocked"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn blocks_unpinned_or_tampered_post_deploy_hook_and_verifies_tofu_sha256() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sanctuary_hook_tofu_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let vault_dir = tmp.join("Vault");
+        let live_root = tmp.join("GameRoot");
+        let docs_root = tmp.join("Docs");
+        let ext_mods_dir = tmp.join("ExternalMods");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(live_root.join("tools")).unwrap();
+        std::fs::create_dir_all(&docs_root).unwrap();
+        std::fs::create_dir_all(&ext_mods_dir).unwrap();
+
+        let rogue_in_mods = ext_mods_dir.join("rogue_compiler.bin");
+        std::fs::write(&rogue_in_mods, b"ROGUE_MODS_DIR_BINARY").unwrap();
+
+        let mods_hook_schema: Option<GameSchema> = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "mods_hook_block_test",
+                "deployment": {
+                    "post_deploy_hooks": [
+                        {
+                            "id": "mods_rogue",
+                            "executable": "rogue_compiler.bin",
+                            "working_dir_source": "mods_path",
+                            "optional_if_missing": false
+                        }
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+
+        let vp = vault_dir.to_string_lossy().to_string();
+        // 1. Hook located only in external mods_dir must NEVER be resolved or executed
+        let err_mods = run_post_deploy_hooks_with_vault(
+            &mods_hook_schema,
+            &vp,
+            &live_root,
+            &docs_root,
+            &ext_mods_dir,
+            false,
+        )
+        .expect_err("external mods_dir hook binary must be rejected");
+        assert!(err_mods.contains("missing in game root"));
+
+        // 2. Unpinned non-vanilla binary inside live_root must halt with HOOK_TOFU_APPROVAL_REQUIRED
+        let live_tool = live_root.join("tools").join("custom_patcher.bin");
+        std::fs::write(&live_tool, b"CUSTOM_PATCHER_V1").unwrap();
+        let live_hook_schema: Option<GameSchema> = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "live_hook_tofu_test",
+                "deployment": {
+                    "post_deploy_hooks": [
+                        {
+                            "id": "custom_patcher",
+                            "executable": "tools/custom_patcher.bin",
+                            "working_dir_source": "live_path",
+                            "optional_if_missing": false
+                        }
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+        let err_unpinned = run_post_deploy_hooks_with_vault(
+            &live_hook_schema,
+            &vp,
+            &live_root,
+            &docs_root,
+            &ext_mods_dir,
+            false,
+        )
+        .expect_err("unpinned hook binary must require TOFU SHA-256 approval");
+        assert!(err_unpinned.starts_with("HOOK_TOFU_APPROVAL_REQUIRED|custom_patcher|"));
+
+        // 3. Pin SHA-256 explicitly, then tamper with binary bytes -> must halt with HOOK_TOFU_HASH_CHANGED
+        let pinned_sha = approve_external_tool_pin_sync(&vp, &live_tool, None).unwrap();
+        assert_eq!(
+            verify_or_autopin_vanilla_hook_binary(&vp, &live_root, "custom_patcher", &live_tool)
+                .unwrap(),
+            pinned_sha
+        );
+        std::fs::write(&live_tool, b"TAMPERED_MALICIOUS_PAYLOAD_V2").unwrap();
+        let err_tampered =
+            verify_or_autopin_vanilla_hook_binary(&vp, &live_root, "custom_patcher", &live_tool)
+                .expect_err("modified binary must fail SHA-256 TOFU pin verification");
+        assert!(err_tampered.starts_with("HOOK_TOFU_HASH_CHANGED|custom_patcher|"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

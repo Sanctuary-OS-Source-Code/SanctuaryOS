@@ -224,17 +224,158 @@ pub fn is_protected_save_or_airgap_path(
         }
         let cand_norm = normalize_path_key(&cleaned);
         for rel in save_rels {
-            let resolved_save_dir = resolve_case_insensitive_path(&docs_dir, &rel);
-            let save_norm = normalize_path_key(&resolved_save_dir);
-            if !save_norm.is_empty()
-                && !cand_norm.is_empty()
-                && (cand_norm == save_norm || cand_norm.starts_with(&format!("{}/", save_norm)))
-            {
-                return true;
+            let expanded = if rel == "." {
+                vec![".".to_string()]
+            } else if rel.contains('*') {
+                expand_wildcard_relative_subdirs(&docs_dir, &rel)
+            } else {
+                vec![rel]
+            };
+            for exp_rel in expanded {
+                let resolved_save_dir = if exp_rel == "." {
+                    docs_dir.clone()
+                } else {
+                    resolve_case_insensitive_path(&docs_dir, &exp_rel)
+                };
+                let save_norm = normalize_path_key(&resolved_save_dir);
+                if !save_norm.is_empty()
+                    && !cand_norm.is_empty()
+                    && (cand_norm == save_norm
+                        || cand_norm.starts_with(&format!("{}/", save_norm)))
+                {
+                    return true;
+                }
             }
         }
     }
     false
+}
+
+/// Expands single- or multi-segment wildcard relative directory patterns (e.g. `"*"`, `"Profiles/*"`,
+/// `"Saved/SaveGames/*"`, `"PlayerProfiles/*/Savegames"`) into existing non-hidden relative subdirectories
+/// under `base_dir`. Never emits `"."`, `".."`, or raw `"*"` components.
+pub fn expand_wildcard_relative_subdirs(base_dir: &Path, pattern: &str) -> Vec<String> {
+    let cleaned = pattern
+        .trim()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return Vec::new();
+    }
+    let segments: Vec<&str> = cleaned.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() || segments.iter().any(|s| *s == "..") {
+        return Vec::new();
+    }
+    if !cleaned.contains('*') {
+        return vec![segments.join("/")];
+    }
+    if !base_dir.is_dir() {
+        return Vec::new();
+    }
+
+    let mut frontier: Vec<(PathBuf, Vec<String>)> = vec![(base_dir.to_path_buf(), Vec::new())];
+    for seg in segments {
+        let mut next_frontier = Vec::new();
+        if seg == "*" {
+            for (cur_dir, rel_parts) in frontier {
+                let Ok(rd) = fs::read_dir(&cur_dir) else {
+                    continue;
+                };
+                for entry in rd.flatten() {
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if !ft.is_dir() {
+                        continue;
+                    }
+                    let dname = entry.file_name().to_string_lossy().to_string();
+                    if dname.is_empty() || dname.starts_with('.') {
+                        continue;
+                    }
+                    let mut next_parts = rel_parts.clone();
+                    next_parts.push(dname);
+                    next_frontier.push((entry.path(), next_parts));
+                }
+            }
+        } else {
+            for (cur_dir, rel_parts) in frontier {
+                let child = resolve_case_insensitive_path(&cur_dir, seg);
+                if child.is_dir() {
+                    let actual_name = child
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| seg.to_string());
+                    let mut next_parts = rel_parts.clone();
+                    next_parts.push(actual_name);
+                    next_frontier.push((child, next_parts));
+                }
+            }
+        }
+        frontier = next_frontier;
+        if frontier.is_empty() {
+            break;
+        }
+    }
+
+    let mut out: Vec<String> = frontier
+        .into_iter()
+        .map(|(_, parts)| parts.join("/"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Blocks standalone OS executable binaries, installers, shortcuts, and OS script-host wrappers
+/// from ever being projected into `mods_dir`, `live_path`, or `docs_path` via VFS or `install_routes`.
+pub fn is_blocked_deployable_os_executable(path: &Path) -> bool {
+    let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let clean_leaf = raw_name
+        .trim_end_matches(|c: char| c == ' ' || c == '.' || c == '\0')
+        .to_ascii_lowercase();
+    let Some(dot_idx) = clean_leaf.rfind('.') else {
+        return false;
+    };
+    matches!(
+        &clean_leaf[dot_idx..],
+        ".exe"
+            | ".msi"
+            | ".msp"
+            | ".bat"
+            | ".cmd"
+            | ".ps1"
+            | ".vbs"
+            | ".vbe"
+            | ".jse"
+            | ".wsf"
+            | ".wsh"
+            | ".scr"
+            | ".com"
+            | ".hta"
+            | ".cpl"
+            | ".pif"
+            | ".lnk"
+            | ".app"
+            | ".command"
+    )
+}
+
+/// Identifies native dynamic library / ASI hook binaries that execute native machine code in-process.
+pub fn is_native_code_hook_extension(path: &Path) -> bool {
+    let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let clean_leaf = raw_name
+        .trim_end_matches(|c: char| c == ' ' || c == '.' || c == '\0')
+        .to_ascii_lowercase();
+    let Some(dot_idx) = clean_leaf.rfind('.') else {
+        return false;
+    };
+    matches!(&clean_leaf[dot_idx..], ".dll" | ".asi" | ".so" | ".dylib")
 }
 
 pub const MAX_SAFE_FILENAME_BYTES: usize = 255;
@@ -371,7 +512,7 @@ pub fn path_is_within_root(child: &Path, root: &Path) -> bool {
     root_count > 0
 }
 
-pub(super) fn paths_equal_platform(a: &Path, b: &Path) -> bool {
+pub(crate) fn paths_equal_platform(a: &Path, b: &Path) -> bool {
     path_is_within_root(a, b) && path_is_within_root(b, a)
 }
 

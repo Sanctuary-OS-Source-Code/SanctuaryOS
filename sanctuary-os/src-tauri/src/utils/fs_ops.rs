@@ -205,7 +205,10 @@ pub fn process_structure_nodes(
                     continue;
                 }
                 let target_path = current_target_dir.join(&final_name);
-                if ensure_strict_descendant_of_roots(&target_path, &target_roots).is_err() {
+                if ensure_strict_descendant_of_roots(&target_path, &target_roots).is_err()
+                    || is_blocked_deployable_os_executable(&source)
+                    || is_blocked_deployable_os_executable(&target_path)
+                {
                     continue;
                 }
                 if source.is_dir() {
@@ -260,6 +263,10 @@ pub fn get_vault_root_dir(vault_path: &str) -> PathBuf {
     } else {
         p
     }
+}
+
+pub fn get_vault_backups_lane(vault_path: &str) -> PathBuf {
+    get_vault_root_dir(vault_path).join("Backups")
 }
 
 pub fn mark_path_hidden(path: &Path) {
@@ -1057,14 +1064,38 @@ pub fn safe_wipe_mods_dir_with_vault(
     explicit_vault_path: Option<&str>,
     game_schema: &Option<crate::schema::GameSchema>,
 ) {
-    let saved_coords = crate::commands::state_ops::get_saved_coordinates();
-    let shared_with_vanilla =
-        dir_looks_like_shared_game_folder(dir, &saved_coords.live_path, game_schema);
+    safe_wipe_mods_dir_with_vault_and_live(dir, explicit_vault_path, None, game_schema);
+}
 
+pub fn safe_wipe_mods_dir_with_vault_and_live(
+    dir: &std::path::Path,
+    explicit_vault_path: Option<&str>,
+    explicit_live_path: Option<&str>,
+    game_schema: &Option<crate::schema::GameSchema>,
+) {
+    let saved_coords = crate::commands::state_ops::get_saved_coordinates();
+    let effective_live_str = explicit_live_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| saved_coords.live_path.trim());
+    let live_root =
+        crate::game_logic::resolve_game_engine_root(effective_live_str, game_schema);
     let effective_vault_str = explicit_vault_path
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| saved_coords.vault_path.trim());
+    let has_baseline_in_dir = (!effective_vault_str.is_empty()
+        && !live_root.as_os_str().is_empty()
+        && path_is_within_root(dir, &live_root))
+        && crate::commands::game_info::load_vanilla_baseline_rel_set_for_dir(
+            effective_vault_str,
+            dir,
+            &live_root,
+        )
+        .map_or(false, |s| !s.is_empty());
+    let shared_with_vanilla =
+        dir_looks_like_shared_game_folder(dir, effective_live_str, game_schema)
+            || has_baseline_in_dir;
 
     let vault_mods_lane = if !effective_vault_str.is_empty() {
         Some(get_vault_mods_lane(effective_vault_str))

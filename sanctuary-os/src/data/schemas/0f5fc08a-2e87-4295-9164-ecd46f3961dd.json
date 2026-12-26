@@ -1,0 +1,482 @@
+{
+  "id": "sims4",
+  "paths": {
+    "executable_subdir": "Game/Bin",
+    "default_mod_dir_windows": "%USERPROFILE%/Documents/Electronic Arts/The Sims 4/Mods",
+    "default_mod_dir_mac": "~/Documents/Electronic Arts/The Sims 4/Mods",
+    "default_mod_dir_linux": "%USERPROFILE%/Documents/Electronic Arts/The Sims 4/Mods",
+    "user_data_dir_windows": "%USERPROFILE%/Documents/Electronic Arts/The Sims 4",
+    "user_data_dir_mac": "~/Documents/Electronic Arts/The Sims 4",
+    "user_data_dir_linux": "%USERPROFILE%/Documents/Electronic Arts/The Sims 4",
+    "manifest_file": "Resource.cfg",
+    "auto_scan_paths_windows": [
+      "C:\\Program Files\\EA Games\\The Sims 4",
+      "C:\\Program Files\\EA\\Origin Games\\The Sims 4\\Bin",
+      "C:\\Program Files (x86)\\Origin Games\\The Sims 4\\Game\\Bin",
+      "C:\\Program Files\\EA Games\\The Sims 4\\Game\\Bin",
+      "D:\\Program Files\\EA Games\\The Sims 4",
+      "D:\\Program Files\\EA\\Origin Games\\The Sims 4\\Bin",
+      "D:\\Program Files (x86)\\Origin Games\\The Sims 4\\Game\\Bin",
+      "D:\\Program Files\\EA Games\\The Sims 4\\Game\\Bin",
+      "E:\\Program Files\\EA Games\\The Sims 4",
+      "E:\\Program Files\\EA\\Origin Games\\The Sims 4\\Bin",
+      "E:\\Program Files (x86)\\Origin Games\\The Sims 4\\Game\\Bin",
+      "E:\\Program Files\\EA Games\\The Sims 4\\Game\\Bin",
+      "F:\\Program Files\\EA Games\\The Sims 4",
+      "F:\\Program Files\\EA\\Origin Games\\The Sims 4\\Bin",
+      "F:\\Program Files (x86)\\Origin Games\\The Sims 4\\Game\\Bin",
+      "F:\\Program Files\\EA Games\\The Sims 4\\Game\\Bin",
+      "G:\\Program Files\\EA Games\\The Sims 4",
+      "G:\\Program Files\\EA\\Origin Games\\The Sims 4\\Bin",
+      "G:\\Program Files (x86)\\Origin Games\\The Sims 4\\Game\\Bin",
+      "G:\\Program Files\\EA Games\\The Sims 4\\Game\\Bin",
+      "C:\\Program Files (x86)\\Steam\\steamapps\\common\\The Sims 4\\Game\\Bin",
+      "D:\\Program Files (x86)\\Steam\\steamapps\\common\\The Sims 4\\Game\\Bin",
+      "E:\\Program Files (x86)\\Steam\\steamapps\\common\\The Sims 4\\Game\\Bin",
+      "F:\\Program Files (x86)\\Steam\\steamapps\\common\\The Sims 4\\Game\\Bin",
+      "G:\\Program Files (x86)\\Steam\\steamapps\\common\\The Sims 4\\Game\\Bin"
+    ],
+    "auto_scan_paths_mac": [
+      "/Applications/The Sims 4.app",
+      "/Applications/EA Games/The Sims 4.app",
+      "~/Applications/The Sims 4.app",
+      "~/Applications/EA Games/The Sims 4.app",
+      "~/Library/Application Support/Origin/LocalContent/The Sims 4",
+      "~/Library/Application Support/Steam/steamapps/common/The Sims 4/The Sims 4.app"
+    ],
+    "auto_scan_paths_linux": [
+      "~/.steam/steam/steamapps/common/The Sims 4",
+      "~/.local/share/Steam/steamapps/common/The Sims 4",
+      "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/The Sims 4",
+      "/run/media/mmcblk0p1/steamapps/common/The Sims 4",
+      "/run/media/deck/steamapps/common/The Sims 4"
+    ],
+    "discover_steam_workshop": false
+  },
+  "game_id": "the-sims-4",
+  "deployment": {
+    "ini_mutations": [],
+    "post_deploy_hooks": [],
+    "profile_isolated_dirs": [],
+    "runtime_output_capture": {
+      "enabled": false,
+      "watch_roots": [
+        "mods_path"
+      ],
+      "target_vault_folder": "_RuntimeOutput"
+    }
+  },
+  "extensions": {
+    "labels": {
+      ".7z": "ARCHIVE",
+      ".bpi": "BLUEPRINT INFO",
+      ".cfg": "CONFIG",
+      ".hhi": "HOUSEHOLD INFO",
+      ".rar": "ARCHIVE",
+      ".rmi": "ROOM INFO",
+      ".sgi": "SIM INFO",
+      ".zip": "ARCHIVE",
+      ".world": "WORLD",
+      ".package": "PACKAGE",
+      ".tmdelta": "DELTA",
+      ".trayitem": "TRAY ITEM",
+      ".blueprint": "LOT BLUEPRINT",
+      ".tmcatalog": "CATALOG",
+      ".ts4script": "SCRIPT",
+      ".householdbinary": "HOUSEHOLD"
+    },
+    "parsers": {
+      ".package": "binary_chunk_index"
+    },
+    "supported": [
+      ".package",
+      ".ts4script",
+      ".world",
+      ".tmcatalog",
+      ".cfg",
+      ".tmdelta",
+      ".tmbin",
+      ".dat",
+      ".trayitem",
+      ".blueprint",
+      ".bpi",
+      ".householdbinary",
+      ".hhi",
+      ".sgi",
+      ".rmi"
+    ],
+    "cache_files": [
+      "localthumbcache.package",
+      "avatarcache.package",
+      "localsimtexturecache.package"
+    ],
+    "magic_bytes": {
+      ".package": "44425046",
+      ".ts4script": "504B0304"
+    },
+    "vault_visible": [
+      ".package",
+      ".ts4script",
+      ".world",
+      ".cfg",
+      ".ini",
+      ".json",
+      ".txt",
+      ".xml",
+      ".trayitem",
+      ".blueprint",
+      ".bpi",
+      ".householdbinary",
+      ".hhi",
+      ".sgi",
+      ".rmi"
+    ],
+    "twin_extensions": [],
+    "config_extensions": [
+      ".cfg",
+      ".ini",
+      ".json",
+      ".txt",
+      ".xml"
+    ],
+    "script_extensions": [
+      ".ts4script"
+    ],
+    "archive_containers": [
+      ".zip",
+      ".rar",
+      ".7z"
+    ],
+    "ignore_unidentified": [
+      ".cfg",
+      ".ini",
+      ".json",
+      ".xml",
+      ".log",
+      ".txt",
+      ".dat",
+      ".tmbin",
+      ".tmcatalog",
+      ".tmdelta",
+      ".jpg",
+      ".png",
+      ".pdf",
+      ".md",
+      ".html"
+    ],
+    "relative_root_anchors": [],
+    "editable_config_formats": [
+      ".cfg",
+      ".ini",
+      ".json",
+      ".txt",
+      ".xml"
+    ],
+    "preserve_auxiliary_assets": true
+  },
+  "load_order": {
+    "strategy": "folder_priority",
+    "direction": "higher_wins",
+    "asset_overwrite_order": null,
+    "manifest_file": "Resource.cfg",
+    "prefix_format": "{index:03}_",
+    "line_template": "{file}",
+    "priority_tiers": [
+      {
+        "id": "default",
+        "label": "Standard (Base)",
+        "folder": "",
+        "priority": 500
+      },
+      {
+        "id": "tier_1",
+        "label": "Tier 1 (Sanctuary)",
+        "folder": "Sanctuary",
+        "priority": 1000
+      },
+      {
+        "id": "tier_2",
+        "label": "Tier 2 (Sanctuary2)",
+        "folder": "Sanctuary2",
+        "priority": 1500
+      },
+      {
+        "id": "tier_3",
+        "label": "Tier 3 (Sanctuary3)",
+        "folder": "Sanctuary3",
+        "priority": 2000
+      }
+    ],
+    "index_base": null,
+    "document_footer": null,
+    "document_header": null,
+    "manifest_targets": [],
+    "prefix_separator": null,
+    "timestamp_step_secs": null,
+    "external_rules_sources": [],
+    "use_tier_priority_as_base": false
+  },
+  "constraints": {
+    "max_folder_depth": 5,
+    "max_nested_archive_depth": 2,
+    "max_depth_by_extension": {
+      ".package": 5,
+      ".ts4script": 1
+    },
+    "requires_script_unzipping": false,
+    "mods_dir_is_shared_with_vanilla": false,
+    "preserve_archive_folder_structure": false,
+    "wrap_loose_files_in_folders": true
+  },
+  "dlc_subdirs": [
+    "",
+    "Delta",
+    "The Sims 4 Packs"
+  ],
+  "gog_app_ids": [],
+  "log_subdirs": [],
+  "display_name": "The Sims 4",
+  "steam_app_id": "1222670",
+  "time_capsule": {
+    "save_airgap_targets": [
+      "Saves",
+      "saves"
+    ],
+    "world_state_targets": [
+      {
+        "name": "Saves",
+        "path": "Saves"
+      },
+      {
+        "name": "Tray",
+        "path": "Tray"
+      },
+      {
+        "name": "ConfigOverride",
+        "path": "ConfigOverride"
+      },
+      {
+        "name": "Options.ini",
+        "path": "Options.ini"
+      }
+    ],
+    "engine_state_targets": [
+      {
+        "name": "Game",
+        "path": "Game"
+      },
+      {
+        "name": "Data",
+        "path": "Data"
+      },
+      {
+        "name": "Delta",
+        "path": "Delta"
+      }
+    ]
+  },
+  "mod_unit_mode": "file",
+  "ea_content_ids": [],
+  "epic_app_names": [],
+  "exception_logs": [
+    {
+      "ends_with": ".txt",
+      "starts_with": "lastexception"
+    },
+    {
+      "ends_with": ".txt",
+      "starts_with": "lastuiexception"
+    },
+    {
+      "ends_with": ".txt",
+      "starts_with": "lastcleanexception"
+    },
+    {
+      "ends_with": ".html",
+      "starts_with": "be-exceptionreport"
+    },
+    {
+      "exact": "lastcrash.txt"
+    },
+    {
+      "exact": "mc_lastexception.html"
+    }
+  ],
+  "external_tools": [],
+  "install_routes": [
+    {
+      "id": "world_areas",
+      "label": "World Area Files (.world)",
+      "extensions": [
+        ".world"
+      ],
+      "target_root": "live_path",
+      "folder_match": "Worlds",
+      "target_subdir": "Data/Shared/Worlds/Areas",
+      "preserve_vanilla": true
+    },
+    {
+      "id": "tray_blueprints",
+      "label": "Tray Blueprints & Households",
+      "extensions": [
+        ".trayitem",
+        ".blueprint",
+        ".bpi",
+        ".householdbinary",
+        ".hhi",
+        ".sgi",
+        ".rmi"
+      ],
+      "target_root": "docs_path",
+      "folder_match": "Tray",
+      "target_subdir": "Tray",
+      "preserve_vanilla": false
+    }
+  ],
+  "schema_version": 20,
+  "xbox_store_ids": [],
+  "artifact_groups": [
+    {
+      "id": "tray_hex_bundle",
+      "label": "Tray Blueprint Bundle",
+      "extensions": [
+        ".trayitem",
+        ".blueprint",
+        ".bpi",
+        ".hhi",
+        ".sgi",
+        ".householdbinary",
+        ".rmi",
+        ".room"
+      ],
+      "key_strategy": "shared_hex_stem"
+    }
+  ],
+  "default_lexicon": "en-sims",
+  "executable_names": [
+    "TS4_x64.exe",
+    "TS4.exe",
+    "TS4_DX9_x64.exe",
+    "The Sims 4.app",
+    "The Sims 4",
+    "TS4_DX11.exe"
+  ],
+  "lab_verification": {
+    "require_for_mason_publish": true,
+    "require_for_scout_approval": true,
+    "required_active_seconds": 120,
+    "max_idle_seconds": 20,
+    "require_focus": true,
+    "require_save_checkpoint": true,
+    "seed_sandbox_from_latest_save": true,
+    "enable_hotkey_pause_detection": true,
+    "pause_key_vk_codes": [
+      192,
+      48,
+      96
+    ],
+    "resume_key_vk_codes": [
+      49,
+      50,
+      51,
+      97,
+      98,
+      99
+    ],
+    "save_extensions": [
+      ".save",
+      ".ver0",
+      ".ver1",
+      ".ver2",
+      ".ver3",
+      ".ver4"
+    ],
+    "world_load_signature": {
+      "stabilize_boot_seconds": 16,
+      "min_disk_read_mb": 75,
+      "min_ram_step_percent": 25,
+      "warm_cache_ram_step_percent": 45,
+      "scratch_activity_subdirs": [
+        "saves/scratch"
+      ]
+    }
+  },
+  "manifest_content": "Priority 500\nPackedFile *.package\nPackedFile */*.package\nPackedFile */*/*.package\nPackedFile */*/*/*.package\nPackedFile */*/*/*/*.package\nPackedFile */Delta/tmscenario1.tmdelta\nPackedFile Data/*Strings.tmcatalog\nPackedFile */Data/*Strings.tmcatalog\n\nPriority 1000\nPackedFile Sanctuary/*.package\nPackedFile Sanctuary/*/*.package\nPackedFile Sanctuary/*/*/*.package\n\nPriority 1500\nPackedFile Sanctuary2/*.package\nPackedFile Sanctuary2/*/*.package\nPackedFile Sanctuary2/*/*/*.package\n\nPriority 2000\nPackedFile Sanctuary3/*.package\nPackedFile Sanctuary3/*/*.package\nPackedFile Sanctuary3/*/*/*.package",
+  "mod_unit_markers": [],
+  "conflict_analyzers": [
+    {
+      "id": "binary_index_table",
+      "type": "binary_chunk_index",
+      "endian": "le",
+      "key_size": 16,
+      "entry_size": 32,
+      "extensions": [
+        ".package"
+      ],
+      "magic_bytes": "0x44425046",
+      "header_offset": 0,
+      "index_offset_pos": 64,
+      "index_count_offset": 36,
+      "bitmask_constant_header": true,
+      "ignored_key_prefixes": [
+        "da570522",
+        "8c036601",
+        "de5c390c",
+        "2e75c764",
+        "e254ae66",
+        "0580a2b5",
+        "0580a2b6",
+        "ad366f3c",
+        "3c1af1f2",
+        "3c2a8647"
+      ]
+    },
+    {
+      "id": "script_archive_members",
+      "type": "archive_member",
+      "extensions": [
+        ".ts4script"
+      ]
+    }
+  ],
+  "preview_extractors": [
+    {
+      "id": "binary_embedded_thumb",
+      "extensions": [
+        ".package",
+        ".trayitem"
+      ],
+      "max_scan_bytes": 8388608,
+      "container_magic": "DBPF",
+      "scan_embedded_png_jpeg": true
+    }
+  ],
+  "version_extraction": {
+    "method": "pe_header",
+    "json_key": null,
+    "line_prefix": "gameversion",
+    "relative_path": "Game/Bin/Default.ini"
+  },
+  "wine_dll_overrides": {},
+  "dlc_file_extensions": [],
+  "dlc_folder_prefixes": [
+    "EP",
+    "GP",
+    "SP",
+    "FP"
+  ],
+  "install_folder_names": [],
+  "exception_correlation": {
+    "enabled": true,
+    "id_regexes": [
+      "0x[0-9a-fA-F]{8,16}",
+      "tunable_perf\\s*=\\s*([0-9a-fA-F]+)"
+    ],
+    "match_chunk_keys": true,
+    "match_relative_paths": true
+  },
+  "min_scout_submissions": 5,
+  "mod_metadata_extractor": null,
+  "launch_args_dlc_mask_template": "-disablepack:{packs}",
+  "name": "The Sims 4"
+}

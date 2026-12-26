@@ -19,7 +19,7 @@ describe("Spoke schema update lifecycle (self-service, sovereign)", () => {
     const day = 86_400_000;
     const v18Published = Date.parse("2026-12-21T00:00:00Z");
 
-    expect(LATEST_SPOKE_SCHEMA_VERSION).toBeGreaterThanOrEqual(18);
+    expect(LATEST_SPOKE_SCHEMA_VERSION).toBeGreaterThanOrEqual(19);
     // Up to date: nothing owed
     expect(resolveSchemaEscalation(LATEST_SPOKE_SCHEMA_VERSION, v18Published + 400 * day).stage).toBe("none");
     // Freshly published security release: no escalation yet (just an available update)
@@ -31,6 +31,15 @@ describe("Spoke schema update lifecycle (self-service, sovereign)", () => {
     const strike = resolveSchemaEscalation(17, v18Published + 31 * day);
     expect(strike.stage).toBe("strike");
     expect(strike.release?.version).toBe(18);
+
+    const v19Published = Date.parse("2026-12-25T00:00:00Z");
+    expect(resolveSchemaEscalation(18, v19Published + 1 * day).stage).toBe("none");
+    const warn19 = resolveSchemaEscalation(18, v19Published + 15 * day);
+    expect(warn19.stage).toBe("warning");
+    expect(warn19.release?.version).toBe(19);
+    const strike19 = resolveSchemaEscalation(18, v19Published + 31 * day);
+    expect(strike19.stage).toBe("strike");
+    expect(strike19.release?.version).toBe(19);
   });
 
   it("client timeline + SQL builder only include releases the Spoke is missing", async () => {
@@ -48,15 +57,17 @@ describe("Spoke schema update lifecycle (self-service, sovereign)", () => {
     expect(pendingSpokeSchemaReleases(0)).toEqual([]);
 
     const pendingFrom16 = pendingSpokeSchemaReleases(16).map((r) => r.version);
-    expect(pendingFrom16).toEqual([17, 18]);
+    expect(pendingFrom16).toEqual([17, 18, 19]);
     const sql16 = buildPendingSpokeSchemaUpdateSql(16);
     expect(sql16.indexOf("Spoke schema v17")).toBeGreaterThan(-1);
     expect(sql16.indexOf("Spoke schema v18")).toBeGreaterThan(sql16.indexOf("Spoke schema v17"));
+    expect(sql16.indexOf("Spoke schema v19")).toBeGreaterThan(sql16.indexOf("Spoke schema v18"));
     expect(sql16.trim().endsWith("SELECT public.repair_spoke_database_health();")).toBe(true);
 
     const sql17 = buildPendingSpokeSchemaUpdateSql(17);
     expect(sql17).not.toContain("Spoke schema v17");
     expect(sql17).toContain("Spoke schema v18");
+    expect(sql17).toContain("Spoke schema v19");
 
     const tl = resolveSpokeSchemaUpdateTimeline(16, Date.parse("2026-12-22T00:00:00Z"));
     expect(tl.urgency).toBe("available");
@@ -141,8 +152,8 @@ describe("Spoke schema update lifecycle (self-service, sovereign)", () => {
       currentVersion: 17, // stale cached version past 30-day Strike threshold
       nowMs: v18Published + 35 * 86_400_000,
       verifyReceiptBeforeStrike: async (targetVersion) => ({
-        applied: targetVersion === 18,
-        observedVersion: 18,
+        applied: targetVersion >= 18,
+        observedVersion: 19,
         source: "live_spoke_migrations",
       }),
     });
@@ -151,6 +162,6 @@ describe("Spoke schema update lifecycle (self-service, sovereign)", () => {
     expect(res.resolved).toBe(1);
     expect(inserted).toHaveLength(0);
     expect(updatedInfractions[0]?.status).toBe("resolved");
-    expect(updatedGames[0]?.spoke_schema_version).toBe(18);
+    expect(updatedGames[0]?.spoke_schema_version).toBe(19);
   });
 });

@@ -502,13 +502,6 @@ export function LandingDownloadSection({
         id="release_notes"
         className="w-full flex flex-col gap-6 scroll-mt-24 z-10 relative"
       >
-        <CommandScreenSectionHeading
-          title={t(
-            'release_notes_section_title',
-            'Current Build Release Notes'
-          )}
-          icon={t('icon_new_releases', 'new_releases')}
-        />
         <ReleaseNotesShowcase
           versionLabel={
             !isDesktop() && webDevChannelEnabled

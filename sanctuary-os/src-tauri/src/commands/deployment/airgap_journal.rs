@@ -518,19 +518,8 @@ pub(crate) fn resolve_deduplicated_save_targets(
     let raw_targets = resolve_save_airgap_targets(game_schema);
     let mut expanded_raw: Vec<String> = Vec::new();
     for t in raw_targets {
-        if t == "*" {
-            if let Ok(rd) = std::fs::read_dir(docs_dir) {
-                for entry in rd.flatten() {
-                    if let Ok(ft) = entry.file_type() {
-                        if ft.is_dir() {
-                            let dname = entry.file_name().to_string_lossy().to_string();
-                            if !dname.starts_with('.') {
-                                expanded_raw.push(dname);
-                            }
-                        }
-                    }
-                }
-            }
+        if t.contains('*') {
+            expanded_raw.extend(crate::utils::expand_wildcard_relative_subdirs(docs_dir, &t));
             let storage = resolve_airgap_storage_paths(docs_dir, None);
             if let Some(journal) = load_airgap_journal(
                 &storage.primary_airgap_root,
@@ -538,7 +527,7 @@ pub(crate) fn resolve_deduplicated_save_targets(
             ) {
                 for tj in journal.targets {
                     let clean = tj.target_name.trim().to_string();
-                    if !clean.is_empty() && clean != "." && clean != "*" {
+                    if !clean.is_empty() && clean != "." && !clean.contains('*') {
                         expanded_raw.push(clean);
                     }
                 }

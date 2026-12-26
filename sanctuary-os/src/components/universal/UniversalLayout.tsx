@@ -583,6 +583,7 @@ export interface PillarInfoCardProps {
   icon?: string;
   iconColorClass?: string;
   title?: React.ReactNode;
+  headerAction?: React.ReactNode;
   subtitle?: React.ReactNode;
   description?: React.ReactNode;
   children?: React.ReactNode;
@@ -603,6 +604,7 @@ export function PillarInfoCard({
   icon,
   iconColorClass = "text-[var(--accent)]",
   title,
+  headerAction,
   subtitle,
   description,
   children,
@@ -619,22 +621,25 @@ export function PillarInfoCard({
     <div
       className={`glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 h-full min-w-0 overflow-hidden ${className}`}
     >
-      {(icon || title) && (
-        <div className="flex items-center gap-2.5 min-w-0">
-          {icon && (
-            <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center shrink-0">
-              <span
-                className={`material-symbols-outlined !text-[16px] ${iconColorClass}`}
-              >
-                {icon}
-              </span>
-            </div>
-          )}
-          {title && (
-            <h4 className="text-sm font-black text-[var(--text)] m-0 leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-              {title}
-            </h4>
-          )}
+      {(icon || title || headerAction) && (
+        <div className="flex items-center justify-between gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {icon && (
+              <div className="w-8 h-8 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] flex items-center justify-center shrink-0">
+                <span
+                  className={`material-symbols-outlined !text-[16px] ${iconColorClass}`}
+                >
+                  {icon}
+                </span>
+              </div>
+            )}
+            {title && (
+              <h4 className="text-sm font-black text-[var(--text)] m-0 leading-snug min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                {title}
+              </h4>
+            )}
+          </div>
+          {headerAction && <div className="shrink-0">{headerAction}</div>}
         </div>
       )}
 
@@ -1362,17 +1367,16 @@ export function GlassCheckbox({
         style={
           checked
             ? ({
-                borderColor: `color-mix(in srgb, var(${colorVar}) 72%, transparent)`,
-                backgroundColor: `color-mix(in srgb, var(${colorVar}) 22%, transparent)`,
+                borderColor: `color-mix(in srgb, var(--text) 28%, transparent)`,
+                backgroundColor: `color-mix(in srgb, var(--text) 6%, transparent)`,
                 color: `var(${colorVar})`,
-                boxShadow: `0 0 12px color-mix(in srgb, var(${colorVar}) 22%, transparent)`,
               } as React.CSSProperties)
             : undefined
         }
         className={`w-full h-full ${sizeClass} glass-surface border transition-all duration-200 flex items-center justify-center pointer-events-none peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/60 ${
           checked
             ? ""
-            : "border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] peer-hover:border-[color-mix(in_srgb,var(--text)_42%,transparent)]"
+            : "border-[color-mix(in_srgb,var(--text)_20%,transparent)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] peer-hover:border-[color-mix(in_srgb,var(--text)_34%,transparent)]"
         }`}
       >
         {checked && (

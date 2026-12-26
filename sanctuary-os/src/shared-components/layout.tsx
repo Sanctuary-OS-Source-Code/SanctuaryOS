@@ -1357,10 +1357,12 @@ export function DashboardStatTile({
 
   let sizeClass = "text-lg sm:text-2xl md:text-3xl lg:text-4xl xl:text-5xl";
   const activeStyles = resolvedActive
-    ? "sa-glass-pill-active z-10 !opacity-100"
+    ? "z-10 !opacity-100 !border-[color-mix(in_srgb,var(--text)_28%,transparent)]"
     : isSpecial || isModal
-      ? "opacity-65 hover:opacity-100 hover:!border-[rgba(var(--text-rgb,255,255,255),0.28)]"
-      : "hover:!border-[rgba(var(--text-rgb,255,255,255),0.28)]";
+      ? "opacity-65 hover:opacity-100 hover:!border-[rgba(var(--text-rgb,255,255,255),0.22)]"
+      : "hover:!border-[rgba(var(--text-rgb,255,255,255),0.22)]";
+  const activeIconColor =
+    textColor !== "text-[var(--text)]" ? textColor : "text-[var(--accent)]";
 
   const isTextSpecial =
     isSpecial && hasValue && isNaN(Number(strVal.replace(/[,.\s%+]/g, "")));
@@ -1458,10 +1460,14 @@ export function DashboardStatTile({
 
       {icon && (
         <div
-          className={`${iconSizeClass} rounded-xl border flex items-center justify-center shrink-0 relative transition-all duration-300 ${
+          className={`${iconSizeClass} rounded-xl border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] flex items-center justify-center shrink-0 relative transition-all duration-300 ${
             resolvedActive
-              ? "border-[color-mix(in_srgb,var(--accent)_75%,rgba(255,255,255,0.55))] bg-[color-mix(in_srgb,var(--accent)_24%,var(--glass-card-icon-bg,rgba(255,255,255,0.12)))] text-[var(--text)] shadow-[0_0_16px_color-mix(in_srgb,var(--accent)_28%,transparent),var(--glass-card-icon-shadow)]"
-              : `border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] shadow-[var(--glass-card-icon-shadow)] ${hasPulse ? textColor : isSpecial ? "text-[var(--subtext)] group-hover:text-[var(--text)]" : textColor}`
+              ? activeIconColor
+              : hasPulse
+                ? textColor
+                : isSpecial
+                  ? "text-[var(--subtext)] group-hover:text-[var(--text)]"
+                  : textColor
           }`}
         >
           <span

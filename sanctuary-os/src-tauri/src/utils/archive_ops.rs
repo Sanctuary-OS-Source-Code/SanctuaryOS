@@ -174,7 +174,9 @@ fn prepare_staged_entry_target(
 
     let rel_lower_fwd = rel_clean.to_string_lossy().replace('\\', "/").to_lowercase();
     let is_fomod_meta = rel_lower_fwd.starts_with("fomod/");
-    if !preserve_aux && !is_fomod_meta && !visible_exts.is_empty() {
+    let is_assembly_pkg_meta =
+        rel_lower_fwd == "assembly.xml" || rel_lower_fwd.starts_with("content/");
+    if !preserve_aux && !is_fomod_meta && !is_assembly_pkg_meta && !visible_exts.is_empty() {
         let ext_lower = rel_clean
             .extension()
             .and_then(|e| e.to_str())
@@ -369,8 +371,195 @@ pub fn extract_zip_bounded_to_dir(
         }
     }
 
+    remap_assembly_package_to_loose_vfs(staging_dir, &mut result);
     crate::utils::strip_macos_quarantine_in_tree(staging_dir);
     Ok(result)
+}
+
+/// Converts XML installer packages containing `assembly.xml` (`<package><content><archive>/<add source="...">target</add>`)
+/// directly into loose VFS file trees inside `staging_dir` so Sanctuary projects them via symlinks
+/// without ever editing or duplicating vanilla container archives.
+fn remap_assembly_package_to_loose_vfs(staging_dir: &Path, result: &mut BoundedZipExtraction) {
+    let assembly_path = staging_dir.join("assembly.xml");
+    if !assembly_path.is_file() {
+        return;
+    }
+    let Ok(xml) = fs::read_to_string(&assembly_path) else {
+        return;
+    };
+    if !xml.to_ascii_lowercase().contains("<package") || !xml.to_ascii_lowercase().contains("<add") {
+        return;
+    }
+
+    fn extract_xml_attr(tag_header: &str, attr_name: &str) -> Option<String> {
+        let low = tag_header.to_ascii_lowercase();
+        let needle_dq = format!("{}=\"", attr_name.to_ascii_lowercase());
+        if let Some(pos) = low.find(&needle_dq) {
+            let rest = &tag_header[pos + needle_dq.len()..];
+            if let Some(end) = rest.find('"') {
+                return Some(rest[..end].trim().to_string());
+            }
+        }
+        let needle_sq = format!("{}='", attr_name.to_ascii_lowercase());
+        if let Some(pos) = low.find(&needle_sq) {
+            let rest = &tag_header[pos + needle_sq.len()..];
+            if let Some(end) = rest.find('\'') {
+                return Some(rest[..end].trim().to_string());
+            }
+        }
+        None
+    }
+
+    // Parse `<archive path="..."> ... </archive>` nesting and `<add source="...">target</add>` mappings
+    let mut archive_stack: Vec<String> = Vec::new();
+    let mut mappings: Vec<(String, String)> = Vec::new();
+    let mut cursor = 0usize;
+    let bytes = xml.as_bytes();
+    while let Some(rel_lt) = xml[cursor..].find('<') {
+        let tag_start = cursor + rel_lt;
+        if tag_start + 3 < bytes.len() && &xml[tag_start..tag_start + 4] == "<!--" {
+            if let Some(end_c) = xml[tag_start + 4..].find("-->") {
+                cursor = tag_start + 4 + end_c + 3;
+                continue;
+            } else {
+                break;
+            }
+        }
+        let Some(rel_gt) = xml[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + rel_gt;
+        let tag_body = xml[tag_start + 1..tag_end].trim();
+        let tag_low = tag_body.to_ascii_lowercase();
+        cursor = tag_end + 1;
+
+        if tag_low.starts_with("archive")
+            && (tag_low.len() == 7 || tag_low.as_bytes()[7].is_ascii_whitespace())
+        {
+            if !tag_body.ends_with('/') {
+                let arc_path = extract_xml_attr(tag_body, "path").unwrap_or_default();
+                archive_stack.push(arc_path);
+            }
+        } else if tag_low.starts_with("/archive") {
+            let _ = archive_stack.pop();
+        } else if tag_low.starts_with("add")
+            && (tag_low.len() == 3
+                || tag_low.as_bytes()[3].is_ascii_whitespace()
+                || tag_low.ends_with('/'))
+            && !tag_body.ends_with('/')
+        {
+            if let Some(src_attr) = extract_xml_attr(tag_body, "source") {
+                if let Some(close_rel) = xml[cursor..].to_ascii_lowercase().find("</add>") {
+                    let inner_target = xml[cursor..cursor + close_rel].trim().to_string();
+                    cursor += close_rel + 6;
+                    if !src_attr.is_empty() && !inner_target.is_empty() {
+                        let mut full_logical_segs: Vec<String> = Vec::new();
+                        for arc in &archive_stack {
+                            for seg in arc.replace('\\', "/").split('/') {
+                                let clean = seg.trim();
+                                // Strip intermediate binary container archive segments (e.g. `update.rpf`, `dlc.rpf`, `eup_componentpeds.rpf`)
+                                // so nested additions unpack as loose VFS files!
+                                if !clean.is_empty() && !clean.contains('.') {
+                                    full_logical_segs.push(clean.to_string());
+                                }
+                            }
+                        }
+                        let norm_inner = inner_target.replace('\\', "/");
+                        let inner_segs: Vec<&str> =
+                            norm_inner.split('/').map(str::trim).filter(|s| !s.is_empty()).collect();
+                        if !inner_segs.is_empty() {
+                            // When nested inside `<archive>` blocks (e.g. ped/prop/vehicle sub-archives), keep only the inner target relative path
+                            // unless the target is a `common/data/...` or `dlcpacks/...` tree; strip leading boilerplate `x64/` if nested inside a sub-archive.
+                            let loose_rel = if !archive_stack.is_empty() {
+                                if inner_segs
+                                    .iter()
+                                    .any(|s| s.eq_ignore_ascii_case("dlcpacks") || s.eq_ignore_ascii_case("common"))
+                                {
+                                    inner_segs.join("/")
+                                } else if inner_segs.len() >= 2 && inner_segs[0].eq_ignore_ascii_case("x64") {
+                                    inner_segs[1..].join("/")
+                                } else {
+                                    inner_segs.join("/")
+                                }
+                            } else {
+                                let _ = &full_logical_segs;
+                                inner_segs.join("/")
+                            };
+                            mappings.push((src_attr.replace('\\', "/"), loose_rel));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if mappings.is_empty() {
+        return;
+    }
+
+    let allowed_roots = [staging_dir.to_path_buf()];
+    let mut consumed_sources: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut remapped_entries: Vec<ExtractedZipEntry> = Vec::new();
+
+    for (raw_src, raw_dst) in mappings {
+        let src_clean = raw_src.trim_matches('/');
+        let dst_clean = raw_dst.trim_matches('/');
+        let (Ok(src_rel), Ok(dst_rel)) = (
+            validate_archive_entry_path(src_clean),
+            validate_archive_entry_path(dst_clean),
+        ) else {
+            continue;
+        };
+        let src_abs = crate::utils::resolve_case_insensitive_path(staging_dir, &src_rel.to_string_lossy());
+        if !src_abs.is_file() {
+            continue;
+        }
+        let dst_abs = staging_dir.join(&dst_rel);
+        if crate::utils::ensure_strict_descendant_of_roots(&dst_abs, &allowed_roots).is_err() {
+            continue;
+        }
+        if let Some(parent) = dst_abs.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let copied_ok = if src_abs == dst_abs {
+            true
+        } else {
+            fs::copy(&src_abs, &dst_abs).is_ok()
+        };
+        if copied_ok {
+            let size_bytes = fs::metadata(&dst_abs).map(|m| m.len()).unwrap_or(0);
+            consumed_sources.insert(src_abs);
+            remapped_entries.push(ExtractedZipEntry {
+                staged_path: dst_abs,
+                rel_path: dst_rel,
+                size_bytes,
+            });
+        }
+    }
+
+    if remapped_entries.is_empty() {
+        return;
+    }
+
+    for src_abs in &consumed_sources {
+        if !remapped_entries.iter().any(|e| &e.staged_path == src_abs) {
+            let _ = fs::remove_file(src_abs);
+        }
+    }
+
+    // Preserve provenance as a hidden `.sanctuary.assembly.xml` sidecar so `assembly.xml` never deploys as a game XML
+    let hidden_assembly = staging_dir.join(".sanctuary.assembly.xml");
+    let _ = fs::rename(&assembly_path, &hidden_assembly);
+
+    // Rebuild `result.files` excluding consumed `content/` staging sources and raw `assembly.xml`
+    result.files.retain(|entry| {
+        entry.staged_path.is_file()
+            && entry.staged_path != assembly_path
+            && !remapped_entries
+                .iter()
+                .any(|r| r.staged_path == entry.staged_path)
+    });
+    result.files.extend(remapped_entries);
 }
 
 /// Pure-Rust bounded `.7z` extraction into `staging_dir` via `sevenz_rust2`.
@@ -1151,6 +1340,63 @@ mod tests {
         assert!(validate_archive_entry_path("../evil.dll").is_err());
         assert!(validate_archive_entry_path("C:/evil.dll").is_err());
         assert!(validate_archive_entry_path("/etc/passwd").is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extract_assembly_xml_package_remaps_to_loose_vfs_without_archive_clones() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_assembly_pkg_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let pkg_path = base.join("uniform_pack.pkg");
+        {
+            let f = std::fs::File::create(&pkg_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("assembly.xml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.2">
+  <content>
+    <archive path="update\x64\dlcpacks\basepack\dlc.modarc" createIfNotExist="False" type="RPF7">
+      <archive path="x64\componentpeds.modarc" createIfNotExist="False" type="RPF7">
+        <add source="content\uniforms\shirt_001.tex">mp_m_freemode_01_pack\jbib_diff_001_a_uni.tex</add>
+      </archive>
+    </archive>
+    <archive path="update\update.modarc" type="RPF7">
+      <add source="content\data\handling.cfg">common\data\handling.cfg</add>
+    </archive>
+  </content>
+</package>"#,
+            )
+            .unwrap();
+            zw.start_file("content/uniforms/shirt_001.tex", opts).unwrap();
+            zw.write_all(b"TEXDATA").unwrap();
+            zw.start_file("content/data/handling.cfg", opts).unwrap();
+            zw.write_all(b"HANDLINGDATA").unwrap();
+            zw.finish().unwrap();
+        }
+
+        let stage = base.join("stage");
+        let extracted = extract_archive_bounded_to_dir(
+            &pkg_path,
+            &stage,
+            Some("uniform_pack"),
+            &None,
+            MAX_ARCHIVE_ENTRY_BYTES,
+            MAX_ARCHIVE_TOTAL_BYTES,
+        )
+        .unwrap();
+
+        assert!(stage.join("mp_m_freemode_01_pack/jbib_diff_001_a_uni.tex").is_file());
+        assert!(stage.join("common/data/handling.cfg").is_file());
+        assert!(!stage.join("assembly.xml").exists());
+        assert!(stage.join(".sanctuary.assembly.xml").is_file());
+        assert_eq!(extracted.files.len(), 2);
 
         let _ = std::fs::remove_dir_all(&base);
     }

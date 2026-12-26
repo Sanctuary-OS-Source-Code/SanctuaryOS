@@ -317,6 +317,10 @@ pub struct SchemaInstallRoute {
     pub apply_load_order_prefix: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
     pub apply_wine_dll_override: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flatten_parent_prefix_separator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flatten_parent_prefixes: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -1019,6 +1023,56 @@ pub struct SchemaExceptionCorrelation {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaAntiCheatGuard {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub detect_paths: Vec<String>,
+    #[serde(default)]
+    pub offline_safe_executables: Vec<String>,
+    #[serde(default)]
+    pub offline_launch_args: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub block_when_root_dirty: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaRequiredFramework {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub required_when_extensions: Vec<String>,
+    #[serde(default)]
+    pub detect_any_paths: Vec<String>,
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub version_sensitive: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct SchemaStructuredMergeRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub target_root: String,
+    #[serde(default)]
+    pub target_rel_path: String,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub collection_tag: Option<String>,
+    #[serde(default)]
+    pub item_key_tag: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub preserve_vanilla_base: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct SchemaDeploymentConfig {
     #[serde(default)]
     pub runtime_output_capture: Option<SchemaRuntimeOutputCapture>,
@@ -1028,6 +1082,8 @@ pub struct SchemaDeploymentConfig {
     pub post_deploy_hooks: Option<Vec<SchemaPostDeployHook>>,
     #[serde(default)]
     pub profile_isolated_dirs: Option<Vec<SchemaProfileIsolatedDir>>,
+    #[serde(default)]
+    pub structured_merges: Option<Vec<SchemaStructuredMergeRule>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -1202,6 +1258,10 @@ pub struct GameSchema {
     #[serde(default)]
     pub exception_correlation: Option<SchemaExceptionCorrelation>,
     #[serde(default)]
+    pub anticheat_guard: Option<SchemaAntiCheatGuard>,
+    #[serde(default)]
+    pub required_frameworks: Option<Vec<SchemaRequiredFramework>>,
+    #[serde(default)]
     pub gog_app_ids: Option<Vec<String>>,
     #[serde(default)]
     pub epic_app_names: Option<Vec<String>>,
@@ -1296,6 +1356,8 @@ pub struct SchemaConstraints {
     pub preserve_archive_folder_structure: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
     pub wrap_loose_files_in_folders: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flex")]
+    pub requires_storefront_launcher: Option<bool>,
 }
 
 #[cfg(test)]

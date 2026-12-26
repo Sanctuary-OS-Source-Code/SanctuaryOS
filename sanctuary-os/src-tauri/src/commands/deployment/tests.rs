@@ -1224,6 +1224,724 @@ mod lab_safety_tests {
     }
 }
 
+mod blast_chamber_27_presets_tests {
+    use super::*;
+    use crate::commands::deployment::differential_vfs::{
+        reconcile_routed_deployment, reconcile_vfs_deployment_with_live_root, DeploymentPlan,
+    };
+    use crate::commands::deployment::launcher::inspect_anticheat_preflight_sync;
+    use crate::commands::deployment::playset_deploy::{
+        disarm_to_pure_vanilla_sync, resolve_route_for_file,
+    };
+    use crate::commands::game_info::capture_or_verify_vanilla_baseline_sync;
+    use crate::commands::state_ops::validate_workspace_coordinate_isolation;
+    use crate::schema::GameSchema;
+    use crate::state::WorkspaceConfig;
+    use std::collections::{BTreeMap, HashMap};
+    use std::path::Path;
+
+    fn hash_file_tree(root: &Path) -> BTreeMap<String, String> {
+        let mut tree = BTreeMap::new();
+        if !root.exists() {
+            return tree;
+        }
+        for entry in walkdir::WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let p = entry.path();
+            if p == root {
+                continue;
+            }
+            let is_link = crate::utils::is_symlink_or_reparse_point(p);
+            if !is_link && entry.file_type().is_dir() {
+                continue;
+            }
+            let Ok(rel) = p.strip_prefix(root) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let digest = if is_link {
+                format!("SYMLINK:{:?}", std::fs::read_link(p).ok())
+            } else {
+                crate::utils::calculate_hash(p).unwrap_or_else(|e| format!("ERR:{}", e))
+            };
+            tree.insert(rel_str, digest);
+        }
+        tree
+    }
+
+    fn infer_mods_subdir_under_live_root(schema: &GameSchema) -> Option<String> {
+        let raw_mod_dir = schema
+            .paths
+            .default_mod_dir_windows
+            .trim()
+            .replace('\\', "/");
+        if raw_mod_dir.is_empty() {
+            return None;
+        }
+        let lower = raw_mod_dir.to_ascii_lowercase();
+        if lower.contains("%userprofile%")
+            || lower.contains("%appdata%")
+            || lower.contains("%localappdata%")
+            || lower.contains("/documents/")
+        {
+            return None;
+        }
+        if let Some(folders) = &schema.install_folder_names {
+            for folder in folders {
+                let needle = format!("/{}/", folder.trim().to_ascii_lowercase());
+                if let Some(pos) = lower.find(&needle) {
+                    let after = &raw_mod_dir[pos + needle.len()..];
+                    let trimmed = after.trim_matches('/');
+                    return Some(trimmed.to_string());
+                }
+                let end_needle = format!("/{}", folder.trim().to_ascii_lowercase());
+                if lower.ends_with(&end_needle) {
+                    return Some(String::new());
+                }
+            }
+        }
+        if let Some(pos) = lower.find("/steamapps/common/") {
+            let after_common = &raw_mod_dir[pos + "/steamapps/common/".len()..];
+            let mut parts = after_common.splitn(2, '/');
+            let _game_root_seg = parts.next()?;
+            let rest = parts.next().unwrap_or("").trim_matches('/');
+            return Some(rest.to_string());
+        }
+        None
+    }
+
+    #[test]
+    fn test_cartographer_blocks_overlapping_vault_live_mods_and_docs_coordinates() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_coord_guard_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let game_dir = base.join("GameRoot");
+        let mods_dir = game_dir.join("Mods");
+        let docs_dir = base.join("UserDocs");
+        let clean_vault = base.join("IsolatedVault");
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&clean_vault).unwrap();
+
+        // 1. Valid airgapped setup must pass
+        let valid_ws = WorkspaceConfig {
+            id: "test".into(),
+            live_path: game_dir.to_string_lossy().into_owned(),
+            mods_path: mods_dir.to_string_lossy().into_owned(),
+            docs_path: Some(docs_dir.to_string_lossy().into_owned()),
+            vault_path: clean_vault.to_string_lossy().into_owned(),
+            master_vault_path: Some(clean_vault.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        validate_workspace_coordinate_isolation(&valid_ws)
+            .expect("isolated Vault coordinates must pass");
+
+        // 2. Vault nested inside GameRoot must be rejected
+        let mut bad_vault_in_live = valid_ws.clone();
+        let nested_vault = game_dir.join("MyVaultInsideGame");
+        std::fs::create_dir_all(&nested_vault).unwrap();
+        bad_vault_in_live.vault_path = nested_vault.to_string_lossy().into_owned();
+        assert!(validate_workspace_coordinate_isolation(&bad_vault_in_live).is_err());
+
+        // 3. mods_path nested inside Vault must be rejected
+        let mut bad_mods_in_vault = valid_ws.clone();
+        let nested_mods = clean_vault.join("LiveTarget");
+        std::fs::create_dir_all(&nested_mods).unwrap();
+        bad_mods_in_vault.mods_path = nested_mods.to_string_lossy().into_owned();
+        assert!(validate_workspace_coordinate_isolation(&bad_mods_in_vault).is_err());
+
+        // 4. docs_path equal to live_path must be rejected
+        let mut bad_docs_eq_live = valid_ws.clone();
+        bad_docs_eq_live.docs_path = Some(game_dir.to_string_lossy().into_owned());
+        assert!(validate_workspace_coordinate_isolation(&bad_docs_eq_live).is_err());
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_shared_subfolder_vanilla_baseline_protects_data_folder_even_if_shared_flag_unset() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_shared_data_guard_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let live_root = base.join("GameRoot");
+        let data_dir = live_root.join("Data");
+        let vault_dir = base.join("Vault");
+        let vault_mods = vault_dir.join("Mods");
+        std::fs::create_dir_all(data_dir.join("Textures")).unwrap();
+        std::fs::create_dir_all(&vault_mods).unwrap();
+
+        // Seed 25GB-equivalent vanilla master & archive files inside GameRoot/Data (with NO .exe inside Data/)
+        std::fs::write(live_root.join("EngineGame.exe"), b"MZ_FAKE_ENGINE_BINARY").unwrap();
+        std::fs::write(data_dir.join("BaseMaster.esm"), b"TES4_VANILLA_MASTER").unwrap();
+        std::fs::write(
+            data_dir.join("Textures").join("VanillaWorld.bsa"),
+            b"BSA0_VANILLA_TEXTURES",
+        )
+        .unwrap();
+        let pre_snapshot = hash_file_tree(&live_root);
+
+        // Deliberately misconfigured custom schema with mods_dir_is_shared_with_vanilla = false!
+        let custom_schema: Option<GameSchema> = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "misconfigured_data_schema",
+                "game_id": "misconfigured_data_schema",
+                "executable_names": ["EngineGame.exe"],
+                "extensions": { "supported": [".esp", ".esm", ".bsa"] },
+                "constraints": { "mods_dir_is_shared_with_vanilla": false }
+            }))
+            .unwrap(),
+        );
+
+        let vp = vault_dir.to_string_lossy().to_string();
+        capture_or_verify_vanilla_baseline_sync(
+            &live_root.to_string_lossy(),
+            &vp,
+            None,
+            &custom_schema,
+            false,
+        )
+        .expect("capture baseline");
+
+        // Deploy 1 mod into Data/, then deploy empty plan (purge)
+        let mod_esp = vault_mods.join("QuestExpansion.esp");
+        std::fs::write(&mod_esp, b"TES4_MOD_QUEST").unwrap();
+        let mut plan1 = DeploymentPlan::default();
+        assert!(plan1.record_vfs_file(
+            mod_esp,
+            data_dir.join("QuestExpansion.esp"),
+            false,
+            false,
+            true,
+            &data_dir,
+        ));
+        let deployed = reconcile_vfs_deployment_with_live_root(
+            &data_dir,
+            &vp,
+            &vault_mods,
+            &custom_schema,
+            false,
+            Some(&live_root),
+            &plan1,
+        );
+        crate::utils::set_vault_kv(
+            &vp,
+            "deployed_links",
+            &serde_json::to_string(&deployed).unwrap(),
+        );
+        assert!(data_dir.join("QuestExpansion.esp").exists());
+
+        // Purge with empty plan: BaseMaster.esm & VanillaWorld.bsa MUST NOT be moved to _Generated_Outputs or Vault!
+        let empty_plan = DeploymentPlan::default();
+        let _ = reconcile_vfs_deployment_with_live_root(
+            &data_dir,
+            &vp,
+            &vault_mods,
+            &custom_schema,
+            false,
+            Some(&live_root),
+            &empty_plan,
+        );
+        let _ = std::fs::remove_file(data_dir.join(".sanctuary_deploy_journal.jsonl"));
+
+        assert_eq!(hash_file_tree(&live_root), pre_snapshot);
+        assert!(!vault_mods.join("BaseMaster.esm").exists());
+        assert!(!vault_mods.join("_Generated_Outputs").exists());
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_multi_segment_wildcard_save_airgap_protects_nested_account_profiles() {
+        let base = std::env::temp_dir().join(format!(
+            "sanctuary_nested_wildcard_airgap_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let docs_dir = base.join("UserData");
+        let vault_dir = base.join("Vault");
+        let acct_a = docs_dir.join("Profiles").join("A1B2C3D4");
+        let acct_b = docs_dir.join("Profiles").join("F9E8D7C6");
+        std::fs::create_dir_all(&acct_a).unwrap();
+        std::fs::create_dir_all(&acct_b).unwrap();
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        std::fs::write(docs_dir.join("settings.xml"), b"<video>ultra</video>").unwrap();
+        std::fs::write(acct_a.join("SRDR30000"), b"CAMPAIGN_SAVE_ACCT_A").unwrap();
+        std::fs::write(acct_b.join("SRDR30001"), b"CAMPAIGN_SAVE_ACCT_B").unwrap();
+        let pre_docs = hash_file_tree(&docs_dir);
+
+        let schema: Option<GameSchema> = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "multi_wildcard_test",
+                "game_id": "multi_wildcard_test",
+                "time_capsule": {
+                    "save_airgap_targets": ["Profiles/*"]
+                }
+            }))
+            .unwrap(),
+        );
+
+        let vp = vault_dir.to_string_lossy().to_string();
+        apply_save_airgap_with_vault(&docs_dir.to_string_lossy(), Some(&vp), true, &schema)
+            .unwrap();
+
+        // Non-save root settings.xml stays untouched, while both dynamic account folders are cleanly evacuated!
+        assert!(docs_dir.join("settings.xml").exists());
+        assert!(!acct_a.join("SRDR30000").exists());
+        assert!(!acct_b.join("SRDR30001").exists());
+        std::fs::write(acct_a.join("SRDR30099"), b"DISPOSABLE_SANDBOX_SAVE").unwrap();
+
+        apply_save_airgap_with_vault(&docs_dir.to_string_lossy(), Some(&vp), false, &schema)
+            .unwrap();
+        assert_eq!(hash_file_tree(&docs_dir), pre_docs);
+
+        let storage = resolve_airgap_storage_paths(&docs_dir, Some(&vp));
+        set_tree_readonly(&storage.primary_airgap_root, false);
+        set_tree_readonly(&storage.secondary_vault_mirror, false);
+        let _ = std::fs::remove_dir_all(&storage.primary_airgap_root);
+        let _ = std::fs::remove_dir_all(&storage.sandbox_root);
+        let _ = std::fs::remove_dir_all(&storage.secondary_vault_mirror);
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&base);
+    }
+
+    #[test]
+    fn test_all_27_presets_blast_chamber_zero_data_loss_and_anticheat_invariants() {
+        let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("all_27_presets.json");
+        let raw_json = std::fs::read_to_string(&fixture_path)
+            .expect("read src-tauri/tests/fixtures/all_27_presets.json");
+        let presets: HashMap<String, GameSchema> =
+            serde_json::from_str(&raw_json).expect("deserialize all 27 presets into GameSchema");
+        assert_eq!(presets.len(), 27, "Blast Chamber must soak all 27 engine presets");
+
+        let mut sorted_keys: Vec<String> = presets.keys().cloned().collect();
+        sorted_keys.sort();
+
+        let root_sandbox = std::env::temp_dir().join(format!(
+            "sanctuary_blast_chamber_27_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root_sandbox).unwrap();
+
+        for preset_key in &sorted_keys {
+            let schema = presets.get(preset_key).unwrap().clone();
+            let schema_opt = Some(schema.clone());
+            let case_root = root_sandbox.join(preset_key);
+            let live_root = case_root.join("GameRoot");
+            let docs_dir = case_root.join("UserData");
+            let vault_dir = case_root.join("IsolatedVault").join(preset_key);
+            let vault_mods = vault_dir.join("Mods");
+            std::fs::create_dir_all(&live_root).unwrap();
+            std::fs::create_dir_all(&docs_dir).unwrap();
+            std::fs::create_dir_all(&vault_mods).unwrap();
+
+            // 1. Determine realistic mods_dir (inside GameRoot vs dedicated external UserData/Mods)
+            let mods_dir = match infer_mods_subdir_under_live_root(&schema) {
+                Some(rel_sub) if rel_sub.is_empty() => live_root.clone(),
+                Some(rel_sub) => live_root.join(rel_sub.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                None => docs_dir.join("Mods"),
+            };
+            std::fs::create_dir_all(&mods_dir).unwrap();
+
+            //Verify Cartographer accepts isolated Vault + workspace coordinates
+            let ws_cfg = WorkspaceConfig {
+                id: preset_key.clone(),
+                schema_id: preset_key.clone(),
+                live_path: live_root.to_string_lossy().into_owned(),
+                mods_path: mods_dir.to_string_lossy().into_owned(),
+                docs_path: Some(docs_dir.to_string_lossy().into_owned()),
+                vault_path: vault_dir.to_string_lossy().into_owned(),
+                master_vault_path: Some(case_root.join("IsolatedVault").to_string_lossy().into_owned()),
+                ..Default::default()
+            };
+            validate_workspace_coordinate_isolation(&ws_cfg)
+                .unwrap_or_else(|e| panic!("Coordinate isolation failed for {}: {}", preset_key, e));
+
+            // 2. Seed realistic vanilla game files (executables, anti-cheat markers, and shared vanilla data)
+            let exe_base_dir = match schema
+                .paths
+                .executable_subdir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(sub) => live_root.join(sub.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                None => live_root.clone(),
+            };
+            std::fs::create_dir_all(&exe_base_dir).unwrap();
+            let exe_name = schema
+                .executable_names
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "GameEngine.exe".to_string());
+            let exe_target = live_root.join(exe_name.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(p) = exe_target.parent() {
+                std::fs::create_dir_all(p).unwrap();
+            }
+            std::fs::write(&exe_target, format!("MZ_VANILLA_EXE_{}", preset_key)).unwrap();
+            std::fs::write(
+                live_root.join("vanilla_engine_core.bin"),
+                format!("VANILLA_CORE_ARCHIVE_{}", preset_key),
+            )
+            .unwrap();
+
+            if let Some(ref ac) = schema.anticheat_guard {
+                if let Some(first_marker) = ac.detect_paths.first() {
+                    let marker_path =
+                        live_root.join(first_marker.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    if first_marker.to_ascii_lowercase().ends_with(".exe")
+                        || first_marker.to_ascii_lowercase().ends_with(".dll")
+                    {
+                        if let Some(p) = marker_path.parent() {
+                            std::fs::create_dir_all(p).unwrap();
+                        }
+                        std::fs::write(&marker_path, b"ANTICHEAT_GUARD_BINARY").unwrap();
+                    } else {
+                        std::fs::create_dir_all(&marker_path).unwrap();
+                        std::fs::write(marker_path.join("ac_service.dat"), b"AC_DATA").unwrap();
+                    }
+                }
+            }
+
+            // Whenever mods_dir is inside live_root, seed vanilla files directly inside mods_dir
+            // to guarantee Sanctuary never sweeps, deletes, or renames vanilla files!
+            if crate::utils::path_is_within_root(&mods_dir, &live_root) {
+                std::fs::write(
+                    mods_dir.join("vanilla_base_content.dat"),
+                    format!("VANILLA_MODS_SUBDIR_DATA_{}", preset_key),
+                )
+                .unwrap();
+            }
+
+            // 3. Seed precious user campaign saves inside docs_dir (handling "*" and nested subpaths)
+            let raw_save_targets = schema
+                .time_capsule
+                .as_ref()
+                .and_then(|tc| tc.save_airgap_targets.clone())
+                .unwrap_or_default();
+            let sample_save_ext = schema
+                .lab_verification
+                .as_ref()
+                .and_then(|lv| lv.save_extensions.as_ref())
+                .and_then(|exts| {
+                    exts.iter()
+                        .map(|e| e.trim())
+                        .find(|e| e.starts_with('.') && e.len() > 1)
+                })
+                .unwrap_or(".sav");
+            std::fs::write(
+                docs_dir.join("user_graphics_prefs.cfg"),
+                b"resolution=3840x2160",
+            )
+            .unwrap();
+            for raw_t in &raw_save_targets {
+                let concrete_rel = if raw_t.trim() == "*" {
+                    "76561198099887766".to_string()
+                } else if raw_t.contains('*') {
+                    raw_t.replace('*', "76561198099887766")
+                } else {
+                    raw_t.trim().to_string()
+                };
+                if !concrete_rel.is_empty() {
+                    let save_folder =
+                        docs_dir.join(concrete_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    std::fs::create_dir_all(&save_folder).unwrap();
+                    std::fs::write(
+                        save_folder.join(format!("campaign_slot_01{}", sample_save_ext)),
+                        format!("PRECIOUS_400HR_SAVE_{}", preset_key),
+                    )
+                    .unwrap();
+                }
+            }
+
+            // Snapshot exact cryptographic SHA-256 trees of GameRoot and UserData BEFORE Sanctuary touches anything
+            let pre_live_tree = hash_file_tree(&live_root);
+            let pre_docs_tree = hash_file_tree(&docs_dir);
+
+            let vp = vault_dir.to_string_lossy().to_string();
+            let lp = live_root.to_string_lossy().to_string();
+            let mp = mods_dir.to_string_lossy().to_string();
+            let dp = docs_dir.to_string_lossy().to_string();
+
+            // 4. Capture Clean Vanilla Baseline before first deploy
+            capture_or_verify_vanilla_baseline_sync(&lp, &vp, Some(&dp), &schema_opt, false)
+                .unwrap_or_else(|e| panic!("Baseline capture failed for {}: {}", preset_key, e));
+
+            // 5. Build synthetic mods + verify hostile .exe/.bat projection is 100% blocked
+            let primary_ext = schema
+                .extensions
+                .supported
+                .iter()
+                .map(|e| e.trim())
+                .find(|e| {
+                    !e.is_empty()
+                        && !e.eq_ignore_ascii_case(".dll")
+                        && !e.eq_ignore_ascii_case(".asi")
+                })
+                .or_else(|| schema.extensions.supported.first().map(|s| s.as_str()))
+                .unwrap_or(".mod");
+            let clean_ext = if primary_ext.starts_with('.') {
+                primary_ext.to_string()
+            } else {
+                format!(".{}", primary_ext)
+            };
+
+            let mod_a_v1 = vault_mods.join(format!("AlphaOverhaul{}", clean_ext));
+            let mod_a_v2 = vault_mods.join(format!("AlphaOverhaul_v2{}", clean_ext));
+            let mod_b = vault_mods.join(format!("BetaAddon{}", clean_ext));
+            let hostile_exe = vault_mods.join("StealerPayload.exe");
+            let hostile_bat = vault_mods.join("DropperScript.bat");
+            std::fs::write(&mod_a_v1, b"ALPHA_MOD_V1_BYTES").unwrap();
+            std::fs::write(&mod_a_v2, b"ALPHA_MOD_V2_BYTES").unwrap();
+            std::fs::write(&mod_b, b"BETA_MOD_BYTES").unwrap();
+            std::fs::write(&hostile_exe, b"MZ_HOSTILE_EXECUTABLE").unwrap();
+            std::fs::write(&hostile_bat, b"@echo off\ncalc.exe").unwrap();
+
+            let mut plan_a = DeploymentPlan::default();
+            assert!(
+                !plan_a.record_vfs_file(
+                    hostile_exe.clone(),
+                    mods_dir.join("StealerPayload.exe"),
+                    false,
+                    false,
+                    true,
+                    &mods_dir,
+                ),
+                "VFS must block .exe projection on preset {}",
+                preset_key
+            );
+            assert!(
+                !plan_a.record_route(
+                    hostile_bat.clone(),
+                    live_root.join("DropperScript.bat"),
+                    true,
+                    false,
+                    false,
+                    true,
+                ),
+                "Routed deployer must block .bat projection on preset {}",
+                preset_key
+            );
+
+            assert!(plan_a.record_vfs_file(
+                mod_a_v1.clone(),
+                mods_dir.join(format!("AlphaOverhaul{}", clean_ext)),
+                false,
+                false,
+                true,
+                &mods_dir,
+            ));
+            assert!(plan_a.record_vfs_file(
+                mod_b.clone(),
+                mods_dir.join("SubPack").join(format!("BetaAddon{}", clean_ext)),
+                false,
+                false,
+                true,
+                &mods_dir,
+            ));
+
+            // Exercise install_routes if configured on this preset
+            let mut routed_live_native_hook = false;
+            if let Some(routes) = &schema.install_routes {
+                for (r_idx, route) in routes.iter().enumerate() {
+                    let r_ext = route
+                        .extensions
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| ".dat".to_string());
+                    let r_ext_dot = if r_ext.starts_with('.') {
+                        r_ext
+                    } else {
+                        format!(".{}", r_ext)
+                    };
+                    let sample_leaf = route
+                        .file_names
+                        .as_ref()
+                        .and_then(|names| names.first().cloned())
+                        .unwrap_or_else(|| format!("SanctuaryRoute_{}{}", r_idx, r_ext_dot));
+                    let route_src_dir = match route
+                        .folder_match
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(fm) => vault_mods.join(fm.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                        None => vault_mods.clone(),
+                    };
+                    std::fs::create_dir_all(&route_src_dir).unwrap();
+                    let route_src = route_src_dir.join(&sample_leaf);
+                    std::fs::write(&route_src, format!("ROUTED_PAYLOAD_{}_{}", preset_key, r_idx))
+                        .unwrap();
+                    let rel_hint = match route
+                        .folder_match
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(fm) => format!("{}/{}", fm.trim_matches('/'), sample_leaf),
+                        None => sample_leaf.clone(),
+                    };
+                    if let Some((target_file, _base_root, preserve_vanilla, _)) =
+                        resolve_route_for_file(
+                            &route_src,
+                            &rel_hint,
+                            std::slice::from_ref(route),
+                            &live_root,
+                            &docs_dir,
+                            &mods_dir,
+                        )
+                    {
+                        if crate::utils::path_is_within_root(&target_file, &live_root)
+                            && crate::utils::is_native_code_hook_extension(&target_file)
+                        {
+                            routed_live_native_hook = true;
+                        }
+                        plan_a.record_route(
+                            route_src,
+                            target_file,
+                            preserve_vanilla,
+                            false,
+                            false,
+                            true,
+                        );
+                    }
+                }
+            }
+
+            let routed_wal = vault_dir.join(".sanctuary_routed_links.jsonl");
+            let _ = reconcile_routed_deployment(&vp, &plan_a, Some(&routed_wal));
+            let deployed_a = reconcile_vfs_deployment_with_live_root(
+                &mods_dir,
+                &vp,
+                &vault_mods,
+                &schema_opt,
+                schema
+                    .constraints
+                    .as_ref()
+                    .and_then(|c| c.mods_dir_is_shared_with_vanilla)
+                    .unwrap_or(false),
+                Some(&live_root),
+                &plan_a,
+            );
+            crate::utils::set_vault_kv(
+                &vp,
+                "deployed_links",
+                &serde_json::to_string(&deployed_a).unwrap(),
+            );
+            let _ = std::fs::remove_file(mods_dir.join(".sanctuary_deploy_journal.jsonl"));
+            let _ = std::fs::remove_file(&routed_wal);
+
+            assert!(!mods_dir.join("StealerPayload.exe").exists());
+            assert!(!live_root.join("DropperScript.bat").exists());
+
+            // Verify Anti-Cheat Dirty-Root Interlock engages whenever anti-cheat + native root hooks coexist
+            if schema.anticheat_guard.is_some() && routed_live_native_hook {
+                let ac = inspect_anticheat_preflight_sync(&lp, &mp, &vp, &schema_opt);
+                assert!(
+                    ac.anticheat_detected && ac.requires_offline_guard_or_disarm,
+                    "Anti-cheat dirty-root interlock must engage on {}",
+                    preset_key
+                );
+            }
+
+            // 6. Hot-swap to Blueprint B (upgrade AlphaOverhaul -> v2, remove BetaAddon)
+            let mut plan_b = DeploymentPlan::default();
+            assert!(plan_b.record_vfs_file(
+                mod_a_v2.clone(),
+                mods_dir.join(format!("AlphaOverhaul{}", clean_ext)),
+                false,
+                false,
+                true,
+                &mods_dir,
+            ));
+            let deployed_b = reconcile_vfs_deployment_with_live_root(
+                &mods_dir,
+                &vp,
+                &vault_mods,
+                &schema_opt,
+                schema
+                    .constraints
+                    .as_ref()
+                    .and_then(|c| c.mods_dir_is_shared_with_vanilla)
+                    .unwrap_or(false),
+                Some(&live_root),
+                &plan_b,
+            );
+            crate::utils::set_vault_kv(
+                &vp,
+                "deployed_links",
+                &serde_json::to_string(&deployed_b).unwrap(),
+            );
+            assert!(!mods_dir
+                .join("SubPack")
+                .join(format!("BetaAddon{}", clean_ext))
+                .exists());
+            assert_eq!(
+                std::fs::read(mods_dir.join(format!("AlphaOverhaul{}", clean_ext))).unwrap(),
+                b"ALPHA_MOD_V2_BYTES"
+            );
+
+            // 7. Groundhog Save Airgap + Simulated Crash Recovery across every preset with save targets
+            if !raw_save_targets.is_empty() {
+                apply_save_airgap_with_vault(&dp, Some(&vp), true, &schema_opt).unwrap_or_else(
+                    |e| panic!("Save airgap enable failed on {}: {}", preset_key, e),
+                );
+                let storage = resolve_airgap_storage_paths(&docs_dir, Some(&vp));
+                let marker_file = storage.primary_airgap_root.join(".airgap_active.json");
+                std::fs::write(
+                    &marker_file,
+                    r#"{"active":true,"instance_id":"crashed-session-blast-chamber"}"#,
+                )
+                .unwrap();
+                let rec = recover_stranded_airgap_if_needed(&docs_dir, &vp, &schema_opt)
+                    .unwrap_or_else(|e| {
+                        panic!("Stranded airgap crash recovery failed on {}: {}", preset_key, e)
+                    });
+                assert!(
+                    rec.recovered,
+                    "Stranded save airgap must self-recover on {}",
+                    preset_key
+                );
+                set_tree_readonly(&storage.primary_airgap_root, false);
+                set_tree_readonly(&storage.secondary_vault_mirror, false);
+                let _ = std::fs::remove_dir_all(&storage.primary_airgap_root);
+                let _ = std::fs::remove_dir_all(&storage.sandbox_root);
+                let _ = std::fs::remove_dir_all(&storage.secondary_vault_mirror);
+            }
+
+            // 8. 1-Click Disarm to Pure Vanilla -> assert 100.000% byte-for-byte restoration of GameRoot & UserData!
+            let disarm = disarm_to_pure_vanilla_sync(&lp, &mp, &vp, Some(&dp), &schema_opt)
+                .unwrap_or_else(|e| panic!("Pure vanilla disarm failed on {}: {}", preset_key, e));
+            assert!(
+                disarm.online_safe,
+                "Disarmed workspace must be online_safe on {} (dirty: {:?})",
+                preset_key, disarm.remaining_dirty_root_hooks
+            );
+
+            let post_live_tree = hash_file_tree(&live_root);
+            let post_docs_tree = hash_file_tree(&docs_dir);
+            assert_eq!(
+                post_live_tree, pre_live_tree,
+                "VANILLA GAME ROOT DRIFT DETECTED AFTER DISARM ON PRESET '{}'",
+                preset_key
+            );
+            assert_eq!(
+                post_docs_tree, pre_docs_tree,
+                "USER SAVES / DOCS DRIFT DETECTED AFTER AIRGAP & DISARM ON PRESET '{}'",
+                preset_key
+            );
+        }
+
+        let _ = crate::utils::remove_dir_all_clearing_readonly(&root_sandbox);
+    }
+}
+
 
 
 

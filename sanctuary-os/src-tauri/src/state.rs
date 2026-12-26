@@ -14,11 +14,17 @@ pub struct WorkspaceConfig {
     pub schema_id: String,
     pub live_path: String,
     pub mods_path: String,
-    #[serde(default, alias = "user_data_path")]
+    #[serde(default)]
     pub docs_path: Option<String>,
+    #[serde(default, rename = "user_data_path", skip_serializing)]
+    pub legacy_user_data_path: Option<String>,
     pub vault_path: String,
     #[serde(default)]
     pub master_vault_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_local_sandbox: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_external_spoke: Option<bool>,
     pub engine_agency_level: Option<u32>,
     pub defcon_backup_target: Option<u32>,
     pub backup_preference: Option<u32>,
@@ -31,6 +37,31 @@ pub struct WorkspaceConfig {
     pub ingest_file_mode: Option<String>,
     pub supabase_url: Option<String>,
     pub supabase_anon_key: Option<String>,
+}
+
+impl WorkspaceConfig {
+    pub fn is_isolated_standalone(&self) -> bool {
+        let lower = self.id.trim().to_ascii_lowercase();
+        self.is_local_sandbox == Some(true)
+            || self.is_external_spoke == Some(true)
+            || lower.starts_with("sandbox_")
+            || lower.starts_with("ext_")
+    }
+
+    pub fn coalesce_legacy_docs_path(&mut self) {
+        let legacy = self
+            .legacy_user_data_path
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if self
+            .docs_path
+            .as_deref()
+            .map_or(true, |s| s.trim().is_empty())
+        {
+            self.docs_path = legacy;
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
@@ -54,14 +85,36 @@ pub struct SolderConfig {
     pub live_path: Option<String>,
     #[serde(default)]
     pub mods_path: Option<String>,
-    #[serde(default, alias = "user_data_path")]
+    #[serde(default)]
     pub docs_path: Option<String>,
+    #[serde(default, rename = "user_data_path", skip_serializing)]
+    pub legacy_user_data_path: Option<String>,
     #[serde(default)]
     pub vault_path: Option<String>,
     #[serde(default)]
     pub malware_protocol_overridden: bool,
     #[serde(default)]
     pub external_protocol_handlers: Option<ProtocolHandlerPreferences>,
+}
+
+impl SolderConfig {
+    pub fn coalesce_legacy_docs_paths(&mut self) {
+        let legacy = self
+            .legacy_user_data_path
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if self
+            .docs_path
+            .as_deref()
+            .map_or(true, |s| s.trim().is_empty())
+        {
+            self.docs_path = legacy;
+        }
+        for ws in &mut self.workspaces {
+            ws.coalesce_legacy_docs_path();
+        }
+    }
 }
 
 #[derive(serde::Deserialize, Debug)]

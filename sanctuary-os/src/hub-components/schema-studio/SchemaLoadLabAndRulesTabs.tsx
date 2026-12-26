@@ -1053,9 +1053,12 @@ export function SchemaLoadLabAndRulesTabs({
             const isolatedDirs: any[] = Array.isArray(depObj.profile_isolated_dirs)
               ? depObj.profile_isolated_dirs
               : [];
+            const structuredMerges: any[] = Array.isArray(depObj.structured_merges)
+              ? depObj.structured_merges
+              : [];
             return (
               <UniversalGroup
-                title={t("schema_studio_sec_deployment", "Runtime Output Capture & INI Mutations")}
+                title={t("schema_studio_sec_deployment_v2", "Runtime Capture, Structured Merges & INI Mutations")}
                 icon={t("icon_tune", "tune")}
                 headerAction={
                   <ActionButton
@@ -1203,6 +1206,166 @@ export function SchemaLoadLabAndRulesTabs({
                       })}
                     </div>
                   )}
+
+                  <div className="flex flex-col gap-3 pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-xs font-black uppercase tracking-wider text-[var(--text)]">
+                          {t("schema_studio_structured_merges", "Declarative Deploy-Time Structured Merges")}
+                        </span>
+                        <span className="text-[11px] font-medium text-[var(--subtext)] opacity-80">
+                          {t(
+                            "schema_studio_structured_merges_desc",
+                            "Compiles multi-{Mod} XML collections, keyed XML tables, deep JSON objects, INI sections, or line unions non-destructively into {Vault}/.sanctuary_merged/<profile>/ instead of last-file-wins overwrites."
+                          )}
+                        </span>
+                      </div>
+                      <ActionButton
+                        variant="glass"
+                        icon={t("icon_add", "add")}
+                        onClick={() =>
+                          updateNestedField("deployment", "structured_merges", [
+                            ...structuredMerges,
+                            {
+                              id: `merge_${structuredMerges.length + 1}`,
+                              label: t("schema_studio_default_merge_label", "Structured Config Merge"),
+                              target_root: "mods_path",
+                              target_rel_path: "",
+                              format: "xml_append_unique",
+                              collection_tag: "",
+                              item_key_tag: "",
+                              preserve_vanilla_base: true,
+                            },
+                          ])
+                        }
+                        className="!px-3.5 !py-1.5 !text-[10px] !rounded-xl"
+                      >
+                        {t("schema_studio_add_structured_merge", "Add Structured Merge")}
+                      </ActionButton>
+                    </div>
+                    {structuredMerges.length > 0 && (
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+                        {structuredMerges.map((mr: any, smIdx: number) => {
+                          const updateMergeRule = (patch: Record<string, any>) => {
+                            const next = [...structuredMerges];
+                            next[smIdx] = { ...mr, ...patch };
+                            updateNestedField("deployment", "structured_merges", next);
+                          };
+                          return (
+                            <div
+                              key={`sm_${smIdx}`}
+                              className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 min-w-0"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-black font-mono text-[var(--accent)] truncate">
+                                  {`#${smIdx + 1} • ${mr.label || mr.target_rel_path || mr.id || "merge"}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateNestedField(
+                                      "deployment",
+                                      "structured_merges",
+                                      structuredMerges.filter((_: any, i: number) => i !== smIdx)
+                                    )
+                                  }
+                                  className="w-8 h-8 shrink-0 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[var(--danger)] flex items-center justify-center text-[var(--subtext)] hover:text-[var(--danger)] cursor-pointer transition-all"
+                                >
+                                  <span className="material-symbols-outlined !text-[15px]">
+                                    {t("icon_delete", "delete")}
+                                  </span>
+                                  <HoverTooltip title={t("delete", "Delete")} />
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={mr.id ?? ""}
+                                  onChange={(e) => updateMergeRule({ id: e.target.value })}
+                                  placeholder="addon_registry_merge"
+                                  className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                />
+                                <input
+                                  type="text"
+                                  value={mr.label ?? ""}
+                                  onChange={(e) => updateMergeRule({ label: e.target.value })}
+                                  placeholder={t("schema_studio_cat_label", "Display Label")}
+                                  className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                />
+                                <CustomDropdown
+                                  disableTint={true}
+                                  value={mr.target_root ?? "mods_path"}
+                                  onChange={(v: string[]) =>
+                                    updateMergeRule({ target_root: v[0] || "mods_path" })
+                                  }
+                                  options={[
+                                    { id: "mods_path", label: t("schema_studio_route_root_mods", "Active {Mods} Folder") },
+                                    { id: "live_path", label: t("schema_studio_route_root_live", "Game Install Root") },
+                                    { id: "docs_path", label: t("schema_studio_route_root_docs", "User Saves & Data Root") },
+                                  ]}
+                                />
+                                <CustomDropdown
+                                  disableTint={true}
+                                  value={mr.format ?? "xml_append_unique"}
+                                  onChange={(v: string[]) =>
+                                    updateMergeRule({ format: v[0] || "xml_append_unique" })
+                                  }
+                                  options={[
+                                    { id: "xml_append_unique", label: t("schema_studio_sm_fmt_xml", "XML Collection / Keyed Items") },
+                                    { id: "json_deep_merge", label: t("schema_studio_sm_fmt_json", "JSON Deep Object & Array Union") },
+                                    { id: "ini_section_merge", label: t("schema_studio_sm_fmt_ini", "INI Section Key Merge") },
+                                    { id: "lines_union", label: t("schema_studio_sm_fmt_lines", "Deduplicated Line Union") },
+                                  ]}
+                                />
+                              </div>
+
+                              <input
+                                type="text"
+                                value={mr.target_rel_path ?? ""}
+                                onChange={(e) => updateMergeRule({ target_rel_path: e.target.value })}
+                                placeholder={t("schema_studio_ph_sm_rel_path", "common/data/addon_list.xml")}
+                                className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--accent)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                              />
+
+                              {(mr.format ?? "xml_append_unique") === "xml_append_unique" && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <input
+                                    type="text"
+                                    value={mr.collection_tag ?? ""}
+                                    onChange={(e) =>
+                                      updateMergeRule({
+                                        collection_tag: e.target.value || undefined,
+                                      })
+                                    }
+                                    placeholder={t("schema_studio_ph_sm_col_tag", "Collection Tag (e.g. Paths)")}
+                                    className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={mr.item_key_tag ?? ""}
+                                    onChange={(e) =>
+                                      updateMergeRule({
+                                        item_key_tag: e.target.value || undefined,
+                                      })
+                                    }
+                                    placeholder={t("schema_studio_ph_sm_key_tag", "Key Tag (Optional, e.g. modelName)")}
+                                    className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                  />
+                                </div>
+                              )}
+
+                              <SchemaToggleRow
+                                label={t("schema_studio_sm_preserve_base", "Seed Merge From Vanilla Base File When Present")}
+                                checked={mr.preserve_vanilla_base !== false}
+                                onChange={(val) => updateMergeRule({ preserve_vanilla_base: val })}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="flex flex-col gap-3 pt-2 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1599,7 +1762,8 @@ export function SchemaLoadLabAndRulesTabs({
                                 { id: "pak", label: "PAK" },
                                 { id: "utoc", label: "UTOC" },
                                 { id: "rdar", label: "RDAR" },
-                                { id: "rpf7", label: "RPF7" },
+                                { id: "rpf7", label: "RPF7 (Recursive)" },
+                                { id: "rsc7", label: "RSC7 (Sub-Textures)" },
                               ]}
                             />
                           </div>

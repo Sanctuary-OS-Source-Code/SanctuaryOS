@@ -61,6 +61,58 @@ export function isExternalWorkspaceRecord(ws: any): boolean {
   );
 }
 
+export function isLocalSandboxWorkspaceRecord(ws: any): boolean {
+  if (typeof ws === "string") {
+    return ws.trim().toLowerCase().startsWith("sandbox_");
+  }
+  if (!ws || typeof ws !== "object") return false;
+  return (
+    ws.is_local_sandbox === true ||
+    String(ws.id || "").trim().toLowerCase().startsWith("sandbox_")
+  );
+}
+
+export function isIsolatedStandaloneWorkspaceRecord(ws: any): boolean {
+  return isExternalWorkspaceRecord(ws) || isLocalSandboxWorkspaceRecord(ws);
+}
+
+export function resolveWorkspaceVaultSubdirKey(ws: any): string {
+  if (!ws || typeof ws !== "object") return "";
+  const idClean = String(ws.id || "").trim();
+  const schemaClean = String(ws.schema_id || "").trim();
+  if (isIsolatedStandaloneWorkspaceRecord(ws) && !isPlaceholderWorkspaceKey(idClean)) {
+    return idClean;
+  }
+  if (!isPlaceholderWorkspaceKey(schemaClean)) {
+    return schemaClean;
+  }
+  if (!isPlaceholderWorkspaceKey(idClean)) {
+    return idClean;
+  }
+  return "";
+}
+
+export function doWorkspaceRecordsMatch(a: any, b: any): boolean {
+  if (!a || !b) return false;
+  const aStandalone = isIsolatedStandaloneWorkspaceRecord(a);
+  const bStandalone = isIsolatedStandaloneWorkspaceRecord(b);
+  if (aStandalone || bStandalone) {
+    if (aStandalone !== bStandalone) return false;
+    const aId =
+      typeof a === "string"
+        ? a.trim().toLowerCase()
+        : String(a.id || "").trim().toLowerCase();
+    const bId =
+      typeof b === "string"
+        ? b.trim().toLowerCase()
+        : String(b.id || "").trim().toLowerCase();
+    return Boolean(aId) && aId === bId;
+  }
+  const aKeys = extractNonPlaceholderWorkspaceKeys(a);
+  const bKeys = extractNonPlaceholderWorkspaceKeys(b);
+  return aKeys.length > 0 && aKeys.some((k) => bKeys.includes(k));
+}
+
 export function findMatchingWorkspaceEntry(
   target: any,
   workspaces: any[] = []
@@ -68,15 +120,14 @@ export function findMatchingWorkspaceEntry(
   if (!target || !Array.isArray(workspaces) || workspaces.length === 0) {
     return undefined;
   }
-  const targetIsExternal = isExternalWorkspaceRecord(target);
-  if (targetIsExternal) {
+  if (isIsolatedStandaloneWorkspaceRecord(target)) {
     const targetId =
       typeof target === "string"
         ? target.trim().toLowerCase()
         : String(target?.id || "").trim().toLowerCase();
     return workspaces.find(
       (w: any) =>
-        isExternalWorkspaceRecord(w) &&
+        isIsolatedStandaloneWorkspaceRecord(w) &&
         String(w?.id || "").trim().toLowerCase() === targetId
     );
   }
@@ -84,7 +135,7 @@ export function findMatchingWorkspaceEntry(
   if (targetKeys.length === 0) return undefined;
 
   const matches = workspaces.filter((w: any) => {
-    if (isExternalWorkspaceRecord(w)) return false;
+    if (isIsolatedStandaloneWorkspaceRecord(w)) return false;
     const wKeys = extractNonPlaceholderWorkspaceKeys(w);
     return wKeys.some((k) => targetKeys.includes(k));
   });
@@ -257,7 +308,7 @@ export function healAndMatchLocalWorkspaces(
     if (gameKeys.length === 0) return;
 
     healedWorkspaces.forEach((w: any, wIdx: number) => {
-      if (!w || claimedWsIndices.has(wIdx) || isExternalWorkspaceRecord(w)) return;
+      if (!w || claimedWsIndices.has(wIdx) || isIsolatedStandaloneWorkspaceRecord(w)) return;
       const wsKeys = extractNonPlaceholderWorkspaceKeys(w);
       if (wsKeys.some((k) => gameKeys.includes(k))) {
         claimedWsIndices.add(wIdx);
@@ -288,7 +339,7 @@ export function healAndMatchLocalWorkspaces(
   // Pass 2: Schema-driven healing for unclaimed configured legacy placeholder entries
   const legacyCandidateIndices: number[] = [];
   healedWorkspaces.forEach((w: any, wIdx: number) => {
-    if (!w || claimedWsIndices.has(wIdx) || isExternalWorkspaceRecord(w)) return;
+    if (!w || claimedWsIndices.has(wIdx) || isIsolatedStandaloneWorkspaceRecord(w)) return;
     const hasConfiguredActivity =
       isNonEmptyLocalPath(w.live_path) || isNonEmptyLocalPath(w.mods_path);
     if (

@@ -5,7 +5,6 @@ import {
   ActionButton,
   CustomDropdown,
   DashboardStatTile,
-  GlassCheckbox,
   PanelHeaderButton,
   PanelHeaderGroup,
   SidePanel,
@@ -88,21 +87,45 @@ function ScopeSelectorGrid({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
         {scopeMetaOptions.map((scopeItem) => {
           const isChecked = !isScopedMode || scopes!.includes(scopeItem.id);
+          const toggleScope = () => {
+            const nextChecked = !isChecked;
+            if (!isScopedMode) {
+              if (nextChecked) return;
+              const remaining = scopeMetaOptions
+                .map((s) => s.id)
+                .filter((id) => id !== scopeItem.id);
+              onChange(remaining.length > 0 ? remaining : [scopeItem.id]);
+              return;
+            }
+            const current = new Set(scopes || []);
+            if (nextChecked) {
+              current.add(scopeItem.id);
+            } else {
+              current.delete(scopeItem.id);
+            }
+            if (current.size === 0 || current.size === scopeMetaOptions.length) {
+              onChange(null);
+            } else {
+              onChange(Array.from(current));
+            }
+          };
           return (
-            <label
+            <button
               key={scopeItem.id}
-              className={`p-2.5 rounded-xl glass-surface border transition-all flex items-center justify-between gap-2.5 cursor-pointer select-none ${
+              type="button"
+              role="switch"
+              aria-checked={isChecked}
+              onClick={toggleScope}
+              className={`p-2.5 rounded-xl glass-surface border transition-all flex items-center justify-between gap-2.5 cursor-pointer select-none text-left ${
                 isChecked
-                  ? "border-[color-mix(in_srgb,var(--accent)_42%,transparent)]"
-                  : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_22%,transparent)]"
+                  ? "border-[color-mix(in_srgb,var(--text)_24%,transparent)]"
+                  : "border-[color-mix(in_srgb,var(--text)_10%,transparent)] opacity-75 hover:opacity-100 hover:border-[color-mix(in_srgb,var(--text)_20%,transparent)]"
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
-                  className={`w-7 h-7 rounded-lg glass-surface border flex items-center justify-center shrink-0 transition-colors ${
-                    isChecked
-                      ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)]"
-                      : "border-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--subtext)]"
+                  className={`w-7 h-7 rounded-lg glass-surface border border-[var(--glass-card-icon-border,rgba(255,255,255,0.22))] bg-[var(--glass-card-icon-bg,rgba(255,255,255,0.08))] flex items-center justify-center shrink-0 transition-colors ${
+                    isChecked ? "text-[var(--accent)]" : "text-[var(--subtext)]"
                   }`}
                 >
                   <span className="material-symbols-outlined !text-[15px]">
@@ -117,34 +140,13 @@ function ScopeSelectorGrid({
                   {t(scopeItem.key, scopeItem.fallbackLabel)}
                 </span>
               </div>
-              <GlassCheckbox
-                checked={isChecked}
-                variant="accent"
-                size="sm"
-                ariaLabel={t(scopeItem.key, scopeItem.fallbackLabel)}
-                onChange={(nextChecked) => {
-                  if (!isScopedMode) {
-                    if (nextChecked) return;
-                    const remaining = scopeMetaOptions
-                      .map((s) => s.id)
-                      .filter((id) => id !== scopeItem.id);
-                    onChange(remaining.length > 0 ? remaining : [scopeItem.id]);
-                    return;
-                  }
-                  const current = new Set(scopes || []);
-                  if (nextChecked) {
-                    current.add(scopeItem.id);
-                  } else {
-                    current.delete(scopeItem.id);
-                  }
-                  if (current.size === 0 || current.size === scopeMetaOptions.length) {
-                    onChange(null);
-                  } else {
-                    onChange(Array.from(current));
-                  }
-                }}
-              />
-            </label>
+              <div
+                className={`sa-glass-toggle shrink-0 ${isChecked ? "is-on" : ""}`}
+                style={{ "--toggle-accent": "var(--accent)" } as React.CSSProperties}
+              >
+                <div className="sa-glass-toggle-thumb" />
+              </div>
+            </button>
           );
         })}
       </div>

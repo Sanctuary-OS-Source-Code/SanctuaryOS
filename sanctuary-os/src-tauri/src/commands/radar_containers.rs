@@ -1,9 +1,9 @@
 use crate::schema::SchemaConflictAnalyzer;
 use crc32fast::Hasher as Crc32Hasher;
-use flate2::read::ZlibDecoder;
-use std::collections::HashMap;
+use flate2::read::{DeflateDecoder, ZlibDecoder};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -772,6 +772,120 @@ fn read_c_string_from_table(names_buf: &[u8], off: usize) -> String {
         .to_lowercase()
 }
 
+#[derive(Clone, Debug)]
+struct Rpf7FileSliceRef {
+    vpath: String,
+    byte_offset: u64,
+    comp_size_24: u64,
+    uncomp_or_sys: u32,
+    enc_or_gfx: u32,
+    is_resource: bool,
+}
+
+fn extract_rsc7_texture_keys_from_bytes(
+    payload: &[u8],
+    leaf_scope: &str,
+    out_keys: &mut Vec<String>,
+) {
+    const MAX_RSC7_SYSTEM_SCAN_BYTES: usize = 512 * 1024;
+    if payload.len() < 8 || leaf_scope.is_empty() || out_keys.len() >= MAX_TOC_ENTRIES {
+        return;
+    }
+    let stream = if payload.len() >= 16 && &payload[0..4] == b"RSC7" {
+        &payload[16..]
+    } else {
+        payload
+    };
+    if stream.is_empty() {
+        return;
+    }
+
+    let mut inflated = Vec::new();
+    let _ = DeflateDecoder::new(stream)
+        .take(MAX_RSC7_SYSTEM_SCAN_BYTES as u64)
+        .read_to_end(&mut inflated);
+    if inflated.len() < 8 && stream[0] == 0x78 {
+        inflated.clear();
+        let _ = ZlibDecoder::new(stream)
+            .take(MAX_RSC7_SYSTEM_SCAN_BYTES as u64)
+            .read_to_end(&mut inflated);
+    }
+    if inflated.len() < 5 {
+        return;
+    }
+
+    let mut seen_local = HashSet::<String>::new();
+    let mut idx = 0usize;
+    while idx < inflated.len() && out_keys.len() < MAX_TOC_ENTRIES {
+        let preceded_by_nul = idx == 0 || inflated[idx - 1] == 0;
+        let first = inflated[idx];
+        if !preceded_by_nul || !(first.is_ascii_alphabetic() || first == b'_') {
+            idx += 1;
+            continue;
+        }
+        let mut end = idx;
+        let mut alpha_cnt = 0usize;
+        while end < inflated.len() && (end - idx) <= 96 {
+            let b = inflated[end];
+            if b.is_ascii_alphabetic() {
+                alpha_cnt += 1;
+                end += 1;
+            } else if b.is_ascii_digit() || b == b'_' || b == b'-' || b == b'.' || b == b'+' {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        let len = end - idx;
+        if end < inflated.len() && inflated[end] == 0 && (4..=96).contains(&len) && alpha_cnt >= 3 {
+            let raw_ident = String::from_utf8_lossy(&inflated[idx..end]).to_ascii_lowercase();
+            let stripped = raw_ident
+                .trim_end_matches(".dds")
+                .trim_end_matches(".png")
+                .trim_end_matches(".tga")
+                .trim_end_matches(".bmp")
+                .trim_matches('.')
+                .to_string();
+            let is_gpu_fourcc = matches!(
+                stripped.as_str(),
+                "dxt1" | "dxt3" | "dxt5" | "ati1" | "ati2" | "bc4u" | "bc5u" | "bc7u" | "argb" | "rgba"
+            );
+            let looks_like_named_asset = stripped.len() >= 4
+                && !is_gpu_fourcc
+                && (stripped.contains('_') || stripped.contains('-') || stripped.len() >= 6);
+            if looks_like_named_asset && seen_local.insert(stripped.clone()) {
+                out_keys.push(format!("rsc7_tex:{}:{}", leaf_scope, stripped));
+            }
+            idx = end + 1;
+        } else {
+            idx = end.saturating_add(1);
+        }
+    }
+}
+
+fn extract_rsc7_standalone_toc<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    path: &Path,
+) -> Vec<String> {
+    if file_len < 18 || reader.seek(SeekFrom::Start(0)).is_err() {
+        return Vec::new();
+    }
+    let read_len = file_len.min(4 * 1024 * 1024) as usize;
+    let mut buf = vec![0u8; read_len];
+    if reader.read_exact(&mut buf).is_err() || &buf[0..4] != b"RSC7" {
+        return Vec::new();
+    }
+    let leaf = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("dict")
+        .to_ascii_lowercase();
+    let mut keys = Vec::new();
+    extract_rsc7_texture_keys_from_bytes(&buf, &leaf, &mut keys);
+    keys
+}
+
 fn walk_rpf7_directory(
     entries_buf: &[u8],
     entry_count: usize,
@@ -781,6 +895,7 @@ fn walk_rpf7_directory(
     visited_dirs: &mut Vec<bool>,
     depth: usize,
     out_keys: &mut Vec<String>,
+    out_files: &mut Vec<Rpf7FileSliceRef>,
 ) {
     if depth > 16 || dir_idx >= entry_count || visited_dirs[dir_idx] || out_keys.len() >= MAX_TOC_ENTRIES {
         return;
@@ -829,56 +944,176 @@ fn walk_rpf7_directory(
                 visited_dirs,
                 depth + 1,
                 out_keys,
+                out_files,
             );
         } else if !child_vpath.is_empty() {
             out_keys.push(format!("rpf7:{}", child_vpath));
+            let comp_size_24 = (entries_buf[cbase + 2] as u64)
+                | ((entries_buf[cbase + 3] as u64) << 8)
+                | ((entries_buf[cbase + 4] as u64) << 16);
+            let is_resource = (entries_buf[cbase + 7] & 0x80) != 0;
+            let offset_blocks = (entries_buf[cbase + 5] as u64)
+                | ((entries_buf[cbase + 6] as u64) << 8)
+                | (((entries_buf[cbase + 7] & 0x7F) as u64) << 16);
+            let uncomp_or_sys = read_le_u32(&entries_buf[cbase + 8..cbase + 12]);
+            let enc_or_gfx = read_le_u32(&entries_buf[cbase + 12..cbase + 16]);
+            out_files.push(Rpf7FileSliceRef {
+                vpath: child_vpath,
+                byte_offset: offset_blocks.saturating_mul(512),
+                comp_size_24,
+                uncomp_or_sys,
+                enc_or_gfx,
+                is_resource,
+            });
         }
     }
 }
 
-fn extract_rage_rpf7_toc(file: &mut BufReader<File>, file_len: u64) -> Vec<String> {
-    if file_len < 32 || file.seek(SeekFrom::Start(0)).is_err() {
-        return Vec::new();
+fn extract_rage_rpf7_toc_recursive<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    vpath_prefix: &str,
+    rpf_depth: usize,
+    out_keys: &mut Vec<String>,
+) {
+    const MAX_NESTED_RPF_BYTES: u64 = 32 * 1024 * 1024;
+    if rpf_depth > 3 || file_len < 32 || out_keys.len() >= MAX_TOC_ENTRIES || reader.seek(SeekFrom::Start(0)).is_err() {
+        return;
     }
     let mut hdr = [0u8; 16];
-    if file.read_exact(&mut hdr).is_err() {
-        return Vec::new();
+    if reader.read_exact(&mut hdr).is_err() {
+        return;
     }
     let magic_u32 = read_le_u32(&hdr[0..4]);
     if &hdr[0..4] != b"RPF7" && magic_u32 != 0x5250_4637 {
-        return Vec::new();
+        return;
     }
     let entry_count = (read_le_u32(&hdr[4..8]) as usize).min(MAX_TOC_ENTRIES);
     let names_len = (read_le_u32(&hdr[8..12]) as usize).min(4 * 1024 * 1024);
     let enc_flag = read_le_u32(&hdr[12..16]);
     // Only parse OPEN/unencrypted RPF7 tables directly without guessing proprietary keys
     if enc_flag != 0 && enc_flag != 0x4E45_504F {
-        return Vec::new();
+        return;
     }
     let table_bytes = (entry_count as u64).saturating_mul(16);
     if entry_count == 0
         || names_len == 0
         || 16u64.saturating_add(table_bytes).saturating_add(names_len as u64) > file_len
     {
-        return Vec::new();
+        return;
     }
     let mut entries_buf = vec![0u8; table_bytes as usize];
     let mut names_buf = vec![0u8; names_len];
-    if file.read_exact(&mut entries_buf).is_err() || file.read_exact(&mut names_buf).is_err() {
-        return Vec::new();
+    if reader.read_exact(&mut entries_buf).is_err() || reader.read_exact(&mut names_buf).is_err() {
+        return;
     }
-    let mut keys = Vec::new();
     let mut visited_dirs = vec![false; entry_count];
+    let mut file_slices = Vec::new();
     walk_rpf7_directory(
         &entries_buf,
         entry_count,
         &names_buf,
         0,
-        "",
+        vpath_prefix,
         &mut visited_dirs,
         0,
-        &mut keys,
+        out_keys,
+        &mut file_slices,
     );
+
+    for fref in file_slices {
+        if out_keys.len() >= MAX_TOC_ENTRIES || fref.byte_offset >= file_len {
+            continue;
+        }
+        if fref.is_resource {
+            let avail = file_len.saturating_sub(fref.byte_offset);
+            let raw_len = if fref.comp_size_24 > 0 && fref.comp_size_24 < 0x00FF_FFFF {
+                fref.comp_size_24.min(avail)
+            } else {
+                avail
+            };
+            let capped = raw_len.min(4 * 1024 * 1024) as usize;
+            if capped < 8 || reader.seek(SeekFrom::Start(fref.byte_offset)).is_err() {
+                continue;
+            }
+            let mut rsc_buf = vec![0u8; capped];
+            if reader.read_exact(&mut rsc_buf).is_ok() {
+                let leaf = fref
+                    .vpath
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&fref.vpath)
+                    .to_ascii_lowercase();
+                extract_rsc7_texture_keys_from_bytes(&rsc_buf, &leaf, out_keys);
+            }
+        } else if rpf_depth < 3 && fref.enc_or_gfx == 0 {
+            let stored_len = if fref.comp_size_24 == 0 {
+                fref.uncomp_or_sys as u64
+            } else {
+                fref.comp_size_24
+            };
+            if !(32..=MAX_NESTED_RPF_BYTES).contains(&stored_len)
+                || fref.byte_offset.saturating_add(stored_len) > file_len
+                || reader.seek(SeekFrom::Start(fref.byte_offset)).is_err()
+            {
+                continue;
+            }
+            let is_compressed = fref.comp_size_24 > 0
+                && fref.uncomp_or_sys > 0
+                && (fref.uncomp_or_sys as u64) != fref.comp_size_24;
+            if !is_compressed {
+                let mut peek4 = [0u8; 4];
+                if reader.read_exact(&mut peek4).is_ok()
+                    && (&peek4 == b"RPF7" || read_le_u32(&peek4) == 0x5250_4637)
+                    && reader.seek(SeekFrom::Start(fref.byte_offset)).is_ok()
+                {
+                    let mut nested_buf = vec![0u8; stored_len as usize];
+                    if reader.read_exact(&mut nested_buf).is_ok() {
+                        let mut cur = Cursor::new(nested_buf);
+                        extract_rage_rpf7_toc_recursive(
+                            &mut cur,
+                            stored_len,
+                            &fref.vpath,
+                            rpf_depth + 1,
+                            out_keys,
+                        );
+                    }
+                }
+            } else if (32..=MAX_NESTED_RPF_BYTES).contains(&(fref.uncomp_or_sys as u64)) {
+                let mut comp_buf = vec![0u8; stored_len as usize];
+                if reader.read_exact(&mut comp_buf).is_ok() {
+                    let mut peek4 = [0u8; 4];
+                    let is_nested_rpf = DeflateDecoder::new(&comp_buf[..])
+                        .read_exact(&mut peek4)
+                        .map(|_| &peek4 == b"RPF7" || read_le_u32(&peek4) == 0x5250_4637)
+                        .unwrap_or(false);
+                    if is_nested_rpf {
+                        let mut inflated = Vec::with_capacity(fref.uncomp_or_sys as usize);
+                        if DeflateDecoder::new(&comp_buf[..])
+                            .take(MAX_NESTED_RPF_BYTES)
+                            .read_to_end(&mut inflated)
+                            .is_ok()
+                        {
+                            let ilen = inflated.len() as u64;
+                            let mut cur = Cursor::new(inflated);
+                            extract_rage_rpf7_toc_recursive(
+                                &mut cur,
+                                ilen,
+                                &fref.vpath,
+                                rpf_depth + 1,
+                                out_keys,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn extract_rage_rpf7_toc(file: &mut BufReader<File>, file_len: u64) -> Vec<String> {
+    let mut keys = Vec::new();
+    extract_rage_rpf7_toc_recursive(file, file_len, "", 0, &mut keys);
     keys
 }
 
@@ -908,6 +1143,7 @@ pub fn extract_container_toc_keys(
         "utoc" => return extract_ue_iostore_utoc_toc(&mut file, file_len),
         "rdar" => return extract_redengine_rdar_toc(&mut file, file_len),
         "rpf7" => return extract_rage_rpf7_toc(&mut file, file_len),
+        "rsc7" => return extract_rsc7_standalone_toc(&mut file, file_len, path),
         "bsa" => return extract_bsa_toc(&mut file, file_len),
         "ba2" => return extract_ba2_toc(&mut file, file_len),
         "lspk" => return extract_lspk_toc(&mut file, file_len),
@@ -929,6 +1165,9 @@ pub fn extract_container_toc_keys(
     }
     if &magic[0..4] == b"RPF7" || read_le_u32(&magic[0..4]) == 0x5250_4637 {
         return extract_rage_rpf7_toc(&mut file, file_len);
+    }
+    if &magic[0..4] == b"RSC7" {
+        return extract_rsc7_standalone_toc(&mut file, file_len, path);
     }
     if &magic[0..4] == b"BSA\0" {
         return extract_bsa_toc(&mut file, file_len);
@@ -1699,6 +1938,117 @@ mod tests {
             extract_container_toc_keys(&ba2_path, &analyzer),
             vec!["ba2:textures/armor/helm.dds".to_string()]
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_nested_rpf7_and_rsc7_sub_texture_toc_extraction() {
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let root = std::env::temp_dir().join(format!(
+            "sanctuary_nested_rpf7_rsc7_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let analyzer = SchemaConflictAnalyzer::default();
+
+        // Build synthetic RSC7 texture dictionary system page containing two sub-textures
+        let mut sys_page = vec![0u8; 32];
+        sys_page.extend_from_slice(b"cruiser_livery_01\0");
+        sys_page.extend_from_slice(&[0u8; 8]);
+        sys_page.extend_from_slice(b"wheel_carbon_spec.dds\0");
+        sys_page.extend_from_slice(&[0u8; 16]);
+
+        let mut enc_rsc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc_rsc.write_all(&sys_page).unwrap();
+        let deflated_rsc_body = enc_rsc.finish().unwrap();
+
+        let mut rsc7_blob = Vec::new();
+        rsc7_blob.extend_from_slice(b"RSC7");
+        rsc7_blob.extend_from_slice(&13u32.to_le_bytes());
+        rsc7_blob.extend_from_slice(&0x5000_0000u32.to_le_bytes());
+        rsc7_blob.extend_from_slice(&0u32.to_le_bytes());
+        rsc7_blob.extend_from_slice(&deflated_rsc_body);
+
+        // 1. Standalone RSC7 dictionary on disk
+        let standalone_dict = root.join("cruiser_textures.bin");
+        std::fs::write(&standalone_dict, &rsc7_blob).unwrap();
+        let standalone_keys = extract_container_toc_keys(&standalone_dict, &analyzer);
+        assert!(standalone_keys.contains(&"rsc7_tex:cruiser_textures.bin:cruiser_livery_01".to_string()));
+        assert!(standalone_keys.contains(&"rsc7_tex:cruiser_textures.bin:wheel_carbon_spec".to_string()));
+
+        // 2. Build inner RPF7 (root dir + resource entry `cruiser_textures.bin` at block 1 = offset 512)
+        let inner_names = b"\0cruiser_textures.bin\0";
+        let mut inner_rpf = Vec::new();
+        inner_rpf.extend_from_slice(b"RPF7");
+        inner_rpf.extend_from_slice(&2u32.to_le_bytes()); // 2 entries
+        inner_rpf.extend_from_slice(&(inner_names.len() as u32).to_le_bytes());
+        inner_rpf.extend_from_slice(&0x4E45_504Fu32.to_le_bytes()); // OPEN
+        // Entry 0: root dir (marker 0x7FFFFF00, child_idx=1, child_cnt=1)
+        inner_rpf.extend_from_slice(&0u16.to_le_bytes());
+        inner_rpf.extend_from_slice(&[0u8; 2]);
+        inner_rpf.extend_from_slice(&0x7FFF_FF00u32.to_le_bytes());
+        inner_rpf.extend_from_slice(&1u32.to_le_bytes());
+        inner_rpf.extend_from_slice(&1u32.to_le_bytes());
+        // Entry 1: resource entry at block 1 (512B), is_resource bit 0x80 on byte 7
+        let rsc_len = rsc7_blob.len() as u32;
+        inner_rpf.extend_from_slice(&1u16.to_le_bytes()); // name_off = 1
+        inner_rpf.push((rsc_len & 0xFF) as u8);
+        inner_rpf.push(((rsc_len >> 8) & 0xFF) as u8);
+        inner_rpf.push(((rsc_len >> 16) & 0xFF) as u8);
+        inner_rpf.push(1); // block 1 low byte
+        inner_rpf.push(0);
+        inner_rpf.push(0x80); // is_resource = true
+        inner_rpf.extend_from_slice(&0x5000_0000u32.to_le_bytes());
+        inner_rpf.extend_from_slice(&0u32.to_le_bytes());
+        inner_rpf.extend_from_slice(inner_names);
+        inner_rpf.resize(512, 0);
+        inner_rpf.extend_from_slice(&rsc7_blob);
+
+        // Deflate-compress the inner RPF7 and embed it inside an outer RPF7!
+        let mut enc_inner = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc_inner.write_all(&inner_rpf).unwrap();
+        let compressed_inner_rpf = enc_inner.finish().unwrap();
+
+        let outer_names = b"\0vehicles_pack.bin\0";
+        let mut outer_rpf = Vec::new();
+        outer_rpf.extend_from_slice(b"RPF7");
+        outer_rpf.extend_from_slice(&2u32.to_le_bytes());
+        outer_rpf.extend_from_slice(&(outer_names.len() as u32).to_le_bytes());
+        outer_rpf.extend_from_slice(&0x4E45_504Fu32.to_le_bytes()); // OPEN
+        // Entry 0: root dir
+        outer_rpf.extend_from_slice(&0u16.to_le_bytes());
+        outer_rpf.extend_from_slice(&[0u8; 2]);
+        outer_rpf.extend_from_slice(&0x7FFF_FF00u32.to_le_bytes());
+        outer_rpf.extend_from_slice(&1u32.to_le_bytes());
+        outer_rpf.extend_from_slice(&1u32.to_le_bytes());
+        // Entry 1: binary file (Deflate-compressed nested RPF7 at block 1 = 512B)
+        let comp_len = compressed_inner_rpf.len() as u32;
+        outer_rpf.extend_from_slice(&1u16.to_le_bytes());
+        outer_rpf.push((comp_len & 0xFF) as u8);
+        outer_rpf.push(((comp_len >> 8) & 0xFF) as u8);
+        outer_rpf.push(((comp_len >> 16) & 0xFF) as u8);
+        outer_rpf.push(1); // block 1
+        outer_rpf.push(0);
+        outer_rpf.push(0); // binary file (is_resource = false)
+        outer_rpf.extend_from_slice(&(inner_rpf.len() as u32).to_le_bytes()); // uncompressed len
+        outer_rpf.extend_from_slice(&0u32.to_le_bytes()); // unencrypted
+        outer_rpf.extend_from_slice(outer_names);
+        outer_rpf.resize(512, 0);
+        outer_rpf.extend_from_slice(&compressed_inner_rpf);
+
+        let outer_path = root.join("outer_bundle.bin");
+        std::fs::write(&outer_path, &outer_rpf).unwrap();
+
+        let nested_keys = extract_container_toc_keys(&outer_path, &analyzer);
+        assert!(nested_keys.contains(&"rpf7:vehicles_pack.bin".to_string()));
+        assert!(nested_keys.contains(&"rpf7:vehicles_pack.bin/cruiser_textures.bin".to_string()));
+        // Sub-texture inside RSC7 inside compressed inner RPF7 inside outer RPF7 matches standalone RSC7 key!
+        assert!(nested_keys.contains(&"rsc7_tex:cruiser_textures.bin:cruiser_livery_01".to_string()));
+        assert!(nested_keys.contains(&"rsc7_tex:cruiser_textures.bin:wheel_carbon_spec".to_string()));
 
         let _ = std::fs::remove_dir_all(&root);
     }

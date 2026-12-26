@@ -274,9 +274,10 @@ export function LiquidGlassAlertCard({
       style={
         tintedBorder
           ? {
-              backgroundColor: `color-mix(in srgb, ${accentVar} 4.5%, transparent)`,
-              borderColor: `color-mix(in srgb, ${accentVar} 20%, rgba(255,255,255,0.14))`,
-              boxShadow: `var(--glass-outer-shadow, 0 18px 40px -10px rgba(0, 0, 0, 0.45)), inset 0 1px 0 0 color-mix(in srgb, ${accentVar} 22%, rgba(255,255,255,0.14)), inset 0 0 22px -14px color-mix(in srgb, ${accentVar} 14%, transparent)`,
+              backgroundImage: `linear-gradient(155deg, color-mix(in srgb, ${accentVar} 12%, transparent) 0%, color-mix(in srgb, ${accentVar} 3.5%, transparent) 58%, transparent 100%)`,
+              backgroundColor: `color-mix(in srgb, ${accentVar} 5%, transparent)`,
+              borderColor: `color-mix(in srgb, ${accentVar} 32%, rgba(255,255,255,0.14))`,
+              boxShadow: `var(--glass-outer-shadow, 0 18px 40px -10px rgba(0, 0, 0, 0.45)), inset 0 1px 0 0 color-mix(in srgb, ${accentVar} 38%, rgba(255,255,255,0.18)), inset 0 0 28px -12px color-mix(in srgb, ${accentVar} 20%, transparent)`,
             }
           : undefined
       }

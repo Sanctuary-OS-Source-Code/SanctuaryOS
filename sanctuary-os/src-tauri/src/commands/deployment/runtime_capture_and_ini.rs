@@ -588,10 +588,21 @@ pub fn capture_runtime_outputs_to_vault(
     let saved_coords = get_saved_coordinates();
     let tracked = load_tracked_deployed_set(vault_path, mods_dir);
     let bpath = runtime_baseline_path(vault_path);
-    let baseline: HashMap<String, BaselineFileStamp> = fs::read_to_string(&bpath)
+    if !bpath.is_file() {
+        // Never capture pre-existing vanilla/game files when no pre-deploy runtime baseline exists yet!
+        let _ = record_runtime_capture_baseline(vault_path, mods_dir, live_root, docs_root, schema);
+        return Ok(0);
+    }
+    let Some(baseline): Option<HashMap<String, BaselineFileStamp>> = fs::read_to_string(&bpath)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    else {
+        let _ = record_runtime_capture_baseline(vault_path, mods_dir, live_root, docs_root, schema);
+        return Ok(0);
+    };
+    let vanilla_live_set = crate::commands::game_info::load_vanilla_baseline_rel_set(vault_path);
+    let live_norm_prefix = (!live_root.as_os_str().is_empty())
+        .then(|| format!("{}/", normalize_path_key(live_root).trim_end_matches('/')));
 
     let mut deployed_list: Vec<String> = fs::read_to_string(deployed_links_manifest_path(mods_dir))
         .ok()
@@ -640,6 +651,17 @@ pub fn capture_runtime_outputs_to_vault(
 
                 let Ok(meta) = fs::metadata(&fp) else { continue; };
                 let norm = normalize_path_key(&fp);
+                if let (Some(ref pfx), Some(ref vset)) = (&live_norm_prefix, &vanilla_live_set) {
+                    if let Some(rel_from_live) = norm.strip_prefix(pfx.as_str()) {
+                        if vset.contains(rel_from_live)
+                            && crate::commands::game_info::is_verified_vanilla_baseline_file_in_live_root(
+                                vault_path, live_root, &fp,
+                            )
+                        {
+                            continue;
+                        }
+                    }
+                }
                 let vault_dest = output_vault_root.join(rel);
 
                 if tracked.contains(&norm) {

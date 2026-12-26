@@ -259,6 +259,7 @@ pub async fn get_backups(vault_path: String) -> Result<Vec<BackupInfo>, String> 
         let base = PathBuf::from(&vault_path).join("Backups");
 
         let mut process_dir = |dir: &std::path::Path| {
+            let active_now = super::cow_engine::is_snapshot_currently_running();
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().into_owned();
@@ -270,6 +271,19 @@ pub async fn get_backups(vault_path: String) -> Result<Vec<BackupInfo>, String> 
                             || name == "Config"
                             || name.starts_with('.')
                         {
+                            continue;
+                        }
+                        let has_in_progress_lock =
+                            entry_path.join(".snapshot_in_progress.lock").exists();
+                        let looks_like_unsealed_crash = (name.starts_with("Engine_Core--")
+                            || name.starts_with("World_State--"))
+                            && !entry_path.join(".delta_manifest.json").exists()
+                            && !entry_path.join(".size_bytes.txt").exists();
+                        if has_in_progress_lock || looks_like_unsealed_crash {
+                            if !active_now {
+                                let _ =
+                                    crate::utils::remove_dir_all_clearing_readonly(&entry_path);
+                            }
                             continue;
                         }
                         let is_engine = is_engine_backup_lane(
@@ -604,6 +618,15 @@ pub(super) fn find_latest_previous_backup(search_dirs: &[PathBuf], prefix: &str)
                 {
                     continue;
                 }
+                if p.join(".snapshot_in_progress.lock").exists() {
+                    continue;
+                }
+                if (name.starts_with("Engine_Core--") || name.starts_with("World_State--"))
+                    && !p.join(".delta_manifest.json").exists()
+                    && !p.join(".size_bytes.txt").exists()
+                {
+                    continue;
+                }
                 let matches_prefix = name.starts_with(prefix);
                 let matches_manifest_lane = p.join(".delta_manifest.json").exists()
                     && std::fs::read_to_string(p.join(".delta_manifest.json"))
@@ -756,6 +779,20 @@ pub async fn backup_universe(
                     let trimmed = resolved.trim();
                     if trimmed.is_empty() || trimmed == "." || trimmed == "*" {
                         targets.push((target.name.clone(), game_docs_path.clone()));
+                    } else if trimmed.contains('*') {
+                        for exp_rel in crate::utils::expand_wildcard_relative_subdirs(
+                            &game_docs_path,
+                            trimmed,
+                        ) {
+                            let resolved_target = crate::utils::resolve_case_insensitive_path(
+                                &game_docs_path,
+                                &exp_rel,
+                            );
+                            targets.push((
+                                format!("{} ({})", target.name, exp_rel),
+                                resolved_target,
+                            ));
+                        }
                     } else {
                         let resolved_target =
                             crate::utils::resolve_case_insensitive_path(&game_docs_path, trimmed);
@@ -825,6 +862,11 @@ pub async fn backup_universe(
                 game_docs_path.display()
             ));
         }
+        let _run_guard = super::cow_engine::SnapshotRunGuard::acquire();
+        let _ = std::fs::create_dir_all(&backup_path);
+        let in_progress_marker = backup_path.join(".snapshot_in_progress.lock");
+        let _ = crate::utils::write_snapshot_meta_file(&in_progress_marker, "sealing");
+
         let _ = app.emit(
             "backup-progress",
             serde_json::json!({
@@ -836,6 +878,7 @@ pub async fn backup_universe(
             }),
         );
 
+        super::cow_engine::reset_snapshot_cancel();
         let (total_size, diff_size, current_rel_set, added_paths, updated_paths) =
             seal_snapshot_parallel_cow(
                 &app,
@@ -847,6 +890,10 @@ pub async fn backup_universe(
                 false,
                 &source_substitutions,
             );
+        if super::cow_engine::is_snapshot_cancel_requested() {
+            let _ = crate::utils::remove_dir_all_clearing_readonly(&backup_path);
+            return Err("BACKUP_CANCELLED".into());
+        }
 
         crate::utils::write_snapshot_meta_file(
             &backup_path.join(".size_bytes.txt"),
@@ -876,6 +923,7 @@ pub async fn backup_universe(
                 &json_str,
             );
         }
+        let _ = std::fs::remove_file(&in_progress_marker);
 
         if let Some(cycles) = config.world_retention_cycles {
             crate::utils::enforce_retention_policy(&parent_dir, cycles);
@@ -951,7 +999,10 @@ pub async fn backup_engine_full(
 
         let previous_backup = find_latest_previous_backup(&search_dirs, "Engine_Core--");
 
+        let _run_guard = super::cow_engine::SnapshotRunGuard::acquire();
         let _ = std::fs::create_dir_all(&backup_path);
+        let in_progress_marker = backup_path.join(".snapshot_in_progress.lock");
+        let _ = crate::utils::write_snapshot_meta_file(&in_progress_marker, "sealing");
         crate::utils::clean_stray_snapshot_meta_files(&base_path);
 
         let mut targets: Vec<(String, PathBuf)> = Vec::new();
@@ -973,21 +1024,25 @@ pub async fn backup_engine_full(
             }
         }
 
+        let had_explicit_engine_targets = !targets.is_empty();
         if targets.is_empty() {
             targets.push(("Engine Root".to_string(), base_path.clone()));
         } else if !covers_entire_engine_root {
-            // Also include schema-declared DLC pack directories (`dlc_folder_prefixes` / `dlc_subdirs` / `dlc_catalog`)
-            // and root-level build/version files so expansion binary patches are never missed.
+            // Include root-level engine binaries/build files alongside explicit `engine_state_targets`.
+            // Do NOT blindly append multi-75GB `dlc_subdirs` when the schema already declared explicit
+            // `engine_state_targets` (prevents 130GB+ archive sweeps on massive container engines).
             if let Some(schema) = &game_schema {
                 let mut scan_roots = vec![base_path.clone()];
-                if let Some(ref dlc_subs) = schema.dlc_subdirs {
-                    for sub in dlc_subs {
-                        let clean = sub.trim();
-                        if !clean.is_empty() && clean != "." {
-                            let sub_p =
-                                crate::utils::resolve_case_insensitive_path(&base_path, clean);
-                            if sub_p.is_dir() && !scan_roots.contains(&sub_p) {
-                                scan_roots.push(sub_p);
+                if !had_explicit_engine_targets {
+                    if let Some(ref dlc_subs) = schema.dlc_subdirs {
+                        for sub in dlc_subs {
+                            let clean = sub.trim();
+                            if !clean.is_empty() && clean != "." {
+                                let sub_p =
+                                    crate::utils::resolve_case_insensitive_path(&base_path, clean);
+                                if sub_p.is_dir() && !scan_roots.contains(&sub_p) {
+                                    scan_roots.push(sub_p);
+                                }
                             }
                         }
                     }
@@ -1003,7 +1058,7 @@ pub async fn backup_engine_full(
                             }
                             if p.is_file() && s_root == base_path {
                                 targets.push((fname, p));
-                            } else if p.is_dir() {
+                            } else if !had_explicit_engine_targets && p.is_dir() {
                                 let matches_dlc = crate::game_logic::is_dlc_folder(
                                     &game_schema,
                                     &fname.to_uppercase(),
@@ -1022,6 +1077,18 @@ pub async fn backup_engine_full(
                         let vp = crate::utils::resolve_case_insensitive_path(&base_path, rel_v);
                         if vp.is_file() {
                             targets.push(("Version Descriptor".to_string(), vp));
+                        }
+                    }
+                    if let Some(ref fallbacks) = ver_ext.fallback_paths {
+                        for fb in fallbacks {
+                            let clean_fb = fb.trim();
+                            if !clean_fb.is_empty() && !clean_fb.contains("..") {
+                                let fp =
+                                    crate::utils::resolve_case_insensitive_path(&base_path, clean_fb);
+                                if fp.is_file() {
+                                    targets.push(("Version Descriptor".to_string(), fp));
+                                }
+                            }
                         }
                     }
                 }
@@ -1114,6 +1181,7 @@ pub async fn backup_engine_full(
             }),
         );
 
+        super::cow_engine::reset_snapshot_cancel();
         let (total_size, diff_size, current_rel_set, added_paths, updated_paths) =
             seal_snapshot_parallel_cow(
                 &app,
@@ -1125,6 +1193,10 @@ pub async fn backup_engine_full(
                 false,
                 &source_substitutions,
             );
+        if super::cow_engine::is_snapshot_cancel_requested() {
+            let _ = crate::utils::remove_dir_all_clearing_readonly(&backup_path);
+            return Err("BACKUP_CANCELLED".into());
+        }
 
         crate::utils::write_snapshot_meta_file(
             &backup_path.join(".size_bytes.txt"),
@@ -1154,6 +1226,7 @@ pub async fn backup_engine_full(
                 &json_str,
             );
         }
+        let _ = std::fs::remove_file(&in_progress_marker);
 
         if let Some(cycles) = config.engine_retention_cycles {
             crate::utils::enforce_retention_policy(&parent_dir, cycles);
@@ -1175,4 +1248,10 @@ pub async fn backup_engine_full(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_active_backup() -> Result<bool, String> {
+    super::cow_engine::request_snapshot_cancel();
+    Ok(true)
 }

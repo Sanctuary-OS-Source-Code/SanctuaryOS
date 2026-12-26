@@ -7,7 +7,10 @@ import {
   isWorkspacePinned,
   isWorkspaceSetupConfigured,
 } from '../utils/workspacePrefs';
-import { getExternalHostname } from '../utils/externalWorkspaces';
+import {
+  getExternalHostname,
+  isLocalSandboxWorkspace,
+} from '../utils/externalWorkspaces';
 
 interface LandingWorkspaceGridProps {
   list: any[];
@@ -51,10 +54,12 @@ export function LandingWorkspaceGrid({
         const isExtWs =
           game?.is_external_spoke === true ||
           String(game?.id || '').trim().toLowerCase().startsWith('ext_');
+        const isSandboxWs = isLocalSandboxWorkspace(game);
+        const isStandaloneWs = isExtWs || isSandboxWs;
         const isActive =
           String(game.id || '').toLowerCase() ===
             String(activeWorkspaceId || '').toLowerCase() ||
-          (!isExtWs &&
+          (!isStandaloneWs &&
             isDesktop() &&
             String(game.schema_id || '').toLowerCase() ===
               String(activeWorkspaceId || '').toLowerCase());
@@ -64,23 +69,31 @@ export function LandingWorkspaceGrid({
         const isPinned = isWorkspacePinned(game, pinnedIds);
         const statusText = isActive
           ? t('active', 'Active')
+          : isSandboxWs
+            ? isWorkspaceConfigured
+              ? t('sandbox_badge_offline_ready', 'Offline Sandbox')
+              : t('workspace_badge_not_setup', 'Not Setup')
+            : isExtWs
+              ? t('ext_badge_external', 'External')
+              : isWorkspaceConfigured
+                ? t('workspace_badge_configured', 'Configured')
+                : t('workspace_badge_not_setup', 'Not Setup');
+        const statusIcon = isSandboxWs
+          ? t('icon_science', 'science')
           : isExtWs
-            ? t('ext_badge_external', 'External')
-            : isWorkspaceConfigured
-              ? t('workspace_badge_configured', 'Configured')
-              : t('workspace_badge_not_setup', 'Not Setup');
-        const statusIcon = isExtWs
-          ? t('icon_public_off', 'public_off')
-          : isActive || isWorkspaceConfigured
-            ? t('icon_check_circle', 'check_circle')
-            : t('icon_pending', 'pending');
-        const statusIconColor = isExtWs
-          ? 'text-[var(--warning)]'
-          : isActive
-            ? 'text-[var(--accent)]'
-            : isWorkspaceConfigured
-              ? 'text-[var(--success)]'
-              : 'text-[var(--subtext)]';
+            ? t('icon_public_off', 'public_off')
+            : isActive || isWorkspaceConfigured
+              ? t('icon_check_circle', 'check_circle')
+              : t('icon_pending', 'pending');
+        const statusIconColor = isSandboxWs
+          ? 'text-[var(--success)]'
+          : isExtWs
+            ? 'text-[var(--warning)]'
+            : isActive
+              ? 'text-[var(--accent)]'
+              : isWorkspaceConfigured
+                ? 'text-[var(--success)]'
+                : 'text-[var(--subtext)]';
         const schemaCode = String(game.schema_id || game.id || '').toUpperCase();
         const extHost = isExtWs ? getExternalHostname(game.supabase_url) : '';
 
@@ -91,24 +104,32 @@ export function LandingWorkspaceGrid({
             isActive={isActive}
             statusColor={isActive ? 'success' : undefined}
             icon={
-              isExtWs
-                ? t('icon_hub', 'hub')
-                : t('icon_sports_esports', 'sports_esports')
+              isSandboxWs
+                ? t('icon_science', 'science')
+                : isExtWs
+                  ? t('icon_hub', 'hub')
+                  : t('icon_sports_esports', 'sports_esports')
             }
             bannerTopLabel={
-              isExtWs
-                ? t('ext_badge_external', 'External Spoke')
-                : t('workspace_card_overline', 'Game Workspace')
+              isSandboxWs
+                ? t('sandbox_ws_overline', 'Offline Sandbox')
+                : isExtWs
+                  ? t('ext_badge_external', 'External Spoke')
+                  : t('workspace_card_overline', 'Game Workspace')
             }
             bannerTopRightLabel={schemaCode || undefined}
             bannerBottomLabel={`${game.name} • ${statusText}`}
             title={game.name}
             subtitle={
               <span className="text-[10px] font-mono tracking-widest uppercase truncate block">
-                {extHost || schemaCode}
+                {isSandboxWs
+                  ? t('sandbox_ws_local_only_sub', '100% Local • No Spoke Required')
+                  : extHost || schemaCode}
               </span>
             }
-            onClick={() => onNavigateToGame(isExtWs ? game.id : game.schema_id || game.id, game)}
+            onClick={() =>
+              onNavigateToGame(isStandaloneWs ? game.id : game.schema_id || game.id, game)
+            }
             className="w-full h-full"
             imageOverlay={
               <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 z-30 min-w-0">
@@ -173,12 +194,17 @@ export function LandingWorkspaceGrid({
             }
           >
             <p className="text-[11px] text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-2 mt-0.5">
-              {isExtWs
-                ? extHost ||
-                  t(
-                    'ext_workspace_card_desc',
-                    'Standalone airgapped community server outside Keepers Core hub moderation.'
+              {isSandboxWs
+                ? t(
+                    'sandbox_workspace_card_desc',
+                    'Isolated local game workspace driven by an offline Master Schema preset or custom JSON.'
                   )
+                : isExtWs
+                  ? extHost ||
+                    t(
+                      'ext_workspace_card_desc',
+                      'Standalone airgapped community server outside Keepers Core hub moderation.'
+                    )
                 : isActive
                   ? t(
                       'workspace_card_desc_active',
@@ -198,7 +224,7 @@ export function LandingWorkspaceGrid({
 
   return (
     <div className={gridClassName}>
-      {loading ? (
+      {loading && list.length === 0 && !leadCard && !trailingCard ? (
         <EmptyState
           icon={t('icon_sync', 'sync')}
           title={t('workspace_loading', 'Loading Workspaces...')}

@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use super::airgap_journal::*;
 use super::differential_vfs::{
-    plan_structure_nodes, reconcile_routed_deployment, reconcile_vfs_deployment, DeploymentPlan,
+    plan_structure_nodes_with_routes, reconcile_routed_deployment,
+    reconcile_vfs_deployment_with_live_root, DeploymentPlan,
 };
 
 pub fn cleanup_routed_links(vault_path: &str) {
@@ -61,7 +62,7 @@ pub fn cleanup_routed_links(vault_path: &str) {
     }
 }
 
-pub fn resolve_route_for_file(
+fn resolve_route_for_file_direct(
     source: &Path,
     rel_hint: &str,
     routes: &[crate::schema::SchemaInstallRoute],
@@ -69,7 +70,10 @@ pub fn resolve_route_for_file(
     docs_root: &Path,
     mods_dir: &Path,
 ) -> Option<(PathBuf, PathBuf, bool, bool)> {
-    if source.is_dir() || routes.is_empty() {
+    if source.is_dir()
+        || routes.is_empty()
+        || crate::utils::is_blocked_deployable_os_executable(source)
+    {
         return None;
     }
     let ext = source
@@ -168,10 +172,48 @@ pub fn resolve_route_for_file(
                 crate::utils::resolve_case_insensitive_path(base_root, &route.target_subdir)
             };
 
+            let raw_leaf = source.file_name()?.to_string_lossy().to_string();
             let rel_dest = if let Some(sub) = matched_subpath.filter(|s| !s.is_empty()) {
                 sub
+            } else if let Some(sep) = route
+                .flatten_parent_prefix_separator
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !raw_leaf.contains(sep) {
+                    let rel_segs: Vec<&str> =
+                        rel_trimmed.split('/').filter(|s| !s.is_empty()).collect();
+                    let parent_seg_opt = if rel_segs.len() >= 2 {
+                        Some(rel_segs[rel_segs.len() - 2].to_string())
+                    } else {
+                        source
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .and_then(|n| n.to_str())
+                            .map(|s| s.to_string())
+                    };
+                    let should_prefix = parent_seg_opt.as_deref().map_or(false, |pseg| {
+                        let p_low = pseg.to_ascii_lowercase();
+                        match route.flatten_parent_prefixes.as_ref() {
+                            Some(prefixes) if !prefixes.is_empty() => prefixes
+                                .iter()
+                                .map(|px| px.trim().to_ascii_lowercase())
+                                .filter(|px| !px.is_empty())
+                                .any(|px| p_low.starts_with(&px)),
+                            _ => false,
+                        }
+                    });
+                    if let (true, Some(pseg)) = (should_prefix, parent_seg_opt) {
+                        format!("{}{}{}", pseg, sep, raw_leaf)
+                    } else {
+                        raw_leaf
+                    }
+                } else {
+                    raw_leaf
+                }
             } else {
-                source.file_name()?.to_string_lossy().to_string()
+                raw_leaf
             };
             let rel_dest_path = Path::new(&rel_dest);
             if !rel_dest_path
@@ -198,6 +240,94 @@ pub fn resolve_route_for_file(
             ));
         }
     }
+    None
+}
+
+pub fn resolve_route_for_file(
+    source: &Path,
+    rel_hint: &str,
+    routes: &[crate::schema::SchemaInstallRoute],
+    live_root: &Path,
+    docs_root: &Path,
+    mods_dir: &Path,
+) -> Option<(PathBuf, PathBuf, bool, bool)> {
+    if let Some(direct) =
+        resolve_route_for_file_direct(source, rel_hint, routes, live_root, docs_root, mods_dir)
+    {
+        return Some(direct);
+    }
+
+    // Universal same-stem companion config sibling routing (e.g. `Plugin.ini` / `Plugin.toml` beside `Plugin.dll` / `Plugin.asi`)
+    let ext_low = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(
+        ext_low.as_str(),
+        "ini" | "cfg" | "toml" | "json" | "jsonc" | "xml" | "yaml" | "yml"
+    ) {
+        return None;
+    }
+    let stem_low = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| !s.is_empty())?;
+    let parent_dir = source.parent()?;
+    let source_leaf = source.file_name()?.to_string_lossy().to_string();
+    let rd = std::fs::read_dir(parent_dir).ok()?;
+
+    for entry in rd.flatten().take(64) {
+        let sib_path = entry.path();
+        if sib_path == source || !sib_path.is_file() {
+            continue;
+        }
+        let sib_stem = sib_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if sib_stem != stem_low {
+            continue;
+        }
+        let sib_leaf = match sib_path.file_name().and_then(|n| n.to_str()) {
+            Some(l) => l,
+            None => continue,
+        };
+        let sib_rel_hint = match Path::new(rel_hint).parent() {
+            Some(p) if !p.as_os_str().is_empty() => {
+                format!("{}/{}", p.to_string_lossy().replace('\\', "/"), sib_leaf)
+            }
+            _ => sib_leaf.to_string(),
+        };
+        if let Some((sib_target, base_root, preserve_vanilla, apply_pfx)) =
+            resolve_route_for_file_direct(
+                &sib_path,
+                &sib_rel_hint,
+                routes,
+                live_root,
+                docs_root,
+                mods_dir,
+            )
+        {
+            if let Some(target_dir) = sib_target.parent() {
+                let companion_target =
+                    crate::utils::resolve_case_insensitive_path(target_dir, &source_leaf);
+                let allowed_roots = [base_root.clone()];
+                if crate::utils::ensure_strict_descendant_of_roots(
+                    &companion_target,
+                    &allowed_roots,
+                )
+                .is_ok()
+                    && crate::utils::is_safe_user_file_path(&companion_target)
+                {
+                    return Some((companion_target, base_root, preserve_vanilla, apply_pfx));
+                }
+            }
+        }
+    }
+
     None
 }
 
@@ -490,6 +620,21 @@ pub async fn deploy_playset_bulk(
             &saved_coords,
             &game_schema,
         ));
+        if !vault_path.trim().is_empty()
+            && !live_root.as_os_str().is_empty()
+            && live_root.is_dir()
+            && crate::commands::game_info::load_vanilla_baseline_rel_set(&vault_path).is_none()
+        {
+            let docs_opt = (!docs_root.as_os_str().is_empty())
+                .then(|| docs_root.to_string_lossy().to_string());
+            let _ = crate::commands::game_info::capture_or_verify_vanilla_baseline_sync(
+                &live_root.to_string_lossy(),
+                &vault_path,
+                docs_opt.as_deref(),
+                &game_schema,
+                false,
+            );
+        }
         let _ = super::workshop_and_hooks::activate_profile_isolated_dirs(
             &game_schema,
             &vault_path,
@@ -614,6 +759,7 @@ pub async fn deploy_playset_bulk(
         }
 
         let mut deployment_plan = DeploymentPlan::default();
+        let mut active_mod_sources: Vec<PathBuf> = Vec::new();
         let mut ordered_deploy_entries: Vec<crate::load_order_engine::OrderedDeployEntry> =
             Vec::new();
         let mods_allowed_roots = [mods_dir.clone()];
@@ -685,16 +831,19 @@ pub async fn deploy_playset_bulk(
                         serde_json::from_value::<Vec<StructureNode>>(structure_val.clone())
                     {
                         if !nodes.is_empty() {
-                            let planned = plan_structure_nodes(
+                            let planned = plan_structure_nodes_with_routes(
                                 &mut deployment_plan,
                                 &game_schema,
                                 &nodes,
                                 &mods_dir,
                                 &mods_dir,
+                                &live_root,
+                                &docs_root,
                                 &vault_mods_lane,
                                 &folders_to_check,
                                 mod_allow_write,
                                 asset_last_wins,
+                                Some(&mut active_mod_sources),
                             );
                             if planned > 0 {
                                 return planned;
@@ -837,6 +986,9 @@ pub async fn deploy_playset_bulk(
 
                 if !found || Path::new(&m.path).components().count() == 0 {
                     return 0;
+                }
+                if !active_mod_sources.contains(&source) {
+                    active_mod_sources.push(source.clone());
                 }
 
                 if !source.is_dir() {
@@ -1419,18 +1571,31 @@ pub async fn deploy_playset_bulk(
             }
         }
 
+        let _compiled_structured_merges =
+            super::structured_merge::compile_structured_merges_into_plan(
+                &game_schema,
+                &vault_path,
+                profile_id.as_deref(),
+                &active_mod_sources,
+                &mods_dir,
+                &live_root,
+                &docs_root,
+                &mut deployment_plan,
+            );
+
         // Phase 3: Differential reconciliation across Routed + VFS targets using single buffered WAL handles + Rayon
         let _routed_records = reconcile_routed_deployment(
             &vault_path,
             &deployment_plan,
             routed_wal_path.as_deref(),
         );
-        let mut deployed_links = reconcile_vfs_deployment(
+        let mut deployed_links = reconcile_vfs_deployment_with_live_root(
             &mods_dir,
             &vault_path,
             &vault_mods_lane,
             &game_schema,
             shared_with_vanilla,
+            (!live_root.as_os_str().is_empty()).then_some(live_root.as_path()),
             &deployment_plan,
         );
 
@@ -1478,8 +1643,9 @@ pub async fn deploy_playset_bulk(
             &docs_root,
             &game_schema,
         );
-        super::workshop_and_hooks::run_post_deploy_hooks(
+        super::workshop_and_hooks::run_post_deploy_hooks_with_vault(
             &game_schema,
+            &vault_path,
             &live_root,
             &docs_root,
             &mods_dir,
@@ -1567,8 +1733,9 @@ pub fn wipe_symlinks_sync(game_schema: &Option<crate::schema::GameSchema>) -> Re
     let _ = super::workshop_and_hooks::deactivate_profile_isolated_dirs(&config.vault_path);
     if !mods_dir.exists() {
         let _ = super::runtime_capture_and_ini::revert_schema_ini_mutations(&config.vault_path);
-        let _ = super::workshop_and_hooks::run_post_deploy_hooks(
+        let _ = super::workshop_and_hooks::run_post_deploy_hooks_with_vault(
             game_schema,
+            &config.vault_path,
             &live_root,
             &docs_root,
             &mods_dir,
@@ -1586,8 +1753,9 @@ pub fn wipe_symlinks_sync(game_schema: &Option<crate::schema::GameSchema>) -> Re
         .unwrap_or(0);
     crate::utils::safe_wipe_mods_dir_with_vault(&mods_dir, Some(&config.vault_path), game_schema);
     let _ = super::runtime_capture_and_ini::revert_schema_ini_mutations(&config.vault_path);
-    let _ = super::workshop_and_hooks::run_post_deploy_hooks(
+    let _ = super::workshop_and_hooks::run_post_deploy_hooks_with_vault(
         game_schema,
+        &config.vault_path,
         &live_root,
         &docs_root,
         &mods_dir,
@@ -1603,6 +1771,399 @@ pub fn wipe_symlinks_sync(game_schema: &Option<crate::schema::GameSchema>) -> Re
         .unwrap_or(0);
     let cleaned = before_entries.saturating_sub(after_entries);
     Ok(format!("{} active links severed.", cleaned))
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct PureVanillaDisarmReport {
+    pub online_safe: bool,
+    pub anticheat_detected: bool,
+    pub anticheat_provider: Option<String>,
+    pub remaining_dirty_root_hooks: Vec<String>,
+    pub message: String,
+}
+
+pub fn disarm_to_pure_vanilla_sync(
+    live_path: &str,
+    mods_path: &str,
+    vault_path: &str,
+    docs_path: Option<&str>,
+    game_schema: &Option<crate::schema::GameSchema>,
+) -> Result<PureVanillaDisarmReport, String> {
+    let live_root = crate::game_logic::resolve_game_engine_root(live_path, game_schema);
+    let mods_dir = if !mods_path.trim().is_empty() {
+        PathBuf::from(mods_path)
+    } else {
+        live_root.clone()
+    };
+    let docs_root = docs_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
+
+    if mods_dir.exists() && !vault_path.trim().is_empty() {
+        let _ = super::runtime_capture_and_ini::capture_runtime_outputs_to_vault(
+            vault_path,
+            &mods_dir,
+            &live_root,
+            &docs_root,
+            game_schema,
+            false,
+        );
+    }
+
+    cleanup_routed_links(vault_path);
+    let _ = super::workshop_and_hooks::deactivate_profile_isolated_dirs(vault_path);
+    if mods_dir.exists() {
+        crate::utils::safe_wipe_mods_dir_with_vault_and_live(
+            &mods_dir,
+            (!vault_path.trim().is_empty()).then_some(vault_path),
+            (!live_path.trim().is_empty()).then_some(live_path),
+            game_schema,
+        );
+    }
+    let _ = super::runtime_capture_and_ini::revert_schema_ini_mutations(vault_path);
+    if !docs_root.as_os_str().is_empty() && !vault_path.trim().is_empty() {
+        let _ = super::blueprint_saves::restore_unlocked_baseline_if_active(
+            vault_path,
+            &docs_root,
+            game_schema,
+        );
+    }
+
+    let ac = super::launcher::inspect_anticheat_preflight_sync(
+        live_path,
+        mods_path,
+        vault_path,
+        game_schema,
+    );
+    Ok(PureVanillaDisarmReport {
+        online_safe: ac.online_safe,
+        anticheat_detected: ac.anticheat_detected,
+        anticheat_provider: ac.provider,
+        remaining_dirty_root_hooks: ac.dirty_root_hooks.clone(),
+        message: if ac.online_safe {
+            "Pure vanilla state verified — zero native root hooks active.".to_string()
+        } else {
+            format!(
+                "Sanctuary links removed, but {} manually placed foreign hook(s) remain in game root.",
+                ac.dirty_root_hooks.len()
+            )
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn disarm_to_pure_vanilla(
+    live_path: Option<String>,
+    mods_path: Option<String>,
+    vault_path: Option<String>,
+    docs_path: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<PureVanillaDisarmReport, String> {
+    let game_schema = state
+        .active_schema
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = get_saved_coordinates();
+        let lp = live_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.live_path.clone());
+        let mp = mods_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.mods_path.clone());
+        let vp = vault_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.vault_path.clone());
+        let dp = docs_path
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| saved.docs_path.clone());
+        disarm_to_pure_vanilla_sync(&lp, &mp, &vp, dp.as_deref(), &game_schema)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct DryRunDeploymentReport {
+    pub vfs_links_to_create: Vec<String>,
+    pub routed_targets: Vec<String>,
+    pub vanilla_files_to_backup: Vec<String>,
+    pub native_code_hooks: Vec<String>,
+    pub structured_merges_to_compile: Vec<String>,
+    pub blocked_executables: Vec<String>,
+}
+
+/// Pure read-only deployment dry-run evaluator (zero filesystem mutations).
+pub fn preview_deployment_dry_run_sync(
+    mods: &[DeployMod],
+    mods_path: &str,
+    vault_path: &str,
+    live_path: &str,
+    docs_path: Option<&str>,
+    game_schema: &Option<crate::schema::GameSchema>,
+) -> DryRunDeploymentReport {
+    let mut report = DryRunDeploymentReport::default();
+    let mods_dir = PathBuf::from(mods_path);
+    let vault_dir = PathBuf::from(vault_path);
+    let vault_mods_lane = if crate::utils::is_mods_dir(&vault_dir) {
+        vault_dir
+    } else {
+        vault_dir.join("Mods")
+    };
+    let live_root = crate::game_logic::resolve_game_engine_root(live_path, game_schema);
+    let docs_root = docs_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
+
+    let priority_folders = crate::game_logic::get_priority_folders(game_schema);
+    let install_routes = crate::game_logic::get_install_routes(game_schema);
+    let supported_exts_lower: Vec<String> =
+        crate::game_logic::get_supported_extensions(game_schema)
+            .into_iter()
+            .map(|e| e.trim_start_matches('.').to_lowercase())
+            .collect();
+    let manifest_lower = crate::game_logic::resolve_manifest_filename(game_schema)
+        .unwrap_or_default()
+        .to_lowercase();
+    let lo_cfg_ref = game_schema.as_ref().and_then(|s| s.load_order.as_ref());
+    let lower_wins = lo_cfg_ref
+        .and_then(|l| l.direction.as_deref())
+        .map_or(false, |d| d.trim().eq_ignore_ascii_case("lower_wins"));
+    let asset_last_wins = !lo_cfg_ref
+        .and_then(|l| l.asset_overwrite_order.as_deref())
+        .map_or(false, |o| o.trim().eq_ignore_ascii_case("first_wins"));
+
+    let mut sorted_mods = mods.to_vec();
+    sorted_mods.sort_by(|a, b| {
+        let pa =
+            crate::load_order_engine::resolve_tier_priority(game_schema, a.priority_tier.as_deref());
+        let pb =
+            crate::load_order_engine::resolve_tier_priority(game_schema, b.priority_tier.as_deref());
+        let ord = pa.cmp(&pb).then_with(|| {
+            a.load_order_index
+                .unwrap_or(0)
+                .cmp(&b.load_order_index.unwrap_or(0))
+        });
+        if lower_wins {
+            ord.reverse()
+        } else {
+            ord
+        }
+    });
+
+    let mut plan = DeploymentPlan::default();
+    let mut active_mod_sources: Vec<PathBuf> = Vec::new();
+    let mut vanilla_backups_set = std::collections::BTreeSet::<String>::new();
+    let mut native_hooks_set = std::collections::BTreeSet::<String>::new();
+    let mut blocked_exes_set = std::collections::BTreeSet::<String>::new();
+
+    for m in &sorted_mods {
+        let rel_cand = Path::new(m.path.trim());
+        if rel_cand.as_os_str().is_empty() {
+            continue;
+        }
+        let mut resolved_src: Option<PathBuf> = None;
+        for pf in &priority_folders {
+            let cand = if pf.is_empty() {
+                vault_mods_lane.join(rel_cand)
+            } else {
+                vault_mods_lane.join(pf).join(rel_cand)
+            };
+            if cand.exists() {
+                resolved_src = Some(cand);
+                break;
+            }
+        }
+        let Some(source) = resolved_src else {
+            continue;
+        };
+        if !active_mod_sources.contains(&source) {
+            active_mod_sources.push(source.clone());
+        }
+
+        let files_to_eval: Vec<(PathBuf, PathBuf)> = if source.is_dir() {
+            let hidden = collect_effective_hidden_set(&source, &m.hidden_files);
+            walkdir::WalkDir::new(&source)
+                .follow_links(false)
+                .into_iter()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_file())
+                .filter_map(|e| {
+                    let p = e.path().to_path_buf();
+                    let rel = p.strip_prefix(&source).ok()?.to_path_buf();
+                    let rel_low = rel
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .trim_matches('/')
+                        .to_ascii_lowercase();
+                    (!hidden.contains(&rel_low)).then_some((p, rel))
+                })
+                .collect()
+        } else {
+            let leaf = source
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| rel_cand.to_path_buf());
+            vec![(source.clone(), leaf)]
+        };
+
+        for (file_path, rel_in_mod) in files_to_eval {
+            let fname_low = file_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let ext_low = file_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_lowercase())
+                .unwrap_or_default();
+            if is_internal_sanctuary_or_archive_skip(
+                &fname_low,
+                &ext_low,
+                &manifest_lower,
+                &supported_exts_lower,
+            ) {
+                continue;
+            }
+            if crate::utils::is_blocked_deployable_os_executable(&file_path) {
+                blocked_exes_set.insert(rel_in_mod.to_string_lossy().replace('\\', "/"));
+                continue;
+            }
+
+            let rel_hint = if source.is_dir() {
+                format!(
+                    "{}/{}",
+                    m.path.trim_matches('/'),
+                    rel_in_mod.to_string_lossy().replace('\\', "/")
+                )
+            } else {
+                m.path.clone()
+            };
+
+            if let Some((target_file, _base_root, preserve_vanilla, _)) = resolve_route_for_file(
+                &file_path,
+                &rel_hint,
+                &install_routes,
+                &live_root,
+                &docs_root,
+                &mods_dir,
+            ) {
+                if preserve_vanilla
+                    && target_file.is_file()
+                    && !crate::utils::is_symlink_or_reparse_point(&target_file)
+                {
+                    vanilla_backups_set.insert(target_file.to_string_lossy().replace('\\', "/"));
+                }
+                if crate::utils::is_native_code_hook_extension(&target_file) {
+                    native_hooks_set.insert(target_file.to_string_lossy().replace('\\', "/"));
+                }
+                plan.record_route(
+                    file_path,
+                    target_file,
+                    preserve_vanilla,
+                    m.allow_write,
+                    false,
+                    asset_last_wins,
+                );
+                continue;
+            }
+
+            if !mods_dir.as_os_str().is_empty() {
+                let target_rel = if source.is_dir() {
+                    let base = m
+                        .target_path
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| rel_cand.to_path_buf());
+                    base.join(&rel_in_mod)
+                } else {
+                    m.target_path
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| rel_in_mod.clone())
+                };
+                let dest = mods_dir.join(target_rel);
+                if crate::utils::is_native_code_hook_extension(&dest) {
+                    native_hooks_set.insert(dest.to_string_lossy().replace('\\', "/"));
+                }
+                plan.record_vfs_file(
+                    file_path,
+                    dest,
+                    m.allow_write,
+                    false,
+                    asset_last_wins,
+                    &mods_dir,
+                );
+            }
+        }
+    }
+
+    report.vfs_links_to_create = plan
+        .vfs_ops
+        .iter()
+        .flatten()
+        .map(|op| op.dest().to_string_lossy().replace('\\', "/"))
+        .collect();
+    report.routed_targets = plan
+        .routes
+        .iter()
+        .flatten()
+        .map(|op| op.target_file.to_string_lossy().replace('\\', "/"))
+        .collect();
+    report.vanilla_files_to_backup = vanilla_backups_set.into_iter().collect();
+    report.native_code_hooks = native_hooks_set.into_iter().collect();
+    report.structured_merges_to_compile =
+        super::structured_merge::preview_planned_structured_merges(game_schema, &active_mod_sources);
+    report.blocked_executables = blocked_exes_set.into_iter().collect();
+    report
+}
+
+#[tauri::command]
+pub async fn preview_deployment_dry_run(
+    mods: Vec<DeployMod>,
+    mods_path: Option<String>,
+    vault_path: Option<String>,
+    live_path: Option<String>,
+    docs_path: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<DryRunDeploymentReport, String> {
+    let game_schema = state
+        .active_schema
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = get_saved_coordinates();
+        let mp = mods_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.mods_path.clone());
+        let vp = vault_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.vault_path.clone());
+        let lp = live_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| saved.live_path.clone());
+        let dp = docs_path
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| saved.docs_path.clone());
+        Ok(preview_deployment_dry_run_sync(
+            &mods,
+            &mp,
+            &vp,
+            &lp,
+            dp.as_deref(),
+            &game_schema,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1737,6 +2298,232 @@ mod tests {
         assert!(hidden.contains("textures/mask_sidecar.dds"));
         assert!(hidden.contains("textures/mask_payload.dds"));
         assert!(!hidden.contains("textures/keep.dds"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_dry_run_preview_and_engine_preflight_zero_disk_mutation() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sanctuary_dry_run_and_preflight_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let vault_dir = tmp.join("Vault");
+        let vault_mods = vault_dir.join("Mods");
+        let live_root = tmp.join("GameRoot");
+        let mods_dir = live_root.join("mods");
+        let docs_dir = tmp.join("Docs");
+
+        std::fs::create_dir_all(vault_mods.join("ModAlpha/common/data")).unwrap();
+        std::fs::create_dir_all(vault_mods.join("ModBeta/common/data")).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+
+        // Seed vanilla file in live_root that route would preserve
+        std::fs::write(live_root.join("hook_loader.dll"), b"VANILLA_LOADER").unwrap();
+
+        // Seed two mods touching the same structured XML + one routed native hook + one blocked .exe
+        std::fs::write(
+            vault_mods.join("ModAlpha/common/data/addon_catalog.xml"),
+            b"<Catalog><Paths><Item>a</Item></Paths></Catalog>",
+        )
+        .unwrap();
+        std::fs::write(
+            vault_mods.join("ModAlpha/hook_loader.dll"),
+            b"MOD_HOOK_DLL",
+        )
+        .unwrap();
+        std::fs::write(
+            vault_mods.join("ModAlpha/malicious_dropper.exe"),
+            b"MZ_BLOCKED",
+        )
+        .unwrap();
+        std::fs::write(
+            vault_mods.join("ModBeta/common/data/addon_catalog.xml"),
+            b"<Catalog><Paths><Item>b</Item></Paths></Catalog>",
+        )
+        .unwrap();
+
+        let schema: Option<crate::schema::GameSchema> = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "dry_run_engine",
+                "game_id": "dry_run_engine",
+                "display_name": "Dry Run Engine",
+                "extensions": { "supported": [".xml", ".dll"] },
+                "install_routes": [{
+                    "id": "root_hooks",
+                    "extensions": [".dll"],
+                    "file_names": ["hook_loader.dll"],
+                    "target_root": "live_path",
+                    "target_subdir": "",
+                    "preserve_vanilla": true
+                }],
+                "required_frameworks": [{
+                    "id": "core_hook_fw",
+                    "label": "Core Hook Framework",
+                    "required_when_extensions": [".dll"],
+                    "detect_any_paths": ["missing_framework_loader.dll"]
+                }],
+                "deployment": {
+                    "structured_merges": [{
+                        "id": "catalog_merge",
+                        "target_root": "mods_path",
+                        "target_rel_path": "common/data/addon_catalog.xml",
+                        "format": "xml_append_unique",
+                        "collection_tag": "Paths"
+                    }]
+                }
+            }))
+            .unwrap(),
+        );
+
+        let mods_payload = vec![
+            DeployMod {
+                path: "ModAlpha".to_string(),
+                target_path: None,
+                priority_tier: None,
+                load_order_index: Some(0),
+                allow_write: false,
+                folder_structure: None,
+                hidden_files: Vec::new(),
+            },
+            DeployMod {
+                path: "ModBeta".to_string(),
+                target_path: None,
+                priority_tier: None,
+                load_order_index: Some(1),
+                allow_write: false,
+                folder_structure: None,
+                hidden_files: Vec::new(),
+            },
+        ];
+
+        let dry = preview_deployment_dry_run_sync(
+            &mods_payload,
+            &mods_dir.to_string_lossy(),
+            &vault_dir.to_string_lossy(),
+            &live_root.to_string_lossy(),
+            Some(&docs_dir.to_string_lossy()),
+            &schema,
+        );
+        assert_eq!(dry.blocked_executables, vec!["malicious_dropper.exe".to_string()]);
+        assert_eq!(dry.routed_targets.len(), 1);
+        assert_eq!(dry.vanilla_files_to_backup.len(), 1);
+        assert_eq!(dry.native_code_hooks.len(), 1);
+        assert_eq!(
+            dry.structured_merges_to_compile,
+            vec!["common/data/addon_catalog.xml".to_string()]
+        );
+        // Zero filesystem mutations during dry-run!
+        assert_eq!(std::fs::read(live_root.join("hook_loader.dll")).unwrap(), b"VANILLA_LOADER");
+        assert!(!mods_dir.join("ModAlpha").exists());
+
+        let preflight = super::super::launcher::inspect_workspace_engine_preflight_sync(
+            &live_root.to_string_lossy(),
+            &mods_dir.to_string_lossy(),
+            &vault_dir.to_string_lossy(),
+            &schema,
+        );
+        assert_eq!(preflight.missing_required_frameworks, 1);
+        assert!(!preflight.frameworks[0].installed);
+        assert!(preflight.frameworks[0].required_by_active_mods);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_flatten_parent_prefix_and_companion_config_sibling_routing() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sanctuary_loose_vfs_route_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let live_root = tmp.join("GameRoot");
+        let docs_root = tmp.join("DocsRoot");
+        let mods_dir = live_root.join("mods");
+        let vault_mod_a = tmp.join("Vault/Mods/UniformPack/mp_m_freemode_01_pack");
+        let vault_mod_b = tmp.join("Vault/Mods/PropPack/Files");
+        let vault_mod_c = tmp.join("Vault/Mods/WeatherPlugin");
+        std::fs::create_dir_all(&live_root).unwrap();
+        std::fs::create_dir_all(&docs_root).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        std::fs::create_dir_all(&vault_mod_a).unwrap();
+        std::fs::create_dir_all(&vault_mod_b).unwrap();
+        std::fs::create_dir_all(&vault_mod_c).unwrap();
+
+        let ped_tex = vault_mod_a.join("jbib_diff_001_a_uni.tex");
+        let prop_mdl = vault_mod_b.join("prop_med_kit.mdl");
+        let hook_bin = vault_mod_c.join("WeatherOverhaul.asi");
+        let hook_cfg = vault_mod_c.join("WeatherOverhaul.ini");
+        std::fs::write(&ped_tex, b"TEX").unwrap();
+        std::fs::write(&prop_mdl, b"MDL").unwrap();
+        std::fs::write(&hook_bin, b"ASI").unwrap();
+        std::fs::write(&hook_cfg, b"INI").unwrap();
+
+        let routes: Vec<crate::schema::SchemaInstallRoute> = serde_json::from_value(serde_json::json!([
+            {
+                "id": "root_plugins",
+                "extensions": [".asi"],
+                "folder_match": "",
+                "target_root": "live_path",
+                "target_subdir": "",
+                "preserve_vanilla": true
+            },
+            {
+                "id": "loose_stream",
+                "extensions": [".tex", ".mdl"],
+                "folder_match": "",
+                "target_root": "live_path",
+                "target_subdir": "lml/stream",
+                "preserve_vanilla": true,
+                "flatten_parent_prefix_separator": "^",
+                "flatten_parent_prefixes": ["mp_m_", "mp_f_"]
+            }
+        ]))
+        .unwrap();
+
+        // 1. Dictionary subfolder `mp_m_freemode_01_pack/jbib_diff_001_a_uni.tex` flattens with `^`
+        let (dest_ped, _, _, _) = resolve_route_for_file(
+            &ped_tex,
+            "mp_m_freemode_01_pack/jbib_diff_001_a_uni.tex",
+            &routes,
+            &live_root,
+            &docs_root,
+            &mods_dir,
+        )
+        .expect("ped dictionary asset should route to lml/stream");
+        assert_eq!(
+            dest_ped,
+            live_root
+                .join("lml/stream")
+                .join("mp_m_freemode_01_pack^jbib_diff_001_a_uni.tex")
+        );
+
+        // 2. Non-dictionary subfolder `Files/prop_med_kit.mdl` routes cleanly without unwanted prefix
+        let (dest_prop, _, _, _) = resolve_route_for_file(
+            &prop_mdl,
+            "Files/prop_med_kit.mdl",
+            &routes,
+            &live_root,
+            &docs_root,
+            &mods_dir,
+        )
+        .expect("loose model asset should route to lml/stream");
+        assert_eq!(
+            dest_prop,
+            live_root.join("lml/stream").join("prop_med_kit.mdl")
+        );
+
+        // 3. Companion `.ini` sitting next to `.asi` routes automatically into `<live_root>/WeatherOverhaul.ini`
+        let (dest_cfg, _, _, _) = resolve_route_for_file(
+            &hook_cfg,
+            "WeatherOverhaul.ini",
+            &routes,
+            &live_root,
+            &docs_root,
+            &mods_dir,
+        )
+        .expect("same-stem companion config should follow sibling hook binary");
+        assert_eq!(dest_cfg, live_root.join("WeatherOverhaul.ini"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

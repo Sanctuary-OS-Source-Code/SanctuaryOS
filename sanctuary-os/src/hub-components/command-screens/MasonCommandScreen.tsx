@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../supabase";
 import { useLexicon } from "../../LexiconContext";
 import { useStore } from "../../store";
+import { isLocalSandboxWorkspace } from "../../utils/externalWorkspaces";
 import { SanctuaryAlertsSidePanel } from "../../side-panels/SanctuaryAlertsSidePanel";
 import TicketDossierSidePanel from "../../side-panels/TicketDossierSidePanel";
 import {
@@ -147,6 +148,7 @@ export function MasonCommandScreen({
   const modList = useStore((s) => s.modList);
 
   const userId = session?.user?.id || "";
+  const isLocalSandbox = isLocalSandboxWorkspace(activeWorkspaceId);
   const cacheScope = `${activeWorkspaceId || "global"}:${userId}:${masonId || "local"}:${isVerifiedMason ? "v" : "u"}`;
 
   const [snapshot, setSnapshot] = useState<MasonCommandSnapshot>(() =>
@@ -163,7 +165,7 @@ export function MasonCommandScreen({
     useState<MasonVerificationApplication | null>(null);
 
   const loadMyMasonApp = useCallback(() => {
-    if (isVerifiedMason || !userId) {
+    if (isLocalSandbox || isVerifiedMason || !userId) {
       setMyMasonApp(null);
       return;
     }
@@ -657,7 +659,7 @@ export function MasonCommandScreen({
       <CommandScreenBody>
         <CommandScreenMain>
           {/* Citizen -> Verified {Mason} Zero-PII Verification Banner & Live Tracker */}
-          {!isVerifiedMason && Boolean(userId) && (
+          {!isLocalSandbox && !isVerifiedMason && Boolean(userId) && (
             <div className="flex flex-col gap-4">
               <CommandScreenSectionHeading
                 icon={t("icon_verified_user", "verified_user")}
@@ -1424,7 +1426,7 @@ export function MasonCommandScreen({
               onClick={() => setSelectedDmcaNotice(visibleDmcaNotices[0])}
             />
           )}
-          {!isVerifiedMason && Boolean(userId) && (
+          {!isLocalSandbox && !isVerifiedMason && Boolean(userId) && (
             <CommandScreenQuickLink
               icon={t("icon_verified_user", "verified_user")}
               title={

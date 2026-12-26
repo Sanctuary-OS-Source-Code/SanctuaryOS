@@ -22,7 +22,14 @@ import TicketsTab from '../settings-tabs/TicketsTab';
 import { isDesktop } from '../utils/envUtils';
 import { isRootDomain } from '../utils/routingUtils';
 import { getKeepersPipelineConfig, isTargetVersionNewer } from '../utils/supporterManager';
-import { isPlaceholderWorkspaceKey } from '../utils/workspaceConfigMatch';
+import {
+  doWorkspaceRecordsMatch,
+  findMatchingWorkspaceEntry,
+  isExternalWorkspaceRecord,
+  isLocalSandboxWorkspaceRecord,
+  isPlaceholderWorkspaceKey,
+  resolveWorkspaceVaultSubdirKey,
+} from '../utils/workspaceConfigMatch';
 import packageJson from '../../package.json';
 
 const normalizeSettingsTabId = (rawTab?: string | null): string => {
@@ -257,12 +264,8 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
           ? gConf.active_workspace_id
           : fallbackWorkspaceId;
 
-      let activeW = gConf?.workspaces?.find(
-        (w: any) =>
-          String(w.id || '').toLowerCase() === String(activeId || '').toLowerCase() ||
-          String(w.schema_id || '').toLowerCase() === String(activeId || '').toLowerCase()
-      );
-      if (!activeW && gConf?.workspaces?.length > 0) {
+      let activeW = findMatchingWorkspaceEntry(activeId, gConf?.workspaces || []);
+      if (!activeW && gConf?.workspaces?.length > 0 && !isLocalSandboxWorkspaceRecord(activeId) && !isExternalWorkspaceRecord(activeId)) {
         activeW = gConf.workspaces[0];
       }
       const masterVault = resolveUniversalMasterVaultPath(
@@ -273,13 +276,17 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
       const sep = masterVault.includes('/') && !masterVault.includes('\\') ? '/' : '\\';
 
       if (!activeW) {
-        const storeMatch = (storeState.workspaces || []).find(
-          (w: any) =>
-            String(w.id || '').toLowerCase() === String(activeId || '').toLowerCase() ||
-            String(w.schema_id || '').toLowerCase() === String(activeId || '').toLowerCase()
-        );
+        const storeMatch = findMatchingWorkspaceEntry(activeId, storeState.workspaces || []);
         const resolvedId = storeMatch?.id || activeId || 'default_workspace';
         const resolvedSchema = storeMatch?.schema_id || resolvedId;
+        const isSandbox = isLocalSandboxWorkspaceRecord(storeMatch) || isLocalSandboxWorkspaceRecord(resolvedId);
+        const isExt = isExternalWorkspaceRecord(storeMatch) || isExternalWorkspaceRecord(resolvedId);
+        const vaultKey = resolveWorkspaceVaultSubdirKey({
+          id: resolvedId,
+          schema_id: resolvedSchema,
+          is_local_sandbox: isSandbox,
+          is_external_spoke: isExt,
+        });
         activeW = {
           id: resolvedId,
           name: storeMatch?.name || resolvedId,
@@ -287,11 +294,13 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
           live_path: storeState.livePath || '',
           mods_path: storeState.modsPath || '',
           docs_path: storeState.docsPath || '',
-          user_data_path: storeState.docsPath || '',
           master_vault_path: masterVault,
-          vault_path: masterVault
-            ? `${masterVault}${sep}${resolvedSchema}`
-            : storeState.vaultPath || '',
+          vault_path:
+            masterVault && vaultKey
+              ? `${masterVault}${sep}${vaultKey}`
+              : storeState.vaultPath || '',
+          ...(isSandbox ? { is_local_sandbox: true } : {}),
+          ...(isExt ? { is_external_spoke: true } : {}),
         };
       } else {
         activeW = {
@@ -304,31 +313,27 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
       const buildNormalizedGlobal = (resolvedDocsPath = '') => {
         const normalizedWorkspaces = Array.isArray(gConf?.workspaces)
           ? gConf.workspaces.map((w: any) => {
-              const isTarget =
-                String(w.id || '').toLowerCase() === String(activeW.id || '').toLowerCase() ||
-                String(w.schema_id || '').toLowerCase() ===
-                  String(activeW.schema_id || '').toLowerCase();
+              const isTarget = doWorkspaceRecordsMatch(w, activeW);
+              const { user_data_path: _dropLegacyAlias, ...cleanW } = w || {};
               const withDocs =
-                isTarget && resolvedDocsPath && !w.docs_path
-                  ? { ...w, docs_path: resolvedDocsPath, user_data_path: resolvedDocsPath }
-                  : w;
+                isTarget && resolvedDocsPath && !cleanW.docs_path
+                  ? { ...cleanW, docs_path: resolvedDocsPath }
+                  : cleanW;
               if (!masterVault) return withDocs;
-              const wsSchema =
-                withDocs.schema_id && withDocs.schema_id !== 'default_schema'
-                  ? withDocs.schema_id
-                  : withDocs.id;
+              const vaultKey = resolveWorkspaceVaultSubdirKey(withDocs);
               return {
                 ...withDocs,
                 master_vault_path: masterVault,
                 vault_path:
-                  wsSchema && wsSchema !== 'default_workspace'
-                    ? `${masterVault}${sep}${wsSchema}`
+                  vaultKey && vaultKey !== 'default_workspace'
+                    ? `${masterVault}${sep}${vaultKey}`
                     : withDocs.vault_path,
               };
             })
           : [];
+        const { user_data_path: _dropGlobalAlias, ...cleanGConf } = gConf || {};
         return {
-          ...gConf,
+          ...cleanGConf,
           vault_path: masterVault || gConf?.vault_path,
           active_workspace_id: activeW.id || activeId,
           workspaces: normalizedWorkspaces,
@@ -353,10 +358,10 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
               detected?.docs_path || detected?.user_data_path || ''
             ).trim();
             if (!resolvedDocs) return;
+            const { user_data_path: _dropW, ...cleanActiveW } = activeW || {};
             const nextW = {
-              ...activeW,
+              ...cleanActiveW,
               docs_path: resolvedDocs,
-              user_data_path: resolvedDocs,
             };
             const nextGlobal = buildNormalizedGlobal(resolvedDocs);
             setGlobalConfig(nextGlobal);
@@ -463,62 +468,55 @@ export default function Settings({ anarchyRules, setAnarchyRules }: any) {
       : [];
     const matchIdx = existingList.findIndex(
       (w: any) =>
-        (!isPlaceholderWorkspaceKey(w?.id) &&
-          String(w.id).trim().toLowerCase() === String(newConfig.id || '').trim().toLowerCase()) ||
-        (!isPlaceholderWorkspaceKey(w?.schema_id) &&
-          String(w.schema_id).trim().toLowerCase() === String(newConfig.schema_id || '').trim().toLowerCase()) ||
-        ((isPlaceholderWorkspaceKey(w?.id) || isPlaceholderWorkspaceKey(w?.schema_id)) &&
+        doWorkspaceRecordsMatch(w, newConfig) ||
+        (!isLocalSandboxWorkspaceRecord(w) &&
+          !isExternalWorkspaceRecord(w) &&
+          (isPlaceholderWorkspaceKey(w?.id) || isPlaceholderWorkspaceKey(w?.schema_id)) &&
           isPlaceholderWorkspaceKey(cleanBase.id))
     );
+    const { user_data_path: _dropNewCfgAlias, ...sanitizedNewConfig } = newConfig || {};
     if (matchIdx >= 0) {
-      existingList[matchIdx] = newConfig;
+      existingList[matchIdx] = sanitizedNewConfig;
     } else {
-      existingList.push(newConfig);
+      existingList.push(sanitizedNewConfig);
     }
 
-    if (universalMasterVault) {
+    existingList = existingList.map((w: any) => {
+      if (!w || typeof w !== 'object') return w;
+      const { user_data_path: _dropAlias, ...cleanW } = w;
+      if (!universalMasterVault) return cleanW;
       const sep =
         universalMasterVault.includes('/') && !universalMasterVault.includes('\\')
           ? '/'
           : '\\';
-      existingList = existingList.map((w: any) => {
-        const wsSchema =
-          w.schema_id && !isPlaceholderWorkspaceKey(w.schema_id)
-            ? w.schema_id
-            : !isPlaceholderWorkspaceKey(w.id)
-              ? w.id
-              : '';
-        return {
-          ...w,
-          master_vault_path: universalMasterVault,
-          vault_path: wsSchema
-            ? `${masterVaultWithSep(universalMasterVault, sep, wsSchema)}`
-            : universalMasterVault,
-        };
-      });
-    }
+      const vaultKey = resolveWorkspaceVaultSubdirKey(cleanW);
+      return {
+        ...cleanW,
+        master_vault_path: universalMasterVault,
+        vault_path: vaultKey
+          ? `${masterVaultWithSep(universalMasterVault, sep, vaultKey)}`
+          : universalMasterVault,
+      };
+    });
 
+    const { user_data_path: _dropGlobalAlias, ...cleanGlobalConfig } = globalConfig || {};
     const newGlobal = {
-      ...globalConfig,
-      active_workspace_id: newConfig.id,
+      ...cleanGlobalConfig,
+      active_workspace_id: sanitizedNewConfig.id,
       workspaces: existingList,
       ...(universalMasterVault ? { vault_path: universalMasterVault } : {}),
     };
     setGlobalConfig(newGlobal);
 
     const storeState = useStore.getState();
-    if (typeof newConfig.live_path === 'string') storeState.setLivePath(newConfig.live_path);
-    if (typeof newConfig.mods_path === 'string') storeState.setModsPath(newConfig.mods_path);
-    if (typeof newConfig.docs_path === 'string') storeState.setDocsPath(newConfig.docs_path);
-    if (typeof newConfig.vault_path === 'string') storeState.setVaultPath(newConfig.vault_path);
+    if (typeof sanitizedNewConfig.live_path === 'string') storeState.setLivePath(sanitizedNewConfig.live_path);
+    if (typeof sanitizedNewConfig.mods_path === 'string') storeState.setModsPath(sanitizedNewConfig.mods_path);
+    if (typeof sanitizedNewConfig.docs_path === 'string') storeState.setDocsPath(sanitizedNewConfig.docs_path);
+    if (typeof sanitizedNewConfig.vault_path === 'string') storeState.setVaultPath(sanitizedNewConfig.vault_path);
     // Preserve all cloud Spoke database credentials (supabase_url, supabase_anon_key, icon, etc.) on store.workspaces
     if (Array.isArray(storeState.workspaces) && storeState.workspaces.length > 0) {
       const mergedStoreWorkspaces = storeState.workspaces.map((sw: any) => {
-        const localMatch = existingList.find(
-          (lw: any) =>
-            String(lw?.id || '').toLowerCase() === String(sw?.id || '').toLowerCase() ||
-            String(lw?.schema_id || '').toLowerCase() === String(sw?.schema_id || '').toLowerCase()
-        );
+        const localMatch = existingList.find((lw: any) => doWorkspaceRecordsMatch(lw, sw));
         if (!localMatch) return sw;
         return {
           ...localMatch,

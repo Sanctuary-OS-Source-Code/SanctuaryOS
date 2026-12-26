@@ -49,6 +49,18 @@ export const SPOKE_SCHEMA_RELEASES: SpokeSchemaRelease[] = [
     summary:
       'Security hardening: hardware-ban injection fix, session scrubber status, signature algorithm tags, and corrected health inspector.',
   },
+  {
+    version: 19,
+    migration: '0019_concurrency_and_privilege_hardening',
+    publishedAt: '2026-12-25T00:00:00Z',
+    priority: 'high',
+    security: true,
+    warningAfterDays: 14,
+    strikeAfterDays: 30,
+    skipWarningStep: false,
+    summary:
+      'Concurrency & privilege hardening: Founding Wayfinder lock, atomic WebAuthn challenge burn, in-DB Ed25519 relink verification, bulk-ingest ownership clamp, and column privilege guards.',
+  },
 ]
 
 export const LATEST_SPOKE_SCHEMA_VERSION = SPOKE_SCHEMA_RELEASES.reduce(

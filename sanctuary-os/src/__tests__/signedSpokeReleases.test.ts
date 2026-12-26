@@ -18,6 +18,7 @@ describe("One-click signed Spoke schema releases", () => {
 
   it("every published release (v17+) carries a valid Keepers Ed25519 signature over its exact LF-normalized SQL", async () => {
     const { SPOKE_SCHEMA_RELEASES } = await import("../utils/spokeSchemaReleases");
+    expect(SPOKE_SCHEMA_RELEASES.map((r) => r.version)).toEqual([17, 18, 19]);
     const pub = await crypto.subtle.importKey("raw", hexToBytes(sigs.public_key_hex), { name: "Ed25519" }, false, ["verify"]);
     for (const rel of SPOKE_SCHEMA_RELEASES) {
       const entry = sigs.releases[String(rel.version)];

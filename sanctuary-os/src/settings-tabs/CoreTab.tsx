@@ -72,6 +72,7 @@ import {
   type MySpokeStaffApplicationState,
 } from "../utils/spokeStaffApplicationsClient";
 import { SpokeStaffApplicationSidePanel } from "../side-panels/SpokeStaffApplicationSidePanels";
+import { isLocalSandboxWorkspace } from "../utils/externalWorkspaces";
 export default function CoreTab() {
   const { t } = useLexicon();
   const { session, userRole, osRole, activeWorkspaceId, localOnly, setLocalOnly } = useStore(
@@ -124,9 +125,15 @@ export default function CoreTab() {
   const [isStaffAppDrawerOpen, setIsStaffAppDrawerOpen] = useState(false);
   const [myStaffAppState, setMyStaffAppState] =
     useState<MySpokeStaffApplicationState | null>(null);
+  const isLocalSandbox = isLocalSandboxWorkspace(activeWorkspaceId);
 
   useEffect(() => {
-    if (!session?.user?.id || !activeWorkspaceId || activeWorkspaceId === "default_workspace") {
+    if (
+      isLocalSandbox ||
+      !session?.user?.id ||
+      !activeWorkspaceId ||
+      activeWorkspaceId === "default_workspace"
+    ) {
       setMyStaffAppState(null);
       return;
     }
@@ -1358,7 +1365,9 @@ export default function CoreTab() {
                 />
 
                 {Boolean(
-                  activeWorkspaceId && activeWorkspaceId !== "default_workspace"
+                  !isLocalSandbox &&
+                    activeWorkspaceId &&
+                    activeWorkspaceId !== "default_workspace"
                 ) &&
                   (() => {
                     const latestStaffApp =

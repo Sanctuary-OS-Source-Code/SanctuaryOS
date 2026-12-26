@@ -3,9 +3,11 @@ import { useLexicon } from "../LexiconContext";
 import { useStore } from "../store";
 import { supabaseAuth } from "../supabase";
 import { SidePanel, PanelHeaderGroup, DashboardStatTile, SidePanelFilterBar, EmptyState } from "../shared-components/layout";
-import { PanelHeaderButton, ActionButton } from "../shared-components/buttons";
+import { PanelHeaderButton } from "../shared-components/buttons";
 import { openSanctuaryContextMenu } from "../shared-components/ContextMenu";
 import { SidePanelHeroCard } from "./layouts/ElevatedHubLayout";
+import { CommandScreenSectionHeading } from "../hub-components/SharedCommandScreenLayout";
+import { LiquidGlassAlertCard } from "./patch-readiness/LiquidGlassReadinessWidgets";
 import { UniversalCard } from "./universal/UniversalCard";
 import { UniversalGroup, StatBox } from "./universal/UniversalLayout";
 import { DispatchPollData, DispatchPollViewer } from "./universal/DispatchPollAndMeta";
@@ -61,11 +63,13 @@ export function ReleaseNotesShowcase({
   versionLabel,
   presence: externalPresence,
   keeperName,
+  maxLaneCards = 5,
 }: {
   isKeepers?: boolean;
   versionLabel?: string;
   presence?: ReturnType<typeof useKeeperDocPresence>;
   keeperName?: string;
+  maxLaneCards?: number;
 }) {
   const { t } = useLexicon();
   const session = useStore((state) => state.session);
@@ -267,9 +271,12 @@ export function ReleaseNotesShowcase({
   );
   const hasUnpublishedDev = hasUnpublishedDevPost || hasUnpublishedDevChangelog;
 
-  const [activeChannel, setActiveChannel] = useState<"stable" | "dev" | null>(null);
-  const [activeView, setActiveView] = useState<"post" | "changelog" | "archive">("post");
-  const [selectedArchiveEntry, setSelectedArchiveEntry] = useState<KeepersReleaseArchiveEntry | null>(null);
+  const [archivesDrawerChannel, setArchivesDrawerChannel] = useState<"stable" | "dev" | null>(null);
+  const [activeDetail, setActiveDetail] = useState<{
+    channel: "stable" | "dev";
+    versionKey: string;
+  } | null>(null);
+  const [activeView, setActiveView] = useState<"post" | "changelog">("post");
 
   // Keepers Core Dispatch / Comm-Link Post & Changelog Editor state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -1037,10 +1044,14 @@ export function ReleaseNotesShowcase({
     const onTourReleasePanel = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail || {};
       if (detail.open) {
-        setActiveChannel(detail.channel === "dev" ? "dev" : "stable");
+        setActiveDetail({
+          channel: detail.channel === "dev" ? "dev" : "stable",
+          versionKey: "__current__",
+        });
         setActiveView(detail.view === "changelog" ? "changelog" : "post");
       } else {
-        setActiveChannel(null);
+        setActiveDetail(null);
+        setArchivesDrawerChannel(null);
       }
     };
     window.addEventListener("keepers_release_posts_updated", onUpdated);
@@ -1273,137 +1284,167 @@ export function ReleaseNotesShowcase({
     ? workingDevChangelog
     : publishedDevChangelog;
 
-  const activeArchiveEntries = useMemo<KeepersReleaseArchiveEntry[]>(() => {
-    const channel: "stable" | "dev" = activeChannel === "dev" ? "dev" : "stable";
-    const dbPosts = channel === "dev" ? dbArchivedDevPosts : dbArchivedPublicPosts;
-    const byVer = new Map<string, KeepersReleaseArchiveEntry>();
+  const buildChannelEntries = useCallback(
+    (channel: "stable" | "dev"): KeepersReleaseArchiveEntry[] => {
+      const dbPosts = channel === "dev" ? dbArchivedDevPosts : dbArchivedPublicPosts;
+      const byVer = new Map<string, KeepersReleaseArchiveEntry>();
 
-    for (const p of dbPosts) {
-      const cleanVer = String(p.version || "").replace(/^v/i, "").trim();
-      const key = normalizeReleaseVersionKey(cleanVer);
-      if (!key) continue;
-      byVer.set(key, {
-        key,
-        dbRowId: p.id || null,
-        channel,
-        version: cleanVer,
-        releaseDate: p.releaseDate || "",
-        title: p.title || `Sanctuary OS v${cleanVer}`,
-        summary: p.summary || "",
-        platform: p.platform || t("release_notes_meta_platform_default", "Windows & macOS"),
-        imageUrl: p.imageUrl || "",
-        codeSnippet: p.codeSnippet || "",
-        postBody: cleanPostBodyForViewer(p.body || ""),
-        changelogMarkdown: p.archivedChangelog || "",
-        publishedAt: p.publishedAt || "",
-      });
-    }
-
-    const mdSources =
-      channel === "dev"
-        ? [devGitHubChangelog, bundledRunningChangelog]
-        : [stableGitHubChangelog];
-    for (const src of mdSources) {
-      if (!src || !src.trim()) continue;
-      for (const blk of parseAllChangelogBlocks(src)) {
-        const cleanVer = String(blk.version || "").replace(/^v/i, "").trim();
+      for (const p of dbPosts) {
+        const cleanVer = String(p.version || "").replace(/^v/i, "").trim();
         const key = normalizeReleaseVersionKey(cleanVer);
         if (!key) continue;
-        const existing = byVer.get(key);
+        byVer.set(key, {
+          key,
+          dbRowId: p.id || null,
+          channel,
+          version: cleanVer,
+          releaseDate: p.releaseDate || "",
+          title: p.title || `Sanctuary OS v${cleanVer}`,
+          summary: p.summary || "",
+          platform: p.platform || t("release_notes_meta_platform_default", "Windows & macOS"),
+          imageUrl: p.imageUrl || "",
+          codeSnippet: p.codeSnippet || "",
+          postBody: cleanPostBodyForViewer(p.body || ""),
+          changelogMarkdown: p.archivedChangelog || "",
+          publishedAt: p.publishedAt || "",
+        });
+      }
+
+      const mdSources =
+        channel === "dev"
+          ? [devGitHubChangelog, bundledRunningChangelog]
+          : [stableGitHubChangelog];
+      for (const src of mdSources) {
+        if (!src || !src.trim()) continue;
+        for (const blk of parseAllChangelogBlocks(src)) {
+          const cleanVer = String(blk.version || "").replace(/^v/i, "").trim();
+          const key = normalizeReleaseVersionKey(cleanVer);
+          if (!key) continue;
+          const existing = byVer.get(key);
+          if (existing) {
+            if (!existing.changelogMarkdown && blk.markdown) {
+              existing.changelogMarkdown = blk.markdown;
+            }
+            if (!existing.releaseDate && blk.date) {
+              existing.releaseDate = blk.date;
+            }
+          } else {
+            byVer.set(key, {
+              key,
+              dbRowId: null,
+              channel,
+              version: cleanVer,
+              releaseDate: blk.date || "",
+              title: blk.heading || `Sanctuary OS v${cleanVer}`,
+              summary:
+                blk.heading ||
+                t("release_notes_archive_cl_only_summary", "Archived build changelog entry."),
+              platform: t("release_notes_meta_platform_default", "Windows & macOS"),
+              imageUrl: "",
+              codeSnippet: "",
+              postBody: "",
+              changelogMarkdown: blk.markdown || "",
+              publishedAt: "",
+            });
+          }
+        }
+      }
+
+      const activeCurVer = (
+        channel === "dev"
+          ? devPost.version || defaultDevVersion
+          : publicPost.version || defaultStableVersion
+      )
+        .replace(/^v/i, "")
+        .trim();
+      const activeCurKey = normalizeReleaseVersionKey(activeCurVer);
+      if (activeCurKey) {
+        const srcPost = channel === "dev" ? devPost : publicPost;
+        const srcCl = extractChangelogForVersion(
+          channel === "dev" ? devGitHubChangelog : stableGitHubChangelog,
+          activeCurVer
+        );
+        const existing = byVer.get(activeCurKey);
         if (existing) {
-          if (!existing.changelogMarkdown && blk.markdown) {
-            existing.changelogMarkdown = blk.markdown;
+          if (srcPost.title) existing.title = srcPost.title;
+          if (srcPost.summary) existing.summary = srcPost.summary;
+          if (srcPost.releaseDate) existing.releaseDate = srcPost.releaseDate;
+          if (srcPost.platform) existing.platform = srcPost.platform;
+          if (srcPost.imageUrl && !existing.imageUrl) existing.imageUrl = srcPost.imageUrl;
+          if (srcPost.codeSnippet && !existing.codeSnippet) existing.codeSnippet = srcPost.codeSnippet;
+          if (!existing.postBody && srcPost.body) {
+            existing.postBody = cleanPostBodyForViewer(srcPost.body);
           }
-          if (!existing.releaseDate && blk.date) {
-            existing.releaseDate = blk.date;
+          if (!existing.changelogMarkdown && srcCl) {
+            existing.changelogMarkdown = srcCl;
           }
-        } else {
-          byVer.set(key, {
-            key,
+        } else if (srcPost.body || srcCl) {
+          byVer.set(activeCurKey, {
+            key: activeCurKey,
             dbRowId: null,
             channel,
-            version: cleanVer,
-            releaseDate: blk.date || "",
-            title: blk.heading || `Sanctuary OS v${cleanVer}`,
-            summary: blk.heading || t("release_notes_archive_cl_only_summary", "Archived build changelog entry."),
-            platform: t("release_notes_meta_platform_default", "Windows & macOS"),
-            imageUrl: "",
-            codeSnippet: "",
-            postBody: "",
-            changelogMarkdown: blk.markdown || "",
-            publishedAt: "",
+            version: activeCurVer,
+            releaseDate: srcPost.releaseDate || "",
+            title: srcPost.title || `Sanctuary OS v${activeCurVer}`,
+            summary: srcPost.summary || "",
+            platform: srcPost.platform || t("release_notes_meta_platform_default", "Windows & macOS"),
+            imageUrl: srcPost.imageUrl || "",
+            codeSnippet: srcPost.codeSnippet || "",
+            postBody: cleanPostBodyForViewer(srcPost.body || ""),
+            changelogMarkdown: srcCl || "",
+            publishedAt: srcPost.publishedAt || "",
           });
         }
       }
-    }
 
-    const activeCurVer = (
-      channel === "dev" ? devPost.version || defaultDevVersion : publicPost.version || defaultStableVersion
-    )
-      .replace(/^v/i, "")
-      .trim();
-    const activeCurKey = normalizeReleaseVersionKey(activeCurVer);
-    if (activeCurKey) {
-      const srcPost = channel === "dev" ? devPost : publicPost;
-      const srcCl = extractChangelogForVersion(
-        channel === "dev" ? devGitHubChangelog : stableGitHubChangelog,
-        activeCurVer
-      );
-      const existing = byVer.get(activeCurKey);
-      if (existing) {
-        if (srcPost.title) existing.title = srcPost.title;
-        if (srcPost.summary) existing.summary = srcPost.summary;
-        if (srcPost.releaseDate) existing.releaseDate = srcPost.releaseDate;
-        if (srcPost.platform) existing.platform = srcPost.platform;
-        if (srcPost.imageUrl && !existing.imageUrl) existing.imageUrl = srcPost.imageUrl;
-        if (srcPost.codeSnippet && !existing.codeSnippet) existing.codeSnippet = srcPost.codeSnippet;
-        if (!existing.postBody && srcPost.body) {
-          existing.postBody = cleanPostBodyForViewer(srcPost.body);
+      return Array.from(byVer.values()).sort((a, b) => {
+        if (activeCurKey) {
+          if (a.key === activeCurKey && b.key !== activeCurKey) return -1;
+          if (b.key === activeCurKey && a.key !== activeCurKey) return 1;
         }
-        if (!existing.changelogMarkdown && srcCl) {
-          existing.changelogMarkdown = srcCl;
-        }
-      } else if (srcPost.body || srcCl) {
-        byVer.set(activeCurKey, {
-          key: activeCurKey,
-          dbRowId: null,
-          channel,
-          version: activeCurVer,
-          releaseDate: srcPost.releaseDate || "",
-          title: srcPost.title || `Sanctuary OS v${activeCurVer}`,
-          summary: srcPost.summary || "",
-          platform: srcPost.platform || t("release_notes_meta_platform_default", "Windows & macOS"),
-          imageUrl: srcPost.imageUrl || "",
-          codeSnippet: srcPost.codeSnippet || "",
-          postBody: cleanPostBodyForViewer(srcPost.body || ""),
-          changelogMarkdown: srcCl || "",
-          publishedAt: srcPost.publishedAt || "",
-        });
-      }
-    }
+        if (isBundledVersionNewer(a.version, b.version)) return -1;
+        if (isBundledVersionNewer(b.version, a.version)) return 1;
+        return 0;
+      });
+    },
+    [
+      dbArchivedDevPosts,
+      dbArchivedPublicPosts,
+      devGitHubChangelog,
+      stableGitHubChangelog,
+      devPost,
+      publicPost,
+      defaultDevVersion,
+      defaultStableVersion,
+      t,
+    ]
+  );
 
-    return Array.from(byVer.values()).sort((a, b) => {
-      if (isBundledVersionNewer(a.version, b.version)) return -1;
-      if (isBundledVersionNewer(b.version, a.version)) return 1;
-      return 0;
-    });
-  }, [
-    activeChannel,
-    dbArchivedDevPosts,
-    dbArchivedPublicPosts,
-    devGitHubChangelog,
-    stableGitHubChangelog,
-    devPost,
-    publicPost,
-    defaultDevVersion,
-    defaultStableVersion,
-    t,
-  ]);
+  const stableArchiveEntries = useMemo(
+    () => buildChannelEntries("stable"),
+    [buildChannelEntries]
+  );
+  const devArchiveEntries = useMemo(
+    () => buildChannelEntries("dev"),
+    [buildChannelEntries]
+  );
+
+  const openReleaseDetail = (entry: KeepersReleaseArchiveEntry) => {
+    setActiveDetail({ channel: entry.channel, versionKey: entry.key });
+    setActiveView(entry.postBody ? "post" : "changelog");
+  };
 
   const openReleasePanel = (channel: "stable" | "dev") => {
-    setActiveChannel(channel);
-    setSelectedArchiveEntry(null);
-    setActiveView("post");
+    const entries = channel === "dev" ? devArchiveEntries : stableArchiveEntries;
+    const curVer = channel === "dev" ? devVersion : stableVersion;
+    const curKey = normalizeReleaseVersionKey(curVer);
+    const match = entries.find((e) => e.key === curKey) || entries[0];
+    if (match) {
+      openReleaseDetail(match);
+    } else {
+      setActiveDetail({ channel, versionKey: "__current__" });
+      setActiveView("post");
+    }
   };
 
   const handleRestoreArchiveToDraft = (entry: KeepersReleaseArchiveEntry) => {
@@ -1444,27 +1485,60 @@ export function ReleaseNotesShowcase({
     </div>
   );
 
-  const isDevActive = activeChannel === "dev";
-  const activePostRecord = isDevActive ? devPost : publicPost;
-  const activeChannelHasUnpublished = isDevActive ? hasUnpublishedDev : hasUnpublishedPublic;
-  const activeVersion = isDevActive ? devVersion : stableVersion;
-  const activeDateStr = isDevActive ? devDateDisplay : stableDateDisplay;
-  const activePlatformStr = isDevActive ? devPlatformDisplay : stablePlatformDisplay;
-  const activeChannelBadge = isDevActive
+  const isDevDetail = activeDetail?.channel === "dev";
+  const detailChannelEntries = isDevDetail ? devArchiveEntries : stableArchiveEntries;
+  const detailChannelCurrentVer = isDevDetail ? devVersion : stableVersion;
+  const detailChannelCurrentKey = normalizeReleaseVersionKey(detailChannelCurrentVer);
+  const activeDetailEntry = useMemo<KeepersReleaseArchiveEntry | null>(() => {
+    if (!activeDetail) return null;
+    if (activeDetail.versionKey === "__current__") {
+      return (
+        detailChannelEntries.find((e) => e.key === detailChannelCurrentKey) ||
+        detailChannelEntries[0] ||
+        null
+      );
+    }
+    return (
+      detailChannelEntries.find((e) => e.key === activeDetail.versionKey) || null
+    );
+  }, [activeDetail, detailChannelEntries, detailChannelCurrentKey]);
+
+  const isDetailCurrent = Boolean(
+    activeDetailEntry && activeDetailEntry.key === detailChannelCurrentKey
+  );
+  const activePostRecord = isDevDetail ? devPost : publicPost;
+  const activeChannelHasUnpublished = isDevDetail ? hasUnpublishedDev : hasUnpublishedPublic;
+  const activeVersion = activeDetailEntry?.version || detailChannelCurrentVer;
+  const activeDateStr =
+    activeDetailEntry?.releaseDate || (isDevDetail ? devDateDisplay : stableDateDisplay);
+  const activePlatformStr =
+    activeDetailEntry?.platform || (isDevDetail ? devPlatformDisplay : stablePlatformDisplay);
+  const activeChannelBadge = isDevDetail
     ? t("release_notes_dev_channel_badge", "Dev Build")
     : t("release_notes_stable_channel_badge", "Stable Release");
 
   const activeTitle =
-    activeView === "changelog"
-      ? t("release_notes_github_changelog_title", "Full Change Log")
-      : activePostRecord.title;
+    activeDetailEntry?.title ||
+    (isDevDetail ? devPost.title : publicPost.title);
 
-  const activeMarkdownContent =
-    activeView === "changelog"
-      ? isDevActive
-        ? devGitHubChangelog
-        : stableGitHubChangelog
-      : cleanPostBodyForViewer(activePostRecord.body);
+  const activePostBodyContent = activeDetailEntry
+    ? activeDetailEntry.postBody
+    : cleanPostBodyForViewer(activePostRecord.body);
+
+  const activeChangelogContent = activeDetailEntry
+    ? activeDetailEntry.changelogMarkdown ||
+      (isDetailCurrent
+        ? isDevDetail
+          ? devGitHubChangelog
+          : stableGitHubChangelog
+        : "")
+    : isDevDetail
+      ? devGitHubChangelog
+      : stableGitHubChangelog;
+
+  const activeArchivesList =
+    archivesDrawerChannel === "dev" ? devArchiveEntries : stableArchiveEntries;
+  const isDevArchivesDrawer = archivesDrawerChannel === "dev";
 
   const renderReleaseInfoPanel = (
     dateVal: string,
@@ -1581,6 +1655,157 @@ export function ReleaseNotesShowcase({
     );
   };
 
+  const renderReleaseGridCard = (
+    entry: KeepersReleaseArchiveEntry,
+    channel: "stable" | "dev",
+    mode: "lane" | "archive" = "lane"
+  ) => {
+    const isDev = channel === "dev";
+    const curVer = isDev ? devVersion : stableVersion;
+    const isCurrentVer = entry.key === normalizeReleaseVersionKey(curVer);
+    const channelBadge = isDev
+      ? t("release_notes_dev_channel_badge", "Dev Build")
+      : t("release_notes_stable_channel_badge", "Stable Release");
+    const compactDate = entry.releaseDate
+      ? formatCompactReleaseDate(entry.releaseDate)
+      : `v${entry.version}`;
+
+    return (
+      <UniversalCard
+        key={`${channel}-${entry.key}`}
+        layout="vertical"
+        icon={isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+        title={entry.title}
+        subtitle={
+          mode === "lane"
+            ? buildCommSubtitle(channelBadge, entry.version)
+            : `v${entry.version}${entry.releaseDate ? ` • ${compactDate}` : ""}`
+        }
+        bannerTopLabel={`${channelBadge} • v${entry.version}`}
+        bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${entry.platform}`}
+        onClick={() => openReleaseDetail(entry)}
+        className="w-full h-full"
+        onContextMenu={
+          isKeepers
+            ? (e) => {
+                openSanctuaryContextMenu(e, [
+                  {
+                    label: t(
+                      "release_notes_restore_to_draft",
+                      "Load into Draft Editor"
+                    ),
+                    icon: t("icon_edit", "edit"),
+                    onClick: () => handleRestoreArchiveToDraft(entry),
+                  },
+                  ...(entry.dbRowId
+                    ? [
+                        {
+                          label: t("btn_delete", "{Delete}"),
+                          icon: t("icon_delete", "delete"),
+                          variant: "danger" as const,
+                          onClick: () => handleDeleteArchiveEntry(entry),
+                        },
+                      ]
+                    : []),
+                ]);
+              }
+            : undefined
+        }
+        imageOverlay={
+          mode === "lane" ? (
+            <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-30">
+              <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                  }`}
+                >
+                  {isDev ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+                </span>
+                {isDev
+                  ? t("release_notes_meta_channel_dev", "Dev")
+                  : t("release_notes_meta_channel_public", "Public")}{" "}
+                &bull; v{entry.version}
+              </span>
+              {isCurrentVer && (
+                <span className="px-2 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--success)] flex items-center gap-1 shrink-0">
+                  <span className="material-symbols-outlined !text-[11px]">
+                    {t("icon_check_circle", "check_circle")}
+                  </span>
+                  {t("current", "Current")}
+                </span>
+              )}
+            </div>
+          ) : undefined
+        }
+        badges={
+          mode === "archive" ? (
+            <>
+              <span className={VAULT_CHIP_CLASS}>
+                <span
+                  className={`material-symbols-outlined !text-[12px] ${
+                    isDev ? "text-[var(--warning)]" : "text-[var(--accent)]"
+                  }`}
+                >
+                  {t("icon_tag", "tag")}
+                </span>
+                <span>v{entry.version}</span>
+              </span>
+              {isCurrentVer && (
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
+                    {t("icon_check_circle", "check_circle")}
+                  </span>
+                  <span>{t("current", "Current")}</span>
+                </span>
+              )}
+              {entry.postBody && (
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                    {t("icon_menu_book", "menu_book")}
+                  </span>
+                  <span>{t("btn_post", "Post")}</span>
+                </span>
+              )}
+              {entry.changelogMarkdown && (
+                <span className={VAULT_CHIP_CLASS}>
+                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
+                    {t("icon_terminal", "terminal")}
+                  </span>
+                  <span>{t("release_notes_tile_changelog", "Changelog")}</span>
+                </span>
+              )}
+            </>
+          ) : undefined
+        }
+        footer={
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-1.5">
+              <span className="material-symbols-outlined !text-[12px]">
+                {t("icon_calendar_today", "calendar_today")}
+              </span>
+              {compactDate}
+            </span>
+            <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
+              {isDev
+                ? t("release_notes_read_dev_cta", "Read Dev Build Notes")
+                : t("release_notes_read_notes_cta", "Read Release Notes")}{" "}
+              <span className="material-symbols-outlined !text-sm">
+                {t("icon_arrow_forward", "arrow_forward")}
+              </span>
+            </span>
+          </div>
+        }
+      >
+        {entry.summary && (
+          <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
+            {entry.summary}
+          </p>
+        )}
+      </UniversalCard>
+    );
+  };
+
   return (
     <div className="w-full flex flex-col gap-6">
       {/* 2-Card Grid: Compact Keepers cards when isKeepers=true, or full Landing cards */}
@@ -1666,6 +1891,21 @@ export function ReleaseNotesShowcase({
                     <span>{t("btn_publish", "Publish")}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setArchivesDrawerChannel("stable");
+                  }}
+                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[12px]">
+                    {t("icon_inventory_2", "inventory_2")}
+                  </span>
+                  <span>
+                    {t("release_notes_tile_archives", "Archives")} ({stableArchiveEntries.length})
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1767,6 +2007,21 @@ export function ReleaseNotesShowcase({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setArchivesDrawerChannel("dev");
+                  }}
+                  className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--subtext)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined !text-[12px]">
+                    {t("icon_inventory_2", "inventory_2")}
+                  </span>
+                  <span>
+                    {t("release_notes_tile_archives", "Archives")} ({devArchiveEntries.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     openKeepersEditor("dev", "post");
                   }}
                   className="px-2.5 py-1 rounded-lg glass-surface sa-glass-pill-hover border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--warning)] flex items-center gap-1 cursor-pointer"
@@ -1781,435 +2036,327 @@ export function ReleaseNotesShowcase({
           </div>
         </div>
       ) : (
-        <div
-          className={`grid grid-cols-1 ${
-            canSeeDevBuildCard ? "md:grid-cols-2" : "md:grid-cols-1 max-w-2xl"
-          } gap-6 w-full`}
-        >
-          {/* Card 1: Public / Stable Release */}
-          <UniversalCard
-            layout="vertical"
-            icon={t("icon_new_releases", "new_releases")}
-            title={publicPost.title}
-            subtitle={buildCommSubtitle(
-              t("release_notes_stable_channel_badge", "Stable Release"),
-              stableVersion
-            )}
-            bannerTopLabel={`${t("release_notes_stable_channel_badge", "Stable Release")} • v${stableVersion}`}
-            bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${stablePlatformDisplay}`}
-            onClick={() => openReleasePanel("stable")}
-            className="w-full h-full"
-            imageOverlay={
-              <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-                <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                  <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                    {t("icon_verified", "verified")}
-                  </span>
-                  {t("release_notes_meta_channel_public", "Public")} &bull; v{stableVersion}
-                </span>
-              </div>
-            }
-            footer={
-              <div className="flex items-center justify-between w-full">
-                <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                  <span className="material-symbols-outlined !text-[12px]">
-                    {t("icon_calendar_today", "calendar_today")}
-                  </span>
-                  {stableDateDisplay}
-                </span>
-                <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                  {t("release_notes_read_notes_cta", "Read Release Notes")}{" "}
-                  <span className="material-symbols-outlined !text-sm">
-                    {t("icon_arrow_forward", "arrow_forward")}
-                  </span>
-                </span>
-              </div>
-            }
-          >
-            <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-              {publicPost.summary}
-            </p>
-          </UniversalCard>
+        <div className="flex flex-col gap-10 w-full">
+          {/* Lane 1: Stable / Public Release Notes */}
+          <div className="flex flex-col gap-5 w-full">
+            <CommandScreenSectionHeading
+              title={t("release_notes_public_panel_title", "Public Release Notes")}
+              icon={t("icon_verified", "verified")}
+              onJump={() => setArchivesDrawerChannel("stable")}
+            />
+            <div className="sa-card-grid w-full">
+              <LiquidGlassAlertCard
+                icon={t("icon_inventory_2", "inventory_2")}
+                accentVar="var(--success)"
+                iconColorClass="text-[var(--success)]"
+                actionVariant="success"
+                tintedBorder={true}
+                badgeIcon={t("icon_verified", "verified")}
+                badgeLabel={`v${stableVersion}`}
+                overline={t("release_notes_stable_channel_badge", "Stable Release")}
+                title={t("release_notes_public_panel_title", "Public Release Notes")}
+                description={t(
+                  "release_notes_stable_anchor_desc",
+                  "Browse current and archived Stable channel releases, community notes, and full technical changelogs."
+                )}
+                actionIcon={t("icon_inventory_2", "inventory_2")}
+                actionLabel={`${t("view_all", "View All")} (${stableArchiveEntries.length})`}
+                onClick={() => setArchivesDrawerChannel("stable")}
+                onAction={() => setArchivesDrawerChannel("stable")}
+              />
+              {stableArchiveEntries
+                .slice(0, maxLaneCards)
+                .map((entry) => renderReleaseGridCard(entry, "stable", "lane"))}
+            </div>
+          </div>
 
-          {/* Card 2: Dev Build (Supporters & Authenticated Staff Only) */}
+          {/* Lane 2: Dev Build Release Notes (Supporters & Authenticated Staff Only) */}
           {canSeeDevBuildCard && (
-            <UniversalCard
-              layout="vertical"
-              icon={t("icon_bolt", "bolt")}
-              title={devPost.title}
-              subtitle={buildCommSubtitle(
-                t("release_notes_dev_channel_badge", "Dev Build"),
-                devVersion
-              )}
-              bannerTopLabel={`${t("release_notes_dev_channel_badge", "Dev Build")} • v${devVersion}`}
-              bannerBottomLabel={`${t("author_sanctuary_team", "Sanctuary Foundry")} • ${devPlatformDisplay}`}
-              onClick={() => openReleasePanel("dev")}
-              className="w-full h-full"
-              imageOverlay={
-                <div className="absolute top-3 left-3 flex flex-wrap gap-2 z-30">
-                  <span className="px-2.5 py-1 rounded-lg glass-surface border border-[color-mix(in_srgb,var(--text)_12%,transparent)] text-[9px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 shrink-0">
-                    <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                      {t("icon_bolt", "bolt")}
-                    </span>
-                    {t("release_notes_meta_channel_dev", "Dev")} &bull; v{devVersion}
-                  </span>
-                </div>
-              }
-              footer={
-                <div className="flex items-center justify-between w-full">
-                  <span className="text-[10px] font-black capitalize tracking-widest opacity-60 text-[var(--subtext)] flex items-center gap-2">
-                    <span className="material-symbols-outlined !text-[12px]">
-                      {t("icon_calendar_today", "calendar_today")}
-                    </span>
-                    {devDateDisplay}
-                  </span>
-                  <span className="text-[10px] font-black capitalize tracking-widest text-[var(--text)] opacity-80 group-hover/card:opacity-100 group-hover/card:text-[var(--accent)] transition-colors flex items-center gap-1 shrink-0">
-                    {t("release_notes_read_dev_cta", "Read Dev Build Notes")}{" "}
-                    <span className="material-symbols-outlined !text-sm">
-                      {t("icon_arrow_forward", "arrow_forward")}
-                    </span>
-                  </span>
-                </div>
-              }
-            >
-              <p className="text-xs text-[var(--subtext)] leading-relaxed font-medium opacity-85 line-clamp-3 mt-1">
-                {devPost.summary}
-              </p>
-            </UniversalCard>
+            <div className="flex flex-col gap-5 w-full">
+              <CommandScreenSectionHeading
+                title={t("release_notes_dev_panel_title", "Dev Build Release Notes")}
+                icon={t("icon_bolt", "bolt")}
+                iconColorClass="text-[var(--warning)]"
+                onJump={() => setArchivesDrawerChannel("dev")}
+              />
+              <div className="sa-card-grid w-full">
+                <LiquidGlassAlertCard
+                  icon={t("icon_inventory_2", "inventory_2")}
+                  accentVar="var(--warning)"
+                  iconColorClass="text-[var(--warning)]"
+                  actionVariant="warning"
+                  tintedBorder={true}
+                  badgeIcon={t("icon_bolt", "bolt")}
+                  badgeLabel={`v${devVersion}`}
+                  overline={t("release_notes_dev_channel_badge", "Dev Build")}
+                  title={t("release_notes_dev_panel_title", "Dev Build Release Notes")}
+                  description={t(
+                    "release_notes_dev_anchor_desc",
+                    "Browse current and archived Dev Build previews, experimental refinements, and daily technical changelogs."
+                  )}
+                  actionIcon={t("icon_inventory_2", "inventory_2")}
+                  actionLabel={`${t("view_all", "View All")} (${devArchiveEntries.length})`}
+                  onClick={() => setArchivesDrawerChannel("dev")}
+                  onAction={() => setArchivesDrawerChannel("dev")}
+                />
+                {devArchiveEntries
+                  .slice(0, maxLaneCards)
+                  .map((entry) => renderReleaseGridCard(entry, "dev", "lane"))}
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {/* Comm-Link Style SidePanel with StatTiles (View -> Post / Changelog / Archives) */}
+      {/* SidePanel 1: View-All Archives Drawer (clicking any entry stacks Detail Panel on top) */}
       <SidePanel
-        isOpen={activeChannel !== null}
-        onClose={() => setActiveChannel(null)}
+        isOpen={archivesDrawerChannel !== null}
+        onClose={() => setArchivesDrawerChannel(null)}
         title={
-          isDevActive
+          isDevArchivesDrawer
             ? t("release_notes_dev_panel_title", "Dev Build Release Notes")
             : t("release_notes_public_panel_title", "Public Release Notes")
         }
-        subtitle={`${activeChannelBadge} v${activeVersion}`}
-        icon={isDevActive ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
-        iconColorClass={isDevActive ? "text-[var(--warning)]" : "theme-text-accent"}
+        subtitle={`${t("release_notes_archives_heading", "Release & Changelog Archives")} (${activeArchivesList.length})`}
+        icon={t("icon_inventory_2", "inventory_2")}
+        iconColorClass={isDevArchivesDrawer ? "text-[var(--warning)]" : "theme-text-accent"}
         widthClass="w-[94vw] sm:w-[88vw] lg:w-[860px] xl:w-[960px] max-w-5xl"
         panelZ="z-[50001]"
         backdropZ="z-[50000]"
         panelClass="!border-l-[color-mix(in_srgb,var(--text)_15%,transparent)]"
-        headerActions={
-          isKeepers ? (
-            <PanelHeaderGroup>
-              <PanelHeaderButton
-                onClick={() => handlePublishChannel(isDevActive ? "dev" : "stable")}
-                disabled={isPublishing || isSaving || isSyncing}
-                tooltip={t("dir_btn_publish_live", "Update / Publish to {Citizens}")}
-                icon={isPublishing ? t("icon_sync", "sync") : t("icon_publish", "publish")}
-                variant={activeChannelHasUnpublished ? "accent" : undefined}
+      >
+        <div className="flex flex-col gap-6 pb-12 w-full">
+          <UniversalGroup
+            title={`${t("release_notes_archives_heading", "Release & Changelog Archives")} (${activeArchivesList.length})`}
+            icon={t("icon_inventory_2", "inventory_2")}
+          >
+            {activeArchivesList.length === 0 ? (
+              <EmptyState
+                icon={t("icon_inventory_2", "inventory_2")}
+                title={t("release_notes_archives_empty_title", "No Archived Builds Yet")}
+                subtitle={t(
+                  "release_notes_archives_empty_sub",
+                  "Previous release posts and changelogs are preserved automatically whenever you publish a new version."
+                )}
               />
-              <PanelHeaderButton
-                onClick={() =>
-                  openKeepersEditor(
-                    isDevActive ? "dev" : "stable",
-                    activeView === "changelog" ? "changelog" : "post"
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+                {activeArchivesList.map((entry) =>
+                  renderReleaseGridCard(
+                    entry,
+                    isDevArchivesDrawer ? "dev" : "stable",
+                    "archive"
                   )
-                }
-                tooltip={t("release_notes_edit_post_btn", "Edit Release Post")}
-                icon={t("icon_edit", "edit")}
-                variant="accent"
-              />
-              <PanelHeaderButton
-                onClick={handleRefreshGitHubChangelog}
-                disabled={isSyncing}
-                tooltip={t("release_notes_sync_github_btn", "Sync from Repo / GitHub")}
-                icon={t("icon_sync", "sync")}
-              />
-            </PanelHeaderGroup>
+                )}
+              </div>
+            )}
+          </UniversalGroup>
+        </div>
+      </SidePanel>
+
+      {/* SidePanel 2: Release Notes Detail Panel (MetaBlock -> Post / Changelog Tabs -> Content) */}
+      <SidePanel
+        isOpen={activeDetailEntry !== null}
+        onClose={() => setActiveDetail(null)}
+        title={
+          isDevDetail
+            ? t("release_notes_dev_panel_title", "Dev Build Release Notes")
+            : t("release_notes_public_panel_title", "Public Release Notes")
+        }
+        subtitle={`${activeChannelBadge} v${activeVersion}`}
+        icon={isDevDetail ? t("icon_bolt", "bolt") : t("icon_verified", "verified")}
+        iconColorClass={isDevDetail ? "text-[var(--warning)]" : "theme-text-accent"}
+        widthClass="w-[94vw] sm:w-[88vw] lg:w-[860px] xl:w-[960px] max-w-5xl"
+        panelZ="z-[50011]"
+        backdropZ="z-[50010]"
+        panelClass="!border-l-[color-mix(in_srgb,var(--text)_15%,transparent)]"
+        headerActions={
+          isKeepers && activeDetailEntry ? (
+            isDetailCurrent ? (
+              <PanelHeaderGroup>
+                <PanelHeaderButton
+                  onClick={() => handlePublishChannel(isDevDetail ? "dev" : "stable")}
+                  disabled={isPublishing || isSaving || isSyncing}
+                  tooltip={t("dir_btn_publish_live", "Update / Publish to {Citizens}")}
+                  icon={isPublishing ? t("icon_sync", "sync") : t("icon_publish", "publish")}
+                  variant={activeChannelHasUnpublished ? "accent" : undefined}
+                />
+                <PanelHeaderButton
+                  onClick={() =>
+                    openKeepersEditor(
+                      isDevDetail ? "dev" : "stable",
+                      activeView === "changelog" ? "changelog" : "post"
+                    )
+                  }
+                  tooltip={t("release_notes_edit_post_btn", "Edit Release Post")}
+                  icon={t("icon_edit", "edit")}
+                  variant="accent"
+                />
+                <PanelHeaderButton
+                  onClick={handleRefreshGitHubChangelog}
+                  disabled={isSyncing}
+                  tooltip={t("release_notes_sync_github_btn", "Sync from Repo / GitHub")}
+                  icon={t("icon_sync", "sync")}
+                />
+              </PanelHeaderGroup>
+            ) : (
+              <PanelHeaderGroup>
+                <PanelHeaderButton
+                  onClick={() => handleRestoreArchiveToDraft(activeDetailEntry)}
+                  tooltip={t("release_notes_restore_to_draft", "Load into Draft Editor")}
+                  icon={t("icon_edit", "edit")}
+                  variant="accent"
+                />
+                {activeDetailEntry.dbRowId && (
+                  <PanelHeaderButton
+                    onClick={() => {
+                      handleDeleteArchiveEntry(activeDetailEntry);
+                      setActiveDetail(null);
+                    }}
+                    tooltip={t("btn_delete", "{Delete}")}
+                    icon={t("icon_delete", "delete")}
+                    variant="danger"
+                  />
+                )}
+              </PanelHeaderGroup>
+            )
           ) : undefined
         }
       >
         <div className="flex flex-col gap-6 pb-12 w-full">
-          {/* StatTile Filter Grid inside SidePanel */}
-          <SidePanelFilterBar className="grid-cols-1 sm:grid-cols-3 gap-3">
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_menu_book", "menu_book")}
-              label={t("btn_view", "View")}
-              number={t("btn_post", "Post")}
-              colorClass="text-[var(--accent)]"
-              isActive={activeView === "post"}
-              onClick={() => {
-                setSelectedArchiveEntry(null);
-                setActiveView("post");
-              }}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_terminal", "terminal")}
-              label={t("btn_view", "View")}
-              number={t("release_notes_tile_changelog", "Changelog")}
-              colorClass="text-[var(--accent)]"
-              isActive={activeView === "changelog"}
-              onClick={() => {
-                setSelectedArchiveEntry(null);
-                setActiveView("changelog");
-              }}
-            />
-            <DashboardStatTile
-              variant="filter"
-              className="!w-full"
-              icon={t("icon_inventory_2", "inventory_2")}
-              label={t("btn_view", "View")}
-              number={`${t("release_notes_tile_archives", "Archives")} (${activeArchiveEntries.length})`}
-              colorClass="text-[var(--accent)]"
-              isActive={activeView === "archive"}
-              onClick={() => {
-                setSelectedArchiveEntry(null);
-                setActiveView("archive");
-              }}
-            />
-          </SidePanelFilterBar>
+          {/* 1. MetaBlock (Hero + 4-Tile Release Metadata) */}
+          <SidePanelHeroCard
+            title={activeTitle}
+            subtitle={
+              isDetailCurrent
+                ? t("release_notes_author_subtitle", "Official Release Dispatch")
+                : t("release_notes_archived_subtitle", "Archived Release Record")
+            }
+            label={`${activeChannelBadge} v${activeVersion}`}
+            icon={
+              isDevDetail
+                ? t("icon_bolt", "bolt")
+                : isDetailCurrent
+                  ? t("icon_forum", "forum")
+                  : t("icon_inventory_2", "inventory_2")
+            }
+            variant="accent"
+            badges={[
+              ...(isKeepers && isDetailCurrent && activeChannelHasUnpublished
+                ? [
+                    {
+                      icon: t("icon_pending_actions", "pending_actions"),
+                      label: t("dir_status_staged_sync", "Synced • Unpushed"),
+                      colorClass:
+                        "text-[var(--warning)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
+                    },
+                  ]
+                : []),
+              ...(!isDetailCurrent
+                ? [
+                    {
+                      icon: t("icon_inventory_2", "inventory_2"),
+                      label: t("archived", "Archived"),
+                      colorClass:
+                        "text-[var(--subtext)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
+                    },
+                  ]
+                : []),
+              {
+                icon: t("icon_verified", "verified"),
+                label: t("author_sanctuary_team", "Sanctuary Foundry"),
+                colorClass:
+                  "text-[var(--text)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
+              },
+            ]}
+          >
+            <div className="flex flex-col gap-4 w-full">
+              {activeView === "post" && activeDetailEntry?.imageUrl && (
+                <div className="w-full h-52 sm:h-64 rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] relative">
+                  <img
+                    src={activeDetailEntry.imageUrl}
+                    alt={activeTitle}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )}
 
-          {activeView === "archive" ? (
-            selectedArchiveEntry ? (
+              {renderReleaseInfoPanel(
+                activeDateStr,
+                activeVersion,
+                isDevDetail,
+                activePlatformStr
+              )}
+            </div>
+          </SidePanelHeroCard>
+
+          {/* 2. View Switcher Tabs Under MetaBlock (only when both Broadcast & Changelog exist) */}
+          {Boolean(activePostBodyContent && activeChangelogContent) && (
+            <SidePanelFilterBar className="grid-cols-1 sm:grid-cols-2 gap-3">
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_menu_book", "menu_book")}
+                label={t("btn_view", "View")}
+                number={t("btn_post", "Post")}
+                colorClass="text-[var(--accent)]"
+                isActive={activeView === "post"}
+                onClick={() => setActiveView("post")}
+              />
+              <DashboardStatTile
+                variant="filter"
+                className="!w-full"
+                icon={t("icon_terminal", "terminal")}
+                label={t("btn_view", "View")}
+                number={t("release_notes_tile_changelog", "Changelog")}
+                colorClass="text-[var(--accent)]"
+                isActive={activeView === "changelog"}
+                onClick={() => setActiveView("changelog")}
+              />
+            </SidePanelFilterBar>
+          )}
+
+          {/* 3. Active View Content */}
+          <div className="flex-1 flex flex-col gap-5 min-w-0">
+            {activeView === "post" && activePostBodyContent ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <ActionButton
-                    variant="glass"
-                    icon={t("icon_arrow_back", "arrow_back")}
-                    label={t("release_notes_back_to_archives", "Back to Archives")}
-                    onClick={() => setSelectedArchiveEntry(null)}
-                  />
-                  {isKeepers && (
-                    <ActionButton
-                      variant="accent"
-                      icon={t("icon_edit", "edit")}
-                      label={t("release_notes_restore_to_draft", "Load into Draft Editor")}
-                      onClick={() => handleRestoreArchiveToDraft(selectedArchiveEntry)}
-                    />
-                  )}
-                </div>
+                <StructuredReleaseNotesView content={activePostBodyContent} />
 
-                <SidePanelHeroCard
-                  title={selectedArchiveEntry.title}
-                  subtitle={t("release_notes_archived_subtitle", "Archived Release Record")}
-                  label={`${activeChannelBadge} v${selectedArchiveEntry.version}`}
-                  icon={t("icon_inventory_2", "inventory_2")}
-                  variant="accent"
-                >
-                  <div className="flex flex-col gap-4 w-full">
-                    {selectedArchiveEntry.imageUrl && (
-                      <div className="w-full h-52 sm:h-64 rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] relative">
-                        <img
-                          src={selectedArchiveEntry.imageUrl}
-                          alt={selectedArchiveEntry.title}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                    )}
-                    {renderReleaseInfoPanel(
-                      selectedArchiveEntry.releaseDate || activeDateStr,
-                      selectedArchiveEntry.version,
-                      isDevActive,
-                      selectedArchiveEntry.platform
-                    )}
-                  </div>
-                </SidePanelHeroCard>
-
-                {selectedArchiveEntry.postBody && (
-                  <StructuredReleaseNotesView content={selectedArchiveEntry.postBody} />
-                )}
-
-                {selectedArchiveEntry.changelogMarkdown && (
-                  <StructuredReleaseNotesView content={selectedArchiveEntry.changelogMarkdown} />
-                )}
-              </>
-            ) : (
-              <UniversalGroup
-                title={`${t("release_notes_archives_heading", "Release & Changelog Archives")} (${activeArchiveEntries.length})`}
-                icon={t("icon_inventory_2", "inventory_2")}
-              >
-                {activeArchiveEntries.length === 0 ? (
-                  <EmptyState
-                    icon={t("icon_inventory_2", "inventory_2")}
-                    title={t("release_notes_archives_empty_title", "No Archived Builds Yet")}
-                    subtitle={t(
-                      "release_notes_archives_empty_sub",
-                      "Previous release posts and changelogs are preserved automatically whenever you publish a new version."
-                    )}
-                  />
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-                    {activeArchiveEntries.map((entry) => {
-                      const isCurrentVer =
-                        entry.key === normalizeReleaseVersionKey(activeVersion);
-                      return (
-                        <UniversalCard
-                          key={`${entry.channel}-${entry.key}`}
-                          layout="vertical"
-                          icon={
-                            entry.channel === "dev"
-                              ? t("icon_bolt", "bolt")
-                              : t("icon_verified", "verified")
-                          }
-                          title={entry.title}
-                          subtitle={`v${entry.version}${entry.releaseDate ? ` • ${formatCompactReleaseDate(entry.releaseDate)}` : ""}`}
-                          onClick={() => setSelectedArchiveEntry(entry)}
-                          onContextMenu={
-                            isKeepers
-                              ? (e) => {
-                                  openSanctuaryContextMenu(e, [
-                                    {
-                                      label: t(
-                                        "release_notes_restore_to_draft",
-                                        "Load into Draft Editor"
-                                      ),
-                                      icon: t("icon_edit", "edit"),
-                                      onClick: () => handleRestoreArchiveToDraft(entry),
-                                    },
-                                    ...(entry.dbRowId
-                                      ? [
-                                          {
-                                            label: t("btn_delete", "{Delete}"),
-                                            icon: t("icon_delete", "delete"),
-                                            variant: "danger" as const,
-                                            onClick: () => handleDeleteArchiveEntry(entry),
-                                          },
-                                        ]
-                                      : []),
-                                  ]);
-                                }
-                              : undefined
-                          }
-                          badges={
-                            <>
-                              <span className={VAULT_CHIP_CLASS}>
-                                <span className="material-symbols-outlined !text-[12px] text-[var(--accent)]">
-                                  {t("icon_tag", "tag")}
-                                </span>
-                                <span>v{entry.version}</span>
-                              </span>
-                              {isCurrentVer && (
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span className="material-symbols-outlined !text-[12px] text-[var(--success)]">
-                                    {t("icon_check_circle", "check_circle")}
-                                  </span>
-                                  <span>{t("current", "Current")}</span>
-                                </span>
-                              )}
-                              {entry.postBody && (
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                                    {t("icon_menu_book", "menu_book")}
-                                  </span>
-                                  <span>{t("btn_post", "Post")}</span>
-                                </span>
-                              )}
-                              {entry.changelogMarkdown && (
-                                <span className={VAULT_CHIP_CLASS}>
-                                  <span className="material-symbols-outlined !text-[12px] text-[var(--subtext)]">
-                                    {t("icon_terminal", "terminal")}
-                                  </span>
-                                  <span>{t("release_notes_tile_changelog", "Changelog")}</span>
-                                </span>
-                              )}
-                            </>
-                          }
-                          footer={
-                            <div className="flex items-center justify-between w-full">
-                              <span className="text-[10px] font-mono text-[var(--subtext)] opacity-75">
-                                {entry.releaseDate
-                                  ? formatCompactReleaseDate(entry.releaseDate)
-                                  : `v${entry.version}`}
-                              </span>
-                              <span className="text-[10px] font-black uppercase tracking-widest text-[var(--text)] group-hover:text-[var(--accent)] flex items-center gap-1">
-                                {t("btn_inspect_manifest", "Inspect")} &rarr;
-                              </span>
-                            </div>
-                          }
-                        >
-                          {entry.summary && (
-                            <p className="text-[11px] text-[var(--subtext)] opacity-85 line-clamp-2 leading-relaxed mt-1">
-                              {entry.summary}
-                            </p>
-                          )}
-                        </UniversalCard>
-                      );
-                    })}
-                  </div>
-                )}
-              </UniversalGroup>
-            )
-          ) : (
-            <>
-              <SidePanelHeroCard
-                title={activeTitle}
-                subtitle={t("release_notes_author_subtitle", "Official Release Dispatch")}
-                label={`${activeChannelBadge} v${activeVersion}`}
-                icon={isDevActive ? t("icon_bolt", "bolt") : t("icon_forum", "forum")}
-                variant="accent"
-                badges={[
-                  ...(isKeepers && activeChannelHasUnpublished
-                    ? [
-                        {
-                          icon: t("icon_pending_actions", "pending_actions"),
-                          label: t("dir_status_staged_sync", "Synced • Unpushed"),
-                          colorClass:
-                            "text-[var(--warning)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
-                        },
-                      ]
-                    : []),
-                  {
-                    icon: t("icon_verified", "verified"),
-                    label: t("author_sanctuary_team", "Sanctuary Foundry"),
-                    colorClass:
-                      "text-[var(--text)] border-[color-mix(in_srgb,var(--text)_12%,transparent)]",
-                  },
-                ]}
-              >
-                <div className="flex flex-col gap-4 w-full">
-                  {activeView === "post" && activePostRecord.imageUrl && (
-                    <div className="w-full h-52 sm:h-64 rounded-2xl overflow-hidden border border-[color-mix(in_srgb,var(--text)_10%,transparent)] relative">
-                      <img
-                        src={activePostRecord.imageUrl}
-                        alt={activeTitle}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
-
-                  {renderReleaseInfoPanel(
-                    activeDateStr,
-                    activeVersion,
-                    isDevActive,
-                    activePlatformStr
-                  )}
-                </div>
-              </SidePanelHeroCard>
-
-              <div className="flex-1 flex flex-col gap-5 min-w-0">
-                <StructuredReleaseNotesView content={activeMarkdownContent} />
-
-                {activeView === "post" && activePostRecord.codeSnippet && (
+                {(activeDetailEntry?.codeSnippet ||
+                  (isDetailCurrent && activePostRecord.codeSnippet)) && (
                   <pre className="w-full glass-panel rounded-2xl p-5 text-xs font-mono text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)] overflow-x-auto custom-scrollbar">
-                    <code>{activePostRecord.codeSnippet}</code>
+                    <code>
+                      {activeDetailEntry?.codeSnippet || activePostRecord.codeSnippet}
+                    </code>
                   </pre>
                 )}
 
-                {activeView === "post" && activePostRecord.pollData && (
+                {isDetailCurrent && activePostRecord.pollData && (
                   <DispatchPollViewer
                     post={{
-                      id: activePostRecord.id || `release-post-${activeChannel}`,
+                      id: activePostRecord.id || `release-post-${activeDetail?.channel}`,
                       poll_data: activePostRecord.pollData,
                       _sourceTable: "keeper_system_broadcasts",
                     }}
                     userId={session?.user?.id || null}
                   />
                 )}
-              </div>
-            </>
-          )}
+              </>
+            ) : activeChangelogContent ? (
+              <StructuredReleaseNotesView content={activeChangelogContent} />
+            ) : activePostBodyContent ? (
+              <StructuredReleaseNotesView content={activePostBodyContent} />
+            ) : (
+              <EmptyState
+                icon={t("icon_terminal", "terminal")}
+                title={t("release_notes_changelog_empty_title", "No Changelog Recorded")}
+                subtitle={t(
+                  "release_notes_changelog_empty_sub",
+                  "No technical changelog entries were attached to this build."
+                )}
+              />
+            )}
+          </div>
         </div>
       </SidePanel>
 

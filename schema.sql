@@ -81,6 +81,8 @@ DECLARE
     v_secret_name TEXT := 'sanctuary_runtime:' || p_key;
     v_new_vault_id UUID;
 BEGIN
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_vault:' || v_secret_name));
+
     SELECT vault_secret_id INTO v_existing_vault_id
     FROM sanctuary_internal.runtime_secrets
     WHERE key = p_key;
@@ -144,6 +146,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION sanctuary_internal.cleanup_runtime_secret_vault() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_cleanup_runtime_secret_vault ON sanctuary_internal.runtime_secrets;
 CREATE TRIGGER trg_cleanup_runtime_secret_vault
     AFTER DELETE ON sanctuary_internal.runtime_secrets
@@ -160,6 +164,11 @@ BEGIN
             WHERE vault_secret_id IS NULL
               AND COALESCE(value, '') <> ''
               AND value <> '[VAULT_SEALED]'
+              AND key NOT IN (
+                  'last_hub_watchdog_sweep_epoch',
+                  'last_spoke_watchdog_sweep_epoch',
+                  'auth_session_scrub_trigger_status'
+              )
         LOOP
             PERFORM sanctuary_internal.write_runtime_secret(r.key, r.value);
         END LOOP;
@@ -499,6 +508,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.enforce_mod_genesis_lineage_immutability() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_enforce_mod_genesis_lineage ON public.mods;
 CREATE TRIGGER trg_enforce_mod_genesis_lineage
     BEFORE UPDATE ON public.mods
@@ -660,6 +671,7 @@ CREATE TABLE IF NOT EXISTS public.nexus_assets (
     version TEXT DEFAULT '1.0.0',
     release_notes TEXT,
     is_public BOOLEAN DEFAULT true,
+    compliance_tier INTEGER NOT NULL DEFAULT 0,
     has_pending_flag BOOLEAN NOT NULL DEFAULT false,
     is_paid BOOLEAN DEFAULT false,
     is_early_access BOOLEAN DEFAULT false,
@@ -1534,6 +1546,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION sanctuary_internal.stamp_staging_owner_tag() FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.compute_spoke_staging_owner_tag(p_user_id UUID)
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -1608,6 +1622,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.guard_mason_privileged_columns() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_guard_mason_privileged_columns ON public.masons;
 CREATE TRIGGER trg_guard_mason_privileged_columns
@@ -2138,16 +2154,21 @@ $$;
 REVOKE ALL ON FUNCTION public.is_spoke_profile_orphaned(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.is_spoke_profile_orphaned(UUID) TO anon, authenticated, service_role;
 
+DROP FUNCTION IF EXISTS public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT, TEXT);
+
 CREATE OR REPLACE FUNCTION public.relink_orphaned_severed_mason_profile(
     p_mason_id UUID,
-    p_target_profile_id UUID DEFAULT NULL,
-    p_proof_mode TEXT DEFAULT 'manifest_or_repo',
-    p_signing_pubkey_b64 TEXT DEFAULT NULL
+    p_target_user_id UUID DEFAULT NULL,
+    p_proof_mode TEXT DEFAULT 'wayfinder_attestation',
+    p_signing_pubkey_b64 TEXT DEFAULT NULL,
+    p_override_note TEXT DEFAULT NULL,
+    p_attestation_sig_b64 TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth, sanctuary_internal, pg_temp
+SET search_path = public, auth, sanctuary_internal, extensions, pg_temp
 AS $$
 DECLARE
     v_caller_uid UUID := (SELECT auth.uid());
@@ -2158,16 +2179,24 @@ DECLARE
         OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
         OR session_user IN ('postgres', 'supabase_admin', 'service_role')
     );
-    v_target_uid UUID := COALESCE(p_target_profile_id, v_caller_uid);
+    v_target_uid UUID := COALESCE(p_target_user_id, v_caller_uid);
     v_mason public.masons%ROWTYPE;
     v_legacy_uid UUID;
     v_legacy_prof public.profiles%ROWTYPE;
     v_target_prof public.profiles%ROWTYPE;
     v_has_legacy_prof BOOLEAN := false;
-    v_clean_mode TEXT := lower(btrim(COALESCE(p_proof_mode, 'manifest_or_repo')));
+    v_clean_mode TEXT := lower(btrim(COALESCE(p_proof_mode, 'wayfinder_attestation')));
     v_clean_pubkey TEXT := btrim(COALESCE(p_signing_pubkey_b64, ''));
+    v_clean_sig TEXT := btrim(COALESCE(p_attestation_sig_b64, ''));
+    v_clean_note TEXT := left(btrim(COALESCE(p_override_note, '')), 500);
+    v_norm_pub TEXT;
+    v_norm_sig TEXT;
+    v_pub_bytes BYTEA;
+    v_sig_bytes BYTEA;
+    v_sig_ok BOOLEAN := false;
     v_verified_app_exists BOOLEAN := false;
     v_matching_key_exists BOOLEAN := false;
+    v_ed25519_verified BOOLEAN := false;
 BEGIN
     IF v_target_uid IS NULL OR p_mason_id IS NULL THEN
         RAISE EXCEPTION 'Authenticated target profile and mason_id are required.';
@@ -2208,50 +2237,84 @@ BEGIN
     END IF;
 
     IF NOT v_is_privileged THEN
-        IF v_clean_mode = 'ed25519_lineage' AND v_clean_pubkey <> '' THEN
+        IF v_clean_mode = 'ed25519_lineage' THEN
+            IF v_clean_pubkey = '' OR v_clean_sig = '' THEN
+                RAISE EXCEPTION 'Ed25519 lineage relink requires both p_signing_pubkey_b64 and p_attestation_sig_b64.';
+            END IF;
+
             SELECT EXISTS (
                 SELECT 1
                 FROM public.mason_signing_keys k
                 WHERE k.mason_id = p_mason_id
                   AND k.public_key_b64 = v_clean_pubkey
+                  AND COALESCE(k.key_algorithm, 'ed25519') = 'ed25519'
                   AND k.revoked_at IS NULL
             ) OR EXISTS (
                 SELECT 1
                 FROM public.mods m
                 WHERE m.mason_id = p_mason_id
                   AND m.lineage_root_pubkey = v_clean_pubkey
+                  AND COALESCE(m.lineage_root_algorithm, 'ed25519') = 'ed25519'
             )
             INTO v_matching_key_exists;
+
+            IF NOT v_matching_key_exists THEN
+                RAISE EXCEPTION 'Provided Ed25519 public key is not an active lineage key for this Creator profile.';
+            END IF;
+
+            IF to_regnamespace('pgsodium') IS NULL THEN
+                RAISE EXCEPTION 'Cryptographic Ed25519 verification unavailable: pgsodium extension is required.';
+            END IF;
+
+            BEGIN
+                v_norm_pub := regexp_replace(translate(v_clean_pubkey, '-_', '+/'), '=+$', '');
+                v_norm_pub := v_norm_pub || repeat('=', (4 - (length(v_norm_pub) % 4)) % 4);
+                v_pub_bytes := decode(v_norm_pub, 'base64');
+
+                v_norm_sig := regexp_replace(translate(v_clean_sig, '-_', '+/'), '=+$', '');
+                v_norm_sig := v_norm_sig || repeat('=', (4 - (length(v_norm_sig) % 4)) % 4);
+                v_sig_bytes := decode(v_norm_sig, 'base64');
+            EXCEPTION WHEN OTHERS THEN
+                RAISE EXCEPTION 'Malformed Base64/Base64URL Ed25519 public key or attestation signature.';
+            END;
+
+            IF v_pub_bytes IS NULL OR octet_length(v_pub_bytes) <> 32
+               OR v_sig_bytes IS NULL OR octet_length(v_sig_bytes) <> 64 THEN
+                RAISE EXCEPTION 'Invalid Ed25519 key or signature byte length (expected 32-byte key and 64-byte signature).';
+            END IF;
+
+            BEGIN
+                EXECUTE 'SELECT pgsodium.crypto_sign_verify_detached($1, $2, $3)'
+                INTO v_sig_ok
+                USING v_sig_bytes,
+                      convert_to(
+                          'SANCTUARY-KEY-ATTEST-V1:' || lower(p_mason_id::text) || ':' || lower(v_target_uid::text) || ':' || v_clean_pubkey,
+                          'UTF8'
+                      ),
+                      v_pub_bytes;
+            EXCEPTION WHEN OTHERS THEN
+                v_sig_ok := false;
+            END;
+
+            IF NOT COALESCE(v_sig_ok, false) THEN
+                RAISE EXCEPTION 'Ed25519 proof-of-possession attestation signature verification failed.';
+            END IF;
+
+            v_ed25519_verified := true;
+        ELSIF v_clean_mode IN ('verified_application', 'manifest_or_repo') THEN
+            SELECT EXISTS (
+                SELECT 1
+                FROM public.mason_applications ma
+                WHERE ma.applicant_profile_id = v_target_uid
+                  AND ma.target_mason_id = p_mason_id
+                  AND ma.status = 'approved'
+                  AND ma.proof_check_status = 'verified'
+            )
+            INTO v_verified_app_exists;
         END IF;
 
-        SELECT EXISTS (
-            SELECT 1
-            FROM public.mason_applications ma
-            WHERE ma.applicant_profile_id = v_target_uid
-              AND ma.target_mason_id = p_mason_id
-              AND ma.proof_check_status = 'verified'
-              AND (
-                  ma.status = 'approved'
-                  OR (
-                      ma.proof_method = 'manifest_or_repo'
-                      AND COALESCE(ma.proof_url, '') ~* '\.sanctuary\.(manifest|catalog)\.json($|\?)'
-                      AND EXISTS (
-                          SELECT 1
-                          FROM public.mods m
-                          LEFT JOIN public.mod_versions mv ON mv.mod_id = m.id
-                          WHERE m.mason_id = p_mason_id
-                            AND (
-                                lower(COALESCE(m.url, '')) = lower(ma.proof_url)
-                                OR lower(COALESCE(mv.download_url, '')) = lower(ma.proof_url)
-                            )
-                      )
-                  )
-              )
-        )
-        INTO v_verified_app_exists;
-
-        IF NOT v_verified_app_exists AND NOT v_matching_key_exists THEN
-            RAISE EXCEPTION 'Self-service severed Creator relink requires a live-verified .sanctuary.manifest.json / .sanctuary.catalog.json challenge or Oversight approval.';
+        IF NOT v_verified_app_exists AND NOT v_ed25519_verified THEN
+            RAISE EXCEPTION 'Self-service severed Creator relink requires a verified Ed25519 lineage key signature or an Oversight-approved Creator application.';
         END IF;
     END IF;
 
@@ -2299,7 +2362,7 @@ BEGIN
         'masons',
         v_mason.name,
         NULL,
-        'Verified orphaned Creator relink (' || v_clean_mode || ')'
+        'Verified orphaned Creator relink (' || v_clean_mode || CASE WHEN v_clean_note <> '' THEN ': ' || v_clean_note ELSE '' END || ')'
     );
 
     PERFORM set_config('sanctuary.allow_profile_relink', 'false', true);
@@ -2314,8 +2377,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.relink_orphaned_severed_mason_profile(UUID, UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION sanctuary_internal.scrub_spoke_auth_session_pii_trigger()
 RETURNS TRIGGER
@@ -2397,29 +2460,42 @@ DECLARE
     v_views_scrubbed INTEGER := 0;
     v_lab_slimmed INTEGER := 0;
     v_take_it_down_holds INTEGER := 0;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
     v_notice RECORD;
     v_ident TEXT;
 BEGIN
-    BEGIN
-        v_last_epoch := COALESCE(NULLIF(sanctuary_internal.read_runtime_secret('last_spoke_watchdog_sweep_epoch'), '')::BIGINT, 0);
-    EXCEPTION WHEN OTHERS THEN
-        v_last_epoch := 0;
-    END;
-
-    IF NOT COALESCE(p_force, false) AND v_last_epoch > 0 AND (v_now_epoch - v_last_epoch) < 900 THEN
+    IF NOT COALESCE(p_force, false) AND NOT pg_try_advisory_xact_lock(hashtext('sanctuary_spoke_watchdog_sweep')) THEN
         RETURN jsonb_build_object(
             'ok', true,
             'skipped_throttled', true,
-            'last_sweep_epoch', v_last_epoch
+            'reason', 'concurrent_sweep_in_progress'
         );
     END IF;
 
     IF to_regclass('sanctuary_internal.runtime_secrets') IS NOT NULL THEN
-        INSERT INTO sanctuary_internal.runtime_secrets (key, value, updated_at)
-        VALUES ('last_spoke_watchdog_sweep_epoch', v_now_epoch::TEXT, NOW())
+        INSERT INTO sanctuary_internal.runtime_secrets AS rs (key, value, vault_secret_id, updated_at)
+        VALUES ('last_spoke_watchdog_sweep_epoch', v_now_epoch::TEXT, NULL, NOW())
         ON CONFLICT (key) DO UPDATE
         SET value = EXCLUDED.value,
-            updated_at = NOW();
+            vault_secret_id = NULL,
+            updated_at = NOW()
+        WHERE COALESCE(p_force, false)
+           OR rs.value !~ '^[0-9]+$'
+           OR (v_now_epoch - rs.value::BIGINT) >= 900
+        RETURNING rs.value::BIGINT INTO v_last_epoch;
+
+        IF NOT FOUND THEN
+            SELECT CASE WHEN value ~ '^[0-9]+$' THEN value::BIGINT ELSE 0 END
+            INTO v_last_epoch
+            FROM sanctuary_internal.runtime_secrets
+            WHERE key = 'last_spoke_watchdog_sweep_epoch';
+
+            RETURN jsonb_build_object(
+                'ok', true,
+                'skipped_throttled', true,
+                'last_sweep_epoch', COALESCE(v_last_epoch, 0)
+            );
+        END IF;
     END IF;
 
     BEGIN
@@ -2489,6 +2565,8 @@ BEGIN
 
     v_lab_slimmed := sanctuary_internal.slim_aged_homestead_lab_logs(7, 45);
 
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
     IF to_regclass('public.sanctuary_tickets') IS NOT NULL THEN
         FOR v_notice IN
             SELECT id, target_mod_id, metadata
@@ -2503,6 +2581,7 @@ BEGIN
               AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
             ORDER BY created_at ASC
             LIMIT 500
+            FOR UPDATE SKIP LOCKED
         LOOP
             IF v_notice.target_mod_id IS NOT NULL THEN
                 UPDATE public.mods
@@ -2573,6 +2652,7 @@ BEGIN
                       AND COALESCE(metadata->>'auto_purged_36h_at', '') = ''
                     ORDER BY created_at ASC
                     LIMIT 500
+                    FOR UPDATE SKIP LOCKED
                 $q$
             LOOP
                 IF v_notice.target_identifiers IS NOT NULL THEN
@@ -2609,6 +2689,8 @@ BEGIN
             NULL;
         END;
     END IF;
+
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
 
     RETURN jsonb_build_object(
         'ok', true,
@@ -2689,6 +2771,8 @@ DECLARE
     v_legacy_uuid_text TEXT;
     v_claim_secret TEXT;
 BEGIN
+    PERFORM pg_advisory_xact_lock(hashtext('sanctuary_founding_wayfinder'));
+
     IF NOT EXISTS (
         SELECT 1
         FROM public.profiles
@@ -2709,9 +2793,23 @@ BEGIN
         v_username := v_username || '_' || left(NEW.id::text, 4);
     END IF;
 
-    INSERT INTO public.profiles (id, username, role, is_banned, is_comm_banned, created_at)
-    VALUES (NEW.id, v_username, v_role, false, false, NOW())
-    ON CONFLICT (id) DO NOTHING;
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+    BEGIN
+        INSERT INTO public.profiles (id, username, role, is_banned, is_comm_banned, created_at)
+        VALUES (NEW.id, v_username, v_role, false, false, NOW())
+        ON CONFLICT (id) DO NOTHING;
+        PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+    EXCEPTION
+        WHEN unique_violation THEN
+            v_username := 'Citizen_' || left(replace(NEW.id::text, '-', ''), 10);
+            INSERT INTO public.profiles (id, username, role, is_banned, is_comm_banned, created_at)
+            VALUES (NEW.id, v_username, v_role, false, false, NOW())
+            ON CONFLICT (id) DO NOTHING;
+            PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+        WHEN OTHERS THEN
+            PERFORM set_config('sanctuary.internal_rpc', 'false', true);
+            RAISE;
+    END;
 
     IF v_relink_token <> '' THEN
         v_clean_token := regexp_replace(v_relink_token, '^SRK1\.', '', 'i');
@@ -2768,12 +2866,7 @@ BEGIN
     END IF;
 
     IF TG_OP = 'INSERT' THEN
-        IF NEW.id IS DISTINCT FROM v_uid
-           OR EXISTS (SELECT 1 FROM public.profiles WHERE lower(COALESCE(role, '')) IN ('wayfinder', 'admin'))
-           OR EXISTS (SELECT 1 FROM sanctuary_internal.spoke_gateway_tokens)
-           OR EXISTS (SELECT 1 FROM sanctuary_internal.spoke_relink_commitments) THEN
-            NEW.role := 'citizen';
-        END IF;
+        NEW.role := 'citizen';
         NEW.role_scopes := NULL;
         NEW.is_banned := false;
         NEW.blacklist_reason := NULL;
@@ -3028,6 +3121,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.update_modified_column() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS update_mods_modtime ON public.mods;
 CREATE TRIGGER update_mods_modtime
     BEFORE UPDATE ON public.mods
@@ -3052,6 +3147,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.sync_homestead_lab_logs_columns() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_sync_homestead_lab_logs_columns ON public.homestead_lab_logs;
 CREATE TRIGGER trg_sync_homestead_lab_logs_columns
@@ -3150,11 +3247,13 @@ GRANT EXECUTE ON FUNCTION public.prune_old_audit_logs(INTEGER) TO authenticated,
 CREATE OR REPLACE FUNCTION public.purge_flagged_hash_from_blueprints()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SET search_path = public
+SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_new_confirmed BOOLEAN;
     v_old_confirmed BOOLEAN := false;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
     v_new_confirmed := (
         NEW.compliance_tier IN (7, 8)
@@ -3175,6 +3274,7 @@ BEGIN
     END IF;
 
     IF v_new_confirmed AND (TG_OP = 'INSERT' OR NOT v_old_confirmed OR OLD.compliance_tier IS DISTINCT FROM NEW.compliance_tier) THEN
+        PERFORM set_config('sanctuary.internal_rpc', 'true', true);
         UPDATE public.blueprints
         SET artifacts = (
             SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
@@ -3188,10 +3288,13 @@ BEGIN
             JOIN public.mod_versions mv ON mv.dna_hash = elem->>'hash'
             WHERE mv.mod_id = NEW.id
         );
+        PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
     END IF;
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.purge_flagged_hash_from_blueprints() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_purge_flagged_hash_from_blueprints ON public.mods;
 CREATE TRIGGER trg_purge_flagged_hash_from_blueprints
@@ -3207,7 +3310,10 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
     target_id UUID;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
     IF (TG_OP = 'DELETE') OR (TG_OP = 'UPDATE' AND OLD.asset_id IS DISTINCT FROM NEW.asset_id) THEN
         target_id := OLD.asset_id;
         IF target_id IS NOT NULL THEN
@@ -3248,9 +3354,12 @@ BEGIN
         WHERE id = target_id;
     END IF;
 
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
     RETURN COALESCE(NEW, OLD);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.sync_nexus_asset_pending_flag() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_sync_nexus_asset_pending_flag ON public.nexus_reports;
 CREATE TRIGGER trg_sync_nexus_asset_pending_flag
@@ -3265,7 +3374,10 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
     target_id BIGINT;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
     IF (TG_OP = 'DELETE') OR (TG_OP = 'UPDATE' AND OLD.blueprint_id IS DISTINCT FROM NEW.blueprint_id) THEN
         target_id := OLD.blueprint_id;
         IF target_id IS NOT NULL THEN
@@ -3290,9 +3402,12 @@ BEGIN
         WHERE id = target_id;
     END IF;
 
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
     RETURN COALESCE(NEW, OLD);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.sync_blueprint_pending_flag() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_sync_blueprint_pending_flag ON public.blueprint_reports;
 CREATE TRIGGER trg_sync_blueprint_pending_flag
@@ -3308,7 +3423,10 @@ AS $$
 DECLARE
     norm_type TEXT;
     is_flagged BOOLEAN;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
     IF (TG_OP = 'DELETE') OR (
         TG_OP = 'UPDATE' AND (
             LOWER(COALESCE(OLD.content_type, '')) IS DISTINCT FROM LOWER(COALESCE(NEW.content_type, ''))
@@ -3450,6 +3568,7 @@ BEGIN
         END IF;
     END IF;
 
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
     RETURN COALESCE(NEW, OLD);
 END;
 $$;
@@ -3544,6 +3663,21 @@ AS $$
           OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
       );
 $$;
+
+REVOKE ALL ON FUNCTION public.get_blueprints_premium_status(BIGINT[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_flavor_group_members_by_hashes(TEXT[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_flavor_groups_by_ids(UUID[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_mod_dependencies_by_ids(UUID[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_mod_relationships_by_ids(UUID[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_mod_versions_by_hashes(TEXT[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_mods_by_ids(UUID[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_blueprints_premium_status(BIGINT[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_flavor_group_members_by_hashes(TEXT[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_flavor_groups_by_ids(UUID[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_mod_dependencies_by_ids(UUID[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_mod_relationships_by_ids(UUID[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_mod_versions_by_hashes(TEXT[]) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_mods_by_ids(UUID[]) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.get_compliance_restricted_hashes(p_hashes TEXT[])
 RETURNS TEXT[]
@@ -3645,9 +3779,14 @@ DECLARE
     v_next_tier INTEGER;
     v_next_status TEXT;
     v_slug TEXT;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
     IF v_uid IS NULL AND NOT v_is_gateway THEN
         RAISE EXCEPTION 'Authentication required to flag artifacts';
+    END IF;
+
+    IF v_hash ~ '^[0-9a-f]{64}$' THEN
+        PERFORM pg_advisory_xact_lock(hashtext('sanctuary_flag_dna:' || v_hash));
     END IF;
 
     IF v_mod_id IS NULL AND v_hash ~ '^[0-9a-f]{64}$' THEN
@@ -3656,6 +3795,8 @@ BEGIN
         WHERE lower(mv.dna_hash) = v_hash
         LIMIT 1;
     END IF;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
 
     IF v_mod_id IS NULL THEN
         IF v_hash !~ '^[0-9a-f]{64}$' THEN
@@ -3748,6 +3889,8 @@ BEGIN
                 v_tagged_reason
             );
 
+            PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
+
             RETURN jsonb_build_object(
                 'success', true,
                 'queued_pending', true,
@@ -3795,6 +3938,8 @@ BEGIN
         );
     END IF;
 
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
+
     RETURN jsonb_build_object(
         'success', true,
         'queued_pending', COALESCE(v_existing.status, 'pending') = 'pending',
@@ -3835,7 +3980,10 @@ SET search_path = public, sanctuary_internal
 AS $$
 DECLARE
     v_flushed INTEGER := 0;
+    v_prev_internal_rpc TEXT := COALESCE(current_setting('sanctuary.internal_rpc', true), '');
 BEGIN
+    PERFORM set_config('sanctuary.internal_rpc', 'true', true);
+
     WITH drained AS (
         DELETE FROM public.counter_shards
         WHERE (p_entity_kind IS NULL OR entity_kind = p_entity_kind)
@@ -3874,6 +4022,7 @@ BEGIN
          + (SELECT COUNT(*) FROM upd_posts)
     INTO v_flushed;
 
+    PERFORM set_config('sanctuary.internal_rpc', v_prev_internal_rpc, true);
     RETURN v_flushed;
 END;
 $$;
@@ -3894,6 +4043,10 @@ DECLARE
 BEGIN
     IF (SELECT auth.uid()) IS NULL AND NOT (SELECT sanctuary_internal.is_verified_hub_gateway()) THEN
         RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    IF asset_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.nexus_assets na WHERE na.id = asset_id) THEN
+        RETURN;
     END IF;
 
     INSERT INTO public.counter_shards (entity_kind, entity_id, shard, pending_delta, updated_at)
@@ -3926,6 +4079,10 @@ DECLARE
 BEGIN
     IF (SELECT auth.uid()) IS NULL AND NOT (SELECT sanctuary_internal.is_verified_hub_gateway()) THEN
         RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    IF blueprint_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.blueprints b WHERE b.id = blueprint_id) THEN
+        RETURN;
     END IF;
 
     INSERT INTO public.counter_shards (entity_kind, entity_id, shard, pending_delta, updated_at)
@@ -3994,6 +4151,13 @@ SECURITY DEFINER
 SET search_path = public, sanctuary_internal
 AS $$
 DECLARE
+    v_is_privileged BOOLEAN := (
+        sanctuary_internal.is_verified_hub_gateway()
+        OR sanctuary_internal.is_spoke_staff()
+        OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+        OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+        OR session_user IN ('postgres', 'supabase_admin', 'service_role')
+    );
     v_item JSONB;
     v_mason_name TEXT;
     v_mason_id UUID;
@@ -4001,17 +4165,24 @@ DECLARE
     v_slug TEXT;
     v_mod_id UUID;
     v_dna_hash TEXT;
+    v_is_official BOOLEAN;
+    v_row_count INTEGER := 0;
     v_processed INTEGER := 0;
     v_mods_upserted INTEGER := 0;
     v_versions_upserted INTEGER := 0;
+    v_skipped_unauthorized INTEGER := 0;
 BEGIN
-    IF NOT sanctuary_internal.is_verified_hub_gateway()
+    IF NOT v_is_privileged
        AND NOT sanctuary_internal.is_verified_mason_or_staff() THEN
         RAISE EXCEPTION 'Forbidden: Verified Creator or Staff clearance required for bulk registry ingestion';
     END IF;
 
     IF jsonb_typeof(p_items) <> 'array' THEN
         RETURN jsonb_build_object('ok', true, 'processed', 0, 'mods_upserted', 0, 'versions_upserted', 0);
+    END IF;
+
+    IF jsonb_array_length(p_items) > 500 THEN
+        RAISE EXCEPTION 'Bulk ingestion batch size exceeds maximum of 500 items';
     END IF;
 
     FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
@@ -4034,10 +4205,20 @@ BEGIN
         END IF;
 
         v_mason_id := NULL;
+        v_mason_name := btrim(COALESCE(v_item->>'author', v_item->>'master_author', ''));
         IF COALESCE(v_item->>'mason_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
             v_mason_id := (v_item->>'mason_id')::uuid;
+        ELSIF NOT v_is_privileged THEN
+            IF v_mason_name <> '' THEN
+                SELECT m.id
+                INTO v_mason_id
+                FROM public.masons m
+                WHERE m.profile_id = (SELECT auth.uid())
+                  AND m.is_verified = true
+                  AND lower(m.name) = lower(v_mason_name)
+                LIMIT 1;
+            END IF;
         ELSE
-            v_mason_name := btrim(COALESCE(v_item->>'author', v_item->>'master_author', ''));
             IF v_mason_name <> '' AND lower(v_mason_name) NOT IN ('unknown', 'unidentified') THEN
                 INSERT INTO public.masons (name)
                 VALUES (v_mason_name)
@@ -4046,9 +4227,21 @@ BEGIN
             END IF;
         END IF;
 
+        IF NOT v_is_privileged THEN
+            IF v_mason_id IS NULL OR NOT sanctuary_internal.owns_verified_mason(v_mason_id) THEN
+                v_skipped_unauthorized := v_skipped_unauthorized + 1;
+                CONTINUE;
+            END IF;
+        END IF;
+
+        v_is_official := CASE
+            WHEN v_is_privileged THEN COALESCE((v_item->>'is_official')::boolean, false)
+            ELSE false
+        END;
+
         v_slug := NULLIF(btrim(COALESCE(v_item->>'slug', '')), '');
         IF v_slug IS NULL THEN
-            v_slug := lower(regexp_replace(COALESCE(v_mason_name, 'mod') || '-' || v_mod_name, '[^a-zA-Z0-9]+', '-', 'g'));
+            v_slug := lower(regexp_replace(COALESCE(NULLIF(v_mason_name, ''), 'mod') || '-' || v_mod_name, '[^a-zA-Z0-9]+', '-', 'g'));
             v_slug := trim(both '-' from v_slug);
         END IF;
 
@@ -4082,7 +4275,7 @@ BEGIN
             v_slug,
             NULLIF(v_item->>'description', ''),
             COALESCE(NULLIF(v_item->>'status', ''), 'ok'),
-            COALESCE((v_item->>'is_official')::boolean, false),
+            v_is_official,
             NULLIF(v_item->>'family_slug', ''),
             NULLIF(v_item->>'category_override', ''),
             NULLIF(COALESCE(v_item->>'master_author', v_item->>'author'), ''),
@@ -4093,7 +4286,7 @@ BEGIN
             NULLIF(COALESCE(v_item->>'latest_version', v_item->>'version'), ''),
             NULLIF(v_item->>'sub_type', ''),
             COALESCE((v_item->>'allow_write')::boolean, true),
-            COALESCE((v_item->>'compliance_tier')::smallint, 0),
+            0,
             v_item->'folder_structure',
             NULLIF(v_item->>'file_extension', ''),
             COALESCE((v_item->>'is_paid')::boolean, false),
@@ -4101,7 +4294,7 @@ BEGIN
             NOW()
         )
         ON CONFLICT (slug) DO UPDATE SET
-            mason_id = COALESCE(EXCLUDED.mason_id, public.mods.mason_id),
+            mason_id = COALESCE(public.mods.mason_id, EXCLUDED.mason_id),
             latest_version = COALESCE(EXCLUDED.latest_version, public.mods.latest_version),
             url = COALESCE(EXCLUDED.url, public.mods.url),
             image_url = COALESCE(EXCLUDED.image_url, public.mods.image_url),
@@ -4110,6 +4303,7 @@ BEGIN
             file_extension = COALESCE(EXCLUDED.file_extension, public.mods.file_extension),
             updated_at = NOW()
         WHERE COALESCE(public.mods.compliance_tier, 0) = 0
+          AND (public.mods.mason_id IS NULL OR public.mods.mason_id = EXCLUDED.mason_id)
         RETURNING id INTO v_mod_id;
 
         IF v_mod_id IS NULL THEN
@@ -4137,18 +4331,19 @@ BEGIN
                 NULLIF(btrim(COALESCE(v_item->>'parent_hash', '')), '')
             )
             ON CONFLICT (dna_hash) DO UPDATE SET
-                mod_id = EXCLUDED.mod_id,
                 version_label = COALESCE(EXCLUDED.version_label, public.mod_versions.version_label),
                 game_version = COALESCE(EXCLUDED.game_version, public.mod_versions.game_version),
                 download_url = COALESCE(EXCLUDED.download_url, public.mod_versions.download_url)
-            WHERE NOT EXISTS (
-                SELECT 1
-                FROM public.mods em
-                WHERE em.id = public.mod_versions.mod_id
-                  AND COALESCE(em.compliance_tier, 0) >= 1
-            );
+            WHERE public.mod_versions.mod_id = EXCLUDED.mod_id
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM public.mods em
+                  WHERE em.id = public.mod_versions.mod_id
+                    AND COALESCE(em.compliance_tier, 0) >= 1
+              );
 
-            v_versions_upserted := v_versions_upserted + 1;
+            GET DIAGNOSTICS v_row_count = ROW_COUNT;
+            v_versions_upserted := v_versions_upserted + v_row_count;
         END IF;
     END LOOP;
 
@@ -4156,7 +4351,8 @@ BEGIN
         'ok', true,
         'processed', v_processed,
         'mods_upserted', v_mods_upserted,
-        'versions_upserted', v_versions_upserted
+        'versions_upserted', v_versions_upserted,
+        'skipped_unauthorized', v_skipped_unauthorized
     );
 END;
 $$;
@@ -4518,6 +4714,13 @@ BEGIN
         RAISE EXCEPTION 'Forbidden';
     END IF;
 
+    DELETE FROM auth.webauthn_challenges
+    WHERE id = p_challenge_id
+      AND (expires_at IS NULL OR expires_at > NOW());
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'WebAuthn challenge expired or already consumed';
+    END IF;
+
     UPDATE auth.webauthn_credentials
     SET sign_count = GREATEST(COALESCE(sign_count, 0), COALESCE(p_sign_count, 0)),
         last_used_at = NOW(),
@@ -4531,8 +4734,6 @@ BEGIN
         'updated_at', updated_at,
         'last_used_at', last_used_at
     ) INTO v_result;
-
-    DELETE FROM auth.webauthn_challenges WHERE id = p_challenge_id;
 
     RETURN v_result;
 END;
@@ -4563,6 +4764,13 @@ BEGIN
        AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
        AND session_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
         RAISE EXCEPTION 'Forbidden';
+    END IF;
+
+    DELETE FROM auth.webauthn_challenges
+    WHERE id = p_challenge_id
+      AND (expires_at IS NULL OR expires_at > NOW());
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'WebAuthn challenge expired or already consumed';
     END IF;
 
     INSERT INTO auth.webauthn_credentials (
@@ -4601,8 +4809,6 @@ BEGIN
         'created_at', created_at,
         'updated_at', updated_at
     ) INTO v_result;
-
-    DELETE FROM auth.webauthn_challenges WHERE id = p_challenge_id;
 
     RETURN v_result;
 END;
@@ -4686,19 +4892,29 @@ BEGIN
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
         user_id = NULL,
-        user_hash = EXCLUDED.user_hash,
+        user_hash = COALESCE(EXCLUDED.user_hash, public.pwa_push_subscriptions.user_hash),
         handshake_token = EXCLUDED.handshake_token,
         staging_token = EXCLUDED.staging_token,
         companion_token = EXCLUDED.companion_token,
         device_label = NULL,
         subscribed_spokes = EXCLUDED.subscribed_spokes,
         prefs = EXCLUDED.prefs,
-        updated_at = NOW();
+        updated_at = NOW()
+    WHERE public.pwa_push_subscriptions.user_hash IS NULL
+       OR (
+           EXCLUDED.user_hash IS NOT NULL
+           AND public.pwa_push_subscriptions.user_hash = EXCLUDED.user_hash
+       );
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Forbidden: Push endpoint is bound to another blinded user hash';
+    END IF;
 
     RETURN jsonb_build_object('ok', true);
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.upsert_pwa_push_subscription(JSONB) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.upsert_pwa_push_subscription(JSONB) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sanctuary_update_own_credentials(
@@ -4762,6 +4978,7 @@ BEGIN
         IF v_clean_email NOT LIKE 'zk-%@blind.%' THEN
             RAISE EXCEPTION 'Zero-PII Policy: Plaintext email storage is prohibited. Supply a blinded zk-*@blind.* alias.';
         END IF;
+        PERFORM pg_advisory_xact_lock(hashtext('sanctuary_blind_email:' || v_clean_email));
         IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = v_clean_email AND id <> v_uid) THEN
             RAISE EXCEPTION 'That email or blind alias is already registered to another account.';
         END IF;
@@ -5002,6 +5219,7 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.sanctuary_resolve_login_identifier(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.sanctuary_resolve_login_identifier(TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.internal_upsert_spoke_relink_commitment(
@@ -5729,11 +5947,28 @@ CREATE OR REPLACE FUNCTION sanctuary_internal.guard_citizen_ticket_columns()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, sanctuary_internal
+SET search_path = public, sanctuary_internal, pg_temp
 AS $$
 BEGIN
     IF sanctuary_internal.is_verified_hub_gateway()
-       OR sanctuary_internal.is_spoke_staff() THEN
+       OR sanctuary_internal.is_spoke_staff()
+       OR COALESCE(current_setting('sanctuary.internal_rpc', true), '') = 'true'
+       OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+       OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+       OR session_user IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.author_id IS NOT NULL AND NEW.author_id IS DISTINCT FROM (SELECT auth.uid()) THEN
+            RAISE EXCEPTION 'Forbidden: Tickets can only be filed under your own author_id';
+        END IF;
+        NEW.assigned_to := NULL;
+        NEW.specialist_ids := '{}'::uuid[];
+        NEW.escalated_scope := NULL;
+        IF upper(COALESCE(NEW.status, 'OPEN')) NOT IN ('NEW', 'OPEN') THEN
+            NEW.status := 'OPEN';
+        END IF;
         RETURN NEW;
     END IF;
 
@@ -5763,11 +5998,238 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION sanctuary_internal.guard_citizen_ticket_columns() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_guard_citizen_ticket_columns ON public.sanctuary_tickets;
 CREATE TRIGGER trg_guard_citizen_ticket_columns
-    BEFORE UPDATE ON public.sanctuary_tickets
+    BEFORE INSERT OR UPDATE ON public.sanctuary_tickets
     FOR EACH ROW
     EXECUTE FUNCTION sanctuary_internal.guard_citizen_ticket_columns();
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+BEGIN
+    IF sanctuary_internal.is_verified_hub_gateway()
+       OR sanctuary_internal.is_spoke_staff()
+       OR COALESCE(current_setting('sanctuary.internal_rpc', true), '') = 'true'
+       OR COALESCE(current_setting('sanctuary.allow_profile_relink', true), '') = 'true'
+       OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+       OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+       OR session_user IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF COALESCE(NEW.compliance_tier, 0) <> 0 THEN
+            RAISE EXCEPTION 'Forbidden: Only Spoke Staff or Compliance RPCs can set non-zero compliance_tier';
+        END IF;
+        NEW.compliance_tier := 0;
+        NEW.has_pending_flag := false;
+
+        IF TG_TABLE_NAME IN ('mods', 'collections') THEN
+            IF COALESCE(NEW.is_official, false) = true THEN
+                RAISE EXCEPTION 'Forbidden: Only Spoke Staff can mark catalog entries as official';
+            END IF;
+            NEW.is_official := false;
+        END IF;
+
+        IF TG_TABLE_NAME = 'nexus_assets' THEN
+            IF COALESCE(NEW.is_community_default, false) = true THEN
+                RAISE EXCEPTION 'Forbidden: Only Spoke Staff can set is_community_default';
+            END IF;
+            NEW.is_community_default := false;
+            NEW.downloads := 0;
+        END IF;
+
+        IF TG_TABLE_NAME = 'blueprints' THEN
+            NEW.downloads := 0;
+        END IF;
+
+        RETURN NEW;
+    END IF;
+
+    IF COALESCE(OLD.compliance_tier, 0) >= 1 THEN
+        RAISE EXCEPTION 'Forbidden: Catalog entries under Compliance Tier >= 1 cannot be modified without Staff clearance';
+    END IF;
+
+    IF COALESCE(NEW.compliance_tier, 0) IS DISTINCT FROM COALESCE(OLD.compliance_tier, 0) THEN
+        RAISE EXCEPTION 'Forbidden: Only Spoke Staff or Compliance RPCs can modify compliance_tier';
+    END IF;
+
+    IF COALESCE(NEW.has_pending_flag, false) IS DISTINCT FROM COALESCE(OLD.has_pending_flag, false) THEN
+        RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify has_pending_flag';
+    END IF;
+
+    IF TG_TABLE_NAME IN ('mods', 'collections') THEN
+        IF COALESCE(NEW.is_official, false) IS DISTINCT FROM COALESCE(OLD.is_official, false) THEN
+            RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify is_official';
+        END IF;
+    END IF;
+
+    IF TG_TABLE_NAME = 'nexus_assets' THEN
+        IF COALESCE(NEW.is_community_default, false) IS DISTINCT FROM COALESCE(OLD.is_community_default, false) THEN
+            RAISE EXCEPTION 'Forbidden: Only Spoke Staff can modify is_community_default';
+        END IF;
+        IF COALESCE(NEW.downloads, 0) IS DISTINCT FROM COALESCE(OLD.downloads, 0) THEN
+            RAISE EXCEPTION 'Forbidden: Direct modification of downloads counter is prohibited';
+        END IF;
+    END IF;
+
+    IF TG_TABLE_NAME = 'blueprints' THEN
+        IF COALESCE(NEW.downloads, 0) IS DISTINCT FROM COALESCE(OLD.downloads, 0) THEN
+            RAISE EXCEPTION 'Forbidden: Direct modification of downloads counter is prohibited';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_guard_spoke_mods_privileged_columns ON public.mods;
+CREATE TRIGGER trg_guard_spoke_mods_privileged_columns
+    BEFORE INSERT OR UPDATE ON public.mods
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns();
+
+DROP TRIGGER IF EXISTS trg_guard_spoke_collections_privileged_columns ON public.collections;
+CREATE TRIGGER trg_guard_spoke_collections_privileged_columns
+    BEFORE INSERT OR UPDATE ON public.collections
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns();
+
+DROP TRIGGER IF EXISTS trg_guard_spoke_nexus_assets_privileged_columns ON public.nexus_assets;
+CREATE TRIGGER trg_guard_spoke_nexus_assets_privileged_columns
+    BEFORE INSERT OR UPDATE ON public.nexus_assets
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns();
+
+DROP TRIGGER IF EXISTS trg_guard_spoke_blueprints_privileged_columns ON public.blueprints;
+CREATE TRIGGER trg_guard_spoke_blueprints_privileged_columns
+    BEFORE INSERT OR UPDATE ON public.blueprints
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_catalog_privileged_columns();
+
+CREATE OR REPLACE FUNCTION sanctuary_internal.guard_spoke_application_review_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, sanctuary_internal, pg_temp
+AS $$
+DECLARE
+    v_uid UUID := (SELECT auth.uid());
+    v_role TEXT := sanctuary_internal.spoke_user_role();
+    v_has_passkey BOOLEAN := false;
+    v_is_reviewer BOOLEAN := false;
+BEGIN
+    IF sanctuary_internal.is_verified_hub_gateway()
+       OR COALESCE(current_setting('sanctuary.internal_rpc', true), '') = 'true'
+       OR COALESCE((SELECT auth.jwt() ->> 'role'), '') = 'service_role'
+       OR COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role'
+       OR session_user IN ('postgres', 'supabase_admin', 'service_role') THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_TABLE_NAME = 'mason_applications' THEN
+        v_is_reviewer := v_role IN ('wayfinder', 'oversight', 'admin');
+    ELSIF TG_TABLE_NAME = 'spoke_staff_applications' THEN
+        IF v_role IN ('wayfinder', 'admin') THEN
+            v_is_reviewer := true;
+        ELSIF v_role = 'oversight'
+              AND lower(COALESCE(NEW.target_role, '')) = 'architect'
+              AND (TG_OP = 'INSERT' OR lower(COALESCE(OLD.target_role, '')) = 'architect') THEN
+            v_is_reviewer := true;
+        END IF;
+    END IF;
+
+    IF v_is_reviewer THEN
+        RETURN NEW;
+    END IF;
+
+    IF v_uid IS NOT NULL AND to_regclass('auth.webauthn_credentials') IS NOT NULL THEN
+        BEGIN
+            EXECUTE 'SELECT EXISTS (SELECT 1 FROM auth.webauthn_credentials WHERE user_id = $1)'
+            INTO v_has_passkey
+            USING v_uid;
+        EXCEPTION WHEN OTHERS THEN
+            v_has_passkey := false;
+        END;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF v_uid IS NULL OR NEW.applicant_profile_id IS DISTINCT FROM v_uid THEN
+            RAISE EXCEPTION 'Forbidden: Application must be submitted under your own profile';
+        END IF;
+        NEW.status := 'pending';
+        NEW.reviewed_by := NULL;
+        NEW.reviewed_at := NULL;
+        NEW.review_notes := NULL;
+        NEW.passkey_verified := COALESCE(v_has_passkey, false);
+
+        IF TG_TABLE_NAME = 'mason_applications' THEN
+            NEW.proof_check_status := 'unchecked';
+            NEW.proof_check_detail := NULL;
+            NEW.proof_checked_at := NULL;
+            NEW.approved_mason_id := NULL;
+        ELSIF TG_TABLE_NAME = 'spoke_staff_applications' THEN
+            NEW.approved_scopes := NULL;
+        END IF;
+
+        RETURN NEW;
+    END IF;
+
+    IF NEW.applicant_profile_id IS DISTINCT FROM OLD.applicant_profile_id THEN
+        RAISE EXCEPTION 'Forbidden: Cannot reassign applicant_profile_id';
+    END IF;
+    IF COALESCE(OLD.status, '') <> 'pending' OR COALESCE(NEW.status, 'pending') NOT IN ('pending', 'withdrawn') THEN
+        RAISE EXCEPTION 'Forbidden: Applicants may only edit or withdraw pending applications';
+    END IF;
+
+    NEW.reviewed_by := OLD.reviewed_by;
+    NEW.reviewed_at := OLD.reviewed_at;
+    NEW.review_notes := OLD.review_notes;
+    NEW.passkey_verified := COALESCE(OLD.passkey_verified, false) OR COALESCE(v_has_passkey, false);
+
+    IF TG_TABLE_NAME = 'mason_applications' THEN
+        IF NEW.proof_url IS DISTINCT FROM OLD.proof_url OR NEW.proof_method IS DISTINCT FROM OLD.proof_method THEN
+            NEW.proof_check_status := 'unchecked';
+            NEW.proof_check_detail := NULL;
+            NEW.proof_checked_at := NULL;
+        ELSE
+            NEW.proof_check_status := OLD.proof_check_status;
+            NEW.proof_check_detail := OLD.proof_check_detail;
+            NEW.proof_checked_at := OLD.proof_checked_at;
+        END IF;
+        NEW.approved_mason_id := OLD.approved_mason_id;
+    ELSIF TG_TABLE_NAME = 'spoke_staff_applications' THEN
+        IF NEW.target_role IS DISTINCT FROM OLD.target_role THEN
+            RAISE EXCEPTION 'Forbidden: Cannot modify target_role on an existing staff application';
+        END IF;
+        NEW.approved_scopes := OLD.approved_scopes;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.guard_spoke_application_review_columns() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_guard_mason_application_review_columns ON public.mason_applications;
+CREATE TRIGGER trg_guard_mason_application_review_columns
+    BEFORE INSERT OR UPDATE ON public.mason_applications
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_application_review_columns();
+
+DROP TRIGGER IF EXISTS trg_guard_spoke_staff_application_review_columns ON public.spoke_staff_applications;
+CREATE TRIGGER trg_guard_spoke_staff_application_review_columns
+    BEFORE INSERT OR UPDATE ON public.spoke_staff_applications
+    FOR EACH ROW
+    EXECUTE FUNCTION sanctuary_internal.guard_spoke_application_review_columns();
 
 -- Standalone / Spoke Email Dispatches (Staff-only PII protection)
 DROP POLICY IF EXISTS "spoke_keeper_email_dispatches_select" ON public.keeper_email_dispatches;
@@ -5872,7 +6334,7 @@ CREATE POLICY "spoke_staging_queue_update" ON public.citizen_staging_queue
             (SELECT sanctuary_internal.is_verified_hub_gateway())
             OR (
                 (SELECT auth.uid()) IS NOT NULL
-                AND (owner_tag IS NULL OR owner_tag = (SELECT sanctuary_internal.current_staging_owner_tag()))
+                AND owner_tag = (SELECT sanctuary_internal.current_staging_owner_tag())
             )
         )
     )
@@ -6395,6 +6857,10 @@ DECLARE
     v_shard SMALLINT := (abs(hashtext(COALESCE((SELECT auth.uid())::text, txid_current()::text))) % 16)::smallint;
     v_pending BIGINT := 0;
 BEGIN
+    IF p_post_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.mason_posts mp WHERE mp.id = p_post_id) THEN
+        RETURN;
+    END IF;
+
     INSERT INTO public.counter_shards (entity_kind, entity_id, shard, pending_delta, updated_at)
     VALUES ('mason_post', v_eid, v_shard, 1, NOW())
     ON CONFLICT (entity_kind, entity_id, shard) DO UPDATE
@@ -6409,6 +6875,7 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.increment_mason_post_view(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.increment_mason_post_view(UUID) TO anon, authenticated, service_role;
 
 -- Zero-Identity Content Reports, Scout Suggestions & Anonymous Tickets
@@ -6435,6 +6902,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION sanctuary_internal.scrub_anonymous_report_identity() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_scrub_nexus_report_identity ON public.nexus_reports;
 CREATE TRIGGER trg_scrub_nexus_report_identity
@@ -6773,7 +7242,11 @@ CREATE TABLE IF NOT EXISTS public.monthly_donation_ledgers (
 ALTER TABLE public.monthly_donation_ledgers ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "spoke_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers;
 CREATE POLICY "spoke_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers
-    FOR SELECT TO public USING (true);
+    FOR SELECT TO anon, authenticated
+    USING (
+        (SELECT sanctuary_internal.is_verified_hub_gateway())
+        OR sanctuary_internal.is_spoke_oversight_or_wayfinder()
+    );
 DROP POLICY IF EXISTS "service_role_monthly_donation_ledgers" ON public.monthly_donation_ledgers;
 CREATE POLICY "service_role_monthly_donation_ledgers" ON public.monthly_donation_ledgers
     FOR ALL TO service_role USING (true) WITH CHECK (true);
@@ -6803,6 +7276,7 @@ AS $$
     ORDER BY l.target_id ASC;
 $$;
 
+REVOKE ALL ON FUNCTION public.get_monthly_donation_summaries(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_monthly_donation_summaries(TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.register_partner_donation_event(
@@ -6846,7 +7320,15 @@ BEGIN
     WHERE id = p_user_id
     FOR UPDATE;
 
-    IF EXISTS (SELECT 1 FROM public.donation_event_nonces WHERE tx_hash = v_tx_hash) THEN
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
+    VALUES (v_tx_hash, v_utc_day)
+    ON CONFLICT (tx_hash) DO NOTHING;
+
+    IF NOT FOUND THEN
         RETURN jsonb_build_object(
             'already_redeemed', true,
             'dev_build_until', v_cur_until,
@@ -6855,9 +7337,6 @@ BEGIN
             'total_months_unlocked', v_cur_months
         );
     END IF;
-
-    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_tx_hash, v_utc_day);
 
     v_months_added := CASE WHEN p_amount_cents >= 500 THEN GREATEST(1, p_amount_cents / 500) ELSE 0 END;
     v_effective_base := DATE_TRUNC(
@@ -6880,6 +7359,8 @@ BEGIN
         donation_credit_cents = 0,
         total_months_unlocked = v_new_months
     WHERE id = p_user_id;
+
+    PERFORM set_config('sanctuary.internal_rpc', 'false', true);
 
     RETURN jsonb_build_object(
         'already_redeemed', false,
@@ -6942,7 +7423,11 @@ BEGIN
     WHERE month_key = v_norm_month AND target_id = v_norm_target
     FOR UPDATE;
 
-    IF EXISTS (SELECT 1 FROM public.donation_event_nonces WHERE tx_hash = v_tx_hash) THEN
+    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
+    VALUES (v_tx_hash, v_utc_day)
+    ON CONFLICT (tx_hash) DO NOTHING;
+
+    IF NOT FOUND THEN
         RETURN jsonb_build_object(
             'already_recorded', true,
             'month_key', v_norm_month,
@@ -6952,10 +7437,6 @@ BEGIN
             'net_received_cents', v_row.net_received_cents
         );
     END IF;
-
-    INSERT INTO public.donation_event_nonces (tx_hash, processed_at)
-    VALUES (v_tx_hash, v_utc_day)
-    ON CONFLICT (tx_hash) DO NOTHING;
 
     v_next_cents := GREATEST(0, v_row.covered_cents) + GREATEST(0, p_amount_cents);
     v_next_fees := GREATEST(0, v_row.stripe_fees_cents) + GREATEST(0, COALESCE(p_fee_cents, 0));
@@ -7420,7 +7901,8 @@ INSERT INTO public.schema_migrations (version, name) VALUES
     (15, '0015_spoke_application_readiness_validator'),
     (16, '0016_zero_pii_uuid_blinding_audit_and_watchdog'),
     (17, '0017_statutory_watchdog_flood_drain'),
-    (18, '0018_red_team_hardening')
+    (18, '0018_red_team_hardening'),
+    (19, '0019_concurrency_and_privilege_hardening')
 ON CONFLICT (version) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.get_spoke_schema_version()
@@ -7701,9 +8183,14 @@ BEGIN
         END IF;
     END IF;
 
-    IF to_regclass('public.content_flags') IS NOT NULL THEN
-        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
-        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    IF to_regclass('public.content_flags') IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'content_flags'
+          AND column_name = 'requested_tier'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'content_flags.requested_tier');
     END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         SELECT EXISTS (SELECT 1 FROM public.global_network_status WHERE id = 1)
@@ -7994,9 +8481,14 @@ BEGIN
         END IF;
     END IF;
 
-    IF to_regclass('public.content_flags') IS NOT NULL THEN
-        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
-        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    IF to_regclass('public.content_flags') IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'content_flags'
+          AND column_name = 'requested_tier'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'content_flags.requested_tier');
     END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         SELECT EXISTS (SELECT 1 FROM public.global_network_status WHERE id = 1)
@@ -8169,7 +8661,7 @@ BEGIN
         )';
         EXECUTE 'ALTER TABLE public.monthly_donation_ledgers ENABLE ROW LEVEL SECURITY';
         EXECUTE 'DROP POLICY IF EXISTS "spoke_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers';
-        EXECUTE 'CREATE POLICY "spoke_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers FOR SELECT TO public USING (true)';
+        EXECUTE 'CREATE POLICY "spoke_monthly_donation_ledgers_select" ON public.monthly_donation_ledgers FOR SELECT TO anon, authenticated USING ((SELECT sanctuary_internal.is_verified_hub_gateway()) OR sanctuary_internal.is_spoke_oversight_or_wayfinder())';
         EXECUTE 'DROP POLICY IF EXISTS "service_role_monthly_donation_ledgers" ON public.monthly_donation_ledgers';
         EXECUTE 'CREATE POLICY "service_role_monthly_donation_ledgers" ON public.monthly_donation_ledgers FOR ALL TO service_role USING (true) WITH CHECK (true)';
         v_repairs := array_append(v_repairs, 'created_table:public.monthly_donation_ledgers');
@@ -8230,9 +8722,14 @@ BEGIN
     IF to_regclass('public.scout_suggestions') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.scout_suggestions ADD COLUMN IF NOT EXISTS dedup_blind_tag TEXT';
     END IF;
-    IF to_regclass('public.content_flags') IS NOT NULL THEN
-        EXECUTE 'ALTER TABLE public.content_flags ADD COLUMN IF NOT EXISTS requested_tier SMALLINT';
-        EXECUTE 'ALTER TABLE public.content_flags ALTER COLUMN reporter_id DROP NOT NULL';
+    IF to_regclass('public.content_flags') IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'content_flags'
+          AND column_name = 'requested_tier'
+    ) THEN
+        v_missing_columns := array_append(v_missing_columns, 'content_flags.requested_tier');
     END IF;
     IF to_regclass('public.global_network_status') IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.global_network_status ADD COLUMN IF NOT EXISTS accepting_architect_applications BOOLEAN NOT NULL DEFAULT false';

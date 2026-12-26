@@ -120,9 +120,16 @@ export function useLaunchLogic(
       .trim()
       .toLowerCase();
 
-    if (currentPatch || currentDefcon < 5) {
-      // 0 = Lone Wolf (No Alert), 1 = Alert, 2 = Auto Backup
-      const agency = Number(config?.engine_agency_level ?? 2);
+    const isLocalSandboxActive =
+      config?.is_local_sandbox === true ||
+      String(config?.id || storeState.activeWorkspaceId || "")
+        .trim()
+        .toLowerCase()
+        .startsWith("sandbox_");
+
+    if (!isLocalSandboxActive && (currentPatch || currentDefcon < 5)) {
+      // 0 = Lone Wolf (No Alert), 1 = Alert & Ask First (Default), 2 = Explicit Opt-In Auto Backup
+      const agency = Number(config?.engine_agency_level ?? 1);
       const hasBackedUp =
         localStorage.getItem(`sanctuary_defcon_backup_done_${wsScope}`) ||
         localStorage.getItem("sanctuary_defcon_backup_done");
@@ -392,6 +399,105 @@ export function useLaunchLogic(
       }
       await executeGameIgnition();
     } catch (err) {
+      const errStr = typeof err === "string" ? err : (err as any)?.message || String(err);
+
+      if (errStr.startsWith("ANTICHEAT_DIRTY_ROOT_BLOCK|")) {
+        const parts = errStr.split("|");
+        const provider = parts[1] || "Anti-Cheat";
+        const hooksList = (parts[2] || "")
+          .split(",")
+          .map((s: string) => s.trim())
+          .filter(Boolean)
+          .join(", ");
+        const confirmDisarm = await askCustom(
+          `${t(
+            "anticheat_dirty_root_prompt",
+            "Anti-Cheat Shield ({0}): Native root hooks ({1}) are active in your game directory. Launching online with active root hooks risks an account ban.\n\nDisarm to Pure Vanilla and launch safely?"
+          )
+            .replace("{0}", provider)
+            .replace("{1}", hooksList || t("unknown", "Unknown"))}`,
+          false,
+          t("anticheat_btn_disarm_launch", "Disarm to Pure Vanilla & Launch"),
+          t("cancel", "Cancel"),
+          true,
+          t("anticheat_shield_header", "Anti-Cheat Shield")
+        );
+        if (confirmDisarm) {
+          try {
+            const report: any = await invoke("disarm_to_pure_vanilla", {});
+            if (report?.online_safe) {
+              useStore.getState().setActiveSetName(null);
+              await executeGameIgnition();
+              return;
+            }
+            const remaining = Array.isArray(report?.remaining_dirty_root_hooks)
+              ? report.remaining_dirty_root_hooks.join(", ")
+              : "";
+            setStatus(
+              `${t(
+                "anticheat_disarm_manual_hooks_remain",
+                "Launch blocked: Non-Sanctuary root hooks still remain in game folder:"
+              )} ${remaining}`
+            );
+            return;
+          } catch (disarmErr) {
+            setStatus(
+              `${t("status_launch_failed", "error LAUNCH FAILED")}: ${String(disarmErr)}`
+            );
+            return;
+          }
+        }
+        return;
+      }
+
+      if (
+        errStr.startsWith("HOOK_TOFU_APPROVAL_REQUIRED|") ||
+        errStr.startsWith("HOOK_TOFU_HASH_CHANGED|")
+      ) {
+        const isChanged = errStr.startsWith("HOOK_TOFU_HASH_CHANGED|");
+        const parts = errStr.split("|");
+        const toolPath = parts[2] || "";
+        const actualSha = isChanged ? parts[4] || "" : parts[3] || "";
+        const leafName = toolPath.split(/[\\/]/).pop() || parts[1] || "tool";
+        if (toolPath && actualSha && config?.vault_path) {
+          const approveTool = await askCustom(
+            `${
+              isChanged
+                ? t(
+                    "tofu_pin_changed_desc",
+                    "The post-deploy tool binary changed on disk since it was last pinned. Only approve this new SHA-256 if you recently updated the game or tool."
+                  )
+                : t(
+                    "tofu_pin_required_desc",
+                    "This {Blueprint} uses a post-deploy compiler tool inside your game folder. Pin its SHA-256 fingerprint before Sanctuary OS executes it?"
+                  )
+            }\n\n${leafName} (${actualSha.slice(0, 16)}…)`,
+            false,
+            t("tofu_btn_approve_pin", "Approve & Pin SHA-256"),
+            t("cancel", "Cancel"),
+            isChanged,
+            t("tofu_pin_badge", "External Tool SHA-256 Verification")
+          );
+          if (approveTool) {
+            try {
+              await invoke("approve_external_tool_sha256", {
+                vaultPath: String(config.vault_path),
+                executablePath: toolPath,
+                expectedSha256: actualSha,
+              });
+              await executeGameIgnition();
+              return;
+            } catch (pinErr) {
+              setStatus(
+                `${t("status_launch_failed", "error LAUNCH FAILED")}: ${String(pinErr)}`
+              );
+              return;
+            }
+          }
+          return;
+        }
+      }
+
       setStatus(
         `${t("status_launch_failed", "error LAUNCH FAILED")}: ${t(
           err as string,

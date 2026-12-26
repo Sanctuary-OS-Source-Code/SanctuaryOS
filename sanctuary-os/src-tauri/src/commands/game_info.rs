@@ -343,7 +343,7 @@ fn try_extract_version_from_schema_descriptor(
 
     for rel in rel_paths {
         for root in &base_roots {
-            let candidate = root.join(&rel);
+            let candidate = crate::utils::resolve_case_insensitive_path(root, &rel);
             if !candidate.exists() {
                 continue;
             }
@@ -988,7 +988,7 @@ fn find_matching_steam_appmanifest(
     None
 }
 
-fn compute_fast_file_head_tail_digest(path: &Path) -> Option<(u64, String)> {
+pub(crate) fn compute_fast_file_head_tail_digest(path: &Path) -> Option<(u64, String)> {
     use sha2::Digest;
     use std::io::{Seek, SeekFrom};
 
@@ -1138,12 +1138,33 @@ pub fn inspect_local_game_build_rip_sync(
     }
 
     // 2. Primary executable PE / Mach-O Info.plist
+    // When `requires_storefront_launcher` is true, `executable_names[0]` is a launcher bootstrapper
+    // whose PE version reflects the launcher stub rather than the actual engine binary—prefer `executable_names[1..]`.
     let exe_path = crate::game_logic::resolve_executable_path(live_path, game_schema);
     let mut stub_fallback: Option<String> = None;
     if extracted_version.is_none() {
         let mut candidate_bins: Vec<PathBuf> = Vec::new();
+        let requires_launcher = game_schema
+            .as_ref()
+            .and_then(|s| s.constraints.as_ref())
+            .and_then(|c| c.requires_storefront_launcher)
+            .unwrap_or(false);
+        if requires_launcher {
+            if let Some(s) = game_schema.as_ref() {
+                if s.executable_names.len() > 1 {
+                    for engine_exe in s.executable_names.iter().skip(1) {
+                        let cand = crate::utils::resolve_case_insensitive_path(&root_path, engine_exe.trim());
+                        if cand.exists() && !candidate_bins.contains(&cand) {
+                            candidate_bins.push(cand);
+                        }
+                    }
+                }
+            }
+        }
         if let Some(ref exe) = exe_path {
-            candidate_bins.push(exe.clone());
+            if !candidate_bins.contains(exe) {
+                candidate_bins.push(exe.clone());
+            }
         }
         let live_buf = PathBuf::from(live_path.trim());
         if !live_buf.as_os_str().is_empty() && !candidate_bins.contains(&live_buf) {
@@ -1489,6 +1510,77 @@ pub fn load_vanilla_baseline_rel_set(
     Some(set)
 }
 
+/// Projects `vanilla_baseline_manifest` (whose entries are relative to `live_root`) into relative
+/// paths inside `target_dir` so shared subdirectories like `<live_root>/Data` or `<live_root>/mods`
+/// match their exact vanilla files instead of only matching `<live_root>` root-relative keys.
+pub fn load_vanilla_baseline_rel_set_for_dir(
+    vault_path: &str,
+    target_dir: &Path,
+    live_root: &Path,
+) -> Option<std::collections::HashSet<String>> {
+    let root_set = load_vanilla_baseline_rel_set(vault_path)?;
+    let target_norm = crate::utils::normalize_path_key(target_dir);
+    let live_norm = crate::utils::normalize_path_key(live_root);
+    if target_norm.is_empty() || live_norm.is_empty() || target_norm == live_norm {
+        return Some(root_set);
+    }
+    let prefix = format!("{}/", live_norm.trim_end_matches('/'));
+    if let Some(sub_rel) = target_norm.strip_prefix(&prefix) {
+        let sub_prefix = format!("{}/", sub_rel.trim_matches('/'));
+        let mut projected = std::collections::HashSet::new();
+        for entry in &root_set {
+            if let Some(stripped) = entry.strip_prefix(&sub_prefix) {
+                let clean = stripped.trim_matches('/');
+                if !clean.is_empty() {
+                    projected.insert(clean.to_string());
+                }
+            }
+        }
+        return Some(projected);
+    }
+    Some(root_set)
+}
+
+/// Verifies whether `candidate` is a genuine, unmodified vanilla file inside `live_root`
+/// matching both byte size and head/tail SHA-256 digest in `vanilla_baseline_manifest`
+/// (and is NOT a symlink/reparse point).
+pub fn is_verified_vanilla_baseline_file_in_live_root(
+    vault_path: &str,
+    live_root: &Path,
+    candidate: &Path,
+) -> bool {
+    if vault_path.trim().is_empty()
+        || live_root.as_os_str().is_empty()
+        || !candidate.is_file()
+        || crate::utils::is_symlink_or_reparse_point(candidate)
+    {
+        return false;
+    }
+    let Some((raw, _)) = crate::utils::get_vault_kv(vault_path, "vanilla_baseline_manifest") else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_str::<VanillaBaselineManifest>(&raw) else {
+        return false;
+    };
+    let cand_norm = crate::utils::normalize_path_key(candidate);
+    let live_norm = crate::utils::normalize_path_key(live_root);
+    let prefix = format!("{}/", live_norm.trim_end_matches('/'));
+    let Some(rel_low) = cand_norm.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(expected) = manifest
+        .files
+        .iter()
+        .find(|f| f.rel_path.eq_ignore_ascii_case(rel_low))
+    else {
+        return false;
+    };
+    let Some((actual_size, actual_digest)) = compute_fast_file_head_tail_digest(candidate) else {
+        return false;
+    };
+    actual_size == expected.size && actual_digest == expected.fast_digest
+}
+
 pub fn capture_or_verify_vanilla_baseline_sync(
     live_path: &str,
     vault_path: &str,
@@ -1521,13 +1613,25 @@ pub fn capture_or_verify_vanilla_baseline_sync(
     let (deployed_rel_set, routed_rel_to_backup) =
         collect_deployed_engine_relative_map(&root_path, Some(vault_path));
     let manifest_leaf = crate::game_logic::resolve_manifest_leaf_lower(game_schema);
+    let eff_mods_dir = crate::commands::deployment::resolve_effective_mods_dir_for_untangle(
+        &root_path,
+        None,
+        game_schema,
+    );
+    let existing_manifest = (!force_recapture)
+        .then(|| crate::utils::get_vault_kv(vault_path, "vanilla_baseline_manifest"))
+        .flatten()
+        .and_then(|(raw, _)| serde_json::from_str::<VanillaBaselineManifest>(&raw).ok());
+    let is_capturing_new_baseline = existing_manifest
+        .as_ref()
+        .map_or(true, |m| m.build_fingerprint != rip.build_fingerprint);
 
     let mut current_disk_entries: std::collections::BTreeMap<String, (u64, String)> =
         std::collections::BTreeMap::new();
     const MAX_BASELINE_FILES: usize = 15_000;
 
     let mut it = walkdir::WalkDir::new(&root_path)
-        .max_depth(4)
+        .max_depth(8)
         .follow_links(false)
         .into_iter();
     while let Some(entry_res) = it.next() {
@@ -1591,16 +1695,24 @@ pub fn capture_or_verify_vanilla_baseline_sync(
         if deployed_rel_set.contains(&rel_norm) {
             continue;
         }
+        // Never record pre-existing foreign root hooks, OS proxy DLLs, frameworks, or dedicated mod-shadow trees
+        // into `vanilla_baseline_manifest` when capturing a baseline on an already-modded installation.
+        if is_capturing_new_baseline
+            && crate::commands::deployment::is_foreign_non_vanilla_engine_path(
+                &rel_norm,
+                path,
+                &root_path,
+                eff_mods_dir.as_deref(),
+                game_schema,
+            )
+        {
+            continue;
+        }
 
         if let Some(sig) = compute_fast_file_head_tail_digest(path) {
             current_disk_entries.insert(rel_norm, sig);
         }
     }
-
-    let existing_manifest = (!force_recapture)
-        .then(|| crate::utils::get_vault_kv(vault_path, "vanilla_baseline_manifest"))
-        .flatten()
-        .and_then(|(raw, _)| serde_json::from_str::<VanillaBaselineManifest>(&raw).ok());
 
     if let Some(existing) = existing_manifest {
         if existing.build_fingerprint == rip.build_fingerprint {

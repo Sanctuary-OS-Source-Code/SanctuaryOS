@@ -8,6 +8,7 @@ import MasonNotepadSidePanel from "../side-panels/MasonNotepadSidePanel";
 import CitizenTicketsSidePanel from "../side-panels/CitizenTicketsSidePanel";
 import { SharedMetadataEditorSidePanel } from "../side-panels/SharedMetadataEditorSidePanel";
 import { useStore } from "../store";
+import { isLocalSandboxWorkspace } from "../utils/externalWorkspaces";
 import { MasonCommandScreen } from "../hub-components/command-screens/MasonCommandScreen";
 import { MasonSettingsSidePanel } from "../side-panels/MasonSettingsSidePanel";
 import { MasonVerificationApplicationSidePanel } from "../side-panels/MasonVerificationApplicationSidePanel";
@@ -42,6 +43,7 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
   const osRole = useStore((state) => state.osRole);
   const session = useStore((state) => state.session);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
+  const isLocalSandbox = isLocalSandboxWorkspace(activeWorkspaceId);
   const masonActiveTab = useStore((state) => state.masonActiveTab);
   const setMasonActiveTab = useStore((state) => state.setMasonActiveTab);
 
@@ -192,7 +194,7 @@ export default function MasonHub({ sandboxMod, clearSandboxMod, vaultPath, handl
           }
           onTitleClick={() => setMasonActiveTab("command_center")}
           hubActions={[
-            ...(!isVerifiedMason && session?.user?.id
+            ...(!isLocalSandbox && !isVerifiedMason && session?.user?.id
               ? [
                   {
                     id: "mason_apply_verified",

@@ -1,6 +1,13 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { SidePanel, SidePanelHeroCard, UniversalGroup, StatBox } from "../shared";
+import {
+  SidePanel,
+  SidePanelHeroCard,
+  UniversalGroup,
+  StatBox,
+  PillarInfoCard,
+  ActionButton,
+} from "../shared";
 import { useModalStore } from "../store/modalStore";
 import { useStore } from "../store";
 import { useLexicon } from "../LexiconContext";
@@ -8,6 +15,7 @@ import packageJson from "../../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop } from "../utils/envUtils";
 import { useCloudSyncGuard } from "../utils/cloudSyncGuard";
+import { LegacyGameFolderUntanglerCard } from "../components/CartographerMigrationWizardSection";
 
 function AnimatedNumber({ value, suffix = "" }: { value: number; suffix?: string }) {
   const [displayValue, setDisplayValue] = useState(0);
@@ -69,7 +77,11 @@ export function SystemStatusPanel({
     }))
   );
   const cloudSyncGuard = useCloudSyncGuard(activeWorkspaceId);
+  const setStatus = useStore((state) => state.setStatus);
+  const setActiveSetName = useStore((state) => state.setActiveSetName);
   const [hasSymlinkPerms, setHasSymlinkPerms] = useState<boolean | null>(null);
+  const [enginePreflight, setEnginePreflight] = useState<any>(null);
+  const [isPreflightBusy, setIsPreflightBusy] = useState(false);
   const [telemetry, setTelemetry] = useState<any>(null);
   const [vaultSize, setVaultSize] = useState<number | null>(null);
   const [artifactsSize, setArtifactsSize] = useState<number | null>(null);
@@ -86,6 +98,9 @@ export function SystemStatusPanel({
         invoke<boolean>("check_symlink_permissions")
           .then((ok) => setHasSymlinkPerms(Boolean(ok)))
           .catch(() => setHasSymlinkPerms(null));
+        invoke("inspect_workspace_engine_preflight", {})
+          .then((rep) => setEnginePreflight(rep))
+          .catch(() => setEnginePreflight(null));
         void cloudSyncGuard.refresh(true);
       }
       invoke("fetch_system_telemetry")
@@ -498,6 +513,291 @@ export function SystemStatusPanel({
                 }
                 onClick={() => openCloudSyncGuard()}
               />
+            </div>
+          </UniversalGroup>
+        )}
+
+        {isDesktop() && enginePreflight && (
+          <UniversalGroup
+            title={t("sys_engine_preflight_group", "Engine Preflight & Anti-Cheat Shield")}
+            icon={t("icon_shield", "shield")}
+            delayClass="delay-150"
+          >
+            <div className="flex flex-col gap-3">
+              <LegacyGameFolderUntanglerCard
+                showWhenClean={true}
+                onAfterUntangle={() => {
+                  invoke("inspect_workspace_engine_preflight", {})
+                    .then((rep) => setEnginePreflight(rep))
+                    .catch(() => {});
+                }}
+              />
+              <PillarInfoCard
+                icon={
+                  enginePreflight.anticheat?.requires_offline_guard_or_disarm
+                    ? t("icon_gpp_maybe", "gpp_maybe")
+                    : t("icon_verified_user", "verified_user")
+                }
+                iconColorClass={
+                  enginePreflight.anticheat?.requires_offline_guard_or_disarm
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--success)]"
+                }
+                title={
+                  enginePreflight.anticheat?.anticheat_detected
+                    ? `${t("anticheat_shield_header", "Anti-Cheat Shield")} (${
+                        enginePreflight.anticheat.provider ||
+                        t("detected", "Detected")
+                      })`
+                    : t("sys_root_hook_integrity_title", "Game Root Hook Integrity")
+                }
+                description={
+                  (enginePreflight.anticheat?.dirty_root_hooks?.length || 0) > 0
+                    ? `${t(
+                        "sys_dirty_root_hooks_desc",
+                        "Active native root hooks detected in game directory:"
+                      )} ${enginePreflight.anticheat.dirty_root_hooks.join(", ")}`
+                    : t(
+                        "sys_clean_vanilla_root_desc",
+                        "Zero foreign native hooks in game root. Safe for online & vanilla execution."
+                      )
+                }
+                headerAction={
+                  (enginePreflight.anticheat?.dirty_root_hooks?.length || 0) > 0 ? (
+                    <button
+                      type="button"
+                      disabled={isPreflightBusy}
+                      onClick={async () => {
+                        setIsPreflightBusy(true);
+                        try {
+                          const rep: any = await invoke("disarm_to_pure_vanilla", {});
+                          if (rep?.online_safe) {
+                            setActiveSetName(null);
+                          }
+                          setStatus(
+                            rep?.message ||
+                              t("anticheat_disarmed_ok", "Disarmed to Pure Vanilla.")
+                          );
+                          const refreshed = await invoke(
+                            "inspect_workspace_engine_preflight",
+                            {}
+                          ).catch(() => null);
+                          if (refreshed) setEnginePreflight(refreshed);
+                        } catch (e) {
+                          setStatus(String(e));
+                        } finally {
+                          setIsPreflightBusy(false);
+                        }
+                      }}
+                      className="h-8 px-3 rounded-xl glass-surface border border-[color-mix(in_srgb,var(--text)_16%,transparent)] hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)] disabled:opacity-45 disabled:pointer-events-none text-[10px] font-black uppercase tracking-wider text-[var(--text)] flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+                    >
+                      <span className="material-symbols-outlined !text-[14px] text-[var(--warning)] shrink-0">
+                        {t("icon_cleaning_services", "cleaning_services")}
+                      </span>
+                      <span>
+                        {t("anticheat_btn_disarm_vanilla", "Disarm to Pure Vanilla")}
+                      </span>
+                    </button>
+                  ) : undefined
+                }
+                footerLeft={
+                  enginePreflight.anticheat?.offline_launch_args?.length > 0
+                    ? `${t("sys_offline_args_label", "Offline Guard Args")}: ${enginePreflight.anticheat.offline_launch_args.join(" ")}`
+                    : t("sys_vanilla_baseline_verified", "Baseline Monitored")
+                }
+                badgeLabel={
+                  enginePreflight.anticheat?.online_safe
+                    ? t("sys_online_safe_badge", "Online Safe")
+                    : t("sys_dirty_root_badge", "Root Hooks Active")
+                }
+                badgeIcon={
+                  enginePreflight.anticheat?.online_safe
+                    ? t("icon_check_circle", "check_circle")
+                    : t("icon_warning", "warning")
+                }
+                badgeColorClass={
+                  enginePreflight.anticheat?.online_safe
+                    ? "text-[var(--success)]"
+                    : "text-[var(--warning)]"
+                }
+              />
+
+              {Array.isArray(enginePreflight.frameworks) &&
+                enginePreflight.frameworks.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {enginePreflight.frameworks.map((fw: any) => {
+                      const isMissingRequired =
+                        !fw.installed && fw.required_by_active_mods;
+                      return (
+                        <PillarInfoCard
+                          key={fw.id}
+                          icon={
+                            fw.installed
+                              ? t("icon_extension", "extension")
+                              : isMissingRequired
+                                ? t("icon_error", "error")
+                                : t("icon_info", "info")
+                          }
+                          iconColorClass={
+                            fw.installed
+                              ? "text-[var(--success)]"
+                              : isMissingRequired
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--subtext)]"
+                          }
+                          title={fw.label}
+                          subtitle={
+                            fw.installed && fw.matched_path
+                              ? fw.matched_path
+                              : Array.isArray(fw.expected_paths) &&
+                                  fw.expected_paths.length > 0
+                                ? fw.expected_paths.join(" • ")
+                                : undefined
+                          }
+                          footerLeft={
+                            fw.version_sensitive
+                              ? t("sys_fw_patch_sensitive", "Patch-Sensitive")
+                              : t("sys_fw_engine_loader", "Engine Loader")
+                          }
+                          badgeLabel={
+                            fw.installed
+                              ? t("installed", "Installed")
+                              : isMissingRequired
+                                ? t("missing", "Missing")
+                                : t("optional", "Optional")
+                          }
+                          badgeIcon={
+                            fw.installed
+                              ? t("icon_check_circle", "check_circle")
+                              : isMissingRequired
+                                ? t("icon_warning", "warning")
+                                : t("icon_remove_circle_outline", "remove_circle_outline")
+                          }
+                          badgeColorClass={
+                            fw.installed
+                              ? "text-[var(--success)]"
+                              : isMissingRequired
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--subtext)]"
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+
+              {Array.isArray(enginePreflight.external_tool_pins) &&
+                enginePreflight.external_tool_pins.length > 0 && (
+                  <div className="flex flex-col gap-2.5">
+                    {enginePreflight.external_tool_pins.map((pin: any) => {
+                      const leaf =
+                        String(pin.executable_path || "")
+                          .split(/[\\/]/)
+                          .pop() || pin.hook_id;
+                      const shortSha = String(pin.sha256 || "").slice(0, 16);
+                      return (
+                        <PillarInfoCard
+                          key={pin.executable_path || pin.hook_id}
+                          icon={
+                            pin.approved
+                              ? t("icon_lock", "lock")
+                              : t("icon_gpp_maybe", "gpp_maybe")
+                          }
+                          iconColorClass={
+                            pin.approved
+                              ? "text-[var(--success)]"
+                              : pin.hash_changed
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--warning)]"
+                          }
+                          title={pin.label || leaf}
+                          subtitle={`${leaf} • SHA-256: ${shortSha}…`}
+                          footerLeft={t("tofu_pin_footer", "TOFU Binary Pin")}
+                          badgeLabel={
+                            pin.approved
+                              ? t("tofu_status_pinned", "SHA-256 Pinned")
+                              : pin.hash_changed
+                                ? t("tofu_status_changed", "Hash Changed")
+                                : t("tofu_status_unpinned", "Approval Needed")
+                          }
+                          badgeIcon={
+                            pin.approved
+                              ? t("icon_verified", "verified")
+                              : t("icon_warning", "warning")
+                          }
+                          badgeColorClass={
+                            pin.approved
+                              ? "text-[var(--success)]"
+                              : pin.hash_changed
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--warning)]"
+                          }
+                        >
+                          <div className="pt-1 flex flex-wrap items-center gap-2">
+                            {!pin.approved ? (
+                              <ActionButton
+                                icon={t("icon_verified", "verified")}
+                                label={t("tofu_btn_approve_pin", "Approve & Pin SHA-256")}
+                                variant="accent"
+                                disabled={isPreflightBusy}
+                                onClick={async () => {
+                                  setIsPreflightBusy(true);
+                                  try {
+                                    const cfg: any = await invoke("get_saved_coordinates");
+                                    if (cfg?.vault_path) {
+                                      await invoke("approve_external_tool_sha256", {
+                                        vaultPath: String(cfg.vault_path),
+                                        executablePath: String(pin.executable_path),
+                                        expectedSha256: String(pin.sha256),
+                                      });
+                                      const refreshed = await invoke(
+                                        "inspect_workspace_engine_preflight",
+                                        {}
+                                      ).catch(() => null);
+                                      if (refreshed) setEnginePreflight(refreshed);
+                                    }
+                                  } catch (e) {
+                                    setStatus(String(e));
+                                  } finally {
+                                    setIsPreflightBusy(false);
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <ActionButton
+                                icon={t("icon_link_off", "link_off")}
+                                label={t("tofu_btn_revoke_pin", "Revoke Pin")}
+                                variant="default"
+                                disabled={isPreflightBusy}
+                                onClick={async () => {
+                                  setIsPreflightBusy(true);
+                                  try {
+                                    const cfg: any = await invoke("get_saved_coordinates");
+                                    if (cfg?.vault_path) {
+                                      await invoke("revoke_external_tool_sha256", {
+                                        vaultPath: String(cfg.vault_path),
+                                        executablePath: String(pin.executable_path),
+                                      });
+                                      const refreshed = await invoke(
+                                        "inspect_workspace_engine_preflight",
+                                        {}
+                                      ).catch(() => null);
+                                      if (refreshed) setEnginePreflight(refreshed);
+                                    }
+                                  } catch (e) {
+                                    setStatus(String(e));
+                                  } finally {
+                                    setIsPreflightBusy(false);
+                                  }
+                                }}
+                              />
+                            )}
+                          </div>
+                        </PillarInfoCard>
+                      );
+                    })}
+                  </div>
+                )}
             </div>
           </UniversalGroup>
         )}

@@ -14,6 +14,7 @@
     "build:web:beta": "node scripts/sync-lexicons.mjs && node scripts/pull-spoke-schemas.mjs && npx tsc --noEmit && node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build --mode beta",
     "preview": "vite preview",
     "test": "vitest run",
+    "sandbox:wsb": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sandbox/launch-windows-sandbox.ps1",
     "kill-os": "taskkill /IM sanctuary-os.exe /F || exit 0",
     "tauri": "tauri"
   },

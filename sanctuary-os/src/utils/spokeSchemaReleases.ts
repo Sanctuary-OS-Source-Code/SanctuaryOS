@@ -11,6 +11,7 @@
  */
 import spokeMigV17Raw from "../../../migrations/spoke/0017_statutory_watchdog_flood_drain.sql?raw";
 import spokeMigV18Raw from "../../../migrations/spoke/0018_red_team_hardening.sql?raw";
+import spokeMigV19Raw from "../../../migrations/spoke/0019_concurrency_and_privilege_hardening.sql?raw";
 import releaseSignaturesRaw from "../../../migrations/spoke/release-signatures.json?raw";
 
 interface ReleaseSignatureEntry {
@@ -93,6 +94,26 @@ export const SPOKE_SCHEMA_RELEASES: SpokeSchemaReleaseInfo[] = [
       "Installs one-click updates: future releases apply with a single button after Keepers' signature is verified inside your database.",
     ],
     sql: spokeMigV18Raw,
+  },
+  {
+    version: 19,
+    migration: "0019_concurrency_and_privilege_hardening",
+    publishedAt: "2026-12-25T00:00:00Z",
+    priority: "high",
+    security: true,
+    warningAfterDays: 14,
+    strikeAfterDays: 30,
+    skipWarningStep: false,
+    title: "Concurrency & Privilege Hardening",
+    summary:
+      "Hardens Founding Wayfinder bootstrap, WebAuthn single-use challenge consumption, Ed25519 severed-Creator relink attestation, bulk ingestion ownership clamps, and column-level privilege guards.",
+    changes: [
+      "Serializes Founding Wayfinder bootstrap under an advisory lock with duplicate-username resilience and role-clobber protection.",
+      "Consumes WebAuthn challenges atomically before touching credentials to block replay races.",
+      "Verifies detached Ed25519 attestation signatures in-database for severed-Creator relinks and restricts bulk catalog ingestion to owned Creator profiles.",
+      "Attaches column-level BEFORE INSERT OR UPDATE privilege guards on catalog, ticket, and application tables, removes DDL from STABLE inspectors, and tightens staging/ledger RLS.",
+    ],
+    sql: spokeMigV19Raw,
   },
 ];
 

@@ -653,6 +653,301 @@ export function SchemaIdentityAndRoutingTabs({
             </div>
           </UniversalGroup>
 
+          {(() => {
+            const reqFrameworksArr: any[] = Array.isArray(parsedSchema.required_frameworks)
+              ? parsedSchema.required_frameworks
+              : [];
+            const acGuard =
+              parsedSchema.anticheat_guard &&
+              typeof parsedSchema.anticheat_guard === "object"
+                ? parsedSchema.anticheat_guard
+                : null;
+            const updateAcGuard = (patch: Record<string, any>) => {
+              const base = acGuard || {
+                provider: "AntiCheat",
+                detect_paths: [],
+                offline_safe_executables: [],
+                offline_launch_args: [],
+                block_when_root_dirty: true,
+              };
+              updateField("anticheat_guard", { ...base, ...patch });
+            };
+
+            return (
+              <>
+                <UniversalGroup
+                  title={`${t(
+                    "schema_studio_sec_required_frameworks",
+                    "Required Engine Frameworks & Hook Loaders"
+                  )} (${reqFrameworksArr.length})`}
+                  icon={t("icon_extension", "extension")}
+                  headerAction={
+                    <ActionButton
+                      variant="accent"
+                      icon={t("icon_add", "add")}
+                      onClick={() => {
+                        const nextFw = {
+                          id: `framework_${reqFrameworksArr.length + 1}`,
+                          label: t("schema_studio_default_fw_label", "Core Script / VFS Loader"),
+                          required_when_extensions: [],
+                          detect_any_paths: [],
+                          download_url: "",
+                          version_sensitive: true,
+                        };
+                        updateField("required_frameworks", [...reqFrameworksArr, nextFw]);
+                      }}
+                      className="!px-3.5 !py-1.5 !text-[10px] !rounded-xl"
+                    >
+                      {t("schema_studio_add_framework", "Add Framework")}
+                    </ActionButton>
+                  }
+                >
+                  <div className="flex flex-col gap-3.5 w-full">
+                    <p className="text-xs font-medium text-[var(--subtext)] opacity-85 leading-relaxed">
+                      {t(
+                        "schema_studio_required_frameworks_desc",
+                        "Declarative preflight checks for external hook loaders, ASI/DLL proxies, or loose-VFS frameworks required when specific {Mod} extensions are present."
+                      )}
+                    </p>
+                    {reqFrameworksArr.length > 0 && (
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 w-full">
+                        {reqFrameworksArr.map((fw: any, fIdx: number) => {
+                          const updateFw = (patch: Record<string, any>) => {
+                            const next = [...reqFrameworksArr];
+                            next[fIdx] = { ...fw, ...patch };
+                            updateField("required_frameworks", next);
+                          };
+                          return (
+                            <div
+                              key={`${fw.id || fIdx}-${fIdx}`}
+                              className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-3 min-w-0"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-black text-[var(--accent)] font-mono truncate">
+                                  {`#${fIdx + 1} • ${fw.id || "framework"}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateField(
+                                      "required_frameworks",
+                                      reqFrameworksArr.filter((_: any, i: number) => i !== fIdx)
+                                    )
+                                  }
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--subtext)] hover:text-[var(--danger)] transition-colors cursor-pointer shrink-0"
+                                >
+                                  <span className="material-symbols-outlined !text-[16px]">
+                                    {t("icon_delete", "delete")}
+                                  </span>
+                                  <HoverTooltip title={t("delete", "Delete")} />
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div className="flex flex-col gap-1 min-w-0">
+                                  <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                    {t("schema_studio_fw_id", "Framework ID")}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={fw.id ?? ""}
+                                    onChange={(e) => updateFw({ id: e.target.value })}
+                                    placeholder="core_loader"
+                                    className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                  />
+                                </div>
+                                <div className="flex flex-col gap-1 min-w-0">
+                                  <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                    {t("schema_studio_cat_label", "Display Label")}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={fw.label ?? ""}
+                                    onChange={(e) => updateFw({ label: e.target.value })}
+                                    placeholder="Script & VFS Hook Loader"
+                                    className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="flex flex-col gap-1.5 min-w-0">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                  {t("schema_studio_fw_req_exts", "Required When {Mod} Extensions Present")}
+                                </label>
+                                <StringListBuilder
+                                  items={
+                                    Array.isArray(fw.required_when_extensions)
+                                      ? fw.required_when_extensions
+                                      : []
+                                  }
+                                  onChange={(nextExts) =>
+                                    updateFw({ required_when_extensions: nextExts })
+                                  }
+                                  placeholder=".dll / .asi / .bin"
+                                  addButtonLabel={t("add", "Add")}
+                                />
+                              </div>
+
+                              <div className="flex flex-col gap-1.5 min-w-0">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                  {t("schema_studio_fw_detect_paths", "Detection Relative Paths (Any Match)")}
+                                </label>
+                                <StringListBuilder
+                                  layout="paths"
+                                  items={
+                                    Array.isArray(fw.detect_any_paths) ? fw.detect_any_paths : []
+                                  }
+                                  onChange={(nextPaths) => updateFw({ detect_any_paths: nextPaths })}
+                                  placeholder="loader.dll / bin/x64/plugins"
+                                  addButtonLabel={t("add", "Add")}
+                                />
+                              </div>
+
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                                  {t("schema_studio_fw_url", "Reference / Download URL (Optional)")}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={fw.download_url ?? ""}
+                                  onChange={(e) =>
+                                    updateFw({
+                                      download_url: e.target.value ? e.target.value : undefined,
+                                    })
+                                  }
+                                  placeholder="https://..."
+                                  className="h-9 min-w-0 glass-panel rounded-xl px-3 text-xs font-mono font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                                />
+                              </div>
+
+                              <SchemaToggleRow
+                                label={t(
+                                  "schema_studio_fw_ver_sensitive",
+                                  "Patch-Version Sensitive Binary Hook"
+                                )}
+                                checked={Boolean(fw.version_sensitive)}
+                                onChange={(val) => updateFw({ version_sensitive: val })}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </UniversalGroup>
+
+                <UniversalGroup
+                  title={t(
+                    "schema_studio_sec_anticheat_guard",
+                    "Anti-Cheat Dirty-Root Interlock & Offline Guard"
+                  )}
+                  icon={t("icon_gpp_maybe", "gpp_maybe")}
+                >
+                  <div className="flex flex-col gap-3.5 w-full">
+                    <SchemaToggleRow
+                      label={t(
+                        "schema_studio_ac_enable",
+                        "Enable Anti-Cheat Dirty-Root Launch Protection"
+                      )}
+                      description={t(
+                        "schema_studio_ac_enable_desc",
+                        "Prevents online anti-cheat game launches when native code hooks (.dll / .asi / .so / .dylib) exist in the game root unless offline launch args or an offline launcher are configured—or offers 1-click Pure Vanilla Disarm."
+                      )}
+                      checked={Boolean(acGuard)}
+                      onChange={(enabled) => {
+                        if (!enabled) {
+                          updateField("anticheat_guard", null);
+                        } else {
+                          updateAcGuard({ block_when_root_dirty: true });
+                        }
+                      }}
+                    />
+
+                    {acGuard && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                        <div className="glass-surface rounded-2xl p-3.5 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-1.5 min-w-0">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t("schema_studio_ac_provider", "Anti-Cheat Provider Label")}
+                          </label>
+                          <input
+                            type="text"
+                            value={acGuard.provider ?? ""}
+                            onChange={(e) => updateAcGuard({ provider: e.target.value })}
+                            placeholder="BattlEye / EasyAntiCheat"
+                            className="h-10 min-w-0 glass-panel rounded-xl px-3.5 text-xs font-bold text-[var(--text)] border border-[color-mix(in_srgb,var(--text)_12%,transparent)]"
+                          />
+                        </div>
+
+                        <SchemaToggleRow
+                          label={t(
+                            "schema_studio_ac_block_dirty",
+                            "Hard-Block Online Launch When Root Is Dirty"
+                          )}
+                          checked={acGuard.block_when_root_dirty !== false}
+                          onChange={(val) => updateAcGuard({ block_when_root_dirty: val })}
+                        />
+
+                        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 min-w-0">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t("schema_studio_ac_detect_paths", "Anti-Cheat Detection Marker Paths")}
+                          </label>
+                          <StringListBuilder
+                            layout="paths"
+                            items={
+                              Array.isArray(acGuard.detect_paths) ? acGuard.detect_paths : []
+                            }
+                            onChange={(nextPaths) => updateAcGuard({ detect_paths: nextPaths })}
+                            placeholder="BattlEye / EasyAntiCheat"
+                            addButtonLabel={t("add", "Add")}
+                          />
+                        </div>
+
+                        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 min-w-0">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t("schema_studio_ac_offline_args", "Auto-Injected Offline Launch Arguments")}
+                          </label>
+                          <StringListBuilder
+                            items={
+                              Array.isArray(acGuard.offline_launch_args)
+                                ? acGuard.offline_launch_args
+                                : []
+                            }
+                            onChange={(nextArgs) =>
+                              updateAcGuard({ offline_launch_args: nextArgs })
+                            }
+                            placeholder="-nobattleye / -eac-nop-loaded"
+                            addButtonLabel={t("add", "Add")}
+                          />
+                        </div>
+
+                        <div className="glass-surface rounded-2xl p-4 border border-[color-mix(in_srgb,var(--text)_10%,transparent)] flex flex-col gap-2.5 min-w-0 md:col-span-2">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-[var(--subtext)]">
+                            {t(
+                              "schema_studio_ac_offline_exes",
+                              "Offline-Safe Replacement Executables (Bypass Block)"
+                            )}
+                          </label>
+                          <StringListBuilder
+                            items={
+                              Array.isArray(acGuard.offline_safe_executables)
+                                ? acGuard.offline_safe_executables
+                                : []
+                            }
+                            onChange={(nextExes) =>
+                              updateAcGuard({ offline_safe_executables: nextExes })
+                            }
+                            placeholder="offline_mod_launcher.exe"
+                            addButtonLabel={t("add", "Add")}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </UniversalGroup>
+              </>
+            );
+          })()}
+
           <UniversalGroup
             title={t("schema_studio_sec_constraints", "Engine Safeguards & Vanilla Safety")}
             icon={t("icon_shield", "shield")}
@@ -706,6 +1001,21 @@ export function SchemaIdentityAndRoutingTabs({
                 checked={Boolean(constraintsObj.requires_script_unzipping)}
                 onChange={(val) =>
                   updateNestedField("constraints", "requires_script_unzipping", val)
+                }
+              />
+
+              <SchemaToggleRow
+                label={t(
+                  "schema_studio_storefront_launcher",
+                  "Requires Storefront / Publisher Launcher Handoff"
+                )}
+                description={t(
+                  "schema_studio_storefront_launcher_desc",
+                  "Routes ignition through Steam (-applaunch), Epic Games Store, or the primary launcher bootstrapper executable instead of spawning a raw inner binary directly."
+                )}
+                checked={Boolean(constraintsObj.requires_storefront_launcher)}
+                onChange={(val) =>
+                  updateNestedField("constraints", "requires_storefront_launcher", val)
                 }
               />
 

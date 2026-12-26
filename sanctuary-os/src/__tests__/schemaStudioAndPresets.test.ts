@@ -177,4 +177,25 @@ describe("GameSchema Ground-Truth Audit & 27 Presets", () => {
     );
     expect(optionalFieldsCompare.deprecated).toBe(0);
   });
+
+  it("keeps Rust 27-preset Blast Chamber fixture in 100% parity with GAME_ARCHITECTURE_PRESETS", async () => {
+    const fsMod = "node:fs";
+    const pathMod = "node:path";
+    const fs: any = await import(/* @vite-ignore */ fsMod);
+    const path: any = await import(/* @vite-ignore */ pathMod);
+    const cwd = (globalThis as any).process.cwd();
+    const root = fs.existsSync(path.resolve(cwd, "src-tauri/Cargo.toml"))
+      ? cwd
+      : path.resolve(cwd, "sanctuary-os");
+    const fixturePath = path.resolve(root, "src-tauri/tests/fixtures/all_27_presets.json");
+
+    expect(GAME_ARCHITECTURE_PRESETS.gtav.extensions.supported).not.toContain(".oiv");
+    expect(GAME_ARCHITECTURE_PRESETS.gtav.extensions.archive_containers).toContain(".oiv");
+    expect(GAME_ARCHITECTURE_PRESETS.gtav.anticheat_guard.provider).toBe("BattlEye");
+    expect(GAME_ARCHITECTURE_PRESETS.eldenring.anticheat_guard.provider).toBe("EasyAntiCheat");
+
+    expect(fs.existsSync(fixturePath)).toBe(true);
+    const rustFixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+    expect(rustFixture).toEqual(GAME_ARCHITECTURE_PRESETS);
+  });
 });

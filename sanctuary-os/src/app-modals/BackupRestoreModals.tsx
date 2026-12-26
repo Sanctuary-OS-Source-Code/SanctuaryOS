@@ -61,6 +61,23 @@ export function BackupRestoreModals({
   const [activeLocation, setActiveLocation] = useState("");
   const [lastOpWasRestore, setLastOpWasRestore] = useState(false);
   const [defconBackupTarget, setDefconBackupTarget] = useState<number>(0);
+  const [isCancellingBackup, setIsCancellingBackup] = useState(false);
+
+  useEffect(() => {
+    if (!isBackingUp) {
+      setIsCancellingBackup(false);
+    }
+  }, [isBackingUp]);
+
+  const handleCancelActiveBackup = async () => {
+    if (!isBackingUp || isCancellingBackup) return;
+    setIsCancellingBackup(true);
+    try {
+      await invoke("cancel_active_backup");
+    } catch {
+      setIsCancellingBackup(false);
+    }
+  };
 
   useEffect(() => {
     if (isRestoring) {
@@ -654,6 +671,21 @@ export function BackupRestoreModals({
                 <p className="text-[11px] font-medium text-[var(--subtext)] opacity-80 leading-relaxed m-0 text-center">
                   {lockDesc}
                 </p>
+
+                {isBackingUp && isDesktop() && (
+                  <div className="flex justify-end pt-1 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                    <ActionButton
+                      variant="danger"
+                      icon={t("icon_cancel", "cancel")}
+                      onClick={handleCancelActiveBackup}
+                      disabled={isCancellingBackup}
+                    >
+                      {isCancellingBackup
+                        ? t("tc_cancelling_snapshot_btn", "Cancelling & Cleaning Up...")
+                        : t("tc_cancel_snapshot_btn", "Cancel Snapshot")}
+                    </ActionButton>
+                  </div>
+                )}
               </div>
             </>
           )}

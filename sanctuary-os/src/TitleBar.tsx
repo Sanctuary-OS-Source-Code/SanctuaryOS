@@ -7,6 +7,7 @@ import {
   WorkspaceSidePanel,
   AddPartnerSpokeSidePanel,
   ExternalSpokeSetupSidePanel,
+  LocalSandboxSetupSidePanel,
   type WorkspaceFilterMode,
   type WorkspaceDirectoryTab,
 } from './side-panels/WorkspaceSidePanel';
@@ -17,7 +18,7 @@ import { isNativeLocalPasskeySupported } from "./utils/passkeyUtils";
 import { HoverTooltip } from "./shared-components/alerts";
 import { getCommandHotkeys } from "./side-panels/GlobalCommandPalette";
 import { findWorkspaceByIdentifier, getActiveExternalWorkspace } from "./supabase";
-import { getExternalHostname } from "./utils/externalWorkspaces";
+import { getExternalHostname, isLocalSandboxWorkspace } from "./utils/externalWorkspaces";
 import { VAULT_CHIP_CLASS } from "./shared";
 import { RotatingBrandSubtitle } from "./utils/rotatingSubtitle";
 
@@ -61,6 +62,8 @@ export const TitleBar = React.memo(function TitleBar({
   const [hasMountedAddPartnerPanel, setHasMountedAddPartnerPanel] = React.useState(false);
   const [isExternalSetupOpen, setIsExternalSetupOpen] = React.useState(false);
   const [hasMountedExternalSetup, setHasMountedExternalSetup] = React.useState(false);
+  const [isSandboxSetupOpen, setIsSandboxSetupOpen] = React.useState(false);
+  const [hasMountedSandboxSetup, setHasMountedSandboxSetup] = React.useState(false);
   const [hasMountedQueuesPanel, setHasMountedQueuesPanel] = React.useState(false);
 
   React.useEffect(() => {
@@ -72,6 +75,9 @@ export const TitleBar = React.memo(function TitleBar({
   React.useEffect(() => {
     if (isExternalSetupOpen) setHasMountedExternalSetup(true);
   }, [isExternalSetupOpen]);
+  React.useEffect(() => {
+    if (isSandboxSetupOpen) setHasMountedSandboxSetup(true);
+  }, [isSandboxSetupOpen]);
   React.useEffect(() => {
     if (isQueuesPanelOpen) setHasMountedQueuesPanel(true);
   }, [isQueuesPanelOpen]);
@@ -108,31 +114,43 @@ export const TitleBar = React.memo(function TitleBar({
       }
       setWorkspacePanelFilter(filter || 'all');
       setWorkspacePanelTab(
-        tab === 'external' || filter === 'external' ? 'external' : 'partner'
+        tab === 'sandbox' || filter === 'sandbox'
+          ? 'sandbox'
+          : tab === 'external' || filter === 'external'
+            ? 'external'
+            : 'partner'
       );
       setIsAddPartnerPanelOpen(false);
       setIsExternalSetupOpen(false);
+      setIsSandboxSetupOpen(false);
       setIsWorkspacePanelOpen(true);
     };
     const handleOpenAddPartnerPanel = () => {
-      setIsWorkspacePanelOpen(false);
       setIsExternalSetupOpen(false);
+      setIsSandboxSetupOpen(false);
       setIsAddPartnerPanelOpen(true);
     };
     const handleOpenExternalSetup = () => {
-      setIsWorkspacePanelOpen(false);
       setIsAddPartnerPanelOpen(false);
+      setIsSandboxSetupOpen(false);
       setIsExternalSetupOpen(true);
+    };
+    const handleOpenSandboxSetup = () => {
+      setIsAddPartnerPanelOpen(false);
+      setIsExternalSetupOpen(false);
+      setIsSandboxSetupOpen(true);
     };
     window.addEventListener('sanctuary-tour-workspace-panel', handleTourWorkspacePanel);
     window.addEventListener('sanctuary-open-workspace-panel', handleOpenWorkspacePanel);
     window.addEventListener('sanctuary-open-add-partner-panel', handleOpenAddPartnerPanel);
     window.addEventListener('sanctuary-open-external-spoke-setup', handleOpenExternalSetup);
+    window.addEventListener('sanctuary-open-sandbox-workspace-setup', handleOpenSandboxSetup);
     return () => {
       window.removeEventListener('sanctuary-tour-workspace-panel', handleTourWorkspacePanel);
       window.removeEventListener('sanctuary-open-workspace-panel', handleOpenWorkspacePanel);
       window.removeEventListener('sanctuary-open-add-partner-panel', handleOpenAddPartnerPanel);
       window.removeEventListener('sanctuary-open-external-spoke-setup', handleOpenExternalSetup);
+      window.removeEventListener('sanctuary-open-sandbox-workspace-setup', handleOpenSandboxSetup);
     };
   }, []);
 
@@ -198,6 +216,10 @@ export const TitleBar = React.memo(function TitleBar({
   );
   const extWorkspace = getActiveExternalWorkspace();
   const isExternalStandalone = Boolean(extWorkspace);
+  const isLocalSandbox =
+    isLocalSandboxWorkspace(activeWorkspace) ||
+    isLocalSandboxWorkspace(activeGame) ||
+    isLocalSandboxWorkspace(activeWorkspaceId);
   const extHostname = extWorkspace ? getExternalHostname(extWorkspace.supabase_url) : "";
   const activeGameName =
     extWorkspace?.name ||
@@ -207,6 +229,9 @@ export const TitleBar = React.memo(function TitleBar({
     activeGameSchema?.name ||
     "Sanctuary OS";
   const activeGameIcon = activeGame?.icon || activeGameSchema?.icon || activeWorkspace?.icon;
+  const isActiveIconImageUrl =
+    typeof activeGameIcon === "string" &&
+    /^(https?:\/\/|\/|data:|blob:)/i.test(activeGameIcon.trim());
 
   const sigQueueCount = Array.isArray(volatileSignatureQueues) && volatileSignatureQueues.length > 0
     ? volatileSignatureQueues.filter((q: any) => !q?.isCompletedLocally).length
@@ -297,15 +322,29 @@ export const TitleBar = React.memo(function TitleBar({
               alt={appTitleStr}
               className="w-6 h-6 object-contain"
             />
-          ) : activeGameIcon ? (
+          ) : isActiveIconImageUrl ? (
             <img
               src={activeGameIcon}
               alt=""
               className="w-5 h-5 object-contain opacity-95 group-hover/launcher:opacity-100 transition-opacity"
             />
           ) : (
-            <span className="material-symbols-outlined !text-[17px] text-[var(--accent)] opacity-95 group-hover/launcher:opacity-100 transition-opacity">
-              {t("icon_sports_esports", "sports_esports") || "sports_esports"}
+            <span
+              className={`material-symbols-outlined !text-[17px] opacity-95 group-hover/launcher:opacity-100 transition-opacity ${
+                isLocalSandbox
+                  ? "text-[var(--success)]"
+                  : isExternalStandalone
+                    ? "text-[var(--warning)]"
+                    : "text-[var(--accent)]"
+              }`}
+            >
+              {isLocalSandbox
+                ? t("icon_science", "science")
+                : isExternalStandalone
+                  ? t("icon_hub", "hub")
+                  : typeof activeGameIcon === "string" && activeGameIcon.trim()
+                    ? activeGameIcon.trim()
+                    : t("icon_sports_esports", "sports_esports")}
             </span>
           )}
         </div>
@@ -702,6 +741,12 @@ export const TitleBar = React.memo(function TitleBar({
         <ExternalSpokeSetupSidePanel
           isOpen={isExternalSetupOpen}
           onClose={() => setIsExternalSetupOpen(false)}
+        />
+      )}
+      {(hasMountedSandboxSetup || isSandboxSetupOpen) && (
+        <LocalSandboxSetupSidePanel
+          isOpen={isSandboxSetupOpen}
+          onClose={() => setIsSandboxSetupOpen(false)}
         />
       )}
       {(hasMountedQueuesPanel || isQueuesPanelOpen) && (

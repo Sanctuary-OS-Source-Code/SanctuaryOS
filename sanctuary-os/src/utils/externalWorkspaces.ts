@@ -261,3 +261,159 @@ export function migrateLegacyRuntimeUplinkIfNeeded(
     return null;
   }
 }
+
+export const LOCAL_SANDBOX_WORKSPACES_KEY = "sanctuary_local_sandbox_workspaces_v1";
+
+export interface LocalSandboxWorkspaceRecord {
+  id: string;
+  name: string;
+  schema_id: string;
+  preset_id: string;
+  icon: string;
+  supabase_url: "";
+  supabase_anon_key: "";
+  is_local_sandbox: true;
+  has_custom_schema?: boolean;
+  sample_files_dir?: string;
+  mock_rig_root?: string;
+  added_at: string;
+}
+
+export function isLocalSandboxWorkspace(wsOrId: any): boolean {
+  if (typeof wsOrId === "string") {
+    return wsOrId.trim().toLowerCase().startsWith("sandbox_");
+  }
+  if (!wsOrId || typeof wsOrId !== "object") return false;
+  return (
+    wsOrId.is_local_sandbox === true ||
+    String(wsOrId.id || "").trim().toLowerCase().startsWith("sandbox_")
+  );
+}
+
+function writeLocalSandboxWorkspaces(records: LocalSandboxWorkspaceRecord[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(LOCAL_SANDBOX_WORKSPACES_KEY, JSON.stringify(records));
+  } catch {}
+}
+
+export function listLocalSandboxWorkspaces(): LocalSandboxWorkspaceRecord[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(LOCAL_SANDBOX_WORKSPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item: any): item is LocalSandboxWorkspaceRecord =>
+        Boolean(item) &&
+        typeof item.id === "string" &&
+        item.id.startsWith("sandbox_") &&
+        item.is_local_sandbox === true
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function upsertLocalSandboxWorkspace(params: {
+  presetId: string;
+  displayName?: string;
+  basePresetSchema?: Record<string, any>;
+  customSchemaJson?: string;
+  explicitId?: string;
+  sampleFilesDir?: string;
+  mockRigRoot?: string;
+}): LocalSandboxWorkspaceRecord {
+  let parsedCustom: Record<string, any> | null = null;
+  if (params.customSchemaJson && params.customSchemaJson.trim()) {
+    const obj = JSON.parse(params.customSchemaJson);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+      throw new Error("Master Schema JSON must be a JSON object.");
+    }
+    parsedCustom = obj;
+  }
+
+  const cleanPreset =
+    String(params.presetId || "universal")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "") || "universal";
+
+  const rawSlugSource =
+    params.explicitId ||
+    (parsedCustom?.id ? `custom_${parsedCustom.id}` : cleanPreset);
+  const cleanSlug =
+    String(rawSlugSource)
+      .trim()
+      .toLowerCase()
+      .replace(/^sandbox_/, "")
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "universal";
+  const id = `sandbox_${cleanSlug}`;
+  const schemaId = parsedCustom
+    ? id
+    : String(params.basePresetSchema?.game_id || params.basePresetSchema?.id || cleanPreset);
+  const resolvedName =
+    String(
+      params.displayName ||
+        parsedCustom?.display_name ||
+        parsedCustom?.name ||
+        params.basePresetSchema?.display_name ||
+        cleanSlug
+    ).trim() || "Offline Sandbox";
+
+  const schemaPayload = JSON.parse(
+    JSON.stringify(parsedCustom || params.basePresetSchema || { id, game_id: schemaId })
+  );
+  schemaPayload.id = schemaId;
+  schemaPayload.game_id = schemaPayload.game_id || schemaId;
+  schemaPayload.display_name = resolvedName;
+
+  try {
+    if (typeof localStorage !== "undefined") {
+      const serialized = JSON.stringify(schemaPayload);
+      localStorage.setItem(`sanctuary_master_schema_${id}`, serialized);
+      localStorage.setItem(`sanctuary_master_schema_${schemaId}`, serialized);
+    }
+  } catch {}
+
+  const existing = listLocalSandboxWorkspaces();
+  const prev = existing.find((w) => w.id === id);
+  const record: LocalSandboxWorkspaceRecord = {
+    id,
+    name: resolvedName,
+    schema_id: schemaId,
+    preset_id: cleanPreset,
+    icon: "science",
+    supabase_url: "",
+    supabase_anon_key: "",
+    is_local_sandbox: true,
+    has_custom_schema: Boolean(parsedCustom),
+    ...(params.sampleFilesDir || prev?.sample_files_dir
+      ? { sample_files_dir: params.sampleFilesDir || prev?.sample_files_dir }
+      : {}),
+    ...(params.mockRigRoot || prev?.mock_rig_root
+      ? { mock_rig_root: params.mockRigRoot || prev?.mock_rig_root }
+      : {}),
+    added_at: prev?.added_at || new Date().toISOString(),
+  };
+
+  writeLocalSandboxWorkspaces([record, ...existing.filter((w) => w.id !== id)]);
+  return record;
+}
+
+export function removeLocalSandboxWorkspace(id: string): boolean {
+  const target = String(id || "").trim().toLowerCase();
+  if (!target) return false;
+  const existing = listLocalSandboxWorkspaces();
+  const next = existing.filter((w) => w.id.toLowerCase() !== target);
+  if (next.length === existing.length) return false;
+  writeLocalSandboxWorkspaces(next);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(`sanctuary_master_schema_${target}`);
+    }
+  } catch {}
+  return true;
+}
